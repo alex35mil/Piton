@@ -198,7 +198,7 @@ the real secrets into the requests its rules allow. Before that:
   case) is denied anywhere, as one regex rule (`Target::FnoxDaemonSocket`). Checked against Seatbelt on the host: the
   regex applies to Unix-socket connects and binds, and a socket can't be hard-linked or renamed out of a closed folder
   or reached through a symlink. A `$TMPDIR` socket entry, an approved command (`all`), and a live lift don't reopen it.
-- The daemon's Git on a checkout (`CheckoutGit`: a new worker's checkout, the source's fast-forward after a deletion)
+- The daemon's Git on a checkout (`CheckoutGit`: a new worker's checkout, the source's update after shipping)
   is resolved through the same `prepare_sandbox` as a launch in that checkout, so fnox's files are closed to it too,
   it's refused where launches are, and hooks never run in a sandbox that can read the keychain.
   That Git doesn't run behind the proxy: it authenticates as an agent's Git does without fnox.
@@ -399,32 +399,56 @@ says "worker".
 
   The pi package's Task issue processing records a parent's planned children whenever it completes, so a parent fills
   them in on its next resume.
-- **`piton worker delete <path> [--force] [--with-children] [--approve-protected-files <sha> | --skip-source-update]`:**
+- **`piton worker delete <path> [--force] [--with-children]`:**
   a parent's worker (an Epic's, a parent Task's) takes its children's workers with it, nested parents' included: their
   items are the relations' children of its item, and each child's worker is the one made for its item. Without
   `--with-children` it refuses with `has_children`, naming each (`#13 oauth`, with `(not done)` when its item isn't Done
-  or Canceled); the Neovim plugin asks once and sends it again. A child's base isn't brought up to date in the source;
-  the parent's is. Children still in progress don't refuse. It refuses with
-  the uncommitted changes and unpushed commits unless forced, and plans the update of the worker's base branch in the
-  source, both before changing anything, for every worker it deletes; then stops the worker's sessions, drops mise's trust in the folder, unlinks
-  `.piton/.local`, deletes the folder, and brings the base up to the remote's commit, since a shipped worker's changes
-  are there now. Whatever the source has checked out:
-  - on the base, clean and behind: fast-forward in the sandbox, with the protected-files question below;
-  - on another branch, with the base behind the remote: its ref moves forward (`update-ref`, compare-and-swap, on the
+  or Canceled); the Neovim plugin asks once and sends it again. Children still in progress don't refuse. It refuses with
+  the uncommitted changes and unpushed commits unless forced, before changing anything, for every worker it deletes;
+  then deletes the worker as below and waits until it's gone.
+- **Deleting a worker** (`daemon/worker_deletions.rs`, over `project/deletion.rs`) is one operation in the background
+  for every caller. It uses no network and leaves the source as it is.
+  1. **Accepted** after local checks only: the worker exists, nothing differs from what the user confirmed, nothing
+     would be lost unforced, and mise is installed when it's on. It never waits for the source's lock or a session's
+     running step. The deletion of each worker is saved (`worker_deletions`), and the apps get their answer.
+  2. **Stopping:** nothing launches in the workers from here on (a resume, a new session, or a message is refused).
+     Their pis stop at once, then their sessions' locks are taken, so a step going on ends first. Work that a session
+     left behind meanwhile refuses an unforced deletion.
+  3. **Moved aside:** the clone is renamed to `<repo>.workers/.deleted/<name>-<time>`, in one step, so a failure leaves
+     the whole worker. mise's trust in it is dropped just before, and given back when the rename fails. The worker is
+     gone now: its row goes, its sessions are archived or deleted, and a parent's chat moves to History.
+  4. **Cleared:** its files are removed in the background, `.piton/.local` first, as a link. What can't be removed is
+     logged and tried again at the next start.
+
+  A parent's children go first, deepest first; the first failure ends it, and the workers not reached yet stay. A failed
+  deletion is kept on the worker that was asked for, until the user keeps the worker (`worker.keep`, or by resuming or
+  starting a session there) or deletes it again. A daemon restart goes on where it was, without resuming the workers'
+  sessions. Asking again while it goes on joins it. Each step is logged with how long it took.
+- **The source's branch after shipping** (`daemon/source_updates.rs`). A merged pull request leaves the branch it went
+  into behind in the user's own checkout, which a worker's session can't write. Once the merge is confirmed, the
+  workflow's `update_source_branch` asks the daemon (`source_update {branch}` on the channel) to bring it to the
+  remote's commit. The daemon takes only the source's default branch and the bases its work relations name
+  (`State::base_branches`: Tasks' targets, parents' bases and umbrella branches), since an agent names the branch; any
+  other answers `not_tracked`. It holds the source's lock. Whatever the source has checked out:
+  - on the branch, clean and behind: fast-forward in the sandbox, with the protected-files question below;
+  - on another branch, with this one behind the remote: its ref moves forward (`update-ref`, compare-and-swap, on the
     host with hooks off); no file changes, so nothing is asked;
-  - without the base: it's created at the remote's commit, tracking `origin/<base>`;
-  - on the base with uncommitted changes, a base with commits the remote lacks, a base checked out in another
-    worktree, or a fetch that fails: left as it is, with a warning;
-  - a base the remote no longer has (it shipped and was deleted): nothing to update, logged.
+  - without the branch: it's created at the remote's commit, tracking `origin/<branch>`;
+  - on it with uncommitted changes, with commits the remote lacks, or checked out in another worktree: `left` as it
+    is, with the reason;
+  - the remote no longer has it (it shipped and was deleted): `gone`, nothing to update.
+
+  Each outcome is logged with how long it took, and the workflow reports it in one line. A failure never undoes the
+  merge. A pull request merged outside the workflow updates nothing.
 - **Updating a checkout.** Two checkouts are updated: a new worker, checked out at the remote's commit of its base,
-  and the source's base branch after a deletion. A sandboxed agent may have worked in either (the worker's clone is a copy of
+  and the source's branch after shipping. A sandboxed agent may have worked in either (the worker's clone is a copy of
   the source's working tree, hooks and all), so what Git runs there (hooks, `core.fsmonitor`, and the files they read,
   including ones Git ignores, like husky's `.husky/_/`) may be the agent's. The daemon fetches, checks out, cleans,
   and fast-forwards inside the sandbox a launch in that checkout gets (`CheckoutGit`), with every hook on: the user's
   hooks keep running, contained, and no Git that could run them runs on the host. The fetch authenticates the way the
   agent's Git does (SSH through the SSH agent with `~/.ssh/config` and `known_hosts` readable, as the `standard`
   profile grants; HTTPS with the keychain readable, a `"read"` entry in `[sandbox.filesystem]`); when it can't,
-  creation is refused naming that (`fetch`). The target is the commit `git ls-remote` reports, never a
+  creation is refused naming that (`fetch`). Commands that run hooks have no limit. The target is the commit `git ls-remote` reports, never a
   remote-tracking ref an agent could have rewritten. Read-only Git commands and index bookkeeping run on the host
   with hooks and fsmonitor off.
   - **A connection that stalls or drops** (`project/remote.rs`): a Git command that talks to the remote and prints
@@ -439,11 +463,11 @@ says "worker".
     are its `.pi/` and fnox files that differ from the target on disk or in the index, or are untracked: the worker
     would get files the user didn't run in the source, and pi loads them there. For the source they're its `.piton/`,
     `.pi/`, and fnox files a fast-forward of the checked-out base changes (moving or creating a branch that isn't
-    checked out changes no file). The daemon refuses with `protected_files_update` before changing
-    anything (a new worker is removed): `into` names the checkout (`{kind: "new_worker", source, worker}` or
-    `{kind: "source", checkout}`), with `upstream`, the `target` commit, and the `files`. The client asks and retries
-    with `--approve-protected-files <target>`; deletion can instead `--skip-source-update`. An approval of a commit the
-    remote has since moved past asks again.
+    checked out changes no file). Nothing changes before the answer. Creating refuses with `protected_files_update`
+    (the new worker is removed): `into` names the checkout (`{kind: "new_worker", source, worker}`), with `upstream`,
+    the `target` commit, and the `files`; the client asks and retries with `--approve-protected-files <target>`. The
+    source's update asks in the session that shipped (`agent/source_updates.rs`): write these files, or leave the
+    checkout as it is. An approval of a commit the remote has since moved past asks again.
   - Approved, the daemon writes exactly the approved files itself: each path's blob from the target commit (by hash,
     with its mode), or its removal, through the no-follow writer protected writes use, staged with `git update-index`.
     Then the checkout or merge runs in the sandbox with every rule in place, finding those paths done. Nothing is
@@ -452,8 +476,7 @@ says "worker".
     `HEAD`.
   - The user's settings can answer before anyone is asked: `update_protected_files` in `[workers.permissions]` of the
     source checkout's chain. `"allow"` writes the protected files without asking, through the same approval path;
-    `"deny"` refuses creation (`update_denied`) and, on deletion, deletes the worker and leaves the source as it is,
-    with a warning; `"ask"` or no setting asks. The nearest level that sets it wins; a repository's committed
+    `"deny"` refuses creation (`update_denied`) and leaves the source as it is after shipping, saying why; `"ask"` or no setting asks. The nearest level that sets it wins; a repository's committed
     `"allow"` counts only once the user trusts the repository.
   - An incoming-PR review that the pi package's `/pr` tools left untouched isn't an uncommitted change. Piton reads
     `.piton/.local/pull-requests/<number>/checkout.json`, which pi writes, and checks four fields: `phase`,
@@ -475,9 +498,9 @@ says "worker".
   `bad_workers_dir`, `unknown_default`, `invalid_name`, `not_a_repository`, `not_a_worker`, `leftovers`,
   `outside_project`, `invalid_configuration`, `fetch`, `protected_files_update`, `update_denied`,
   `integration_unavailable`, `failed`) with what a caller needs to explain or answer them, and exit 4.
-- **One at a time per source.** A create or delete holds its source checkout's lock (`daemon/workers.rs`) from its
-  first check to its last change, whoever asked (the CLI, nvim, a session), so two operations never race on one
-  source. Listing doesn't take it. The control socket and a session's channel call the same operations.
+- **One at a time per source.** A creation, or the source's update after shipping, holds its source checkout's lock
+  (`daemon/workers.rs`) from its first check to its last change, whoever asked (the CLI, nvim, a session), so two never
+  race on one source. Listing doesn't take it, nor does a deletion, except to remove the folders it leaves empty. The control socket and a session's channel call the same operations.
 - **From a session.** An agent asks through the pi package's `list_workers` and `delete_worker` tools, which send
   `worker_list` and `worker_delete` on the channel ("The channel to the daemon"). It can't create one by itself: a new
   worker comes with a session (`start_session`). The daemon decides a delete, never pi: `[sessions.permissions]
@@ -487,12 +510,12 @@ says "worker".
   permissions extension leaves these tools to the daemon, so nothing is configured in two places or asked twice.
   - The source is the session's own (its workspace's source); a delete of a checkout that isn't one of that
     source's workers is refused (`not_a_worker`, `outside_project`).
-  - Follow-up questions come after the first answer and before anything changes: protected files the source's update
-    changes (as the CLI's `protected_files_update` refusal, answered in the question), and uncommitted or unpushed work, which offers "Delete anyway" every time, whatever the settings say.
+  - Follow-up questions come after the first answer and before anything changes: a parent's children's workers, and
+    uncommitted or unpushed work, which offers "Delete anyway" every time, whatever the settings say.
   - The questions wait their turn in the session's questions ("Questions" under "The channel to the daemon"); a
     delete the user allowed for this session while its question waited is answered without showing it.
   - Only the wait for the first answer is tied to the agent's connection: closing it withdraws the question. Once
-    approved, the delete runs as its own task to the end, so a session may delete the worker it runs in (the
+    accepted, the deletion runs to the end, so a session may delete the worker it runs in (the
     question says so); its pi stops, and the worker is still deleted.
 - **Creating one** is one operation for every caller: `piton worker create`, the Neovim plugin, and the creation route's
   worker step ("Sessions").
@@ -751,7 +774,9 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   resumes, or by a resume's launch): its pis and steps end first, then each of its sessions takes `checkout_deleted`.
   One with a conversation (stopped, live, resuming, or a first run pi saved) is `archived`; one without (a first run
   pi never saved) is removed. A pending worker isn't created yet and is untouched. A source session can't
-  take the event. With "delete all worker sessions", every one is deleted instead, with its file
+  take the event. While the deletion goes on, the list shows its sessions as `deleting`, whatever their own state, and
+  after one that failed as `delete_failed {message}` (stopped under it); neither is in the record. With "delete all
+  worker sessions", every one is deleted instead, with its file
   (`archive_worker_sessions`, `daemon/route.rs`).
 - **Discarding** (`session.discard`): a failed first run is removed (a first run pi saved stops on its file
   instead). A failed resume goes back to `stopped`. A worker it created stays: deleting it is the worker's deletion.
@@ -980,8 +1005,8 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
 - **Done: the worker is deleted.** A parent's chat runs in the worker made for its item, so deleting that worker
   means its work is done: the chat moves to the project's History (`chat::Place::InHistory`, migration 11's
   `chats.retired_at`), out of the list and ⌘T, and the daemon doesn't list it again for its record. Its session is
-  archived with the worker's, even with "Delete All Worker Sessions" (the conversation is the chat's), and
-  `worker.delete_check` names the chat (`chat: {chat, name}`). From History, `chat.restore` lists it again (its next
+  archived with the worker's, even with "Delete Sessions Too" (the conversation is the chat's), and
+  `worker.delete_check` names the chat (`chat: {chat, name, now}`). From History, `chat.restore` lists it again (its next
   message makes a new worker for the item and carries the conversation on there), and `chat.delete` deletes it for
   good: its pi files, memory, archive, its sessions' records, and its rows. A listed chat isn't deleted, nor one
   whose session runs. Using the chat again (`chat.open`, its item's Start, a `chat.send` such as an outbox's) brings
@@ -1528,7 +1553,8 @@ One JSON object per line after the hello `{"protocol":"view","version":1,"client
 Pushed lines have no id: `sessions {sessions}` (after `sessions.subscribe`, then on every change),
 `snapshot {session, view, seq, items, has_more, state}`, `catch_up {session, view, seq, items, state}` (see
 "Resume" above), `change {session, seq, change}`, `context {session, context}` (what a watched live session's widgets
-show, see "Session widgets").
+show, see "Session widgets"), `notification {notification: {title, subtitle, body, payload}}` (to a Mac app that
+subscribed, while push isn't in use; `payload` is what a push carries, see "Notifications").
 
 Requests are taken in the order they arrive: what one does to a session (a message queued for pi, a watch) happens
 before the next is read, so a client's messages reach pi in the order it sent them. Replies come when each request's
@@ -1566,8 +1592,9 @@ arrive out of request order.
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
-| `worker.delete_check {path}` | `{worker: {name, path, label?}, sessions: [{key, title?, fate}], chat?: {chat, name}, leftovers, children: [{worker, reference?, unfinished, sessions, chat?, leftovers}], seen}`: every session in the worker with what deleting does to it (`stops`, `archived`, `removed`), the parent's chat that moves to History with it, its uncommitted changes and unpushed commits, and for a parent's worker each child's worker deleted with it (`unfinished`: its item isn't Done or Canceled) |
-| `worker.delete {path, seen, delete_sessions?, update?}` | `{stopped, warning?}`, or `{refused, message}`: `changed` when any worker's sessions or leftovers differ from `seen`, or a child's worker came or went (check again), or a protected-files question about the source's update. Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
+| `worker.delete_check {path}` | `{state: "deleting"}` (it's being deleted already), `{state: "gone"}`, or `{state: "ready", worker: {name, path, label?}, sessions: [{key, title?, now, fate}], chat?: {chat, name, now}, leftovers: {review?, changes, commits}, children: [{worker, reference?, unfinished, sessions, chat?, leftovers}], seen}`: every session in the worker with what it's doing (`starting`, `idle`, `working`, `needs_input`, `stopping`, `stopped`) and what deleting does to it (`archived`, `removed`), the parent's chat that moves to History with it, the work it would lose (`changes` and `commits` are each `{state: "listed", first, total}`, at most 200 listed, or `{state: "unreadable", message}` when Git fails; `review` is an incoming PR's unpublished work), and for a parent's worker each child's worker deleted with it (`unfinished`: its item isn't Done or Canceled) |
+| `worker.keep {path}` | `{}`; a worker whose deletion failed stays, its sessions stopped |
+| `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's sessions or leftovers differ from `seen`, a session is busy that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
 | `trust.decide {workspace, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the `grants` the user was shown; refused when the repository's grants changed since |
 | `session.stop {session}` | `{forced}` |
 | `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
@@ -2098,10 +2125,17 @@ and the sidebar's toggle; the detail's is a session's or chat's heading (another
 hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row.
 
 Delete Worker… opens a confirmation from
-`worker.delete_check`: plain when only the asking session is affected, otherwise naming the running sessions that will
-stop, the ones that move to History, the parent's chat that moves there with them, and the work that will be lost,
-with a "Delete All Worker Sessions" switch. A parent's worker lists each child's worker deleted with it (its item, "not
-done" when it isn't, the sessions that stop, its chat, and its leftovers) under a warning. The project's History resumes and deletes its entries; archived ones show
+`worker.delete_check` (`DeleteWorkerDialog`, its steps in `DeleteWorkerFlow`): the worker's name and folder under a
+short title, then a block (`PitonDialogBlock`) for each thing the deletion touches, the worst first: the work that will
+be lost, a parent's children's workers, the sessions, a parent's chat. A row says what something is and becomes
+(`idle → archived`). Color is only for what needs attention: a finished worker's idle session has none, a session
+that's starting, working, stopping, or waiting for the user is a warning, and lost work and deleted conversations are red. The
+button reads Delete Anyway instead of Delete when a session isn't idle or stopped, work would be lost, or other sessions
+or children's workers go too. A "Delete Sessions Too" switch deletes the conversations instead of archiving them. A
+check that fails, a refusal, and an answer that never came each have their own title, reason, and way to try again; a
+worker that changed since is shown again as it is now. The dialog closes once the host accepts the deletion. Its sessions, and a
+parent's chat, show "Deleting" with nothing to do to them until they leave the list, with no message. When it fails they
+show "Delete failed", and their screen the error with Keep Worker and Retry…, which opens the confirmation again. The project's History resumes and deletes its entries; archived ones show
 as `archived · <worker>`, and a parent's chat as `<kind> chat · worker deleted`, with Restore.
 
 #### Lost replies
@@ -2122,7 +2156,8 @@ The store's link (`Sessions/Link.swift`) is one state: `offline` (no network; no
 (with when the next attempt is due). A request the connection loses is `notSent` (it was never written) or
 `unconfirmed` (written, its reply lost), and each kind follows one rule, decided by the path the store sends it through:
 draft saves and outbox messages are sent again once the link is connected again (the daemon settles a repeat by key and
-time, or by message id); reads are retried once on the next connection; watches are redone by every reconnect; other
+time, or by message id); reads are retried once on the next connection, and so is a worker's deletion, which joins the
+one it started; watches are redone by every reconnect; other
 changes fail, saying which of the two happened. A prompt box shows the host's refusals (`DraftRefusal`), not a change
 lost to a drop: that one is sent again, and the link says what happened.
 
@@ -2322,6 +2357,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 | A run failed, retries exhausted | the error's first line | always |
 | A session couldn't start ("Failed starts" under "Sessions") | "Couldn't start: " and why | when it's the user's to handle: at once, or 5 minutes later when the agent that started it hasn't retried it |
 | pi exited by itself | "pi exited" | always |
+| A worker's deletion failed | "Worker wasn't deleted" and why, in a parent's chat when it runs there, else its most recently active session | always |
 | A process a command started wouldn't end (`processes/`, "Asking when the sandbox blocks") | the session's warning: which process, which command, and how to stop it | always |
 
 - **A reply** is its text without Markdown marks, up to 1,000 characters. The title is the session's; the subtitle the
@@ -2338,7 +2374,10 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 - **Never sent:** a run the user aborted, a session they stopped (while it started too), a restart, a shutdown.
 - **A run is settled** when no other starts within a second: a message handed over as it ends starts the next at once.
 - **An exit** waits 10 s, the window in which a logout or a restart of the Mac ends pi before the daemon.
-- **Every device is told the same way,** by push: a Mac too, whether it runs the daemon or is a client of another host.
+- **How devices are told** is one of two ways, never both. With push on and a relay set, every device is told the same
+  way, by push: a Mac too, whether it runs the daemon or is a client of another host. Otherwise each open Mac app shows a
+  notification itself (the `notification` line), so nothing passes the relay or Apple; a phone hears nothing, since iOS
+  suspends an app its user left. What's told, its text, and when don't differ.
 - **The user seems to be there** while an app shows the session in use (`presence`, until the app says otherwise or its
   connection ends), or a `piton attach` client sent it something in the last 2 minutes. Being in another session doesn't
   count. What happens then is held (`notifications/held.rs`), in memory: each open question, and the newest of the rest. Leaving the
@@ -2356,19 +2395,20 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
   `devices.register` also answers with the sessions still open, and the app removes the rest.
 - **Unread:** a session where one of these happened and the user hasn't opened, answered, or written to it since, on any
-  device (`state/unread.rs`, `SessionEntry.unread`). Kept whether or not notifications are on or a device was told, so the
+  device (`state/unread.rs`, `SessionEntry.unread`). Kept whether or not push is on or a device was told, so the
   session list always marks it. The user can mark one again to keep it for later (`session.mark_unread`), with no
   push; the app closes it first, since a session on screen is read again when its user comes back. A notification is held first when the user seems to be there, and marks nothing until
   it's told.
-- **The app's icon** counts the unread sessions, so each session once, while notifications are on. A
+- **The app's icon** counts the unread sessions, so each session once: on a Mac always, on a phone while push is on. A
   connected app takes the number from the daemon's state (`DaemonState.badge`) and from each registration's answer, since
   a push may have changed the icon while it was away; otherwise each push carries it, a silent
   one in Piton's own data, since Apple allows no badge there. A session that's deleted, or archived with its worker, has
   its notification taken back, so it doesn't count forever.
-- **Opt-in:** off until the user turns it on (`[notifications] enabled`, Settings › General › Notifications), which also
-  takes a relay's address (`relay`). The config gives one `Delivery`: off, on with no relay yet, or a relay. Off keeps the
-  address. The apps read it as `DaemonState.notifications`.
-- **The relay** (`relay/`, `notifications/relay.rs`): the daemon sends every notification to one address (`[notifications]
+- **Push is opt-in,** since its text leaves the user's devices: off until the user turns it on (`[notifications.push]
+  enabled`, Settings › General › Notifications), which also takes a relay's address (`relay`). The config gives one
+  `PushDelivery`: off, on with no relay yet, or a relay. Off keeps the address. The apps read it as
+  `DaemonState.push_notifications`. Local notifications have no setting: macOS's own silence them.
+- **The relay** (`relay/`, `notifications/relay.rs`): the daemon pushes every notification to one address (`[notifications.push]
   relay`), with where the device's app said it's reached. The relay signs it, hands it to Apple, and says what came of it;
   no daemon or app has a key, since a published Piton's can't. Each relay serves one Piton's iPhone and Mac apps, has one key
   for both, and refuses any other: Piton Dev's and an installed Piton's run on a Mac (`mise run relay:dev`, `relay:local`),
@@ -2377,7 +2417,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   minutes. A session's newest notification replaces its last.
 - **Trying again** is the daemon's: when the relay or Apple can't be reached or limits it, after 2, 10, and
   60 s, a 5xx once after 15 minutes, while the notification is still the session's newest and not dealt with. A device Apple no longer knows is forgotten.
-- **Privacy:** the text passes the relay and Apple; encrypting it for the device comes before Piton is published
+- **Privacy:** a push's text passes the relay and Apple; encrypting it for the device comes before Piton is published
   (#882). No log has a notification's text, a device's token, or a key.
 - **Piton Dev's** daemon sends to the dev relay on this Mac.
 
@@ -2388,11 +2428,13 @@ what only its delegate hears):
   Mac while Piton is in front and had keyboard or mouse input in the last 2 minutes, since a window left open stays in front
   when its user walks away. Told on every change and on every connection, with the time since the last input once they
   left; quitting the Mac app tells it too.
-- **Permission** is asked once the app reaches a host with notifications turned on, or they're turned on while it's open. The device registers on every connection, and
+- **Permission** is asked once the app reaches a host with push turned on, or it's turned on while the app is open; on a
+  Mac on any host. With push, the device registers on every connection, and
   unregisters when permission is gone or the Mac's address changes (best effort: Apple tells the host once the app is
   gone).
-- **On a Mac,** a notification shows while Piton is closed too, and a click opens it, with a window when none is open. A
-  silent push reaches only a running app; the rest go at its next connection.
+- **On a Mac,** a push shows while Piton is closed too, and a click opens it, with a window when none is open. A
+  silent push reaches only a running app; the rest go at its next connection. What the app shows itself needs it running,
+  offers the same actions, and goes once the session list no longer marks its session unread.
 - **Actions:** Reply (or Answer, for an `input` dialog) with text, Yes and No for a `confirm`; every other dialog opens
   the app. All need the device unlocked: a reply such as "ship it" approves a merge.
 - **A reply without the app:** iOS starts the app with no window, so the store belongs to the app (`Connection`), not to a
@@ -3589,6 +3631,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `lift` | pi | unless a session approval covers it | once |
 | `lifts` | pi | no (a stream) | — |
 | `worker_delete` | pi | as `[sessions.permissions]` says | once |
+| `source_update` | pi | when it changes protected files | once |
 | `session_start`, `session_start_permission` | pi (a project's or parent's chat) | as `[sessions.permissions]` says, unless the chat is allowed | once |
 | `session_retry` | pi (the agent whose failed start it is to retry) | no | — |
 | `message_send` | pi | no | — |
@@ -3600,7 +3643,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
 caller (`channel::authorize`, exhaustive), and dispatches to the request's handler (`facts.rs`, `write.rs`, `run.rs`,
-`lift.rs`, `workers.rs`, `relations.rs`, the launch). `lift` and `lifts` are described under "Lifts for pi's live sandbox" below, and
+`lift.rs`, `workers.rs`, `source_updates.rs`, `relations.rs`, the launch). `lift` and `lifts` are described under "Lifts for pi's live sandbox" below, and
 `run` from pi's process under "Runs from pi's process".
 
 **Relations** (`agent/relations.rs`, the model in `relations/`, kept in the state database). The workflow tools

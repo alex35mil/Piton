@@ -52,6 +52,15 @@ public struct Registered: Decodable, Sendable, Hashable {
     public let badge: Int
 }
 
+/// A notification the host asks this Mac app to show itself, while push isn't in use: nothing of it left the connection.
+public struct LocalNotification: Decodable, Sendable, Hashable {
+    public let title: String
+    public let subtitle: String
+    public let body: String
+    /// What a tap or a reply acts on, as a push carries it (`PushPayload`).
+    public let payload: JSON
+}
+
 /// What Piton put in a push, beside what iOS shows.
 public enum PushPayload: Decodable, Sendable, Hashable {
     case show(ShownNotification)
@@ -111,6 +120,16 @@ public struct ShownNotification: Decodable, Sendable, Hashable {
         case confirm(dialog: String)
         /// Only in the app.
         case open
+
+        /// The buttons it's shown with, as the app registered them: the relay names a push's the same.
+        var category: String {
+            switch self {
+            case .reply: "reply"
+            case .answer: "answer"
+            case .confirm: "confirm"
+            case .open: "open"
+            }
+        }
     }
 }
 

@@ -480,7 +480,7 @@ extension SessionEntry {
     var isStopped: Bool {
         switch state {
         case .stopped: true
-        case .creating, .live, .failed: false
+        case .creating, .live, .failed, .deleting, .deleteFailed: false
         }
     }
 

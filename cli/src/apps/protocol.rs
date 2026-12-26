@@ -193,10 +193,13 @@ pub enum ViewRequest {
     /// Deletes a session for good (its record and pi's file), or a pi session file of a project that no record has.
     #[serde(rename = "session.delete")]
     SessionDelete(ResumeTarget),
-    /// What deleting a worker would do: its sessions and the work it would lose, for the confirmation.
+    /// What deleting a worker would do (`daemon::DeleteCheckReply`): `ready` with its sessions and the work it would
+    /// lose, for the confirmation; `deleting` when it's being deleted already; `gone`.
     #[serde(rename = "worker.delete_check")]
     WorkerDeleteCheck { path: PathBuf },
-    /// Deletes a worker the user confirmed: `seen` is the check's, refused with `changed` when the worker differs.
+    /// Deletes a worker the user confirmed: `seen` is the check's, refused with `changed` when the worker differs. Replies
+    /// `deleting` once it's accepted (the session list shows how it goes on; sent again, it joins the same deletion), or
+    /// `gone` when there's no such worker any more.
     #[serde(rename = "worker.delete")]
     WorkerDelete {
         path: PathBuf,
@@ -204,10 +207,10 @@ pub enum ViewRequest {
         /// Delete the worker's sessions too, with their pi files; otherwise their conversations are archived.
         #[serde(default)]
         delete_sessions: bool,
-        /// The user's answer to the source checkout's protected-files update, as for `piton worker rm`.
-        #[serde(default)]
-        update: crate::project::update::DeleteUpdate,
     },
+    /// Keeps a worker whose deletion failed: its sessions are as they were, stopped. `{}`.
+    #[serde(rename = "worker.keep")]
+    WorkerKeep { path: PathBuf },
     /// One list of the workspace's tracker's open items that no worker is for yet, for the creation route's tabs:
     /// `priority` or `recent`. Replies `workflows_off`, `no_tracker`, or `ready` with the items.
     #[serde(rename = "tracker.issues")]
@@ -580,9 +583,9 @@ pub struct DaemonState {
     pub host_id: String,
     /// Keep-awake is enabled (`daemon.keep_awake` in the host file): the Mac is held awake while sessions are live.
     pub keep_awake: bool,
-    /// The user turned notifications on (`notifications.enabled` in the host file): each device asks for permission.
-    pub notifications: bool,
-    /// The number on the app's icon: the unread sessions (`SessionEntry::unread`), none while notifications are off.
+    /// The user turned push on (`notifications.push.enabled` in the host file): each device registers for it.
+    pub push_notifications: bool,
+    /// The number on the app's icon: the unread sessions (`SessionEntry::unread`); on a phone, none while push is off.
     pub badge: usize,
     /// The assertion is held right now (enabled and at least one live session).
     pub awake: bool,

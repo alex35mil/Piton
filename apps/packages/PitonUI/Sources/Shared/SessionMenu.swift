@@ -15,6 +15,9 @@ enum SessionMenuTarget: Hashable {
 ///
 /// A chat is always there and the daemon names it: it has no rename or delete, and stopping it doesn't ask, since its next
 /// message resumes it.
+///
+/// While its worker is being deleted, nothing is done to a session. After a deletion that failed, the worker is kept or
+/// deleted again.
 @MainActor
 enum SessionMenu {
     /// The sections without a title, in order.
@@ -39,7 +42,7 @@ enum SessionMenu {
     static func entries(for target: SessionMenuTarget, actions: ActionHandler) -> [MenuEntry] {
         switch target {
         case .session(let key):
-            guard let session = actions.store.entry(key) else { return [] }
+            guard let session = actions.store.entry(key), !inDeletion(session) else { return [] }
             let rename = MenuEntry(id: "rename", title: "Rename\u{2026}", systemImage: "pencil") {
                 actions.rename(session)
             }
@@ -54,7 +57,7 @@ enum SessionMenu {
             guard let chat = actions.store.chat(id) else { return [] }
             let own = memory(chat, actions) + floating(chat, actions)
             // Before its first message there's nothing else to act on.
-            guard let session = chat.session else { return group(.identity, own) }
+            guard let session = chat.session, !inDeletion(session) else { return group(.identity, own) }
             let store = actions.store
             let stop = MenuEntry(id: "stop", title: "Stop Session", systemImage: "stop.fill") {
                 actions.run("Chat didn't stop") { try await store.stopChat(id) }
@@ -63,6 +66,13 @@ enum SessionMenu {
                 + group(.identity, own + unread(session, actions))
                 + group(.lifecycle, clear(chat, actions) + run(session, actions, stop: stop))
                 + worker(session, actions)
+        }
+    }
+
+    private static func inDeletion(_ session: SessionEntry) -> Bool {
+        switch session.state {
+        case .deleting: true
+        case .creating, .live, .failed, .stopped, .deleteFailed: false
         }
     }
 
@@ -102,7 +112,13 @@ enum SessionMenu {
     private static func run(_ session: SessionEntry, _ actions: ActionHandler, stop: MenuEntry) -> [MenuEntry] {
         let store = actions.store
         switch session.state {
-        case .creating: return []
+        case .creating, .deleting: return []
+        case .deleteFailed:
+            return [
+                MenuEntry(id: "keep-worker", title: "Keep Worker", systemImage: "arrow.uturn.backward") {
+                    actions.keepWorker(of: session)
+                }
+            ]
         case .live(let live):
             let restart = MenuEntry(id: "restart", title: "Restart Session", systemImage: "arrow.clockwise") {
                 actions.restart(session)
@@ -139,7 +155,7 @@ enum SessionMenu {
 
     private static func delete(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
         switch session.state {
-        case .creating, .live: return []
+        case .creating, .live, .deleting, .deleteFailed: return []
         case .failed, .stopped:
             return [
                 MenuEntry(id: "delete", title: "Delete Session\u{2026}", systemImage: "trash", role: .danger) {

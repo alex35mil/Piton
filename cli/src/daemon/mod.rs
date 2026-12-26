@@ -29,9 +29,11 @@ mod route;
 mod rpc;
 mod session_starts;
 mod socket;
+mod source_updates;
 mod titles;
 mod tracker;
 mod watch;
+mod worker_deletions;
 mod workers;
 
 use std::{
@@ -61,9 +63,10 @@ pub use self::{
         PROTOCOL_VERSION, WorkerEntry,
     },
     refusals::Refusal,
-    route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError, WorkerSessions},
+    route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
-    workers::{DeleteConsent, DeleteSeen, Deleted},
+    source_updates::{SourceUpdateError, SourceUpdated},
+    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted},
 };
 #[cfg(test)]
 pub use self::{
@@ -76,8 +79,9 @@ pub use self::{
         Projects, TrackerState, WorkflowsState,
     },
     restart::Restarted,
-    workers::{
-        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckSession, DeleteCheckWorker, SeenWorker, SessionFate,
+    worker_deletions::{
+        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
+        SeenContents, SeenWorker, SessionFate, SessionNow,
     },
 };
 use crate::{
@@ -118,6 +122,8 @@ pub struct Daemon {
     status_changed: Arc<Notify>,
     /// Fires whenever the session list (membership, status, clients, identity, title) may have changed.
     list_changed: tokio::sync::broadcast::Sender<()>,
+    /// What the open Mac apps show themselves while push isn't in use.
+    local_notifications: tokio::sync::broadcast::Sender<Arc<crate::notifications::LocalNotification>>,
     /// This host's identity, from the state database.
     host_id: String,
     /// The state database, open for the daemon's life: trust decisions are read at every launch and written by clients.
@@ -126,8 +132,10 @@ pub struct Daemon {
     logging_changed: Arc<Notify>,
     /// Every live token for `agent.sock`: sessions', calls', and launch helpers'.
     agent_tokens: Arc<crate::agent::Tokens>,
-    /// One lock per source checkout: worker operations there run one at a time, whoever asks.
+    /// One lock per source checkout: worker creations and source updates there run one at a time, whoever asks.
     worker_locks: workers::SourceLocks,
+    /// The worker deletions that aren't over.
+    deletions: Mutex<worker_deletions::Deletions>,
     /// Which model each pi model pattern names, and its provider's extension (`pi::providers`).
     providers: crate::pi::providers::Cache,
     /// The models a workspace's new sessions can use (`pi::models`).
@@ -265,11 +273,13 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         next_client: AtomicU64::new(1),
         status_changed: Arc::new(Notify::new()),
         list_changed: tokio::sync::broadcast::channel(64).0,
+        local_notifications: tokio::sync::broadcast::channel(64).0,
         host_id,
         state: Mutex::new(state),
         logging_changed: Arc::new(Notify::new()),
         agent_tokens: Arc::new(crate::agent::Tokens::default()),
         worker_locks: workers::SourceLocks::default(),
+        deletions: Mutex::new(worker_deletions::Deletions::default()),
         providers: crate::pi::providers::Cache::default(),
         models: crate::pi::models::Cache::default(),
         attachments,
@@ -283,12 +293,14 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         processes: Arc::default(),
     });
     daemon.follow_processes();
+    daemon.load_deletions()?;
     let interrupted = daemon.load_sessions()?;
     daemon.resume_restored();
     daemon.archive_missed();
     daemon.messages_at_start();
     daemon.ensure_listed_chats();
     daemon.failed_starts_at_start(interrupted);
+    daemon.continue_deletions();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(logging_expiry(daemon.clone()));
@@ -424,13 +436,13 @@ impl Daemon {
     pub fn state(&self, device: crate::config::Device) -> crate::apps::DaemonState {
         let sessions = self.session_count();
         let keep_awake = self.keep_awake();
-        let badge = self.icon_badge();
+        let badge = self.connected_badge(device);
         let app_settings = lock(&self.app_settings);
         crate::apps::DaemonState {
             version: crate::VERSION.to_string(),
             host_id: self.host_id.clone(),
             keep_awake,
-            notifications: self.config().notifications.turned_on(),
+            push_notifications: self.config().push.turned_on(),
             badge,
             awake: keep_awake && sessions > 0,
             sessions,

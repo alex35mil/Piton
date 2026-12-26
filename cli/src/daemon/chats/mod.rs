@@ -485,6 +485,7 @@ impl Daemon {
         let key = match record {
             // A session it can run: live, or stopped, which resumes (with the chat's models, `resumed_models`).
             Some(record) if record.workspace().is_some() => {
+                self.enter_session_worker(record.key)?;
                 match record.placement.lifecycle() {
                     Some(Lifecycle::Stopped { .. }) => {
                         self.resume_session(

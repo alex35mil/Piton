@@ -4,7 +4,7 @@
     "version": "0.1.0 (abc1234)",
     "host_id": "0123456789abcdef0123456789abcdef",
     "keep_awake": true,
-    "notifications": true,
+    "push_notifications": true,
     "badge": 3,
     "awake": true,
     "sessions": 2,
@@ -1053,7 +1053,7 @@
           },
           {
             "title": "Notifications",
-            "caption": "config.host.toml › [notifications]"
+            "caption": "config.host.toml › [notifications.push]"
           }
         ]
       },
@@ -3620,7 +3620,7 @@
           "group": "component_colors",
           "group_title": "Component Colors",
           "group_colors": true,
-          "summary": "The command palette's and a picker's background.",
+          "summary": "The background of what opens over the window: the command palette, a picker, a dialog, the connection's chip.",
           "advanced": true,
           "token_type": {
             "kind": "color"
@@ -3632,7 +3632,7 @@
           "group": "component_colors",
           "group_title": "Component Colors",
           "group_colors": true,
-          "summary": "The command palette's and a picker's outline: its own fill by default, so it shows none; set a color to draw one.",
+          "summary": "The outline of what opens over the window (the command palette, a picker, a dialog, the connection's chip): its own fill by default, so it shows none; set a color to draw one.",
           "advanced": true,
           "token_type": {
             "kind": "color"

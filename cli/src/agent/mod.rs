@@ -50,6 +50,7 @@ mod relations;
 pub mod run;
 pub mod session_starts;
 mod socket;
+pub mod source_updates;
 mod user_request;
 pub mod workers;
 mod write;

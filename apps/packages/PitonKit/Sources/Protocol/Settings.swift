@@ -16,10 +16,10 @@ public struct DaemonState: Codable, Sendable, Hashable {
     /// Keep-awake is enabled: the Mac is held awake while sessions are live (idle ones too), so the phone can reach
     /// them. `daemon.keep_awake` in the host's `config.host.toml`, toggled from the apps.
     public let keepAwake: Bool
-    /// Notifications are turned on (`notifications.enabled` in the host's `config.host.toml`): this device asks for
-    /// permission only then.
-    public let notifications: Bool
-    /// The number on the app's icon: the unread sessions, none while notifications are off.
+    /// Push is turned on (`notifications.push.enabled` in the host's `config.host.toml`): this device registers for it only
+    /// then.
+    public let pushNotifications: Bool
+    /// The number on the app's icon: the unread sessions; on a phone, none while push is off.
     public let badge: Int
     /// The Mac is being held awake right now (enabled and at least one live session).
     public let awake: Bool
@@ -42,7 +42,8 @@ public struct DaemonState: Codable, Sendable, Hashable {
     public let credentialRefresh: CredentialRefresh
 
     enum CodingKeys: String, CodingKey {
-        case version, awake, sessions, logging, settings, theme, notifications, badge
+        case version, awake, sessions, logging, settings, theme, badge
+        case pushNotifications = "push_notifications"
         case hostID = "host_id"
         case keepAwake = "keep_awake"
         case keyboardShortcuts = "keyboard_shortcuts"

@@ -19,9 +19,10 @@ use crate::{
     launch::{LaunchError, SessionRuntime},
     project::{
         WorkerPhase, WorkerRefusal,
+        deletion::{DeletionState, WorkerSessions},
         name::Naming,
         remote::RemoteRetry,
-        update::{CreateUpdate, Sha},
+        update::{ProtectedFilesAnswer, Sha},
     },
     relations::TrackerItem,
     session::{
@@ -334,15 +335,6 @@ pub enum JoinError {
     TimedOut,
 }
 
-/// What happens to a worker's sessions when the worker is deleted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkerSessions {
-    /// Conversations are archived, the rest removed.
-    Archive,
-    /// Every session is deleted, with its pi file.
-    Delete,
-}
-
 type Result<T> = std::result::Result<T, RouteError>;
 
 impl Records {
@@ -400,9 +392,16 @@ impl Daemon {
         let state = lock(&self.state);
         let mut records = lock(&self.records.records);
         for record in state.sessions()? {
-            let gone = record.workspace().is_none_or(|w| !w.is_dir());
+            let worker = match (
+                record.workspace().is_some_and(|w| w.is_dir()),
+                self.session_deletion(&record),
+            ) {
+                (false, _) => CheckoutAtStart::Gone,
+                (true, Some(_)) => CheckoutAtStart::InDeletion,
+                (true, None) => CheckoutAtStart::There,
+            };
             let key = record.key;
-            match at_start(&record.placement, gone) {
+            match at_start(&record.placement, worker) {
                 None => {
                     crate::log!("session {key}: removed: its worker is gone");
                     state.delete_session(key)?;
@@ -631,6 +630,13 @@ impl Daemon {
                 let waiting = self.messages_waiting(recipient);
                 entry.messages_waiting = waiting.total;
                 entry.unread = unread.contains(&r.key);
+                match self.session_deletion(r) {
+                    Some(DeletionState::Deleting) => entry.state = session::ListedState::Deleting,
+                    Some(DeletionState::Failed { message }) => {
+                        entry.state = session::ListedState::DeleteFailed { message }
+                    }
+                    Some(DeletionState::Clearing) | None => {}
+                }
                 match &mut entry.state {
                     session::ListedState::Live { live } => live.status = waiting.listed_status(live.status),
                     session::ListedState::Creating {
@@ -642,7 +648,9 @@ impl Daemon {
                         ..
                     }
                     | session::ListedState::Failed { .. }
-                    | session::ListedState::Stopped => {}
+                    | session::ListedState::Stopped
+                    | session::ListedState::Deleting
+                    | session::ListedState::DeleteFailed { .. } => {}
                 }
                 Some(entry)
             })
@@ -873,6 +881,10 @@ impl Daemon {
         if let Some(needed) = self.trust_question(&request)? {
             return Ok(Checked::TrustNeeded(needed));
         }
+        match &checkout {
+            NewCheckout::Worker { name } => self.enter_worker(&project, name)?,
+            NewCheckout::Source | NewCheckout::NewWorker => {}
+        }
         Ok(Checked::Ready(Box::new(NewSession {
             project,
             checkout,
@@ -986,6 +998,7 @@ impl Daemon {
 
     /// The user retries a failed run from its failed step.
     pub async fn retry_session(self: &Arc<Self>, key: SessionKey, answers: RetryAnswers) -> Result<()> {
+        self.enter_session_worker(key)?;
         let held = self.records.lock_of(key).lock_owned().await;
         self.retry_held(key, answers, held)
     }
@@ -1229,6 +1242,7 @@ impl Daemon {
 
     /// Resumes a stopped session: pi launches on its file. The apps resume only in projects under the roots.
     pub async fn resume_session(self: &Arc<Self>, key: SessionKey, caller: Caller) -> Result<()> {
+        self.enter_session_worker(key)?;
         let held = self.records.lock_of(key).lock_owned().await;
         let record = self.record(key)?;
         self.project_of(&record.project, caller)?;
@@ -1913,8 +1927,8 @@ impl Daemon {
             label: record.title.clone(),
             item_id: record.item.as_ref().map(|item| item.id.to_string()),
             update: match approve {
-                Some(target) => CreateUpdate::Approve { target },
-                None => CreateUpdate::Ask,
+                Some(target) => ProtectedFilesAnswer::Approve { target },
+                None => ProtectedFilesAnswer::Ask,
             },
         };
         let worker = self
@@ -1939,6 +1953,11 @@ impl Daemon {
             Some(workspace) if workspace.is_dir() => workspace,
             Some(_) | None => return Ok(Done::CheckoutGone),
         };
+        // Its deletion may have been accepted since the run began: the user ended it, so no one is told it failed.
+        match self.session_deletion(record) {
+            Some(DeletionState::Deleting) => return Err(StepError::Stopped),
+            Some(DeletionState::Failed { .. } | DeletionState::Clearing) | None => {}
+        }
         let handle = match self.session(record.key) {
             Some(handle) => handle,
             None => {
@@ -2077,19 +2096,39 @@ impl Daemon {
     }
 }
 
-/// A saved session's placement when the daemon starts, `None` when it's removed: an active worker that's `gone`
+/// A saved session's checkout when the daemon starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckoutAtStart {
+    There,
+    /// Its worker is being deleted, or that failed and waits for the user.
+    InDeletion,
+    Gone,
+}
+
+/// A saved session's placement when the daemon starts, `None` when it's removed: an active worker that's gone
 /// takes `CheckoutDeleted` first (archived, so a live one isn't resumed in a missing folder; removed without a
-/// conversation), then `Placement::at_start`.
-fn at_start(placement: &Placement, gone: bool) -> Option<Placement> {
-    let placement = match placement {
-        Placement::Worker {
-            worker: WorkerPlacement::Active { .. },
-        } if gone => match placement.next(Event::CheckoutDeleted) {
-            Ok(Next::State(archived)) => archived,
-            Ok(Next::Removed) => return None,
-            Err(_) => placement.clone(),
-        },
-        Placement::Source { .. } | Placement::Worker { .. } => placement.clone(),
+/// conversation), and one in deletion stops as the user's stop does, so it isn't resumed there nor reported as a failed
+/// start; then `Placement::at_start`.
+fn at_start(placement: &Placement, checkout: CheckoutAtStart) -> Option<Placement> {
+    let event = match (placement, checkout) {
+        (Placement::Source { .. }, _)
+        | (
+            Placement::Worker {
+                worker: WorkerPlacement::Pending { .. } | WorkerPlacement::Archived { .. },
+            },
+            _,
+        )
+        | (Placement::Worker { .. }, CheckoutAtStart::There) => None,
+        (Placement::Worker { .. }, CheckoutAtStart::InDeletion) => {
+            Some(Event::PiEnded(session::PiEnd::Stopped(StopReason::Requested)))
+        }
+        (Placement::Worker { .. }, CheckoutAtStart::Gone) => Some(Event::CheckoutDeleted),
+    };
+    let placement = match event.map(|event| placement.next(event)) {
+        Some(Ok(Next::State(after))) => after,
+        Some(Ok(Next::Removed)) => return None,
+        // One that wasn't running has nothing to end.
+        Some(Err(_)) | None => placement.clone(),
     };
     Some(placement.at_start())
 }
@@ -2198,7 +2237,7 @@ mod tests {
         };
         // A live session whose worker is gone is archived, not resumed.
         assert_eq!(
-            at_start(&active(Lifecycle::Live { file: file() }), true),
+            at_start(&active(Lifecycle::Live { file: file() }), CheckoutAtStart::Gone),
             Some(archived.clone())
         );
         assert_eq!(
@@ -2207,13 +2246,27 @@ mod tests {
                     run: Run::first(Default::default()),
                     step: Step::Launch
                 }),
-                true
+                CheckoutAtStart::Gone
             ),
             None
         );
+        // In a worker being deleted, it stays stopped.
+        for lifecycle in [Lifecycle::Live { file: file() }, Lifecycle::Stopped { file: file() }] {
+            assert_eq!(
+                at_start(&active(lifecycle), CheckoutAtStart::InDeletion),
+                Some(active(Lifecycle::Stopped { file: file() }))
+            );
+        }
+        // A start the deletion cut off ended by the user's choice: a failure no one is told about.
+        let starting = active(Lifecycle::Creating {
+            run: Run::Resume { file: file() },
+            step: Step::Launch,
+        });
+        let cut_off = at_start(&starting, CheckoutAtStart::InDeletion).unwrap();
+        assert_eq!(cut_off.failure(), Some(&StepError::Stopped));
         // With its worker there, it resumes.
         assert_eq!(
-            at_start(&active(Lifecycle::Live { file: file() }), false),
+            at_start(&active(Lifecycle::Live { file: file() }), CheckoutAtStart::There),
             Some(active(Lifecycle::Creating {
                 run: Run::Resume { file: file() },
                 step: Step::Launch
@@ -2229,8 +2282,8 @@ mod tests {
                 choice: Default::default(),
             },
         };
-        assert_eq!(at_start(&pending, true), Some(pending.clone()));
-        assert_eq!(at_start(&archived, true), Some(archived));
+        assert_eq!(at_start(&pending, CheckoutAtStart::Gone), Some(pending.clone()));
+        assert_eq!(at_start(&archived, CheckoutAtStart::Gone), Some(archived));
     }
 
     /// A shutdown keeps the pis that exited by themselves within the window before it, on the file each stopped on,

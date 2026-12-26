@@ -139,6 +139,10 @@ pub enum ListedState {
     },
     /// Resumes any time.
     Stopped,
+    /// Its worker is being deleted, and it with it.
+    Deleting,
+    /// Its worker's deletion failed: the worker is as it was, and the session stopped.
+    DeleteFailed { message: String },
 }
 
 /// The step a creating session runs, with what it says about itself.

@@ -385,6 +385,11 @@ pub enum SessionCmd {
     StartQuestion {
         asked: crate::agent::session_starts::Asked,
     },
+    /// Updating the source's branch after shipping changes protected files (agent.sock): it waits its turn in the
+    /// session's questions.
+    SourceUpdateQuestion {
+        asked: crate::agent::source_updates::Asked,
+    },
     /// Someone who asked a question stopped waiting (or got its answer): the session's questions drop or end it.
     Settle,
     /// A bash call the agent asks the daemon to run (agent.sock): with a per-command grant, or after the user approves.

@@ -23,7 +23,7 @@ private func state(width: JSON, cards: JSON = .null, diff: JSON = .null) throws 
         "version": .string("0.1.0 (abc)"),
         "host_id": .string("h"),
         "keep_awake": .bool(true),
-        "notifications": .bool(false),
+        "push_notifications": .bool(false),
         "badge": .integer(0),
         "awake": .bool(false),
         "sessions": .integer(0),

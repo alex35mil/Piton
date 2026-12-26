@@ -67,6 +67,19 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     #expect(ids(epic, nil) == ["memory", "floating"])
 }
 
+/// While its worker is being deleted nothing is done to a session, and a chat keeps only its own entries; after a
+/// deletion that failed, the worker is kept or deleted again.
+@MainActor
+@Test func aWorkersDeletionLimitsItsSessionsMenu() throws {
+    let deleting = try sessionEntry(["state": .string("deleting")])
+    #expect(ids(deleting).isEmpty)
+    #expect(ids(epic, deleting) == ["memory", "floating"])
+    let failed = try sessionEntry(["state": .string("delete_failed"), "message": .string("no")])
+    let worker = ["keep-worker", "new-session", "delete-worker"]
+    #expect(ids(failed) == ["rename", "unread"] + worker)
+    #expect(ids(epic, failed) == ["memory", "floating", "unread"] + worker)
+}
+
 /// A menu made for an Epic while it was unread offers Mark as Unread once it's read: the heading holds only what its
 /// menu is for, and the entries are the store's now.
 @MainActor

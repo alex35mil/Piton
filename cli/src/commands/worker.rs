@@ -6,13 +6,13 @@
 use std::{path::PathBuf, process::ExitCode};
 
 use super::{
-    SourceUpdateFlag, WorkerAction,
+    WorkerAction,
     control::{control, report},
 };
 use crate::{
     config::DaemonConfig,
     daemon::{ControlRequest, ControlResponse},
-    project::update::{CreateUpdate, DeleteUpdate, Sha},
+    project::update::{ProtectedFilesAnswer, Sha},
 };
 
 /// Exit code for a refused worker operation, so callers can tell it from a failure.
@@ -21,10 +21,6 @@ const EXIT_REFUSED: u8 = 4;
 pub async fn run(config: &DaemonConfig, action: WorkerAction, json: bool) -> ExitCode {
     let here = || std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let sha = |value: String| Sha::try_from(value).map_err(|e| format!("--approve-protected-files: {e}"));
-    let is_delete = match &action {
-        WorkerAction::Delete { .. } => true,
-        WorkerAction::Create { .. } | WorkerAction::Ls { .. } | WorkerAction::Info { .. } => false,
-    };
     let request = match action {
         WorkerAction::Info { path } => {
             let path = path.unwrap_or_else(here);
@@ -42,7 +38,7 @@ pub async fn run(config: &DaemonConfig, action: WorkerAction, json: bool) -> Exi
                     Ok(Err(refusal)) => ControlResponse::WorkerRefused { refusal },
                     Err(e) => return report(Err(e.to_string())),
                 };
-            return print(response, json, is_delete);
+            return print(response, json);
         }
         WorkerAction::Create {
             name,
@@ -52,8 +48,8 @@ pub async fn run(config: &DaemonConfig, action: WorkerAction, json: bool) -> Exi
             approve_protected_files,
         } => {
             let update = match approve_protected_files.map(sha).transpose() {
-                Ok(None) => CreateUpdate::Ask,
-                Ok(Some(target)) => CreateUpdate::Approve { target },
+                Ok(None) => ProtectedFilesAnswer::Ask,
+                Ok(Some(target)) => ProtectedFilesAnswer::Approve { target },
                 Err(message) => return report(Err(message)),
             };
             ControlRequest::WorkerCreate(crate::project::CreateRequest {
@@ -71,33 +67,21 @@ pub async fn run(config: &DaemonConfig, action: WorkerAction, json: bool) -> Exi
             path,
             force,
             with_children,
-            source_update,
-        } => {
-            let update = match source_update {
-                None => DeleteUpdate::Ask,
-                Some(SourceUpdateFlag::SkipSourceUpdate) => DeleteUpdate::Skip,
-                Some(SourceUpdateFlag::ApproveProtectedFiles(value)) => match sha(value) {
-                    Ok(target) => DeleteUpdate::Approve { target },
-                    Err(message) => return report(Err(message)),
-                },
-            };
-            ControlRequest::WorkerDelete {
-                path,
-                force,
-                with_children,
-                update,
-            }
-        }
+        } => ControlRequest::WorkerDelete {
+            path,
+            force,
+            with_children,
+        },
     };
     let response = match control(&config.socket, request).await {
         Ok(response) => response,
         Err(message) => return report(Err(message)),
     };
-    print(response, json, is_delete)
+    print(response, json)
 }
 
 /// Prints a worker command's response, as JSON or as lines, and returns its exit code.
-fn print(response: ControlResponse, json: bool, is_delete: bool) -> ExitCode {
+fn print(response: ControlResponse, json: bool) -> ExitCode {
     let code = match &response {
         ControlResponse::Worker { .. } | ControlResponse::Workers { .. } | ControlResponse::WorkerDeleted { .. } => {
             ExitCode::SUCCESS
@@ -133,12 +117,9 @@ fn print(response: ControlResponse, json: bool, is_delete: bool) -> ExitCode {
                 );
             }
         }
-        ControlResponse::WorkerDeleted { stopped, warning } => {
+        ControlResponse::WorkerDeleted { stopped } => {
             if stopped > 0 {
                 println!("stopped {stopped} session(s)");
-            }
-            if let Some(warning) = warning {
-                eprintln!("piton: {warning}");
             }
         }
         ControlResponse::WorkerRefused { refusal } => {
@@ -158,13 +139,8 @@ fn print(response: ControlResponse, json: bool, is_delete: bool) -> ExitCode {
                 eprintln!(
                     "  Approving lets Piton write exactly these files from {}; the rest of the update, hooks \
                      included, runs in the sandbox. To approve, run the command again with --approve-protected-files \
-                     {}{}",
-                    blocked.target,
-                    blocked.target,
-                    match is_delete {
-                        true => ", or with --skip-source-update to leave the source as it is",
-                        false => "",
-                    }
+                     {}",
+                    blocked.target, blocked.target
                 );
             }
         }

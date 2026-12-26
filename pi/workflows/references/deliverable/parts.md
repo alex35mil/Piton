@@ -28,7 +28,7 @@ A Task in parts ships several PRs from one issue, one after another. The issue s
 
 ### After a part merges
 
-[Shipping](./shipping.md) runs as for a Task through the merge, with one difference: the squash `commitTitle` summarizes the part's PR title. With the merged read, `ship_task` returns `record_task_part` and In Progress with Execution instead of Done and cleanup:
+[Shipping](./shipping.md) runs as for a Task through the merge, with one difference: the squash `commitTitle` summarizes the part's PR title. With the merged read, `ship_task` returns `record_task_part`, In Progress with Execution, and `update_source_branch` instead of Done and cleanup:
 
 1. `record_task_part` archives the part's `result.md` and review rounds under `parts/`, returns to the updated base, and deletes the local part branch. Never call `cleanup_delivery_branch` for a part.
 2. [Show the part on the issue](#show-parts-on-the-issue). When the fresh read showed Done, a tracker integration closed the issue on merge: report it in one line.

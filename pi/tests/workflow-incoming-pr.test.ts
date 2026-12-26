@@ -1005,8 +1005,9 @@ describe("ship_incoming_pr", () => {
             assert.ok(result.state === "ready", JSON.stringify(result))
             assert.deepEqual(
                 result.next.map((call) => call.tool),
-                [INCOMING_CHECKOUT_TOOLS.cleanup, "inspect_session_analysis"],
+                [INCOMING_CHECKOUT_TOOLS.cleanup, "update_source_branch", "inspect_session_analysis"],
             )
+            assert.deepEqual(result.next[1].arguments, { branch: merged.response.base.ref })
             assert.deepEqual(result.next[0].arguments.completion, { kind: "forgeOnly" })
         } finally {
             f.close()

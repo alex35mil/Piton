@@ -1,0 +1,1048 @@
+//! Deleting workers, for every caller. A deletion is accepted after quick local checks, kept, and carried out in the
+//! background: its sessions stop, its clone is moved aside (`project/deletion.rs`), and its files are removed once it
+//! left the list. The apps don't wait for it: the session list shows it, and a failure is a notification. The control
+//! socket and a session's agent run the same deletion and wait until the worker is gone.
+//!
+//! Deleting a parent's worker (an Epic's, a parent Task's) deletes its children's workers with it, nested parents'
+//! included: the parent's work is done, so theirs is too.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use super::{
+    Attention, Daemon,
+    route::{HeldSessions, RouteError},
+    workers::blocking,
+};
+use crate::{
+    notifications::Trigger,
+    project::{
+        Leftovers, WorkerInfo, WorkerRefusal,
+        deletion::{self, DeletionEvent, DeletionState, WorkerDeletion, WorkerSessions},
+    },
+    session::{self, ListedState, Placement, SessionKey, SessionStatus, StopReason, WorkerPlacement, lock},
+};
+
+/// A deleted worker: the sessions that were running in it and got stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deleted {
+    pub stopped: usize,
+}
+
+/// What a deletion being carried out came to; `None` while it goes on.
+pub type Outcome = Option<Result<Deleted>>;
+
+/// What asking for a deletion came to.
+#[derive(Debug)]
+pub enum Accepted {
+    /// It's being carried out, now or since an earlier request.
+    Deleting(watch::Receiver<Outcome>),
+    /// There's no such worker any more.
+    Gone,
+}
+
+/// What the apps' confirmation shows for a worker.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DeleteCheckReply {
+    Ready(Box<DeleteCheck>),
+    /// It's being deleted already.
+    Deleting,
+    Gone,
+}
+
+/// The deletions that aren't over, as saved, and the runs carrying them out, by the worker each was asked for.
+#[derive(Default)]
+pub(super) struct Deletions {
+    known: Vec<WorkerDeletion>,
+    running: HashMap<PathBuf, watch::Receiver<Outcome>>,
+}
+
+impl Deletions {
+    /// The run deleting the worker at `path`, as the one asked for or with its parent's.
+    fn running_for(&self, path: &Path) -> Option<watch::Receiver<Outcome>> {
+        self.known
+            .iter()
+            .find(|d| d.worker == path && matches!(d.state, DeletionState::Deleting))
+            .and_then(|d| self.running.get(&d.asked))
+            .cloned()
+    }
+
+    /// The deletion of the worker at `path` that failed.
+    fn failed(&self, path: &Path) -> Option<&WorkerDeletion> {
+        self.known
+            .iter()
+            .find(|d| d.worker == path && matches!(d.state, DeletionState::Failed { .. }))
+    }
+
+    /// What's left to do of the deletion of `asked`, in order: the deepest children first.
+    fn left_of(&self, asked: &Path) -> Vec<WorkerDeletion> {
+        let mut left: Vec<WorkerDeletion> = self
+            .known
+            .iter()
+            .filter(|d| d.asked == asked && matches!(d.state, DeletionState::Deleting))
+            .cloned()
+            .collect();
+        left.sort_by_key(|d| d.position);
+        left
+    }
+}
+
+/// How a worker deletion was agreed to.
+#[derive(Debug, Clone)]
+pub enum DeleteConsent {
+    /// The control socket and an agent's `delete_worker`: leftovers refuse unless `force`, and a parent's worker with
+    /// children's workers refuses unless `with_children` (the caller asked about them).
+    Leftovers { force: bool, with_children: bool },
+    /// The apps: the user saw `seen` (from [`Daemon::worker_delete_check`]) and confirmed it, with whether to delete the
+    /// worker's sessions too.
+    Confirmed { seen: DeleteSeen, sessions: WorkerSessions },
+}
+
+/// What a deletion's confirmation showed: the worker's contents, then each child worker's. A deletion whose workers
+/// differ from it is refused, so the user never deletes what they didn't see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteSeen {
+    #[serde(flatten)]
+    pub contents: SeenContents,
+    #[serde(default)]
+    pub children: Vec<SeenWorker>,
+}
+
+/// One child worker as its deletion's confirmation showed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenWorker {
+    pub path: PathBuf,
+    #[serde(flatten)]
+    pub contents: SeenContents,
+}
+
+/// What a confirmation showed in one worker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenContents {
+    pub sessions: Vec<SessionKey>,
+    /// The sessions shown doing something, a parent's chat's included: one that began since is a change.
+    pub busy: Vec<SessionKey>,
+    /// `Leftovers::fingerprint`.
+    pub leftovers: String,
+}
+
+/// What deleting a worker would do, for the apps' confirmation.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeleteCheck {
+    pub worker: DeleteCheckWorker,
+    /// Every session in the worker, with what the deletion does to it.
+    pub sessions: Vec<DeleteCheckSession>,
+    /// The parent's chat that runs in the worker (its item's), which moves to the project's History with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<DeleteCheckChat>,
+    pub leftovers: Leftovers,
+    /// A parent's children's workers (nested parents' included), deleted with it, each as its own check shows it.
+    pub children: Vec<DeleteCheckChild>,
+    /// What the confirmation sends back.
+    pub seen: DeleteSeen,
+}
+
+/// A child's worker deleted with its parent's.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeleteCheckChild {
+    pub worker: DeleteCheckWorker,
+    /// Its item's reference (`#12`), when the relations know it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// Its item isn't Done or Canceled as last kept: its work may not be finished.
+    pub unfinished: bool,
+    pub sessions: Vec<DeleteCheckSession>,
+    /// A child parent Task's chat, which moves to History with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<DeleteCheckChat>,
+    pub leftovers: Leftovers,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeleteCheckWorker {
+    pub name: String,
+    pub path: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// The parent's chat a worker deletion moves to History: its id, the name the apps show, and what its session is doing.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeleteCheckChat {
+    pub chat: crate::chat::ChatId,
+    pub name: String,
+    pub now: SessionNow,
+    #[serde(skip)]
+    pub session: Option<SessionKey>,
+}
+
+/// A session in a worker being deleted.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeleteCheckSession {
+    pub key: SessionKey,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub now: SessionNow,
+    pub fate: SessionFate,
+}
+
+/// What a session in the worker is doing. Whatever runs is stopped first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionNow {
+    /// Its steps run: a first run, or a resume.
+    Starting,
+    /// Its pi runs and does nothing.
+    Idle,
+    Working,
+    /// It asks the user something.
+    NeedsInput,
+    Stopping,
+    /// Nothing of it runs: it stopped, it couldn't start, or a chat has no session yet.
+    Stopped,
+}
+
+impl SessionNow {
+    fn of(state: &ListedState) -> Self {
+        match state {
+            ListedState::Creating { .. } => SessionNow::Starting,
+            ListedState::Live { live } => match live.status {
+                SessionStatus::Idle => SessionNow::Idle,
+                SessionStatus::Working => SessionNow::Working,
+                SessionStatus::NeedsInput => SessionNow::NeedsInput,
+                SessionStatus::Stopping => SessionNow::Stopping,
+            },
+            ListedState::Deleting => SessionNow::Stopping,
+            ListedState::Failed { .. } | ListedState::Stopped | ListedState::DeleteFailed { .. } => SessionNow::Stopped,
+        }
+    }
+
+    /// Whether deleting the worker interrupts it.
+    fn busy(self) -> bool {
+        match self {
+            SessionNow::Starting | SessionNow::Working | SessionNow::NeedsInput | SessionNow::Stopping => true,
+            SessionNow::Idle | SessionNow::Stopped => false,
+        }
+    }
+}
+
+/// What deleting the worker does to one of its sessions (without "delete sessions too").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionFate {
+    /// Its conversation is kept in the project's History.
+    Archived,
+    /// It has no conversation (a first run that never saved one): removed.
+    Removed,
+}
+
+/// What a deletion finds in one worker: what its confirmation shows, and what's checked again when it's confirmed.
+struct WorkerContents {
+    sessions: Vec<DeleteCheckSession>,
+    chat: Option<DeleteCheckChat>,
+    leftovers: Leftovers,
+}
+
+impl WorkerContents {
+    fn seen(&self) -> SeenContents {
+        let chat = self.chat.iter().filter_map(|chat| Some((chat.session?, chat.now)));
+        SeenContents {
+            sessions: self.sessions.iter().map(|s| s.key).collect(),
+            busy: self
+                .sessions
+                .iter()
+                .map(|s| (s.key, s.now))
+                .chain(chat)
+                .filter(|(_, now)| now.busy())
+                .map(|(key, _)| key)
+                .collect(),
+            leftovers: self.leftovers.fingerprint.clone(),
+        }
+    }
+}
+
+impl SeenContents {
+    /// Whether the user saw everything `now` has: the same sessions and leftovers, and no session busy that wasn't. One
+    /// that finished since is no surprise.
+    fn covers(&self, now: &SeenContents) -> bool {
+        let sorted = |keys: &[SessionKey]| keys.iter().copied().collect::<BTreeSet<_>>();
+        sorted(&self.sessions) == sorted(&now.sessions)
+            && now.busy.iter().all(|key| self.busy.contains(key))
+            && self.leftovers == now.leftovers
+    }
+}
+
+type Result<T> = std::result::Result<T, WorkerRefusal>;
+
+impl Daemon {
+    /// Reads the deletions that weren't over when the daemon stopped. Before the sessions: one whose worker is being
+    /// deleted isn't resumed.
+    pub(super) fn load_deletions(&self) -> std::result::Result<(), crate::state::StateError> {
+        let known = lock(&self.state).worker_deletions()?;
+        lock(&self.deletions).known = known;
+        Ok(())
+    }
+
+    /// Goes on with the deletions the daemon's stop interrupted.
+    pub(super) fn continue_deletions(self: &Arc<Self>) {
+        let mut deletions = lock(&self.deletions);
+        let mut asked = BTreeSet::new();
+        for deletion in deletions.known.clone() {
+            match &deletion.state {
+                DeletionState::Deleting => {
+                    asked.insert(deletion.asked);
+                }
+                DeletionState::Clearing => self.clear_later(deletion),
+                // Removed by hand since: nothing is left to say about it.
+                DeletionState::Failed { .. } if !deletion.worker.is_dir() => {
+                    self.forget_deletion(&mut deletions, &deletion.aside);
+                }
+                DeletionState::Failed { .. } => {}
+            }
+        }
+        for asked in asked {
+            crate::log!("worker {}: going on with its deletion", asked.display());
+            self.start_deletion(&mut deletions, asked);
+        }
+    }
+
+    /// Deletes a worker and waits until it's gone; its files may still be going.
+    pub async fn delete_worker(self: &Arc<Self>, path: PathBuf, consent: DeleteConsent) -> Result<Deleted> {
+        let mut outcome = match self.accept_deletion(path, consent).await? {
+            Accepted::Deleting(outcome) => outcome,
+            // Deleted already, from another client say: what was asked for.
+            Accepted::Gone => return Ok(Deleted { stopped: 0 }),
+        };
+        let done = outcome.wait_for(Option::is_some).await.map(|done| done.clone());
+        match done {
+            Ok(Some(done)) => done,
+            Ok(None) | Err(_) => Err(WorkerRefusal::Failed {
+                message: "the daemon stopped before the deletion ended".into(),
+            }),
+        }
+    }
+
+    /// Checks a deletion and starts it in the background. It only looks at this Mac's files and records: it never waits
+    /// for the source's lock, a session's running step, or the network. Asking again while it goes on joins it.
+    pub async fn accept_deletion(self: &Arc<Self>, path: PathBuf, consent: DeleteConsent) -> Result<Accepted> {
+        if crate::project::gone_worker_source(&path).is_some() {
+            return Ok(Accepted::Gone);
+        }
+        match self.check_and_start(path.clone(), consent).await {
+            Ok(running) => Ok(Accepted::Deleting(running)),
+            // The checks may have met an earlier request's deletion on its way: what counts is where that is now.
+            Err(refusal) => match self.running_deletion(&canonical(&path)) {
+                Some(running) => Ok(Accepted::Deleting(running)),
+                None if crate::project::gone_worker_source(&path).is_some() => Ok(Accepted::Gone),
+                None => Err(refusal),
+            },
+        }
+    }
+
+    async fn check_and_start(
+        self: &Arc<Self>,
+        path: PathBuf,
+        consent: DeleteConsent,
+    ) -> Result<watch::Receiver<Outcome>> {
+        let began = Instant::now();
+        let daemon = self.clone();
+        let worker = blocking(move || daemon.worker_info(&path)).await?;
+        if let Some(running) = self.running_deletion(&worker.path) {
+            return Ok(running);
+        }
+        let children = self.child_workers(&worker).await?;
+        let (force, sessions) = match &consent {
+            DeleteConsent::Leftovers { force, with_children } => {
+                if !children.is_empty() && !with_children {
+                    return Err(WorkerRefusal::HasChildren {
+                        path: worker.path.clone(),
+                        children: children.iter().map(ChildWorker::line).collect(),
+                    });
+                }
+                (*force, WorkerSessions::Archive)
+            }
+            DeleteConsent::Confirmed { seen, sessions } => {
+                if seen.children.len() != children.len() {
+                    return Err(WorkerRefusal::Changed { path: worker.path });
+                }
+                (true, *sessions)
+            }
+        };
+        let asked = worker.path.clone();
+        let targets = children
+            .into_iter()
+            .map(|child| (child.worker, DeleteRole::Child))
+            .chain(std::iter::once((worker, DeleteRole::Parent)));
+        let now = session::now_ms();
+        let mut accepted = Vec::new();
+        for (position, (target, role)) in targets.enumerate() {
+            let name = worker_name(&target)?;
+            if let DeleteConsent::Confirmed { seen, .. } = &consent {
+                self.check_seen(&target, &name, role, seen).await?;
+            }
+            let target = blocking(move || crate::project::check_removable(&target, force).map(|()| target)).await?;
+            let aside = deletion::aside_of(&target.path, now).ok_or_else(|| WorkerRefusal::NotAWorker {
+                path: target.path.clone(),
+            })?;
+            accepted.push(WorkerDeletion {
+                worker: target.path,
+                source: target.source,
+                name,
+                item: target.item_id,
+                aside,
+                asked: asked.clone(),
+                position,
+                force,
+                sessions,
+                state: DeletionState::Deleting,
+            });
+        }
+        // mise, for the workers' trust, enabled but not installed refuses the deletion.
+        self.worker_mise()?;
+
+        let mut deletions = lock(&self.deletions);
+        // Another request may have been accepted meanwhile.
+        if let Some(running) = deletions.running_for(&asked) {
+            return Ok(running);
+        }
+        // A child being deleted on its own goes on so.
+        accepted.retain(|d| deletions.running_for(&d.worker).is_none());
+        for deletion in &accepted {
+            if let Err(e) = lock(&self.state).put_worker_deletion(deletion) {
+                for saved in &accepted {
+                    self.forget_deletion(&mut deletions, &saved.aside);
+                }
+                return Err(WorkerRefusal::Failed { message: e.to_string() });
+            }
+        }
+        for deletion in &accepted {
+            // An earlier try that failed is over.
+            if let Some(aside) = deletions.failed(&deletion.worker).map(|d| d.aside.clone()) {
+                self.forget_deletion(&mut deletions, &aside);
+            }
+            deletions.known.push(deletion.clone());
+        }
+        crate::log!(
+            "worker {}: deletion accepted, {} worker(s) ({}ms)",
+            asked.display(),
+            accepted.len(),
+            began.elapsed().as_millis()
+        );
+        let running = self.start_deletion(&mut deletions, asked);
+        drop(deletions);
+        let _ = self.list_changed.send(());
+        Ok(running)
+    }
+
+    /// The user keeps a worker whose deletion failed: its sessions are as they were, stopped. Nothing to do for any
+    /// other.
+    pub fn keep_worker(&self, path: &Path) {
+        let path = &canonical(path);
+        let mut deletions = lock(&self.deletions);
+        let Some(aside) = deletions.failed(path).map(|d| d.aside.clone()) else {
+            return;
+        };
+        self.forget_deletion(&mut deletions, &aside);
+        drop(deletions);
+        crate::log!("worker {}: kept after its deletion failed", path.display());
+        let _ = self.list_changed.send(());
+    }
+
+    /// The user runs something in `project`'s worker `name`: refused while it's being deleted. After a deletion that
+    /// failed, using the worker keeps it.
+    pub(super) fn enter_worker(&self, project: &Path, name: &str) -> std::result::Result<(), RouteError> {
+        let Some(deletion) = self.worker_deletion(project, name) else {
+            return Ok(());
+        };
+        match deletion.state {
+            DeletionState::Deleting => Err(RouteError::WrongState {
+                state: "deleting",
+                message: format!("the worker {name} is being deleted"),
+            }),
+            DeletionState::Failed { .. } => {
+                self.keep_worker(&deletion.worker);
+                Ok(())
+            }
+            DeletionState::Clearing => Ok(()),
+        }
+    }
+
+    /// [`Daemon::enter_worker`], for the worker session `key` is in.
+    pub(super) fn enter_session_worker(&self, key: SessionKey) -> std::result::Result<(), RouteError> {
+        match self.records.get(key) {
+            Some(session::Record {
+                project,
+                placement:
+                    Placement::Worker {
+                        worker: WorkerPlacement::Active { name, .. },
+                    },
+                ..
+            }) => self.enter_worker(&project, &name),
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    /// The deletion of `project`'s worker `name` while the worker is there: going on, or failed. One whose files are
+    /// still being removed isn't it: its name is free, and a new worker may have it.
+    fn worker_deletion(&self, project: &Path, name: &str) -> Option<WorkerDeletion> {
+        lock(&self.deletions)
+            .known
+            .iter()
+            .filter(|d| match d.state {
+                DeletionState::Deleting | DeletionState::Failed { .. } => true,
+                DeletionState::Clearing => false,
+            })
+            .find(|d| d.source == project && d.name == name)
+            .cloned()
+    }
+
+    /// The deletion of the worker a session is in, while the worker is there.
+    pub(super) fn session_deletion(&self, record: &session::Record) -> Option<DeletionState> {
+        match &record.placement {
+            Placement::Worker {
+                worker: WorkerPlacement::Active { name, .. },
+            } => self.worker_deletion(&record.project, name).map(|d| d.state),
+            Placement::Source { .. }
+            | Placement::Worker {
+                worker: WorkerPlacement::Pending { .. } | WorkerPlacement::Archived { .. },
+            } => None,
+        }
+    }
+
+    /// Whether the worker at `path` is being deleted.
+    pub(super) fn deleting(&self, path: &Path) -> bool {
+        self.running_deletion(&canonical(path)).is_some()
+    }
+
+    fn running_deletion(&self, path: &Path) -> Option<watch::Receiver<Outcome>> {
+        lock(&self.deletions).running_for(path)
+    }
+
+    fn start_deletion(self: &Arc<Self>, deletions: &mut Deletions, asked: PathBuf) -> watch::Receiver<Outcome> {
+        let (done, running) = watch::channel(None);
+        deletions.running.insert(asked.clone(), running.clone());
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            let began = Instant::now();
+            let outcome = daemon.carry_out(&asked).await;
+            let took = began.elapsed().as_millis();
+            match &outcome {
+                Ok(Deleted { stopped }) => crate::log!(
+                    "worker {}: deleted, {stopped} session(s) stopped ({took}ms)",
+                    asked.display()
+                ),
+                Err(e) => crate::log!("worker {}: not deleted ({took}ms): {e}", asked.display()),
+            }
+            lock(&daemon.deletions).running.remove(&asked);
+            done.send_replace(Some(outcome));
+            let _ = daemon.list_changed.send(());
+        });
+        running
+    }
+
+    /// Carries out the deletion of `asked` and the workers that go with it. The first failure ends it: the workers not
+    /// reached yet stay, their sessions stopped.
+    async fn carry_out(self: &Arc<Self>, asked: &Path) -> Result<Deleted> {
+        let targets = lock(&self.deletions).left_of(asked);
+        // The pis first, so a launch going on ends soon; then each session's lock, so no step runs in a worker that's
+        // moved; then any pi such a step still started. Nothing new launches there (`enter_worker`, the launch step).
+        let mut stopped = self.stop_sessions_in(&targets).await;
+        let mut held = Vec::new();
+        for target in &targets {
+            held.push(self.hold_worker_sessions(&target.source, &target.name).await);
+        }
+        stopped += self.stop_sessions_in(&targets).await;
+        // Work a session left behind while it stopped refuses, as before it was accepted: nothing is touched yet.
+        // One moved already, before a restart, has nothing to check.
+        for target in targets.iter().filter(|t| t.worker.is_dir()) {
+            let (path, force) = (target.worker.clone(), target.force);
+            if let Err(refusal) = blocking(move || crate::project::refuse_leftovers(&path, force)).await {
+                self.end_deletion(asked, None);
+                return Err(refusal);
+            }
+        }
+        let mise = match self.worker_mise() {
+            Ok(mise) => mise.map(Arc::new),
+            Err(refusal) => return Err(self.deletion_failed(asked, refusal.to_string())),
+        };
+        for (target, held) in targets.into_iter().zip(held) {
+            let began = Instant::now();
+            let moved = tokio::task::spawn_blocking({
+                let (worker, aside, mise) = (target.worker.clone(), target.aside.clone(), mise.clone());
+                move || deletion::move_aside(&worker, &aside, mise.as_deref())
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            if let Err(message) = moved {
+                let message = match target.worker == asked {
+                    true => message,
+                    false => format!("the child worker {} wasn't deleted: {message}", target.name),
+                };
+                return Err(self.deletion_failed(asked, message));
+            }
+            crate::log!(
+                "worker {}: moved aside ({}ms)",
+                target.worker.display(),
+                began.elapsed().as_millis()
+            );
+            self.worker_gone(target, held);
+        }
+        Ok(Deleted { stopped })
+    }
+
+    /// The worker's folder isn't there any more: its row goes, its sessions are archived or deleted, a parent's chat
+    /// goes to its project's History, and its files are removed. Done again after a restart, it changes nothing.
+    fn worker_gone(self: &Arc<Self>, mut target: WorkerDeletion, held: HeldSessions) {
+        // The parent's work is done: its chat goes with the worker's sessions.
+        let retiring = self.worker_parent_chat(&target.source, target.item.as_deref());
+        self.worker_deleted(&target.worker);
+        self.archive_worker_sessions(&target.name, held, target.sessions);
+        if let Some(chat) = retiring {
+            self.retire_chat(chat);
+        }
+        match target.state.next(DeletionEvent::MovedAside) {
+            Ok(state) => target.state = state,
+            Err(e) => crate::log!("worker {}: {e}", target.worker.display()),
+        }
+        self.save_deletion(&mut lock(&self.deletions), &target);
+        let _ = self.list_changed.send(());
+        self.clear_later(target);
+    }
+
+    /// Removes a gone worker's files in the background. What can't be removed is tried again at the next start.
+    fn clear_later(self: &Arc<Self>, deletion: WorkerDeletion) {
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            let began = Instant::now();
+            let worker = deletion.worker.display();
+            let aside = deletion.aside.clone();
+            let cleared = tokio::task::spawn_blocking(move || deletion::clear(&aside).map_err(|e| e.to_string()))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            if let Err(e) = cleared {
+                let aside = deletion.aside.display();
+                crate::log!("worker {worker}: its files stay in {aside} until the next start: {e}");
+                return;
+            }
+            crate::log!("worker {worker}: files removed ({}ms)", began.elapsed().as_millis());
+            daemon.forget_deletion(&mut lock(&daemon.deletions), &deletion.aside);
+            // A creation there may just have made the folder this removes when it's empty.
+            let _held = daemon.worker_locks.hold(&deletion.source).await;
+            let aside = deletion.aside.clone();
+            let _ = tokio::task::spawn_blocking(move || deletion::tidy(&aside)).await;
+        });
+    }
+
+    /// The deletion of `asked` failed: its worker says so until the user keeps it or deletes it again, and they're told.
+    fn deletion_failed(self: &Arc<Self>, asked: &Path, message: String) -> WorkerRefusal {
+        let failed = self.end_deletion(asked, Some(&message));
+        if let Some(key) = failed.and_then(|deletion| self.deletion_session(&deletion)) {
+            let trigger = Trigger::DeleteFailed {
+                message: message.clone(),
+            };
+            self.attention(key, Attention::Happened(trigger));
+        }
+        WorkerRefusal::Failed { message }
+    }
+
+    /// Ends the deletion of `asked` with the workers that are still there: they stay. With a `failure`, the one asked
+    /// for keeps it, and that deletion is the answer.
+    fn end_deletion(&self, asked: &Path, failure: Option<&str>) -> Option<WorkerDeletion> {
+        let mut deletions = lock(&self.deletions);
+        let mut failed = None;
+        for mut deletion in deletions.left_of(asked) {
+            match failure {
+                Some(message) if deletion.worker == asked => {
+                    let event = DeletionEvent::Failed {
+                        message: message.to_string(),
+                    };
+                    match deletion.state.next(event) {
+                        Ok(state) => deletion.state = state,
+                        Err(e) => crate::log!("worker {}: {e}", asked.display()),
+                    }
+                    self.save_deletion(&mut deletions, &deletion);
+                    failed = Some(deletion);
+                }
+                Some(_) | None => self.forget_deletion(&mut deletions, &deletion.aside),
+            }
+        }
+        failed
+    }
+
+    /// The session a failed deletion is told in: a parent's chat's when it runs in the worker, else the worker's most
+    /// recently active one.
+    fn deletion_session(&self, deletion: &WorkerDeletion) -> Option<SessionKey> {
+        let mut there: Vec<session::Record> = self
+            .records
+            .in_worker(&deletion.source, &deletion.name)
+            .into_iter()
+            .filter(|r| r.workspace().is_some())
+            .collect();
+        there.sort_by_key(|r| (!standalone(r), r.message_at, r.updated_at, r.key));
+        there.last().map(|r| r.key)
+    }
+
+    /// Stops every pi in the workers or in a folder inside them, at once; how many there were.
+    async fn stop_sessions_in(&self, targets: &[WorkerDeletion]) -> usize {
+        let handles: Vec<_> = lock(&self.sessions)
+            .values()
+            .filter(|s| {
+                let workspace = s.snapshot().workspace;
+                targets.iter().any(|t| workspace.starts_with(&t.worker))
+            })
+            .cloned()
+            .collect();
+        let count = handles.len();
+        let mut stops = tokio::task::JoinSet::new();
+        for handle in handles {
+            stops.spawn(async move {
+                let began = Instant::now();
+                handle.stop(StopReason::Requested).await;
+                let took = began.elapsed().as_millis();
+                crate::log!("session {}: stopped for its worker's deletion ({took}ms)", handle.key);
+            });
+        }
+        while stops.join_next().await.is_some() {}
+        count
+    }
+
+    /// Replaces what's known of a deletion. A failed write is logged: this run goes on with what it knows.
+    fn save_deletion(&self, deletions: &mut Deletions, deletion: &WorkerDeletion) {
+        if let Some(known) = deletions.known.iter_mut().find(|d| d.aside == deletion.aside) {
+            *known = deletion.clone();
+        }
+        if let Err(e) = lock(&self.state).put_worker_deletion(deletion) {
+            crate::log!("worker {}: can't save its deletion: {e}", deletion.worker.display());
+        }
+    }
+
+    fn forget_deletion(&self, deletions: &mut Deletions, aside: &Path) {
+        deletions.known.retain(|d| d.aside != aside);
+        if let Err(e) = lock(&self.state).drop_worker_deletion(aside) {
+            crate::log!("{}: can't forget its deletion: {e}", aside.display());
+        }
+    }
+
+    /// What the apps' confirmation shows for the worker at `path`.
+    pub async fn worker_delete_reply(self: &Arc<Self>, path: PathBuf) -> Result<DeleteCheckReply> {
+        if crate::project::gone_worker_source(&path).is_some() {
+            return Ok(DeleteCheckReply::Gone);
+        }
+        if self.deleting(&path) {
+            return Ok(DeleteCheckReply::Deleting);
+        }
+        match self.worker_delete_check(path.clone()).await {
+            Ok(check) => Ok(DeleteCheckReply::Ready(Box::new(check))),
+            // Deleted while it was looked at.
+            Err(_) if crate::project::gone_worker_source(&path).is_some() => Ok(DeleteCheckReply::Gone),
+            Err(refusal) => Err(refusal),
+        }
+    }
+
+    /// What deleting the worker at `path` would do: its sessions and the work it would lose, and each of its children's
+    /// workers deleted with it (a parent's).
+    pub async fn worker_delete_check(self: &Arc<Self>, path: PathBuf) -> Result<DeleteCheck> {
+        let daemon = self.clone();
+        let worker = blocking(move || daemon.worker_info(&path)).await?;
+        let name = worker_name(&worker)?;
+        let contents = self.worker_contents(&worker, &name).await?;
+        let mut seen = DeleteSeen {
+            contents: contents.seen(),
+            children: Vec::new(),
+        };
+        let mut children = Vec::new();
+        for child in self.child_workers(&worker).await? {
+            let name = worker_name(&child.worker)?;
+            let contents = self.worker_contents(&child.worker, &name).await?;
+            seen.children.push(SeenWorker {
+                path: child.worker.path.clone(),
+                contents: contents.seen(),
+            });
+            children.push(DeleteCheckChild {
+                chat: contents.chat,
+                sessions: contents.sessions,
+                leftovers: contents.leftovers,
+                reference: child.reference,
+                unfinished: child.unfinished,
+                worker: DeleteCheckWorker {
+                    name,
+                    path: child.worker.path,
+                    label: Some(child.worker.label).filter(|l| !l.is_empty()),
+                },
+            });
+        }
+        Ok(DeleteCheck {
+            worker: DeleteCheckWorker {
+                name,
+                path: worker.path,
+                label: Some(worker.label).filter(|l| !l.is_empty()),
+            },
+            sessions: contents.sessions,
+            chat: contents.chat,
+            leftovers: contents.leftovers,
+            children,
+            seen,
+        })
+    }
+
+    async fn worker_contents(&self, worker: &WorkerInfo, name: &str) -> Result<WorkerContents> {
+        let path = worker.path.clone();
+        let leftovers = blocking(move || Ok(crate::project::worker_leftovers(&path))).await?;
+        Ok(WorkerContents {
+            sessions: self.delete_check_sessions(worker, name),
+            chat: self.delete_check_chat(worker),
+            leftovers,
+        })
+    }
+
+    /// What session `key` is doing, as the session list shows it.
+    fn session_now(&self, key: SessionKey) -> SessionNow {
+        self.session_entry(key)
+            .map_or(SessionNow::Stopped, |entry| SessionNow::of(&entry.state))
+    }
+
+    /// The parent's chat that runs in `worker`, as a deletion's check names it.
+    fn delete_check_chat(&self, worker: &WorkerInfo) -> Option<DeleteCheckChat> {
+        self.worker_parent_chat(&worker.source, worker.item_id.as_deref())
+            .map(|chat| DeleteCheckChat {
+                chat: chat.id,
+                name: crate::daemon::chats::chat_name(&chat.scope),
+                now: chat.session.map_or(SessionNow::Stopped, |key| self.session_now(key)),
+                session: chat.session,
+            })
+    }
+
+    /// The user's sessions in `worker`, with what its deletion does to each. A chat's own session is the chat's: it goes
+    /// to History with it, never deleted with the worker's.
+    fn delete_check_sessions(&self, worker: &WorkerInfo, name: &str) -> Vec<DeleteCheckSession> {
+        self.records
+            .in_worker(&worker.source, name)
+            .into_iter()
+            .filter(standalone)
+            .filter(|record| match record.placement {
+                Placement::Worker {
+                    worker: WorkerPlacement::Archived { .. },
+                } => false,
+                Placement::Source { .. } | Placement::Worker { .. } => true,
+            })
+            .map(|record| DeleteCheckSession {
+                now: self.session_now(record.key),
+                fate: match record.placement.file() {
+                    Some(_) => SessionFate::Archived,
+                    None => SessionFate::Removed,
+                },
+                key: record.key,
+                title: record.title,
+            })
+            .collect()
+    }
+
+    /// The workers of `worker`'s item's children, when it's a parent's: every child item the relations record under it
+    /// (a nested parent Task's children too), each that has a worker of the same source, deepest first.
+    async fn child_workers(self: &Arc<Self>, worker: &WorkerInfo) -> Result<Vec<ChildWorker>> {
+        let Some(item) = worker
+            .item_id
+            .as_deref()
+            .and_then(crate::relations::TrackerItemId::parse)
+        else {
+            return Ok(Vec::new());
+        };
+        let parents = self.parents(&worker.source);
+        let daemon = self.clone();
+        let from = worker.source.clone();
+        let workers = blocking(move || daemon.source_workers(&from)).await?;
+        let mut found = Vec::new();
+        collect_children(&item, &parents, &mut Vec::new(), &mut found);
+        Ok(found
+            .into_iter()
+            .filter_map(|child| {
+                let id = child.to_string();
+                let worker = workers
+                    .iter()
+                    .find(|w| w.item_id.as_deref() == Some(id.as_str()))?
+                    .clone();
+                let kept = self.kept_tracker_item(&child);
+                let unfinished = match kept
+                    .as_ref()
+                    .and_then(|view| view.status.as_ref())
+                    .map(|kept| &kept.value)
+                {
+                    Some(crate::relations::TrackerItemStatus::Lifecycle {
+                        lifecycle: crate::relations::Lifecycle::Done | crate::relations::Lifecycle::Canceled,
+                    }) => false,
+                    Some(crate::relations::TrackerItemStatus::Lifecycle {
+                        lifecycle:
+                            crate::relations::Lifecycle::Backlog
+                            | crate::relations::Lifecycle::Todo
+                            | crate::relations::Lifecycle::InProgress
+                            | crate::relations::Lifecycle::InReview,
+                    })
+                    | Some(crate::relations::TrackerItemStatus::Unmapped { .. })
+                    | None => true,
+                };
+                Some(ChildWorker {
+                    worker,
+                    reference: kept.and_then(|view| view.item.reference),
+                    unfinished,
+                })
+            })
+            .collect())
+    }
+
+    /// Refuses a confirmed deletion when a worker changed since the user saw it: the parent's (`role`) against `seen`
+    /// itself, a child's against its entry. A child's worker the confirmation didn't show is a change.
+    async fn check_seen(&self, worker: &WorkerInfo, name: &str, role: DeleteRole, seen: &DeleteSeen) -> Result<()> {
+        let shown = match role {
+            DeleteRole::Parent => Some(&seen.contents),
+            DeleteRole::Child => seen
+                .children
+                .iter()
+                .find(|child| child.path == worker.path)
+                .map(|child| &child.contents),
+        };
+        let now = self.worker_contents(worker, name).await?.seen();
+        match shown {
+            Some(shown) if shown.covers(&now) => Ok(()),
+            Some(_) | None => Err(WorkerRefusal::Changed {
+                path: worker.path.clone(),
+            }),
+        }
+    }
+}
+
+/// `path` as the deletions name it.
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Which worker of a deletion a check is about: the one the user asked to delete, or one of its children's.
+#[derive(Debug, Clone, Copy)]
+enum DeleteRole {
+    Parent,
+    Child,
+}
+
+/// A child's worker found under a parent's.
+struct ChildWorker {
+    worker: WorkerInfo,
+    reference: Option<String>,
+    /// Its item isn't Done or Canceled as last kept.
+    unfinished: bool,
+}
+
+impl ChildWorker {
+    /// How a refusal names it: its item's reference and its worker's folder, and whether its work may be unfinished.
+    fn line(&self) -> String {
+        let name = self
+            .worker
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let reference = self.reference.as_deref().map(|r| format!("{r} ")).unwrap_or_default();
+        match self.unfinished {
+            true => format!("{reference}{name} (not done)"),
+            false => format!("{reference}{name}"),
+        }
+    }
+}
+
+/// Adds `item`'s children to `found`, each nested parent's children before the parent itself, so a deletion removes the
+/// deepest first. `seen` guards against a cycle in the records.
+fn collect_children(
+    item: &crate::relations::TrackerItemId,
+    parents: &[crate::relations::ParentRecord],
+    seen: &mut Vec<crate::relations::TrackerItemId>,
+    found: &mut Vec<crate::relations::TrackerItemId>,
+) {
+    if seen.contains(item) {
+        return;
+    }
+    seen.push(item.clone());
+    let Some(parent) = parents.iter().find(|p| &p.item == item) else {
+        return;
+    };
+    for child in &parent.children {
+        collect_children(child, parents, seen, found);
+        if !found.contains(child) && child != item {
+            found.push(child.clone());
+        }
+    }
+}
+
+/// Whether a record is the user's own session, not a chat's: only those are in a deletion's confirmation.
+fn standalone(record: &crate::session::Record) -> bool {
+    match record.owner {
+        crate::session::Owner::Standalone => true,
+        crate::session::Owner::Chat { .. } => false,
+    }
+}
+
+/// A worker's folder name: its name in its sessions.
+fn worker_name(worker: &WorkerInfo) -> Result<String> {
+    worker
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| WorkerRefusal::NotAWorker {
+            path: worker.path.clone(),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A confirmation holds while nothing the user didn't see is there: a session that began working is a change, one
+    /// that finished isn't.
+    #[test]
+    fn a_confirmation_covers_what_it_showed() {
+        let contents = |sessions: &[SessionKey], busy: &[SessionKey], leftovers: &str| SeenContents {
+            sessions: sessions.to_vec(),
+            busy: busy.to_vec(),
+            leftovers: leftovers.into(),
+        };
+        let shown = contents(&[1, 2], &[2], "a");
+        assert!(shown.covers(&contents(&[2, 1], &[2], "a")));
+        assert!(shown.covers(&contents(&[1, 2], &[], "a")), "it finished");
+        assert!(!shown.covers(&contents(&[1, 2], &[1, 2], "a")), "another began");
+        assert!(!shown.covers(&contents(&[1, 2, 3], &[2], "a")), "a new session");
+        assert!(!shown.covers(&contents(&[1], &[], "a")), "one left");
+        assert!(!shown.covers(&contents(&[1, 2], &[2], "b")), "other work");
+    }
+
+    /// A parent's children, a nested parent Task's before the nested parent, and none for an item that isn't a parent.
+    #[test]
+    fn a_parents_children_deepest_first() {
+        let id = |n: u64| crate::relations::TrackerItemId::parse(&format!("github:o/r#{n}")).unwrap();
+        let parent = |n: u64, kind, children: Vec<u64>| crate::relations::ParentRecord {
+            item: id(n),
+            reference: Some(format!("#{n}")),
+            title: "P".into(),
+            kind,
+            children: children.into_iter().map(id).collect(),
+            status: None,
+        };
+        // Epic #10: Task #11 and parent Task #12, whose children are #13 and #14.
+        let parents = [
+            parent(10, crate::relations::ParentKind::Epic, vec![11, 12]),
+            parent(12, crate::relations::ParentKind::Task, vec![13, 14]),
+        ];
+        let children = |n| {
+            let mut found = Vec::new();
+            collect_children(&id(n), &parents, &mut Vec::new(), &mut found);
+            found
+        };
+        assert_eq!(children(10), [id(11), id(13), id(14), id(12)]);
+        assert_eq!(children(12), [id(13), id(14)]);
+        assert!(children(11).is_empty(), "a Task isn't a parent");
+    }
+}

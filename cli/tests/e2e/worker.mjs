@@ -4,7 +4,7 @@
 // The sandboxed launch is checked here through `piton sandbox show|why`, the daemon's own resolver. Launching it, and
 // what runs in the source's sandbox, need the host: worker-host.mjs.
 import { execFileSync } from "node:child_process";
-import { writeFileSync, readFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
+import { chmodSync, writeFileSync, readFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -67,6 +67,11 @@ await runTests({
         assert.equal(deleted.code, 0, deleted.err);
         assert.equal(deleted.json.stopped, 0);
         assert.ok(!existsSync(worker));
+        // Deleted already (from another client, say): done, not a refusal. Any other missing path still refuses.
+        const again = await cli(ctx, ["worker", "delete", worker, "--json"]);
+        assert.deepEqual([again.code, again.json], [0, { type: "worker_deleted", stopped: 0 }], again.err);
+        const wrong = await cli(ctx, ["worker", "delete", join(ctx.dir, "nowhere"), "--json"]);
+        assert.equal(wrong.json.refusal.kind, "not_a_worker");
         assert.ok(existsSync(join(ctx.source, ".piton/.local")), "source's artifacts survive");
         const after = await cli(ctx, ["ls", "--json"]);
         assert.equal(after.json.length, 0);
@@ -103,9 +108,9 @@ await runTests({
         assert.equal(git(ctx.source, "status", "--porcelain"), status, "and its changes");
     },
 
-    // A new worker's reset and the source's fast-forward after a deletion run in sandboxes that can't write protected
-    // files: an update that changes them waits for the user's approval of that exact commit, before anything changes.
-    async "an update that changes protected files asks first"(ctx) {
+    // A new worker's reset and the source's update after shipping run in sandboxes that can't write protected files: an
+    // update that changes them waits for the user's approval of that exact commit, before anything changes.
+    async "an update that changes protected files asks first, and deleting never updates the source"(ctx) {
         const upstream = join(ctx.dir, "upstream");
         execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), upstream]);
         git(upstream, "config", "user.email", "t@t");
@@ -150,19 +155,24 @@ await runTests({
         assert.equal(readFileSync(join(approved.json.worker.path, ".pi/settings.json"), "utf8"), "{}\n");
         assert.equal(head(), before, "the source still hasn't moved");
 
-        // Deleting fast-forwards the source, which changes its protected files: asked too, before deleting.
-        const worker = one.json.worker.path;
-        const asked = await cli(ctx, ["worker", "delete", worker, "--json"]);
-        assert.equal(asked.json.refusal.kind, "protected_files_update");
-        assert.equal(asked.json.refusal.into.kind, "source");
-        assert.ok(existsSync(worker), "nothing deleted before the answer");
-        const skipped = await cli(ctx, ["worker", "delete", worker, "--skip-source-update", "--json"]);
-        assert.equal(skipped.code, 0, skipped.err);
-        assert.ok(!existsSync(worker));
+        // Deleting asks nothing about the source and leaves it where it is.
+        for (const worker of [one.json.worker.path, approved.json.worker.path]) {
+            const deleted = await cli(ctx, ["worker", "delete", worker, "--json"]);
+            assert.equal(deleted.code, 0, deleted.err);
+            assert.ok(!existsSync(worker));
+        }
         assert.equal(head(), before);
-        const updated = await cli(ctx, ["worker", "delete", approved.json.worker.path, "--approve-protected-files", target, "--json"]);
-        assert.equal(updated.code, 0, updated.err);
-        assert.equal(head(), target, "deleting updated the source");
+
+        // Shipping updates it, from a session: a branch no record names is left alone, and protected files are asked
+        // about in that session. (Git runs in the source's sandbox: worker-host.mjs has the update itself.)
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { token, relay } = await piSession(c, ctx.source);
+        const update = (branch) => agentRequest(relay, token, { type: "source_update", branch });
+        assert.deepEqual(await update("release/1.x"), { type: "source_update", outcome: { kind: "not_tracked" } });
+        assert.equal(head(), before);
+        c.close();
     },
 
     // A session's agent asks the daemon over its channel; the daemon decides from `[sessions.permissions]` and asks the
@@ -215,6 +225,8 @@ await runTests({
         // For this session: no more questions for deleting.
         assert.equal((await remove("five")).type, "worker_deleted");
 
+        // Gone already: done, without asking.
+        assert.deepEqual(await remove("five"), { type: "worker_deleted", stopped: 0 });
         // Outside the project: refused without asking.
         const outside = await ask({ type: "worker_delete", path: ctx.source });
         assert.equal(outside.type, "worker_refused");
@@ -285,6 +297,96 @@ await runTests({
         await deleting.catch(() => null);
         for (let i = 0; i < 100 && existsSync(worker); i++) await sleep(100);
         assert.ok(!existsSync(worker), "deleted though the requester ended");
+        c.close();
+    },
+
+    // The apps' deletion (#526): accepted at once, shown in the list, safe to repeat, and no network anywhere in it.
+    async "the apps delete a worker in the background; a failure keeps it whole, a restart goes on"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const socket = join(ctx.dir, "state/piton.sock");
+        const container = join(ctx.dir, "repo.workers");
+        let c = viewClient(socket);
+        const worker = async (name) => {
+            const made = await cli(ctx, ["worker", "create", name, "--json"]);
+            assert.equal(made.code, 0, made.err);
+            const path = made.json.worker.path;
+            return { path, key: (await piSession(c, ctx.source, { worker: basename(path) })).key };
+        };
+        const entry = async (key) => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+        const until = async (check, what) => {
+            for (let i = 0; i < 200; i++) {
+                if (await check()) return;
+                await sleep(50);
+            }
+            assert.fail(what);
+        };
+        const remove = async (path) => {
+            const check = await c.req("worker.delete_check", { path });
+            assert.equal(check.state, "ready", JSON.stringify(check));
+            return c.req("worker.delete", { path, seen: check.seen });
+        };
+        const [one, two, three] = [await worker("one"), await worker("two"), await worker("three")];
+        // A remote that can't be reached doesn't matter.
+        git(ctx.source, "remote", "set-url", "origin", "/nonexistent/origin.git");
+
+        const check = await c.req("worker.delete_check", { path: one.path });
+        const request = { path: one.path, seen: check.seen };
+        assert.deepEqual(await c.req("worker.delete", request), { state: "deleting" });
+        // Asked again, it joins the same deletion or finds the worker gone; nothing starts there meanwhile.
+        assert.ok(["deleting", "gone"].includes((await c.req("worker.delete", request)).state));
+        assert.equal((await c.reqRaw("session.resume", { session: one.key })).ok, false);
+        await until(async () => (await entry(one.key)) === undefined, "the session is still listed");
+        assert.ok(!existsSync(one.path));
+        assert.deepEqual(await c.req("worker.delete", request), { state: "gone" });
+        assert.deepEqual(await c.req("worker.delete_check", { path: one.path }), { state: "gone" });
+        await until(() => !existsSync(join(container, ".deleted")), "its files are still there");
+
+        // Its folder can't be moved: the worker is whole, its session says why and is unread.
+        chmodSync(container, 0o555);
+        assert.deepEqual(await remove(two.path), { state: "deleting" });
+        await until(async () => (await entry(two.key)).state === "delete_failed", "no failure");
+        const failed = await entry(two.key);
+        assert.match(failed.message, /Permission denied/);
+        assert.equal(failed.unread, true);
+        assert.ok(existsSync(join(two.path, ".gitignore")) && lstatSync(join(two.path, ".piton/.local")).isSymbolicLink());
+        // Kept over a restart, until the user keeps the worker: its session is there, stopped.
+        c.close();
+        await ctx.restart();
+        c = viewClient(socket);
+        assert.equal((await entry(two.key)).state, "delete_failed");
+        await c.req("worker.keep", { path: two.path });
+        assert.equal((await entry(two.key)).state, "stopped");
+        // Deleted again once it can be.
+        chmodSync(container, 0o755);
+        assert.deepEqual(await remove(two.path), { state: "deleting" });
+        await until(async () => (await entry(two.key)) === undefined, "the retry didn't delete it");
+
+        // The daemon stopped after accepting one: the next start finishes it, and doesn't resume its session.
+        const left = {
+            worker: three.path,
+            source: ctx.source,
+            name: "three",
+            item: null,
+            aside: join(container, ".deleted/three-1"),
+            asked: three.path,
+            position: 0,
+            force: true,
+            sessions: "archive",
+            state: { state: "deleting" },
+        };
+        c.close();
+        const logged = readFileSync(ctx.log, "utf8").length;
+        await ctx.restart(() =>
+            execFileSync("sqlite3", [
+                join(ctx.dir, "state/piton.db"),
+                `INSERT INTO worker_deletions VALUES ('${left.aside}', '${JSON.stringify(left)}')`,
+            ]),
+        );
+        c = viewClient(socket);
+        await until(async () => (await entry(three.key)) === undefined, "the deletion didn't go on");
+        await until(() => !existsSync(container), "the folder of the last worker is still there");
+        assert.ok(!readFileSync(ctx.log, "utf8").slice(logged).includes(`session ${three.key}: resuming`));
         c.close();
     },
 
@@ -386,6 +488,55 @@ await runTests({
         const deleted = await cli(ctx, ["worker", "delete", created.json.worker.path, "--json"]);
         assert.equal(deleted.code, 0, deleted.err);
         assert.equal(rows(), "");
+        c.close();
+    },
+
+    // A parent's worker takes its children's with it; one that can't go ends the deletion, and the parent's says which.
+    async "a parent's deletion that fails at a child's worker names it and keeps both"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { token, relay } = await piSession(c, ctx.source);
+        const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
+        const child = { id: "github:o/r#11", reference: "#11", title: "Task 11" };
+        await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            directory: join(ctx.source, ".piton/.local/epics/10-e"),
+            owner: { kind: "tracked", item: epic },
+            shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+            workflow: { kind: "epic" },
+        });
+        await agentRequest(relay, token, { type: "children_planned", parent: epic.id, children: [child] });
+        const create = async (name, item) => {
+            const made = await cli(ctx, ["worker", "create", name, "--item-id", item.id, "--json"]);
+            assert.equal(made.code, 0, made.err);
+            return made.json.worker.path;
+        };
+        const task = { path: await create("task", child) };
+        task.key = (await piSession(c, ctx.source, { worker: "task" })).key;
+        // The Epic's worker runs its chat.
+        const parent = { path: await create("epic", epic) };
+        const { chat } = await c.req("chat.open", { scope: { kind: "parent", source: ctx.source, item: epic } });
+        await c.req("chat.send", { chat, message_id: "m1", text: "hi" });
+        const chatSession = async () => (await c.req("sessions.list")).chats.find((entry) => entry.chat === chat)?.session;
+        for (let i = 0; i < 200 && (await chatSession())?.state !== "live"; i++) await sleep(50);
+        assert.equal((await chatSession()).workspace, parent.path);
+        const container = join(ctx.dir, "repo.workers");
+        chmodSync(container, 0o555);
+        const failed = await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--json"]);
+        chmodSync(container, 0o755);
+        assert.equal(failed.json?.refusal?.kind, "failed", failed.out + failed.err);
+        assert.match(failed.json.refusal.message, /child worker task wasn't deleted/);
+        const states = async () => {
+            const { sessions } = await c.req("sessions.list");
+            return [sessions.find((s) => s.key === task.key)?.state, (await chatSession())?.state];
+        };
+        assert.deepEqual(await states(), ["stopped", "delete_failed"]);
+        assert.equal((await chatSession()).unread, true, "told in the parent's chat");
+        assert.ok(existsSync(task.path) && existsSync(parent.path));
+        const deleted = await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--json"]);
+        assert.equal(deleted.code, 0, deleted.err);
+        assert.deepEqual(await states(), [undefined, undefined]);
         c.close();
     },
 

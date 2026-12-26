@@ -3,13 +3,16 @@ import UserNotifications
 
 /// Notifications on this device: permission, registering with Apple and the host, what a tap or a reply does, and taking
 /// back what the user dealt with elsewhere. What's sent and its text are the host's (`cli/src/notifications/`).
-/// The same on every platform: a Mac takes them from the host it's connected to, its own daemon or another Mac's.
+/// The same on every platform: a Mac takes them from the host it's connected to, its own daemon or another Mac's. While
+/// push isn't in use, an open Mac app shows them itself (`LocalNotification`): nothing passes a relay or Apple.
 @MainActor
 public final class DeviceNotifications: NSObject {
     /// What differs between the apps.
     public struct App {
         /// The app's one connection.
         let store: @MainActor () -> Store?
+        /// Whether the app shows notifications itself while push isn't in use: it runs while its user is elsewhere.
+        let showsItself: Bool
         /// Asks Apple for this device's token, which comes to the app's delegate.
         let registerWithApple: @MainActor () -> Void
         /// Shows the app's window, when the system doesn't by itself.
@@ -18,26 +21,27 @@ public final class DeviceNotifications: NSObject {
         let profile: URL?
 
         public init(
-            store: @escaping @MainActor () -> Store?, registerWithApple: @escaping @MainActor () -> Void,
+            store: @escaping @MainActor () -> Store?, showsItself: Bool,
+            registerWithApple: @escaping @MainActor () -> Void,
             showWindow: @escaping @MainActor () -> Void, profile: URL?
         ) {
             self.store = store
+            self.showsItself = showsItself
             self.registerWithApple = registerWithApple
             self.showWindow = showWindow
             self.profile = profile
         }
     }
 
-    /// What decides whether the device registers again: the host reached, its notifications turned on, and the app
-    /// coming back.
+    /// What decides whether the device registers again: the host reached, push turned on there, and the app coming back.
     public struct Reached: Equatable {
         public let host: String?
-        public let notifications: Bool
+        public let push: Bool
         public let active: Bool
 
         @MainActor public init(_ store: Store?, active: Bool) {
             host = store?.daemon?.hostID
-            notifications = store?.daemon?.notifications == true
+            push = store?.daemon?.pushNotifications == true
             self.active = active
         }
     }
@@ -50,6 +54,8 @@ public final class DeviceNotifications: NSObject {
     /// Apple's token, once it gave one.
     private var token: Data?
     private var counting: Task<Void, Never>?
+    /// Takes back what the app showed itself, once its session is read.
+    private var reading: Task<Void, Never>?
 
     public init(app: App) {
         self.app = app
@@ -100,6 +106,13 @@ public final class DeviceNotifications: NSObject {
                 if let badge { await self.count(badge) }
             }
         }
+        guard app.showsItself else { return }
+        // A push is taken back by another one; what the app showed itself, by the session list.
+        reading = Task { [app] in
+            for await unread in Observations({ app.store()?.unreadSessions }) {
+                if let unread { await self.removeOwn { !unread.contains($0) } }
+            }
+        }
     }
 
     private func count(_ badge: Int) async {
@@ -107,12 +120,13 @@ public final class DeviceNotifications: NSObject {
         try? await center.setBadgeCount(badge)
     }
 
-    /// `store` reached its host. With notifications turned on there, the system asks the user once whether this device may show
-    /// them, then it registers. Again whenever they're turned on and whenever the app comes back, since the user may have
-    /// changed their mind in the system's settings.
+    /// `store` reached its host. With push turned on there, or in an app that shows notifications itself, the system asks
+    /// the user once whether this device may show them; with push, it then registers. Again whenever push is turned on and
+    /// whenever the app comes back, since the user may have changed their mind in the system's settings.
     public func reached(_ reached: Reached, over store: Store) async {
         self.store = store
-        guard reached.notifications, let host = reached.host else { return }
+        guard reached.push || app.showsItself, let host = reached.host else { return }
+        if app.showsItself { store.show = { [weak self] in self?.show($0) } }
         let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         guard self.store === store else { return }
         guard allowed else {
@@ -121,13 +135,45 @@ public final class DeviceNotifications: NSObject {
             return
         }
         self.host = host
+        guard reached.push else { return }
         app.registerWithApple()
         register()
+    }
+
+    /// Shows what the host left to this app. A session's newest replaces its last.
+    private func show(_ notification: LocalNotification) {
+        guard let data = try? JSONEncoder().encode(notification.payload),
+            let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            case .show(let shown)? = PushPayload(userInfo: ["piton": payload])
+        else { return }
+        let content = UNMutableNotificationContent()
+        content.title = notification.title
+        content.subtitle = notification.subtitle
+        content.body = notification.body
+        content.sound = .default
+        content.categoryIdentifier = shown.action.category
+        content.threadIdentifier = "session-\(shown.session)"
+        content.userInfo = ["piton": payload]
+        center.add(
+            UNNotificationRequest(identifier: Self.own + String(shown.session), content: content, trigger: nil))
+    }
+
+    /// What the ids of notifications the app showed itself start with, before their session's key.
+    private static let own = "local-session-"
+
+    private func removeOwn(where gone: (SessionKey) -> Bool) async {
+        let ids = await center.deliveredNotifications().map(\.request.identifier).filter { id in
+            guard id.hasPrefix(Self.own), let session = SessionKey(id.dropFirst(Self.own.count)) else { return false }
+            return gone(session)
+        }
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
 
     /// The app connects to another host from now on: `store`'s sends no more here.
     public func left(_ store: Store) async {
         host = nil
+        store.show = nil
+        await removeOwn { _ in true }
         await count(0)
         await store.dropNotifications(device: device)
     }

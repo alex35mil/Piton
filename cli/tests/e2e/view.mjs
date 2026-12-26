@@ -1412,7 +1412,7 @@ const tests = {
             credential_refresh: { state: "none" },
             host_id: "e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0",
             keep_awake: true,
-            notifications: false,
+            push_notifications: false,
             badge: 0,
             awake: false,
             sessions: 0,
@@ -1924,15 +1924,25 @@ const tests = {
 
         // Deleting a worker: the check lists its sessions and what the deletion does to each; the deletion archives a
         // stopped session (out of the list, into History, not resumable) and stops a live one first.
+        // Gone from its place, then from the list: the deletion goes on after its answer.
+        const gonePath = async (path) => {
+            for (let i = 0; i < 400; i++) {
+                const { sessions } = await c.req("sessions.list");
+                if (!existsSync(path) && !sessions.some((s) => s.workspace === path)) return;
+                await sleep(50);
+            }
+            assert.fail(`${path} is still there`);
+        };
         const fixWorker = join(ctx.root, "repo.workers", "fix-login");
         await c.req("session.stop", { session: second.key });
         for (let i = 0; i < 200 && (await c.req("sessions.list")).sessions.find((s) => s.key === second.key)?.state !== "stopped"; i++) await sleep(50);
         const check = await c.req("worker.delete_check", { path: fixWorker });
         assert.deepEqual(
-            check.sessions.map((s) => [s.key, s.fate]).sort(),
-            [[created.key, "stops"], [second.key, "archived"]].sort(),
+            check.sessions.map((s) => [s.key, s.now, s.fate]).sort(),
+            [[created.key, "idle", "archived"], [second.key, "stopped", "archived"]].sort(),
         );
-        assert.deepEqual(check.leftovers, []);
+        const none = { state: "listed", first: [], total: 0 };
+        assert.deepEqual(check.leftovers, { changes: none, commits: none });
         // A stale confirmation is refused: a session added after the check wasn't seen.
         const late = await live(c, repo, { checkout: { worker: "fix-login" } });
         const stale = await c.req("worker.delete", { path: fixWorker, seen: check.seen });
@@ -1940,7 +1950,8 @@ const tests = {
         assert.ok(existsSync(fixWorker));
         const fresh = await c.req("worker.delete_check", { path: fixWorker });
         const deleted = await c.req("worker.delete", { path: fixWorker, seen: fresh.seen });
-        assert.equal(deleted.refused, undefined, JSON.stringify(deleted));
+        assert.deepEqual(deleted, { state: "deleting" });
+        await gonePath(fixWorker);
         assert.ok(!existsSync(fixWorker));
         const listed = (await c.req("sessions.list")).sessions;
         for (const key of [created.key, second.key, late.key]) assert.ok(!listed.some((s) => s.key === key), `session ${key} left the list`);
@@ -1958,6 +1969,7 @@ const tests = {
         const itemFile = itemSession.pi_file;
         const itemCheck = await c.req("worker.delete_check", { path: itemPath });
         await c.req("worker.delete", { path: itemPath, seen: itemCheck.seen, delete_sessions: true });
+        await gonePath(itemPath);
         assert.ok(!existsSync(itemPath));
         assert.ok(!existsSync(itemFile), "the session's conversation went with it");
         assert.ok(!(await c.req("project.sessions", { project: repo })).sessions.some((s) => s.key === drafted.key));
@@ -1984,8 +1996,16 @@ const tests = {
         for (let i = 0; i < 200 && (await c.req("sessions.list")).sessions.find((s) => s.key === race.key)?.state !== "stopped"; i++) await sleep(50);
         const raceCheck = await c.req("worker.delete_check", { path: racePath });
         await c.req("session.resume", { session: race.key });
-        const raced = await c.req("worker.delete", { path: racePath, seen: raceCheck.seen });
-        assert.equal(raced.refused, undefined, JSON.stringify(raced));
+        // The session was stopped when the user looked. Still launching, it's busy, so they're asked again; a launch that
+        // was over by then left it idle, which is no surprise.
+        let raced = await c.req("worker.delete", { path: racePath, seen: raceCheck.seen });
+        if (raced.refused) {
+            assert.equal(raced.refused.kind, "changed", JSON.stringify(raced));
+            const launching = await c.req("worker.delete_check", { path: racePath });
+            raced = await c.req("worker.delete", { path: racePath, seen: launching.seen });
+        }
+        assert.deepEqual(raced, { state: "deleting" });
+        await gonePath(racePath);
         assert.ok(!existsSync(racePath));
         const after = (await c.req("sessions.list")).sessions;
         assert.ok(!after.some((s) => s.key === race.key), "no live pi left for it");

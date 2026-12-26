@@ -70,7 +70,13 @@ pub async fn serve(
     let mut notified: Option<String> = None;
     let changed = daemon.status_changed_broadcast();
     let mut changed = changed.subscribe();
+    // A Mac app shows notifications itself while push isn't in use.
+    let mut notifications = match device {
+        crate::config::Device::Mac => Some(daemon.local_notifications()),
+        crate::config::Device::Iphone | crate::config::Device::Ipad => None,
+    };
     loop {
+        let mut notification = None;
         tokio::select! {
             line = lines.recv() => {
                 let Some(line) = line else { break };
@@ -103,6 +109,8 @@ pub async fn serve(
                 }
             }
             _ = changed.recv() => {}
+            // None on a phone, and when some were missed: their sessions are unread all the same.
+            shown = next_notification(&mut notifications) => notification = shown,
         }
         if subscribed {
             let list = sessions_line(&daemon);
@@ -115,11 +123,26 @@ pub async fn serve(
                 let _ = out.send(state.clone().into());
                 last_state = Some(state);
             }
+            // After the list that marks its session unread: the app drops the notifications of sessions that aren't.
+            if let Some(notification) = notification {
+                let line = json!({"type": "notification", "notification": *notification});
+                let _ = out.send(line.to_string().into());
+            }
         }
     }
     daemon.app_gone(watcher);
     for handle in watching.values() {
         let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
+    }
+}
+
+/// The next notification for a Mac app to show; never for another device.
+async fn next_notification(
+    from: &mut Option<tokio::sync::broadcast::Receiver<Arc<crate::notifications::LocalNotification>>>,
+) -> Option<Arc<crate::notifications::LocalNotification>> {
+    match from {
+        Some(from) => from.recv().await.ok(),
+        None => std::future::pending().await,
     }
 }
 
@@ -567,8 +590,8 @@ fn handle(
             Handled::Later(
                 async move {
                     let path = checked_worker(&daemon, &path)?;
-                    let check = daemon.worker_delete_check(path).await.map_err(|e| e.to_string())?;
-                    Ok(json!(check))
+                    let reply = daemon.worker_delete_reply(path).await.map_err(|e| e.to_string())?;
+                    Ok(json!(reply))
                 }
                 .boxed(),
             )
@@ -577,7 +600,6 @@ fn handle(
             path,
             seen,
             delete_sessions,
-            update,
         } => {
             crate::log!("view client {watcher}: delete worker {}", path.display());
             let daemon = daemon.clone();
@@ -585,21 +607,25 @@ fn handle(
                 async move {
                     let path = checked_worker(&daemon, &path)?;
                     let sessions = match delete_sessions {
-                        true => crate::daemon::WorkerSessions::Delete,
-                        false => crate::daemon::WorkerSessions::Archive,
+                        true => crate::project::deletion::WorkerSessions::Delete,
+                        false => crate::project::deletion::WorkerSessions::Archive,
                     };
                     let consent = crate::daemon::DeleteConsent::Confirmed { seen, sessions };
-                    match daemon.delete_worker(path, consent, update).await {
-                        Ok(crate::daemon::Deleted { stopped, warning }) => {
-                            Ok(json!({"stopped": stopped, "warning": warning}))
-                        }
-                        // A question (protected files) or `changed`: the client asks and sends again.
+                    match daemon.accept_deletion(path, consent).await {
+                        // The session list shows how it goes on.
+                        Ok(crate::daemon::DeletionAccepted::Deleting(_)) => Ok(json!({"state": "deleting"})),
+                        Ok(crate::daemon::DeletionAccepted::Gone) => Ok(json!({"state": "gone"})),
+                        // `changed`: the client asks and sends again.
                         Err(refusal) => Ok(json!({"refused": refusal, "message": refusal.to_string()})),
                     }
                 }
                 .boxed(),
             )
         }
+        ViewRequest::WorkerKeep { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
+            daemon.keep_worker(&path);
+            json!({})
+        })),
         ViewRequest::SessionStop { session } => {
             let handle = match find(session) {
                 Ok(handle) => handle,
@@ -991,7 +1017,10 @@ fn handle(
 /// A worker the apps may delete: under the roots, as every path they send.
 fn checked_worker(daemon: &Daemon, path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let roots = crate::apps::workspace_roots(&daemon.config().roots);
-    crate::apps::check_workspace(&roots, path).map_err(|e| e.to_string())
+    // One that's gone is known by its source.
+    let there = crate::project::gone_worker_source(path).unwrap_or_else(|| path.to_path_buf());
+    crate::apps::check_workspace(&roots, &there).map_err(|e| e.to_string())?;
+    Ok(path.to_path_buf())
 }
 
 /// A route operation's reply: `{}` once it's done (or, for steps, started).

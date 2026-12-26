@@ -1,4 +1,5 @@
 {
+  "state": "ready",
   "worker": {
     "name": "fix-login",
     "path": "/Users/me/Projects/app.workers/fix-login",
@@ -8,25 +9,50 @@
     {
       "key": 7,
       "title": "Fix login",
-      "fate": "stops"
+      "now": "working",
+      "fate": "archived"
     },
     {
       "key": 11,
+      "now": "stopped",
       "fate": "archived"
     },
     {
       "key": 15,
+      "now": "stopped",
       "fate": "removed"
     }
   ],
   "chat": {
     "chat": 4,
-    "name": "Fix login"
+    "name": "Fix login",
+    "now": "idle"
   },
-  "leftovers": [
-    "Uncommitted changes:",
-    " M src/login.rs"
-  ],
+  "leftovers": {
+    "review": {
+      "number": 12,
+      "work": "rebase"
+    },
+    "changes": {
+      "state": "listed",
+      "first": [
+        {
+          "path": "src/login.rs",
+          "change": "changed"
+        },
+        {
+          "path": "docs/sign-in.md",
+          "change": "renamed",
+          "from": "docs/login.md"
+        }
+      ],
+      "total": 5
+    },
+    "commits": {
+      "state": "unreadable",
+      "message": "bad object HEAD"
+    }
+  },
   "children": [
     {
       "worker": {
@@ -40,13 +66,27 @@
         {
           "key": 21,
           "title": "OAuth",
+          "now": "needs_input",
           "fate": "archived"
         }
       ],
-      "leftovers": [
-        "Unpushed commits:",
-        "abc1234 Add OAuth"
-      ]
+      "leftovers": {
+        "changes": {
+          "state": "listed",
+          "first": [],
+          "total": 0
+        },
+        "commits": {
+          "state": "listed",
+          "first": [
+            {
+              "hash": "abc1234",
+              "subject": "Add OAuth"
+            }
+          ],
+          "total": 1
+        }
+      }
     }
   ],
   "seen": {
@@ -55,20 +95,20 @@
       11,
       15
     ],
-    "leftovers": [
-      "Uncommitted changes:",
-      " M src/login.rs"
+    "busy": [
+      7
     ],
+    "leftovers": "0123456789abcdef",
     "children": [
       {
         "path": "/Users/me/Projects/app.workers/oauth",
         "sessions": [
           21
         ],
-        "leftovers": [
-          "Unpushed commits:",
-          "abc1234 Add OAuth"
-        ]
+        "busy": [
+          21
+        ],
+        "leftovers": "fedcba9876543210"
       }
     ]
   }

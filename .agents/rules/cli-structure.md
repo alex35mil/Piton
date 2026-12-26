@@ -30,7 +30,10 @@ every new file.
   A type read by a custom deserializer writes its schema next to it (`described!`).
 - **A concept reached by several callers** keeps its model in its domain module, with one thin file per entry point
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
-  every caller shares), `agent/workers.rs` (what a session's agent may ask). Chats follow the same split: `chat/`,
+  every caller shares), `agent/workers.rs` (what a session's agent may ask). Their deletion: `project/leftovers.rs` (the
+  work it would lose), `project/deletion.rs` (its states, and what's done to the clone), `daemon/worker_deletions.rs`, `state/worker_deletions.rs`. The source's branch after shipping:
+  `project/update.rs` (the rules, which new workers share), `daemon/source_updates.rs`, `agent/source_updates.rs`
+  (the request and its question). Chats follow the same split: `chat/`,
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
   `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`. A thread (a session at the source)
   is a `session::SessionKind` derived from the record; its chat-side operations (memory, state) are the chats'.

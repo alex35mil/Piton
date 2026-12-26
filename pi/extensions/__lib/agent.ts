@@ -653,7 +653,7 @@ export type WorkerOutcome<T> =
 
 type WorkerLine =
     | { type: "workers"; workers: WorkerEntry[] }
-    | { type: "worker_deleted"; stopped: number; warning: string | null }
+    | { type: "worker_deleted"; stopped: number }
     | { type: "worker_refused"; refusal: WorkerRefusal }
     | { type: "not_done"; reason: string }
     | { type: "ended" }
@@ -706,11 +706,50 @@ export function deleteWorker(
     session: SessionChannel,
     worker: string,
     signal?: AbortSignal,
-): Promise<WorkerOutcome<{ stopped: number; warning: string | null }>> {
+): Promise<WorkerOutcome<{ stopped: number }>> {
     return workerRequest(
         session,
         { type: "worker_delete", path: path.resolve(worker) },
-        (line) => (line.type === "worker_deleted" ? { stopped: line.stopped, warning: line.warning } : undefined),
+        (line) => (line.type === "worker_deleted" ? { stopped: line.stopped } : undefined),
+        signal,
+    )
+}
+
+/** What bringing a branch in the session's source checkout up to date came to (`SourceUpdated` in the daemon). */
+export type SourceUpdate =
+    | { kind: "current" }
+    | { kind: "updated"; target: string }
+    /** The remote no longer has it. */
+    | { kind: "gone" }
+    /** Left as it is: the user's work or their answer keeps it there. */
+    | { kind: "left"; reason: string }
+    /** Neither the default branch nor a base the workflow records name. */
+    | { kind: "not_tracked" }
+    | { kind: "failed"; reason: string }
+
+type SourceUpdateLine =
+    | { type: "source_update"; outcome: Exclude<SourceUpdate, { kind: "failed" }> }
+    | { type: "source_not_updated"; reason: string }
+    | { type: "ended" }
+
+/**
+ * Asks the daemon to bring `branch` up to date in this session's source checkout, after a pull request into it
+ * shipped. An update that changes protected files asks the user in this session.
+ */
+export function updateSource(session: SessionChannel, branch: string, signal?: AbortSignal): Promise<SourceUpdate> {
+    return send<SourceUpdateLine, SourceUpdate>(
+        session,
+        { type: "source_update", branch },
+        (line) => {
+            switch (line.type) {
+                case "source_update":
+                    return { done: line.outcome }
+                case "source_not_updated":
+                    return { done: { kind: "failed", reason: line.reason } }
+                case "ended":
+                    return { done: { kind: "failed", reason: "the session ended before the daemon answered" } }
+            }
+        },
         signal,
     )
 }

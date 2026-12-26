@@ -3,7 +3,8 @@ import { type Static, Type } from "typebox"
 import { compile, parse } from "../../../extensions/__lib/schema.js"
 import { getMcpToolName, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
 import type { ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
-import { incomingPullRequestContext } from "../integrations/forge/github/incoming-pr-context.js"
+import { sourceUpdateStep } from "../deliverable/source-update.js"
+import { incomingPullRequestContext, incomingRevision } from "../integrations/forge/github/incoming-pr-context.js"
 import { incomingMergeContext } from "../integrations/forge/github/incoming-pr-merge.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
 import { BoardReadsSchema, boardStep, type BoardReadKey } from "./board.js"
@@ -12,7 +13,8 @@ import { INCOMING_CHECKOUT_TOOLS } from "./operations.js"
 // `ship_incoming_pr`: merge a reviewed incoming PR and finish, as one step, like `ship_task`. Readiness (concerns
 // resolved, verification passed, fixes published) is the agent's judgment before the call, and the maintainer's request
 // to ship approves the merge. It decides the merge from the reviewed and fresh PR reads, then, once merged, returns
-// Project Done, cleanup with its completion proof, and session analysis. It calls no provider.
+// Project Done, cleanup with its completion proof, the update of the user's checkout, and session analysis. It calls no
+// provider.
 
 export const ShipIncomingPrSchema = Type.Object(
     {
@@ -84,7 +86,9 @@ export function shipIncomingPr(
             break
     }
 
-    // Merged: Done on the board, then cleanup with its proof, then session analysis.
+    // Merged: Done on the board, then cleanup with its proof, the base in the user's checkout, then session analysis.
+    const { base } = incomingRevision(context.roles.forge.config, context.incomingPullRequest, evidence, tools)
+    const update = sourceUpdateStep(base.ref)
     const analysis: Step = { tool: "inspect_session_analysis", arguments: {} }
     const cleanup = (completion: Record<string, unknown>): Step => ({
         tool: INCOMING_CHECKOUT_TOOLS.cleanup,
@@ -95,8 +99,8 @@ export function shipIncomingPr(
         case "none":
             return {
                 state: "ready",
-                next: [cleanup({ kind: "forgeOnly" }), analysis],
-                then: "Report what shipped in one line. A failed cleanup keeps the merge: report it.",
+                next: [cleanup({ kind: "forgeOnly" }), update, analysis],
+                then: "Report what shipped in one line. A failed cleanup keeps the merge: run the calls after it, and report it.",
             }
         case "readRequired":
             return step
@@ -120,9 +124,10 @@ export function shipIncomingPr(
                 state: "ready",
                 next: [
                     cleanup({ kind: "project", fieldEvidence: step.statusField, itemEvidence: step.item }),
+                    update,
                     analysis,
                 ],
-                then: "Report what shipped in one line. A failed cleanup keeps the merge and Done: report it.",
+                then: "Report what shipped in one line. A failed cleanup keeps the merge and Done: run the calls after it, and report it.",
             }
     }
 }

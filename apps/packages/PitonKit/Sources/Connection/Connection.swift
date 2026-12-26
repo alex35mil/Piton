@@ -16,6 +16,8 @@ public actor Connection {
         case resyncing(SessionKey)
         /// What a watched session's widgets show changed.
         case context(ContextLine)
+        /// The host asks this Mac app to show a notification itself.
+        case notification(LocalNotification)
         /// A probe is out on a silent connection and hasn't answered within `Liveness.unresponsiveAfter`.
         case unresponsive
         /// The daemon was heard again after `unresponsive`.
@@ -500,16 +502,20 @@ public actor Connection {
         try await send(.sessionDeleteFile(project: project, file: file))
     }
 
-    public func workerDeleteCheck(_ path: String) async throws -> WorkerDeleteCheck {
-        try decode(try await send(.workerDeleteCheck(path: path)), as: WorkerDeleteCheck.self)
+    public func workerDeleteCheck(_ path: String) async throws -> WorkerDeleteReply {
+        try decode(try await send(.workerDeleteCheck(path: path)), as: WorkerDeleteReply.self)
     }
 
-    /// Deletes a worker the user confirmed from `check`. A protected-files question on the source's update isn't asked
-    /// here: the daemon reports it as a refusal to show.
+    /// Keeps a worker whose deletion failed.
+    public func keepWorker(_ path: String) async throws {
+        try await send(.workerKeep(path: path))
+    }
+
+    /// Deletes a worker the user confirmed from `check`: answered once the host accepted it.
     public func deleteWorker(_ check: WorkerDeleteCheck, deleteSessions: Bool) async throws -> WorkerDeleteOutcome {
         let reply = try await send(
             .workerDelete(path: check.worker.path, seen: check.seen, deleteSessions: deleteSessions))
-        guard let refused = reply["refused"] else { return .deleted(warning: reply["warning"]?.string) }
+        guard let refused = reply["refused"] else { return .accepted }
         if refused["kind"]?.string == "changed" { return .changed }
         return .refused(reply["message"]?.string ?? refused["kind"]?.string ?? "refused")
     }
@@ -734,6 +740,8 @@ public actor Connection {
             continuation.yield(.sessions(list))
         case .daemon(let state):
             continuation.yield(.daemon(state))
+        case .notification(let notification):
+            continuation.yield(.notification(notification))
         case .snapshot(let snapshot):
             diagnostics.record(
                 "watch.snapshot_received session=\(snapshot.session) seq=\(snapshot.seq) items=\(snapshot.items.count)")

@@ -224,6 +224,59 @@
       "message": "the launch step didn't finish within 60s",
       "created_at": 1,
       "updated_at": 2
+    },
+    {
+      "key": 14,
+      "kind": "session",
+      "project": "/Users/me/Projects/app",
+      "checkout": {
+        "kind": "worker",
+        "name": "going"
+      },
+      "workspace": "/Users/me/Projects/app.workers/going",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
+      "gates": {
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
+      },
+      "title": "Fix login",
+      "state": "deleting",
+      "created_at": 1,
+      "updated_at": 2
+    },
+    {
+      "key": 15,
+      "kind": "session",
+      "project": "/Users/me/Projects/app",
+      "checkout": {
+        "kind": "worker",
+        "name": "kept"
+      },
+      "workspace": "/Users/me/Projects/app.workers/kept",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
+      "gates": {
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
+      },
+      "title": "Fix login",
+      "state": "delete_failed",
+      "message": "can't move /Users/me/Projects/app.workers/kept aside: Permission denied",
+      "created_at": 1,
+      "updated_at": 2
     }
   ],
   "drafts": [

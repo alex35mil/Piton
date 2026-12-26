@@ -7,6 +7,7 @@ allowed-tools:
     - "inspect_incoming_pr_context"
     - "start_pr_review"
     - "ship_incoming_pr"
+    - "update_source_branch"
     - "prepare_incoming_pr_checkout"
     - "plan_incoming_pr_merge"
     - "plan_incoming_pr_intake"

@@ -11,6 +11,7 @@ use crate::{
     config::{PermissionMode, tables::sessions::SessionPermission},
     messages::{Recipient, events::ChildEvent},
     notifications::Trigger,
+    project::deletion::DeletionState,
     session::{
         self, Record, SessionKey, StartedBy, StepError,
         failed_start::{FailedStart, Handling, NextStep, NoRetry, Remedy, told_as},
@@ -157,6 +158,21 @@ impl Daemon {
                 state: "creating",
             })?;
         let record = self.records.get(key).ok_or_else(not_yours)?;
+        // The user is deleting its worker, or decides about one whose deletion failed.
+        match self.session_deletion(&record) {
+            Some(DeletionState::Deleting) => {
+                return Err(RetryRefusal::NotFailed {
+                    session: key,
+                    state: "deleting",
+                });
+            }
+            Some(DeletionState::Failed { message }) => {
+                return Err(RetryRefusal::TheUsers {
+                    error: format!("its worker wasn't deleted: {message}"),
+                });
+            }
+            Some(DeletionState::Clearing) | None => {}
+        }
         let Some(error) = record.placement.failure() else {
             return Err(RetryRefusal::NotFailed {
                 session: key,

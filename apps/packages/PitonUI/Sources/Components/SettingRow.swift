@@ -60,7 +60,7 @@ enum SettingTrailing<Control: View> {
     case choice(chosen: Bool, choose: () -> Void)
     /// A row that is a button: its title in the role's color.
     case action(Role, run: () -> Void)
-    /// Nothing: a row that only names something (a worker, a session a dialog lists).
+    /// Nothing: a row that only names something.
     case none
 }
 

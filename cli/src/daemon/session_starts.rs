@@ -125,7 +125,10 @@ fn counts_as_working(state: &ListedState) -> bool {
             SessionStatus::Working => true,
             SessionStatus::Idle | SessionStatus::NeedsInput | SessionStatus::Stopping => false,
         },
-        ListedState::Failed { .. } | ListedState::Stopped => false,
+        ListedState::Failed { .. }
+        | ListedState::Stopped
+        | ListedState::Deleting
+        | ListedState::DeleteFailed { .. } => false,
     }
 }
 

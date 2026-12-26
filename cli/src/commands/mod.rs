@@ -420,7 +420,7 @@ enum WorkerAction {
         /// Default: current directory.
         path: Option<PathBuf>,
     },
-    /// Stop the worker's sessions and delete it, then fast-forward the source when it's clean on its default branch.
+    /// Stop the worker's sessions and delete it. The source isn't changed.
     Delete {
         path: PathBuf,
         /// Delete despite uncommitted changes or unpushed commits.
@@ -430,22 +430,7 @@ enum WorkerAction {
         /// name them).
         #[usage(long)]
         with_children: bool,
-        /// What happens to the source when its update changes protected files (default: refuse, so you can decide).
-        #[usage(arg_group)]
-        source_update: Option<SourceUpdateFlag>,
     },
-}
-
-/// The answer to a source update that changes protected files: one of the two, or neither.
-#[derive(usage_rs::ArgGroup)]
-#[usage(name = "source-update")]
-enum SourceUpdateFlag {
-    /// Approve the source's protected files at this commit: Piton writes them, the rest runs in the sandbox.
-    #[usage(long = "approve-protected-files", value_name = "SHA")]
-    ApproveProtectedFiles(String),
-    /// Leave the source as it is.
-    #[usage(long = "skip-source-update")]
-    SkipSourceUpdate,
 }
 
 #[derive(Subcommands)]

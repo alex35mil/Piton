@@ -1535,7 +1535,7 @@ pub static TOKENS: &[Token] = &[
         "Overlay Background",
         Color,
         "\"{color.surface.overlay}\"",
-        "The command palette's and a picker's background.",
+        "The background of what opens over the window: the command palette, a picker, a dialog, the connection's chip.",
     ),
     token(
         "overlay.border.color",
@@ -1543,8 +1543,8 @@ pub static TOKENS: &[Token] = &[
         "Overlay Border",
         Color,
         "\"{overlay.background}\"",
-        "The command palette's and a picker's outline: its own fill by default, so it shows none; set a color to draw \
-         one.",
+        "The outline of what opens over the window (the command palette, a picker, a dialog, the connection's chip): \
+         its own fill by default, so it shows none; set a color to draw one.",
     ),
     token(
         "menu.background",

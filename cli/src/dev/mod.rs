@@ -287,7 +287,7 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                         name: name.clone(),
                         label: None,
                         item_id: None,
-                        update: project::update::CreateUpdate::Ask,
+                        update: project::update::ProtectedFilesAnswer::Ask,
                     };
                     if workers.insert(name) {
                         let worker = project::clone_worker(&request, None, None, &instance.paths(), &GrantFilter::None)
@@ -553,8 +553,8 @@ mod tests {
         assert_eq!(config.pi.package.as_deref(), Some(Path::new("/c/pi")));
         assert_eq!(config.pi.args, ["-e", "/c/faux.ts"]);
         assert!(!config.keep_awake);
-        let relay = crate::notifications::Delivery::Relay("http://127.0.0.1:7359".into());
-        assert_eq!(config.notifications, relay);
+        let relay = crate::notifications::PushDelivery::Relay("http://127.0.0.1:7359".into());
+        assert_eq!(config.push, relay);
         // Served to the phone as the user's own daemon is, on a port of its own.
         let tailscale = &config.integrations.tailscale;
         assert_eq!(tailscale.choice, crate::config::IntegrationChoice::Auto);

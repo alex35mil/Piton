@@ -33,6 +33,7 @@ mod relations;
 mod sessions;
 mod transfer;
 mod unread;
+mod worker_deletions;
 mod workers;
 
 use std::path::PathBuf;

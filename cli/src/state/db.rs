@@ -137,6 +137,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 24: the sessions whose start failed and that don't run yet (`state/failed_starts.rs`), each with what's kept about
     // it (JSON `session::failed_start::FailedStart`): when the user is told, that they were, or that it was retried.
     "CREATE TABLE failed_starts (session INTEGER PRIMARY KEY, start TEXT NOT NULL);",
+    // 25: the worker deletions that aren't over (`state/worker_deletions.rs`), each by where its clone is moved (JSON
+    // `project::deletion::WorkerDeletion`).
+    "CREATE TABLE worker_deletions (aside TEXT PRIMARY KEY, deletion TEXT NOT NULL);",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

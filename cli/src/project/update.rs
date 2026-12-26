@@ -1,6 +1,6 @@
 //! Bringing a checkout to its remote's default branch around workers: a new worker, cloned from its source's working
-//! tree, is checked out at the remote's commit ([`reset_worker`]); the source is fast-forwarded after a worker is deleted
-//! ([`plan`], [`apply`]). Creating a worker never changes the source.
+//! tree, is checked out at the remote's commit ([`reset_worker`]); the source's branch is brought to the remote's after a
+//! pull request into it shipped ([`plan_source`], [`apply`]). Creating or deleting a worker never changes the source.
 //!
 //! Both checkouts are ones a sandboxed agent may have worked in, so whatever Git runs there (hooks, `core.fsmonitor`,
 //! and the files they read) may be the agent's. The fetch, the checkout, and the fast-forward run inside the sandbox a
@@ -62,28 +62,15 @@ impl Sha {
     }
 }
 
-/// What a create request says about a new worker whose protected files differ from the remote's default branch.
+/// What a request says about an update that changes protected files: a new worker's, or the source's.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum CreateUpdate {
+pub enum ProtectedFilesAnswer {
     /// Refuse with [`Blocked`] so the client can ask.
     #[default]
     Ask,
     /// The user approved this commit's changes to protected files.
     Approve { target: Sha },
-}
-
-/// What a delete request says about the source update after the worker is gone.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum DeleteUpdate {
-    /// Refuse with [`Blocked`] so the client can ask.
-    #[default]
-    Ask,
-    /// The user approved this commit's changes to protected files.
-    Approve { target: Sha },
-    /// Leave the source as it is: it may stay behind its upstream.
-    Skip,
 }
 
 /// The checkout a protected-files update changes, which the question names.
@@ -92,7 +79,7 @@ pub enum DeleteUpdate {
 pub enum UpdateTarget {
     /// A worker being created, cloned from `source`'s working tree: it gets the remote's files, the source keeps its own.
     NewWorker { source: PathBuf, worker: PathBuf },
-    /// The source checkout, fast-forwarded after one of its workers is deleted.
+    /// The source checkout, fast-forwarded after a pull request into its branch shipped.
     Source { checkout: PathBuf },
 }
 
@@ -127,13 +114,6 @@ pub trait GitRunner {
 
     /// The same for a command that talks to the remote: ended once it printed nothing for `silence`.
     fn remote(&self, checkout: &Path, args: &[&str], silence: Duration) -> Result<String, CommandFailure>;
-}
-
-/// Git for an update, or why the sandbox a launch in the source gets couldn't be built (its configuration or
-/// environment tools failed): then the source can't be updated, only left as it is.
-pub enum SourceGit<'a> {
-    Ready(&'a dyn GitRunner),
-    Unavailable(String),
 }
 
 /// Why a checkout couldn't be fetched, checked out, or fast-forwarded.
@@ -185,7 +165,7 @@ pub enum UpdateError {
     },
 }
 
-/// What a worker's deletion does to its base branch in the source, checked and decided: what [`apply`] does.
+/// What a shipped pull request does to the branch it merged into in the source, checked and decided: what [`apply`] does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourcePlan {
     /// Nothing to do: the source's branch already has the commit.
@@ -193,7 +173,7 @@ pub enum SourcePlan {
     /// The source is on the branch, clean: the fast-forward runs in the sandbox; `approved` are the protected files the
     /// daemon writes first, from the commit, because the user approved them (empty when the update touches none).
     FastForward { target: Sha, approved: Vec<String> },
-    /// The source is on another branch: the base's ref moves forward from `from`; no file changes.
+    /// The source is on another branch: the branch's ref moves forward from `from`; no file changes.
     MoveRef { branch: String, from: Sha, target: Sha },
     /// The source doesn't have the branch: it's created at the remote's commit, tracking it; no file changes.
     Create { branch: String, target: Sha },
@@ -201,8 +181,6 @@ pub enum SourcePlan {
     Gone { branch: String },
     /// The branch can't be updated without losing or touching the user's work: left as it is, with this reason.
     Stale { reason: String },
-    /// The delete request leaves the source as it is.
-    Skipped,
 }
 
 use crate::config::PermissionMode;
@@ -235,20 +213,19 @@ fn decide(
     }
 }
 
-/// Fetches `branch` (a deleted worker's base) inside the sandbox and decides how the source's branch gets to the
+/// Fetches `branch` (what a shipped pull request merged into) inside the sandbox and decides how the source's branch gets to the
 /// remote's commit, whatever the source has checked out. Changes nothing but the fetched objects and refs.
 pub fn plan_source(
     runner: &dyn GitRunner,
     checkout: &Path,
     branch: &str,
-    requested: &DeleteUpdate,
-    // `[workers.permissions] update_protected_files`: `Deny` leaves the source as it is when deleting a worker.
+    requested: &ProtectedFilesAnswer,
+    // `[workers.permissions] update_protected_files`.
     rule: PermissionMode,
 ) -> Result<SourcePlan, UpdateError> {
     let approved = match requested {
-        DeleteUpdate::Skip => return Ok(SourcePlan::Skipped),
-        DeleteUpdate::Ask => None,
-        DeleteUpdate::Approve { target } => Some(target),
+        ProtectedFilesAnswer::Ask => None,
+        ProtectedFilesAnswer::Approve { target } => Some(target),
     };
     // Nobody watches this read, so its retries are only logged.
     let target = match remote::branch_tip(runner, checkout, branch, &|_| {}) {
@@ -350,7 +327,7 @@ pub fn reset_worker(
     worker: &Path,
     branch: &str,
     target: &Sha,
-    requested: &CreateUpdate,
+    requested: &ProtectedFilesAnswer,
     rule: PermissionMode,
 ) -> Result<(), UpdateError> {
     let failed = |stderr: String| UpdateError::Checkout {
@@ -381,8 +358,8 @@ pub fn reset_worker(
         worker: worker.to_path_buf(),
     };
     let approved = match requested {
-        CreateUpdate::Ask => None,
-        CreateUpdate::Approve { target } => Some(target),
+        ProtectedFilesAnswer::Ask => None,
+        ProtectedFilesAnswer::Approve { target } => Some(target),
     };
     let approved = decide(approved, rule, into, branch, target, files)?;
     let apply_failed = |reason: String| UpdateError::Apply {
@@ -425,7 +402,7 @@ pub fn reset_worker(
 /// the plan saw; no file changes, so nothing runs in the sandbox.
 pub fn apply(runner: &dyn GitRunner, checkout: &Path, plan: &SourcePlan) -> Result<(), UpdateError> {
     let (target, approved) = match plan {
-        SourcePlan::Current | SourcePlan::Skipped | SourcePlan::Gone { .. } | SourcePlan::Stale { .. } => {
+        SourcePlan::Current | SourcePlan::Gone { .. } | SourcePlan::Stale { .. } => {
             return Ok(());
         }
         SourcePlan::MoveRef { branch, from, target } => {
@@ -480,7 +457,7 @@ pub fn apply(runner: &dyn GitRunner, checkout: &Path, plan: &SourcePlan) -> Resu
 
 /// Points `refs/heads/<branch>` at `target` when it's still at `old` (empty: when it doesn't exist).
 fn set_ref(checkout: &Path, branch: &str, target: &Sha, old: &str) -> Result<(), UpdateError> {
-    let message = "piton: update to origin after a worker's deletion";
+    let message = "piton: update to origin after shipping";
     let local_ref = format!("refs/heads/{branch}");
     host_read(
         checkout,
@@ -673,7 +650,7 @@ pub mod tests {
         source: &Path,
         worker: &Path,
         branch: &str,
-        requested: &CreateUpdate,
+        requested: &ProtectedFilesAnswer,
         rule: PermissionMode,
     ) -> Result<(), UpdateError> {
         let tip = remote::branch_tip(runner, worker, branch, &|_| {})?;
@@ -691,7 +668,7 @@ pub mod tests {
     }
 
     /// A source and a second clone that pushes upstream commits.
-    fn repos() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    pub fn repos() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let origin = root.join("origin.git");
@@ -718,7 +695,7 @@ pub mod tests {
     }
 
     /// Commits `changes` upstream (`Some(content)` writes, `None` deletes) and pushes.
-    fn push(upstream: &Path, changes: &[(&str, Option<&str>)]) -> Sha {
+    pub fn push(upstream: &Path, changes: &[(&str, Option<&str>)]) -> Sha {
         git(upstream, &["pull", "-q", "origin", "main"]);
         for (file, content) in changes {
             let path = upstream.join(file);
@@ -745,7 +722,14 @@ pub mod tests {
         let (_dir, source, upstream) = repos();
         let target = push(&upstream, &[("src/lib.rs", Some("x"))]);
         let runner = Recorder::default();
-        let plan = plan_source(&runner, &source, "main", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap();
+        let plan = plan_source(
+            &runner,
+            &source,
+            "main",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        )
+        .unwrap();
         assert_eq!(
             plan,
             SourcePlan::FastForward {
@@ -760,7 +744,14 @@ pub mod tests {
             (1, 1, 1)
         );
         assert_eq!(
-            super::plan_source(&runner, &source, "main", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap(),
+            super::plan_source(
+                &runner,
+                &source,
+                "main",
+                &ProtectedFilesAnswer::Ask,
+                PermissionMode::Ask
+            )
+            .unwrap(),
             SourcePlan::Current
         );
     }
@@ -780,7 +771,13 @@ pub mod tests {
             ],
         );
         let runner = Recorder::default();
-        let blocked = match plan_source(&runner, &source, "main", &DeleteUpdate::Ask, PermissionMode::Ask) {
+        let blocked = match plan_source(
+            &runner,
+            &source,
+            "main",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        ) {
             Err(UpdateError::Blocked(blocked)) => blocked,
             other => panic!("expected Blocked, got {other:?}"),
         };
@@ -793,7 +790,7 @@ pub mod tests {
             &runner,
             &source,
             "main",
-            &DeleteUpdate::Approve { target: target.clone() },
+            &ProtectedFilesAnswer::Approve { target: target.clone() },
             PermissionMode::Ask,
         )
         .unwrap();
@@ -830,7 +827,7 @@ pub mod tests {
             &runner,
             &source,
             "main",
-            &DeleteUpdate::Approve { target: target.clone() },
+            &ProtectedFilesAnswer::Approve { target: target.clone() },
             PermissionMode::Ask,
         )
         .unwrap();
@@ -843,7 +840,7 @@ pub mod tests {
         assert!(git(&source, &["status", "--porcelain"]).is_empty());
     }
 
-    /// A stale approval asks again; skipping leaves the source as it is.
+    /// A stale approval asks again.
     #[test]
     fn an_approval_covers_only_that_commit() {
         let (_dir, source, upstream) = repos();
@@ -851,13 +848,9 @@ pub mod tests {
         let newer = push(&upstream, &[(".pi/settings.json", Some("{}"))]);
         let runner = Recorder::default();
         assert!(matches!(
-            plan_source(&runner, &source, "main", &DeleteUpdate::Approve { target: target.clone() }, PermissionMode::Ask),
+            plan_source(&runner, &source, "main", &ProtectedFilesAnswer::Approve { target: target.clone() }, PermissionMode::Ask),
             Err(UpdateError::Blocked(b)) if b.target == newer && b.files == [".pi/settings.json", ".piton/config.toml"]
         ));
-        assert_eq!(
-            plan_source(&runner, &source, "main", &DeleteUpdate::Skip, PermissionMode::Ask).unwrap(),
-            SourcePlan::Skipped
-        );
     }
 
     /// A symlink among the approved paths refuses before anything is written; a merge that fails puts the approved
@@ -877,7 +870,7 @@ pub mod tests {
             &runner,
             &source,
             "main",
-            &DeleteUpdate::Approve { target: target.clone() },
+            &ProtectedFilesAnswer::Approve { target: target.clone() },
             PermissionMode::Ask,
         )
         .unwrap();
@@ -909,7 +902,7 @@ pub mod tests {
             &runner,
             &source,
             "main",
-            &DeleteUpdate::Approve { target: target.clone() },
+            &ProtectedFilesAnswer::Approve { target: target.clone() },
             PermissionMode::Ask,
         )
         .unwrap();
@@ -949,7 +942,14 @@ pub mod tests {
         let runner = Recorder::default();
         // The source doesn't have the umbrella branch: it's created at the remote's commit, tracking it.
         let first = push_branch(&upstream, "umbrella", ".piton/one.toml");
-        let plan = plan_source(&runner, &source, "umbrella", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap();
+        let plan = plan_source(
+            &runner,
+            &source,
+            "umbrella",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        )
+        .unwrap();
         assert_eq!(
             plan,
             SourcePlan::Create {
@@ -972,7 +972,14 @@ pub mod tests {
 
         // Behind the remote, on another branch: the ref moves forward.
         let second = push_branch(&upstream, "umbrella", ".pi/two.json");
-        let plan = plan_source(&runner, &source, "umbrella", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap();
+        let plan = plan_source(
+            &runner,
+            &source,
+            "umbrella",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        )
+        .unwrap();
         assert_eq!(
             plan,
             SourcePlan::MoveRef {
@@ -985,7 +992,14 @@ pub mod tests {
         assert_eq!(tip(&source, "umbrella"), second.as_str());
         assert_eq!((head(&source), status(&source)), before);
         assert_eq!(
-            plan_source(&runner, &source, "umbrella", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap(),
+            plan_source(
+                &runner,
+                &source,
+                "umbrella",
+                &ProtectedFilesAnswer::Ask,
+                PermissionMode::Ask
+            )
+            .unwrap(),
             SourcePlan::Current
         );
         assert_eq!(runner.ran("merge"), 0);
@@ -995,7 +1009,14 @@ pub mod tests {
         for parent in [&second, &first] {
             let local = git(&source, &["commit-tree", &tree, "-p", parent.as_str(), "-m", "local"]);
             git(&source, &["branch", "-f", "umbrella", &local]);
-            let plan = plan_source(&runner, &source, "umbrella", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap();
+            let plan = plan_source(
+                &runner,
+                &source,
+                "umbrella",
+                &ProtectedFilesAnswer::Ask,
+                PermissionMode::Ask,
+            )
+            .unwrap();
             assert!(
                 matches!(&plan, SourcePlan::Stale { reason } if reason.contains("has commits")),
                 "{plan:?}"
@@ -1009,7 +1030,14 @@ pub mod tests {
             &source,
             &["worktree", "add", "-q", linked.to_str().unwrap(), "umbrella"],
         );
-        let plan = plan_source(&runner, &source, "umbrella", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap();
+        let plan = plan_source(
+            &runner,
+            &source,
+            "umbrella",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        )
+        .unwrap();
         assert!(
             matches!(&plan, SourcePlan::Stale { reason } if reason.contains("another worktree")),
             "{plan:?}"
@@ -1019,7 +1047,14 @@ pub mod tests {
         // A branch the remote no longer has (shipped and deleted): nothing to update.
         git(&upstream, &["push", "-q", "origin", "--delete", "umbrella"]);
         assert_eq!(
-            plan_source(&runner, &source, "umbrella", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap(),
+            plan_source(
+                &runner,
+                &source,
+                "umbrella",
+                &ProtectedFilesAnswer::Ask,
+                PermissionMode::Ask
+            )
+            .unwrap(),
             SourcePlan::Gone {
                 branch: "umbrella".into()
             }
@@ -1033,13 +1068,27 @@ pub mod tests {
         push(&upstream, &[("src/lib.rs", Some("x"))]);
         let runner = Recorder::default();
         std::fs::write(source.join("README"), "edited").unwrap();
-        let dirty = plan_source(&runner, &source, "main", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap();
+        let dirty = plan_source(
+            &runner,
+            &source,
+            "main",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        )
+        .unwrap();
         assert!(
             matches!(&dirty, SourcePlan::Stale { reason } if reason.contains("uncommitted")),
             "{dirty:?}"
         );
         git(&source, &["commit", "-q", "-am", "local"]);
-        let ahead = plan_source(&runner, &source, "main", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap();
+        let ahead = plan_source(
+            &runner,
+            &source,
+            "main",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        )
+        .unwrap();
         assert!(
             matches!(&ahead, SourcePlan::Stale { reason } if reason.contains("has commits")),
             "{ahead:?}"
@@ -1061,11 +1110,47 @@ pub mod tests {
         git(&source, &["update-ref", "refs/remotes/origin/main", &forged]);
         let runner = Recorder::default();
         assert_eq!(
-            plan_source(&runner, &source, "main", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap(),
+            plan_source(
+                &runner,
+                &source,
+                "main",
+                &ProtectedFilesAnswer::Ask,
+                PermissionMode::Ask
+            )
+            .unwrap(),
             SourcePlan::FastForward {
                 target: real,
                 approved: vec![]
             }
+        );
+    }
+
+    /// The shipping update reads the remote as a new worker does: a connection that stays silent is reported as that,
+    /// after its retries.
+    #[test]
+    fn a_source_whose_remote_never_answers_is_typed() {
+        struct Silent;
+        impl GitRunner for Silent {
+            fn sandboxed(&self, _checkout: &Path, args: &[&str]) -> Result<String, String> {
+                panic!("nothing to apply: {args:?}")
+            }
+
+            fn remote(&self, _checkout: &Path, _args: &[&str], silence: Duration) -> Result<String, CommandFailure> {
+                Err(CommandFailure::Silent { after: silence })
+            }
+        }
+        let (_dir, source, _upstream) = repos();
+        let failed = plan_source(
+            &Silent,
+            &source,
+            "main",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(failed, UpdateError::Connection { attempts: 3, .. }),
+            "{failed}"
         );
     }
 
@@ -1075,11 +1160,18 @@ pub mod tests {
         let runner = Recorder::default();
         let worker = clone_of(&source);
         assert!(matches!(
-            reset_worker(&runner, &source, &worker, "nope", &CreateUpdate::Ask, PermissionMode::Ask),
+            reset_worker(&runner, &source, &worker, "nope", &ProtectedFilesAnswer::Ask, PermissionMode::Ask),
             Err(UpdateError::NoBranch { branch, .. }) if branch == "nope"
         ));
         git(&source, &["remote", "set-url", "origin", "/nonexistent/origin.git"]);
-        let failed = plan_source(&runner, &source, "main", &DeleteUpdate::Ask, PermissionMode::Ask).unwrap_err();
+        let failed = plan_source(
+            &runner,
+            &source,
+            "main",
+            &ProtectedFilesAnswer::Ask,
+            PermissionMode::Ask,
+        )
+        .unwrap_err();
         assert!(matches!(failed, UpdateError::Fetch { .. }));
         assert!(!failed.to_string().contains("known_hosts"), "no login failed: {failed}");
         let refused = UpdateError::Authentication {
@@ -1147,7 +1239,7 @@ pub mod tests {
             &source,
             &worker,
             "main",
-            &CreateUpdate::Ask,
+            &ProtectedFilesAnswer::Ask,
             PermissionMode::Ask,
         )
         .unwrap();
@@ -1237,7 +1329,7 @@ pub mod tests {
             &source,
             &worker,
             "main",
-            &CreateUpdate::Ask,
+            &ProtectedFilesAnswer::Ask,
             PermissionMode::Ask,
         )
         .unwrap();
@@ -1284,7 +1376,7 @@ pub mod tests {
             &source,
             &worker,
             "main",
-            &CreateUpdate::Ask,
+            &ProtectedFilesAnswer::Ask,
             PermissionMode::Ask,
         ) {
             Err(UpdateError::Blocked(blocked)) => blocked,
@@ -1303,7 +1395,7 @@ pub mod tests {
             "nothing written before the answer"
         );
 
-        let approved = CreateUpdate::Approve { target: target.clone() };
+        let approved = ProtectedFilesAnswer::Approve { target: target.clone() };
         reset_worker(&runner, &source, &worker, "main", &approved, PermissionMode::Ask).unwrap();
         assert_eq!(head(&worker), target.as_str());
         assert_eq!(std::fs::read_to_string(worker.join(".pi/settings.json")).unwrap(), "{}");
@@ -1325,7 +1417,7 @@ pub mod tests {
         std::fs::write(source.join(".pi/old/gone.ts"), "old").unwrap();
         let worker = clone_of(&source);
         assert!(matches!(
-            reset_worker(&Recorder::default(), &source, &worker, "main", &CreateUpdate::Ask, PermissionMode::Ask),
+            reset_worker(&Recorder::default(), &source, &worker, "main", &ProtectedFilesAnswer::Ask, PermissionMode::Ask),
             Err(UpdateError::Blocked(b)) if b.files == [".pi/old/gone.ts"]
         ));
     }
@@ -1338,7 +1430,7 @@ pub mod tests {
         let newer = push(&upstream, &[(".pi/other.json", Some("{}"))]);
         let worker = clone_of(&source);
         let runner = Recorder::default();
-        let stale = CreateUpdate::Approve { target: first };
+        let stale = ProtectedFilesAnswer::Approve { target: first };
         assert!(matches!(
             reset_worker(&runner, &source, &worker, "main", &stale, PermissionMode::Ask),
             Err(UpdateError::Blocked(b)) if b.target == newer
@@ -1349,7 +1441,7 @@ pub mod tests {
                 &source,
                 &worker,
                 "main",
-                &CreateUpdate::Ask,
+                &ProtectedFilesAnswer::Ask,
                 PermissionMode::Deny
             ),
             Err(UpdateError::Denied {
@@ -1362,7 +1454,7 @@ pub mod tests {
             &source,
             &worker,
             "main",
-            &CreateUpdate::Ask,
+            &ProtectedFilesAnswer::Ask,
             PermissionMode::Allow,
         )
         .unwrap();

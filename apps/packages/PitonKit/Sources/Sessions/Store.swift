@@ -104,7 +104,9 @@ public final class Store {
     }
     /// A session to show, asked from outside the window (a tapped notification): the window shows it and clears it.
     public var requested: NotificationReply.ShownSession?
-    /// This device's registration for notifications, repeated on every connection; nil when it takes none.
+    /// Shows a notification the host leaves to this Mac app, while push isn't in use.
+    @ObservationIgnored public var show: (@MainActor (LocalNotification) -> Void)?
+    /// This device's registration for push, repeated on every connection; nil when it takes none.
     @ObservationIgnored private var registration: PushRegistration?
     /// Why a session's watch failed, by key: its conversation shows it instead of waiting for a snapshot. Cleared when
     /// the session is watched again, a model for it comes, or no screen shows it any more.
@@ -635,7 +637,13 @@ public final class Store {
         }
     }
 
-    /// Takes notifications on this device from now on, on every connection.
+    /// The sessions, chats' included, with something the user hasn't seen; nil until the host's list is here.
+    public var unreadSessions: Set<SessionKey>? {
+        guard link.isConnected else { return nil }
+        return Set((sessions + chats.compactMap(\.session)).filter(\.unread).map(\.key))
+    }
+
+    /// Takes push notifications on this device from now on, on every connection.
     public func takeNotifications(_ registration: PushRegistration) {
         self.registration = registration
         if link.isConnected, let connection { register(over: connection) }
@@ -1542,13 +1550,19 @@ public final class Store {
     }
 
     /// What deleting the worker at `path` would do, for the confirmation.
-    public func workerDeleteCheck(_ path: String) async throws -> WorkerDeleteCheck {
+    public func workerDeleteCheck(_ path: String) async throws -> WorkerDeleteReply {
         try await read { try await $0.workerDeleteCheck(path) }
     }
 
-    /// Deletes a worker the user confirmed: its outcome; throws when the request failed.
+    /// Deletes a worker the user confirmed: whether the host accepted it. Sent once more when its connection is lost, as
+    /// a read is: sent again, it joins the same deletion or finds the worker gone.
     public func deleteWorker(_ check: WorkerDeleteCheck, deleteSessions: Bool) async throws -> WorkerDeleteOutcome {
-        try await require().deleteWorker(check, deleteSessions: deleteSessions)
+        try await read { try await $0.deleteWorker(check, deleteSessions: deleteSessions) }
+    }
+
+    /// Keeps a worker whose deletion failed: its sessions are as they were, stopped.
+    public func keepWorker(_ path: String) async throws {
+        try await require().keepWorker(path)
     }
 
     /// Favorites and recent projects. Throws when the daemon refuses or isn't connected.
@@ -1685,7 +1699,7 @@ public final class Store {
     /// `readWait` for one.
     ///
     /// What a request lost with its connection becomes is decided where the store makes it ("Lost replies" in
-    /// docs/design.md): reads go through `read`; changes through `require`, failing `notSent` or `unconfirmed`; text
+    /// docs/design.md): reads go through `read`, and a worker's deletion, which is safe to repeat; other changes through `require`, failing `notSent` or `unconfirmed`; text
     /// saves through `saveDraft`, kept and sent again; messages through the outbox, sent again by id. Watches are
     /// redone by every reconnect (`prepare`).
     private func read<T: Sendable>(_ body: @escaping (Connection) async throws -> T) async throws -> T {
@@ -1693,7 +1707,12 @@ public final class Store {
             return try await body(try await ready())
         } catch let error as Connection.RequestError where error.isLost {
             diagnostics.record("read.retry after=\(Diagnostics.failure(error))")
-            return try await body(try await ready())
+            do {
+                return try await body(try await ready())
+            } catch Connection.RequestError.notSent {
+                // The retry never went out; whether the host got the request is what the first try says.
+                throw error
+            }
         }
     }
 
@@ -1852,6 +1871,8 @@ public final class Store {
             if landing.settle(with: model) {
                 diagnostics.record("outbox.landed session=\(model.session)", detail: .info)
             }
+        case .notification(let notification):
+            show?(notification)
         case .daemon(let state):
             daemon = state
             // The host's shared client preferences, for starting offline.
@@ -2344,8 +2365,8 @@ extension SessionEntry {
             case .needsInput: .needsInput
             case .idle, .working, .stopping: nil
             }
-        case .failed: .failed
-        case .creating, .stopped: nil
+        case .failed, .deleteFailed: .failed
+        case .creating, .stopped, .deleting: nil
         }
     }
 }

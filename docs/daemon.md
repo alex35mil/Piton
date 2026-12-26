@@ -35,7 +35,11 @@ never recorded.
 
 Deleting a worker, from any client, archives its sessions: they leave the list, and their conversations stay in the
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
-file, and can delete a worker with all its sessions. See "Sessions" in [design.md](design.md).
+file, and can delete a worker with all its sessions.
+
+The apps don't wait for a worker's deletion: its sessions show "Deleting" until they leave the list, and a restart of the
+daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens the
+session, which shows why, with Keep Worker and Retry. See "Sessions" in [design.md](design.md).
 
 ## Workers
 
@@ -91,26 +95,32 @@ and runs `git clean -fd`; ignored files such as build caches stay. The base is t
 worker made for a workflow item (`--item-id`), Piton finds it in the workflow's records, so an Epic's Task under an
 umbrella branch starts there; otherwise it's the default branch. `piton worker create` prints the base and why.
 
-Deleting a worker brings that base branch in your checkout up to the remote (the worker's shipped changes are there):
-it fast-forwards it when you're on it and clean, moves it when you're on another branch, and creates it when you
-don't have it. Uncommitted changes on it, or local commits the remote lacks, leave it as it is with a warning. The
+Deleting a worker leaves your checkout as it is. Shipping updates it: once a workflow's pull request merged, Piton
+brings the branch it merged into up to the remote in your checkout. It
+fast-forwards it when you're on it and clean, moves it when you're on another branch, and creates it when you
+don't have it. Uncommitted changes on it, or local commits the remote lacks, leave it as it is, and the session says
+so. Only your default branch and the branches Piton's workflow records name as a base are updated; a pull request you
+merge yourself on GitHub updates nothing. The
 fetch, checkout, and fast-forward run in the sandbox a session in that checkout gets, with your hooks on; nothing of
 them runs outside the sandbox. Moving or creating a branch you don't have checked out changes no files. The fetch authenticates the way an agent's Git does: over SSH through your
 SSH agent with `~/.ssh/config` and `~/.ssh/known_hosts` readable (the `standard` profile's entries), over HTTPS with
 the keychain readable (`"~/Library/Keychains" = "read"` in `[sandbox.filesystem]`). When it can't, creating a worker
-fails naming that; deleting one leaves the source as it is, with a warning.
+fails naming that; after shipping, your checkout stays as it is and the session says why. The same happens when the
+connection keeps failing: Piton drops one that sends nothing for 30 seconds and tries up to three times in all.
 
 Protected files the sandbox can't write need your approval: a new worker's `.pi/` (or fnox files) that would differ
 from yours, since pi loads them there, and a source update that changes `.piton/` or `.pi/`. Piton asks before
 changing anything, naming the files. Approved, Piton writes exactly those files from the upstream commit itself, and
 the rest, with your hooks, still runs in the sandbox, so a hook can't change any other protected file. Declined,
-nothing is created (when deleting, you can delete without updating the source). The Neovim plugin and a session's
-question ask; `piton worker` refuses (`protected_files_update`) and prints the flag that answers it
-(`--approve-protected-files <sha>`, or `--skip-source-update` when deleting). To answer once for all of them, set
+nothing is created, or your checkout stays as it is. For your checkout, the session that shipped asks; for a new worker,
+the apps ask, and `piton worker create` refuses (`protected_files_update`) and prints the flag that answers it
+(`--approve-protected-files <sha>`). To answer once for all of them, set
 `update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
-creating a worker and leaves the source as it is when deleting one.
+creating a worker and leaves your checkout as it is after shipping.
 
-Operations on one source run one at a time, whoever asks: a second create or delete there waits for the first.
+Creating workers and updating your checkout run one at a time for each repository, whoever asks: a second one there waits
+for the first. A deletion waits for neither. A deleted worker's folder is moved to `<repo>.workers/.deleted/` first and its
+files removed from there; anything left is removed when the daemon next starts.
 
 ## pi.nvim
 
@@ -220,9 +230,9 @@ port = 7357
 heartbeat = "10s"         # ping each app this often; drop it after three unanswered pings
 retry = "10s"             # while Tailscale isn't up, try again this often
 
-[notifications]
-enabled = false           # true: tell your devices when a session needs you (below); it also takes a relay
-relay = "https://relay.example.com"     # the address notifications are sent to
+[notifications.push]
+enabled = false           # true: push to your devices when a session needs you (below); it also takes a relay
+relay = "https://relay.example.com"     # the address push notifications are sent to
 
 [mcp_server]              # Piton's MCP server outside a Piton session (below)
 allow_configuration_changes = false  # true: it may change settings that don't decide what an agent may do
@@ -614,29 +624,33 @@ requires only pi and lists the integrations with their state.
 
 ### Notifications
 
-The daemon tells your iPhone, iPad, and Macs when a session finishes, asks something, fails, or can't start (what is sent when is in
-docs/design.md, "Notifications"). Every device gets them the same way, the Mac the daemon runs on too.
+Piton tells you when a session finishes, asks something, fails, or can't start, or when a worker wasn't deleted (what is
+told when is in docs/design.md, "Notifications").
 
-- **Off by default.** Turn them on in Settings › General › Notifications, or with `[notifications] enabled = true`, and
-  give a relay's address. Each device then asks for permission the next time Piton is open there. Turning them off
-  keeps the address. To silence one device, use its own system settings.
+- **On your Mac,** the Piton app shows notifications itself while it's open, with nothing to set up. Nothing leaves your
+  Mac, or the connection to the Mac Piton runs on. macOS asks for permission once; to silence them, use its settings.
+- **Push notifications** reach your iPhone, iPad, and Macs, also while Piton is closed there. They're off by default,
+  since their text passes through a relay and Apple. Turn them on in Settings › General › Notifications, or with
+  `[notifications.push] enabled = true`, and give a relay's address. Each device then asks for permission the next time
+  Piton is open there. Every device gets them the same way, and your Mac shows only these. Turning them off keeps the
+  address.
 - **While you have the session open,** a notification waits 2 minutes. When you used that device meanwhile, you saw it, and
   nothing is sent. Otherwise it goes to all your devices. A question you leave unanswered is always sent, 2 minutes after
   it was asked or, when you were still there then, after you left.
-- **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something,
+- **Unread sessions** have a red bell in the session list, with push off too: one finished, asked something,
   failed, or couldn't start, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
   **Mark as Unread** (a session's or chat's menu, ⌘K, a swipe from its leading edge on touch, or a shortcut you bind to
   `app.mark_session_unread`) puts the bell back, to keep a session for later. It closes the session on that device, and
   notifies none.
-- **The number on Piton's icon** is how many sessions are unread, while notifications are on. On a device
+- **The number on Piton's icon** is how many sessions are unread; on an iPhone or iPad, only while push is on. On a device
   where Piton is closed it can lag behind until you open it.
-- **`[notifications] relay`** is the one thing the daemon knows about sending: an address every notification goes to.
+- **`[notifications.push] relay`** is the one thing the daemon knows about pushing: an address every push goes to.
   The relay there (`relay/README.md`) serves one Piton's apps, has the key Apple asks for, and hands them to Apple. Changes apply
   at once.
 - **On your own Mac,** for a Piton you installed from it: `mise run relay:install` once in the checkout, and the
   address `http://127.0.0.1:7360`. The relay then runs whenever you're logged in, as the daemon does. A relay anywhere else needs `https`.
-- **When something isn't sent,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
-- A notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
+- **When something isn't pushed,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
+- A push notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
 
 ### Models
 

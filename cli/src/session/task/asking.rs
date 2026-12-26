@@ -53,6 +53,7 @@ impl SessionTask {
                 | Question::Block(_)
                 | Question::Network(_)
                 | Question::SessionStart(_)
+                | Question::SourceUpdate(_)
                 | Question::Lift(_)) => question,
             };
             self.show(question, deadline);
@@ -102,6 +103,7 @@ impl SessionTask {
             }
             Question::Worker(asked) => asked.dialog(&id),
             Question::SessionStart(asked) => asked.dialog(&id),
+            Question::SourceUpdate(asked) => asked.dialog(&id),
             Question::Lift(lift) => crate::agent::lift::dialog(
                 &id,
                 &crate::agent::lift::LiftRequest {
@@ -126,6 +128,11 @@ impl SessionTask {
             Question::SessionStart(asked) => {
                 if let Some(again) = asked.answer(answer) {
                     self.show(Question::SessionStart(again), deadline);
+                }
+            }
+            Question::SourceUpdate(asked) => {
+                if let Some(again) = asked.answer(answer) {
+                    self.show(Question::SourceUpdate(again), deadline);
                 }
             }
             Question::Lift(lift) => self.answer_lift(lift, deadline, answer),

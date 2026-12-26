@@ -734,6 +734,7 @@ impl SessionTask {
             SessionCmd::Protected(ask) => self.protected(ask),
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
             SessionCmd::StartQuestion { asked } => self.enqueue(Question::SessionStart(asked)),
+            SessionCmd::SourceUpdateQuestion { asked } => self.enqueue(Question::SourceUpdate(asked)),
             SessionCmd::Settle => self.settle(),
             SessionCmd::RunCommand { request, reply } => self.run_command(request, reply),
             SessionCmd::RunFailed { request, last, reply } => self.run_failed(request, last, reply),
