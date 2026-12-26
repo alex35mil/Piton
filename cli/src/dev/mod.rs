@@ -27,7 +27,7 @@ use crate::{
     daemon::{ControlRequest, ControlResponse, DraftTargetRequest, SessionCreate},
     launch::Env,
     pi::models::{ModelChoice, ModelRef, SessionModel, ThinkingLevel},
-    project::{self, git, update::GitRunner},
+    project::{self, git, remote::CommandFailure, update::GitRunner},
     relations::WorkerRow,
     session::{Lifecycle, NewCheckout, Owner, Placement, Record, StartedBy, WorkerPlacement, now_ms},
 };
@@ -258,6 +258,11 @@ impl GitRunner for ScratchGit {
     fn sandboxed(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
         git::read(checkout, args)
     }
+
+    /// A scratch project's remote is a folder on this Mac: it doesn't stall.
+    fn remote(&self, checkout: &Path, args: &[&str], _silence: Duration) -> Result<String, CommandFailure> {
+        git::read(checkout, args).map_err(|stderr| CommandFailure::Failed { stderr })
+    }
 }
 
 /// Writes what doesn't need a daemon: the projects, their workers, and the stopped sessions.
@@ -286,7 +291,7 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                     };
                     if workers.insert(name) {
                         let worker = project::clone_worker(&request, None, None, &instance.paths(), &GrantFilter::None)
-                            .and_then(|cloned| cloned.reset(&ScratchGit))
+                            .and_then(|cloned| cloned.reset(&ScratchGit, &|_| {}))
                             .map_err(|e| failed(format!("worker {name}: {e}")))?;
                         state.put_worker(&WorkerRow {
                             path: worker.path,

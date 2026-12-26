@@ -11,6 +11,7 @@ pub mod files;
 pub mod git;
 pub mod name;
 mod pr_review;
+pub mod remote;
 pub mod tools;
 pub mod update;
 mod worker;
@@ -21,7 +22,7 @@ use std::{
 };
 
 pub use self::worker::{
-    Base, CreateRequest, Mise, Removal, WorkerInfo, WorkerItem, WorkerRefusal, clone as clone_worker,
+    Base, CreateRequest, Mise, Removal, WorkerInfo, WorkerItem, WorkerPhase, WorkerRefusal, clone as clone_worker,
     containing as worker_containing, info as worker_info, items as worker_items, leftovers as worker_leftovers,
     list as list_workers, plan_removal, remove as remove_worker, source_of,
 };
