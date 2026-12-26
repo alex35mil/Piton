@@ -27,7 +27,7 @@ enum SessionMenu {
             let stop = MenuEntry(id: "stop", title: "Stop Session\u{2026}", systemImage: "stop.fill") {
                 actions.confirmStop(session)
             }
-            return context(session, actions) + [rename] + unread(session, actions)
+            return context(session, actions) + explorer(session, actions) + [rename] + unread(session, actions)
                 + run(session, actions, stop: stop) + delete(session, actions) + worker(session, actions)
         case .chat(let id):
             guard let chat = actions.store.chat(id) else { return [] }
@@ -38,7 +38,8 @@ enum SessionMenu {
             let stop = MenuEntry(id: "stop", title: "Stop Session", systemImage: "stop.fill") {
                 actions.run("Chat didn't stop") { try await store.stopChat(id) }
             }
-            return context(session, actions) + own + unread(session, actions) + clear(chat, actions)
+            return context(session, actions) + explorer(session, actions) + own + unread(session, actions)
+                + clear(chat, actions)
                 + run(session, actions, stop: stop) + worker(session, actions)
         }
     }
@@ -55,6 +56,15 @@ enum SessionMenu {
                 }
             ]
         }
+    }
+
+    /// The explorer over a live session on screen: the way in without a keyboard.
+    private static func explorer(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        guard session.live != nil, actions.selection == session.key, actions.floating == nil else { return [] }
+        return [
+            MenuEntry(id: "files", title: "Files", systemImage: "folder") { actions.explore(.files) },
+            MenuEntry(id: "changes", title: "Changes", systemImage: "plusminus") { actions.explore(.changes) },
+        ]
     }
 
     private static func unread(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {

@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::code::{self, DiffLine, Highlighted, Language};
+use crate::{
+    code::{self, Diff, Highlighted, Language},
+    project::files::{Unavailable, read_inside},
+};
 
 /// What the change does: pi's `write` and `edit` arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,7 +111,7 @@ pub struct FileDiff {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FileDiffBody {
     /// Both versions of the whole file were known: its diff, each line highlighted as part of its version.
-    Files { lines: Vec<DiffLine> },
+    Files(Diff),
     /// They weren't: each replacement's own text, highlighted by itself.
     Hunks { hunks: Vec<Hunk> },
 }
@@ -124,25 +127,25 @@ pub struct Hunk {
 pub fn diff(change: &FileChange, before: &Before, workspace: &Path) -> FileDiff {
     let path = change.path();
     let language = Language::from_path(path);
-    let read = || read_inside(workspace, path);
+    let read = || current(workspace, path);
     let versions: Result<(String, String), Vec<(String, String)>> = match (change, before) {
         (FileChange::Write { content, .. }, Before::Known(current)) => Ok((current.clone(), content.clone())),
         (FileChange::Write { content, .. }, Before::Absent | Before::Applied) => Ok((String::new(), content.clone())),
         (FileChange::Write { content, .. }, Before::InFile) => match read() {
-            Read::Text(old) => Ok((old, content.clone())),
-            Read::Missing => Ok((String::new(), content.clone())),
-            Read::Unavailable => Err(vec![(String::new(), content.clone())]),
+            Current::Text(old) => Ok((old, content.clone())),
+            Current::Missing => Ok((String::new(), content.clone())),
+            Current::Unavailable => Err(vec![(String::new(), content.clone())]),
         },
         (FileChange::Edit { edits, .. }, before) => {
             let hunks = || edits.iter().map(|e| (e.old_text.clone(), e.new_text.clone())).collect();
             let file = || match read() {
-                Read::Text(text) => Some(text),
-                Read::Missing | Read::Unavailable => None,
+                Current::Text(text) => Some(text),
+                Current::Missing | Current::Unavailable => None,
             };
             let versions = match before {
-                Before::Known(text) => apply(text, edits).map(|new| (normalize(text), new)),
+                Before::Known(text) => apply(text, edits).map(|new| (code::lf(text), new)),
                 Before::Absent => None,
-                Before::InFile => file().and_then(|old| apply(&old, edits).map(|new| (normalize(&old), new))),
+                Before::InFile => file().and_then(|old| apply(&old, edits).map(|new| (code::lf(&old), new))),
                 Before::Applied => file().and_then(|new| {
                     let reversed: Vec<Edit> = edits
                         .iter()
@@ -151,20 +154,20 @@ pub fn diff(change: &FileChange, before: &Before, workspace: &Path) -> FileDiff 
                             new_text: e.old_text.clone(),
                         })
                         .collect();
-                    apply(&new, &reversed).map(|old| (old, normalize(&new)))
+                    apply(&new, &reversed).map(|old| (old, code::lf(&new)))
                 }),
             };
             versions.ok_or_else(hunks)
         }
     };
     let diff = match versions {
-        Ok((old, new)) if old.len() <= code::MAX_INPUT && new.len() <= code::MAX_INPUT => FileDiffBody::Files {
-            lines: code::diff(
+        Ok((old, new)) if old.len() <= code::MAX_INPUT && new.len() <= code::MAX_INPUT => {
+            FileDiffBody::Files(code::diff(
                 &code::highlight(language, &old),
                 &code::highlight(language, &new),
                 code::CONTEXT_LINES,
-            ),
-        },
+            ))
+        }
         Ok((old, new)) => FileDiffBody::Hunks {
             hunks: vec![Hunk {
                 removed: Highlighted::plain(&old),
@@ -188,8 +191,8 @@ pub fn diff(change: &FileChange, before: &Before, workspace: &Path) -> FileDiff 
     }
 }
 
-/// A file read from inside the workspace.
-enum Read {
+/// The file as it is now, read from inside the workspace.
+enum Current {
     Text(String),
     /// Nothing at the path (inside the workspace): a new file.
     Missing,
@@ -197,55 +200,25 @@ enum Read {
     Unavailable,
 }
 
-fn read_inside(workspace: &Path, path: &Path) -> Read {
-    let Ok(root) = workspace.canonicalize() else {
-        return Read::Unavailable;
-    };
-    let path = match path.is_absolute() {
-        true => path.to_path_buf(),
-        false => workspace.join(path),
-    };
-    let resolved = match path.canonicalize() {
-        Ok(resolved) => resolved,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            // A new file: its folder must still be the workspace's.
-            let inside = path
-                .parent()
-                .and_then(|parent| parent.canonicalize().ok())
-                .is_some_and(|parent| parent.starts_with(&root));
-            return match inside {
-                true => Read::Missing,
-                false => Read::Unavailable,
-            };
+fn current(workspace: &Path, path: &Path) -> Current {
+    match read_inside(workspace, path).map(String::from_utf8) {
+        Ok(Ok(text)) => Current::Text(text),
+        Err(Unavailable::Missing) => Current::Missing,
+        Ok(Err(_))
+        | Err(Unavailable::Binary | Unavailable::TooLarge | Unavailable::Outside | Unavailable::Unreadable) => {
+            Current::Unavailable
         }
-        Err(_) => return Read::Unavailable,
-    };
-    if !resolved.starts_with(&root) {
-        return Read::Unavailable;
-    }
-    match std::fs::metadata(&resolved) {
-        Ok(meta) if meta.is_file() && meta.len() <= code::MAX_INPUT as u64 => {}
-        Ok(_) | Err(_) => return Read::Unavailable,
-    }
-    match std::fs::read(&resolved).map(String::from_utf8) {
-        Ok(Ok(text)) => Read::Text(text),
-        Ok(Err(_)) | Err(_) => Read::Unavailable,
     }
 }
 
-/// Line endings as pi's edit tool matches against them: LF only.
-fn normalize(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
-}
-
-/// `old` with the edits applied as pi's edit tool applies exact matches: on the LF-normalized text, each `oldText`
+/// `old` with the edits applied as pi's edit tool applies exact matches: on the text with LF line endings, each `oldText`
 /// found exactly once in the original, none overlapping. `None` when that doesn't hold: pi would refuse, or match
 /// fuzzily, which only pi does. Taking a made edit back out is the same with each edit's texts swapped.
 fn apply(old: &str, edits: &[Edit]) -> Option<String> {
-    let old = normalize(old);
+    let old = code::lf(old);
     let mut ranges: Vec<(usize, usize, String)> = Vec::new();
     for edit in edits {
-        let find = normalize(&edit.old_text);
+        let find = code::lf(&edit.old_text);
         if find.is_empty() {
             return None;
         }
@@ -254,7 +227,7 @@ fn apply(old: &str, edits: &[Edit]) -> Option<String> {
         if old[start + find.len()..].contains(find.as_str()) {
             return None;
         }
-        ranges.push((start, start + find.len(), normalize(&edit.new_text)));
+        ranges.push((start, start + find.len(), code::lf(&edit.new_text)));
     }
     ranges.sort_by_key(|(start, _, _)| *start);
     if ranges.windows(2).any(|w| w[0].1 > w[1].0) {
@@ -299,8 +272,16 @@ mod tests {
 
     fn kind(diff: &FileDiff) -> &'static str {
         match diff.diff {
-            FileDiffBody::Files { .. } => "files",
+            FileDiffBody::Files(_) => "files",
             FileDiffBody::Hunks { .. } => "hunks",
+        }
+    }
+
+    /// A whole file's diff, as a patch.
+    fn patch(diff: FileDiff) -> Vec<String> {
+        match diff.diff {
+            FileDiffBody::Files(diff) => diff.patch(),
+            FileDiffBody::Hunks { .. } => panic!("files"),
         }
     }
 
@@ -331,17 +312,8 @@ mod tests {
         let change = write(Path::new("/elsewhere/config.toml"), "a = 2\n");
         let diff = diff(&change, &Before::Known("a = 1\n".into()), dir.path());
         assert_eq!(diff.language, Some(Language::Toml));
-        let FileDiffBody::Files { lines } = diff.diff else {
-            panic!("files")
-        };
-        assert!(matches!(
-            &lines[..],
-            [DiffLine::Removed { old: 1, .. }, DiffLine::Added { new: 1, .. }]
-        ));
-        let FileDiffBody::Files { lines } = super::diff(&change, &Before::Absent, dir.path()).diff else {
-            panic!("files")
-        };
-        assert!(matches!(&lines[..], [DiffLine::Added { new: 1, .. }]));
+        assert_eq!(patch(diff), ["-a = 1", "+a = 2"]);
+        assert_eq!(patch(super::diff(&change, &Before::Absent, dir.path())), ["+a = 2"]);
     }
 
     #[test]
@@ -360,19 +332,11 @@ mod tests {
             "files"
         );
         // A new file: all added.
-        let FileDiffBody::Files { lines } =
-            diff_of(&write(&workspace.join("new.rs"), "fn n() {}\n"), &Before::InFile).diff
-        else {
-            panic!("files")
-        };
-        assert!(matches!(&lines[..], [DiffLine::Added { .. }]));
+        let new = write(&workspace.join("new.rs"), "fn n() {}\n");
+        assert_eq!(patch(diff_of(&new, &Before::InFile)), ["+fn n() {}"]);
         // Made already: its earlier content is gone, so all added.
-        let FileDiffBody::Files { lines } =
-            diff_of(&write(&workspace.join("a.rs"), "fn a() {}\n"), &Before::Applied).diff
-        else {
-            panic!("files")
-        };
-        assert!(matches!(&lines[..], [DiffLine::Added { .. }]));
+        let made = write(&workspace.join("a.rs"), "fn a() {}\n");
+        assert_eq!(patch(diff_of(&made, &Before::Applied)), ["+fn a() {}"]);
         // Outside the workspace: never read, the content alone.
         std::fs::write(dir.path().join("secret.rs"), "secret\n").unwrap();
         let FileDiffBody::Hunks { hunks } = diff_of(&write(&dir.path().join("secret.rs"), "x\n"), &Before::InFile).diff
@@ -404,17 +368,17 @@ mod tests {
         let file = workspace.join("a.rs");
         std::fs::write(&file, "/*\n * one\n * two\n */\nfn a() { 1 }\nfn b() { 1 }\n").unwrap();
         // Applies: the whole file's diff, and the changed comment line is still a comment.
-        let FileDiffBody::Files { lines } =
+        let FileDiffBody::Files(shown) =
             diff(&edit(&file, &[(" * two", " * three")]), &Before::InFile, &workspace).diff
         else {
             panic!("files")
         };
-        let added = lines
+        let added = shown
+            .new
+            .code
+            .lines
             .iter()
-            .find_map(|l| match l {
-                DiffLine::Added { runs, .. } => Some(runs.clone()),
-                DiffLine::Same { .. } | DiffLine::Removed { .. } | DiffLine::Gap { .. } => None,
-            })
+            .find(|line| line[0].text == " * three")
             .unwrap();
         assert_eq!(added[0].meaning, Some(code::Meaning::Comment));
         // Not unique, overlapping, or not in the file (changed since): each replacement's own text.
@@ -443,14 +407,16 @@ mod tests {
         let file = workspace.join("a.rs");
         std::fs::write(&file, "fn a() {}\nfn b() {}\nfn c() {}\n").unwrap();
         let made = edit(&file, &[("fn x() {}", "fn b() {}")]);
-        let FileDiffBody::Files { lines } = diff(&made, &Before::Applied, &workspace).diff else {
+        let FileDiffBody::Files(shown) = diff(&made, &Before::Applied, &workspace).diff else {
             panic!("files")
         };
-        assert!(
-            lines.iter().any(|l| matches!(l, DiffLine::Removed { old: 2, .. })),
-            "{lines:?}"
-        );
-        assert!(lines.iter().any(|l| matches!(l, DiffLine::Added { new: 2, .. })));
+        let changed = code::Block::Changed {
+            old: 2,
+            removed: 1,
+            new: 2,
+            added: 1,
+        };
+        assert!(shown.blocks.contains(&changed), "{:?}", shown.blocks);
         for edits in [vec![("fn x() {}", "fn z() {}")], vec![("fn b() {}\n", "")]] {
             assert_eq!(kind(&diff(&edit(&file, &edits), &Before::Applied, &workspace)), "hunks");
         }

@@ -13,22 +13,24 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Connection/`: the daemon connection and its transports, JSON, request generations, and which Piton the
     app belongs to (`Instance`: the installed one or Piton Dev, with its socket and the app's own folders).
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
-    `Changes`, `Incoming`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Chats`, `Notifications`). They mirror the daemon's
+    `Changes`, `Incoming`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Files`, `Chats`,
+    `Notifications`). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
-  - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`: each
-    feature's models.
+  - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`,
+    `Explorer/` (a session's checkout as trees, and its state): each feature's models.
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
     (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,
     registering, the system's notification center). What only an app delegate hears is each app target's
     (`apps/ios/Sources/Notifications.swift`, `apps/macos/Sources/Notifications.swift`).
-  - `Code/`: what code views draw (`CodeRow`) and the cache of highlighted code (`CodeHighlights`), shared by every
+  - `Code/`: what code views draw (`CodeRow`, `SideBySide`), which of a diff's lines show (`DiffFolding`), where rows sit
+    (`CodeRowMap`), what's selected (`CodeSelection`), and the cache of highlighted code (`CodeHighlights`), shared by every
     surface that shows code; its view is PitonUI's `PitonCode` component.
   - `Markdown/`: Markdown as blocks (`MarkdownDocument`), parsed by segment so a growing message parses only what
     changed; its view is PitonUI's `PitonMarkdown` component.
 - **PitonUI:**
   - `Components/` and `Theme/`: the component library and theme (`.agents/rules/apps-ui.md`).
   - `Session/`, `SessionList/`, `NewSession/`, `Settings/`, `Onboarding/`, `Actions/`, `Inspector/` (the full-window
-    view, `InspectorFrame` every kind shares, and each kind's content), `Chats/` (a chat's sidebar row and its
+    view, `InspectorFrame` every kind shares, and each kind's content), `Explorer/` (the panel, its keys, and its menu entries), `Chats/` (a chat's sidebar row and its
     parent group, the chat's screen and its history's dividers, the memory editor, the floating chat): the feature folders, matching PitonKit's where both packages have the feature.
     A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own.
   - `Session/ConversationList/`: the conversation history, drawn in AppKit and UIKit (below). At its root, what both
@@ -47,12 +49,14 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     of one name. A new kind of row is a `RowBuilder` extension from parts `RowNode` has; a new kind of part goes in
     `RowNode`, `RowPlacer`, and each platform's row view.
   - `Shared/`: views and view behavior several features use that aren't components (`ScrollGlider`: smooth keyboard
-    scrolling of any scroll view).
+    scrolling of any scroll view; `KeyScroller`: that for a SwiftUI one).
 - **SwiftUI and AppKit/UIKit.** Where code lives and what it imports say which framework it uses; no name prefix says
   it.
   - **SwiftUI is the default.** Screens and the component library (`Components/`) are SwiftUI.
   - **A component backed by an AppKit/UIKit view** keeps that view in the component's own file, beside the SwiftUI
-    form that wraps it (`SpinnerView` in `Spinner.swift`, `TextKitView` in `TextView.swift`).
+    form that wraps it (`SpinnerView` in `Spinner.swift`, `TextKitView` in `TextView.swift`). One whose AppKit and UIKit
+    views are both large keeps each in a file with the platform as a suffix (`CodeCanvas.macOS.swift`,
+    `CodeCanvas.iOS.swift`), beside the SwiftUI form (`CodeCanvas.swift`).
   - **A feature drawn in AppKit/UIKit** keeps its views in its feature folder: what both platforms share at its root,
     AppKit-only code in `macOS/`, UIKit-only code in `iOS/` (named by the OS, as `#if os(...)` and the app targets
     are). One SwiftUI file at the folder's edge hosts it

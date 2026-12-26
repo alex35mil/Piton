@@ -5,7 +5,9 @@
 //! the worker's local git config (`agent.source`), which lives in `.git/` and is checked against the folder layout
 //! (`<parent>/<repo>.workers/<name>` next to `<parent>/<repo>`).
 
+pub mod changes;
 pub mod diff;
+pub mod files;
 pub mod git;
 pub mod name;
 mod pr_review;

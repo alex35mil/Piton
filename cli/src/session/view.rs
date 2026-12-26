@@ -5029,6 +5029,35 @@ mod tests {
                 .to_string(),
             ),
             (
+                // Code as it travels: every meaning in order, a run of each; and a diff with marks.
+                "code.json",
+                json!({
+                    "meanings": crate::code::Meaning::ALL.map(crate::code::Meaning::name),
+                    "code": crate::code::Highlighted {
+                        lines: vec![
+                            crate::code::Meaning::ALL
+                                .iter()
+                                .map(|meaning| crate::code::Run {
+                                    text: meaning.name().to_string(),
+                                    meaning: Some(*meaning),
+                                })
+                                .collect(),
+                            Vec::new(),
+                            vec![crate::code::Run {
+                                text: "plain é👋".to_string(),
+                                meaning: None,
+                            }],
+                        ],
+                    },
+                    "diff": crate::code::diff(
+                        &crate::code::Highlighted::plain("a\nb\nc\nlet x = 1;\nd\n"),
+                        &crate::code::Highlighted::plain("a\nb\nc\nlet x = 2;\nlet y = 3;\nd\n"),
+                        1,
+                    ),
+                })
+                .to_string(),
+            ),
+            (
                 "replies.jsonl",
                 [
                     json!({"type":"reply","id":"r1","ok":true,"data":{}}),

@@ -45,6 +45,7 @@ pub use self::{
 };
 use crate::{
     daemon::Daemon,
+    project::{changes, files},
     session::{
         ClientId, DEFAULT_VIEW_WINDOW, QueueCommand, QueueOutcome, SendMode, SessionCmd, SessionHandle, StopReason,
         ViewCommand, ViewId, WatchFrom,
@@ -773,6 +774,19 @@ fn handle(
                 .boxed(),
             )
         }
+        ViewRequest::SessionFiles { session } => in_checkout(find(session), files::list),
+        ViewRequest::SessionFile { session, path, preview } => in_checkout(find(session), move |workspace| {
+            files::read(workspace, &path, extent(preview))
+        }),
+        ViewRequest::SessionChanges { session } => in_checkout(find(session), changes::list),
+        ViewRequest::SessionChangeDiff {
+            session,
+            path,
+            scope,
+            preview,
+        } => in_checkout(find(session), move |workspace| {
+            changes::diff(workspace, &path, scope, extent(preview))
+        }),
         ViewRequest::CodeHighlight { language, code } => Handled::Later(
             async move {
                 tokio::task::spawn_blocking(move || {
@@ -1030,6 +1044,35 @@ fn queue_change(
         }
         .boxed(),
     )
+}
+
+/// Reads the session's checkout, off its task and the connection's loop: Git runs, files are highlighted.
+fn in_checkout<T: serde::Serialize>(
+    handle: Result<SessionHandle, String>,
+    read: impl FnOnce(&std::path::Path) -> Result<T, files::CheckoutError> + Send + 'static,
+) -> Handled {
+    let workspace = match handle {
+        Ok(handle) => crate::session::lock(&handle.shared).workspace.clone(),
+        Err(e) => return Handled::Now(Err(e)),
+    };
+    Handled::Later(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let read = read(&workspace).map_err(|e| e.to_string())?;
+                serde_json::to_value(read).map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        .boxed(),
+    )
+}
+
+fn extent(preview: bool) -> files::Extent {
+    match preview {
+        true => files::Extent::Preview,
+        false => files::Extent::Whole,
+    }
 }
 
 /// Queues a command on the session now, in request order; its reply is waited for later.

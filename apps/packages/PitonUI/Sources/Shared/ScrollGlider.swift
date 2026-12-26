@@ -41,6 +41,8 @@ final class ScrollGlider {
         /// What the view's rounding of its offset left out so far.
         var owed: CGFloat = 0
         let link: FrameLink?
+        /// The view whose display paces it.
+        weak var view: PlatformView?
     }
 
     /// What a step did.
@@ -69,6 +71,14 @@ final class ScrollGlider {
         RowStyle.lineHeight(typography.platformContent()) + theme.lineSpacing
     }
 
+    /// The view that paces the glide under way.
+    var pacedBy: PlatformView? {
+        switch state {
+        case .idle: nil
+        case .gliding(let run): run.view
+        }
+    }
+
     /// How far the glide under way still has to go.
     var distanceLeft: CGFloat {
         switch state {
@@ -80,6 +90,7 @@ final class ScrollGlider {
     /// Moves `points` further, up when negative, as far as it scrolls: on top of what's left of a glide under way.
     func move(by points: CGFloat) -> Step {
         guard let scroll else { return .landed }
+        stopIfReplaced(scroll)
         let offset = scroll.glideOffset
         let range = scroll.glideRange
         let target = Self.clamp(offset + distanceLeft + points, to: range)
@@ -92,14 +103,22 @@ final class ScrollGlider {
         switch state {
         case .idle:
             guard abs(target - offset) >= 0.5 else { return .landed }
-            let link = scroll.glideView.map { FrameLink(for: self, on: $0) }
-            state = .gliding(Run(glide: ScrollGlide(distance: target - offset), toEnd: toEnd, link: link))
+            let view = scroll.glideView
+            let link = view.map { FrameLink(for: self, on: $0) }
+            state = .gliding(Run(glide: ScrollGlide(distance: target - offset), toEnd: toEnd, link: link, view: view))
         case .gliding(var run):
             run.glide.distance = target - offset
             run.toEnd = toEnd
             state = .gliding(run)
         }
         return .gliding(toEnd: toEnd)
+    }
+
+    /// Ends a glide of a view that `scroll` no longer scrolls: its display may never give another frame, and what's left
+    /// of it isn't the new view's.
+    private func stopIfReplaced(_ scroll: any GlidingScroll) {
+        guard case .gliding(let run) = state, run.view !== scroll.glideView else { return }
+        stop()
     }
 
     /// Ends the glide where it is.
@@ -114,8 +133,9 @@ final class ScrollGlider {
 
     /// One frame of the glide, `elapsed` seconds after the last.
     func frame(elapsed: TimeInterval) {
-        guard case .gliding(var run) = state else { return }
         guard let scroll else { return stop() }
+        stopIfReplaced(scroll)
+        guard case .gliding(var run) = state else { return }
         let range = scroll.glideRange
         let offset = scroll.glideOffset + run.owed
         if run.toEnd { run.glide.distance = range.upperBound - offset }

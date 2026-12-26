@@ -63,13 +63,15 @@ struct PitonPanel<Content: View>: View {
     }
 }
 
-/// A panel's title row: its content inside the panel's padding, and a hairline under it across the whole panel.
+/// A panel's title row: its content inside the panel's padding, and a hairline under it across the whole panel. `inset`
+/// lines its sides up with what's under it instead, where that isn't at the panel's padding (a list to the edges).
 struct PitonPanelHeader<Content: View>: View {
+    var inset: CGFloat?
     @ViewBuilder var content: () -> Content
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let padding = theme.length("panel.padding")
+        let padding = inset ?? theme.length("panel.padding")
         VStack(spacing: 0) {
             HStack(spacing: theme.space.s) { content() }
                 .padding(.horizontal, padding)

@@ -2,51 +2,57 @@ import PitonKit
 import SwiftUI
 
 /// The Inspector on screen: the kind its subject is. `RootView` shows it over the whole window (no sidebar, no
-/// conversation) while the window's `ActionHandler` has one open. Its keys are the `inspector` keymap context's.
+/// conversation) while the window's `ActionHandler` has one open. Its keys are its kind's keymap context's (`SessionInspector.Actions`).
 struct InspectorView: View {
     let inspector: SessionInspector
 
     var body: some View {
         switch inspector.subject {
         case .diagram(let diagram, let page): DiagramInspector(diagram: diagram, page: page)
+        case .file(let file): FileInspector(session: inspector.session, file: file)
         }
     }
 }
 
 /// What every kind of Inspector shares: a bar over the kind's content, on the canvas. The bar has a quiet back button at
-/// the leading edge, the kind's view switch (a diagram's Diagram | Source) in the middle, and its actions (copy), drawn
-/// as the back button is, at the trailing edge.
-struct InspectorFrame<Switch: View, Actions: View, Content: View>: View {
-    @ViewBuilder var switcher: () -> Switch
-    @ViewBuilder var actions: () -> Actions
+/// the leading edge, then the kind's own (`leading`: a file's explorer button), its `center` in the middle of the window (a
+/// file's name, a diagram's switch), and its `trailing` controls at the other edge (a file's switch, a diagram's copy).
+struct InspectorFrame<Leading: View, Center: View, Trailing: View, Content: View>: View {
+    let actions: SessionInspector.Actions
+    @ViewBuilder var leading: () -> Leading
+    @ViewBuilder var center: () -> Center
+    @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var content: () -> Content
     @Environment(\.theme) private var theme
     @Environment(ActionHandler.self) private var handler
 
     var body: some View {
         VStack(spacing: 0) {
-            // The ends take the same room, so the switch sits in the middle of the bar.
-            HStack(spacing: theme.space.s) {
+            // The ends take the same room, so the center sits in the middle of the bar; it gives way (a long name)
+            // before their controls do.
+            HStack(spacing: theme.space.m) {
                 HStack(spacing: theme.space.s) {
-                    Button("Close Inspector", systemImage: "chevron.left") { handler.perform(.closeInspector) }
+                    #if os(macOS)
+                        // The window has no title bar: this is its top row, past the traffic lights (the sidebar is
+                        // hidden).
+                        Color.clear.frame(width: WindowHeader<EmptyView>.trafficLightsWidth - theme.space.m, height: 1)
+                    #endif
+                    Button(actions.close.title, systemImage: "chevron.left") { handler.perform(actions.close) }
                         .buttonStyle(PitonButton(.glyph, role: .quiet))
                         .help(closeHelp)
-                    Spacer(minLength: 0)
+                    leading()
                 }
-                .frame(maxWidth: .infinity)
-                switcher()
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                center()
+                    .layoutPriority(1)
+                HStack(spacing: theme.space.s) { trailing() }
                     .fixedSize()
-                HStack(spacing: theme.space.s) {
-                    Spacer(minLength: 0)
-                    actions()
-                }
-                .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.horizontal, theme.space.m)
             #if os(macOS)
-                // The window has no title bar: this is its top row, past the traffic lights (the sidebar is hidden), and
-                // it drags the window.
-                .padding(.leading, WindowHeader<EmptyView>.trafficLightsWidth)
+                // It drags the window.
                 .frame(height: WindowHeader<EmptyView>.height)
                 .contentShape(Rectangle())
                 .gesture(WindowDragGesture())
@@ -62,13 +68,13 @@ struct InspectorFrame<Switch: View, Actions: View, Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.base)
-        .keymapContext(.inspector)
+        .keymapContext(actions.context)
     }
 
     /// The close button's tooltip: its title, and the key that does it on this path.
     private var closeHelp: String {
-        let chord = handler.keymap.menuChord(for: .closeInspector, on: handler.path)
-        return chord.map { "Close Inspector (\(KeyEquivalents.display($0)))" } ?? "Close Inspector"
+        let chord = handler.keymap.menuChord(for: actions.close, on: handler.path)
+        return chord.map { "\(actions.close.title) (\(KeyEquivalents.display($0)))" } ?? actions.close.title
     }
 }
 
