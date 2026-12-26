@@ -129,8 +129,8 @@ extension View {
     }
 #endif
 
-/// The heading's menu button: opens the session menu's entries (`SessionMenu`) in Piton's menu, as they are when it's
-/// clicked. Nothing for a session that's gone.
+/// The heading's menu button: opens the session menu's entries (`SessionMenu`) in Piton's menu, all of them, as they are
+/// when it's clicked; a click on it with the menu open closes the menu, as any outside it does. Nothing for a session that's gone.
 struct HeadingMenu: View {
     let target: SessionMenuTarget
     @State private var frame: CGRect = .zero
@@ -147,14 +147,14 @@ struct HeadingMenu: View {
                 } action: {
                     frame = $0
                 }
-                .pitonTooltip("Actions", tap: .containerTaps)
         }
     }
 
     private func open() {
         let entries = SessionMenu.entries(for: target, actions: actions)
         // Never a search field: the session action picker is the searchable list.
-        let list = PitonMenuList(entries: entries, search: .never, width: .actions, close: { actions.menu = nil })
+        let list = PitonMenuList(
+            entries: entries, search: .never, height: .whole, width: .actions, close: { actions.menu = nil })
         actions.menu = WindowMenu(anchor: frame, side: .below, content: AnyView(list))
     }
 }

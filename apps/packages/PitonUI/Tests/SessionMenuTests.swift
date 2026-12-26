@@ -139,6 +139,34 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     #expect(!SessionMenu.entries(for: .session(session.key), actions: stopped).contains { $0.id == "files" })
 }
 
+/// Related entries are a section each: what to look at, the session or chat itself, its run, and its worker. The session
+/// action picker, which tells sections apart by title, lists the untitled ones as one.
+@MainActor
+@Test func relatedEntriesAreASection() throws {
+    let actions = handler()
+    let session = try liveSession(.idle)
+    let groups = { (target: SessionMenuTarget) in
+        MenuSection.sections(SessionMenu.entries(for: target, actions: actions)).map { $0.entries.map(\.id) }
+    }
+    actions.store.sessions = [session]
+    actions.select(session.key)
+    let worker = ["new-session", "delete-worker"]
+    #expect(
+        groups(.session(session.key)) == [
+            ["files", "changes"], ["rename", "unread"], ["compact", "restart", "stop"], worker,
+        ])
+    let page = SessionActionPicker.page(handler: actions, target: .session(session.key))
+    #expect(page.sections.map(\.title) == [nil, "Worker fix"])
+    #expect(page.sections.map(\.items.count) == [7, 2])
+
+    actions.store.chats = [ChatEntry(chat: 2, scope: project, name: "app", session: session)]
+    actions.selected = .chat(2)
+    #expect(
+        groups(.chat(2)) == [
+            ["files", "changes"], ["memory", "unread"], ["clear", "compact", "restart", "stop"], worker,
+        ])
+}
+
 /// The worker's entries: New Session Here opens the flow with the floating chat out of its way, and Delete Worker the
 /// worker's deletion.
 @MainActor
@@ -147,7 +175,7 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     actions.store.chats = [ChatEntry(chat: 3, scope: epic, name: "Epic", session: try stoppedSession())]
     actions.floating = 3
     let entries = SessionMenu.entries(for: .chat(3), actions: actions)
-    #expect(MenuSection.sections(entries).map(\.title) == [nil, "Worker fix"])
+    #expect(MenuSection.sections(entries).map(\.title) == [nil, nil, "Worker fix"])
     try #require(entries.first { $0.id == "new-session" }).run()
     #expect(actions.picking?.project == "/p/app")
     #expect(actions.floating == nil)

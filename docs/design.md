@@ -2067,7 +2067,9 @@ the Mac's, its text gone and the Mac's thumbnails asking for images no longer th
 context menu, its heading's "…" menu (on the Mac `SessionHeading`: the project over the title, in the conversation
 column, with the menu at the column's trailing edge; on iOS the navigation bar's), and the session action picker (⌘K).
 Each of them holds only which session or chat it's for (`SessionMenuTarget`) and reads the entries from the store when it
-shows them, so none goes stale. In order, each while it applies:
+shows them, so none goes stale. Related entries are a section, a rule between one and the next: what to look at (Context,
+Files, Changes), the session or chat itself (Rename… to Mark as Unread), its run (Clear Context… to Delete Session…), and
+its worker. In order, each while it applies:
 
 - on touch, Context (the side panel), for the live session or chat on screen;
 - Files and Changes (the explorer), for the live session or chat on screen, with no chat floating over it;
@@ -2083,8 +2085,10 @@ shows them, so none goes stale. In order, each while it applies:
   prompt) and Delete Worker…, a chat's too.
 
 The row's context menu is the system's (the session list, above), and so is iOS's "…", an item of the system's navigation
-bar; the Mac's "…" opens Piton's menu (`PitonMenuList`). **Session Actions** (⌘K, `app.show_session_actions`, also in the
-File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), for the floating chat while it's
+bar; the Mac's "…" opens Piton's menu (`PitonMenuList`) with every entry in view (`MenuHeight.whole`: it scrolls only when
+the window has no room), has no tooltip, and closes it on a second click: a click anywhere outside a window's menu closes
+it, the top row included. **Session Actions** (⌘K, `app.show_session_actions`, also in the
+File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the worker's section titled, for the floating chat while it's
 open, else the selected session or chat: ↩ closes it and runs the entry. Its rows are taken as it opens.
 
 A chat has the same heading on the Mac, with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no

@@ -333,7 +333,8 @@ struct PitonPicker: View {
                     MenuEntry(
                         id: action.id, title: action.title, systemImage: action.systemImage,
                         shortcut: keys.key(for: action.action),
-                        role: action.destructive ? .danger : .quiet, section: action.group, run: action.run)
+                        role: action.destructive ? .danger : .quiet, section: action.group.map(MenuSection.Key.titled),
+                        run: action.run)
                 },
                 title: open == .actions ? model.selected?.title : model.page.title,
                 search: .always,
