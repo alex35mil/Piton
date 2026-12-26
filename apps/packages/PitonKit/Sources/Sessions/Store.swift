@@ -1920,7 +1920,7 @@ public final class Store {
 
     /// The sidebar lists projects by name. Each shows its chat with its threads, then drafts, then other sessions.
     /// Threads and other sessions each run newest first by creation, regardless of state or checkout.
-    /// A project is listed while it has sessions or drafts, or when it's a favorite.
+    /// A project is listed while it has sessions (a parent's chat's too) or drafts, or when it's a favorite.
     public var projects: [ProjectGroup] {
         Self.group(sessions, drafts: drafts, groups: sessionGroups, chats: chats)
     }
@@ -1943,7 +1943,14 @@ public final class Store {
         let favorites = projectChats.filter { $0.value.favorite }.keys
         // An unread chat shows its project, so what the app's icon counts can be found.
         let unread = chats.filter(\.unread).compactMap(\.scope.project)
-        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(unread)
+        // A parent's chat's session isn't among `sessions`: an Epic started where nothing else runs lists its project.
+        let parents = chats.compactMap { chat -> String? in
+            switch chat.scope {
+            case .parent(let source, _): chat.session == nil ? nil : source
+            case .app, .project: nil
+            }
+        }
+        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(unread).union(parents)
         let groups = paths.map { path in
             let all = (byProject[path] ?? []).sorted(by: order)
             let threads = all.filter { $0.kind == .thread }

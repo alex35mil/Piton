@@ -131,6 +131,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // started (Unix microseconds), with the command's text (NULL: the session's pi started it).
     "CREATE TABLE surviving_processes (pid INTEGER NOT NULL, started INTEGER NOT NULL, session INTEGER NOT NULL, \
      name TEXT NOT NULL, command TEXT, PRIMARY KEY (pid, started));",
+    // 23: what a parent's item was found to be when its chat was started or opened (JSON `relations::ParentKind`): how
+    // the list shows a parent the relations don't record yet; NULL for the other chats, and until one is.
+    "ALTER TABLE chats ADD COLUMN parent_kind TEXT;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -660,6 +663,31 @@ mod tests {
         let chat = state.chat(1).unwrap().unwrap();
         assert_eq!(chat.models, crate::chat::models::ChatModels::Default);
         assert!(chat.gates.is_some_and(|g| g.plan));
+    }
+
+    /// A database at version 22 with an Epic's chat: the chat reads, with no kind until it's started or opened again.
+    #[test]
+    fn migrates_version_22_chats_to_their_parent_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..22] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO host (id, host_id) VALUES (1, 'h'); \
+             INSERT INTO chats (id, scope_key, scope, session, created_at) VALUES (1, 'parent:/p:github:o/r#10', \
+             '{\"kind\":\"parent\",\"source\":\"/p\",\"item\":{\"id\":\"github:o/r#10\",\"title\":\"Epic 10\"}}', 7, 1);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 22).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
+        let chat = state.chat(1).unwrap().unwrap();
+        assert_eq!((chat.session, chat.parent_kind), (Some(7), None));
     }
 
     /// A database at version 5, with sessions and drafts, gets the relations' tables, empty, and keeps its rows.

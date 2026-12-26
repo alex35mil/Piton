@@ -631,7 +631,8 @@ impl Daemon {
     }
 
     /// The session list's groups: each Epic's or parent Task's sessions under its chat, from each project's work
-    /// relations (`session::groups`). A project counts when it has a session for an item or a parent's chat.
+    /// relations and its parents' chats (`session::groups`). A project counts when it has a session for an item or a
+    /// parent's chat.
     pub fn session_groups(
         &self,
         sessions: &[SessionEntry],
@@ -647,7 +648,14 @@ impl Daemon {
         let parents: BTreeMap<PathBuf, Vec<crate::relations::ParentRecord>> = projects
             .into_iter()
             .map(|project| {
-                let parents = self.parents(&project);
+                let started = chats.iter().filter_map(|entry| match (&entry.scope, entry.parent) {
+                    (crate::chat::ChatScope::Parent { source, item }, Some(kind)) if *source == project => {
+                        Some((item, kind))
+                    }
+                    (crate::chat::ChatScope::Parent { .. }, Some(_) | None)
+                    | (crate::chat::ChatScope::App | crate::chat::ChatScope::Project { .. }, _) => None,
+                });
+                let parents = session::groups::with_started(self.parents(&project), started);
                 (project, parents)
             })
             .collect();
@@ -701,8 +709,12 @@ impl Daemon {
         if let Some(item) = &new.item {
             match self.item_start(&new.project, item).await? {
                 super::chats::ItemStart::Session => {}
-                super::chats::ItemStart::ParentChat => {
-                    let chat = self.send_to_parent(&new.project, item.clone(), &new.prompt).await?;
+                super::chats::ItemStart::ParentChat { kind } => {
+                    let parent = super::chats::ParentItem {
+                        item: item.clone(),
+                        kind,
+                    };
+                    let chat = self.send_to_parent(&new.project, parent, &new.prompt).await?;
                     return Ok(Created::Chat(chat));
                 }
             }
@@ -728,19 +740,26 @@ impl Daemon {
     async fn send_to_parent(
         self: &Arc<Self>,
         project: &Path,
-        item: TrackerItem,
+        parent: super::chats::ParentItem,
         prompt: &FirstPrompt,
     ) -> Result<crate::chat::ChatId> {
         match prompt {
             FirstPrompt::Given(draft) => {
-                self.start_in_parent_chat(project, item, draft.text.clone(), None, None, session::StartedBy::User)
-                    .await
+                self.start_in_parent_chat(
+                    project,
+                    parent,
+                    draft.text.clone(),
+                    None,
+                    None,
+                    session::StartedBy::User,
+                )
+                .await
             }
             FirstPrompt::Saved(draft) => {
                 let chat = self
                     .start_in_parent_chat(
                         project,
-                        item,
+                        parent,
                         draft.text.clone(),
                         Some(draft.key.clone()),
                         None,

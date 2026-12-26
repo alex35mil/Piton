@@ -10,6 +10,7 @@ use super::{StateError, db::State, sqlite};
 use crate::{
     chat::{ChainLink, Chat, ChatId, ChatScope, Place, Rotation, archive::Turn, models::ChatModels},
     messages::events::Subscriptions,
+    relations::ParentKind,
     session::SessionKey,
 };
 
@@ -31,6 +32,7 @@ struct ChatRow {
     retired_at: Option<i64>,
     gates: Option<String>,
     models: Option<String>,
+    parent_kind: Option<String>,
 }
 
 impl State {
@@ -91,7 +93,7 @@ impl State {
         let row: Option<ChatRow> = self
             .conn()
             .query_row(
-                "SELECT scope, created_at, session, retired_at, gates, models FROM chats WHERE id = ?1",
+                "SELECT scope, created_at, session, retired_at, gates, models, parent_kind FROM chats WHERE id = ?1",
                 params![id as i64],
                 |row| {
                     Ok(ChatRow {
@@ -101,6 +103,7 @@ impl State {
                         retired_at: row.get(3)?,
                         gates: row.get(4)?,
                         models: row.get(5)?,
+                        parent_kind: row.get(6)?,
                     })
                 },
             )
@@ -113,6 +116,7 @@ impl State {
             retired_at,
             gates,
             models,
+            parent_kind,
         }) = row
         else {
             return Ok(None);
@@ -121,6 +125,10 @@ impl State {
             .map(|gates| serde_json::from_str(&gates))
             .transpose()
             .map_err(|e| self.chat_encoding(format!("chat gates: {e}")))?;
+        let parent_kind = parent_kind
+            .map(|kind| serde_json::from_str(&kind))
+            .transpose()
+            .map_err(|e| self.chat_encoding(format!("chat parent kind: {e}")))?;
         // Only a chat's own choice is stored: none is the default, followed.
         let models = match models {
             None => ChatModels::Default,
@@ -138,6 +146,7 @@ impl State {
                 None => Place::Listed,
                 Some(since) => Place::InHistory { since: since as u64 },
             },
+            parent_kind,
             gates,
             models,
         }))
@@ -153,6 +162,18 @@ impl State {
         };
         self.conn()
             .execute("UPDATE chats SET models = ?2 WHERE id = ?1", params![chat as i64, json])
+            .map_err(|source| sqlite(self.path(), source))?;
+        Ok(())
+    }
+
+    /// Keeps `kind` as what the parent of chat `chat` is, leaving the rest alone.
+    pub fn set_chat_parent_kind(&self, chat: ChatId, kind: ParentKind) -> Result<(), StateError> {
+        let json = serde_json::to_string(&kind).map_err(|e| self.chat_encoding(e.to_string()))?;
+        self.conn()
+            .execute(
+                "UPDATE chats SET parent_kind = ?2 WHERE id = ?1",
+                params![chat as i64, json],
+            )
             .map_err(|source| sqlite(self.path(), source))?;
         Ok(())
     }
@@ -507,6 +528,29 @@ mod tests {
         state.set_chat_models(stale.id, &ChatModels::Default).unwrap();
         let read = state.chat(stale.id).unwrap().unwrap();
         assert_eq!(read.models, ChatModels::Default, "it follows the default again");
+    }
+
+    /// A parent's chat keeps what its item was found to be; a save of its chain from an older copy leaves it.
+    #[test]
+    fn a_parent_s_kind_is_kept_apart_from_its_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&dir.path().join("piton.db")).unwrap();
+        let scope = ChatScope::Parent {
+            source: "/p".into(),
+            item: crate::relations::TrackerItem {
+                id: "github:o/r#10".parse().unwrap(),
+                reference: Some("#10".into()),
+                title: "Epic 10".into(),
+                url: None,
+            },
+        };
+        let stale = state.chat_for(&scope, 1).unwrap();
+        assert_eq!(stale.parent_kind, None, "nothing has said");
+        state.set_chat_parent_kind(stale.id, ParentKind::Epic).unwrap();
+        state.put_chat(&stale).unwrap();
+        assert_eq!(state.chat_for(&scope, 2).unwrap().parent_kind, Some(ParentKind::Epic));
+        state.set_chat_parent_kind(stale.id, ParentKind::Task).unwrap();
+        assert_eq!(state.chat_for(&scope, 3).unwrap().parent_kind, Some(ParentKind::Task));
     }
 
     #[test]

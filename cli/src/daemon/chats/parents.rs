@@ -8,7 +8,7 @@ use std::{path::Path, sync::Arc};
 use super::super::{Daemon, RouteError};
 use crate::{
     chat::{ChainLink, Chat, ChatScope, Place, models::ChatModels},
-    relations::{TrackerItem, TrackerItemId, WorkflowEntityKind},
+    relations::{ParentKind, ParentRecord, TrackerItem, TrackerItemId, WorkflowEntityKind},
     session::{self, Lifecycle, Owner, SessionKey, SessionStatus, StopReason, lock},
     tracker::{ItemKind, Listing},
 };
@@ -19,7 +19,27 @@ pub enum ItemStart {
     /// A session of its own: a Task, a pull request's review, or work whose kind the tracker doesn't say.
     Session,
     /// Its parent's chat: an Epic, or a Task recorded as a parent.
-    ParentChat,
+    ParentChat { kind: ParentKind },
+}
+
+/// An item known to be a parent: what starts in its chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParentItem {
+    pub item: TrackerItem,
+    pub kind: ParentKind,
+}
+
+/// The kind of the parent `chat` is for: its record's among `recorded` (its project's parents) when the relations have
+/// it, else the one kept with the chat. None for the Assistant's and a project's chat, and when nothing has said.
+pub(super) fn parent_kind(chat: &Chat, recorded: &[ParentRecord]) -> Option<ParentKind> {
+    match &chat.scope {
+        ChatScope::Parent { item, .. } => recorded
+            .iter()
+            .find(|parent| parent.item == item.id)
+            .map(|parent| parent.kind)
+            .or(chat.parent_kind),
+        ChatScope::App | ChatScope::Project { .. } => None,
+    }
 }
 
 impl ItemStart {
@@ -32,7 +52,8 @@ impl ItemStart {
     /// What the relations' recorded kind starts.
     pub(in crate::daemon) fn of_recorded(kind: WorkflowEntityKind) -> Self {
         match kind {
-            WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask => ItemStart::ParentChat,
+            WorkflowEntityKind::Epic => ItemStart::ParentChat { kind: ParentKind::Epic },
+            WorkflowEntityKind::ParentTask => ItemStart::ParentChat { kind: ParentKind::Task },
             WorkflowEntityKind::Task => ItemStart::Session,
         }
     }
@@ -40,7 +61,7 @@ impl ItemStart {
     /// What the tracker's kind starts: only an Epic is a parent before the relations record it.
     fn of_tracker(kind: &ItemKind) -> Self {
         match kind {
-            ItemKind::Epic => ItemStart::ParentChat,
+            ItemKind::Epic => ItemStart::ParentChat { kind: ParentKind::Epic },
             ItemKind::Task { .. } | ItemKind::PullRequest | ItemKind::Unclassified => ItemStart::Session,
         }
     }
@@ -102,17 +123,18 @@ impl Daemon {
     }
 
     /// Starts an Epic's or a parent Task's item in its chat: opens the chat (the scope is checked as `chat.open` checks
-    /// it) and sends `text` as its message, which creates its session the first time, with `first`'s models when given
-    /// (an agent's start). `by` is who starts it. The chat's id.
+    /// it), keeping its kind, and sends `text` as its message, which creates its session the first time, with `first`'s
+    /// models when given (an agent's start). `by` is who starts it. The chat's id.
     pub(in crate::daemon) async fn start_in_parent_chat(
         self: &Arc<Self>,
         source: &Path,
-        item: TrackerItem,
+        parent: ParentItem,
         text: String,
         draft: Option<session::DraftKey>,
         first: Option<crate::pi::models::ModelChoice>,
         by: session::StartedBy,
     ) -> Result<crate::chat::ChatId, RouteError> {
+        let ParentItem { item, kind } = parent;
         let scope = ChatScope::Parent {
             source: source.to_path_buf(),
             item,
@@ -121,10 +143,10 @@ impl Daemon {
             super::ChatRequestError::Chat(error) => RouteError::Chat { error },
             super::ChatRequestError::Route(e) => e,
         };
-        // Its kind is known already (`item_start`): an Epic the tracker names may not be recorded yet.
+        // An Epic the tracker names may not be recorded yet: its kind lists it until then.
         let opened = {
             let daemon = self.clone();
-            tokio::task::spawn_blocking(move || daemon.save_chat(&scope).map(|chat| chat.id))
+            tokio::task::spawn_blocking(move || daemon.save_chat(&scope, Some(kind)).map(|chat| chat.id))
                 .await
                 .map_err(|e| RouteError::State { message: e.to_string() })?
         }
@@ -269,11 +291,11 @@ impl Daemon {
         chats
             .into_iter()
             .filter_map(|chat| match (&chat.scope, chat.place) {
-                (ChatScope::Parent { source: s, item }, Place::InHistory { since }) if s == source => {
+                (ChatScope::Parent { source: s, .. }, Place::InHistory { since }) if s == source => {
                     Some(super::super::projects::ProjectHistoryEntry::Chat {
                         chat: chat.id,
                         name: super::chat_name(&chat.scope),
-                        parent: parents.iter().find(|p| p.item == item.id).map(|p| p.kind),
+                        parent: parent_kind(&chat, &parents),
                         updated_at: since,
                     })
                 }
@@ -384,15 +406,15 @@ mod tests {
     use super::*;
     use crate::tracker::Parent;
 
+    const EPIC: ItemStart = ItemStart::ParentChat { kind: ParentKind::Epic };
+    const PARENT_TASK: ItemStart = ItemStart::ParentChat { kind: ParentKind::Task };
+
     #[test]
     fn epics_and_parent_tasks_start_in_their_chat() {
-        assert_eq!(ItemStart::of_recorded(WorkflowEntityKind::Epic), ItemStart::ParentChat);
-        assert_eq!(
-            ItemStart::of_recorded(WorkflowEntityKind::ParentTask),
-            ItemStart::ParentChat
-        );
+        assert_eq!(ItemStart::of_recorded(WorkflowEntityKind::Epic), EPIC);
+        assert_eq!(ItemStart::of_recorded(WorkflowEntityKind::ParentTask), PARENT_TASK);
         assert_eq!(ItemStart::of_recorded(WorkflowEntityKind::Task), ItemStart::Session);
-        assert_eq!(ItemStart::of_tracker(&ItemKind::Epic), ItemStart::ParentChat);
+        assert_eq!(ItemStart::of_tracker(&ItemKind::Epic), EPIC);
         assert_eq!(
             ItemStart::of_tracker(&ItemKind::Task { parent: Parent::None }),
             ItemStart::Session
@@ -408,13 +430,55 @@ mod tests {
         let task = ItemKind::Task { parent: Parent::None };
         assert_eq!(
             ItemStart::of_found(Some(WorkflowEntityKind::ParentTask), &task),
-            ItemStart::ParentChat
+            PARENT_TASK
         );
         assert_eq!(
             ItemStart::of_found(Some(WorkflowEntityKind::Task), &ItemKind::Epic),
             ItemStart::Session
         );
         assert_eq!(ItemStart::of_found(None, &task), ItemStart::Session);
-        assert_eq!(ItemStart::of_found(None, &ItemKind::Epic), ItemStart::ParentChat);
+        assert_eq!(ItemStart::of_found(None, &ItemKind::Epic), EPIC);
+    }
+
+    /// A parent's chat has the kind kept with it until the relations record the parent; then theirs.
+    #[test]
+    fn a_parent_s_kind_is_its_chat_s_until_it_s_recorded() {
+        let item = TrackerItem {
+            id: "github:o/r#10".parse().unwrap(),
+            reference: Some("#10".into()),
+            title: "Epic 10".into(),
+            url: None,
+        };
+        let chat = |scope, parent_kind| Chat {
+            id: 1,
+            scope,
+            created_at: 0,
+            session: None,
+            chain: Vec::new(),
+            place: Place::Listed,
+            parent_kind,
+            gates: None,
+            models: Default::default(),
+        };
+        let scope = ChatScope::Parent {
+            source: "/p".into(),
+            item: item.clone(),
+        };
+        let recorded = ParentRecord {
+            item: item.id,
+            reference: item.reference,
+            title: item.title,
+            kind: ParentKind::Task,
+            children: Vec::new(),
+            status: None,
+        };
+        let started = chat(scope.clone(), Some(ParentKind::Epic));
+        assert_eq!(parent_kind(&started, &[]), Some(ParentKind::Epic));
+        assert_eq!(
+            parent_kind(&started, std::slice::from_ref(&recorded)),
+            Some(ParentKind::Task)
+        );
+        assert_eq!(parent_kind(&chat(scope, None), &[]), None, "nothing has said");
+        assert_eq!(parent_kind(&chat(ChatScope::App, None), &[recorded]), None);
     }
 }

@@ -160,7 +160,7 @@ export type ChatScope =
 /** An Epic or a parent Task (`relations::ParentKind`). */
 export type ParentKind = "epic" | "task"
 
-/** A chat's scope as the facts name it: a parent's with its kind, absent before the relations record it. */
+/** A chat's scope as the facts name it: a parent's with its kind, absent when nothing has said it. */
 export type FactScope =
     | { kind: "app" }
     | { kind: "project"; source: string }
