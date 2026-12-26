@@ -118,6 +118,8 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
     /// What it's doing now, in a few words: a regular row shows it in place of the description.
     var status: String?
     var symbol: PitonSymbol?
+    /// The symbol's color: quiet, unless it says how something stands (`symbolRole(_:)`).
+    private var symbolColor = Role.quiet
     var notes: [SettingNote]
     var elsewhere: [(symbol: PitonSymbol, value: String)]
     let trailing: SettingTrailing<Control>
@@ -142,6 +144,13 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
         self.trailing = trailing
         self.reset = reset
         self.scope = scope
+    }
+
+    /// This row with its symbol in `role`'s color: a symbol that says how something stands (done, to fix, failed).
+    func symbolRole(_ role: Role) -> Self {
+        var row = self
+        row.symbolColor = role
+        return row
     }
 
     var body: some View {
@@ -341,7 +350,7 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
     @ViewBuilder private var symbolView: some View {
         if let symbol {
             symbol.view(size: theme.typography.points(.settings(.text)))
-                .foregroundStyle(theme.secondary)
+                .foregroundStyle(symbolColor.colors(theme).fg)
                 .frame(width: theme.settingSymbolWidth)
         }
     }

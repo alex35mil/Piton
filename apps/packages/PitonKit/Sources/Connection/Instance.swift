@@ -18,7 +18,7 @@ public enum Instance: String, Sendable, Hashable, CaseIterable {
     }
 
     /// The dev instance's folder, recreated at every start (`cli/src/dev/instance.rs`).
-    private static func devRoot(home: URL) -> URL {
+    public static func devRoot(home: URL = .homeDirectory) -> URL {
         home.appending(path: ".local/state/piton-dev", directoryHint: .isDirectory)
     }
 

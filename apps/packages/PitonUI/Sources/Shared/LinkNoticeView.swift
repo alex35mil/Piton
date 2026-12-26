@@ -6,7 +6,8 @@ extension View {
     /// bar, and a chip under it with the words. Both float over the content and take no room, so nothing moves when
     /// they come and go. An app's root applies it once per window.
     public func linkNotice(_ store: Store) -> some View {
-        overlay(alignment: .top) { LinkNoticeView(store: store) }
+        // Another store's link starts over: a notice is never about the one before.
+        overlay(alignment: .top) { LinkNoticeView(store: store).id(ObjectIdentifier(store)) }
     }
 }
 

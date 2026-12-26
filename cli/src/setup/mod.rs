@@ -73,6 +73,10 @@ pub enum Status {
     Ok {
         detail: String,
     },
+    /// Not used on this host, which is fine: nothing to do.
+    Off {
+        detail: String,
+    },
     /// Not done yet; `fix` says how. `apply` is true when `piton setup apply <step>` does it.
     Missing {
         problems: Vec<String>,
@@ -401,10 +405,10 @@ fn on_path(dir: &Path, env: &crate::launch::Env) -> bool {
 fn remote_access(host: &Host) -> Status {
     let port = host.config.integrations.tailnet.port;
     match &host.tailnet {
-        TailnetCheck::Off(crate::integrations::OffReason::Disabled) => Status::Ok {
+        TailnetCheck::Off(crate::integrations::OffReason::Disabled) => Status::Off {
             detail: "tailscale is turned off ([integrations.tailscale] enabled = false): only this Mac connects".into(),
         },
-        TailnetCheck::Off(crate::integrations::OffReason::NotInstalled) => Status::Ok {
+        TailnetCheck::Off(crate::integrations::OffReason::NotInstalled) => Status::Off {
             detail: format!(
                 "tailscale isn't installed: only this Mac connects. For the phone, {}",
                 crate::integrations::Integration::Tailscale.install()
@@ -507,6 +511,12 @@ impl std::fmt::Display for StepReport {
                     writeln!(f, "           {line}")?;
                 }
             }
+            Status::Off { detail } => {
+                writeln!(f, "off      {name}")?;
+                for line in detail.lines() {
+                    writeln!(f, "           {line}")?;
+                }
+            }
             Status::Missing { problems, fix } => {
                 writeln!(f, "missing  {name}")?;
                 for problem in problems {
@@ -579,7 +589,7 @@ mod tests {
         Host {
             config: &f.config,
             env: &f.env,
-            binary: f.root.join("Piton.app/Contents/MacOS/piton"),
+            binary: f.root.join("Piton.app/Contents/Helpers/piton"),
             link: f.root.join(".local/bin/piton"),
             daemon_running: false,
             tailnet: TailnetCheck::Asked(Err(crate::apps::TailnetError::NotRunning("Stopped".into()))),
@@ -749,7 +759,7 @@ mod tests {
             panic!("{report}")
         };
         assert!(detail.contains("mise: not installed, so off"), "{detail}");
-        let Status::Ok { detail } = status(&report, Step::RemoteAccess) else {
+        let Status::Off { detail } = status(&report, Step::RemoteAccess) else {
             panic!("{report}")
         };
         assert!(detail.contains("only this Mac connects"), "{detail}");
@@ -768,7 +778,7 @@ mod tests {
 
         host.tailnet = TailnetCheck::Off(crate::integrations::OffReason::Disabled);
         let report = check(&host);
-        let Status::Ok { detail } = status(&report, Step::RemoteAccess) else {
+        let Status::Off { detail } = status(&report, Step::RemoteAccess) else {
             panic!("{report}")
         };
         assert!(detail.contains("[integrations.tailscale] enabled = false"), "{detail}");

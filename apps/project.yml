@@ -28,7 +28,8 @@ packages:
 # Each platform has two apps from the same sources: Piton, and Piton Dev for a branch's daemon beside the installed one
 # (`mise run dev`, docs/development.md). Piton Dev's bundle ID keeps its preferences and windows apart; `PitonInstance`
 # picks its daemon and files (PitonKit's `Instance`). Each target adds its Icon Composer icon, one for both platforms,
-# whose name is its ASSETCATALOG_COMPILER_APPICON_NAME (default AppIcon).
+# whose name is its ASSETCATALOG_COMPILER_APPICON_NAME (default AppIcon). The Mac's Piton Dev also starts and sets up as
+# something else: what's only its own is in macos/Dev, which Piton is never built with (macos/Installed is in its place).
 targetTemplates:
   iOS app:
     type: application
@@ -130,6 +131,7 @@ targets:
   Piton macOS:
     templates: [macOS app]
     sources:
+      - macos/Installed
       - shared/AppIcon.icon
     info:
       path: macos/Info.plist
@@ -141,6 +143,7 @@ targets:
   Piton Dev macOS:
     templates: [macOS app]
     sources:
+      - macos/Dev
       - shared/AppDevIcon.icon
     info:
       path: macos/Dev-Info.plist
