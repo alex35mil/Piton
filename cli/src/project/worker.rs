@@ -20,7 +20,6 @@ use crate::{
     launch::Env,
     project::{
         self, ProjectError, Relation, SHARED_PATH,
-        pr_review::{PrReview, pr_review},
         update::{self, Blocked, GitRunner, ProtectedFilesAnswer, UpdateError, UpdateTarget},
     },
     relations::{WorkBase, WorkerRow},
@@ -829,42 +828,6 @@ fn info_with(path: &Path, recorded: impl Fn(&Path) -> Vec<WorkerRow>) -> Result<
     })
 }
 
-/// Uncommitted changes and unpushed commits, as lines to show, including an incoming-PR review's unpublished work.
-/// A pristine review (see [`PrReview`]) isn't uncommitted work: its staged contribution and held configuration are the
-/// tool's.
-pub fn leftovers(path: &Path) -> Vec<String> {
-    let mut lines = Vec::new();
-    let review = pr_review(path);
-    let pristine = match &review {
-        Some(PrReview::Pristine { .. }) => true,
-        Some(PrReview::Unpublished { number, phase }) => {
-            // The tools keep HEAD detached, so these commits or rebase progress are on no branch.
-            lines.push(format!(
-                "Incoming PR #{number}: unpublished {phase} work; publish, finish, or restore it through /pr first"
-            ));
-            false
-        }
-        Some(PrReview::Changed { .. }) | None => false,
-    };
-    match git_ok(path, &["status", "--porcelain"]) {
-        Err(e) => lines.push(format!("git status failed: {e}")),
-        Ok(s) if !s.is_empty() && !pristine => {
-            lines.push("Uncommitted changes:".into());
-            lines.extend(s.lines().take(15).map(str::to_string));
-        }
-        Ok(_) => {}
-    }
-    match git_ok(path, &["log", "--branches", "--not", "--remotes", "--oneline"]) {
-        Err(e) => lines.push(format!("git log failed: {e}")),
-        Ok(s) if !s.is_empty() => {
-            lines.push("Unpushed commits:".into());
-            lines.extend(s.lines().take(15).map(str::to_string));
-        }
-        Ok(_) => {}
-    }
-    lines
-}
-
 /// Checks that `worker` can be deleted, changing nothing: refuses what isn't a worker, and leftovers unless `force`.
 pub fn check_removable(worker: &WorkerInfo, force: bool) -> Result<()> {
     if !project::is_worker_layout(&worker.path, &worker.source) || !worker.path.join(".git").is_dir() {
@@ -880,12 +843,12 @@ pub fn refuse_leftovers(path: &Path, force: bool) -> Result<()> {
     if force {
         return Ok(());
     }
-    let lines = leftovers(path);
-    match lines.is_empty() {
+    let leftovers = project::worker_leftovers(path);
+    match leftovers.is_empty() {
         true => Ok(()),
         false => Err(WorkerRefusal::Leftovers {
             path: path.to_path_buf(),
-            lines,
+            lines: leftovers.lines(),
         }),
     }
 }
@@ -895,7 +858,14 @@ use super::git::read as git_ok;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::update::tests::Recorder;
+    use crate::project::{
+        pr_review::{PrReview, pr_review},
+        update::tests::Recorder,
+    };
+
+    fn leftovers(path: &Path) -> Vec<String> {
+        project::worker_leftovers(path).lines()
+    }
 
     /// `create`, with Git run on the host (sandboxes don't nest in a sandboxed test run).
     fn create_with_host(

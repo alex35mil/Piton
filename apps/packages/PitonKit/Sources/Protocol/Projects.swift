@@ -188,14 +188,22 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
     public struct Session: Decodable, Sendable, Hashable, Identifiable {
         public let key: SessionKey
         public let title: String?
+        public let now: Now
         public let fate: Fate
         public var id: SessionKey { key }
     }
 
-    /// What the deletion does to a session (unless all its sessions are deleted).
+    /// What a session is doing; whatever runs is stopped first.
+    public enum Now: String, Decodable, Sendable {
+        case starting, idle, working
+        case needsInput = "needs_input"
+        case stopping
+        /// Nothing of it runs.
+        case stopped
+    }
+
+    /// What the deletion does to a session (unless its sessions are deleted too).
     public enum Fate: String, Decodable, Sendable {
-        /// Its pi runs: it stops, then is archived.
-        case stops
         /// Kept in the project's History.
         case archived
         /// No conversation yet: removed.
@@ -206,6 +214,73 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
     public struct Chat: Decodable, Sendable, Hashable {
         public let chat: ChatID
         public let name: String
+        /// What its session is doing.
+        public let now: Now
+    }
+
+    /// The work a worker holds that nothing else has.
+    public struct Leftovers: Decodable, Sendable, Hashable {
+        /// An incoming PR's review that isn't published.
+        public let review: Review?
+        public let changes: Found<ChangedFile>
+        public let commits: Found<Commit>
+    }
+
+    /// One kind of leftovers: the first ones with how many there are in all, or why Git couldn't tell.
+    public enum Found<Item: Decodable & Sendable & Hashable>: Decodable, Sendable, Hashable {
+        case listed(first: [Item], total: Int)
+        case unreadable(message: String)
+
+        private enum Keys: String, CodingKey { case state, first, total, message }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            switch try c.decode(String.self, forKey: .state) {
+            case "listed":
+                self = .listed(
+                    first: try c.decode([Item].self, forKey: .first), total: try c.decode(Int.self, forKey: .total))
+            case "unreadable": self = .unreadable(message: try c.decode(String.self, forKey: .message))
+            case let state: throw UnknownVariant(kind: "leftovers", value: state)
+            }
+        }
+    }
+
+    public struct Review: Decodable, Sendable, Hashable {
+        public let number: Int
+        /// What isn't published: "rebase", "fix commit".
+        public let work: String
+    }
+
+    public struct Commit: Decodable, Sendable, Hashable {
+        public let hash: String
+        public let subject: String
+    }
+
+    /// A file, or a new folder, that isn't as the last commit has it.
+    public struct ChangedFile: Decodable, Sendable, Hashable {
+        public enum Change: Sendable, Hashable {
+            case changed, new, newFolder, deleted, conflicted
+            case renamed(from: String)
+        }
+
+        public let path: String
+        public let change: Change
+
+        private enum Keys: String, CodingKey { case path, change, from }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            path = try c.decode(String.self, forKey: .path)
+            switch try c.decode(String.self, forKey: .change) {
+            case "changed": change = .changed
+            case "new": change = .new
+            case "new_folder": change = .newFolder
+            case "deleted": change = .deleted
+            case "conflicted": change = .conflicted
+            case "renamed": change = .renamed(from: try c.decode(String.self, forKey: .from))
+            case let change: throw UnknownVariant(kind: "file change", value: change)
+            }
+        }
     }
 
     /// A child's worker, deleted with its parent's.
@@ -217,15 +292,14 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
         public let unfinished: Bool
         public let sessions: [Session]
         public let chat: Chat?
-        public let leftovers: [String]
+        public let leftovers: Leftovers
         public var id: String { worker.path }
     }
 
     public let worker: Worker
     public let sessions: [Session]
     public let chat: Chat?
-    /// Uncommitted changes and unpushed commits.
-    public let leftovers: [String]
+    public let leftovers: Leftovers
     public let children: [Child]
     public let seen: JSON
 }

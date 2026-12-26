@@ -1051,13 +1051,27 @@ private let decoder = JSONDecoder()
     #expect(try bare("deleting") == .deleting)
     #expect(try bare("gone") == .gone)
     #expect(check.worker.name == "fix-login")
-    #expect(check.sessions.map(\.fate) == [.stops, .archived, .removed])
-    #expect(check.chat == WorkerDeleteCheck.Chat(chat: 4, name: "Fix login"), "the parent's chat moves to History")
-    #expect(check.leftovers.first == "Uncommitted changes:")
+    #expect(check.sessions.map(\.now) == [.working, .stopped, .stopped])
+    #expect(check.sessions.map(\.fate) == [.archived, .archived, .removed])
+    #expect(check.chat?.name == "Fix login", "the parent's chat moves to History")
+    #expect(check.chat?.now == .idle)
+    #expect(check.leftovers.review?.number == 12)
+    guard case .listed(let files, total: 5) = check.leftovers.changes else {
+        Issue.record("\(check.leftovers.changes)")
+        return
+    }
+    #expect(files.map(\.path) == ["src/login.rs", "docs/sign-in.md"])
+    #expect(files.map(\.change) == [.changed, .renamed(from: "docs/login.md")])
+    #expect(check.leftovers.commits == .unreadable(message: "bad object HEAD"))
     #expect(check.seen["sessions"] == .array([.integer(7), .integer(11), .integer(15)]))
     #expect(check.children.map(\.reference) == ["#13"], "a parent's children's workers go with it")
     #expect(check.children.first?.unfinished == true)
-    #expect(check.children.first?.leftovers.first == "Unpushed commits:")
+    #expect(check.children.first?.sessions.first?.now == .needsInput)
+    guard case .listed(let commits, total: 1) = check.children.first?.leftovers.commits else {
+        Issue.record("no commits")
+        return
+    }
+    #expect(commits.map(\.hash) == ["abc1234"])
     let workers = try #require(
         try JSONDecoder().decode(JSON.self, from: fixture("project-workers.json"))["workers"]?.decode(
             [ProjectWorker].self))

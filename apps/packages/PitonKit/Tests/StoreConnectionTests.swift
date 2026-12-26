@@ -118,9 +118,11 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
     store.start()
     defer { store.stop() }
     try await until { store.link == .connected }
+    let none = JSON.object(["state": .string("listed"), "first": .array([]), "total": .integer(0)])
     let check = try JSON.object([
         "worker": .object(["name": .string("fix"), "path": .string("/p/app.workers/fix")]),
-        "sessions": .array([]), "leftovers": .array([]), "children": .array([]), "seen": .object([:]),
+        "sessions": .array([]), "leftovers": .object(["changes": none, "commits": none]), "children": .array([]),
+        "seen": .object([:]),
     ]).decode(WorkerDeleteCheck.self)
     let first = try #require(fake.last)
     await first.setAnswer { _, _ in .none }

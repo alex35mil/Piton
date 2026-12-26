@@ -29,7 +29,7 @@ struct TrustQuestion: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: theme.space.m) {
             if !needed.grants.isEmpty {
-                PitonDialogList("Committed grants") {
+                group("Committed grants") {
                     ForEach(needed.grants, id: \.self) { grant in
                         HStack(spacing: theme.space.s) {
                             Text(grant).font(theme.typography.data(.caption)).foregroundStyle(theme.text)
@@ -39,14 +39,14 @@ struct TrustQuestion: View {
                 }
             }
             if !needed.resources.pi.isEmpty {
-                PitonDialogList("pi's project files", note: "Extensions run code in pi's process.") {
+                group("pi's project files", note: "Extensions run code in pi's process.") {
                     ForEach(needed.resources.pi, id: \.self) { file in
                         Text(file).font(theme.typography.data(.caption)).foregroundStyle(theme.text)
                     }
                 }
             }
             if !needed.resources.mcpServers.isEmpty {
-                PitonDialogList("MCP servers") {
+                group("MCP servers") {
                     ForEach(needed.resources.mcpServers, id: \.self) { server in
                         Text(server).font(theme.typography.data(.caption)).foregroundStyle(theme.text)
                     }
@@ -54,6 +54,16 @@ struct TrustQuestion: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func group<Rows: View>(_ title: String, note: String? = nil, @ViewBuilder rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: theme.space.xs) {
+            SectionLabel(title)
+            rows()
+            if let note {
+                Text(note).font(theme.typography.content(.footnote)).foregroundStyle(theme.dim)
+            }
+        }
     }
 }
 

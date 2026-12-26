@@ -540,7 +540,11 @@ public final class ActionHandler {
         guard let workspace = session.workspace, case .worker = session.checkout else { return }
         let current = selection
         showDialog { [store] close in
-            DeleteWorkerDialog(store: store, path: workspace, current: current, done: close)
+            let flow = DeleteWorkerFlow(
+                fetch: { try await store.workerDeleteCheck(workspace) },
+                send: { try await store.deleteWorker($0, deleteSessions: $1) }, close: close,
+                report: { [weak self] title, message in self?.reportFailure(title, message: message) })
+            return DeleteWorkerDialog(path: workspace, current: current, flow: flow, close: close)
         }
     }
 

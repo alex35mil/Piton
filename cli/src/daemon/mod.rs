@@ -78,7 +78,7 @@ pub use self::{
     restart::Restarted,
     worker_deletions::{
         DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
-        SeenWorker, SessionFate,
+        SeenContents, SeenWorker, SessionFate, SessionNow,
     },
 };
 use crate::{

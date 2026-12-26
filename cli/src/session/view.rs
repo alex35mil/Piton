@@ -4470,24 +4470,53 @@ mod tests {
                         crate::daemon::DeleteCheckSession {
                             key: 7,
                             title: Some("Fix login".into()),
-                            fate: crate::daemon::SessionFate::Stops,
+                            now: crate::daemon::SessionNow::Working,
+                            fate: crate::daemon::SessionFate::Archived,
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 11,
                             title: None,
+                            now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Archived,
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 15,
                             title: None,
+                            now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Removed,
                         },
                     ],
                     chat: Some(crate::daemon::DeleteCheckChat {
                         chat: 4,
                         name: "Fix login".into(),
+                        now: crate::daemon::SessionNow::Idle,
+                        session: None,
                     }),
-                    leftovers: vec!["Uncommitted changes:".into(), " M src/login.rs".into()],
+                    leftovers: crate::project::Leftovers {
+                        review: Some(crate::project::UnpublishedReview {
+                            number: 12,
+                            work: "rebase",
+                        }),
+                        changes: crate::project::Found::Listed {
+                            first: vec![
+                                crate::project::ChangedFile {
+                                    path: "src/login.rs".into(),
+                                    change: crate::project::FileChange::Changed,
+                                },
+                                crate::project::ChangedFile {
+                                    path: "docs/sign-in.md".into(),
+                                    change: crate::project::FileChange::Renamed {
+                                        from: "docs/login.md".into(),
+                                    },
+                                },
+                            ],
+                            total: 5,
+                        },
+                        commits: crate::project::Found::Unreadable {
+                            message: "bad object HEAD".into(),
+                        },
+                        fingerprint: String::new(),
+                    },
                     children: vec![crate::daemon::DeleteCheckChild {
                         worker: crate::daemon::DeleteCheckWorker {
                             name: "oauth".into(),
@@ -4499,18 +4528,39 @@ mod tests {
                         sessions: vec![crate::daemon::DeleteCheckSession {
                             key: 21,
                             title: Some("OAuth".into()),
+                            now: crate::daemon::SessionNow::NeedsInput,
                             fate: crate::daemon::SessionFate::Archived,
                         }],
                         chat: None,
-                        leftovers: vec!["Unpushed commits:".into(), "abc1234 Add OAuth".into()],
+                        leftovers: crate::project::Leftovers {
+                            review: None,
+                            changes: crate::project::Found::Listed {
+                                first: Vec::new(),
+                                total: 0,
+                            },
+                            commits: crate::project::Found::Listed {
+                                first: vec![crate::project::UnpushedCommit {
+                                    hash: "abc1234".into(),
+                                    subject: "Add OAuth".into(),
+                                }],
+                                total: 1,
+                            },
+                            fingerprint: String::new(),
+                        },
                     }],
                     seen: crate::daemon::DeleteSeen {
-                        sessions: vec![7, 11, 15],
-                        leftovers: vec!["Uncommitted changes:".into(), " M src/login.rs".into()],
+                        contents: crate::daemon::SeenContents {
+                            sessions: vec![7, 11, 15],
+                            busy: vec![7],
+                            leftovers: "0123456789abcdef".into(),
+                        },
                         children: vec![crate::daemon::SeenWorker {
                             path: "/Users/me/Projects/app.workers/oauth".into(),
-                            sessions: vec![21],
-                            leftovers: vec!["Unpushed commits:".into(), "abc1234 Add OAuth".into()],
+                            contents: crate::daemon::SeenContents {
+                                sessions: vec![21],
+                                busy: vec![21],
+                                leftovers: "fedcba9876543210".into(),
+                            },
                         }],
                     },
                 })))

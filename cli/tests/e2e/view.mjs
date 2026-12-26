@@ -1840,10 +1840,11 @@ const tests = {
         for (let i = 0; i < 200 && (await c.req("sessions.list")).sessions.find((s) => s.key === second.key)?.state !== "stopped"; i++) await sleep(50);
         const check = await c.req("worker.delete_check", { path: fixWorker });
         assert.deepEqual(
-            check.sessions.map((s) => [s.key, s.fate]).sort(),
-            [[created.key, "stops"], [second.key, "archived"]].sort(),
+            check.sessions.map((s) => [s.key, s.now, s.fate]).sort(),
+            [[created.key, "idle", "archived"], [second.key, "stopped", "archived"]].sort(),
         );
-        assert.deepEqual(check.leftovers, []);
+        const none = { state: "listed", first: [], total: 0 };
+        assert.deepEqual(check.leftovers, { changes: none, commits: none });
         // A stale confirmation is refused: a session added after the check wasn't seen.
         const late = await live(c, repo, { checkout: { worker: "fix-login" } });
         const stale = await c.req("worker.delete", { path: fixWorker, seen: check.seen });

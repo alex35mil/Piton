@@ -1685,7 +1685,12 @@ public final class Store {
             return try await body(try await ready())
         } catch let error as Connection.RequestError where error.isLost {
             diagnostics.record("read.retry after=\(Diagnostics.failure(error))")
-            return try await body(try await ready())
+            do {
+                return try await body(try await ready())
+            } catch Connection.RequestError.notSent {
+                // The retry never went out; whether the host got the request is what the first try says.
+                throw error
+            }
         }
     }
 

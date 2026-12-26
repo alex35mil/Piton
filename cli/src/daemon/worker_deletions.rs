@@ -24,10 +24,10 @@ use super::{
 use crate::{
     notifications::Trigger,
     project::{
-        WorkerInfo, WorkerRefusal,
+        Leftovers, WorkerInfo, WorkerRefusal,
         deletion::{self, DeletionEvent, DeletionState, WorkerDeletion, WorkerSessions},
     },
-    session::{self, Lifecycle, Placement, SessionKey, StopReason, WorkerPlacement, lock},
+    session::{self, ListedState, Placement, SessionKey, SessionStatus, StopReason, WorkerPlacement, lock},
 };
 
 /// A deleted worker: the sessions that were running in it and got stopped.
@@ -106,12 +106,12 @@ pub enum DeleteConsent {
     Confirmed { seen: DeleteSeen, sessions: WorkerSessions },
 }
 
-/// What a deletion's confirmation showed: every session in the worker and the leftovers, then each child worker's. A
-/// deletion whose workers differ from it is refused, so the user never deletes what they didn't see.
+/// What a deletion's confirmation showed: the worker's contents, then each child worker's. A deletion whose workers
+/// differ from it is refused, so the user never deletes what they didn't see.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteSeen {
-    pub sessions: Vec<SessionKey>,
-    pub leftovers: Vec<String>,
+    #[serde(flatten)]
+    pub contents: SeenContents,
     #[serde(default)]
     pub children: Vec<SeenWorker>,
 }
@@ -120,8 +120,18 @@ pub struct DeleteSeen {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeenWorker {
     pub path: PathBuf,
+    #[serde(flatten)]
+    pub contents: SeenContents,
+}
+
+/// What a confirmation showed in one worker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenContents {
     pub sessions: Vec<SessionKey>,
-    pub leftovers: Vec<String>,
+    /// The sessions shown doing something, a parent's chat's included: one that began since is a change.
+    pub busy: Vec<SessionKey>,
+    /// `Leftovers::fingerprint`.
+    pub leftovers: String,
 }
 
 /// What deleting a worker would do, for the apps' confirmation.
@@ -133,8 +143,7 @@ pub struct DeleteCheck {
     /// The parent's chat that runs in the worker (its item's), which moves to the project's History with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<DeleteCheckChat>,
-    /// Uncommitted changes and unpushed commits, as lines.
-    pub leftovers: Vec<String>,
+    pub leftovers: Leftovers,
     /// A parent's children's workers (nested parents' included), deleted with it, each as its own check shows it.
     pub children: Vec<DeleteCheckChild>,
     /// What the confirmation sends back.
@@ -154,7 +163,7 @@ pub struct DeleteCheckChild {
     /// A child parent Task's chat, which moves to History with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<DeleteCheckChat>,
-    pub leftovers: Vec<String>,
+    pub leftovers: Leftovers,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -165,11 +174,14 @@ pub struct DeleteCheckWorker {
     pub label: Option<String>,
 }
 
-/// The parent's chat a worker deletion moves to History: its id and the name the apps show.
+/// The parent's chat a worker deletion moves to History: its id, the name the apps show, and what its session is doing.
 #[derive(Debug, Clone, Serialize)]
 pub struct DeleteCheckChat {
     pub chat: crate::chat::ChatId,
     pub name: String,
+    pub now: SessionNow,
+    #[serde(skip)]
+    pub session: Option<SessionKey>,
 }
 
 /// A session in a worker being deleted.
@@ -178,19 +190,94 @@ pub struct DeleteCheckSession {
     pub key: SessionKey,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    pub now: SessionNow,
     pub fate: SessionFate,
 }
 
-/// What deleting the worker does to one of its sessions (without "delete all worker sessions").
+/// What a session in the worker is doing. Whatever runs is stopped first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionNow {
+    /// Its steps run: a first run, or a resume.
+    Starting,
+    /// Its pi runs and does nothing.
+    Idle,
+    Working,
+    /// It asks the user something.
+    NeedsInput,
+    Stopping,
+    /// Nothing of it runs: it stopped, it couldn't start, or a chat has no session yet.
+    Stopped,
+}
+
+impl SessionNow {
+    fn of(state: &ListedState) -> Self {
+        match state {
+            ListedState::Creating { .. } => SessionNow::Starting,
+            ListedState::Live { live } => match live.status {
+                SessionStatus::Idle => SessionNow::Idle,
+                SessionStatus::Working => SessionNow::Working,
+                SessionStatus::NeedsInput => SessionNow::NeedsInput,
+                SessionStatus::Stopping => SessionNow::Stopping,
+            },
+            ListedState::Deleting => SessionNow::Stopping,
+            ListedState::Failed { .. } | ListedState::Stopped | ListedState::DeleteFailed { .. } => SessionNow::Stopped,
+        }
+    }
+
+    /// Whether deleting the worker interrupts it.
+    fn busy(self) -> bool {
+        match self {
+            SessionNow::Starting | SessionNow::Working | SessionNow::NeedsInput | SessionNow::Stopping => true,
+            SessionNow::Idle | SessionNow::Stopped => false,
+        }
+    }
+}
+
+/// What deleting the worker does to one of its sessions (without "delete sessions too").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionFate {
-    /// Its pi or steps run: they stop first, then it's archived.
-    Stops,
     /// Its conversation is kept in the project's History.
     Archived,
-    /// It has no conversation (a draft, a first run that never saved one): removed.
+    /// It has no conversation (a first run that never saved one): removed.
     Removed,
+}
+
+/// What a deletion finds in one worker: what its confirmation shows, and what's checked again when it's confirmed.
+struct WorkerContents {
+    sessions: Vec<DeleteCheckSession>,
+    chat: Option<DeleteCheckChat>,
+    leftovers: Leftovers,
+}
+
+impl WorkerContents {
+    fn seen(&self) -> SeenContents {
+        let chat = self.chat.iter().filter_map(|chat| Some((chat.session?, chat.now)));
+        SeenContents {
+            sessions: self.sessions.iter().map(|s| s.key).collect(),
+            busy: self
+                .sessions
+                .iter()
+                .map(|s| (s.key, s.now))
+                .chain(chat)
+                .filter(|(_, now)| now.busy())
+                .map(|(key, _)| key)
+                .collect(),
+            leftovers: self.leftovers.fingerprint.clone(),
+        }
+    }
+}
+
+impl SeenContents {
+    /// Whether the user saw everything `now` has: the same sessions and leftovers, and no session busy that wasn't. One
+    /// that finished since is no surprise.
+    fn covers(&self, now: &SeenContents) -> bool {
+        let sorted = |keys: &[SessionKey]| keys.iter().copied().collect::<BTreeSet<_>>();
+        sorted(&self.sessions) == sorted(&now.sessions)
+            && now.busy.iter().all(|key| self.busy.contains(key))
+            && self.leftovers == now.leftovers
+    }
 }
 
 type Result<T> = std::result::Result<T, WorkerRefusal>;
@@ -666,18 +753,23 @@ impl Daemon {
         let daemon = self.clone();
         let worker = blocking(move || daemon.worker_info(&path)).await?;
         let name = worker_name(&worker)?;
-        let chat = self.delete_check_chat(&worker);
-        let sessions = self.delete_check_sessions(&worker, &name);
-        let path = worker.path.clone();
-        let leftovers = blocking(move || Ok(crate::project::worker_leftovers(&path))).await?;
+        let contents = self.worker_contents(&worker, &name).await?;
+        let mut seen = DeleteSeen {
+            contents: contents.seen(),
+            children: Vec::new(),
+        };
         let mut children = Vec::new();
         for child in self.child_workers(&worker).await? {
             let name = worker_name(&child.worker)?;
-            let path = child.worker.path.clone();
+            let contents = self.worker_contents(&child.worker, &name).await?;
+            seen.children.push(SeenWorker {
+                path: child.worker.path.clone(),
+                contents: contents.seen(),
+            });
             children.push(DeleteCheckChild {
-                chat: self.delete_check_chat(&child.worker),
-                sessions: self.delete_check_sessions(&child.worker, &name),
-                leftovers: blocking(move || Ok(crate::project::worker_leftovers(&path))).await?,
+                chat: contents.chat,
+                sessions: contents.sessions,
+                leftovers: contents.leftovers,
                 reference: child.reference,
                 unfinished: child.unfinished,
                 worker: DeleteCheckWorker {
@@ -687,30 +779,34 @@ impl Daemon {
                 },
             });
         }
-        let seen = DeleteSeen {
-            sessions: sessions.iter().map(|s| s.key).collect(),
-            leftovers: leftovers.clone(),
-            children: children
-                .iter()
-                .map(|child| SeenWorker {
-                    path: child.worker.path.clone(),
-                    sessions: child.sessions.iter().map(|s| s.key).collect(),
-                    leftovers: child.leftovers.clone(),
-                })
-                .collect(),
-        };
         Ok(DeleteCheck {
             worker: DeleteCheckWorker {
                 name,
                 path: worker.path,
                 label: Some(worker.label).filter(|l| !l.is_empty()),
             },
-            sessions,
-            chat,
-            leftovers,
+            sessions: contents.sessions,
+            chat: contents.chat,
+            leftovers: contents.leftovers,
             children,
             seen,
         })
+    }
+
+    async fn worker_contents(&self, worker: &WorkerInfo, name: &str) -> Result<WorkerContents> {
+        let path = worker.path.clone();
+        let leftovers = blocking(move || Ok(crate::project::worker_leftovers(&path))).await?;
+        Ok(WorkerContents {
+            sessions: self.delete_check_sessions(worker, name),
+            chat: self.delete_check_chat(worker),
+            leftovers,
+        })
+    }
+
+    /// What session `key` is doing, as the session list shows it.
+    fn session_now(&self, key: SessionKey) -> SessionNow {
+        self.session_entry(key)
+            .map_or(SessionNow::Stopped, |entry| SessionNow::of(&entry.state))
     }
 
     /// The parent's chat that runs in `worker`, as a deletion's check names it.
@@ -719,37 +815,32 @@ impl Daemon {
             .map(|chat| DeleteCheckChat {
                 chat: chat.id,
                 name: crate::daemon::chats::chat_name(&chat.scope),
+                now: chat.session.map_or(SessionNow::Stopped, |key| self.session_now(key)),
+                session: chat.session,
             })
     }
 
     /// The user's sessions in `worker`, with what its deletion does to each. A chat's own session is the chat's: it goes
     /// to History with it, never deleted with the worker's.
     fn delete_check_sessions(&self, worker: &WorkerInfo, name: &str) -> Vec<DeleteCheckSession> {
-        let live: std::collections::BTreeSet<SessionKey> = lock(&self.sessions).keys().copied().collect();
         self.records
             .in_worker(&worker.source, name)
             .into_iter()
             .filter(standalone)
-            .filter_map(|record| {
-                let fate = match &record.placement {
-                    Placement::Worker {
-                        worker: WorkerPlacement::Archived { .. },
-                    } => return None,
-                    Placement::Source { .. } | Placement::Worker { .. } => {
-                        match (record.placement.lifecycle(), live.contains(&record.key)) {
-                            (_, true) | (Some(Lifecycle::Creating { .. } | Lifecycle::Live { .. }), false) => {
-                                SessionFate::Stops
-                            }
-                            (Some(_), false) if record.placement.file().is_some() => SessionFate::Archived,
-                            (Some(_) | None, false) => SessionFate::Removed,
-                        }
-                    }
-                };
-                Some(DeleteCheckSession {
-                    key: record.key,
-                    title: record.title,
-                    fate,
-                })
+            .filter(|record| match record.placement {
+                Placement::Worker {
+                    worker: WorkerPlacement::Archived { .. },
+                } => false,
+                Placement::Source { .. } | Placement::Worker { .. } => true,
+            })
+            .map(|record| DeleteCheckSession {
+                now: self.session_now(record.key),
+                fate: match record.placement.file() {
+                    Some(_) => SessionFate::Archived,
+                    None => SessionFate::Removed,
+                },
+                key: record.key,
+                title: record.title,
             })
             .collect()
     }
@@ -809,40 +900,18 @@ impl Daemon {
     /// Refuses a confirmed deletion when a worker changed since the user saw it: the parent's (`role`) against `seen`
     /// itself, a child's against its entry. A child's worker the confirmation didn't show is a change.
     async fn check_seen(&self, worker: &WorkerInfo, name: &str, role: DeleteRole, seen: &DeleteSeen) -> Result<()> {
-        let (sessions, leftovers) = match role {
-            DeleteRole::Parent => (&seen.sessions, &seen.leftovers),
-            DeleteRole::Child => match seen.children.iter().find(|child| child.path == worker.path) {
-                Some(child) => (&child.sessions, &child.leftovers),
-                None => {
-                    return Err(WorkerRefusal::Changed {
-                        path: worker.path.clone(),
-                    });
-                }
-            },
+        let shown = match role {
+            DeleteRole::Parent => Some(&seen.contents),
+            DeleteRole::Child => seen
+                .children
+                .iter()
+                .find(|child| child.path == worker.path)
+                .map(|child| &child.contents),
         };
-        let mut now: Vec<SessionKey> = self
-            .records
-            .in_worker(&worker.source, name)
-            .into_iter()
-            .filter(standalone)
-            .filter(|r| {
-                !matches!(
-                    r.placement,
-                    Placement::Worker {
-                        worker: WorkerPlacement::Archived { .. }
-                    }
-                )
-            })
-            .map(|r| r.key)
-            .collect();
-        let mut shown = sessions.clone();
-        now.sort_unstable();
-        shown.sort_unstable();
-        let path = worker.path.clone();
-        let found = blocking(move || Ok(crate::project::worker_leftovers(&path))).await?;
-        match now == shown && &found == leftovers {
-            true => Ok(()),
-            false => Err(WorkerRefusal::Changed {
+        let now = self.worker_contents(worker, name).await?.seen();
+        match shown {
+            Some(shown) if shown.covers(&now) => Ok(()),
+            Some(_) | None => Err(WorkerRefusal::Changed {
                 path: worker.path.clone(),
             }),
         }
@@ -931,6 +1000,24 @@ fn worker_name(worker: &WorkerInfo) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A confirmation holds while nothing the user didn't see is there: a session that began working is a change, one
+    /// that finished isn't.
+    #[test]
+    fn a_confirmation_covers_what_it_showed() {
+        let contents = |sessions: &[SessionKey], busy: &[SessionKey], leftovers: &str| SeenContents {
+            sessions: sessions.to_vec(),
+            busy: busy.to_vec(),
+            leftovers: leftovers.into(),
+        };
+        let shown = contents(&[1, 2], &[2], "a");
+        assert!(shown.covers(&contents(&[2, 1], &[2], "a")));
+        assert!(shown.covers(&contents(&[1, 2], &[], "a")), "it finished");
+        assert!(!shown.covers(&contents(&[1, 2], &[1, 2], "a")), "another began");
+        assert!(!shown.covers(&contents(&[1, 2, 3], &[2], "a")), "a new session");
+        assert!(!shown.covers(&contents(&[1], &[], "a")), "one left");
+        assert!(!shown.covers(&contents(&[1, 2], &[2], "b")), "other work");
+    }
 
     /// A parent's children, a nested parent Task's before the nested parent, and none for an item that isn't a parent.
     #[test]

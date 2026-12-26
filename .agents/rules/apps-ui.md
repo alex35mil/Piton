@@ -17,7 +17,7 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
   panel, each row's own scope, and one `EditorRowTrailing`: its selects or a control; a list's entry may be a pair of text fields, and is dragged by a handle where the
   order matters: `RowReorder`), row actions (`PitonRowAction`: Add, Remove, Reset on a settings row), color values
   (`PitonColorWell`: a hex field and a swatch that opens the system's color picker), dialogs (`PitonDialog`, presented with `.modalDialog`: the window's through
-  `ActionHandler.dialog`, a sheet's over its content; a question for its title, a message, and lists of what it's about as `PitonDialogList`, never panels of settings rows, which are for its controls), cards, spinners (`PitonSpinner`, for any working or loading state), banners, overlays, toasts, empty states, and pickers (`PitonPicker`, a searchable list over the window) are the components of those names; code (highlighted
+  `ActionHandler.dialog`, a sheet's over its content; a short title, what it's about as its `DialogSubject`, and what it touches as `PitonDialogBlock`s of `PitonDialogRow`s), cards, spinners (`PitonSpinner`, for any working or loading state), banners, overlays, toasts, empty states, and pickers (`PitonPicker`, a searchable list over the window) are the components of those names; code (highlighted
   blocks, files, diffs) is `PitonCode`, and Markdown is `PitonMarkdown`. Colors, fonts,
   spacing, corners, and borders come from the theme (`@Environment(\.theme)`), never literals. Surfaces are levels
   (`SurfaceLevel`: base, raised, overlay): a view draws one step above the `surfaceLevel` it sits on.

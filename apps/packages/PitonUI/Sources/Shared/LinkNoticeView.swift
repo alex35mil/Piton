@@ -131,7 +131,7 @@ private struct LinkChip: View {
         }
         .padding(.horizontal, theme.space.m)
         .padding(.vertical, theme.space.s)
-        .pitonShape(.l, fill: theme.color("overlay.background"), border: theme.hairline)
+        .pitonShape(.l, fill: theme.color("overlay.background"), border: theme.color("overlay.border.color"))
         .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
         .contentShape(Rectangle())
         .onTapGesture { tap?() }

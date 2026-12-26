@@ -8,6 +8,7 @@
 pub mod deletion;
 pub mod diff;
 pub mod git;
+mod leftovers;
 pub mod name;
 mod pr_review;
 pub mod tools;
@@ -19,10 +20,15 @@ use std::{
     process::Command,
 };
 
-pub use self::worker::{
-    Base, CreateRequest, Mise, WorkerInfo, WorkerItem, WorkerRefusal, check_removable, clone as clone_worker,
-    containing as worker_containing, default_branch, info as worker_info, items as worker_items,
-    leftovers as worker_leftovers, list as list_workers, protected_files_rule, refuse_leftovers, source_of,
+#[cfg(test)]
+pub use self::leftovers::{ChangedFile, FileChange, Found, UnpublishedReview, UnpushedCommit};
+pub use self::{
+    leftovers::{Leftovers, leftovers as worker_leftovers},
+    worker::{
+        Base, CreateRequest, Mise, WorkerInfo, WorkerItem, WorkerRefusal, check_removable, clone as clone_worker,
+        containing as worker_containing, default_branch, info as worker_info, items as worker_items,
+        list as list_workers, protected_files_rule, refuse_leftovers, source_of,
+    },
 };
 
 /// The only path a worker shares with its source, as a symlink (the pi package's workflow artifacts).
