@@ -226,6 +226,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         },
         context_sent: None,
         queue_sent: None,
+        waiting_turn_end: None,
         settles: spec.settles,
         restoring: None,
         runs: attention::Runs::default(),
@@ -357,6 +358,8 @@ struct SessionTask {
     window_zones: crate::config::Zones,
     /// The queue as attached clients last got it (pi's `queue_update`, made from the daemon's queue).
     queue_sent: Option<Value>,
+    /// pi's request at a turn's end, unanswered while a steer is edited: the agent waits there (`handover.rs`).
+    waiting_turn_end: Option<oneshot::Sender<crate::agent::queue::QueueResponse>>,
     /// Whether each settled run's context is reported (`Hooks::settled`): a chat's session.
     settles: bool,
     /// The model pi is being set to after it replaced its conversation (`Internal::SetModel`, then
@@ -740,9 +743,7 @@ impl SessionTask {
             SessionCmd::NetworkEntrySaved { target, file } => self.network_entry_saved(target, file),
             SessionCmd::Lift { request, reply } => self.lift(request, reply),
             SessionCmd::Lifts(event) => self.lifts_event(event),
-            SessionCmd::Queue { op, reply } => {
-                let _ = reply.send(self.queue_request(op));
-            }
+            SessionCmd::Queue { op, reply } => self.queue_request(op, reply),
             SessionCmd::QueueChange { command, reply } => {
                 let _ = reply.send(self.queue_change(command));
             }
