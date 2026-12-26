@@ -699,14 +699,35 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   prompt queue; pi's answer decides it). Then `live`, and the draft is gone.
 - **Failing:** a step that fails or times out (worker 5 min, launch 60 s, prompt 30 s; the title has its own 30 s)
   leaves the session `failed` at that step with a typed error (`title`, `worker` with the worker refusal, `trust_needed`,
-  `launch`, `prompt`, `timed_out`, `interrupted`, `file_in_use`) and the message, keeping a first run's prompt (its
+  `launch`, `prompt`, `timed_out`, `stopped`, `interrupted`, `file_in_use`) and the message, keeping a first run's prompt (its
   draft) to edit; clearing it clears only the text. `session.retry` runs again from that step, with the answers the failure asks for
   (`approve`: the commit whose protected files a new worker may write). A failed `prompt` whose pi has since ended retries
   from `launch`, on pi's file when pi saved one.
+- **Failed starts** reach someone, whatever the step and whether the worker exists (`session/failed_start.rs`,
+  `daemon/failed_starts.rs`). Every way into `failed` calls `start_failed`, which decides who handles it (`Handling`):
+  - **The user, told at once** (a notification, and the session unread) when they started the session, when no agent is there
+    to retry it, when only they can settle it (`Remedy::User`: trust, protected files, invalid configuration, an
+    integration that isn't installed), or when it was retried already, by anyone.
+  - **The agent that started it** otherwise: an Epic's or parent Task's chat, a project's chat, a thread, or a worker's
+    session. Its `start_session` said the session started, so it's told when that proves wrong. It may retry the start once, in place, with `retry_session {session}`
+    (`session_retry` on the agent channel). When it hasn't within 5 minutes (`AGENT_WAIT`), the user is told: that one
+    rule covers an agent that's busy, stopped, never ran, or left it.
+  - **One agent at most may retry** (`Daemon::retrying_agent`), so two never compete: the starter while the session has
+    never run, and none once that starter is gone (deleted, archived, or its chat in History). A session the user started,
+    or one that ran before and couldn't resume, is the managing chat's: a starter that's no manager isn't woken for a
+    resume of what it started long ago.
+  - The managing chat gets a notice of every failed start, saying which of these it is ("Messages between agents").
+  - **The agent's retry** is refused for a start that isn't its to retry (`not_yours`, by the same rule), one that isn't failed, one retried already, and one that's the user's to settle; it never carries an approval.
+    It asks nothing, since the start was approved, but respects `start_session = "deny"` and `max_working`, and a refused
+    one isn't used up.
+  - **A session a client stopped before it was ready** is `failed` with `stopped`, and no one is told.
+  - What's kept (`failed_starts`, migration 24: when the user is told, that they were, or that it was retried) lasts until
+    the session is live or discarded, so a daemon restart neither forgets to tell the user nor gives a second retry.
 - **pi ends** (a stop, an exit, a crash): `live` becomes `stopped`. A run still going fails at `launch`.
 - **The daemon shuts down:** its pis end, but each record keeps its state. At the next start, a `live` session resumes
   on its own (a resume run on its pi file; a failure shows as a failed resume), and a `creating` one is `failed`
-  (`interrupted`) at its step, so a retry continues it. So a restart brings back what was running, and what was
+  (`interrupted`) at its step, so a retry continues it; it's reported then, as any failed start, not at the
+  shutdown. So a restart brings back what was running, and what was
   stopped stays stopped. At a macOS restart or logout every process is signalled, pi often a moment before the
   daemon, so a pi that exits by itself counts as ending with the daemon when the shutdown begins within 10 s of it
   (`EndedWithDaemon` takes it from `stopped` back to `live`, unless it was resumed meanwhile), or after the shutdown
@@ -978,7 +999,8 @@ no agent request chooses it. The Assistant has no project and gets no tool (`not
   starter's choice, not bounded by its own. An Epic's or a parent Task's item starts its own chat (`start_in_parent_chat`), which, when it has no
   session yet, takes the chosen gates as its own and the chosen models for its first session. Nothing takes focus:
   the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports to the user. Only a parent's
-  chat is a parent of what it starts; a session started by the project's chat or by another session has none.
+  chat is a parent of what it starts; a session started by the project's chat or by another session has none, and its
+  starter hears only that it couldn't start ("Failed starts" above).
 - **The limit:** a runaway guard, not a count of open work. An agent's start of any kind (a Task, a prompt, a
   parent's chat) is refused while its project's pool has `[sessions] max_working` (8) sessions working:
   `limit_reached {max_working, pool, working}`, each working session with its key, title, project, and item reference.
@@ -1125,14 +1147,15 @@ threads are no one's parent.
   it also names the child events the chat hears.
 - **The daemon's notices** (`messages/events.rs`): a child's event, sent from that child (sender `daemon {about}`, the
   child's name and session), to an Epic's or a parent Task's chat only. A project's chat and a standalone session get
-  none: they hear from a child only through its messages. A manager hears what it acts on: Done, Canceled, and a
-  failure (a step's, or a pi that exited by itself while the child worked: "pi exited") always; In Progress and In
+  none but that a session they started couldn't start: they hear from it otherwise only through its messages. A manager hears what it acts on: Done, Canceled, and a
+  failure (a start that failed, a child's chat's too, or a pi that exited by itself while the child worked: "pi
+  exited") always; In Progress and In
   Review only once its agent subscribed (`subscribe_to_child_events`, `unsubscribe_from_child_events`, over
   `message_send` `{kind: "subscribe" | "unsubscribe", events}`; refused `not_a_parent` elsewhere). Subscriptions are
   per chat, for all its children (`chats.child_events`, migration 17), and `chat_state` returns them; a parent driving
   its Tasks subscribes to In Review, which wakes it when a Task stopped working. Backlog, Todo, unmapped Statuses, a session's end, and a child
   waiting for the user are never sent. Each change is sent once; a repeat sends nothing. The text names only the event
-  ("Done.", "Failed: …"): the sender is the child.
+  ("Done.", "Failed: …"), and for a failed start ("Couldn't start: …") who handles it: the sender is the child.
 - **Loop limit:** messages between two agents are counted per pair, both ways, since the user last sent either of them
   something (`Pairs`, until the daemon restarts). Past 10 a new one is held, listed but not delivered, and released by
   the user's next message to the recipient (any client's send, pi.nvim's included). The daemon's notices are never
@@ -2267,6 +2290,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 | A run settled, its reply closing with a question | that paragraph, then the reply | always |
 | A run settled otherwise | the reply | the user sent something it answered |
 | A run failed, retries exhausted | the error's first line | always |
+| A session couldn't start ("Failed starts" under "Sessions") | "Couldn't start: " and why | when it's the user's to handle: at once, or 5 minutes later when the agent that started it hasn't retried it |
 | pi exited by itself | "pi exited" | always |
 | A process a command started wouldn't end (`processes/`, "Asking when the sandbox blocks") | the session's warning: which process, which command, and how to stop it | always |
 
@@ -2281,7 +2305,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   told when the run settles, and goes when the user sends something, when the run goes on into another, or when the
   workflow passes the gate in the same run ("ship it" submits and ships). It asks nothing, waits for nothing, and
   approves nothing. A question with choices is #338's.
-- **Never sent:** a run the user aborted, a session they stopped, a restart, a shutdown.
+- **Never sent:** a run the user aborted, a session they stopped (while it started too), a restart, a shutdown.
 - **A run is settled** when no other starts within a second: a message handed over as it ends starts the next at once.
 - **An exit** waits 10 s, the window in which a logout or a restart of the Mac ends pi before the daemon.
 - **Every device is told the same way,** by push: a Mac too, whether it runs the daemon or is a client of another host.
@@ -3536,6 +3560,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `lifts` | pi | no (a stream) | — |
 | `worker_delete` | pi | as `[sessions.permissions]` says | once |
 | `session_start`, `session_start_permission` | pi (a project's or parent's chat) | as `[sessions.permissions]` says, unless the chat is allowed | once |
+| `session_retry` | pi (the agent whose failed start it is to retry) | no | — |
 | `message_send` | pi | no | — |
 | `process_stop` | pi | no | — |
 | `worker_list` | pi | no | — |

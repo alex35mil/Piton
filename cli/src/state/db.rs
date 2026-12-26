@@ -134,6 +134,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 23: what a parent's item was found to be when its chat was started or opened (JSON `relations::ParentKind`): how
     // the list shows a parent the relations don't record yet; NULL for the other chats, and until one is.
     "ALTER TABLE chats ADD COLUMN parent_kind TEXT;",
+    // 24: the sessions whose start failed and that don't run yet (`state/failed_starts.rs`), each with what's kept about
+    // it (JSON `session::failed_start::FailedStart`): when the user is told, that they were, or that it was retried.
+    "CREATE TABLE failed_starts (session INTEGER PRIMARY KEY, start TEXT NOT NULL);",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

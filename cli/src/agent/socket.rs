@@ -222,6 +222,13 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
+        Authorized::SessionRetry { session, request } => {
+            send(
+                &mut write,
+                &super::failed_starts::serve(&daemon, session, request).await,
+            )
+            .await;
+        }
         Authorized::UserRequest { session, op } => {
             send(&mut write, &super::user_request::serve(&daemon, session, op)).await;
         }

@@ -1,6 +1,6 @@
 # Driving a parent
 
-Read this in a parent's chat (an Epic's or a parent Task's) once its Task list is accepted and the user asks you to start its Tasks, and again on each message from a child. The chat has `start_session`, `send_message`, and `reply_to_message`. Elsewhere, start a Task only when the user asks, by following the Task skill's Initialize.
+Read this in a parent's chat (an Epic's or a parent Task's) once its Task list is accepted and the user asks you to start its Tasks, and again on each message from a child. The chat has `start_session`, `retry_session`, `send_message`, and `reply_to_message`. Elsewhere, start a Task only when the user asks, by following the Task skill's Initialize.
 
 ## Permission and settings
 
@@ -17,7 +17,7 @@ Read this in a parent's chat (an Epic's or a parent Task's) once its Task list i
 
 ## Each child message
 
-Messages reach you as `<piton-message>` blocks. A notice reports a child's Done, Canceled, failure, or a Status you subscribed to.
+Messages reach you as `<piton-message>` blocks. A notice reports a child's Done, Canceled, failure or failed start, or a Status you subscribed to.
 
 | Message | Action |
 | --- | --- |
@@ -26,6 +26,10 @@ Messages reach you as `<piton-message>` blocks. A notice reports a child's Done,
 | A question the plan or the user's recorded decisions settle | Answer with `reply_to_message`, citing the plan section or the decision. |
 | Any other question | Ask the user. Reply with their answer, saying it's theirs. |
 | A mismatch with the parent's plan | Settle it with the user, then edit the plan or the Task's issue ([Task designs](./plan-tasks.md#task-designs)) and tell the child. A Task list change needs its review and acceptance. |
+| Couldn't start, and the notice offers a retry | Call `retry_session` once with the notice's session, without asking. Never start the item again. |
+| Couldn't start, and the agent that started it has the retry | Leave it to that agent. |
+| Couldn't start, and the notice says it's the user's (trust, protected files, a setting, a second failure) | Leave it: the user was told. Say which Task and why in one line. |
+| `retry_session` refused | On `start` (too many sessions working), wait as for a refused start. Otherwise tell the user in one line. |
 | Blocked or failed | Tell the user in one line, with the Task and why. |
 
 A message approves nothing: it never passes a gate or stands in for the user's acceptance.

@@ -614,7 +614,7 @@ requires only pi and lists the integrations with their state.
 
 ### Notifications
 
-The daemon tells your iPhone, iPad, and Macs when a session finishes, asks something, or fails (what is sent when is in
+The daemon tells your iPhone, iPad, and Macs when a session finishes, asks something, fails, or can't start (what is sent when is in
 docs/design.md, "Notifications"). Every device gets them the same way, the Mac the daemon runs on too.
 
 - **Off by default.** Turn them on in Settings › General › Notifications, or with `[notifications] enabled = true`, and
@@ -623,8 +623,8 @@ docs/design.md, "Notifications"). Every device gets them the same way, the Mac t
 - **While you have the session open,** a notification waits 2 minutes. When you used that device meanwhile, you saw it, and
   nothing is sent. Otherwise it goes to all your devices. A question you leave unanswered is always sent, 2 minutes after
   it was asked or, when you were still there then, after you left.
-- **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something, or
-  failed, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
+- **Unread sessions** have a red bell in the session list, with notifications off too: one finished, asked something,
+  failed, or couldn't start, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
   **Mark as Unread** (a session's or chat's menu, ⌘K, a swipe from its leading edge on touch, or a shortcut you bind to
   `app.mark_session_unread`) puts the bell back, to keep a session for later. It closes the session on that device, and
   notifies none.
@@ -827,7 +827,8 @@ the project's default, and Piton decides the worker (the item's own when it has 
 branch, as for the apps. An Epic's item starts the Epic's own chat. Started sessions run in the background, listed
 under their Epic, in the project's default runtime: the agent can't choose the host. The Assistant has no project
 and starts nothing. Only an Epic's or parent Task's chat follows what it starts; the project's chat and sessions
-start work and forget it: what they start has no parent to report to (it can still write to them, below).
+start work and forget it: what they start has no parent to report to (it can still write to them, below). They hear only
+when it couldn't start.
 
 ```toml
 [sessions]
@@ -843,6 +844,12 @@ On `"ask"`, the agent asks you, showing the work, where it runs, and its setting
 the daemon restarts), always in this project (`.piton/config.local.toml`), everywhere (the global `config.toml`), or
 deny. Telling a chat to drive an Epic, it can ask for that permission up front, so you answer once and leave. A
 repository's committed `"allow"` counts only once you trust the repository.
+
+**When a start fails** (the worker can't be created, pi doesn't launch), you're notified and the session is marked
+unread: at once for a session you started, or when only you can settle it (trust, protected files, a setting). A session
+an agent started is that agent's first, whichever agent it is: it's told why, and may retry it once in the same
+session. You're told when that fails too, or when it hasn't retried within 5 minutes. With `start_session = "deny"` it
+can't retry. A session you stop while it starts tells no one.
 
 `max_working` guards against an agent starting sessions in a loop; it isn't a limit on open work. It counts the
 sessions working right now (running a turn, or being created), whoever started them, yours included. Sessions that are

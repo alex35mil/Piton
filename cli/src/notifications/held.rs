@@ -71,9 +71,10 @@ impl Held {
                 dialog,
                 wait: Wait::Running(id),
             }),
-            trigger @ (Trigger::Settled(_) | Trigger::Exited | Trigger::ProcessLeft { .. }) => {
-                held.news = Some(News { id, happened, trigger })
-            }
+            trigger @ (Trigger::Settled(_)
+            | Trigger::StartFailed { .. }
+            | Trigger::Exited
+            | Trigger::ProcessLeft { .. }) => held.news = Some(News { id, happened, trigger }),
         }
         id
     }

@@ -9,6 +9,7 @@ mod compaction;
 pub mod context;
 mod draft;
 mod entries;
+pub mod failed_start;
 pub mod file_change;
 pub mod file_review;
 pub mod gates;
@@ -474,7 +475,7 @@ pub enum LiftsOut {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopReason {
     /// A client stopped it: `piton stop`, the apps, a worker's deletion.
     Requested,
@@ -485,7 +486,7 @@ pub enum StopReason {
 }
 
 /// How a session's pi ended, as the session task tells the daemon.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PiEnd {
     /// It was stopped, for this reason (the first stop's).
     Stopped(StopReason),
@@ -540,6 +541,8 @@ pub struct Shared {
     pub id: Option<String>,
     pub file: Option<String>,
     pub status: SessionStatus,
+    /// Why pi is being stopped, or was.
+    pub stopping: Option<StopReason>,
     /// The ids of the dialogs that wait for the user.
     pub dialogs: Vec<String>,
     /// Unix milliseconds of `status`'s last change, or the launch.

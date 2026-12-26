@@ -89,7 +89,8 @@ struct CreationProgress: View {
         switch error {
         case .worker(.some): "Send again to approve the new worker clone's protected files and retry."
         case .trustNeeded: "Send again to review it and start."
-        case .title, .worker(nil), .launch, .prompt, .timedOut, .interrupted, .fileInUse: "Send again to retry."
+        case .title, .worker(nil), .launch, .prompt, .timedOut, .stopped, .interrupted, .fileInUse:
+            "Send again to retry."
         }
     }
 }
@@ -106,7 +107,7 @@ enum FailedRunCard: Equatable {
         case .trustNeeded(let needed):
             // The daemon's message is for a terminal: it names the commands that answer.
             self = .trustQuestion(project: URL(fileURLWithPath: needed.source).lastPathComponent)
-        case .title, .worker, .launch, .prompt, .timedOut, .interrupted, .fileInUse:
+        case .title, .worker, .launch, .prompt, .timedOut, .stopped, .interrupted, .fileInUse:
             self = .error(message)
         }
     }
