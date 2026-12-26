@@ -154,6 +154,25 @@ describe("guided setup on GitHub", () => {
         assert.equal(tracked.forms.length, 0)
     })
 
+    it("ticks no permission again for a user who wants to be asked", async () => {
+        const project = new SetupProject()
+        const ticked = () => project.form("What may agents").fields!.find((field) => field.id === "allow")!
+        project.replies = { "What may agents": "leave" }
+        project.saved = () => ({ outcome: "denied", reason: "another branch format" })
+        assert.equal((await runGuidedSetup(project.host())).state, "denied")
+        const opened = ticked()
+        assert.ok(opened.kind === "choices" && opened.chosen!.length > 0, "ticked until they answer")
+
+        project.again()
+        project.saved = () => undefined
+        const report = done(await runGuidedSetup(project.host()))
+        const again = ticked()
+        assert.ok(again.kind === "choices")
+        assert.deepEqual(again.chosen, [])
+        assert.deepEqual(report.permissions.allow, [])
+        assert.doesNotMatch(project.read(".piton/config.local.toml") ?? "", /mcp\(github/)
+    })
+
     it("does nothing at GitHub without the approval", async () => {
         const project = new SetupProject()
         project.approve = () => ({ outcome: "denied", reason: "call it Roadmap", notes: [] })

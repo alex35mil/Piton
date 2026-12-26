@@ -649,8 +649,8 @@ told when is in docs/design.md, "Notifications").
   nothing is sent. Otherwise it goes to all your devices. A question you leave unanswered is always sent, 2 minutes after
   it was asked or, when you were still there then, after you left.
 - **What you can do from one:** Yes or Go to Chat when something needs your approval, Reply when a run finished, and Go to Chat
-  for any other question. Yes allows what was asked, once where that's offered, and never saves anything. To deny, go to the
-  chat, where you can say why. When the question times out or is answered elsewhere, its notification goes, and a late Yes
+  for any other question. Yes allows what was asked, once where that's offered: for a change or a save it writes
+  the files the notification names. It never saves a rule or a sandbox entry. To deny, go to the chat, where you can say why. When the question times out or is answered elsewhere, its notification goes, and a late Yes
   does nothing.
 - **Unread sessions** have a red bell in the session list, with push off too: one finished, asked something,
   failed, or couldn't start, and you haven't opened or answered it since. The session picker (⌘T) lists them first.

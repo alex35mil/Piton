@@ -2509,7 +2509,7 @@ what only its delegate hears):
   unlocked: a yes runs a command, and a reply such as "ship it" approves a merge.
 - **Yes** (`session.approve`) names only the question. The daemon knows what it gives (`Question::plain_yes`): the
   approval's first answer as it was asked, so on the host when that's what was asked. It never gives an answer that saves
-  something, and a question with something left to choose has no Yes. pi's own `confirm` is the one question that isn't an
+  a rule or an entry (a file change's yes writes its files), and a question with something left to choose has no Yes. pi's own `confirm` is the one question that isn't an
   approval and has it. A late one is refused, and a notification says so.
 - **A reply without the app:** iOS starts the app with no window, so the store belongs to the app (`Connection`), not to a
   view. A message goes through the outbox, so one the Mac can't take yet goes when the app opens, and a notification

@@ -355,7 +355,7 @@ pub enum ViewRequest {
         answer: crate::session::question::answer::Answer,
     },
     /// A plain yes to question `question`, from its notification: the question's first answer with what its fields open
-    /// with, as it was asked. It never saves anything. Refused once the question was answered or ended, or when it needs
+    /// with, as it was asked. It never saves a rule or an entry. Refused once the question was answered or ended, or when it needs
     /// more than a yes.
     #[serde(rename = "session.approve")]
     SessionApprove { session: u64, question: String },

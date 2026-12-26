@@ -68,20 +68,26 @@ function grantsFor(tools: Tools): Grant[] {
     })
 }
 
-/** The rules agreed to, and who they're for. Nothing when the user left; none when all are covered, or none is wanted. */
+export type PermissionsAsked =
+    | { state: "left" }
+    /** Every rule is covered already, or there's none to offer. */
+    | { state: "not_asked" }
+    /** The rules agreed to, and who they're for; none when the user wants to be asked. */
+    | { state: "answered"; permissions: NonNullable<Progress["permissions"]> }
+
+/** Asks which rules to save. `kept` is the user's earlier answer: one with no rules stays that way. */
 export async function askPermissions(
     host: SetupHost,
     tools: Tools,
     kept: Progress["permissions"],
-): Promise<Progress["permissions"]> {
+): Promise<PermissionsAsked> {
     const grants = grantsFor(tools)
-    const none = { target: kept?.target ?? ("local" as const), allow: [] }
-    if (grants.length === 0) return none
+    if (grants.length === 0) return { state: "not_asked" }
     const { rules } = inspectProjectPermissions(host.cwd, { rules: grants.map(({ rule }) => rule) }, host.catalog())
     const open = grants.filter(({ rule }) =>
         rules.some((result) => result.rule === rule && result.status === "available"),
     )
-    if (open.length === 0) return none
+    if (open.length === 0) return { state: "not_asked" }
     const blocked = (rule: string) =>
         rules.find((result) => result.rule === rule)!.tools.filter((tool) => tool.blockers.length > 0).length
     const names = providersOf(tools).map((provider) => (provider === "github" ? "GitHub" : "Linear"))
@@ -109,9 +115,7 @@ export async function askPermissions(
                             .join(". "),
                     }
                 }),
-                chosen: open
-                    .map(({ rule }) => rule)
-                    .filter((rule) => !kept || kept.allow.length === 0 || kept.allow.includes(rule)),
+                chosen: open.map(({ rule }) => rule).filter((rule) => !kept || kept.allow.includes(rule)),
             },
             {
                 id: "for",
@@ -131,10 +135,13 @@ export async function askPermissions(
         ],
         dismiss: "Always ask me",
     })
-    if (host.signal?.aborted) return undefined
-    return answers
-        ? { target: answers.option("for", "target") as "project" | "local", allow: answers.several("allow") ?? [] }
-        : none
+    if (host.signal?.aborted) return { state: "left" }
+    return {
+        state: "answered",
+        permissions: answers
+            ? { target: answers.option("for", "target") as "project" | "local", allow: answers.several("allow") ?? [] }
+            : { target: kept?.target ?? "local", allow: [] },
+    }
 }
 
 /** The policies' whole text; empty for none. Nothing when the user left. */

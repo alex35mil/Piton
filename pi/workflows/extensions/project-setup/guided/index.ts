@@ -174,9 +174,16 @@ class Run {
             case "manual":
                 return this.manual()
             case "permissions": {
-                const permissions = await askPermissions(this.host, this.progress.tools!, this.progress.permissions)
-                if (!permissions) return this.left()
-                this.keep({ permissions })
+                const asked = await askPermissions(this.host, this.progress.tools!, this.progress.permissions)
+                switch (asked.state) {
+                    case "left":
+                        return this.left()
+                    case "not_asked":
+                        this.keep({ permissions: undefined })
+                        break
+                    case "answered":
+                        this.keep({ permissions: asked.permissions })
+                }
                 return { go: "policies" }
             }
             case "policies": {
