@@ -8,10 +8,11 @@
 
 import * as path from "node:path"
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
 
 import { requestDelete, requestRename, type ChangeOutcome, type SessionChannel } from "../__lib/agent.js"
+import { theirReason } from "../__lib/approval.js"
 
 /** The tools this module registers: the daemon asks the user, so the permissions extension doesn't. */
 export const PROTECTED_TOOLS = ["delete_protected_file", "rename_protected_file"] as const
@@ -21,15 +22,14 @@ const ONLY =
 
 type Text = { content: Array<{ type: "text"; text: string }>; details: ChangeOutcome }
 
-/** The tool's result: done, or why not. A denial ends the turn, as rejecting a file review without notes does. */
-function result(outcome: ChangeOutcome, done: string, what: string, ctx: ExtensionContext): Text {
+/** The tool's result: done, or why not. The daemon stops the run for a denial without a reason. */
+function result(outcome: ChangeOutcome, done: string, what: string): Text {
     const text = (value: string): Text => ({ content: [{ type: "text", text: value }], details: outcome })
     switch (outcome.outcome) {
         case "done":
             return text(done)
         case "denied":
-            ctx.abort()
-            return text(`[rejected] The user denied ${what}. Nothing changed.`)
+            return text(`[rejected] The user denied ${what}. Nothing changed.${theirReason(outcome.reason)}`)
         case "refused":
             throw new Error(`[rejected] ${outcome.reason}`)
     }
@@ -46,7 +46,7 @@ export function registerProtectedTools(pi: ExtensionAPI, session: SessionChannel
         async execute(_id, params, signal, _onUpdate, ctx) {
             const file = (params as { path: string }).path
             const outcome = await requestDelete(session, path.resolve(ctx.cwd, file), signal)
-            return result(outcome, `Deleted ${file}.`, `deleting ${file}`, ctx)
+            return result(outcome, `Deleted ${file}.`, `deleting ${file}`)
         },
     })
 
@@ -61,7 +61,7 @@ export function registerProtectedTools(pi: ExtensionAPI, session: SessionChannel
         async execute(_id, params, signal, _onUpdate, ctx) {
             const { from, to } = params as { from: string; to: string }
             const outcome = await requestRename(session, path.resolve(ctx.cwd, from), path.resolve(ctx.cwd, to), signal)
-            return result(outcome, `Renamed ${from} to ${to}.`, `renaming ${from} to ${to}`, ctx)
+            return result(outcome, `Renamed ${from} to ${to}.`, `renaming ${from} to ${to}`)
         },
     })
 }

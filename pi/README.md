@@ -20,6 +20,7 @@ Nothing outside [`workflows/`](workflows/) imports from it (`tests/package-bound
 
 ## Extensions
 
+- [**ask**](extensions/ask/) — `ask`: the agent asks the user to choose or fill something in through piton's daemon, and gets the typed answer
 - [**chat**](extensions/chat/) — a chat's internal session only: message stamps, the previous session's carry-over, essential memory with `remember` and `forget`, `history_search` and `history_read`, and the long-run safety net
 - [**context**](extensions/context/) — `/context` command for session introspection
 - [**fetch**](extensions/fetch/) — `fetch` tool for retrieving URLs as markdown
@@ -46,7 +47,7 @@ Optional, per project: `[workflows] enabled = false` in any `config.toml` (the g
 
 [`workflows/`](workflows/) contains reusable workflows for Epics and Tasks:
 
-- `/project-setup` — interactively configure the tracker, forge, branches, and policies;
+- `/project-setup` — configure the tracker, forge, branches, and policies in prefilled forms;
 - `/epic` — plan and maintain an initiative of Tasks; accepting the plan creates a queued issue per Task;
 - `/task` — start or resume a Task: standalone work, or one of an Epic's queued Tasks;
 - `/backlog` — future-work intake of Epics and standalone Tasks into the tracker;

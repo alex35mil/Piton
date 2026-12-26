@@ -39,6 +39,8 @@ struct PitonKeycap: View {
                 }
             }
         }
+        // Never squeezed: a row that offers a cap less than it needs would cut its padding, then its text.
+        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(KeyEquivalents.display(sequence))
     }

@@ -23,19 +23,6 @@ private let decoder = JSONDecoder()
     #expect(protocolVersion == 1)
 }
 
-/// A sign-in's question carries its page's address as its title's last line: the apps show a button instead.
-@Test func aDialogsPageIsSplitFromItsTitle() throws {
-    func dialog(_ title: String) throws -> Dialog {
-        try JSON.object(["id": .string("d"), "method": .string("input"), "title": .string(title)])
-            .decode(Dialog.self)
-    }
-    let page = try dialog("Waiting for sign-in.\nhttps://auth.example/start?state=1").page
-    #expect(page?.title == "Waiting for sign-in.")
-    #expect(page?.address == "https://auth.example/start?state=1")
-    #expect(try dialog("See https://example.com for more").page == nil)
-    #expect(try dialog("Your name?").page == nil)
-}
-
 @Test func decodesSnapshots() throws {
     let empty = try decoder.decode(Incoming.self, from: fixture("snapshot-empty.json"))
     guard case .snapshot(let e) = empty else {
@@ -69,17 +56,12 @@ private let decoder = JSONDecoder()
     #expect(state.model?.name == "Claude Sonnet 4")
     #expect(state.model?.thinking == [.off, .low, .medium, .high])
     #expect(state.thinkingLevel == .high)
-    #expect(state.dialogs.first?.method == .select)
-    #expect(state.dialogs.first?.options == ["Allow", "Block"])
-    #expect(state.dialogs.first?.timeout == 30000)
-    let question = try #require(state.questions.first)
-    #expect(question.kind == .command)
-    #expect(question.asker == .agent)
-    #expect(question.runtime == .sandbox)
-    #expect(question.suggestedPattern == "sh *")
-    #expect(question.wording.text(.host).contains("no sandbox"))
-    #expect(question.writableVars.map(\.source) == ["/Users/me/Projects/app/mise.toml", nil])
-    #expect(question.writableVars.last?.names == ["PATH"])
+    let question = try #require(state.question)
+    #expect(question.questionClass == .approval)
+    #expect(question.asker == Question.Asker(kind: .agent, reason: "it starts a sandbox of its own"))
+    #expect(question.subject == .command("sh cli/tests/probe/protected.sh"))
+    #expect(question.deadline == Date(timeIntervalSince1970: 1_700_000_600))
+    #expect(question.waiting == 1)
     // pi compacts as the run goes on.
     #expect(state.compaction == ActiveCompaction(reason: .threshold))
 }
@@ -951,7 +933,8 @@ private let decoder = JSONDecoder()
 
 /// What the host leaves to a Mac app to show: its text, and what a tap acts on, as a push carries it.
 @Test func decodesALocalNotification() throws {
-    guard case .notification(let local) = try decoder.decode(Incoming.self, from: fixture("notification.json")) else {
+    guard case .notification(.show(let local)) = try decoder.decode(Incoming.self, from: fixture("notification.json"))
+    else {
         Issue.record("not a notification")
         return
     }
@@ -964,6 +947,10 @@ private let decoder = JSONDecoder()
     #expect(shown.session == 7 && shown.chat == 3 && shown.at == 5)
     #expect(shown.action == .open && shown.action.category == "open")
     #expect(NotificationReply(shown, .tapped, host: shown.host) == .open(.chat(3, session: 7)))
+    let handled = #"{"type": "notification", "notification": {"kind": "handled", "host": "h", "session": 7, "at": 5}}"#
+    #expect(
+        try decoder.decode(Incoming.self, from: Data(handled.utf8))
+            == .notification(.handled(host: "h", session: 7, at: 5)))
 }
 
 @Test func decodesSessionsAndReplies() throws {
@@ -1138,24 +1125,17 @@ private let decoder = JSONDecoder()
 
 @Test func requestsEncodeTheWireShape() throws {
     let encoded = try JSONEncoder().encode(
-        Request.sessionAnswer(7, requestID: "d1", answer: .value("Allow")).json(id: "x"))
+        Request.sessionAnswer(7, question: "q1", answer: QuestionAnswer(.deny, reason: "later")).json(id: "x"))
     let back = try decoder.decode(JSON.self, from: encoded)
     #expect(back["type"]?.string == "session.answer")
     #expect(back["session"] == .integer(7))
     #expect(String(decoding: encoded, as: UTF8.self).contains(#""session":7"#), "integers encode without a fraction")
-    #expect(back["answer"]?["value"]?.string == "Allow")
-    let decide = Request.sessionDecide(7, question: "q1", decision: .once(.host)).json(id: "z")
-    #expect(decide["type"]?.string == "session.decide")
-    #expect(decide["question"]?.string == "q1")
-    #expect(decide["answer"]?["once"]?.string == "host")
-    let session = Request.sessionDecide(7, question: "q1", decision: .session(.sandbox)).json(id: "z")
-    #expect(session["answer"]?["session"]?.string == "sandbox")
-    #expect(Request.sessionDecide(7, question: "q1", decision: .deny).json(id: "z")["answer"]?.string == "deny")
-    let always = Request.sessionDecide(7, question: "q1", decision: .always(.sandbox, scope: .global, pattern: "git *"))
-        .json(id: "z")["answer"]?["always"]
-    #expect(always?["runtime"]?.string == "sandbox")
-    #expect(always?["scope"]?.string == "global")
-    #expect(always?["pattern"]?.string == "git *")
+    #expect(back["question"]?.string == "q1")
+    #expect(back["answer"]?["answer"]?.string == "deny")
+    #expect(back["answer"]?["reason"]?.string == "later")
+    let yes = Request.sessionApprove(7, question: "q1").json(id: "x")
+    #expect(yes["type"]?.string == "session.approve" && yes["session"] == .integer(7))
+    #expect(yes["question"]?.string == "q1" && yes["answer"] == nil, "the host knows what it gives")
     let send = Request.sessionSend(7, messageID: "m1", text: "hi", mode: .followUp, draft: nil).json(id: "y")
     #expect(send["mode"]?.string == "follow_up")
     #expect(send["message_id"]?.string == "m1")

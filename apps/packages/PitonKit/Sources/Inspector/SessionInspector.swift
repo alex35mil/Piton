@@ -10,6 +10,8 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
         case diagram(MarkdownDiagram, MarkdownDiagram.Page)
         /// A file of the session's checkout, or its diff.
         case file(InspectedFile)
+        /// The files a question would change: their whole diffs.
+        case changes([FileDiff])
     }
 
     /// The session it belongs to.
@@ -21,11 +23,13 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
         self.subject = subject
     }
 
-    /// The same part of the session, on its other page: a diagram's drawing or source, a file's text or its diff.
-    public func toggled() -> SessionInspector {
+    /// The same part of the session, on its other page: a diagram's drawing or source, a file's text or its diff. Nil for
+    /// what has only one.
+    public func toggled() -> SessionInspector? {
         switch subject {
         case .diagram(_, let page): showing(page.toggled)
         case .file(let file): showing(file.page.toggled)
+        case .changes: nil
         }
     }
 
@@ -34,7 +38,7 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
         var next = self
         switch subject {
         case .diagram(let diagram, _): next.subject = .diagram(diagram, page)
-        case .file: break
+        case .file, .changes: break
         }
         return next
     }
@@ -46,16 +50,16 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
         case .file(var file):
             file.page = page
             next.subject = .file(file)
-        case .diagram: break
+        case .diagram, .changes: break
         }
         return next
     }
 
-    /// The file it shows; nil for a diagram.
+    /// The file it shows; nil for anything else.
     public var file: InspectedFile? {
         switch subject {
         case .file(let file): file
-        case .diagram: nil
+        case .diagram, .changes: nil
         }
     }
 
@@ -64,28 +68,38 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
     public struct Actions: Sendable, Hashable {
         public let context: KeymapContext
         public let close: AppAction
-        public let toggle: AppAction
+        /// Nil for a kind with one page.
+        public let toggle: AppAction?
         public let copy: AppAction
 
         public static let diagram = Actions(
             context: .diagram, close: .closeDiagram, toggle: .toggleDiagramView, copy: .copyDiagram)
         public static let file = Actions(
             context: .explorer, close: .closeFile, toggle: .toggleFileView, copy: .copyFile)
+        public static let changes = Actions(
+            context: .changes, close: .closeChanges, toggle: nil, copy: .copyChanges)
     }
 
     public var actions: Actions {
         switch subject {
         case .diagram: .diagram
         case .file: .file
+        case .changes: .changes
         }
     }
 
-    /// What a copy of it gives: a diagram's source, whichever page shows. Nil for a file, whose text is copied once the
-    /// window has read it.
+    /// What a copy of it gives: a diagram's source, whichever page shows; the changes' lines, marked as a diff's are, each
+    /// file's under its path when there are several. Nil for a file, whose text is copied once the window has read it.
     public var copyText: String? {
         switch subject {
         case .diagram(let diagram, _): diagram.source
         case .file: nil
+        case .changes(let files):
+            files.map { file in
+                let text = CodeRow.patch(CodeRow.diff(file.diff))
+                return files.count == 1 ? text : "\(file.path)\n\(text)"
+            }
+            .joined(separator: "\n\n")
         }
     }
 
@@ -96,6 +110,7 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
         private enum Subject: Hashable {
             case diagram(source: String)
             case file(path: String, DiffScope)
+            case changes([FileDiff])
         }
 
         let session: SessionKey
@@ -107,6 +122,7 @@ public struct SessionInspector: Sendable, Hashable, Identifiable {
                 switch inspector.subject {
                 case .diagram(let diagram, _): .diagram(source: diagram.source)
                 case .file(let file): .file(path: file.path, file.scope)
+                case .changes(let files): .changes(files)
                 }
         }
     }

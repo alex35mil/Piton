@@ -29,7 +29,7 @@ export function registerUserRequestTool(
         name: USER_REQUEST_TOOL,
         label: "request user",
         description:
-            "Say why you're stopping when you can't go on without the user: they may be away, and get this as a notification. Call it once, right before your final message of the turn, then end the turn; their answer arrives as the next message. Not for progress, for work that's simply finished, or while you can still go on. A workflow step that waits for the user's approval sends its own.",
+            "Say why you're stopping when you can't go on without the user: they may be away, and get this as a notification. Call it once, right before your final message of the turn, then end the turn; their answer arrives as the next message. Not for progress, for work that's simply finished, while you can still go on, or when a few concrete answers settle it now (use ask). A workflow step that waits for the user's approval sends its own.",
         parameters: Type.Object({
             reason: Type.Enum([...USER_REQUEST_REASONS], {
                 type: "string",

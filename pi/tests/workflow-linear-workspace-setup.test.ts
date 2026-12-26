@@ -13,6 +13,8 @@ import {
     previewLinearStatusSetup,
 } from "../workflows/extensions/project-setup/linear-statuses.ts"
 
+import { FakeLinearStatuses } from "./fake-trackers.ts"
+
 class FakeLinear {
     readonly authorizationHeaders: string[] = []
     readonly queries: string[] = []
@@ -194,94 +196,6 @@ describe("Linear workspace setup inspection", () => {
         )
     })
 })
-
-interface FakeStatus {
-    id: string
-    name: string
-    type: string
-    color: string
-    position: number
-    description?: string
-}
-
-/** A stateful Linear double for status setup: team issue statuses, workspace Project statuses, and their creates. */
-class FakeLinearStatuses {
-    issues: FakeStatus[] = [
-        { id: "s-backlog", name: "Backlog", type: "backlog", color: "#bec2c8", position: 0 },
-        { id: "s-todo", name: "Todo", type: "unstarted", color: "#e2e2e2", position: 1 },
-        { id: "s-progress", name: "In Progress", type: "started", color: "#f2c94c", position: 2 },
-        { id: "s-done", name: "Done", type: "completed", color: "#5e6ad2", position: 3 },
-        { id: "s-canceled", name: "Canceled", type: "canceled", color: "#95a2b3", position: 4 },
-        { id: "s-duplicate", name: "Duplicate", type: "duplicate", color: "#95a2b3", position: 5 },
-    ]
-    projects: FakeStatus[] = [
-        { id: "p-backlog", name: "Backlog", type: "backlog", color: "#F2994A", position: 0 },
-        { id: "p-planned", name: "Planned", type: "planned", color: "#D7D8DB", position: 1 },
-        { id: "p-progress", name: "In Progress", type: "started", color: "#F2C94C", position: 2 },
-        { id: "p-completed", name: "Completed", type: "completed", color: "#5E6AD2", position: 3 },
-        { id: "p-canceled", name: "Canceled", type: "canceled", color: "#8A8F98", position: 4 },
-    ]
-    viewer = { admin: true, owner: false }
-    readonly creates: Array<{ mutation: string; input: Record<string, unknown> }> = []
-    /** Rejects the next create with this GraphQL error, after optionally applying it. */
-    failNextCreate: { extensions: Record<string, unknown>; applied: boolean } | undefined
-    nextId = 1
-
-    readonly fetch = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-        const body = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> }
-        const query = body.query
-        if (query.includes("query ViewerRole")) return graph({ viewer: this.viewer })
-        if (query.includes("query WorkspaceTeams"))
-            return graph({
-                teams: {
-                    nodes: [{ id: "team-ale", key: "ALE", name: "Alex35mil" }],
-                    pageInfo: { hasNextPage: false, endCursor: null },
-                },
-            })
-        if (query.includes("query TeamIssueStatuses")) {
-            assert.equal(body.variables.teamId, "team-ale")
-            return graph({
-                team: { states: { nodes: this.issues, pageInfo: { hasNextPage: false, endCursor: null } } },
-            })
-        }
-        if (query.includes("query WorkspaceSetup"))
-            return graph({
-                viewer: { id: "viewer-1", name: "Alex", displayName: "alex" },
-                organization: {
-                    id: "org",
-                    name: "Acme",
-                    urlKey: "acme",
-                    projectStatuses: this.projects.map((status) => ({ ...status, team: null })),
-                },
-            })
-        const create = /mutation (IssueStatusCreate|ProjectStatusCreate)/.exec(query)?.[1]
-        if (create) {
-            const input = body.variables.input as Record<string, unknown>
-            this.creates.push({ mutation: create, input })
-            const status = {
-                id: `new-${this.nextId++}`,
-                name: String(input.name),
-                type: String(input.type),
-                color: String(input.color),
-                position: Number(input.position),
-            }
-            const failure = this.failNextCreate
-            this.failNextCreate = undefined
-            if (failure && !failure.applied)
-                return graph(null, [{ message: "rejected", extensions: failure.extensions }])
-            ;(create === "IssueStatusCreate" ? this.issues : this.projects).push(status)
-            if (failure) return graph(null, [{ message: "lost", extensions: failure.extensions }])
-            return create === "IssueStatusCreate"
-                ? graph({ workflowStateCreate: { success: true, workflowState: status } })
-                : graph({ projectStatusCreate: { success: true, status } })
-        }
-        return graph({}, [{ message: `unexpected operation: ${query}` }])
-    }
-
-    options() {
-        return { fetch: this.fetch, env: { LINEAR_TEST_KEY: "linear-api-key" } }
-    }
-}
 
 type Mapping = Record<keyof typeof LINEAR_STATUS_DEFAULTS.issues, { existing: string } | { create: unknown }>
 

@@ -3,7 +3,7 @@
 // the file (`cli/src/chat/memory.rs`), cites the session's current turn on a write, and enforces the budget and
 // `manual`; the other modes are this extension's.
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
 
 import {
@@ -17,6 +17,7 @@ import {
     type MemoryWriteMode,
     type SessionChannel,
 } from "../__lib/agent.js"
+import { requestApproval, theirReason, type ApprovalRequest } from "../__lib/approval.js"
 import { type Contribution } from "../__lib/piton-context.js"
 
 /** Where the memory renders in `<piton>`: before the workflows' parts. */
@@ -30,10 +31,11 @@ export class MemoryCache {
 
     constructor(
         private readonly session: SessionChannel,
-        private readonly api: { read: typeof chatMemoryRead; write: typeof chatMemoryWrite } = {
-            read: chatMemoryRead,
-            write: chatMemoryWrite,
-        },
+        private readonly api: {
+            read: typeof chatMemoryRead
+            write: typeof chatMemoryWrite
+            approve: typeof requestApproval
+        } = { read: chatMemoryRead, write: chatMemoryWrite, approve: requestApproval },
     ) {}
 
     get memory(): ChatMemory | undefined {
@@ -46,6 +48,20 @@ export class MemoryCache {
             this.latest = await this.api.read(this.session, signal)
         } catch (error) {
             console.error(`[chat] can't read the chat's memory: ${message(error)}`)
+        }
+    }
+
+    /** Asks the user about a change: undefined once they approve it, else why it isn't made. */
+    async refused(change: ApprovalRequest, signal?: AbortSignal): Promise<string | undefined> {
+        const outcome = await this.api.approve(this.session, change, signal)
+        switch (outcome.outcome) {
+            case "approved":
+            case "applied":
+                return undefined
+            case "denied":
+                return `the user declined.${theirReason(outcome.reason)}`
+            case "not_answered":
+                return `${outcome.reason}. That isn't a denial.`
         }
     }
 
@@ -122,11 +138,12 @@ export function registerMemoryTools(pi: ExtensionAPI, cache: MemoryCache, mode: 
         parameters: Type.Object({
             text: Type.String({ description: "The preference, one line" }),
         }),
-        async execute(_id, params, signal, _onUpdate, ctx) {
+        async execute(_id, params, signal) {
             const { text } = params as { text: string }
             const change: MemoryChange = { kind: "add", text }
-            if (asks && !(await approved(ctx, "Save to this chat's memory?", text, signal)))
-                return result("Not saved: the user declined.", { kind: "declined" })
+            const approval = question("Save to this chat's memory?", text, "Save")
+            const refused = asks ? await cache.refused(approval, signal) : undefined
+            if (refused !== undefined) return result(`Not saved: ${refused}`, { kind: "declined" })
             return write(cache, change, signal, (memory) => {
                 const saved = memory.entries.at(-1)
                 return `Saved${saved ? ` as [${saved.id}]` : ""}.`
@@ -142,19 +159,19 @@ export function registerMemoryTools(pi: ExtensionAPI, cache: MemoryCache, mode: 
         parameters: Type.Object({
             id: Type.Integer({ description: "The entry's id, the number in brackets" }),
         }),
-        async execute(_id, params, signal, _onUpdate, ctx) {
+        async execute(_id, params, signal) {
             const { id } = params as { id: number }
-            const entry = cache.memory?.entries.find((e) => e.id === id)
-            if (asks && !(await approved(ctx, "Remove from this chat's memory?", entry?.text ?? `entry ${id}`, signal)))
-                return result("Not removed: the user declined.", { kind: "declined" })
+            const text = cache.memory?.entries.find((e) => e.id === id)?.text ?? `entry ${id}`
+            const approval = question("Remove from this chat's memory?", text, "Remove")
+            const refused = asks ? await cache.refused(approval, signal) : undefined
+            if (refused !== undefined) return result(`Not removed: ${refused}`, { kind: "declined" })
             return write(cache, { kind: "remove", id }, signal, () => `Removed [${id}].`)
         },
     })
 }
 
-async function approved(ctx: ExtensionContext, title: string, text: string, signal?: AbortSignal): Promise<boolean> {
-    if (!ctx.hasUI) return false
-    return ctx.ui.confirm(title, text, { signal })
+function question(title: string, text: string, allow: string): ApprovalRequest {
+    return { title, asker: { kind: "agent" }, subject: { kind: "text", text }, allow }
 }
 
 async function write(

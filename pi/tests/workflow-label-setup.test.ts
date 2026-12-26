@@ -10,91 +10,9 @@ import { describe, it } from "node:test"
 
 import type { GitHubTracker, LinearTracker } from "../workflows/extensions/integrations/config.ts"
 import { parseLabelSetupInput, runLabelSetup } from "../workflows/extensions/project-setup/label-setup.ts"
+import { FakeGitHubLabels, fakeLinear, linearLabel } from "./fake-trackers.ts"
 import { kindLabels } from "./workflow-phase-fixtures.ts"
 import { registeredWorkflowTools } from "./workflow-tools-fixture.ts"
-
-interface FakeLabel {
-    node_id: string
-    name: string
-    color: string
-    description: string
-    archived_at: string | null
-    usage: number
-}
-
-/** A GitHub REST and GraphQL double covering the repository label calls label setup makes. */
-class FakeGitHubLabels {
-    labels: FakeLabel[] = []
-    readonly writes: string[] = []
-    nextId = 1
-    failNextWrite = false
-    /** The next write takes effect, but its response is lost. */
-    loseNextWriteResponse = false
-
-    add(name: string, extra: Partial<FakeLabel> = {}) {
-        this.labels.push({
-            node_id: `LA_${this.nextId++}`,
-            name,
-            color: "1D76DB",
-            description: "",
-            archived_at: null,
-            usage: 0,
-            ...extra,
-        })
-    }
-
-    readonly fetch: typeof fetch = async (input, init) => {
-        const url = new URL(String(input))
-        const method = init?.method ?? "GET"
-        const body = init?.body ? JSON.parse(String(init.body)) : undefined
-        const reply = (value: unknown, status = 200) =>
-            new Response(value === null ? null : JSON.stringify(value), { status })
-        if (url.pathname === "/graphql") {
-            const repository: Record<string, unknown> = {}
-            for (const [key, name] of Object.entries(body.variables as Record<string, string>)) {
-                if (!/^l\d+$/.test(key)) continue
-                const label = this.labels.find((candidate) => candidate.name === name)
-                repository[key] = label
-                    ? { issues: { totalCount: label.usage }, pullRequests: { totalCount: 0 } }
-                    : null
-            }
-            return reply({ data: { repository } })
-        }
-        const base = "/repos/acme/example/labels"
-        if (url.pathname === base && method === "GET") {
-            const page = Number(url.searchParams.get("page"))
-            return reply(page === 1 ? this.labels : [])
-        }
-        if (method !== "GET") {
-            if (this.failNextWrite) {
-                this.failNextWrite = false
-                return reply({ message: "Unavailable" }, 503)
-            }
-            this.writes.push(`${method} ${decodeURIComponent(url.pathname.slice(base.length)) || "/"}`)
-        }
-        const lost = method !== "GET" && this.loseNextWriteResponse
-        if (lost) this.loseNextWriteResponse = false
-        if (url.pathname === base && method === "POST") {
-            this.add(body.name, { color: body.color, description: body.description })
-            return lost ? reply({ message: "response lost" }, 502) : reply(this.labels.at(-1), 201)
-        }
-        const name = decodeURIComponent(url.pathname.slice(base.length + 1))
-        const label = this.labels.find((candidate) => candidate.name === name)
-        if (!label) return reply({ message: "Not Found" }, 404)
-        if (method === "PATCH") {
-            if (body.new_name) label.name = body.new_name
-            if (body.color) label.color = body.color
-            if (body.description !== undefined) label.description = body.description
-            if (body.archived !== undefined) label.archived_at = body.archived ? "2026-11-04T00:00:00Z" : null
-            return lost ? reply({ message: "response lost" }, 502) : reply(label)
-        }
-        if (method === "DELETE") {
-            this.labels = this.labels.filter((candidate) => candidate !== label)
-            return reply(null, 204)
-        }
-        return reply({ message: "unexpected request" }, 400)
-    }
-}
 
 const target = {
     provider: "github" as const,
@@ -369,79 +287,6 @@ describe("label setup tools", () => {
     })
 })
 
-/**
- * A Linear GraphQL double with two teams and a label catalog. With `writes`, it also applies label
- * create, update, delete, restore, and retire mutations to the catalog and records each one.
- */
-function fakeLinear(
-    catalog: { issue: Record<string, unknown>[]; project: Record<string, unknown>[] },
-    writes?: string[],
-): typeof fetch {
-    let nextId = 1
-    return async (_input, init) => {
-        const body = JSON.parse(String(init?.body))
-        const query = String(body.query)
-        const reply = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200 })
-        const mutation = /(issueLabel|projectLabel)(Create|Update|Delete|Restore|Retire)\(/.exec(query)
-        if (mutation && writes) {
-            const [, kind, verb] = mutation
-            const list = kind === "issueLabel" ? catalog.issue : catalog.project
-            const { id, input } = body.variables as { id?: string; input?: Record<string, unknown> }
-            const label = list.find((node) => node.id === id)
-            const name = String(input?.name ?? label?.name)
-            writes.push(`${verb} ${name}`)
-            if (verb === "Create") {
-                const created = linearLabel(`new-${nextId++}`, name, {
-                    color: input?.color,
-                    description: input?.description,
-                    isGroup: input?.isGroup === true,
-                    groupType: input?.groupType ?? null,
-                    team: input?.teamId ? { id: input.teamId } : null,
-                    parent: input?.parentId ? { id: input.parentId } : null,
-                })
-                list.push(created)
-                return reply({ [`${kind}Create`]: { success: true, [kind]: { id: created.id } } })
-            }
-            if (!label) throw new Error(`fake Linear: no label ${id}`)
-            if (verb === "Delete") list.splice(list.indexOf(label), 1)
-            if (verb === "Retire") label.retiredAt = "2026-11-05T00:00:00Z"
-            if (verb === "Restore") label.retiredAt = null
-            if (verb === "Update") {
-                const { parentId, ...rest } = input ?? {}
-                Object.assign(label, rest, parentId !== undefined ? { parent: parentId ? { id: parentId } : null } : {})
-            }
-            return reply({ [`${kind}${verb}`]: { success: true } })
-        }
-        if (query.includes("LabelSetupTeams"))
-            return reply({
-                teams: {
-                    nodes: [
-                        { id: "team-ale", key: "ALE", name: "Alex" },
-                        { id: "team-ops", key: "OPS", name: "Ops" },
-                    ],
-                },
-            })
-        const field = query.includes("issueLabels") ? "issueLabels" : "projectLabels"
-        const nodes = field === "issueLabels" ? catalog.issue : catalog.project
-        return reply({ [field]: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } })
-    }
-}
-
-const linearLabel = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
-    id,
-    name,
-    color: "#8250DF",
-    description: "",
-    isGroup: false,
-    groupType: null,
-    retiredAt: null,
-    team: null,
-    parent: null,
-    issues: { nodes: [] },
-    projects: { nodes: [] },
-    ...extra,
-})
-
 function linearPhaseCatalog(prefix: string, projectGroupType: string | null) {
     const children = (group: string) =>
         ["Planning", "Execution", "Self-Review"].map((name) =>
@@ -559,7 +404,7 @@ describe("Linear label setup", () => {
         })
         const catalog = linearPhaseCatalog("p", "singleSelect")
         catalog.issue.push(linearLabel("fe", "Area: FE"))
-        const sameTeam = project(saved("Alex"))
+        const sameTeam = project(saved("Alex35mil"))
         const otherTeam = project(saved("OPS"))
         const options = (cwd: string) => ({ cwd, fetch: fakeLinear(catalog), env: { LINEAR_KEY: "k" } })
         try {

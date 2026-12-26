@@ -195,7 +195,8 @@ name ([One-time setup](#one-time-setup)). It keeps its own settings: enter the M
 ### Seeds
 
 A seed says what a run starts with. It's a TOML file, checked before anything is replaced; without one there's a single
-empty project, `scratch`. `--seed <name>` takes one from `cli/seeds/` (`many-sessions`, `long-conversation`, `live`);
+empty project, `scratch`. `--seed <name>` takes one from `cli/seeds/` (`many-sessions`, `long-conversation`, `live`, `questions`: a session for every
+kind of question, to try the card and its keys, `project-setup`: project setup's forms, with GitHub and Linear in memory);
 `--seed <path>` takes any file. Write one for the change you made, in the worker's `.piton/.local/`, and commit a seed
 only when it's useful again.
 
@@ -222,12 +223,12 @@ live = "ask"                                # instead of `turns`: running, with 
 
 - A session is stopped with `turns`, or running with `live`. Both use the scripted model `faux/faux-1`, which costs
   nothing; what a prompt makes it do is listed at the top of `cli/tests/fixtures/faux-extension.ts` (`slow 500`,
-  `bash sleep 900`, `ask`).
+  `bash sleep 900`, `ask`, `call <tool> <json>` for any tool, `again` for the prompt before).
 - What the sidebar shows: running sessions; stopped ones with a `worker`, under the project's "stopped" fold. A stopped
   thread (no `worker`) is only in the project's History, and `piton dev check` says so.
 - A project whose files have a `.piton/` folder (an empty `.piton/config.toml` will do) counts as set up; without one its
   chat offers Set Up Piton. A project's chat isn't seeded: it runs on your own default model.
-- At most 1,000 sessions, 20 of them live, and 20,000 turns, repeats counted.
+- At most 1,000 sessions, 24 of them live, and 20,000 turns, repeats counted.
 - `cli/target/debug/piton dev check <seed>` checks a seed without starting anything, in a sandbox too.
 
 **For agents.** Asked to run the dev app, do all of it: write the seed for the change, check it in the sandbox, then

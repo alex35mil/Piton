@@ -19,7 +19,8 @@ import {
     type McpToolDecorators,
     type McpToolMetadata,
 } from "../__lib/mcp.js"
-import { channel, reportDialogClosed, reportMcpServers } from "../__lib/agent.js"
+import { channel, reportMcpServers } from "../__lib/agent.js"
+import { askForm } from "../__lib/form.js"
 import { LIFT_GRANTED_EVENT, type LiftGranted } from "../__lib/lift.js"
 import { MCP_ACTION_COMMAND, mcpCommandContext, startMcpAction, type CommandQuestions, type Notify } from "./actions.js"
 import { changeReporter } from "./changes.js"
@@ -32,19 +33,20 @@ export default function (pi: ExtensionAPI) {
 export type NativeMcpOptions = Omit<McpExtensionOptions, "loadConfig"> & {
     /** For tests: the schedule, and where the states go instead of the daemon. */
     recovery?: Partial<Pick<McpRecoveryOptions, "delaysMs" | "promptIntervalMs" | "report">>
-    /** For tests: hears a question of pi's that closed without an answer, instead of the daemon. */
-    dialogClosed?: (title: string) => void
 }
 
-function reportClosed(title: string): void {
+/** A command's questions are the user's own, whatever runs meanwhile: a sign-in outlasts its command and any run. */
+function commandQuestions(): CommandQuestions {
     const session = channel()
-    if (session.kind === "session") reportDialogClosed(session, title).catch(() => {})
+    switch (session.kind) {
+        case "session":
+            return { kind: "forms", ask: (form, signal) => askForm(session, "command", form, signal) }
+        case "noSession":
+            return { kind: "dialogs" }
+    }
 }
 
-export function registerNativeMcp(
-    pi: ExtensionAPI,
-    { recovery: recoveryOptions, dialogClosed = reportClosed, ...options }: NativeMcpOptions = {},
-) {
+export function registerNativeMcp(pi: ExtensionAPI, { recovery: recoveryOptions, ...options }: NativeMcpOptions = {}) {
     const catalog = new Map<string, McpToolMetadata>()
     const ownedServers = new Map<string, McpServer>()
     let autoEnableCodemode: boolean | undefined
@@ -55,14 +57,6 @@ export function registerNativeMcp(
     // pi's own `/mcp`, which recovery runs.
     let mcpCommand: RegisteredCommand["handler"] | undefined
 
-    /** In a Piton session, each question is named on pi's stream just before it, where only the daemon reads it. */
-    const questionsIn = (ctx: ExtensionContext): CommandQuestions => ({
-        asking(title) {
-            if (channel().kind === "session") ctx.ui.setStatus("piton:command_dialog", title)
-        },
-        closed: dialogClosed,
-    })
-
     /** Runs pi's `/mcp` outside a user's command, returning what it reports; `show` hears it as it comes. */
     const runMcpCommand = async (args: string, cancel?: AbortSignal, show?: Notify): Promise<string> => {
         if (!mcpCommand || !sessionContext) throw new Error("The session's /mcp command isn't available")
@@ -71,7 +65,7 @@ export function registerNativeMcp(
             notices.push(text)
             show?.(text, type)
         }
-        const context = mcpCommandContext(sessionContext, notice, questionsIn(sessionContext), cancel)
+        const context = mcpCommandContext(sessionContext, notice, commandQuestions(), cancel)
         await mcpCommand(args, context as ExtensionCommandContext)
         return notices.join("\n")
     }
@@ -228,7 +222,7 @@ export function registerNativeMcp(
                     startAction(`sign_in ${name}`, notify)
                     return
                 }
-                const running = handler(args, inTerminal ? ctx : mcpCommandContext(ctx, notify, questionsIn(ctx)))
+                const running = handler(args, inTerminal ? ctx : mcpCommandContext(ctx, notify, commandQuestions()))
                 if (!inTerminal && action === "login") {
                     // pi picks the server, and may ask which: the user's messages don't wait for the sign-in either.
                     void Promise.resolve(running)

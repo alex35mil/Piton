@@ -110,6 +110,8 @@ private struct KeyDispatch: ViewModifier {
                             handler.perform(.cancelEdit, on: handler.path)
                             return true
                         }
+                        // In a step of the floating chat's question too: back a step.
+                        if chord == KeyChord(.escape), !composing, handler.escapeInFloatingQuestion() { return true }
                         // Esc and ⌘W close the topmost modal first, wherever focus is in it.
                         if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)),
                             handler.modals.closeTop()
@@ -125,15 +127,38 @@ private struct KeyDispatch: ViewModifier {
                             default: false
                             }
                         if handler.pressInInspector(chord, textSelected: selected) { return true }
-                        // Only the window's own keys go to the keymap; Esc while composing is the composition's.
-                        guard event.window === window, !(composing && chord == KeyChord(.escape)) else { return false }
+                        // ⌘C on a question's page copies its address.
+                        if chord == KeyChord(.c, [.command]), !selected, handler.answering?.copyLink() == true {
+                            return true
+                        }
+                        // Only the window's own keys go to the keymap; while an input method composes, some are the
+                        // composition's.
+                        guard event.window === window, !(composing && handler.leavesToComposition(chord)) else {
+                            return false
+                        }
+                        // Keys on their way to the prompt box: the next one waits its turn behind them.
+                        if let box = handler.typingBox, box.isHolding {
+                            box.hold(event, in: window)
+                            return true
+                        }
+                        // ↩ held since before the question appeared (sending a message) never answers it.
+                        if event.isARepeat, chord.key == .return, handler.answering != nil { return true }
                         switch handler.press(chord) {
-                        case .passThrough: return false
+                        case .passThrough: return self.typeInBox(event, in: window)
                         case .run, .pending, .cancelled, .off: return true
                         }
                     }
                     return consumed ? nil : event
                 }
+            }
+
+            /// Text typed or pasted while nothing that's typed in has the focus (text selected in the conversation, a
+            /// widget) goes to the prompt box in front, the caret with it.
+            private func typeInBox(_ event: NSEvent, in window: NSWindow) -> Bool {
+                if let editor = window.firstResponder as? NSTextView, editor.isEditable { return false }
+                guard PromptTyping.types(event), let box = handler?.typingBox else { return false }
+                box.hold(event, in: window)
+                return true
             }
 
             override func removeFromSuperview() {
@@ -169,7 +194,7 @@ private struct KeyDispatch: ViewModifier {
                 } else if !handler.modals.isEmpty {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
-                    ModalKeyButtons(modals: handler.modals)
+                    ModalKeyButtons(modals: handler.modals) { handler.escapeInFloatingQuestion() }
                     if let keys = handler.activeOverlayKeys {
                         ForEach(keys.chords, id: \.self) { chord in
                             Button("") { _ = handler.activeOverlayKeys?.press(chord) }
@@ -220,14 +245,17 @@ private struct KeyDispatch: ViewModifier {
             guard handler.dispatching, handler.pending == nil else { return [] }
             let keymap = handler.keymap
             let path = handler.path
-            let menu = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
+            var menu = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
+            // Esc in the floating chat is registered with its modal's (`ModalKeyButtons`).
+            if !handler.modals.isEmpty { menu.insert(KeyChord(.escape)) }
             var seen: Set<KeyChord> = []
-            return keymap.active(on: path).filter { binding in
+            let bound = keymap.active(on: path).filter { binding in
                 guard case .action(let action) = binding.binding, action.passesThroughWhenUnavailable else {
                     return true
                 }
                 return handler.canRun(action, on: path)
-            }.map(\.sequence.first).filter { chord in
+            }.map(\.sequence.first)
+            return (bound + handler.textChords).filter { chord in
                 !menu.contains(chord) && !chord.key.isFunctionKey && seen.insert(chord).inserted
             }
         }

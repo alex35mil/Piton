@@ -119,7 +119,7 @@ struct CodeStyle: Equatable {
     }
 }
 
-/// Code rows (`CodeRow`) as text for one native text view that doesn't wrap: each line a paragraph, its gutter (line
+/// Code rows (`CodeRow`) as text for one native text view that doesn't wrap unless `wraps` says: each line a paragraph, its gutter (line
 /// numbers, a diff's marker) and its band drawn beside it (`CodeLineMark`), so a selection and a copy have only the code;
 /// a gap ("⋯ 12 unchanged lines") is a bar across the code, and a side-by-side diff's missing line a hatched row; a copy
 /// leaves both out. Pieces of 100 lines, so a file builds once and a
@@ -136,7 +136,8 @@ struct CodeText: TextSource {
     /// Room above the first line and below the last, inside the scrolled text.
     var vertical: CGFloat = 0
 
-    var wraps: Bool { false }
+    /// Whether a line longer than the view goes on under its start.
+    var wraps = false
 
     static let chunk = 100
 
@@ -146,11 +147,13 @@ struct CodeText: TextSource {
         return stride(from: 0, to: count, by: Self.chunk).map { start in
             let end = min(start + Self.chunk, count)
             let slice = Array(rows[start..<end])
-            return TextPiece(key: Key(start: start, rows: slice, last: end == count, gutter: gutter)) {
-                [style] in
+            return TextPiece(key: Key(start: start, rows: slice, last: end == count, gutter: gutter, wraps: wraps)) {
+                [style, wraps] in
                 let output = NSMutableAttributedString()
                 for (offset, row) in slice.enumerated() {
-                    Self.append(row, last: start + offset == count - 1, gutter: gutter, style: style, to: output)
+                    Self.append(
+                        row, last: start + offset == count - 1, gutter: gutter, wraps: wraps, style: style,
+                        to: output)
                 }
                 return output
             }
@@ -162,15 +165,17 @@ struct CodeText: TextSource {
         let rows: [CodeRow]
         let last: Bool
         let gutter: CodeGutter
+        let wraps: Bool
     }
 
     private static func append(
-        _ row: CodeRow, last: Bool, gutter: CodeGutter, style: CodeStyle, to output: NSMutableAttributedString
+        _ row: CodeRow, last: Bool, gutter: CodeGutter, wraps: Bool, style: CodeStyle,
+        to output: NSMutableAttributedString
     ) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.firstLineHeadIndent = gutter.code
         paragraph.headIndent = gutter.code
-        paragraph.lineBreakMode = .byClipping
+        paragraph.lineBreakMode = wraps ? .byCharWrapping : .byClipping
         paragraph.minimumLineHeight = style.lineHeight
         paragraph.maximumLineHeight = style.lineHeight
         let start = output.length

@@ -185,7 +185,12 @@ enum DevAction {
         root: Option<PathBuf>,
     },
     /// Check a seed, a committed one's name or a file's path. Starts nothing, so it runs in a sandbox too.
-    Check { seed: String },
+    Check {
+        seed: String,
+        /// Print what the seed makes as JSON.
+        #[usage(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommands)]

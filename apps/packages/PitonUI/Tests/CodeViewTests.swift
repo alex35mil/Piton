@@ -38,6 +38,37 @@
             window.close()
         }
 
+        /// A wrapped line's changed part is marked where its text is: on the second line, not on the first.
+        @Test func aWrappedLinesMarkStaysWithItsText() async throws {
+            let words = String(repeating: "word ", count: 24)
+            func drawn(_ parts: [Range<Int>]) async throws -> NSBitmapImageRep {
+                let line = CodeLine(
+                    runs: [CodeRun(text: words)], number: .pair(old: nil, new: 1), change: .added, changedParts: parts)
+                let host = NSHostingView(rootView: PitonCode([.line(line)], height: .wrapped))
+                let window = window(host)
+                try await settle(host)
+                #expect(try #require(texts(host).first).frame.width <= 600, "nothing sideways")
+                let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: image)
+                window.close()
+                return image
+            }
+            /// The rows of the picture that differ.
+            func marked(_ part: Range<Int>) async throws -> Set<Int> {
+                let (plain, marked) = (try await drawn([]), try await drawn([part]))
+                return Set(
+                    (0..<plain.pixelsHigh).filter { y in
+                        stride(from: 0, to: plain.pixelsWide, by: 2).contains { x in
+                            plain.colorAt(x: x, y: y) != marked.colorAt(x: x, y: y)
+                        }
+                    })
+            }
+            let first = try await marked(0..<4)
+            let last = try await marked(115..<119)
+            #expect(!first.isEmpty && !last.isEmpty)
+            #expect(try #require(first.max()) < #require(last.min()))
+        }
+
         /// What scrolls down fills its view, whether it shows a file, then a diff, or a diff's two sides.
         @Test func whatScrollsFillsItsView() async throws {
             let host = NSHostingView(rootView: AnyView(PitonCode(file)))

@@ -10,6 +10,7 @@ mod handover;
 mod pi_io;
 mod protected_writes;
 mod sandbox_events;
+mod saves;
 mod stop;
 
 use super::*;
@@ -120,7 +121,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         },
         status: SessionStatus::Idle,
         stopping: None,
-        dialogs: Vec::new(),
+        questions: Vec::new(),
         active_at: super::now_ms(),
         clients: 0,
         pid: child.id(),
@@ -180,6 +181,8 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         protected: spec.facts.protected,
         questions: Questions::default(),
         worker_deletes_allowed: false,
+        approved: std::collections::HashSet::new(),
+        source: spec.source,
         commands,
         calls: commands::Calls::new(&session_tag),
         process: commands::ProcessBlocks::default(),
@@ -198,7 +201,6 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         stderr_tail: Vec::new(),
         writer: None,
         stopping: None,
-        command_dialog: None,
         stop_waiters: Vec::new(),
         pgid: child.id().map(|pid| Pid::from_raw(pid as i32)),
         view,
@@ -314,6 +316,10 @@ struct SessionTask {
     questions: Questions,
     /// Whether the user allowed the agent's worker deletes for the rest of this session.
     worker_deletes_allowed: bool,
+    /// What the user approved for the rest of this session, by the keys code in pi's process gave (`agent/approval.rs`).
+    approved: std::collections::HashSet<String>,
+    /// The project's source checkout: where "this project" saves.
+    source: PathBuf,
     /// What approved commands run with: sandboxed sessions only.
     commands: Option<commands::Commands>,
     /// The bash calls pi is running, and whose sandbox each tag is.
@@ -332,8 +338,6 @@ struct SessionTask {
     stderr_tail: Vec<String>,
     writer: Option<ClientId>,
     stopping: Option<Stopping>,
-    /// The title of the dialog pi asks next for a command (`pi_io.rs`).
-    command_dialog: Option<String>,
     stop_waiters: Vec<oneshot::Sender<StopOutcome>>,
     pgid: Option<Pid>,
     view: View,
@@ -485,11 +489,6 @@ impl SessionTask {
             let stop_deadline = self.stopping.as_ref().map(|s| s.deadline);
             let question_deadline = self.questions.deadline();
             let settled_deadline = self.runs.deadline();
-            // A question waiting behind a dialog of pi's with a timeout shows when that dialog expires.
-            let pi_dialog_expiry = match self.questions.is_waiting() {
-                true => self.replay.pi_dialog_expiry(),
-                false => None,
-            };
             tokio::select! {
                 line = stdout.next_line(), if stdout_open => match line {
                     Ok(Some(line)) => self.on_pi_line(line),
@@ -523,11 +522,6 @@ impl SessionTask {
                 }
                 _ = sleep_until(settled_deadline.unwrap_or_else(Instant::now)), if settled_deadline.is_some() => {
                     self.tell_settled();
-                }
-                _ = sleep_until(pi_dialog_expiry.unwrap_or_else(Instant::now)), if pi_dialog_expiry.is_some() => {
-                    self.ask_next();
-                    self.sync_shared();
-                    self.publish_view_state();
                 }
             }
         }
@@ -589,6 +583,7 @@ impl SessionTask {
                 self.stderr_tail.len()
             );
         }
+        self.tell_closed(self.questions.open());
         (self.hooks.ended)(key, pi_end);
         self.hooks.status_changed.notify_one();
     }
@@ -596,7 +591,7 @@ impl SessionTask {
     fn on_cmd(&mut self, cmd: SessionCmd) {
         match cmd {
             SessionCmd::Attach { client, tx, done } => {
-                for line in self.replay.frames() {
+                for line in self.replay.frames(self.questions.dialog()) {
                     let _ = tx.send(Frame::Record(line));
                 }
                 // A client that attaches after the announcement gets the notification too.
@@ -665,7 +660,6 @@ impl SessionTask {
                 self.context.environment.mcp = super::mcp_servers::shown(&servers);
                 self.publish_context();
             }
-            SessionCmd::DialogClosed { title } => self.pi_dialog_closed(&title),
             SessionCmd::ContextLimits(limits) => {
                 self.context.limits = limits;
                 self.publish_context();
@@ -704,19 +698,13 @@ impl SessionTask {
                         .ok_or_else(|| format!("no image {image}")),
                 );
             }
-            SessionCmd::FileReview { dialog, reply } => {
-                let review = self
-                    .replay
-                    .pending_dialog(&dialog)
-                    .ok_or_else(|| format!("no pending dialog {dialog}"))
-                    .and_then(|line| {
-                        serde_json::from_str::<serde_json::Value>(line)
-                            .ok()
-                            .and_then(|record| super::file_review::ReviewTitle::of_dialog(&record))
-                            .ok_or_else(|| format!("dialog {dialog} isn't a file review"))
-                    })
-                    .map(|review| (review, lock(&self.shared).workspace.clone()));
-                let _ = reply.send(review);
+            SessionCmd::FileReview { question, reply } => {
+                let changes = self
+                    .questions
+                    .changes(&question)
+                    .ok_or_else(|| format!("no open question {question} about a file's change"))
+                    .map(|changes| (changes.to_vec(), lock(&self.shared).workspace.clone()));
+                let _ = reply.send(changes);
             }
             SessionCmd::ToolDiff { call_id, reply } => {
                 let change = self
@@ -733,8 +721,14 @@ impl SessionTask {
             } => self.view_command(watcher, command, reply),
             SessionCmd::Protected(ask) => self.protected(ask),
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
-            SessionCmd::StartQuestion { asked } => self.enqueue(Question::SessionStart(asked)),
-            SessionCmd::SourceUpdateQuestion { asked } => self.enqueue(Question::SourceUpdate(asked)),
+            SessionCmd::StartQuestion { asked } => self.enqueue(Ask::SessionStart(asked)),
+            SessionCmd::SourceUpdateQuestion { asked } => self.enqueue(Ask::SourceUpdate(asked)),
+            SessionCmd::Approve { request, reply } => self.approval(request, reply),
+            SessionCmd::Save { request, reply } => self.save(request, reply),
+            SessionCmd::Told { call, reply } => {
+                let _ = reply.send(self.calls.told(&call));
+            }
+            SessionCmd::Form { asked, owner } => self.ask_form(asked, owner),
             SessionCmd::Settle => self.settle(),
             SessionCmd::RunCommand { request, reply } => self.run_command(request, reply),
             SessionCmd::RunFailed { request, last, reply } => self.run_failed(request, last, reply),
@@ -773,10 +767,12 @@ impl SessionTask {
         self.send_to_pi(&rpc);
     }
 
-    fn track(&mut self, kind: &str, record: &Map<String, Value>, line: &Arc<str>, owner: replay::Owner) {
-        self.replay.track_as(kind, record, line, owner);
+    fn track(&mut self, kind: &str, record: &Map<String, Value>, line: &Arc<str>) {
+        self.replay.track(kind, record, line);
         // Not `agent_end`: retries, compaction, steering, and follow-ups continue after it.
         if kind == "agent_settled" {
+            let ended = self.questions.run_settled();
+            self.log_ended(ended);
             self.lifts_settled();
             self.context_moved();
             // An extension may have changed the model during the run (`pi.setModel`), which pi reports with no event:
@@ -797,7 +793,7 @@ impl SessionTask {
         if self.stopping.is_some() {
             return SessionStatus::Stopping;
         }
-        if self.replay.needs_input() {
+        if self.questions.showing() {
             return SessionStatus::NeedsInput;
         }
         if self.replay.working() {
@@ -809,7 +805,8 @@ impl SessionTask {
     fn sync_shared(&mut self) {
         let status = self.status();
         let clients = self.clients.len() + self.watchers.len();
-        let (status_changed, list_changed) = {
+        let open = self.questions.open();
+        let (status_changed, list_changed, closed) = {
             let mut shared = lock(&self.shared);
             let status_changed = shared.status != status;
             let list_changed = status_changed || shared.clients != clients;
@@ -818,10 +815,12 @@ impl SessionTask {
             }
             shared.status = status;
             shared.stopping = self.stopping.as_ref().map(|s| s.reason);
-            shared.dialogs = self.replay.pending_dialog_ids();
+            let mut closed = std::mem::replace(&mut shared.questions, open.clone());
+            closed.retain(|question| !open.contains(question));
             shared.clients = clients;
-            (status_changed, list_changed)
+            (status_changed, list_changed, closed)
         };
+        self.tell_closed(closed);
         if status_changed {
             self.hooks.status_changed.notify_one();
             // A child waiting for the user tells its parent (`daemon/messages.rs`).

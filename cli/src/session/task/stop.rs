@@ -53,7 +53,7 @@ impl SessionTask {
                 || !self.prompts.is_empty()
                 || self.view.arrivals_mut().run_may_be_active()
                 || compacting,
-            needs_input: self.replay.needs_input(),
+            needs_input: self.questions.showing(),
             queued: self.view.queue_mut().messages().len(),
         }
     }

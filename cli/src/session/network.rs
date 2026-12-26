@@ -49,6 +49,24 @@ impl NetworkQuestion {
             let _ = waiting.reply.send(verdict.clone());
         }
     }
+
+    /// Refuses every connection waiting on it, with `reason`.
+    pub fn refuse(self, reason: String) -> RefusedConnections {
+        let refused = RefusedConnections {
+            users: self.waiting.iter().map(|w| w.user.clone()).collect(),
+            reason: reason.clone(),
+        };
+        self.settle(&Verdict::Deny { reason });
+        refused
+    }
+}
+
+/// Connections the user refused, or didn't answer about in time: whoever made each is told, since few programs print
+/// what the gate answers them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedConnections {
+    pub users: Vec<User>,
+    pub reason: String,
 }
 
 /// The session's network.
@@ -165,14 +183,24 @@ impl Network {
     }
 }
 
-/// A refusal's reason when the user refused or didn't answer.
+/// A refusal when no one decided: nobody answered, or nothing could be asked or saved.
 pub fn refused(to: &Destination, why: &str) -> Verdict {
     Verdict::Deny {
-        reason: format!(
-            "Piton's sandbox refused {to}: {why}; `\"{to}\" = \"allow\"` in [sandbox.network.connections] (global \
-             config.toml or a config.local.toml) allows it"
-        ),
+        reason: unanswered(to, why),
     }
+}
+
+/// [`refused`]'s reason, with the entry that would allow it.
+pub fn unanswered(to: &Destination, why: &str) -> String {
+    format!(
+        "Piton's sandbox refused {to}: {why}; `\"{to}\" = \"allow\"` in [sandbox.network.connections] (global \
+         config.toml or a config.local.toml) allows it"
+    )
+}
+
+/// The reason when the user denied it, with theirs when they gave one.
+pub fn denied(to: &Destination, why: Option<&str>) -> String {
+    crate::agent::answer::denied(&format!("Piton's sandbox refused {to}: the user didn't allow it"), why)
 }
 
 #[cfg(test)]

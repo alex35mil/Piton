@@ -13,8 +13,11 @@
 //! - [`facts`]: the session's view (runtime, kept grants, protected files, global tier, workspace), asked over the
 //!   channel.
 //! - [`answer`]: the answers every approval-gated request shares.
+//! - [`approval`]: anything else code in pi's process asks the user to approve: a permission prompt, a file review, a
+//!   chat's memory change.
 //! - [`write`]: a protected write, delete, or rename an agent asks for: the user's dialog, and the daemon's change once
 //!   approved.
+//! - [`save`]: several files code in pi's process asks to save with one approval, written all or none.
 //! - [`lift`]: tokens that widen pi's live sandbox, and the addon pi consumes them with.
 //! - [`workers`]: worker operations an agent asks for: `[workers.permissions]`, the user's questions, and the operation.
 //! - [`relations`]: work relations the workflow tools record and read: workflow entities, pull requests, kept state.
@@ -25,29 +28,33 @@
 //! - [`failed_starts`]: an agent retries the failed start of a session it started or manages.
 //! - [`messages`]: a message an agent sends to its parent or a child, or its answer to a question it got.
 //! - [`user_request`]: why the session's agent or workflow stops for the user.
+//! - [`form`]: a form the agent or other code in pi's process asks the user to fill in, and its typed answer.
 //! - [`config`]: configuration keys an agent or a process pi started asks to change: planned by the daemon, approved
 //!   by the user as a protected write.
 
 pub mod answer;
+pub mod approval;
 pub mod block;
 mod channel;
 mod chats;
 pub mod client;
 mod command;
+pub mod command_question;
 pub mod config;
 pub mod facts;
 mod failed_starts;
 mod filter;
+pub mod form;
 mod git;
 pub mod lift;
 mod messages;
 pub mod open;
 mod processes;
 mod protected;
-pub mod question;
 pub mod queue;
 mod relations;
 pub mod run;
+pub mod save;
 pub mod session_starts;
 mod socket;
 pub mod source_updates;
@@ -68,7 +75,8 @@ pub use self::{
     socket::{FILE, bind, random_hex, serve},
     write::{
         ChangeAnswer, ChangeOutcome, Entry, FileMode, ProtectedAsk, Removable, Removed, WriteAnswer, WriteApproval,
-        WriteOutcome, WriteRequest, check_delete, check_rename, delete_dialog, read_answer as read_write_answer,
-        read_change_answer, remove_entry, rename_dialog, rename_entry, write_approved, write_dialog, write_file,
+        WriteDenial, WriteOutcome, WriteRequest, check_delete, check_rename, delete_question, read_change_answer,
+        read_review_answer, read_write_answer, remove_entry, rename_entry, rename_question, write_approved, write_file,
+        write_question, write_review,
     },
 };

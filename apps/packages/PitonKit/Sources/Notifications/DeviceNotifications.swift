@@ -79,25 +79,22 @@ public final class DeviceNotifications: NSObject {
     }
 
     /// At launch, before any notification is handled: what each kind offers. Every action needs the device unlocked: a
-    /// reply can approve a merge.
+    /// yes runs a command, and a reply can approve a merge.
     public func start() {
         center.delegate = self
-        func text(_ button: String) -> UNTextInputNotificationAction {
-            UNTextInputNotificationAction(
-                identifier: "text", title: button, options: [.authenticationRequired], textInputButtonTitle: "Send",
-                textInputPlaceholder: "")
-        }
-        func choice(_ id: String, _ title: String) -> UNNotificationAction {
-            UNNotificationAction(identifier: id, title: title, options: [.authenticationRequired])
-        }
+        let reply = UNTextInputNotificationAction(
+            identifier: "text", title: "Reply", options: [.authenticationRequired], textInputButtonTitle: "Send",
+            textInputPlaceholder: "")
+        let yes = UNNotificationAction(identifier: "yes", title: "Yes", options: [.authenticationRequired])
+        // In front, so it opens the app. It needs the device unlocked by itself.
+        let goToChat = UNNotificationAction(identifier: "go_to_chat", title: "Go to Chat", options: [.foreground])
         func category(_ id: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
             UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [])
         }
         center.setNotificationCategories([
-            category("reply", [text("Reply")]),
-            category("answer", [text("Answer")]),
-            category("confirm", [choice("yes", "Yes"), choice("no", "No")]),
-            category("open", []),
+            category("reply", [reply]),
+            category("approve", [yes, goToChat]),
+            category("open", [goToChat]),
         ])
         // The icon's number while connected is the host's, with no window too. In between, each push carries it, and
         // registering on the next connection sets it again.
@@ -107,7 +104,8 @@ public final class DeviceNotifications: NSObject {
             }
         }
         guard app.showsItself else { return }
-        // A push is taken back by another one; what the app showed itself, by the session list.
+        // A push is taken back by another one; what the app showed itself, by the session list, and by the host when only
+        // its question closed.
         reading = Task { [app] in
             for await unread in Observations({ app.store()?.unreadSessions }) {
                 if let unread { await self.removeOwn { !unread.contains($0) } }
@@ -126,7 +124,15 @@ public final class DeviceNotifications: NSObject {
     public func reached(_ reached: Reached, over store: Store) async {
         self.store = store
         guard reached.push || app.showsItself, let host = reached.host else { return }
-        if app.showsItself { store.show = { [weak self] in self?.show($0) } }
+        if app.showsItself {
+            store.notify = { [weak self] notification in
+                switch notification {
+                case .show(let shown): self?.show(shown)
+                case .handled(let host, let session, let at):
+                    Task { await self?.remove { $0.host == host && $0.session == session && $0.at <= at } }
+                }
+            }
+        }
         let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         guard self.store === store else { return }
         guard allowed else {
@@ -141,7 +147,7 @@ public final class DeviceNotifications: NSObject {
     }
 
     /// Shows what the host left to this app. A session's newest replaces its last.
-    private func show(_ notification: LocalNotification) {
+    private func show(_ notification: LocalNotification.Shown) {
         guard let data = try? JSONEncoder().encode(notification.payload),
             let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             case .show(let shown)? = PushPayload(userInfo: ["piton": payload])
@@ -172,7 +178,7 @@ public final class DeviceNotifications: NSObject {
     /// The app connects to another host from now on: `store`'s sends no more here.
     public func left(_ store: Store) async {
         host = nil
-        store.show = nil
+        store.notify = nil
         await removeOwn { _ in true }
         await count(0)
         await store.dropNotifications(device: device)
@@ -245,9 +251,9 @@ public final class DeviceNotifications: NSObject {
             case .refused(let reason): say("Reply not sent", reason)
             case .waiting: say(waiting: Instance.current)
             }
-        case .answer(let session, let dialog, let answer):
+        case .approve(let session, let question):
             guard let store else { return }
-            switch await store.reply(to: session, dialog: dialog, answer, within: Self.replyLimit) {
+            switch await store.approve(session, question: question, within: Self.replyLimit) {
             case .delivered: break
             case .refused(let reason): say("Answer not sent", reason)
             case .waiting: say("Answer not sent", "Piton can't be reached. Open it to answer.")
@@ -289,7 +295,7 @@ extension DeviceNotifications: UNUserNotificationCenterDelegate {
             case UNNotificationDefaultActionIdentifier: .tapped
             case "text": .text((response as? UNTextInputNotificationResponse)?.userText ?? "")
             case "yes": .yes
-            case "no": .no
+            case "go_to_chat": .goToChat
             default: nil
             }
         // Called once, on the main actor.

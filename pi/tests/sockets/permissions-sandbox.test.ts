@@ -29,7 +29,7 @@ import { compile } from "../../extensions/__lib/schema.ts"
 import {
     BLOCKED_SEPARATOR,
     ranLine,
-    registerSandboxBash,
+    registerBash,
     RerunSchema,
     SANDBOX_GUIDELINE,
     unprefixed,
@@ -90,7 +90,7 @@ async function register(socket: string) {
             handlers.set(name, handler)
         },
     } as unknown as ExtensionAPI
-    const registered = await registerSandboxBash(
+    const registered = await registerBash(
         pi,
         { PITON_AGENT_SOCKET: socket, PITON_AGENT_TOKEN: "token" },
         async () => "sandbox",
@@ -134,9 +134,27 @@ describe("bash in a sandboxed session under piton", () => {
             on: () => tools.push("on"),
         } as unknown as ExtensionAPI
         const channel = { PITON_AGENT_SOCKET: "/s", PITON_AGENT_TOKEN: "t" }
-        assert.equal(await registerSandboxBash(pi, {}, async () => "sandbox"), false, "no session")
-        assert.equal(await registerSandboxBash(pi, channel, async () => "host"), false, "a host session")
+        assert.equal(await registerBash(pi, {}, async () => "sandbox"), false, "no session")
         assert.deepEqual(tools, [])
+        assert.equal(await registerBash(pi, channel, async () => "host"), false, "a host session")
+        assert.deepEqual(tools, ["bash"], "with a reason, and `!` left alone")
+    })
+
+    it("takes a reason in a host session and runs as pi's own", async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "piton-host-bash-"))
+        let bash: ToolDefinition | undefined
+        const pi = { registerTool: (tool: ToolDefinition) => (bash = tool) } as unknown as ExtensionAPI
+        try {
+            await registerBash(pi, { PITON_AGENT_SOCKET: "/s", PITON_AGENT_TOKEN: "t" }, async () => "host")
+            const call = { command: "echo $PREFIXED", reason: "to see it" }
+            assert.ok(compile(bash!.parameters).check(call))
+            await withPiSettings(dir, { shellCommandPrefix: "PREFIXED=yes" }, async () => {
+                const result = await bash!.execute("c", call, undefined, undefined, context(dir))
+                assert.match(text(result), /yes/)
+            })
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
     })
 
     it("asks the daemon whether the session is sandboxed", async () => {
@@ -153,7 +171,7 @@ describe("bash in a sandboxed session under piton", () => {
                 on: () => undefined,
             } as unknown as ExtensionAPI
             const env = { PITON_AGENT_SOCKET: daemon.socket, PITON_AGENT_TOKEN: "t" }
-            assert.equal(await registerSandboxBash(pi, env), true)
+            assert.equal(await registerBash(pi, env), true)
             assert.deepEqual(tools, ["bash"])
             assert.deepEqual(daemon.requests, [{ type: "facts", token: "t" }])
         } finally {
@@ -518,6 +536,10 @@ describe("lifts for pi's live sandbox", { skip: process.platform !== "darwin" },
     it("never runs the action when the user denies or the daemon refuses", async () => {
         const cases = [
             [{ type: "denied" }, { kind: "denied" }],
+            [
+                { type: "denied", reason: "use git" },
+                { kind: "denied", reason: "use git" },
+            ],
             [
                 { type: "not_granted", reason: "floor" },
                 { kind: "refused", reason: "floor" },

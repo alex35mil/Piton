@@ -38,10 +38,26 @@ export const ProjectConfigurationSchema = Type.Object(
 )
 export const ProjectConfigurationValidator = compile(ProjectConfigurationSchema)
 
-/** One file's planned change: its path relative to the repository, and the content before and after. */
-export interface PlannedFile {
-    file: string
-    content: string | null
+/** The keys setup changes in `.piton/config.toml` (`shared`) and `.piton/config.local.toml` (`local`), as the files name them. */
+export type ConfigChanges = Record<Sharing, Record<string, unknown>>
+
+/** The keys the approved configuration changes. */
+export function workflowChanges(input: unknown): ConfigChanges {
+    const parsed = parse(ProjectConfigurationValidator, input)
+    const shared: Record<string, unknown> = {}
+    if (parsed.branchFormat !== undefined) shared["workflows.branches.format"] = parsed.branchFormat
+    if (parsed.tracker !== undefined) shared["workflows.tracker"] = integrationsToFile(parsed.tracker)
+    if (parsed.forge !== undefined) shared["workflows.forge"] = integrationsToFile(parsed.forge)
+    const local: Record<string, unknown> =
+        parsed.username === undefined ? {} : { "workflows.branches.username": parsed.username }
+    return { shared, local }
+}
+
+/** Each file `changes` touches, with its whole new content: `null` when it already says so. */
+export function plannedConfigFiles(cwd: string, changes: ConfigChanges) {
+    return (["shared", "local"] as const)
+        .filter((sharing) => Object.keys(changes[sharing]).length > 0)
+        .map((sharing) => ({ sharing, ...plannedConfigEdit(cwd, changes[sharing], sharing) }))
 }
 
 /**
@@ -51,24 +67,10 @@ export interface PlannedFile {
  * under piton's daemon shows the user the diff for approval. Both files are planned before either is written.
  */
 export async function configureProject(cwd: string, input: unknown) {
-    const parsed = parse(ProjectConfigurationValidator, input)
+    const changes = workflowChanges(input)
     const root = setupRoot(cwd)
-    const shared: Record<string, unknown> = {}
-    if (parsed.branchFormat !== undefined) shared["workflows.branches.format"] = parsed.branchFormat
-    if (parsed.tracker !== undefined) shared["workflows.tracker"] = integrationsToFile(parsed.tracker)
-    if (parsed.forge !== undefined) shared["workflows.forge"] = integrationsToFile(parsed.forge)
-    const local: Record<string, unknown> =
-        parsed.username === undefined ? {} : { "workflows.branches.username": parsed.username }
-    if (Object.keys(shared).length + Object.keys(local).length === 0) throw new Error("nothing to configure")
-
-    const planned = (
-        [
-            ["shared", shared],
-            ["local", local],
-        ] as [Sharing, Record<string, unknown>][]
-    )
-        .filter(([, changes]) => Object.keys(changes).length > 0)
-        .map(([sharing, changes]) => ({ sharing, ...plannedConfigEdit(cwd, changes, sharing) }))
+    const planned = plannedConfigFiles(cwd, changes)
+    if (planned.length === 0) throw new Error("nothing to configure")
     const written: string[] = []
     for (const edit of planned) {
         if (edit.content === null) continue

@@ -7,7 +7,8 @@
 //!   two, never both.
 //! - **For this session:** until the session ends; nothing saved.
 //! - **Always:** saved where the kind says, offered only by kinds that have a saved form.
-//! - **Deny**, with what the user said about it, when the kind keeps that.
+//! - **Deny**, with why when the user said ([`denied`]). Without a reason the run stops too (`session/task/asking.rs`). No
+//!   answer in time isn't a denial ([`UNANSWERED`]).
 //!
 //! An answer a kind doesn't offer is [`Never`]: it can't be built, and its arm is matched by `match never {}`. What a
 //! question offers ([`Answer::OFFERED`]) is read from the type, so a declaration can't drift from it.
@@ -86,6 +87,17 @@ impl<N: NarrowestKind, S: Offer, A: Offer, D> Answer<N, S, A, D> {
     };
 }
 
+/// What the agent reads when no one answered: not a denial.
+pub const UNANSWERED: &str = "nobody answered in time, or the run ended; that isn't a denial";
+
+/// What the agent reads about a denial: what `said` says, and why, when the user gave a reason.
+pub fn denied(said: &str, reason: Option<&str>) -> String {
+    match reason {
+        Some(reason) => format!("{said}. Their reason: {reason}"),
+        None => said.to_string(),
+    }
+}
+
 /// Whether a request asks the user before it's done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asks {
@@ -93,6 +105,8 @@ pub enum Asks {
     Always(Offered),
     /// Only when it needs more than the caller has (a bash call's rerun), with the answers it offers then.
     When(Offered),
+    /// Always, and it approves nothing: the answers are the asker's own (`form.rs`).
+    Form,
     /// Never: it's answered from what the daemon knows.
     Never,
 }

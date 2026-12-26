@@ -10,7 +10,7 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { attach, away, runSuite, setup, trust } from "./sandboxed.mjs";
+import { attach, away, decline, runSuite, setup, trust } from "./sandboxed.mjs";
 
 const fakeFnox = resolve(import.meta.dirname, "../fixtures/fake-fnox.sh");
 const refusal = /Operation not permitted|PermissionError|EPERM|The sandbox blocked/;
@@ -57,13 +57,7 @@ async function run(a, command) {
 const tests = {
     async "behind fnox, its daemon's folder and socket name stay closed under a $TMPDIR socket entry"(ctx) {
         await trust(ctx);
-        const a = await attach(ctx, {
-            onRecord(rec, c) {
-                if (rec.type !== "extension_ui_request" || rec.method !== "select") return;
-                const decline = rec.options?.find((o) => o === "Deny" || o === "Not now");
-                if (decline) c.send({ type: "extension_ui_response", id: rec.id, value: decline });
-            },
-        });
+        const a = await attach(ctx, { onRecord: decline });
         try {
             const settled = a.waitNew((r) => r.type === "agent_settled", 30000);
             a.send({ type: "prompt", message: "hello" });

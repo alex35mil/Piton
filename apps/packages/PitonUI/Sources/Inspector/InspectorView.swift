@@ -10,6 +10,7 @@ struct InspectorView: View {
         switch inspector.subject {
         case .diagram(let diagram, let page): DiagramInspector(diagram: diagram, page: page)
         case .file(let file): FileInspector(session: inspector.session, file: file)
+        case .changes(let files): ChangesInspector(files: files, copy: inspector.copyText ?? "")
         }
     }
 }

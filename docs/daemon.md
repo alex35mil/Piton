@@ -186,8 +186,8 @@ default_level = "info"    # host logging level ("info" or "debug"); `piton loggi
 file = "~/.local/state/piton/logs/daemon/current.log" # five files, 2 MiB each
 
 [approvals]
-timeout = "10m"           # an approval (a blocked command, a held connection, a protected write, delete, or
-                          # rename, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
+timeout = "10m"           # an approval (a call your permission rules ask about, a file review, a blocked command, a held connection, a protected write, delete, or
+                          # rename, several files to save, a lift, a worker operation) waits this long for your answer, counted from when it's shown; then the
                           # action doesn't happen. "never" waits until it's answered, dismissed, or the run ends
 
 [pi]
@@ -335,7 +335,7 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, `diagram` (an open diagram), `explorer` (an open file or diff), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+inside that, and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
 `tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_chat` (while the floating chat is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
@@ -389,12 +389,21 @@ defaults:
 - **`session_action_picker.`:** `run_action` (↩).
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
-  `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), and `scroll_to_bottom` (⌥⌘B).
+  `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), and `answer_question` (⇥: moves
+  the keys to the question the session asks).
+- **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
+  (⇥ and ⇧⇥: out of a text of several lines too), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),
+  `flip_switch` (R: a switch, such as Sandbox or Host, from any row), `toggle_details` (D, or ⇧⌘D, which works in a text too: unfolds the lists), and
+  `scroll_up` and `scroll_down` (⇧↑ and ⇧↓, or Page Up and Page Down). In a question's text, what sends and what breaks
+  the line are the prompt box's shortcuts (`prompt.send_or_steer` and `prompt.insert_newline`).
+- **`question_rows.`:** `choose` (↩: sends a form, or chooses the selected answer), `toggle` (Space: ticks a box, flips a switch,
+  opens a list), `step_in` and `step_out` (→ and ←: into a row's list and back, or a switch's options), and `choose_1` to
+  `choose_9` (1 to 9: the answer with that number).
 - **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's
   overview), `change_model` and `change_thinking` (no key: the
   model control straight in Main's model or thinking list), `attach_images` (⇧⌘U), `select_images` (⇧⌘I),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
-  works), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
+  works), `insert_newline` (⇧↩), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
   a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and
   retries have only these.
 - **`new_session_prompt.`:** `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R).
@@ -406,7 +415,9 @@ defaults:
   than the 3 a diff opens with), `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌃↑ and ⌃↓, which macOS keeps for
   Mission Control unless that's turned off, or ⌥⌘↑ and ⌥⌘↓), and `copy` (the file's text; a diff copies only what's
   selected).
-- In both, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
+- **`changes.` (the whole diffs a question opened):** `close` (Esc: back to the question), `scroll_lines_up` and
+  `scroll_lines_down` (15 lines, ↑ and ↓, and the explorer's keys), and `copy` (the changes).
+- In all three, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
   it's the Edit menu's, not a binding, so bind `copy` to another key to add one.
 
 In `project_picker` and `tracker_picker`, whose rows come in kinds
@@ -637,6 +648,10 @@ told when is in docs/design.md, "Notifications").
 - **While you have the session open,** a notification waits 2 minutes. When you used that device meanwhile, you saw it, and
   nothing is sent. Otherwise it goes to all your devices. A question you leave unanswered is always sent, 2 minutes after
   it was asked or, when you were still there then, after you left.
+- **What you can do from one:** Yes or Go to Chat when something needs your approval, Reply when a run finished, and Go to Chat
+  for any other question. Yes allows what was asked, once where that's offered: for a change or a save it writes
+  the files the notification names. It never saves a rule or a sandbox entry. To deny, go to the chat, where you can say why. When the question times out or is answered elsewhere, its notification goes, and a late Yes
+  does nothing.
 - **Unread sessions** have a red bell in the session list, with push off too: one finished, asked something,
   failed, or couldn't start, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
   **Mark as Unread** (a session's or chat's menu, ⌘K, a swipe from its leading edge on touch, or a shortcut you bind to
@@ -1081,6 +1096,9 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
   extensions, packages, settings, and trust; MCP server lists; `config.host.toml`), or decides where secrets go
   (fnox). No command approval opens these files, and the daemon's state, its control socket, and credentials are
   never proposable. A level folder that doesn't exist yet isn't proposable: create it first.
+- **Several files at once:** Piton's own extensions can ask you to save several files with one answer, protected ones and
+  others in the checkout. The question shows every file's whole diff; Save writes them all, and Deny none. If a file changed
+  while you decided, nothing is written. In pi.nvim the diffs are text in one dialog, and can't be edited there.
 - **Git:** hooks and configuration (`.git/hooks/`, `.git/config`, `.git/config.worktree`, `.git/commondir`, in any
   repository of the checkout), and replacing the checkout's `.git`, since Git on the host runs what they name. Commits,
   branches, fetches, pushes, worktrees, and updating initialized submodules work. What writes a repository's
@@ -1243,14 +1261,16 @@ gets a gate: a proxy on 127.0.0.1 that the sandbox's processes reach through the
 3. hosts you allowed for this session;
 4. a generic entry that matches (`*`, `*:PORT`, `localhost:…`): `"*" = "deny"` refuses without asking, but never cuts
    pi off from its own hosts;
-5. otherwise you're asked, in the apps and pi.nvim, while the connection waits: **Allow for this session**, **Allow in
-   this project** or **everywhere** (saves `"host:port" = "allow"` in `[sandbox.network.connections]` of the
-   project's `config.local.toml` or the global `config.toml`; applies at once, no restart), or **Not now** (refused this
-   time). There's no Deny: a host you never want is a `"deny"` you write. No answer within `approvals.timeout`
-   refuses it.
+5. otherwise you're asked, in the apps and pi.nvim, while the connection waits: **Allow for this session**, **Always
+   allow** in this project or everywhere (saves `"host:port" = "allow"` in `[sandbox.network.connections]` of the
+   project's `config.local.toml` or the global `config.toml`; applies at once, no restart), or **Deny** (refused this
+   time; see [Denying](#denying)). Deny saves nothing: a host you never want is a `"deny"` you write. No answer
+   within `approvals.timeout` refuses it.
 
 A refused connection gets `403` with the reason, which curl and most clients print, and a failed bash call lists it
-(`network-outbound host:port (refused by the network gate)`).
+(`network-outbound host:port (refused by the network gate)`). When you denied it, or didn't answer in time, the command's
+result says so with your reason, whether it failed or not. A connection no command made (an MCP server's, an extension's)
+has no such result: your reason goes to the agent as a message from you, while it's working.
 
 - Before dialing an allowed name, the gate resolves it and won't connect to loopback, link-local, multicast, cloud
   metadata, or this Mac's own addresses (LAN, tailnet): an allowed domain can't be pointed at local services. An IP
@@ -1450,10 +1470,16 @@ at most 50 ms after the failure for the kernel's record. A block it didn't see i
 the agent, which can ask to run the command again, hinting where (the sandbox or the host). Either way the agent's
 result lists the blocks Piton recorded.
 
-A session shows one question at a time. The others wait their turn, oldest first, whatever they're about (a command,
-a connection, a protected file, a worker, a blocked process), and none is refused because another is showing. A
-question also waits while one of pi's own dialogs is open (a file review, an extension's prompt), and shows once you've
-answered it.
+A session shows one question at a time and says how many wait behind it; none is refused because another is showing.
+What something waits for comes first: approvals (a call your permission rules ask about, a file review, a blocked command,
+a connection, a protected file, several files to save, a worker, a session to start), then what the agent or an extension asks (a choice, a
+prompt, a sign-in), then blocked processes,
+which nothing waits for. The oldest goes first in each. An approval takes the place of one of the others when it's showing, and that one
+comes back once you've answered.
+
+The agent can ask you to choose or fill something in, with its `ask` tool: one choice, several, a text, or a few settings
+already filled in. Its run waits for as long as you take. Skip it, and the agent goes on without your answer; stop the run,
+and the question goes too. Your answer approves nothing: commands, files, and the workflow's gates keep their own questions.
 
 Some blocks aren't asked about, only listed for the agent: credential reads (ssh opens your private keys on every SSH
 Git command and recovers), what the floor protects (signals to other processes and `sysctl` writes included: only a
@@ -1461,6 +1487,21 @@ host run passes them), and silenced paths. When a preset you haven't turned on o
 question names it. A few refusals programs always hit and recover from (`open`'s CPU-type
 `sysctl` write) are only logged. After you deny a question about a command, the agent can't ask again for the same
 command in that turn.
+
+##### Denying
+
+One rule for every approval, in the apps and pi.nvim:
+
+- **With a reason** (in the apps, **Deny with a reason…**), what was asked doesn't happen, the agent gets the reason, and it goes on. Notes on a file review are
+  a reason too.
+- **Without one** (**Deny**), the run stops, as when you abort it. In pi.nvim, leave the reason empty, or dismiss the question.
+- **With no run going on,** a denial only refuses what was asked.
+- **No answer in time isn't a denial:** it doesn't happen, the agent is told that nobody answered, and it goes on. pi.nvim
+  closes the question when its time is up.
+
+**Not now**, for a blocked process, denies nothing and stops nothing.
+
+##### A blocked command
 
 The question opens in the sandbox when Piton asks, and on the agent's hint when the agent asks. You choose where it runs
 again, then answer:
@@ -1474,17 +1515,19 @@ again, then answer:
   files it runs and into the files that set its environment (`mise.toml` can set `PATH` or `BASH_ENV`). The question
   lists those variables, by file (folded in the apps).
 
-Then: **Allow once** (or **Run once on the host**); **for this session**, which runs it and then runs exactly this
-command there without failing or asking until the session ends, saving nothing; **Deny** (it stays failed); or
-**always** for this command or an edited pattern, in this project or everywhere, which saves a per-command entry for
-that runtime and runs it. The whole command runs again, so its side effects repeat. The agent's result says where it ran. When Piton asked, the
+Then: **Allow once**; **Allow for this session**, which runs it and then runs exactly this command there without failing
+or asking until the session ends, saving nothing; **Deny** (it stays failed; see [Denying](#denying));
+or **Always allow** for a pattern you can edit (the command and its subcommand to start with), in this project or
+everywhere, which saves a per-command entry for that runtime and runs it. The question shows the exact entry and its
+file. The whole command runs again, so its side effects repeat. The agent's result says where it ran. When Piton asked, the
 rerun's output and exit are the agent's result; after a denial, it gets the failed run's.
 
-The apps show a switch, **In Sandbox** or **On Host** (left and right arrows with a keyboard), the buttons **Allow
-Once** (**Run Once on Host**), **For This Session**, and **Deny**, and the pattern inline with **This Project** or
-**Everywhere** and **Save and Run**. pi.nvim shows pi's dialog: its
-first option, **Choose an answer below**, decides nothing and shows the question again, so Enter alone never answers;
-its last option switches to the other runtime and asks again.
+The apps show every question with one card: where it runs is a switch, **Always allow…** opens a step
+that shows what it saves, **Deny** stops the run, and **Deny with a reason…** opens a step whose text goes to the agent, which goes on
+([Denying](#denying)). The card takes the keys as it appears, unless you've written something in the prompt box (then ⇥ moves
+them there). Its first answer is selected, and Enter chooses it; it takes no answer in its first 0.4 seconds. pi.nvim shows pi's dialogs: the first option, **Choose an answer below**, decides nothing and shows the
+question again, so Enter alone never answers; **Switch to: Host** (or **Sandbox**) shows it for the other side; and
+**Always allow in this project…** asks for the pattern next. **Deny** asks why.
 
 No answer within `approvals.timeout` (10 minutes by default): it doesn't run. The agent can ask, never approve.
 `osascript` is never offered, and neither is `open` of a file or app the sandbox could have written, as a path or a
@@ -1494,7 +1537,7 @@ process that isn't a command (an MCP server, an extension) is asked about with `
 `[sandbox.macos.services]`.
 
 An extension or workflow tool can ask to run a program outside the session's sandbox too: with a few `[sandbox]`
-entries added ("Run in a wider sandbox?", which names them), or on the host. The question says an extension asks, and
+entries added ("Run this in a wider sandbox?", which names them), or on the host. The question says an extension asks, and
 the answers are the same. **Always** saves a per-command entry whose `grant` is the entries it asked for (or
 `runtime = "host"`), and runs that exact command without asking for the rest of the session. A request that would
 reopen what your own entries close (a `false` switch, a path at or inside your `"deny"`, or a write inside your
@@ -1559,7 +1602,7 @@ each runs in a sandbox of its own.
 These two answers are offered only for pi's own process: a background job a bash call left running can't be widened
 while it runs.
 
-- **Always in this project / everywhere:** saves the entry that lifts it and opens it now; the session's later bash
+- **Always allow in this project / everywhere:** saves the entry that lifts it and opens it now; the session's later bash
   calls get it too, and new sessions read it. The entry: `"<path>" = "write"` in
   `[sandbox.filesystem]` for a file or folder it writes (what it writes inside isn't blocked again),
   `"<path>" = "allow"` in `[sandbox.network.unix_socket_connections]` for a socket it connects to (in a credential

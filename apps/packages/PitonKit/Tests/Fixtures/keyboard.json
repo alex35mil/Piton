@@ -5,8 +5,11 @@
     "picker",
     "prompt",
     "new_session_prompt",
+    "question",
+    "question_rows",
     "diagram",
     "explorer",
+    "changes",
     "session_picker",
     "project_picker",
     "tracker_picker",
@@ -92,6 +95,7 @@
     "prompt.select_images",
     "prompt.send_or_steer",
     "prompt.send_or_follow_up",
+    "prompt.insert_newline",
     "prompt.edit_last_queued",
     "prompt.cancel_edit",
     "conversation.scroll_line_up",
@@ -101,6 +105,30 @@
     "conversation.scroll_to_bottom",
     "conversation.scroll_to_first_response",
     "conversation.scroll_to_last_response",
+    "conversation.answer_question",
+    "question.select_next_row",
+    "question.select_previous_row",
+    "question.select_next_field",
+    "question.select_previous_field",
+    "question.refuse",
+    "question.go_back",
+    "question.flip_switch",
+    "question.toggle_details",
+    "question.scroll_up",
+    "question.scroll_down",
+    "question_rows.choose",
+    "question_rows.toggle",
+    "question_rows.step_in",
+    "question_rows.step_out",
+    "question_rows.choose_1",
+    "question_rows.choose_2",
+    "question_rows.choose_3",
+    "question_rows.choose_4",
+    "question_rows.choose_5",
+    "question_rows.choose_6",
+    "question_rows.choose_7",
+    "question_rows.choose_8",
+    "question_rows.choose_9",
     "diagram.close",
     "diagram.toggle_view",
     "diagram.copy",
@@ -112,6 +140,10 @@
     "explorer.scroll_lines_up",
     "explorer.scroll_lines_down",
     "explorer.copy",
+    "changes.close",
+    "changes.scroll_lines_up",
+    "changes.scroll_lines_down",
+    "changes.copy",
     "floating_chat.switch_chat",
     "floating_chat.open_in_window"
   ],
@@ -380,6 +412,10 @@
       "context": "prompt",
       "description": "Sends the prompt box: a follow-up while the agent works."
     },
+    "prompt.insert_newline": {
+      "context": "prompt",
+      "description": "Breaks the line in the prompt box, and in a question's text."
+    },
     "prompt.edit_last_queued": {
       "context": "prompt",
       "description": "In an empty box: opens the queued message closest to it for editing."
@@ -415,6 +451,102 @@
     "conversation.scroll_to_last_response": {
       "context": "conversation",
       "description": "Scrolls the latest turn's last response to the top."
+    },
+    "conversation.answer_question": {
+      "context": "conversation",
+      "description": "Moves the keys from the prompt box to the question the session asks."
+    },
+    "question.select_next_row": {
+      "context": "question",
+      "description": "Selects the question's next field or answer."
+    },
+    "question.select_previous_row": {
+      "context": "question",
+      "description": "Selects the question's previous field or answer."
+    },
+    "question.select_next_field": {
+      "context": "question",
+      "description": "Selects the question's next field or answer, out of a text of several lines too."
+    },
+    "question.select_previous_field": {
+      "context": "question",
+      "description": "Selects the question's previous field or answer, out of a text of several lines too."
+    },
+    "question.refuse": {
+      "context": "question",
+      "description": "Gives the question's answer that says no: Deny, Skip, or Dismiss."
+    },
+    "question.go_back": {
+      "context": "question",
+      "description": "Goes back a step in the question."
+    },
+    "question.flip_switch": {
+      "context": "question",
+      "description": "Flips the question's switch (Sandbox or Host) from any row."
+    },
+    "question.toggle_details": {
+      "context": "question",
+      "description": "Unfolds the question's lists, or folds them all."
+    },
+    "question.scroll_up": {
+      "context": "question",
+      "description": "Scrolls what the question is about up."
+    },
+    "question.scroll_down": {
+      "context": "question",
+      "description": "Scrolls what the question is about down."
+    },
+    "question_rows.choose": {
+      "context": "question_rows",
+      "description": "Sends the question's form, or chooses the selected answer."
+    },
+    "question_rows.toggle": {
+      "context": "question_rows",
+      "description": "Ticks the selected box, flips the selected switch, or opens the selected row's list."
+    },
+    "question_rows.step_in": {
+      "context": "question_rows",
+      "description": "Opens the selected row's list, or moves the selected switch right."
+    },
+    "question_rows.step_out": {
+      "context": "question_rows",
+      "description": "Leaves the open list, or moves the selected switch left."
+    },
+    "question_rows.choose_1": {
+      "context": "question_rows",
+      "description": "Chooses the question's 1st answer."
+    },
+    "question_rows.choose_2": {
+      "context": "question_rows",
+      "description": "Chooses the question's 2nd answer."
+    },
+    "question_rows.choose_3": {
+      "context": "question_rows",
+      "description": "Chooses the question's 3rd answer."
+    },
+    "question_rows.choose_4": {
+      "context": "question_rows",
+      "description": "Chooses the question's 4th answer."
+    },
+    "question_rows.choose_5": {
+      "context": "question_rows",
+      "description": "Chooses the question's 5th answer."
+    },
+    "question_rows.choose_6": {
+      "context": "question_rows",
+      "description": "Chooses the question's 6th answer."
+    },
+    "question_rows.choose_7": {
+      "context": "question_rows",
+      "description": "Chooses the question's 7th answer."
+    },
+    "question_rows.choose_8": {
+      "context": "question_rows",
+      "description": "Chooses the question's 8th answer."
+    },
+    "question_rows.choose_9": {
+      "context": "question_rows",
+      "description": "Chooses the question's 9th answer."
     },
     "diagram.close": {
       "context": "diagram",
@@ -459,6 +591,22 @@
     "explorer.copy": {
       "context": "explorer",
       "description": "Copies the open file's text."
+    },
+    "changes.close": {
+      "context": "changes",
+      "description": "Closes the open changes of a question."
+    },
+    "changes.scroll_lines_up": {
+      "context": "changes",
+      "description": "Scrolls the open changes up 15 lines."
+    },
+    "changes.scroll_lines_down": {
+      "context": "changes",
+      "description": "Scrolls the open changes down 15 lines."
+    },
+    "changes.copy": {
+      "context": "changes",
+      "description": "Copies the open changes."
     },
     "floating_chat.switch_chat": {
       "context": "floating_chat",

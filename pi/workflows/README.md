@@ -47,13 +47,13 @@ See [incoming PR handling](references/pr/incoming.md).
 
 ## Setup
 
-Run `/project-setup`, invoke `/skill:project-setup`, or ask the agent to help set up project workflows. Guided setup previews changes and asks for approval; it never stages files. It supports:
+Run `/project-setup`, invoke `/skill:project-setup`, or ask the agent to help set up project workflows. In a Piton session it's a few prefilled forms: change what's wrong, approve what's created at the tracker, and save every file at once. Leaving keeps your answers. In a pi that Piton didn't launch, the agent asks in the conversation. Setup never stages files. It supports:
 
 - one branch format for every entity: `identifier-title`, `username/identifier-title`, or Linear's own naming;
 - the tracker and forge, each optional, with official MCP registration (`provider = "none"` turns one off);
-- read-only Linear workspace discovery, plus separately approved creation of missing Linear statuses;
-- separately approved label catalog setup for both trackers, including Linear Phase groups;
-- separately approved GitHub Project/field provisioning and recovery;
+- read-only Linear workspace discovery, and creation of missing Linear statuses;
+- label catalog setup for both trackers, including Linear Phase groups;
+- GitHub Project and field provisioning, adoption, and recovery;
 - a read-only check of GitHub's automatic head-branch deletion, with manual steps to turn it on (setup never changes it);
 - optional Project Policies.
 

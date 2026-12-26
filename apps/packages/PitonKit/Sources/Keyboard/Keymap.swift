@@ -549,7 +549,48 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.left, [.option, .command])), .action(.scrollToFirstResponse)),
                 (KeySequence(KeyChord(.right, [.option, .command])), .action(.scrollToLastResponse)),
                 (KeySequence(KeyChord(.b, [.option, .command])), .action(.scrollToBottom)),
+                // Only while the session asks something: otherwise ⇥ is the box's.
+                (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
             ]),
+        // The question's, while it has the keys. The ones that type (digits, R, D) only while none of its fields is typed
+        // in; there, ↩ and ⇧↩ are the prompt box's below, so a text is sent and broken the same way in both.
+        KeymapBlock(
+            context: [.conversation, .question],
+            values: [
+                (KeySequence(KeyChord(.tab)), .action(.selectNextQuestionField)),
+                (KeySequence(KeyChord(.tab, [.shift])), .action(.selectPreviousQuestionField)),
+                (KeySequence(KeyChord(.down)), .action(.selectNextQuestionRow)),
+                (KeySequence(KeyChord(.up)), .action(.selectPreviousQuestionRow)),
+                (KeySequence(KeyChord(.c, [.control])), .action(.refuseQuestion)),
+                (KeySequence(KeyChord(.escape)), .action(.goBackInQuestion)),
+                (KeySequence(KeyChord(.up, [.shift])), .action(.scrollQuestionUp)),
+                (KeySequence(KeyChord(.down, [.shift])), .action(.scrollQuestionDown)),
+                (KeySequence(KeyChord(.pageUp)), .action(.scrollQuestionUp)),
+                (KeySequence(KeyChord(.pageDown)), .action(.scrollQuestionDown)),
+            ]),
+        KeymapBlock(
+            context: [.conversation, .question, .questionRows],
+            values: [
+                (KeySequence(KeyChord(.return)), .action(.chooseQuestionRow)),
+                (KeySequence(KeyChord(.space)), .action(.toggleQuestionRow)),
+                (KeySequence(KeyChord(.right)), .action(.stepIntoQuestionRow)),
+                (KeySequence(KeyChord(.left)), .action(.stepOutOfQuestionRow)),
+                (KeySequence(KeyChord(.r)), .action(.flipQuestionSwitch)),
+                (KeySequence(KeyChord(.d)), .action(.toggleQuestionDetails)),
+                (KeySequence(KeyChord(.digit1)), .action(.chooseQuestionRow1)),
+                (KeySequence(KeyChord(.digit2)), .action(.chooseQuestionRow2)),
+                (KeySequence(KeyChord(.digit3)), .action(.chooseQuestionRow3)),
+                (KeySequence(KeyChord(.digit4)), .action(.chooseQuestionRow4)),
+                (KeySequence(KeyChord(.digit5)), .action(.chooseQuestionRow5)),
+                (KeySequence(KeyChord(.digit6)), .action(.chooseQuestionRow6)),
+                (KeySequence(KeyChord(.digit7)), .action(.chooseQuestionRow7)),
+                (KeySequence(KeyChord(.digit8)), .action(.chooseQuestionRow8)),
+                (KeySequence(KeyChord(.digit9)), .action(.chooseQuestionRow9)),
+            ]),
+        // The details from a text too, where D types: a form of texts alone has no other row. After D, which hints show.
+        KeymapBlock(
+            context: [.conversation, .question],
+            values: [(KeySequence(KeyChord(.d, [.shift, .command])), .action(.toggleQuestionDetails))]),
         KeymapBlock(
             context: [.prompt],
             values: [
@@ -561,6 +602,7 @@ public struct Keymap: Sendable, Hashable {
                 // ↩ sends (steering while the agent works), ⌥↩ follows up; ⇧↩ breaks the line.
                 (KeySequence(KeyChord(.return)), .action(.sendOrSteer)),
                 (KeySequence(KeyChord(.return, [.option])), .action(.sendOrFollowUp)),
+                (KeySequence(KeyChord(.return, [.shift])), .action(.insertNewline)),
                 // In an empty box only; with text, ↑ moves the caret.
                 (KeySequence(KeyChord(.up)), .action(.editLastQueued)),
                 // Only while a queued message is open in the box: Cancel's key.
@@ -654,6 +696,17 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.down, [.control])), .action(.scrollFileDown)),
                 (KeySequence(KeyChord(.up, [.option, .command])), .action(.scrollFileUp)),
                 (KeySequence(KeyChord(.down, [.option, .command])), .action(.scrollFileDown)),
+            ]),
+        KeymapBlock(
+            context: [.changes],
+            values: [
+                (KeySequence(KeyChord(.escape)), .action(.closeChanges)),
+                (KeySequence(KeyChord(.up)), .action(.scrollChangesUp)),
+                (KeySequence(KeyChord(.down)), .action(.scrollChangesDown)),
+                (KeySequence(KeyChord(.up, [.control])), .action(.scrollChangesUp)),
+                (KeySequence(KeyChord(.down, [.control])), .action(.scrollChangesDown)),
+                (KeySequence(KeyChord(.up, [.option, .command])), .action(.scrollChangesUp)),
+                (KeySequence(KeyChord(.down, [.option, .command])), .action(.scrollChangesDown)),
             ]),
     ]
 

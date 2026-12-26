@@ -21,7 +21,7 @@ pub struct PermissionsTable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_grants: Option<bool>,
     /// Rules for calls that run without asking: a tool's name (`read`), or a tool with a pattern (`bash(git *)`,
-    /// `edit(src/*)`, `mcp__github__*`).
+    /// `edit(src/*)`, `mcp(github, *)`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow: Vec<String>,
     /// Rules for calls that ask first, in the same form as `allow`.
@@ -57,6 +57,64 @@ pub struct PermissionRules {
     /// Rules for calls that are refused in this runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny: Vec<String>,
+}
+
+/// A rule as the permissions extension reads it: `tool`, `tool(pattern)`, or `mcp(server, tool)`. Checked before Piton
+/// saves one from an answer: a rule the extension can't read (`pi/extensions/permissions/rules.ts`) blocks every tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionRule(String);
+
+impl PermissionRule {
+    pub fn new(rule: &str) -> Result<Self, String> {
+        let rule = rule.trim();
+        if rule.is_empty() || rule.contains('\n') {
+            return Err("a rule is one non-empty line".into());
+        }
+        let (tool, argument) = match rule.split_once('(') {
+            Some((tool, rest)) => match rest.strip_suffix(')') {
+                Some(argument) if !argument.is_empty() => (tool, Some(argument)),
+                Some(_) | None => return Err("a rule's pattern goes in parentheses: `bash(git push *)`".into()),
+            },
+            None => (rule, None),
+        };
+        if tool.starts_with("mcp__") {
+            return Err("an MCP tool's rule is `mcp(server, tool)`".into());
+        }
+        match (tool.trim_end(), argument) {
+            ("mcp", Some(argument)) => Self::check_mcp(tool, argument)?,
+            ("", _) => return Err("a rule starts with a tool's name".into()),
+            (_, _) => {}
+        }
+        Ok(Self(rule.to_string()))
+    }
+
+    fn check_mcp(tool: &str, argument: &str) -> Result<(), String> {
+        let name = |text: &str| {
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
+            text == "*" || (!text.is_empty() && text.chars().all(plain))
+        };
+        let parts: Vec<&str> = argument.split(',').map(str::trim).collect();
+        let fits = match parts[..] {
+            [server, selector] => {
+                name(server)
+                    && match selector.strip_prefix("hint:") {
+                        Some(hint) => hint.trim() == "readOnly",
+                        None => name(selector),
+                    }
+            }
+            _ => false,
+        };
+        match tool == "mcp" && fits {
+            true => Ok(()),
+            false => {
+                Err("an MCP rule is `mcp(server, tool)`, `mcp(server, *)`, or `mcp(server, hint: readOnly)`".into())
+            }
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Allow, ask, or deny.
@@ -252,6 +310,37 @@ impl From<PermissionRules> for PermissionSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the extension reads, and nothing it refuses (`validatePermissionSettings`).
+    #[test]
+    fn rules_are_the_extensions() {
+        for rule in [
+            "read",
+            "*",
+            " bash(git push *) ",
+            "bash(echo (x))",
+            "mcp(github, get_issue)",
+            "mcp(*, hint: readOnly)",
+        ] {
+            assert_eq!(PermissionRule::new(rule).unwrap().text(), rule.trim());
+        }
+        for rule in [
+            "",
+            "a\nb",
+            "(x)",
+            "bash(",
+            "bash()",
+            "bash(git",
+            "mcp__github__x",
+            "mcp(github)",
+            "mcp (github, x)",
+            "mcp(github, a b)",
+            "mcp(github, hint: writes)",
+            "mcp(a, b, c)",
+        ] {
+            assert!(PermissionRule::new(rule).is_err(), "{rule:?}");
+        }
+    }
 
     #[test]
     fn lists_combine_and_the_nearest_default_wins() {

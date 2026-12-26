@@ -142,17 +142,6 @@ private func codeFixture() throws -> CodeFixture {
         ])
 }
 
-/// The core marks a review in the session state; any other dialog has none.
-@Test func dialogsCarryTheCoresReview() throws {
-    let review = try decode(
-        Dialog.self,
-        #"{"id": "d1", "method": "select", "title": "{}", "options": ["Accept", "Reject"], "review": {"path": "/r/c.toml", "language": "toml"}}"#
-    )
-    #expect(review.review == FileReview(path: "/r/c.toml", language: "toml"))
-    let plain = try decode(Dialog.self, #"{"id": "d2", "method": "select", "title": "Allow?", "options": ["Allow"]}"#)
-    #expect(plain.review == nil)
-}
-
 @Test func codeRequestsEncode() {
     #expect(
         Request.codeHighlight(language: "rs", code: "x").json(id: "1")
@@ -164,9 +153,9 @@ private func codeFixture() throws -> CodeFixture {
         Request.codeHighlight(language: nil, code: "x").json(id: "2")
             == .object(["id": .string("2"), "type": .string("code.highlight"), "code": .string("x")]))
     #expect(
-        Request.sessionFileReview(7, dialog: "d1").json(id: "3")
+        Request.sessionFileReview(7, question: "q1").json(id: "3")
             == .object([
                 "id": .string("3"), "type": .string("session.file_review"), "session": .integer(7),
-                "dialog": .string("d1"),
+                "question": .string("q1"),
             ]))
 }

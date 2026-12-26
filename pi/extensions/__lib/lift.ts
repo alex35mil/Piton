@@ -64,8 +64,8 @@ function dlopen(file: string): Addon {
 /** What became of a lift. */
 export type LiftOutcome<T> =
     | { kind: "done"; value: T }
-    /** The user said no: the action didn't run. */
-    | { kind: "denied" }
+    /** The user said no, with why when they said: the action didn't run. */
+    | { kind: "denied"; reason?: string }
     /** The daemon refused (a floor path, no answer in time, the run ended): the action didn't run. */
     | { kind: "refused"; reason: string }
     /** Not macOS: use the daemon's run or write requests instead. */
@@ -100,7 +100,7 @@ export async function lift<T>(
     const answer = await requestLift(ch, targets, reason, options.signal)
     switch (answer.type) {
         case "denied":
-            return { kind: "denied" }
+            return { kind: "denied", ...(answer.reason === undefined ? {} : { reason: answer.reason }) }
         case "not_granted":
             return { kind: "refused", reason: answer.reason }
         case "unsupported":

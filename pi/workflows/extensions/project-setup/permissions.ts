@@ -6,7 +6,6 @@ import { compile, parse } from "../../../extensions/__lib/schema.js"
 import type { McpToolCatalog } from "../../../extensions/__lib/mcp.js"
 import {
     clearSettingsCache,
-    plannedConfigEdit,
     projectConfigPath,
     repositoryConfigFile,
     resolveSettings,
@@ -15,6 +14,7 @@ import {
 import { inspectMcpAllowRules, inspectPersistentPermissions } from "../../../extensions/permissions/index.js"
 import { validatePermissionSettings } from "../../../extensions/permissions/rules.js"
 import { writeProtected } from "../../../extensions/__lib/protected.js"
+import { type ConfigChanges, plannedConfigFiles } from "./configuration.js"
 import { ensureLocalSettingsExclusion } from "./local-settings.js"
 import { setupRoot } from "./root.js"
 
@@ -43,7 +43,8 @@ export function inspectProjectPermissions(cwd: string, input: unknown, catalog: 
     }
 }
 
-export async function configureProjectPermissions(cwd: string, input: unknown, catalog: McpToolCatalog) {
+/** What the approved rules change: the lists of `[tools.permissions]` as they'd be, and which rules were added or skipped. */
+export function planProjectPermissions(cwd: string, input: unknown, catalog: McpToolCatalog) {
     const parsed = parse(ProjectPermissionConfigurationValidator, input)
     if (parsed.allow.length + parsed.ask.length === 0) throw new Error("request at least one allow or ask rule")
     validatePermissionSettings({ allow: parsed.allow, ask: parsed.ask })
@@ -86,26 +87,32 @@ export async function configureProjectPermissions(cwd: string, input: unknown, c
         ...(added.allow.length > 0 ? { allow: [...(existing.allow ?? []), ...added.allow] } : {}),
         ...(added.ask.length > 0 ? { ask: [...(existing.ask ?? []), ...added.ask] } : {}),
     })
+    // Only the changed lists, so the rest of the file keeps its comments and layout.
+    const keys = Object.fromEntries(Object.entries(lists).map(([list, rules]) => [`tools.permissions.${list}`, rules]))
+    const changes: ConfigChanges = { shared: {}, local: {}, [sharing]: keys }
+    return {
+        sharing,
+        changes,
+        report: {
+            target: parsed.target,
+            file: path.relative(root, settingsPath),
+            added,
+            skipped: { allow: inspection.filter((result) => result.status !== "available"), ask: skippedAsk },
+            inspection,
+            changed,
+        },
+    }
+}
+
+export async function configureProjectPermissions(cwd: string, input: unknown, catalog: McpToolCatalog) {
+    const { sharing, changes, report } = planProjectPermissions(cwd, input, catalog)
     const exclusion =
-        changed && sharing === "local" ? ensureLocalSettingsExclusion(root, repositoryConfigFile("local")) : undefined
-    if (changed) {
-        // Only the changed lists, so the rest of the file keeps its comments and layout.
-        const edit = plannedConfigEdit(
-            cwd,
-            Object.fromEntries(Object.entries(lists).map(([list, rules]) => [`tools.permissions.${list}`, rules])),
-            sharing,
-        )
+        report.changed && sharing === "local"
+            ? ensureLocalSettingsExclusion(setupRoot(cwd), repositoryConfigFile("local"))
+            : undefined
+    for (const edit of plannedConfigFiles(cwd, changes))
         // A protected file: under the daemon, the user sees the diff and approves it.
         if (edit.content !== null) await writeProtected(edit.path, edit.content)
-        clearSettingsCache()
-    }
-    return {
-        target: parsed.target,
-        file: path.relative(root, settingsPath),
-        added,
-        skipped: { allow: inspection.filter((result) => result.status !== "available"), ask: skippedAsk },
-        inspection,
-        changed,
-        localExclusionChanged: exclusion?.changed ?? false,
-    }
+    if (report.changed) clearSettingsCache()
+    return { ...report, localExclusionChanged: exclusion?.changed ?? false }
 }

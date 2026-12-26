@@ -122,52 +122,188 @@
         }
       ]
     },
-    "dialogs": [
-      {
-        "type": "extension_ui_request",
-        "id": "d1",
-        "method": "select",
-        "title": "Allow?",
-        "options": [
-          "Allow",
-          "Block"
-        ],
-        "timeout": 30000
-      }
-    ],
-    "questions": [
-      {
-        "id": "piton:question:3",
+    "question": {
+      "id": "piton:command:3",
+      "class": "approval",
+      "title": "Run this again in a wider sandbox?",
+      "asker": {
+        "kind": "agent",
+        "reason": "it starts a sandbox of its own"
+      },
+      "subject": {
         "kind": "command",
-        "asker": "agent",
-        "command": "sh cli/tests/probe/protected.sh",
-        "reason": "it starts a sandbox of its own",
-        "refusals": [
-          "process-exec /Users/me/.local/bin/piton"
-        ],
-        "note": null,
-        "runtime": "sandbox",
-        "wording": {
-          "sandbox": "It runs again in the sandbox with everything open except protected files, configuration, and the daemon's state.",
-          "host": "It runs again on your Mac with no sandbox, as you, including whatever the agent wrote into the files it runs and the environment variables those files set."
-        },
-        "suggested_pattern": "sh *",
-        "writable_vars": [
-          {
-            "source": "/Users/me/Projects/app/mise.toml",
-            "names": [
-              "RUST_LOG"
-            ]
+        "command": "sh cli/tests/probe/protected.sh"
+      },
+      "details": [
+        {
+          "title": "What the sandbox blocked",
+          "lines": [
+            "process-exec /Users/me/.local/bin/piton"
+          ],
+          "role": "context"
+        }
+      ],
+      "fields": [
+        {
+          "id": "runtime",
+          "label": "Run in",
+          "kind": "choice",
+          "options": [
+            {
+              "id": "sandbox",
+              "label": "Sandbox",
+              "recommended": false,
+              "reveals": {
+                "title": "Run this again in a wider sandbox?",
+                "notes": [
+                  {
+                    "text": "It runs again in the sandbox with everything open except protected files, configuration, and the daemon's state.",
+                    "tone": "plain"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "host",
+              "label": "Host",
+              "recommended": false,
+              "reveals": {
+                "title": "Run this again on the host, outside the sandbox?",
+                "notes": [
+                  {
+                    "text": "It runs again on the host with no sandbox, as you, including whatever the agent wrote into the files it runs and the environment variables those files set.",
+                    "tone": "plain"
+                  }
+                ],
+                "details": [
+                  {
+                    "title": "Variables set by /Users/me/Projects/app/mise.toml, which the agent can edit",
+                    "lines": [
+                      "RUST_LOG"
+                    ],
+                    "role": "context"
+                  },
+                  {
+                    "title": "Variables set by a tool that named no file",
+                    "lines": [
+                      "PATH"
+                    ],
+                    "role": "context"
+                  }
+                ]
+              }
+            }
+          ],
+          "chosen": {
+            "option": "sandbox"
           },
-          {
-            "source": null,
-            "names": [
-              "PATH"
-            ]
-          }
-        ]
-      }
-    ],
+          "own": false
+        }
+      ],
+      "answers": [
+        {
+          "label": "Allow once",
+          "answer": "once",
+          "loses_work": false
+        },
+        {
+          "label": "Allow for this session",
+          "answer": "session"
+        },
+        {
+          "label": "Always allow",
+          "answer": "always",
+          "fields": [
+            {
+              "id": "pattern",
+              "label": "Commands that match (`*` is any text)",
+              "kind": "text",
+              "value": "sh *",
+              "multiline": false,
+              "required": true
+            },
+            {
+              "id": "scope",
+              "label": "Applies to",
+              "kind": "choice",
+              "options": [
+                {
+                  "id": "project",
+                  "label": "In this project",
+                  "recommended": false,
+                  "reveals": {
+                    "saves": {
+                      "file": "/Users/me/Projects/app/.piton/config.local.toml",
+                      "entry": [
+                        {
+                          "text": "[[sandbox.commands]]\nmatch = \"bash("
+                        },
+                        {
+                          "value": "pattern"
+                        },
+                        {
+                          "text": ")\"\n"
+                        },
+                        {
+                          "chosen": {
+                            "field": "runtime",
+                            "texts": {
+                              "host": "runtime = \"host\"",
+                              "sandbox": "runtime = \"sandbox\"\ngrant = \"all\""
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "id": "global",
+                  "label": "Everywhere",
+                  "recommended": false,
+                  "reveals": {
+                    "saves": {
+                      "file": "/Users/me/.config/piton/config.toml",
+                      "entry": [
+                        {
+                          "text": "[[sandbox.commands]]\nmatch = \"bash("
+                        },
+                        {
+                          "value": "pattern"
+                        },
+                        {
+                          "text": ")\"\n"
+                        },
+                        {
+                          "chosen": {
+                            "field": "runtime",
+                            "texts": {
+                              "host": "runtime = \"host\"",
+                              "sandbox": "runtime = \"sandbox\"\ngrant = \"all\""
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "chosen": {
+                "option": "project"
+              },
+              "own": false
+            }
+          ]
+        },
+        {
+          "label": "Deny",
+          "answer": "deny",
+          "reason": true
+        }
+      ],
+      "deadline": 1700000600000,
+      "waiting": 1
+    },
     "run": {
       "verb": "Cooking spaghetti"
     },

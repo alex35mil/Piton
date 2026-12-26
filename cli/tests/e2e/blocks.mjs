@@ -18,8 +18,8 @@ import assert from "node:assert/strict";
 import { piton, pitonArgs } from "./config.mjs";
 import { attach, away, runSuite, setup, sleep } from "./sandboxed.mjs";
 
-// The block question's title in either runtime.
-const QUESTION = /^Run (again in the sandbox|on the host, with no sandbox)\?/;
+// A command's question in either runtime.
+const QUESTION = /^Run this (again )?(in a wider sandbox|on the host, outside the sandbox)\?/;
 
 function prepare() {
     // Outside every grant: the temp folder is writable, so the blocked writes go to the run's folder under
@@ -42,12 +42,12 @@ const tests = {
         const dialog = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "select" && QUESTION.test(r.title ?? ""));
         const done = a.bash(`bash touch ${ctx.outside}-plain`);
         const req = await dialog;
-        assert.match(req.title, /The sandbox blocked this command/);
-        a.send({ type: "extension_ui_response", id: req.id, value: "Deny" });
+        assert.match(req.title, /What the sandbox blocked:\n- file-write-create/);
+        await a.deny(req, "use the workspace");
         const blocked = await done;
         assert.match(blocked, /Operation not permitted/);
         assert.match(blocked, /The sandbox blocked: file-write-create/);
-        assert.match(blocked, /declined/);
+        assert.match(blocked, /declined.*use the workspace/);
         assert.ok(!existsSync(`${ctx.outside}-plain`), "outside the grants it's refused");
         await a.close();
     },
@@ -58,8 +58,8 @@ const tests = {
         const dialog = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "select" && QUESTION.test(r.title ?? ""));
         const done = a.bash(`bash touch ${target} && echo touched`);
         const req = await dialog;
-        assert.match(req.title, /^Run again in the sandbox\?/, "opens in the sandbox");
-        a.send({ type: "extension_ui_response", id: req.id, value: req.options.find((o) => o.startsWith("Allow once in the sandbox")) });
+        assert.match(req.title, /^Run this again in a wider sandbox\?/, "opens in the sandbox");
+        a.send({ type: "extension_ui_response", id: req.id, value: "Allow once" });
         const result = await done;
         assert.ok(existsSync(target), "allowed once: it ran");
         assert.match(result, /Piton asked the user/);
@@ -86,7 +86,7 @@ const tests = {
         a.send({ type: "extension_ui_response", id: first.id, value: first.options[0] });
         const req = await again;
         assert.equal(req.title, first.title);
-        a.send({ type: "extension_ui_response", id: req.id, value: req.options.find((o) => o.startsWith("Allow once in the sandbox")) });
+        a.send({ type: "extension_ui_response", id: req.id, value: "Allow once" });
         const result = await done;
         assert.ok(existsSync(target), "allowed once: it ran outside the sandbox");
         assert.match(result, /floor-held/, "a protected file stays closed");
@@ -107,19 +107,42 @@ const tests = {
         const dialog = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "select" && QUESTION.test(r.title ?? ""));
         const done = a.bash(`rerun-host host tools|${command}`);
         const host = await dialog;
-        assert.match(host.title, /^Run on the host, with no sandbox\?/, "opens on the hinted side");
+        assert.match(host.title, /^Run this again on the host, outside the sandbox\?/, "opens on the hinted side");
         const switched = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "select" && r.id !== host.id);
-        a.send({ type: "extension_ui_response", id: host.id, value: host.options.find((o) => o.startsWith("Switch to running in the sandbox")) });
+        a.send({ type: "extension_ui_response", id: host.id, value: "Switch to: Sandbox" });
         const sandboxed = await switched;
-        assert.match(sandboxed.title, /^Run again in the sandbox\?/, "the sandbox side stays");
+        assert.match(sandboxed.title, /^Run this again in a wider sandbox\?/, "the sandbox side stays");
         const back = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "select" && r.id !== sandboxed.id);
-        a.send({ type: "extension_ui_response", id: sandboxed.id, value: sandboxed.options.find((o) => o.startsWith("Switch to running on the host")) });
+        a.send({ type: "extension_ui_response", id: sandboxed.id, value: "Switch to: Host" });
         const again = await back;
-        a.send({ type: "extension_ui_response", id: again.id, value: again.options.find((o) => o.startsWith("Run once on the host")) });
+        a.send({ type: "extension_ui_response", id: again.id, value: "Allow once" });
         const result = await done;
         assert.ok(existsSync(target), "on the host: no floor");
         assert.match(result, /nested-ok/, `no sandbox around it: ${result}`);
         assert.match(result, /on the host/, "the result says where it ran");
+        await a.close();
+    },
+
+    async "several files are saved with one approval, a protected one among them; Git's hooks never are"(ctx) {
+        const a = await attach(ctx);
+        const save = (paths) => {
+            const files = paths.map((path) => ({ path, content: `${path}\n` }));
+            const ended = a.waitNew((r) => r.type === "tool_execution_end" && r.toolName === "faux_save");
+            a.send({ type: "prompt", message: `call faux_save ${JSON.stringify({ title: "Save these?", files })}` });
+            return ended.then((r) => JSON.stringify(r.result));
+        };
+        const settled = a.waitNew((r) => r.type === "agent_settled");
+        assert.match(await save(["notes.md", ".git/hooks/pre-commit"]), /refused/);
+        await settled;
+        assert.ok(!existsSync(join(ctx.ws, "notes.md")));
+        const dialog = a.waitNew((r) => r.type === "extension_ui_request" && r.title?.startsWith("Save these?"));
+        const saved = save(["notes.md", ".pi/notes.md"]);
+        const req = await dialog;
+        assert.match(req.title, /\+notes\.md/);
+        assert.match(req.title, /\+\.pi\/notes\.md/);
+        a.send({ type: "extension_ui_response", id: req.id, value: "Save" });
+        assert.match(await saved, /saved/);
+        for (const path of ["notes.md", ".pi/notes.md"]) assert.equal(readFileSync(join(ctx.ws, path), "utf8"), `${path}\n`);
         await a.close();
     },
 
@@ -129,15 +152,27 @@ const tests = {
         let dialog = a.waitNew((r) => r.type === "extension_ui_request" && QUESTION.test(r.title ?? ""));
         let done = a.bash(`rerun x|touch ${target}`);
         let req = await dialog;
-        a.send({ type: "extension_ui_response", id: req.id, value: "Deny" });
-        assert.match(await done, /declined/);
+        await a.deny(req, "not there");
+        assert.match(await done, /declined.*not there/);
+        assert.ok(!existsSync(target));
+
+        // Without a reason the run stops.
+        dialog = a.waitNew((r) => r.type === "extension_ui_request" && QUESTION.test(r.title ?? ""));
+        const settled = a.waitNew((r) => r.type === "agent_settled");
+        a.send({ type: "prompt", message: `rerun x|touch ${target}` });
+        await a.deny(await dialog, "");
+        assert.equal((await settled).aborted, true, "the run stopped");
         assert.ok(!existsSync(target));
 
         dialog = a.waitNew((r) => r.type === "extension_ui_request" && QUESTION.test(r.title ?? ""));
         done = a.bash(`rerun x|touch ${target}`);
         req = await dialog;
-        const everywhere = req.options.find((o) => o.startsWith("Allow this command everywhere"));
-        a.send({ type: "extension_ui_response", id: req.id, value: everywhere });
+        // Where it's saved, then which commands it's for: the suggested pattern, made exact here.
+        const asked = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "input");
+        a.send({ type: "extension_ui_response", id: req.id, value: "Always allow everywhere…" });
+        const pattern = await asked;
+        assert.equal(pattern.prefill, "touch *");
+        a.send({ type: "extension_ui_response", id: pattern.id, value: `touch ${target}` });
         await done;
         assert.ok(existsSync(target));
         const saved = readFileSync(join(ctx.config, "config.toml"), "utf8");
@@ -190,6 +225,15 @@ const tests = {
         );
         await settled;
         const again = await repeated;
+        // A dialog of pi's takes the notice's place, and gives it back once it's answered.
+        const picks = a.waitNew((r) => r.type === "extension_ui_request" && r.title === "Pick one", 30000);
+        a.send({ type: "prompt", message: "ask" });
+        const pick = await picks;
+        const back = a.waitNew((r) => r.type === "extension_ui_request" && r.id === again.id, 30000);
+        const answered = a.waitNew((r) => r.type === "agent_settled", 30000);
+        a.send({ type: "extension_ui_response", id: pick.id, value: "alpha" });
+        await back;
+        await answered;
         a.send({ type: "extension_ui_response", id: again.id, value: "Not now" });
 
         // A second block queued behind a command question is shown once that question is answered.
@@ -204,7 +248,7 @@ const tests = {
             "one question at a time",
         );
         const next = a.waitNew((r) => r.type === "extension_ui_request" && (r.title ?? "").includes(second), 30000);
-        a.send({ type: "extension_ui_response", id: command.id, value: "Deny" });
+        await a.deny(command, "not now");
         const shown = await next;
         a.send({ type: "extension_ui_response", id: shown.id, value: "Not now" });
         await a.close();
@@ -253,7 +297,7 @@ const tests = {
         const settled = a.waitNew((r) => r.type === "agent_settled", 45000);
         a.send({ type: "prompt", message: `write ${target}` });
         const req = await offered;
-        a.send({ type: "extension_ui_response", id: req.id, value: "Always everywhere" });
+        a.send({ type: "extension_ui_response", id: req.id, value: "Always allow everywhere" });
         await settled;
         assert.ok(existsSync(target), "written in the same run");
         assert.ok(readFileSync(join(ctx.config, "config.toml"), "utf8").includes(`"${target}" = "write"`));
@@ -267,7 +311,7 @@ const tests = {
     async "code in pi's process asks for a lift, gets it once, and it's released; the floor is refused"(ctx) {
         const a = await attach(ctx);
         const question = a.waitNew(
-            (r) => r.type === "extension_ui_request" && r.method === "select" && /widen its sandbox for one action/.test(r.title ?? ""),
+            (r) => r.type === "extension_ui_request" && r.method === "select" && /Widen pi's sandbox for one action/.test(r.title ?? ""),
             30000,
         );
         const settled = a.waitNew((r) => r.type === "agent_settled", 45000);
@@ -292,7 +336,7 @@ const tests = {
         assert.ok(
             !a.records
                 .slice(before)
-                .some((r) => r.type === "extension_ui_request" && /widen its sandbox for one action/.test(r.title ?? "")),
+                .some((r) => r.type === "extension_ui_request" && /Widen pi's sandbox for one action/.test(r.title ?? "")),
             "never asked",
         );
         await a.close();

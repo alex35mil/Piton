@@ -111,11 +111,15 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 /// neither runs in the conversation.
 @Test func eachKindOfInspectorHasItsActions() throws {
     let keymap = Keymap(file: [], device: .mac)
-    for actions in [SessionInspector.Actions.diagram, .file] {
+    for actions in [SessionInspector.Actions.diagram, .file, .changes] {
         #expect(actions.context.path == [.app, actions.context])
-        #expect([actions.close, actions.toggle, actions.copy].allSatisfy { $0.context == actions.context })
+        #expect(
+            [actions.close, actions.toggle, actions.copy].compactMap(\.self).allSatisfy {
+                $0.context == actions.context
+            })
         #expect(keymap.resolve(try seq("escape"), on: actions.context.path) == .action(actions.close))
-        #expect(keymap.resolve(try seq("tab"), on: actions.context.path) == .action(actions.toggle))
+        #expect(
+            keymap.resolve(try seq("tab"), on: actions.context.path) == actions.toggle.map { .action($0) } ?? .unbound)
         #expect(keymap.resolve(try seq("escape"), on: conversation) != .action(actions.close))
     }
     // ⌘W is the window menu's on the Mac: a binding may take it over, but the window closes the Inspector before the
@@ -187,7 +191,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             if case .action(let action) = binding.action { return action }
             return nil
         })
-    // Copy Diagram Source's and Copy File's default is ⌘C, the Edit menu's: the window answers it, not a binding. A picker
+    // Copy Diagram Source's, Copy File's, and Copy Changes' default is ⌘C, the Edit menu's: the window answers it, not a binding. A picker
     // row's actions past its first four places (favorites, copying, links, the tracker step's menu) have no key. A
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
     // reached through its overview (⇧⌘M). Workstream Chat has no key: the Assistant binds one when asked.
@@ -195,7 +199,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         bound
             == Set(AppAction.allCases).subtracting([
-                .refreshCredentials, .clearContext, .editChatMemory, .copyDiagram, .copyFile, .toggleFavorite,
+                .refreshCredentials, .clearContext, .editChatMemory, .copyDiagram, .copyFile, .copyChanges,
+                .toggleFavorite,
                 .openWorkstreamChat, .markSessionUnread, .restartSession, .compactContext,
                 .changeModel, .changeThinking,
                 .copyAbsolutePath, .copyHomeRelativePath,
@@ -276,8 +281,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             == .fieldKey(.moves))
     #expect(keymap.check(try seq("down"), for: .openFolder, in: .projectPicker, on: ClientDevice.allCases) == .ok)
     #expect(
-        keymap.check(try seq("shift+return"), for: .sendOrSteer, in: .prompt, on: ClientDevice.allCases)
-            == .fieldKey(.edits))
+        keymap.check(try seq("shift+return"), for: .startSession, in: .conversation, on: ClientDevice.allCases) == .ok)
 }
 
 @Test func precedenceIsDepthThenDeviceThenOrder() throws {
@@ -709,7 +713,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     let prompt: [KeymapContext] = [.app, .conversation, .prompt]
     #expect(keymap.resolve(try seq("return"), on: prompt) == .action(.sendOrSteer))
     #expect(keymap.resolve(try seq("option+return"), on: prompt) == .action(.sendOrFollowUp))
-    #expect(keymap.resolve(try seq("shift+return"), on: prompt) == .unbound, "⇧↩ breaks the line")
+    #expect(keymap.resolve(try seq("shift+return"), on: prompt) == .action(.insertNewline))
     #expect(keymap.resolved(on: prompt).flatMap(\.issues).allSatisfy { $0.keepsBinding }, "nothing refused")
     // ↩ in the box is Send or Steer's: another action there asks.
     guard
@@ -725,8 +729,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.check(try seq("return"), for: .startSession, in: .conversation, on: ClientDevice.allCases) == .ok)
 }
 
-/// ↑ in the prompt box edits the queued message closest to it, by default; it's the one action whose key goes on to the
-/// box (the caret) when it can't run.
+/// ↑ in the prompt box edits the queued message closest to it, by default; its key goes on to the box (the caret) when
+/// it can't run, as few actions' do.
 @Test func upEditsTheLastQueuedMessage() throws {
     let keymap = Keymap(file: [], device: .mac)
     let prompt: [KeymapContext] = [.app, .conversation, .prompt]
@@ -739,7 +743,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         AppAction.allCases.filter(\.passesThroughWhenUnavailable) == [
             .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab, .editLastQueued,
-            .cancelEdit,
+            .cancelEdit, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
+            .scrollQuestionUp, .scrollQuestionDown,
         ])
 }
 

@@ -6,27 +6,36 @@
 use std::sync::Arc;
 
 use serde::Serialize;
-use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use super::block::CHOOSE_BELOW;
+use super::answer::denied;
 use crate::{
     daemon::{Daemon, SourceUpdateError, SourceUpdated},
     project::update::{Blocked, ProtectedFilesAnswer},
-    session::{SessionCmd, SessionKey},
+    session::{
+        SessionCmd, SessionKey,
+        question::{
+            Asker, Choice, Choosable, Class, Detail, Field, Input, Note, Offer, Picked, Question, Subject,
+            answer::{Checked, Kind, Unfit},
+        },
+    },
 };
 
 /// The user's answer to an update that changes protected files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceUpdateAnswer {
     /// Write exactly these files from that commit, then update.
     Write,
-    /// Leave the checkout as it is.
+    /// Leave the checkout as it is; the run goes on.
     Leave,
+    /// Denied, with why when the user said: the checkout stays as it is.
+    Denied(Option<String>),
 }
 
-const WRITE: &str = "Write these files and update";
-const LEAVE: &str = "Leave the checkout as it is";
+/// The choice of what happens to the checkout, and its options.
+const CHECKOUT: &str = "checkout";
+const WRITE: &str = "write";
+const LEAVE: &str = "leave";
 
 /// The question in the shipping session, with where its answer goes. Dropping it unanswered closes its reply: nothing
 /// is updated.
@@ -37,41 +46,66 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// The question as pi's dialog record. The first option decides nothing, as in every Piton question.
-    pub fn dialog(&self, id: &str) -> Value {
-        let files: Vec<String> = self.blocked.files.iter().map(|f| format!("- {f}")).collect();
-        let title = format!(
-            "Shipped. Updating {} to {} ({}) changes protected files:\n{}\n\nThe sandbox can't write them, so Piton \
-             writes exactly these files from that commit; the rest of the update, Git hooks included, runs in the \
-             sandbox.",
-            self.blocked.into,
-            self.blocked.upstream,
-            self.blocked.target,
-            files.join("\n")
-        );
-        json!({
-            "type": "extension_ui_request",
-            "id": id,
-            "method": "select",
-            "title": title,
-            "options": [CHOOSE_BELOW, WRITE, LEAVE],
-        })
+    pub fn question(&self) -> Question {
+        let mut write = Choosable::new(WRITE, "Write these files and update it");
+        write.reveals.notes = vec![Note::plain(
+            "The sandbox can't write them, so Piton writes exactly these files from that commit; the rest of the \
+             update, Git hooks included, runs in the sandbox.",
+        )];
+        Question {
+            class: Class::Approval,
+            title: "Update the project's checkout?".into(),
+            asker: Asker::Agent { reason: None },
+            subject: Some(Subject::Text {
+                text: format!(
+                    "Shipped. Updating {} to {} ({}) changes protected files.",
+                    self.blocked.into, self.blocked.upstream, self.blocked.target
+                ),
+            }),
+            notes: Vec::new(),
+            details: vec![Detail::approved("Protected files", self.blocked.files.clone())],
+            link: None,
+            fields: vec![Field {
+                id: CHECKOUT.into(),
+                label: "The project's checkout".into(),
+                input: Input::Choice(Choice {
+                    options: vec![write, Choosable::new(LEAVE, "Leave it as it is")],
+                    chosen: Some(Picked::Option(WRITE.into())),
+                    own: false,
+                }),
+            }],
+            answers: vec![
+                Offer::Once { loses_work: false }.labeled("Continue"),
+                Offer::Deny { reason: true }.labeled("Deny"),
+            ],
+        }
     }
 
     pub fn abandoned(&self) -> bool {
         self.reply.is_closed()
     }
 
-    /// A client's `extension_ui_response`: sends the answer, or returns the question to show again. A dismissal or an
-    /// unknown option leaves the checkout.
-    pub fn answer(self, answer: &serde_json::Map<String, Value>) -> Option<Asked> {
-        let answer = match answer.get("value").and_then(Value::as_str) {
-            Some(CHOOSE_BELOW) => return Some(self),
-            Some(WRITE) => SourceUpdateAnswer::Write,
-            Some(_) | None => SourceUpdateAnswer::Leave,
-        };
+    pub fn answer(self, answer: SourceUpdateAnswer) {
         let _ = self.reply.send(answer);
-        None
+    }
+}
+
+/// A client's answer, in this question's terms.
+pub fn read_answer(answer: &Checked) -> Result<SourceUpdateAnswer, Unfit> {
+    match answer.answer {
+        Kind::Once => match answer.option(CHECKOUT)? {
+            WRITE => Ok(SourceUpdateAnswer::Write),
+            LEAVE => Ok(SourceUpdateAnswer::Leave),
+            _ => Err(Unfit::NotAValue(CHECKOUT.into())),
+        },
+        Kind::Deny => Ok(SourceUpdateAnswer::Denied(answer.reason.clone())),
+        other @ (Kind::UntilSettled
+        | Kind::Session
+        | Kind::Always
+        | Kind::Yes
+        | Kind::No
+        | Kind::Send
+        | Kind::Dismiss) => Err(Unfit::NotOffered(other)),
     }
 }
 
@@ -94,6 +128,11 @@ pub enum SourceUpdateResponse {
 /// withdraws a question; an update that's running finishes on its own.
 pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, branch: String) -> SourceUpdateResponse {
     let not_updated = |reason: String| SourceUpdateResponse::SourceNotUpdated { reason };
+    let left = |why: Option<&str>| SourceUpdateResponse::SourceUpdate {
+        outcome: SourceUpdated::Left {
+            reason: denied("the user left it as it is: the update changes protected files", why),
+        },
+    };
     let Some(handle) = daemon.session(session) else {
         return SourceUpdateResponse::Ended;
     };
@@ -127,13 +166,8 @@ pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, branch: String) -> 
         let _wake = super::socket::WakeOnDrop(handle.tx.clone());
         match answer.await {
             Ok(SourceUpdateAnswer::Write) => approval = ProtectedFilesAnswer::Approve { target },
-            Ok(SourceUpdateAnswer::Leave) => {
-                return SourceUpdateResponse::SourceUpdate {
-                    outcome: SourceUpdated::Left {
-                        reason: "the user left it as it is: the update changes protected files".into(),
-                    },
-                };
-            }
+            Ok(SourceUpdateAnswer::Leave) => return left(None),
+            Ok(SourceUpdateAnswer::Denied(reason)) => return left(reason.as_deref()),
             Err(_) => return not_updated("the user didn't answer about its protected files".into()),
         }
     }
@@ -141,49 +175,59 @@ pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, branch: String) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::project::update::{Sha, UpdateTarget};
+    use serde_json::{Value, json};
 
-    fn asked() -> (Asked, oneshot::Receiver<SourceUpdateAnswer>) {
-        let (reply, rx) = oneshot::channel();
+    use super::*;
+    use crate::{
+        project::update::{Sha, UpdateTarget},
+        session::question::rpc,
+    };
+
+    fn asked(files: Vec<String>) -> Asked {
         let blocked = Blocked {
             into: UpdateTarget::Source {
                 checkout: "/p/r".into(),
             },
             upstream: "origin/main".into(),
             target: Sha::try_from("a".repeat(40)).unwrap(),
-            files: vec![".piton/config.toml".into()],
+            files,
         };
-        (Asked { blocked, reply }, rx)
+        Asked {
+            blocked,
+            reply: oneshot::channel().0,
+        }
     }
 
-    /// Each option answers what it says; the first asks again; a dismissal changes nothing.
+    /// Each answer is what it says: leaving is an answer of its own, apart from a denial.
     #[test]
-    fn options_answer_what_they_say() {
-        let value = |v: &str| json!({ "value": v }).as_object().unwrap().clone();
-        let dialog = asked().0.dialog("piton:source_update:1");
-        let title = dialog["title"].as_str().unwrap();
-        assert!(
-            title.contains("/p/r") && title.contains("- .piton/config.toml"),
-            "{title}"
-        );
-        let options = dialog["options"].as_array().unwrap();
-        for (option, expected) in
-            options
-                .iter()
-                .zip([None, Some(SourceUpdateAnswer::Write), Some(SourceUpdateAnswer::Leave)])
-        {
-            let (asked, mut rx) = asked();
-            let again = asked.answer(&value(option.as_str().unwrap()));
-            assert_eq!(again.is_some(), expected.is_none(), "{option}");
-            assert_eq!(rx.try_recv().ok(), expected, "{option}");
+    fn answers_say_what_happens_to_the_checkout() {
+        let question = asked(vec![".piton/config.toml".into()]).question();
+        let once = |option: &str| json!({"answer": "once", "fields": {CHECKOUT: {"option": option}}});
+        for (answer, expected) in [
+            (once(WRITE), SourceUpdateAnswer::Write),
+            (once(LEAVE), SourceUpdateAnswer::Leave),
+            (json!({"answer": "deny"}), SourceUpdateAnswer::Denied(None)),
+            (
+                json!({"answer": "deny", "reason": "later"}),
+                SourceUpdateAnswer::Denied(Some("later".into())),
+            ),
+        ] {
+            let checked = question.check(serde_json::from_value::<_>(answer).unwrap()).unwrap();
+            assert_eq!(read_answer(&checked).unwrap(), expected);
         }
-        let (asked, mut rx) = asked();
-        assert!(
-            asked
-                .answer(&json!({"cancelled": true}).as_object().unwrap().clone())
-                .is_none()
-        );
-        assert_eq!(rx.try_recv().unwrap(), SourceUpdateAnswer::Leave);
+        assert_eq!(rpc::every_option(&question), [Kind::Once, Kind::Deny], "in pi.nvim too");
+    }
+
+    /// What a yes writes is listed whole in pi.nvim, however long, with where and from which commit.
+    #[test]
+    fn every_file_is_shown() {
+        let files: Vec<String> = (0..14).map(|n| format!(".piton/file-{n}.toml")).collect();
+        let question = asked(files.clone()).question();
+        let dialog: Value = rpc::Steps::new(&question).dialog(&question, "d");
+        let text = dialog["title"].as_str().unwrap();
+        assert!(text.contains("/p/r") && text.contains(&"a".repeat(40)), "{text}");
+        for file in &files {
+            assert!(text.lines().any(|line| line == format!("- {file}")), "{file} in {text}");
+        }
     }
 }

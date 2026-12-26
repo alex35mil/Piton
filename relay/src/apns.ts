@@ -99,7 +99,7 @@ function shown(push: Extract<Push, { kind: "show" }>, badge: number, body: strin
     })
 }
 
-/** The request's body, within Apple's limit: a text too long in bytes gives way. */
+/** The request's body, within Apple's limit: a text too long in bytes gives way, and shows that it did. */
 export function payload(push: Push, badge: number): string {
     switch (push.kind) {
         case "handled":
@@ -108,16 +108,17 @@ export function payload(push: Push, badge: number): string {
         case "show": {
             // By characters, never through one: some are several units long.
             const body = Array.from(push.body)
-            const size = (length: number): number =>
-                encoder.encode(shown(push, badge, body.slice(0, length).join(""))).byteLength
-            if (size(body.length) <= PAYLOAD_MAX) return shown(push, badge, push.body)
+            const cut = (length: number): string => shown(push, badge, `${body.slice(0, length).join("")}…`)
+            const size = (text: string): number => encoder.encode(text).byteLength
+            const whole = shown(push, badge, push.body)
+            if (size(whole) <= PAYLOAD_MAX) return whole
             let [fits, over] = [0, body.length]
             while (over - fits > 1) {
                 const middle = Math.floor((fits + over) / 2)
-                if (size(middle) <= PAYLOAD_MAX) fits = middle
+                if (size(cut(middle)) <= PAYLOAD_MAX) fits = middle
                 else over = middle
             }
-            return shown(push, badge, body.slice(0, fits).join(""))
+            return cut(fits)
         }
     }
 }

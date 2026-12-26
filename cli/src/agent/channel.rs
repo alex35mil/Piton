@@ -442,6 +442,11 @@ pub enum Request {
         from: std::path::PathBuf,
         to: std::path::PathBuf,
     },
+    /// Ask the user to approve something the caller then does itself: a permission prompt, a file review
+    /// (`approval.rs`).
+    Approve(Box<super::approval::ApprovalRequest>),
+    /// Write several files, protected ones included, after the user approves their diffs at once (`save.rs`).
+    Save(super::save::SaveRequest),
     /// Change configuration keys of one file, after the user approves the diff the daemon plans (`config.rs`).
     ConfigSet(super::config::ConfigSetRequest),
     /// Run a bash call, a `!` command, or a program from pi's process through the daemon (`run.rs`).
@@ -485,9 +490,8 @@ pub enum Request {
     McpServers {
         servers: Vec<crate::session::mcp_servers::McpServer>,
     },
-    /// pi closed its pending dialog with this title without an answer (a sign-in the browser completed): pi tells its
-    /// clients nothing, so the session would keep asking.
-    DialogClosed { title: String },
+    /// A form the agent or other code in pi's process asks the user to fill in (`form.rs`).
+    Form(super::form::FormRequest),
     /// A workflow entity started in this session (`relations.rs`): the session takes its item up.
     /// It carries the entity's workflow state, and the revision read when the entity is already started.
     WorkflowEntityStarted {
@@ -592,6 +596,8 @@ impl Request {
             Request::Write { .. } => "write",
             Request::Delete { .. } => "delete",
             Request::Rename { .. } => "rename",
+            Request::Approve(_) => "approve",
+            Request::Save(_) => "save",
             Request::ConfigSet(_) => "config_set",
             Request::Run { .. } => "run",
             Request::Launched { .. } => "launched",
@@ -602,7 +608,7 @@ impl Request {
             Request::Lifts {} => "lifts",
             Request::Changed { .. } => "changed",
             Request::McpServers { .. } => "mcp_servers",
-            Request::DialogClosed { .. } => "dialog_closed",
+            Request::Form(_) => "form",
             Request::WorkflowEntityStarted { .. } => "workflow_entity_started",
             Request::WorkflowEntityChanged { .. } => "workflow_entity_changed",
             Request::WorkflowEntityWorkflow { .. } => "workflow_entity_workflow",
@@ -634,11 +640,15 @@ impl Request {
             // version), or deny.
             Request::Write { .. } => Asks::Always(super::write::WriteAnswer::OFFERED),
             Request::Delete { .. } | Request::Rename { .. } => Asks::Always(super::write::ChangeAnswer::OFFERED),
+            // Not when the user approved the same for this session.
+            Request::Approve(_) => Asks::When(super::approval::Answer::OFFERED),
+            // Nothing to ask when every file has its content already.
+            Request::Save(_) => Asks::When(super::write::ChangeAnswer::OFFERED),
             // A write of the file the daemon planned; nothing to ask when nothing changes.
             Request::ConfigSet(_) => Asks::When(super::write::WriteAnswer::OFFERED),
             // A plain call, a typed command, or a run in the session's own sandbox runs as the policy and saved entries
             // say; a rerun, or a widened or host run from pi's process, asks.
-            Request::Run { .. } => Asks::When(super::question::Answer::OFFERED),
+            Request::Run { .. } => Asks::When(super::command_question::Answer::OFFERED),
             Request::Launched { .. } => Asks::Never,
             // Asks as `[sessions.permissions]` says; listing never asks.
             Request::WorkerDelete { .. } => Asks::When(super::workers::WorkerAnswer::OFFERED),
@@ -652,7 +662,9 @@ impl Request {
             // Not when a session approval already covers every target.
             Request::Lift { .. } => Asks::When(super::lift::LiftAnswer::OFFERED),
             Request::Lifts {} => Asks::Never,
-            Request::Changed { .. } | Request::McpServers { .. } | Request::DialogClosed { .. } => Asks::Never,
+            Request::Changed { .. } | Request::McpServers { .. } => Asks::Never,
+            // Its answers are the asker's own: it approves nothing.
+            Request::Form(_) => Asks::Form,
             // The workflow tools report what they did; the tracker and forge stay the truth.
             Request::WorkflowEntityStarted { .. }
             | Request::WorkflowEntityChanged { .. }
@@ -697,6 +709,14 @@ pub enum Authorized {
         session: SessionKey,
         request: super::write::ProtectedRequest,
     },
+    Approve {
+        session: SessionKey,
+        request: Box<super::approval::ApprovalRequest>,
+    },
+    Save {
+        session: SessionKey,
+        request: super::save::SaveRequest,
+    },
     ConfigSet {
         session: SessionKey,
         request: super::config::ConfigSetRequest,
@@ -732,9 +752,9 @@ pub enum Authorized {
         session: SessionKey,
         servers: Vec<crate::session::mcp_servers::McpServer>,
     },
-    DialogClosed {
+    Form {
         session: SessionKey,
-        title: String,
+        request: super::form::FormRequest,
     },
     Relation {
         session: SessionKey,
@@ -795,6 +815,8 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             session,
             request: super::write::ProtectedRequest::Rename(super::write::RenameRequest { from, to }),
         }),
+        (Request::Approve(request), Caller::Pi { session }) => Ok(Authorized::Approve { session, request }),
+        (Request::Save(request), Caller::Pi { session }) => Ok(Authorized::Save { session, request }),
         // pi, and a process pi started (`piton mcp`): it names keys, never a file's text, and the user approves the
         // diff. Not a bash call: its sandbox is the session's boundary, as for `write`.
         (Request::ConfigSet(request), Caller::Pi { session } | Caller::PiChild { session }) => {
@@ -834,7 +856,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::Lifts {}, Caller::Pi { session }) => Ok(Authorized::Lifts { session }),
         (Request::Changed { server }, Caller::Pi { session }) => Ok(Authorized::Changed { session, server }),
         (Request::McpServers { servers }, Caller::Pi { session }) => Ok(Authorized::McpServers { session, servers }),
-        (Request::DialogClosed { title }, Caller::Pi { session }) => Ok(Authorized::DialogClosed { session, title }),
+        (Request::Form(request), Caller::Pi { session }) => Ok(Authorized::Form { session, request }),
         (Request::Queue { op }, Caller::Pi { session }) => Ok(Authorized::Queue { session, op }),
         (Request::Chat { op }, Caller::Pi { session }) => Ok(Authorized::Chat { session, op }),
         (Request::SessionStart(request), Caller::Pi { session }) => Ok(Authorized::SessionStart {
@@ -991,7 +1013,9 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             request: super::relations::RelationRequest::Relations { by },
         }),
         (
-            request @ (Request::Write { .. }
+            request @ (Request::Approve(_)
+            | Request::Save(_)
+            | Request::Write { .. }
             | Request::Delete { .. }
             | Request::Rename { .. }
             | Request::Run { .. }
@@ -999,7 +1023,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::Lifts {}
             | Request::Changed { .. }
             | Request::McpServers { .. }
-            | Request::DialogClosed { .. }
+            | Request::Form(_)
             | Request::Queue { .. }
             | Request::Chat { .. }
             | Request::SessionStart(_)
@@ -1222,6 +1246,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"write","path":"/p","content":""}}"#,
             r#"{"token":"t","request":{"type":"delete","path":"/p"}}"#,
             r#"{"token":"t","request":{"type":"rename","from":"/p","to":"/q"}}"#,
+            r#"{"token":"t","request":{"type":"approve","title":"Run this command?","asker":{"kind":"agent"},"subject":{"kind":"command","command":"ls"},"always":{"commands":["ls"]}}}"#,
             r#"{"token":"t","request":{"type":"run","origin":{"kind":"bash_call","call_id":"c","command":"ls"},"cwd":"/w"}}"#,
             r#"{"token":"t","request":{"type":"run","origin":{"kind":"pi","program":{"kind":"exec","argv":["git","branch","-D","x"]},"runtime":{"kind":"widened","grants":{"allow_git_control_files":true}}},"cwd":"/w","reason":"r"}}"#,
             r#"{"token":"t","request":{"type":"launched","upstream":"http://u"}}"#,
@@ -1244,7 +1269,8 @@ mod tests {
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entities"}}"#,
             r#"{"token":"t","request":{"type":"mcp_servers","servers":[{"name":"a","file":"/f","state":{"kind":"connected","tools":3}},{"name":"b","state":{"kind":"failed","error":"e","retry":"by_hand"}}]}}"#,
-            r#"{"token":"t","request":{"type":"dialog_closed","title":"Waiting"}}"#,
+            r#"{"token":"t","request":{"type":"form","owner":"run","form":{"title":"Which?","asker":"agent"}}}"#,
+            r#"{"token":"t","request":{"type":"save","title":"Save?","asker":{"kind":"extension"},"files":[{"path":"/p","content":""}]}}"#,
             r#"{"token":"t","request":{"type":"session_retry","session":7}}"#,
         ];
         let allowed = |line: &str, caller| {
@@ -1270,6 +1296,8 @@ mod tests {
                 // tools.
                 [true, false, false, false],
                 [true, false, false, false],
+                [true, false, false, false],
+                // Only code in pi's process asks to approve what it's about to do.
                 [true, false, false, false],
                 // Runs: a bash call's run and a run from pi's process, both pi's own requests; a call, or a process pi
                 // started, can't ask for more than its own sandbox.
@@ -1299,14 +1327,20 @@ mod tests {
                 [true, false, false, false],
                 [true, false, false, false],
                 [true, false, false, false],
-                // Only pi's process holds its MCP connections and shows its dialogs.
+                // Only pi's process holds its MCP connections and asks forms.
                 [true, false, false, false],
+                [true, false, false, false],
+                // As for protected files: a save can write them.
                 [true, false, false, false],
                 // Only pi's process retries a session.
                 [true, false, false, false],
             ]
         );
-        for line in &lines[14..] {
+        assert_eq!(
+            serde_json::from_str::<Envelope>(lines[27]).unwrap().request.asks(),
+            Asks::Form
+        );
+        for line in lines[14..27].iter().chain(&lines[29..]) {
             assert_eq!(
                 serde_json::from_str::<Envelope>(line).unwrap().request.asks(),
                 Asks::Never,
@@ -1351,6 +1385,10 @@ mod tests {
             Asks::When(offered(true, true))
         );
         assert_eq!(
+            parse(r#"{"token":"t","request":{"type":"save","title":"t","asker":{"kind":"agent"},"files":[]}}"#).asks(),
+            Asks::When(offered(false, false))
+        );
+        assert_eq!(
             parse(r#"{"token":"t","request":{"type":"launched"}}"#).asks(),
             Asks::Never
         );
@@ -1389,10 +1427,14 @@ mod tests {
             r#"{"token":"t","request":{"type":"protected_write","path":"/p","content":""}}"#,
             r#"{"token":"t","request":{"type":"delete","path":"/p","x":1}}"#,
             r#"{"token":"t","request":{"type":"rename","from":"/p"}}"#,
+            r#"{"token":"t","request":{"type":"save","title":"t","asker":{"kind":"piton"},"files":[]}}"#,
+            r#"{"token":"t","request":{"type":"save","title":"t","asker":{"kind":"agent"},"files":[{"path":"/p"}]}}"#,
             r#"{"token":"t","request":{"type":"launched"},"x":1}"#,
             r#"{"token":"t","request":{"type":"facts","x":1}}"#,
             r#"{"token":"t","request":{"type":"lift","targets":[{"kind":"exec","path":"/x"}],"reason":"r"}}"#,
             r#"{"token":"t","request":{"type":"lifts","x":1}}"#,
+            // A form says whose it is.
+            r#"{"token":"t","request":{"type":"form","form":{"title":"x","asker":"agent"}}}"#,
             // Relations: an ID that isn't one, a lifecycle, Phase, or state that doesn't exist, a stray field, a
             // repository without its owner, a local Epic's shape with a Task's field.
             r#"{"token":"t","request":{"type":"tracker_item_status","item":"pr:12","status":"done"}}"#,

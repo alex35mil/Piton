@@ -98,14 +98,17 @@ public final class Store {
     /// following its end has none. Not observed: the conversation reads it as it opens, and writes it as it scrolls. Kept
     /// with the view its item is of, so a spot from before pi started again is never looked for among new ids.
     @ObservationIgnored public var readingSpots: [SessionKey: SavedSpot] = [:]
+    /// The questions the user started to answer, by session and question: one that an approval pushed aside, or that's
+    /// left for another session, comes back as it was.
+    @ObservationIgnored private var openQuestions: [SessionKey: [String: OpenQuestion]] = [:]
     /// Whether the user is looking at a session here: told to the host on every change and connection (`Notifications/`).
     public var presence = Presence() {
         didSet { if presence.session != oldValue.session { tellPresence() } }
     }
     /// A session to show, asked from outside the window (a tapped notification): the window shows it and clears it.
     public var requested: NotificationReply.ShownSession?
-    /// Shows a notification the host leaves to this Mac app, while push isn't in use.
-    @ObservationIgnored public var show: (@MainActor (LocalNotification) -> Void)?
+    /// Shows a notification the host leaves to this Mac app, or takes one back.
+    @ObservationIgnored public var notify: (@MainActor (LocalNotification) -> Void)?
     /// This device's registration for push, repeated on every connection; nil when it takes none.
     @ObservationIgnored private var registration: PushRegistration?
     /// Why a session's watch failed, by key: its conversation shows it instead of waiting for a snapshot. Cleared when
@@ -142,11 +145,11 @@ public final class Store {
         guard let self else { throw Connection.RequestError.notSent }
         return try await self.read { try await $0.highlight(language: language, code: code) }
     }
-    /// Pending file reviews' diffs, by session and dialog (`fileReview`).
-    @ObservationIgnored private var reviews: [ReviewKey: FileDiff] = [:]
+    /// The diffs of the files questions would change, by session and question (`fileReview`).
+    @ObservationIgnored private var reviews: [ReviewKey: [FileDiff]] = [:]
     private struct ReviewKey: Hashable {
         let session: SessionKey
-        let dialog: String
+        let question: String
     }
     /// How many screens are watching each session. SwiftUI can show a new screen (watch) before it removes the old
     /// one (unwatch) for the same session, so a set would drop the newer screen's watch.
@@ -501,6 +504,7 @@ public final class Store {
         contexts[session] = nil
         watchFailures[session] = nil
         readingSpots[session] = nil
+        openQuestions[session] = nil
         for message in outbox where message.session == session && message.state == .sending {
             unsentWork.update(message: message.id) { $0.state = .failed("the session ended") }
         }
@@ -738,10 +742,10 @@ public final class Store {
         return .waiting
     }
 
-    /// Answers a dialog from a notification, once connected within `limit`. Never kept for later: the question may be
-    /// gone by then.
-    public func reply(
-        to session: NotificationReply.ShownSession, dialog: String, _ answer: DialogAnswer, within limit: Duration
+    /// Says yes to a question from its notification, once connected within `limit`. Never kept for later: the question may
+    /// be gone by then.
+    public func approve(
+        _ session: NotificationReply.ShownSession, question: String, within limit: Duration
     ) async -> Sent {
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
@@ -750,7 +754,7 @@ public final class Store {
                 continue
             }
             do {
-                try await connection.answer(session.key, dialog: dialog, with: answer)
+                try await connection.approve(session.key, question: question)
                 return .delivered
             } catch Connection.RequestError.refused(let reason) {
                 return .refused(reason)
@@ -1043,12 +1047,24 @@ public final class Store {
         try await require().changeQueue(session, change)
     }
 
-    public func answer(_ session: SessionKey, dialog: String, with answer: DialogAnswer) async throws {
-        try await require().answer(session, dialog: dialog, with: answer)
+    /// Answers a question; what the user had filled in goes with it.
+    public func answer(_ session: SessionKey, question: String, with answer: QuestionAnswer) async throws {
+        try await require().answer(session, question: question, with: answer)
+        openQuestions[session]?[question] = nil
     }
 
-    public func decide(_ session: SessionKey, question: String, _ decision: Decision) async throws {
-        try await require().decide(session, question: question, decision)
+    /// `question` as far as the user got with it.
+    public func openQuestion(_ session: SessionKey, _ question: Question) -> OpenQuestion {
+        guard var open = openQuestions[session]?[question.id] else { return OpenQuestion(question) }
+        open.refresh(question)
+        return open
+    }
+
+    /// Keeps how far the user got with the question `session` shows. The others are kept only while questions wait
+    /// behind it.
+    public func keep(_ session: SessionKey, _ open: OpenQuestion) {
+        if open.question.waiting == 0 { openQuestions[session] = [:] }
+        openQuestions[session, default: [:]][open.question.id] = open
     }
 
     /// The host setting's key: whether the Mac is held awake while sessions are live.
@@ -1646,17 +1662,19 @@ public final class Store {
         await highlights.cached(language: language, code: code)
     }
 
-    /// A pending file review's highlighted diff, kept per dialog: a dialog's content never changes while it's pending.
-    public func fileReview(_ session: SessionKey, dialog: String) async throws -> FileDiff {
-        let key = ReviewKey(session: session, dialog: dialog)
+    /// The highlighted diffs of the files a question would change, in its subject's order, kept while the question shows:
+    /// their content never changes then.
+    public func fileReview(_ session: SessionKey, question: String) async throws -> [FileDiff] {
+        let key = ReviewKey(session: session, question: question)
         if let kept = reviews[key] { return kept }
-        let diff = try await read { try await $0.fileReview(session, dialog: dialog) }
-        // Answered dialogs leave the state; keep only the reviews still pending.
-        let pending = Set(
-            models.flatMap { key, model in model.state?.dialogs.map { ReviewKey(session: key, dialog: $0.id) } ?? [] })
-        reviews = reviews.filter { pending.contains($0.key) }
-        reviews[key] = diff
-        return diff
+        let diffs = try await read { try await $0.fileReview(session, question: question) }
+        let shown = Set(
+            models.compactMap { key, model in
+                model.state?.question.map { ReviewKey(session: key, question: $0.id) }
+            })
+        reviews = reviews.filter { shown.contains($0.key) }
+        reviews[key] = diffs
+        return diffs
     }
 
     /// An `edit` or `write` call's highlighted diff. Not kept here: the view that shows it keeps it, and the core keeps
@@ -1872,7 +1890,7 @@ public final class Store {
                 diagnostics.record("outbox.landed session=\(model.session)", detail: .info)
             }
         case .notification(let notification):
-            show?(notification)
+            notify?(notification)
         case .daemon(let state):
             daemon = state
             // The host's shared client preferences, for starting offline.

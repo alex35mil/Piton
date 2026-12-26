@@ -6,6 +6,8 @@ import { createEventBus, type ExtensionAPI, type ToolDefinition } from "@earendi
 import { Type } from "typebox"
 
 import { registerChat } from "../extensions/chat/index.ts"
+import { ASK_TOOL } from "../extensions/__lib/form.ts"
+import { registerAskTool } from "../extensions/ask/index.ts"
 import { HISTORY_TOOLS } from "../extensions/chat/history.ts"
 import { MEMORY_TOOLS } from "../extensions/chat/memory.ts"
 import { registerStartTools, START_TOOLS } from "../extensions/starts/index.ts"
@@ -44,6 +46,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerProtectedTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerMessageTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerStopProcessTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerAskTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserRequestTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerSubscriptionTools(
         pi,
@@ -102,6 +105,7 @@ describe("every registered tool's schema", () => {
             ...MESSAGE_TOOLS,
             ...SUBSCRIPTION_TOOLS,
             USER_REQUEST_TOOL,
+            ASK_TOOL,
             STOP_PROCESS_TOOL,
         ])
             assert.ok(names.includes(name), name)

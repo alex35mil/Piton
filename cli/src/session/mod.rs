@@ -22,6 +22,7 @@ pub mod mcp_servers;
 mod network;
 mod notice;
 mod prompts;
+pub mod question;
 mod questions;
 pub mod queue;
 mod record;
@@ -85,7 +86,7 @@ use self::{
     arrivals::Answer,
     prompts::PromptQueue,
     questions::{
-        Ended, PendingChange, PendingDelete, PendingLift, PendingRename, PendingWrite, Question, Questions, Showing,
+        Ask, Ended, PendingChange, PendingDelete, PendingLift, PendingRename, PendingWrite, PiDialog, Questions,
         Unanswered,
     },
     replay::Replay,
@@ -139,6 +140,15 @@ impl From<StartedBy> for SentBy {
     }
 }
 
+/// How a native client answers a question.
+#[derive(Debug, Clone)]
+pub enum GivenAnswer {
+    /// One of its answers, filled in (`session.answer`).
+    Filled(question::answer::Answer),
+    /// Just yes (`session.approve`): the daemon knows what that gives.
+    PlainYes,
+}
+
 /// A command from a native client, turned into pi RPC by the session task.
 #[derive(Debug, Clone)]
 pub enum ViewCommand {
@@ -155,14 +165,10 @@ pub enum ViewCommand {
     /// pi summarizes the conversation now (`session.compact`). Refused with [`COMPACT_BUSY`] while pi works or asks
     /// something: its `compact` aborts a running turn first. Answered once pi has it; how it goes shows in the view.
     Compact,
+    /// The user's answer to a question, checked against it.
     Answer {
-        request_id: String,
-        answer: Value,
-    },
-    /// A typed answer to a Piton question (`session.decide`).
-    Decide {
         question: String,
-        answer: Value,
+        answer: GivenAnswer,
     },
     /// pi's session name (`session.rename`).
     Rename {
@@ -316,10 +322,6 @@ pub enum SessionCmd {
     Processes(ProcessNews),
     /// Why the run ends needing the user, or that it doesn't after all.
     UserRequest(Option<user_request::UserRequest>),
-    /// pi closed its pending dialog with this title without an answer.
-    DialogClosed {
-        title: String,
-    },
     /// The account's rate limits changed: the task sends watchers the context when it changed.
     ContextLimits(Option<context::LimitsUse>),
     /// `[workspace.widgets.context.zones]` changed: the context window's use is zoned by these from now on.
@@ -348,11 +350,11 @@ pub enum SessionCmd {
         image: view::ImageId,
         reply: ViewReply,
     },
-    /// A pending dialog that is a file review, and the session's workspace, for its diff (`session.file_review`). The
-    /// diff is worked out by the caller, off the session's task.
+    /// The file changes an open question is about, and the session's workspace, for their diffs (`session.file_review`).
+    /// The diffs are worked out by the caller, off the session's task.
     FileReview {
-        dialog: String,
-        reply: oneshot::Sender<Result<(file_review::ReviewTitle, PathBuf), String>>,
+        question: String,
+        reply: oneshot::Sender<Result<(Vec<file_change::Proposed>, PathBuf), String>>,
     },
     /// An `edit` or `write` call's change, where its earlier version is, and the session's workspace, for its diff
     /// (`session.tool_diff`). The diff is worked out by the caller, off the session's task.
@@ -385,6 +387,21 @@ pub enum SessionCmd {
     StartQuestion {
         asked: crate::agent::session_starts::Asked,
     },
+    /// Code in pi's process asks to approve something (agent.sock): it waits its turn in the session's questions.
+    Approve {
+        request: crate::agent::approval::ApprovalRequest,
+        reply: oneshot::Sender<crate::agent::approval::ApprovalOutcome>,
+    },
+    /// Code in pi's process asks to save several files (agent.sock): it waits its turn in the session's questions.
+    Save {
+        request: crate::agent::save::SaveRequest,
+        reply: oneshot::Sender<crate::agent::save::SaveOutcome>,
+    },
+    /// A form the agent or other code in pi's process asks (agent.sock): it waits its turn in the session's questions.
+    Form {
+        asked: crate::agent::form::Asked,
+        owner: question::Owner,
+    },
     /// Updating the source's branch after shipping changes protected files (agent.sock): it waits its turn in the
     /// session's questions.
     SourceUpdateQuestion {
@@ -403,6 +420,11 @@ pub enum SessionCmd {
         /// The last look: the kernel's record had its time.
         last: bool,
         reply: oneshot::Sender<crate::agent::Failed>,
+    },
+    /// A bash call's command ended: what its result tells the agent besides the output.
+    Told {
+        call: String,
+        reply: oneshot::Sender<Vec<String>>,
     },
     /// A refusal the kernel recorded for this session's sandbox.
     Refusal(crate::daemon::Refusal),
@@ -548,8 +570,8 @@ pub struct Shared {
     pub status: SessionStatus,
     /// Why pi is being stopped, or was.
     pub stopping: Option<StopReason>,
-    /// The ids of the dialogs that wait for the user.
-    pub dialogs: Vec<String>,
+    /// The ids of the questions the user saw and hasn't answered.
+    pub questions: Vec<String>,
     /// Unix milliseconds of `status`'s last change, or the launch.
     pub active_at: u64,
     pub clients: usize,

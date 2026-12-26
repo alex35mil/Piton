@@ -229,6 +229,11 @@ impl Protected {
             })
     }
 
+    /// Whether `path` (canonical) is in the workspace's checkout.
+    pub fn in_checkout(&self, path: &Path) -> bool {
+        strictly_under(path, &self.checkout)
+    }
+
     /// What the file at `path` (as reached: a linked file by its link) controls.
     fn controls(&self, path: &Path) -> Controls {
         let name = path
@@ -389,7 +394,8 @@ pub fn fixed_entries(paths: &[PathBuf]) -> Vec<PathBuf> {
     entries
 }
 
-fn folded(path: &Path) -> PathBuf {
+/// `path` to compare without case.
+pub(super) fn folded(path: &Path) -> PathBuf {
     PathBuf::from(path.to_string_lossy().to_lowercase())
 }
 

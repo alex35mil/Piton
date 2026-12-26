@@ -176,7 +176,7 @@ public struct LongConversation: Sendable {
                 ]),
                 "thinking_level": .string("high"),
                 "queue": .object(["messages": .array([])]),
-                "dialogs": .array([]), "questions": .array([]), "run": run,
+                "question": .null, "run": run,
             ])
     }
 

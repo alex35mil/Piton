@@ -16,8 +16,8 @@ export interface Address {
 /** What the user can do from a notification. The relay passes it on; the app acts on it. */
 export type Action =
     | { kind: "reply" }
-    | { kind: "answer"; dialog: string }
-    | { kind: "confirm"; dialog: string }
+    /** A plain yes to a question, by its id. */
+    | { kind: "approve"; question: string }
     | { kind: "open" }
 
 export type Push =
@@ -80,9 +80,8 @@ function parseAction(value: unknown): Action | undefined {
         case "reply":
         case "open":
             return { kind: value.kind }
-        case "answer":
-        case "confirm":
-            return isText(value.dialog) ? { kind: value.kind, dialog: value.dialog } : undefined
+        case "approve":
+            return isText(value.question) ? { kind: value.kind, question: value.question } : undefined
         default:
             return undefined
     }

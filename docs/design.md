@@ -83,8 +83,8 @@ The binary's crate (`cli/`) is one module per concept. Each module's `mod.rs` is
 - `agent/`: the bridge between a sandboxed agent and the daemon: which files are protected and their Seatbelt rules
   (`protected`), the channel's contract (`channel`: callers, tokens, requests) and its transport `agent.sock`
   (`socket`) and Rust client (`client`), the answers approval-gated requests share (`answer`), a protected write asked
-  of the user (`write`), bash calls the daemon runs (`run`) and the per-command grants it matches (`command`), the block
-  question (`block`, `question`), and `open` (`open`).
+  of the user (`write`), bash calls the daemon runs (`run`) and the per-command grants it matches (`command`), the
+  questions about a command (`command_question`), a blocked process, and a connection (`block`), and `open` (`open`).
 - `project/`: a workspace's source or worker relation, and worker clones.
 - `integrations/`: the external programs piton runs (mise, fnox, tailscale) and whether each is used.
 - `tracker/`: a workspace's tracker read for the creation route ("Tracker issues").
@@ -483,8 +483,9 @@ says "worker".
     checked out changes no file). Nothing changes before the answer. Creating refuses with `protected_files_update`
     (the new worker is removed): `into` names the checkout (`{kind: "new_worker", source, worker}`), with `upstream`,
     the `target` commit, and the `files`; the client asks and retries with `--approve-protected-files <target>`. The
-    source's update asks in the session that shipped (`agent/source_updates.rs`): write these files, or leave the
-    checkout as it is. An approval of a commit the remote has since moved past asks again.
+    source's update asks in the session that shipped (`agent/source_updates.rs`), an approval with a choice: write these
+    files, or leave the checkout as it is, and the run goes on either way. Denying leaves it too, by the rule every
+    denial follows ("Denied without a reason, the run stops"). An approval of a commit the remote has since moved past asks again.
   - Approved, the daemon writes exactly the approved files itself: each path's blob from the target commit (by hash,
     with its mode), or its removal, through the no-follow writer protected writes use, staged with `git update-index`.
     Then the checkout or merge runs in the sandbox with every rule in place, finding those paths done. Nothing is
@@ -966,7 +967,7 @@ with the settings `state` answers:
   a new session's extensions before it answers `new_session`, and the chain records the rotation only after that
   answer; `chat.send` sends the prompt only once it has. Whether to add it is decided from the session's own entries.
 - **Essential memory** (every chat): read at each prompt into the `<piton>` section with each entry's id and source;
-  `remember` and `forget` follow the write mode (`always-ask` asks in a dialog; `manual` has no tools).
+  `remember` and `forget` follow the write mode (`always-ask` asks for an approval; `manual` has no tools).
 - **History** (rotating chats with search on): `history_search` and `history_read` over the ops above. The search
   matches words, not meaning (meaning-based search is #740).
 - **Role** (every chat, `role.ts`): a `<piton>` note on what the agent is for, by scope. The Assistant helps with
@@ -1043,7 +1044,7 @@ no agent request chooses it. The Assistant has no project and gets no tool (`not
   worker, else a new one; a prompt, the project's default checkout); and the limit. Nothing is asked about a start
   that can't be made.
 - **Permission:** `[sessions.permissions] start_session` (`ask` unset, `allow`, `deny`; nearest level wins; a
-  repository's committed `allow` only under trust). On `ask`, the agent's session asks (`Question::SessionStart`):
+  repository's committed `allow` only under trust). On `ask`, the agent's session asks (`Ask::SessionStart`):
   once, for this chat or for this session (kept by the daemon per starter until it restarts, so a chat's outlives
   rotation), always in this project or everywhere (saves `allow`), or deny. `session_start_permission {reason}` asks
   the same question with no start
@@ -1353,14 +1354,15 @@ Pi has one stdin, so the daemon multiplexes:
 - **Command ids:** each client's ids are rewritten to unique ids on the way to pi and restored on the way back, so
   responses reach only the client that asked. Events go to everyone.
 - **Writer:** updated on every steering command from any client.
-- **Dialogs:** Piton tracks every pending `extension_ui_request` (dialog methods) until a client answers, its timeout
-  passes, or pi exits. Answers after the first are dropped by Piton (pi ignores them anyway). A dialog answered on
-  another client stays open in pi.nvim until dismissed, since pi sends nothing when a dialog resolves. An abort cancels
-  the dialogs pi asked during the run, and any the run still asks before it settles: pi's abort waits for the run, and
-  the run for its dialogs. A dialog asked before the run stays, and so does a command's, through the run's end too: one
+- **Dialogs:** every `extension_ui_request` of a dialog method is one of the session's questions ("Questions" under
+  "The channel to the daemon"): it waits its turn there, and `rpc` clients get pi's record when it shows. It's open
+  until a client answers, its timeout passes, or pi exits. Answers after the first are dropped by Piton (pi ignores
+  them anyway). A dialog answered on another client stays open in pi.nvim until dismissed, since pi sends nothing when
+  a dialog resolves. An abort cancels the dialogs pi asked during the run, whether one shows, waits, or was pushed
+  aside, and any the run still asks before it settles: pi's abort waits for the run, and the run for its dialogs. A dialog asked before the run stays, and so does a command's, through the run's end too: one
   asked while pi runs a command (it answers the command's `prompt` when its handler ends) that isn't waiting for another
-  dialog already, or named just before on pi's
-  stream by the MCP extension (`piton:command_dialog`, private to the daemon), whose sign-ins outlast their command.
+  dialog already. Forms from code in pi's process follow the same rule, and say themselves whose they are (`form` under
+  "The channel to the daemon"). The run's approvals end with an abort too.
 - **Order:** each pi's stdout has one reader; every connection gets records in pi's order. Responses to other clients'
   commands are filtered out, never reordered.
 
@@ -1375,7 +1377,7 @@ task, so no live record is skipped or sent twice. Order:
 2. the in-progress assistant message: its `message_start` and `message_update` records so far;
 3. tools still running: each `tool_execution_start` and its `tool_execution_update` records so far;
 4. the latest `queue_update`;
-5. pending dialogs, each `extension_ui_request` with its original `id`;
+5. the dialog of the question that shows, an `extension_ui_request`;
 6. the latest `setStatus` and `setWidget` per key.
 
 pi.nvim holds these back until its `get_entries` response and deduplicates them against the snapshot, so with Piton
@@ -1468,9 +1470,8 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
   the same on every client, and what it's doing now: `{type: thinking}`, `{type: writing}`, or `{type: tool, name}`,
   from the newest running call, else the streaming message's newest block; or `{type: paused_for_edit}` while the agent waits for a steer's edit, see "The queue"), `compaction` (`{reason: manual|threshold|overflow}`, from pi's `compaction_start` until
   its `compaction_end`: the apps show it at the history's end, over the run's verb, since pi refuses a manual
-  compaction's prompts), pending dialogs (pi's `extension_ui_request` records; a file review also carries `review {path, language?}`, see
-  "Code highlighting"), and pending Piton questions (`questions`, typed; today the block question for a command,
-  `kind: "command"`, see "The block question").
+  compaction's prompts), and `question`, what the user is asked now (null when nothing), whoever asks: see "A question on
+  the wire".
 - **Window:** the items of the newest `limit` entries (default 50, max 200); `conversation.history` pages back the same
   way from `before`. An entry is what the apps draw as one unit (`cli/src/session/entries.rs`): a run of consecutive tool
   calls, with the silent agent messages among them (no non-empty text block, no error), is one; every other item is
@@ -1570,8 +1571,9 @@ One JSON object per line after the hello `{"protocol":"view","version":1,"client
 Pushed lines have no id: `sessions {sessions}` (after `sessions.subscribe`, then on every change),
 `snapshot {session, view, seq, items, has_more, state}`, `catch_up {session, view, seq, items, state}` (see
 "Resume" above), `change {session, seq, change}`, `context {session, context}` (what a watched live session's widgets
-show, see "Session widgets"), `notification {notification: {title, subtitle, body, payload}}` (to a Mac app that
-subscribed, while push isn't in use; `payload` is what a push carries, see "Notifications").
+show, see "Session widgets"), `notification {notification}` (to a Mac app that subscribed: `{kind: "show", title, subtitle,
+body, payload}` while push isn't in use, `payload` as a push carries it, or `{kind: "handled", host, session, at}` when a
+question it was told of closed; see "Notifications").
 
 Requests are taken in the order they arrive: what one does to a session (a message queued for pi, a watch) happens
 before the next is read, so a client's messages reach pi in the order it sent them. Replies come when each request's
@@ -1621,8 +1623,8 @@ arrive out of request order.
 | `conversation.history {session, before, limit?}` | `{items, has_more}`: items before item id `before` |
 | `session.tool_output {session, call_id}` | pi's full tool result, images as references |
 | `session.image {session, image}` | `{mime_type, data}`: one image's base64 data, by the id in its reference |
-| `session.file_review {session, dialog}` | `{path, language?, diff}`: a pending file review's diff, highlighted. `diff` is `{kind: "files", blocks, old, new}` (a diff) or `{kind: "hunks", hunks: [{removed, added}]}`, each side highlighted code. Refused when the dialog isn't pending or isn't a file review. See "Code highlighting" |
-| `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as `session.file_review`: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
+| `session.file_review {session, question}` | `{files: [{path, language?, diff}]}`: the diffs of the files a question would change, in its subject's order, highlighted. `diff` is `{kind: "files", blocks, old, new}` (a diff) or `{kind: "hunks", hunks: [{removed, added}]}`, each side highlighted code. Refused when the question isn't open or isn't about a change. See "Code highlighting" |
+| `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as one of `session.file_review`'s files: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
 | `session.files {session}` | `{root, files, truncated}`: the files of the session's checkout, from its top folder `root`: tracked and untracked, never ignored, at most 50,000. Refused outside a Git checkout, as the next three are |
 | `session.file {session, path, preview?}` | `{path, content}`: one of them, highlighted. `content` is `{kind: "text", language?, shown, more}` (`shown` is highlighted code; `more` counts the lines a `preview` left out: it has at most 1,000 lines and 256 KB of text) or `{kind: "unavailable", reason}`: `binary`, `too_large` (over 2 MB, or over 8 MB as a reply even without highlighting: a client's connection drops on a message over 16 MiB), `missing`, `outside` (its symlinks lead out of the checkout), or `unreadable`. A highlighted file over 8 MB as a reply comes plain. See "Code highlighting" |
 | `session.changes {session}` | `{root, unstaged, staged, truncated}`: the checkout's uncommitted changes, each `{path, status}`: `added`, `modified`, `deleted`, `untracked`, or `conflicted` (listed once, unstaged). A rename is a deletion and an addition. At most 50,000 in all |
@@ -1632,11 +1634,11 @@ arrive out of request order.
 | `session.abort {session}` | `{}` |
 | `queue.remove {session, message}`, `queue.switch {session, message}`, `queue.send {session, message}` | `{}`, or `{refused: {code}, message}` when it can't (`already_sent`, `sending`, `being_edited`). Switch moves it to the other lane's end; send sends it now, only while the agent is idle (a run of its own, which releases what an abort kept); while it works it's refused (`agent_working`), since the message goes at its boundary anyway. See "The queue" |
 | `queue.edit {session, message, draft}`, `queue.cancel_edit {session, draft}` | `{draft}`: the session's prompt box (its draft, under `draft`) with the message's text and images, or, on cancel, what the box had (and, while idle, what's next goes); `null` when empty. `{refused: {code}, message}` as above, or `other_editing` |
-| `session.answer {session, request_id, answer}` | `{}`; `answer` has pi's `value`, `confirmed`, or `cancelled`. Refused when already answered |
+| `session.answer {session, question, answer}` | `{}`; `answer` is `{answer, fields?, reason?}`: one of the answers the question offers, the value of every field that shows, and why, for a denial that takes a reason. Refused, with why, when it doesn't fit (the question stays), or when the question was answered or ended. See "A question on the wire" |
+| `session.approve {session, question}` | `{}`: a plain yes from a notification, the question's first answer with what its fields open with. Refused when the question needs more than a yes, or was answered or ended. See "Notifications" |
 | `credentials.list` | `{state: "fnox_off"}`, or `{state: "ready", secrets: [{secret, sessions}], sessions: [{session, title?, status}]}`: the secrets the live sessions' fnox proxies use. See "Credential proxy" |
 | `credentials.refresh {secrets, wait?}` | `secrets` is `{kind: "all"}` or `{kind: "named", names}`. `{state: "busy", sessions}` (some are busy and `wait` is false: nothing changed), `{state: "waiting", sessions}` (the daemon state shows it), or `{state: "done", restarted, failed}`. Refused when no session runs behind the proxy, none uses those secrets, another refresh waits or restarts, or clearing fnox's daemon fails |
 | `credentials.cancel` | `{}`; the waiting refresh is canceled. Refused when none waits |
-| `session.decide {session, question, answer}` | `{}`; a typed answer to a pending Piton question. The block question takes `{"once": "sandbox" \| "host"}`, `"deny"`, or `{"always": {runtime, scope: "project" \| "global", pattern}}`. Refused when already answered, expired, or invalid |
 
 A session's `project` is its source checkout, and its `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (not createdyet), or `{kind: "worker", name}` for a worker `<repo>.workers/<name>`. The daemon decides it the way it does for the
 sandbox (the worker's `agent.source` git config, accepted only for the `<repo>.workers/<name>` layout next to
@@ -1896,7 +1898,7 @@ spacing is the theme's (`prompt.padding` inside, `prompt.gap` between images, te
 select opens the same `PitonMenuList` the picker's ⌘K opens, drawn over the whole window above the control
 (`WindowMenu`), on its current value with a check at the row's end. A shortcut opens it at the same control as a
 click or tap. The menu follows the control when it moves, without resetting the selected tab or search. When focus
-comes back to the box (a menu closed), its caret is where it was, not all the text selected. Return (`prompt.send_or_steer`) sends, steering while the agent works; Option+Return (`prompt.send_or_follow_up`) sends, as a follow-up while it works; Shift+Return breaks the line. A queued message open in the box ("The queue") shows an "Editing a queued steer" or "follow-up" bar with Cancel above its text. A box is `enabled` or `disabled`: a disabled box keeps
+comes back to the box (a menu closed), its caret is where it was, not all the text selected. Return (`prompt.send_or_steer`) sends, steering while the agent works; Option+Return (`prompt.send_or_follow_up`) sends, as a follow-up while it works; Shift+Return (`prompt.insert_newline`) breaks the line. A queued message open in the box ("The queue") shows an "Editing a queued steer" or "follow-up" bar with Cancel above its text. A box is `enabled` or `disabled`: a disabled box keeps
 its text, dimmed, and takes no input. On the Mac an enabled box holds keyboard focus whenever no modal is open: it
 takes it as its screen appears (switching to a session, a new session with or without a prefilled prompt) and back
 when the last modal (the palette, a picker, a sheet, a dialog) closes, when a click on the session list's empty
@@ -1904,6 +1906,45 @@ area moves focus to the list, and when its window becomes key again (back from a
 is open or another field (a question's pattern) is being edited; on iOS the keyboard comes up on a tap. A prompt
 longer than the box's line limit scrolls with the trackpad and the mouse wheel while the pointer is over it, and a
 scroll over a prompt that fits goes on to the conversation.
+
+**Typing elsewhere goes to the box** (`PromptTyping`, on the Mac). Text selected in the conversation takes the focus, so ⌘C copies it;
+what's typed or pasted next goes to the prompt box in front, the caret with it, where the caret was. Where the focus is
+decides (`KeymapContext.typing`): a context's typing is its own (`here`: a picker's search, a question's reason), the
+box's (`prompt`), or no one's (`nowhere`: a question's rows, the Inspector). A new area that's typed in (a terminal, a browser) says `here`.
+The keymap comes first, and ↩, ⇥, ⌫, Esc, the arrows, and shortcuts other than ⌘V stay where they were pressed. The keys that
+arrive before the box has the caret are held and sent again in order, so an input method, a dead key, and pasted images
+work as if they were pressed in the box.
+
+**The question over the box** (`QuestionCard`, #321). What a session asks ("A question on the wire") shows as one card between
+the conversation and the prompt box, the same for every kind:
+
+- **Names are code:** what a title or a label has in backticks (a tool, a file, a host) shows as inline code
+  (`PitonInlineText`); a notification drops the marks.
+- **What it shows:** how many wait and the time left; the question; the agent's words ("From agent"), a block set apart and never folded; the subject; notes (before
+  a diff, which can be long) and lists, folded unless a yes approves them; then the answers. The title and the answers stay
+  in place and the rest scrolls. The card is never taller than the room above the box; when the title and the answers
+  alone don't fit there, all of it scrolls. Red is only for losing work.
+- **Two arrangements** (`OpenQuestion` in PitonKit, over `QuestionForm`). A **form** (text, boxes, settings) is fields over buttons, placed
+  as a dialog's (at the trailing edge, the one that says no first, the form's own last): the keys move over the fields only, and ↩ sends from any of them; with something missing it goes there instead, and opens
+  its options when it's already there. A **list** (an approval, a question that's one choice, a choice's options) is rows to choose
+  from, its answers numbered: ↩, a click, or the number chooses one. The first field or answer is selected as it opens, or
+  the chosen or recommended option. So ↩ alone gives an approval's first answer, also one that loses work, which is red.
+- **Fields:** a choice of two or three short options is a switch; any other is a row with its value, whose options open in a step
+  inside the card. Always allow opens a step with what it saves; a denial that takes a reason is two
+  answers, each saying what it does: Deny, which stops the run, and Deny with a reason, whose step's text the agent goes on with.
+  A page to open (a sign-in) is the first row: ↩ or Space opens it, every time, and goes on to the next field; ⌘C copies its address. With no fields the page and the answers are a list.
+- **Keys** (the Mac, an iPad with a keyboard): Space ticks a box, flips a switch, or opens a row's list, and never answers; →
+  goes into a list and ← back out; R flips the one switch from any row; ⌃C gives the answer that says no, from a step or a text too; Esc goes back a step.
+  In a text, what sends and what breaks the line are the prompt box's own bindings (`ActionHandler.textKey`), so
+  rebinding them changes both. The buttons and a line under the answers show the keys that work now. By touch the first
+  answer and the refusal are large buttons, and while the on-screen keyboard is up the rest fold into More Answers.
+- **It takes the keys as it appears, unless the box holds text or images,** so it never interrupts writing; then ⇥ or a click
+  moves them there. The box gives up its focus, as under the Inspector, and gets it back with a click or the last answer
+  (`ActionHandler.answering`). No key goes back to it: while a question waits there's nothing to send that answering it
+  doesn't come before. For its first 0.4 s a question takes no answer, by key or touch, and a held ↩ never gives one: what's
+  pressed as it appears was meant for what came before.
+- **A question that an approval pushed aside** comes back as the user left it: the store keeps each open one by its session and
+  id (`Store.openQuestion`), and starts over when what it asks changed.
 
 Window layout (`SessionLayout`): the session list is the split view's sidebar at the window's left edge. Beside it,
 the conversation and the prompt box keep to one conversation column, at most `[workspace.conversation] max_width` wide (the host's
@@ -2254,9 +2295,10 @@ operators, or punctuation uncaptured, or captures them too broadly, Piton adds i
 - **Bounds:** code over 2 MB, or that takes over 2 s, comes back plain. A grammar is loaded on first use (Swift's takes
   about 180 ms). All of it runs on blocking threads, never a session's task, and results are cached by content
   (16 MB of code). The apps cache replies too, and ask once per finished block.
-- **File reviews:** a pending dialog in pi's file review format (pi's `write` and `edit` reviews, the daemon's
-  protected writes) carries `review {path, language?}` in the session state, so the apps show it without parsing its
-  title. `session.file_review` returns its diff:
+- **File reviews:** a question about a file's change (an approval of pi's `write` or `edit`, the daemon's protected writes)
+  has the subject `{kind: "changes", files: [{path, language?, notes?}]}`, with one file; only `rpc` clients get pi's file
+  review format. A save's has several ("Saves" under "The channel to the daemon"). `session.file_review` returns each
+  file's diff:
   - `files` when both versions of the whole file are known: a protected write's `current`, or the file read from the
     session's workspace (resolving symlinks; nothing outside it is read) that a write replaces or an edit applies to
     exactly (each `oldText` found once in the LF-normalized file, none overlapping, as pi's edit tool matches). Each
@@ -2277,15 +2319,16 @@ operators, or punctuation uncaptured, or captures them too broadly, Piton adds i
   beside the text, folded gaps (a bar across the code with how many lines it stands for), and sideways scrolling. A selection spans the whole file or diff; numbers, markers, and
   gaps are never part of it or of a copy. Tool diffs and the file review card use PitonUI's `PitonCode`; a message's
   code block is drawn natively inside the message's text (`CodeBlockView`). PitonKit's `CodeRow` turns highlighted code or a diff into its rows.
-  - What scrolls down (a file, a diff, the explorer's preview, the file review card) lays out and draws only the rows in
+  - What scrolls down (a file, a diff, the explorer's preview) lays out and draws only the rows in
     view, so opening and scrolling cost the same at any length: `CodeRowMap` knows every row's place from its kind alone,
     `CodeColumn` lays a line out with Core Text when it comes into view, and `CodeCanvas` is the scroll view, AppKit's or
     UIKit's, of one column or a diff's two. It has its own selection, copy, and accessibility (`CodeSelection`; on iOS the
     system's selection over `UITextInput`). Only the longest lines by their bytes are measured up front, so a line that
     turns out wider widens the column when it's reached.
-  - What's as tall as its lines (a message's code block, a tool call's output and diff, a diagram's source) is one TextKit
-    2 text view (`CodeText`). Rows are as tall in both.
-  The file review card shows the path at once and the diff when it arrives; Accept and Reject work while it loads or
+  - What's as tall as its lines (a message's code block, a tool call's output and diff, a diagram's source, a change a
+    question is about) is one TextKit 2 text view (`CodeText`). Only the last wraps its long lines: it's approved, so it
+    has to be read whole. Rows are as tall in both.
+  A question about a change shows its path at once and the diff when it arrives; its answers work while it loads or
   when it fails.
 
 ### Remote access (tailnet WebSocket)
@@ -2350,8 +2393,7 @@ Every connection starts with a hello declaring its protocol:
     `session.create`, `session.retry`, `session.resume`, `session.discard`, `session.rename`, `session.mark_unread`, `session.stop {id}`;
   - `session.watch {id, from?}` → snapshot (or a catch-up) + changes, `session.unwatch`, `conversation.history {id, before, limit}`;
   - `session.send {id, message_id, text, images?, mode: prompt|steer|follow_up}`, `session.abort {id}`,
-    `session.answer {id, requestId, value|confirmed|cancelled}`, `session.decide {id, question, answer}` (a Piton
-    question's typed answer);
+    `session.answer {id, question, answer}`;
   - `workspaces.tree`; `presence {user}` (`{at: session}` or `{left: {idle_ms}}`), `devices.register {device, address}`, `devices.unregister {device}`
     ("Notifications").
 
@@ -2368,7 +2410,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 
 | Trigger | Text | Sent |
 | --- | --- | --- |
-| A dialog shows | what it asks | always |
+| A question shows for the first time, or comes back asking something else | its title, what an answer would lose, the asker's reason, its subject, what else a yes approves, its notes, and its link | always |
 | A run settled that said why it needs the user | what for, its headline, and its context (or the reply) | always |
 | A run settled, its reply closing with a question | that paragraph, then the reply | always |
 | A run settled otherwise | the reply | the user sent something it answered |
@@ -2380,6 +2422,10 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 
 - **A reply** is its text without Markdown marks, up to 1,000 characters. The title is the session's; the subtitle the
   project and the item's reference.
+- **A question's text** is cut at its end like any other, and shows that it is. What it can't lose comes first: the
+  title, which says when a command runs on the host, and what would be lost, a list of up to 500 characters with how many
+  more there are. The files a yes writes are named as far as they fit, the ones with a warning first, then how many more there
+  are. The asker's reason is at most 300, so what a yes approves shows after it.
 - **Work an agent drives is quiet:** a session another agent started finishes without a notification, unless it asks
   something. An Epic's or a parent Task's chat it started counts too. The first prompt says who sent it
   (`session::SentBy`), and a message from the user makes the run theirs.
@@ -2388,7 +2434,8 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   Task's plan, submit, and ship gates, and a parent's plan once its review ends. A session has one, the last said. It's
   told when the run settles, and goes when the user sends something, when the run goes on into another, or when the
   workflow passes the gate in the same run ("ship it" submits and ships). It asks nothing, waits for nothing, and
-  approves nothing. A question with choices is #338's.
+  approves nothing. A question that a few concrete answers settle at once is the `ask` tool's ("Forms" under "The channel
+  to the daemon").
 - **Never sent:** a run the user aborted, a session they stopped (while it started too), a restart, a shutdown.
 - **A run is settled** when no other starts within a second: a message handed over as it ends starts the next at once.
 - **An exit** waits 10 s, the window in which a logout or a restart of the Mac ends pi before the daemon.
@@ -2399,7 +2446,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 - **The user seems to be there** while an app shows the session in use (`presence`, until the app says otherwise or its
   connection ends), or a `piton attach` client sent it something in the last 2 minutes. Being in another session doesn't
   count. What happens then is held (`notifications/held.rs`), in memory: each open question, and the newest of the rest. Leaving the
-  session doesn't deal with a question (a dialog), only an answer does. For anything else, what decides is whether they
+  session doesn't deal with a question, only an answer does. For anything else, what decides is whether they
   used the device after it happened, not why the session left the screen, since another app can take the front with nobody
   there:
   - They answer it or send the session something: dropped.
@@ -2411,7 +2458,11 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 - **Dealt with:** when the user opens the session, sends it something, or answers it anywhere, the other devices get a
   silent push that takes the notification back. What's unread is kept in the state database, so a restart neither forgets
   it nor has an app drop it. Best effort: iOS may delay or drop silent pushes, so
-  `devices.register` also answers with the sessions still open, and the app removes the rest.
+  `devices.register` also answers with the unread sessions whose notification still stands, and the app removes the rest.
+  An answer to a question that isn't open any more deals with nothing: the session may have asked something else since.
+- **A question that closes without an answer** (it timed out, its run ended, the session stopped) or comes back asking something
+  else takes its notification back the same way, and the session stays unread: the user hasn't seen what happened. Which
+  ones closed is kept in memory (`daemon/notifications.rs`).
 - **Unread:** a session where one of these happened and the user hasn't opened, answered, or written to it since, on any
   device (`state/unread.rs`, `SessionEntry.unread`). Kept whether or not push is on or a device was told, so the
   session list always marks it. The user can mark one again to keep it for later (`session.mark_unread`), with no
@@ -2452,12 +2503,17 @@ what only its delegate hears):
   gone).
 - **On a Mac,** a push shows while Piton is closed too, and a click opens it, with a window when none is open. A
   silent push reaches only a running app; the rest go at its next connection. What the app shows itself needs it running,
-  offers the same actions, and goes once the session list no longer marks its session unread.
-- **Actions:** Reply (or Answer, for an `input` dialog) with text, Yes and No for a `confirm`; every other dialog opens
-  the app. All need the device unlocked: a reply such as "ship it" approves a merge.
+  offers the same actions, and goes once the session list no longer marks its session unread, or its question closed.
+- **Actions:** every approval has Yes and Go to Chat, whatever its length; any other question only Go to Chat, which opens
+  the session; a run that settled has Reply. There's no No: a denial takes a reason, given in the chat. All need the device
+  unlocked: a yes runs a command, and a reply such as "ship it" approves a merge.
+- **Yes** (`session.approve`) names only the question. The daemon knows what it gives (`Question::plain_yes`): the
+  approval's first answer as it was asked, so on the host when that's what was asked. It never gives an answer that saves
+  a rule or an entry (a file change's yes writes its files), and a question with something left to choose has no Yes. pi's own `confirm` is the one question that isn't an
+  approval and has it. A late one is refused, and a notification says so.
 - **A reply without the app:** iOS starts the app with no window, so the store belongs to the app (`Connection`), not to a
   view. A message goes through the outbox, so one the Mac can't take yet goes when the app opens, and a notification
-  says it's waiting. (Piton Dev keeps no outbox on a device, and says it wasn't sent.) A dialog's answer is never kept: the
+  says it's waiting. (Piton Dev keeps no outbox on a device, and says it wasn't sent.) A yes is never kept: the
   question may be gone.
 - **Another host's** notifications, from before the address changed, do nothing but say so.
 
@@ -2596,7 +2652,8 @@ parse error) shows as code with a short note after its label. Neovim shows the s
 
 The Inspector: one part of a session looked into on its own, in a view that takes the whole window: the sidebar is
 hidden and the conversation is under it, still watched (`SessionInspector`: the session and what it inspects: a
-diagram, or a file of the session's checkout, `InspectedFile`). It's pushed on the detail column's navigation
+diagram, a file of the session's checkout, `InspectedFile`, or the whole diffs of the change a question is about, whose
+long lines wrap). It's pushed on the detail column's navigation
 stack, so the system's back closes it (iPhone's button and edge swipe), as do its bar's back button, Esc, and ⌘W;
 showing another session closes it too. Its bar (on the Mac the window's top row, level with the traffic lights) has a
 quiet back button, then the kind's own: a diagram has its switch in the window's middle (Diagram | Source, ⇥) and its
@@ -2801,9 +2858,11 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘U open its
   model control and file picker as a click does, and Change Model and Change Thinking Level, unbound, open the model
   control in Main's lists; Select Images ⇧⌘I focuses its images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
-  Change Runtime ⇧⌘R). Other contexts are the Inspector's, one for each kind it shows (`diagram`, and `explorer` for a file: its own name is
+  Change Runtime ⇧⌘R). `question`, also under `conversation`, is the question's while it has the keys, and `question_rows` inside
+  it while none of its text fields is typed in, so its keys can be letters and digits. Other
+  contexts are the Inspector's, one for each kind it shows (`diagram`, `explorer` for a file, and `changes` for a question's: its own name is
   internal, so no key or label says it), active while it shows whatever focus says. Each kind has its own form of the shared
-  actions, with the same keys (`SessionInspector.Actions`: close on Esc, the other view on ⇥; ⌘W closes it, and on the Mac
+  actions, with the same keys (`SessionInspector.Actions`: close on Esc, the other view on ⇥, where there's one; ⌘W closes it, and on the Mac
   ⌘C copies what it shows unless text is selected (then the Edit menu copies the selection), both before the window and
   Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
@@ -2852,11 +2911,15 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   or Follow Up ⌥↩ (`send_or_follow_up`), and Edit Last Queued Message ↑ (`edit_last_queued`), which runs only in an empty box
   with a queued message to open: otherwise ↑ goes on to the box (the caret). Cancel Editing Queued Message Esc
   (`cancel_edit`) runs only while a queued message is open in the box, as its Cancel does: otherwise, or while an input
-  method composes, Esc goes on to the box. These two are the actions whose keys do. Shift+Return breaks the line and
-  isn't an action.
+  method composes, Esc goes on to the box. These two are the actions whose keys do. Insert New Line is
+  ⇧↩ (`insert_newline`), in a question's text too.
   In `conversation` (so from its prompt box too), scrolling the conversation on screen: 15 lines up and down ⌥⌘↑ and
   ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B. ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
+  Answer Question ⇥ there too, only while the session asks something; in `question`, the rows ↑ and ↓ or ⇧⇥ and ⇥,
+  Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page
+  Down); in `question_rows`, Send or Choose ↩, Toggle or Open Space, Open and Leave List → and ←, and the answers by
+  number, 1 to 9.
   In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, and Change Project ⌘O; ↩ in `session_picker`. In `project_picker`, a project's
   Choose Project ↩, Empty Prompt in New Worker ⌘↩, in Source ⌥↩, Pick Tracker Issue ⌃↩, Empty Prompt in
   Existing Worker ⌥⌘↩, and Select Parent Folder ←; a folder's Open or Close ↩, Open →, Close ←. In `tracker_picker`, a new
@@ -3559,11 +3622,11 @@ Changes are gated where they're written:
 2. **Writes through the daemon.** `write`, `edit`, and project setup write protected files through one operation in
    the pi package. In every session the daemon launched, sandboxed or on the host, it sends the path and contents
    as a `write` request ("The channel to the daemon"); the daemon checks the path, shows the confirmation with the diff in the apps
-   and in pi.nvim (as an extension dialog it inserts), and writes only on approval. The agent can request but never
+   and in pi.nvim (in pi's file review format), and writes only on approval. The agent can request but never
    approve: answers come only from clients. A request waits its turn in the session's questions ("Questions" under
    "The channel to the daemon"); it ends when the agent stops waiting, its run ends, or `approvals.timeout` passes.
-   Every protected write asks, and its diff is against the file as it is when the question shows. The dialog carries the file's current content, so the
-   apps show a diff without reading the file. Its `prompt` says what the file controls, since the diff is the user's
+   Every protected write asks, and its diff is against the file as it is when the question shows. pi.nvim's dialog carries the file's current content, so it
+   shows a diff without reading the file. The question says what the file controls, since the diff is the user's
    only check: "can loosen the sandbox" (the global `config.toml`, any `config.local.toml`), "runs code in every
    session" (an agent directory's `extensions/`, `npm/`, `git/`, `bin/`, `settings.json`, `trust.json`, `mcp.json`; a
    project `.pi/`'s extensions, settings, and MCP servers; `config.host.toml` and its local file; a level's
@@ -3574,6 +3637,8 @@ Changes are gated where they're written:
    sandbox.
    Only a pi running outside Piton (no channel) has the permissions extension ask itself and write directly,
    whatever `defaultMode` or auto-accept says.
+   Code in pi's process can write several files with one approval, protected ones included ("Saves" under "The channel to
+   the daemon").
 3. **Deletes and renames through the daemon.** The permissions extension's `delete_protected_file {path}` and
    `rename_protected_file {from, to}` send `delete` and `rename` requests; they're registered only in a session the
    daemon launched, and no permission rule or session runtime applies to them, so the daemon's question is the only one.
@@ -3582,10 +3647,9 @@ Changes are gated where they're written:
    ends protected and a destination that doesn't exist: it never replaces, creates the destination's missing folders,
    and removes the source's emptied ones. With only one end protected it's refused with the way out that works: into
    protection, write the destination and remove the source with bash; out of it, copy with bash and delete the source
-   with `delete_protected_file`. Each walks its paths without following symlinks, as a write does. The dialog is a
-   `select` that says what happens (`delete (protected): <path> (<what it controls>)` and the file's size or the
-   link's target; `rename (protected): <from> → <to> (…)`, with the destination's label first, since it's what the
-   file will control). When a sandboxed `rm` or `mv` is denied on a protected file, the hint names the tool for it.
+   with `delete_protected_file`. Each walks its paths without following symlinks, as a write does. The question names
+   the path (both, for a rename), what the file controls (for a rename the destination's first, since it's what the file
+   will control), and for a delete the file's size or the link's target. When a sandboxed `rm` or `mv` is denied on a protected file, the hint names the tool for it.
 
 A rejected change never reaches disk. Limits: shell writes in host sessions aren't gated (as in Claude Code without
 its sandbox); the rule is macOS-only. Codex and Claude Code don't need step 2 because they sandbox each shell command and run their
@@ -3647,6 +3711,8 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | --- | --- | --- | --- |
 | `facts` | pi, a process pi started, a bash call | no | — |
 | `write` | pi | yes (diff) | once |
+| `approve` | pi | yes (what the caller is about to do), unless the user approved the same for this session | once |
+| `save` | pi | yes (every file's diff), unless every file has its content already | once |
 | `config_set` | pi, a process pi started | yes (the diff the daemon plans), unless nothing changes | once |
 | `delete`, `rename` | pi | yes (what it does) | once |
 | `run` | pi | for a rerun, or a widened or host run from pi's process | once |
@@ -3661,7 +3727,8 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `process_stop` | pi | no | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
-| `mcp_servers`, `dialog_closed` | pi | no | — |
+| `mcp_servers` | pi | no | — |
+| `form` | pi | yes, and it approves nothing | — |
 | `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `tracker_item_phase`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
@@ -3750,29 +3817,132 @@ one it doesn't offer can't be built.
   not `agent_end` (retries, compaction, steering, and follow-ups continue after it). A kind offers one, never both.
 - **For this session:** until the session ends; nothing saved.
 - **Always:** saved where the kind says, only for kinds that have a saved form.
-- **Deny.**
+- **Deny,** with the user's reason, which reaches the agent in the result of the call it's about. A connection's goes in
+  the result of the command that made it (`note`, kept on the call until it ends), or, when no running command did, as a
+  queued message of the user's that joins the run.
+- **Denied without a reason, the run stops** (`session/task/asking.rs`): the daemon sends pi an abort, for every approval
+  and from either protocol, so no caller has to. With no run going on it only refuses. An empty reason, a dismissed dialog,
+  and a review rejected without notes are all denials without one; a timeout isn't a denial.
 
-**Questions** (`session/questions.rs`, #416). Every question a session asks the user is one value of one sum type:
-a protected write, delete, or rename, a block question (the agent's rerun or Piton's own), a process question, a network question, a
-worker question, or a lift. The session holds one showing and the rest in one queue, in arrival order across kinds,
-with one path to show, answer, show again, settle, and expire; nothing is refused because another question is open.
+**Approvals from pi's process** (`agent/approval.rs`, `pi/extensions/__lib/approval.ts`). Code there asks the user to approve
+what it's about to do, and does it itself: the permissions extension for a call its rules ask about and for a file review, a
+chat's `remember` and `forget`.
 
-- **Per kind**, a question supplies only its dialog, how its answer is read, its timeout, what it does when it ends
-  unanswered, and whether its asker stopped waiting (its connection closed). Approvals (writes, block questions,
-  network questions, worker questions, lifts) end after `approvals.timeout`, counted from when they're first shown and
-  kept when they show again (a next stage, "Choose an answer below"); the action doesn't happen and the asker is told.
-  Process questions are notices: nothing waits on them, so they never time out.
-- **pi's dialogs take the slot too.** A question waits while a dialog of pi's own is pending (a file review, an
-  extension's prompt), and shows once it's answered or expires. The replay records whose each pending dialog is, pi's
-  or the session's (`replay::Owner`). A dialog pi opens while a question shows still appears; pi can't be held back.
+- **`approve {title, asker, subject, notes?, details?, allow?, session?, always?}`**: `subject` is a `command`, a `tool_call`,
+  a `host`, a `text`, or a `change` (pi's `write` or `edit`: `toolName`, `toolInput`), which `rpc` clients get as pi's file
+  review. `asker` is the agent or an extension, never Piton. `allow` names the first answer.
+- **`session {key, label}`** offers "for this session". The session keeps the key, which only the caller reads, until its pi
+  ends, and approves later requests with it without asking, one waiting already included.
+- **`always`** (`{commands}` or `{rules}`) offers to add allow rules to `[tools.permissions]`, one text to edit for each and at
+  most five: the caller names it only where such a rule would end the question. The daemon refuses a rule the extension
+  couldn't read (`PermissionRule`), since one of those blocks every tool.
+- **It answers** `approval` with an `outcome`: `approved`; `applied {content?, notes}`, a change pi.nvim wrote itself as the user
+  accepted it, so the caller doesn't; `denied {reason?, notes}`; or `not_answered {reason}`. Or `ended`.
+
+**Saves** (`agent/save.rs`, `pi/extensions/__lib/save.ts`). Code in pi's process asks to write several files with one
+approval, such as what project setup saves. The daemon writes them all or none.
+
+- **`save {title, asker, files: [{path, content}]}`**: `title` is one line of at most 200 characters, and each path is absolute,
+  resolved as a protected write's is. A file is a protected one, or another in the session's checkout that the session may
+  write itself: in a sandbox its policy decides (`Policy::decide`), so the user's own `"deny"` and `"read"` entries, credentials,
+  and Git's hooks and configuration stay closed. One file that isn't refuses the request, unasked.
+- **The diffs** are made once, as the request arrives, not each time the question shows: a yes is always to what the user
+  saw. A file that already has its content is left out; when that's all of them, nothing is asked. Each file's note says what
+  it controls.
+- **A yes** checks that every file still is what its diff was made from, then writes them, each checked again just before its
+  own write. When one can't be written, the ones before it are put back: the earlier content with its permissions, or
+  removed when it was new. One somebody changed since its write is theirs, and stays.
+- **`rpc` clients** get one `select` with every diff as text, for a single file too, never pi's file review: pi.nvim writes a
+  reviewed file as the user accepts it, before the others are decided.
+- **It answers** `save` with an `outcome`: `saved {files}`, `denied {reason?}`, `changed {files}` (nothing was written),
+  `failed {file, reason, left}` (`left` couldn't be put back), `refused {reason}`, or `not_answered {reason}`. Or `ended`.
+
+**Questions** (`session/questions.rs`, #416). Everything a session asks the user is one value of one sum type (`Ask`):
+a protected write, delete, or rename, a save of several files, a command (the agent's rerun, Piton's own, or a run from pi's process), a blocked
+process, a connection, a worker operation, a session start, the source's update after shipping, a lift, anything else code in pi's process asks to approve, a form, or a dialog of pi's own. The session holds the one
+showing and the rest in one queue, with one path to show, answer, settle, and expire; nothing is refused because another
+question is open.
+
+- **Classes** (`question::Class`) decide the order and the timeout:
+  - **Approvals** (everything of the daemon's but a blocked process) pause an action. They end after
+    `approvals.timeout`, counted from when they first show; the action doesn't happen and the asker is told.
+  - **Input questions** (forms and pi's dialogs) wait for what the user says. A form has no timeout, a dialog of pi's only
+    the one pi gave it.
+  - **Notices** (a blocked process): nothing waits on them, so they never time out.
+- **The order:** approvals, then input questions, then notices, each in the order they were asked. A question takes the
+  place of a showing one of a later class, so an approval never waits, unseen and with no deadline running, behind
+  something that doesn't time out. The one pushed aside comes back in its turn with its id, its deadline, and as far as
+  its steps got, and can still be answered meanwhile: an answer names its question. When what it asks changed meanwhile, it
+  keeps only its deadline.
+- **Per kind**, `agent/` says what's asked (a typed `Question`) and what an answer means; the queue asks only what
+  happens when it ends unanswered and whether its asker stopped waiting (its connection closed).
+- **Whose it is.** Each records whether the run asked it. When the run settles or is aborted, everything it asked ends wherever
+  it is, showing, waiting, or pushed aside, and its asker is told, since pi waits for the code that asked; what the run
+  still asks after an abort ends at once. A process or network question stays, under a new dialog for `rpc` clients once
+  the run settled ("Multiple clients on one session").
 - **Ending unanswered.** A waiting question whose asker stops waiting is dropped without showing; the showing one ends
-  and its dialog closes in every client (`SessionCmd::Settle`, sent when the asker's wait ends). When its dialog
-  leaves with the run (pi's `agent_settled`), an approval is refused and the agent told; a process or network question
-  goes back to the front, to show again.
+  and closes in every client (`SessionCmd::Settle`, sent when the asker's wait ends).
 - **Network questions** gather every held connection to the same destination, showing or waiting; one answer settles
   them all. A connection the gate let go is dropped from its question.
-- Typed answers from `view` clients (`session.decide`) take the showing block question by its typed id; answering
-  either rendering closes both.
+
+**A question on the wire** (`session/question/`). Every kind becomes one typed value the daemon owns, rendered for each
+connection by the protocol its hello chose, so the view protocol isn't shaped by pi's dialogs. It holds everything a
+client shows, so a client decides nothing.
+
+- **What it holds:** `id` (the same for as long as it asks the same: one that comes back asking something else has a new one, so an
+  answer is always to what the user saw), `class`, `title` (one line), `asker {kind: agent|piton|extension,
+  reason?}`, `subject?` (`command`, `changes`, `host`, `tool_call`, or `text`), `notes [{text, tone:
+  plain|warning|loss}]`, `details [{title, lines, role: context|approved}]` (folded, except what a yes approves, which every client shows whole), `link?`, `fields`, `answers`, `deadline?` (Unix ms), and
+  `waiting`, how many are behind it. Empty lists are left out.
+- **Fields** `{id, label, kind}`: a `choice` (options, `chosen`, `own` when the user can type an answer), `choices` (any
+  number), `text`, or `settings` (several choices with their values chosen). An option **reveals** what shows while
+  it's chosen: another title, notes, details, further fields, and what an "always" saves, as the file and the entry in
+  parts, so a client shows the exact entry as the pattern is edited.
+- **Answers** `{label, answer}`: `once` (`loses_work`), `until_settled`, `session`, `always` (with `fields` of its own),
+  `deny` (`reason` when it takes one); `yes`, `no`, `send`, `dismiss` for input questions. The first is what a plain yes
+  gives.
+- **`view` clients** (the apps) get it as the state's `question` and send `session.answer`. The daemon checks the answer
+  against the question (`question/answer.rs`): one it doesn't offer, a field missing, unknown, or with a value it
+  doesn't take, is refused with why, and the question stays.
+- **`rpc` clients** (`piton attach`, so pi.nvim) get pi's dialogs in steps (`question/rpc.rs`), and what they come to is
+  the same answer. An approval or a notice is a `select`: its first option, "Choose an answer below", decides nothing and
+  shows it again (clients highlight the first option, and pi's `select` has no unselected state), so Enter alone never
+  answers; a choice in the question is a "Switch to: …" option; "always" is an option per place, and asks its text
+  after. A form asks its fields one after another, with what its options mean above them. Context lists ten lines each;
+  what a yes approves is whole. Deny asks for its reason with an `input`. Dismissing says no, without one. A protected write
+  and an approval of a change are pi's file review format instead, which pi.nvim opens as its diff, and answers with the
+  user's own version and notes. A dialog of a question with a deadline carries what's left of it as pi's `timeout`, each
+  time it's sent: pi.nvim writes a reviewed file as the user accepts it, so a diff mustn't stay open once the agent was
+  told nobody answered.
+- **pi's own dialogs** (`question/extension.rs`) become input questions: a `select` is a choice, a `confirm` yes and no,
+  `input` and `editor` a text, and a file review a change with yes and no. The title's first line is the question's, a
+  last line that's an `https://` address its link, the rest a note. `rpc` clients get pi's record as it is, and their
+  answers go to pi as they are.
+
+**Forms** (`agent/form.rs`). Code in pi's process asks the user with a form: the agent through the `ask` tool
+(`pi/extensions/ask`), extensions through `askForm` (`pi/extensions/__lib/form.ts`).
+
+- **`form {owner, form}`:** `form` is `{title, asker: agent|extension, reason?, subject?, notes?, details?, link?, fields?,
+  send?, dismiss?}`, a question's own parts; `send` and `dismiss` name its two answers ("Send" and "Skip"). The daemon sets
+  the class (`input`) and the answers, so a form can't pose as an approval, and it approves nothing.
+- **It answers** `answered {fields}`, `skipped`, `closed` (its run was cancelled or ended, or the session did), or
+  `form_refused {message}`, before anything shows: a title that isn't one line, a link that isn't `http(s)://`, an id used
+  twice, two options with one label, a choice with nothing to choose from, or a chosen value that isn't an option. Closing
+  the connection withdraws the form.
+- **`owner`** says whose it is. A `run`'s ends with the run, also when the code that asked doesn't hear the cancel; one that
+  comes after the cancel, before the run settled, is `closed` at once. A `command`'s, which the user started, outlives runs.
+- **`ask`** names options by their labels, marks the recommended one without choosing it, and offers an answer of the user's
+  own unless told not to. Its description says when to use it: `ask` when a few concrete answers settle it now,
+  `request_user` when the agent stops and the user has to look at something, plain text when it's a conversation.
+
+**Project setup** (`pi/workflows/extensions/project-setup/guided/`) is a series of these forms, two approvals, and a save,
+run by code in one tool call (`run_project_setup`); the agent gets only the outcome. Each form is built from what was
+inspected, with every value set, so sending it as it opens accepts it. The approval of what's created at the tracker lists
+every action of the Project or status plan and the label plan, and covers exactly their hashes: applying plans again and
+refuses another plan. A new MCP server is saved first; pi then reloads its extensions (`ctx.reload()`, from a command the
+extension sends itself once the run has settled), and setup goes on in a new run. The answers are kept in
+`.git/piton/project-setup.json`, which approves nothing. They aren't in `.piton/`, which a sandboxed session can't create, and which
+says that the project is set up. Permission rules never ask about the tool, as for `ask`.
 
 **The floor** (`launch/sandbox/grant.rs`, `Liftability`): what no approval lifts from a sandbox, each with its reason.
 Liftability is one typed classification of each deny, read both by the widened sandbox (`all` keeps exactly the floor)
@@ -3999,30 +4169,16 @@ a command failed in the sandbox and Piton didn't ask. A command the user granted
 session) runs by the grant first, `rerun` or not: agents ask up front for commands they believe are blocked, and a
 question the user has answered isn't asked again. It's asked once the last run of that command failed by the grant
 (`Granted`). In `rerun`, `runtime` is only a hint for the side the question opens on, and
-anything else in `rerun`, such as a grant, is refused. The question is Piton's own, a typed value the daemon holds
-(`agent/question.rs`): the command, who asked (`Asker`: the agent with its reason, or Piton, which opens in the
-sandbox), the refusals the kernel recorded for the call's last run, what `open` would do, the session's
-agent-writable variables, and the runtime it opens on (the hint: sandbox at `all`, or the host; both are always
-offered). Answers, each in the chosen runtime: once; this command for the session, after which later calls of exactly
+anything else in `rerun`, such as a grant, is refused. The question (`agent/command_question.rs`) has the command, who
+asked (the agent with its reason, or Piton, which opens in the sandbox), the refusals the kernel recorded for the call's
+last run, what `open` would do, and where it runs, a choice (the hint: sandbox at `all`, or the host; both are always
+offered) whose host side brings the session's agent-writable variables. Answers, each in the chosen runtime: once; this command for the session, after which later calls of exactly
 that command run there without failing or asking until the session ends (before a saved entry that matches, since it's
-asked only once the entry wasn't enough; nothing saved, `by: "session"`); deny; or always for this command or an edited pattern, in this project (its source
+asked only once the entry wasn't enough; nothing saved, `by: "session"`); deny, with why; or always for a pattern (the
+command and its subcommand plus ` *`, to edit), in this project (its source
 checkout's `.piton/config.local.toml`) or everywhere (the global `config.toml`). Always appends one
 `[[sandbox.commands]]` entry, `runtime = "sandbox"` with `grant = "all"` or `runtime = "host"`, and new sessions use
-it. `session.decide` takes `{"once": runtime}`, `{"session": runtime}`, `"deny"`, or
-`{"always": {runtime, scope, pattern}}`. The daemon renders the
-question per connection, by the protocol its hello chose, so the view protocol isn't shaped by pi's dialogs:
-
-- `view` clients (the apps) get it typed in the session state (`questions`) and answer with `session.decide`. The apps
-  draw the runtime as a switch (left and right arrows with a keyboard), the pattern inline, and on the host side the
-  agent-writable variables in a disclosure folded by default.
-- `rpc` clients (`piton attach`, so pi.nvim) get pi's dialog record (`select`), inserted like the protected-write
-  dialog and kept out of the `view` state's `dialogs`. Its first option, "Choose an answer below", decides nothing and
-  shows the question again (clients highlight the first option, and pi's `select` has no unselected state), so Enter
-  alone never answers; its last switches the runtime and shows it again; a pattern is a second dialog, an `input`
-  prefilled with the command and subcommand plus ` *`. On the host side the title lists the agent-writable variables,
-  ten per file. A label of the other runtime's dialog denies.
-- Both map to the same typed answer, and answering either closes both. This is the first Piton question; protected
-  writes and process questions are still pi dialogs (#338 generalizes it).
+it.
 
 Only a client answers. It waits its turn in the session's questions ("Questions" above); no answer within `approvals.timeout` (host
 configuration, 10 minutes by default, or `"never"`), a dismissal, or the run ending means it doesn't run, and the agent is told which. `open` and `osascript` are decided by their target first
@@ -4047,10 +4203,10 @@ command's `prompt` when its handler ends and the session's next prompts wait for
 states, which the extension reads again when an action starts and ends and after the user's own `/mcp`.
 
 **Signing in to an MCP server.** pi's `/mcp login` outside a terminal announces the page's address in a notice and asks for
-the address the browser is redirected to. The apps show the question only, so the extension puts the page's address on
-the last line of its title, and the apps show an address there as an Open Link button. When the browser reaches pi's
-listener on the Mac, or the sign-in fails, pi drops the question without telling its clients: the extension sends
-`dialog_closed` with its title, and the daemon closes pi's dialog of that title. A server whose `auth` names a pi
+the address the browser is redirected to. The extension asks that as a form ("Forms" under "The channel to the daemon")
+with the page as its link: the apps show an Open Link button. It's a `command`'s, so no run ends it. When the browser
+reaches pi's listener on the daemon's host, the sign-in fails, or the user turns the server off, the extension closes
+the connection and the form leaves every client. A server whose `auth` names a pi
 provider can't be signed in to this way: its box and warning say to run `pi auth login <provider>`.
 
 **Blocks with nothing to rerun** (an MCP server, an extension, pi itself). Every deny Piton emits carries

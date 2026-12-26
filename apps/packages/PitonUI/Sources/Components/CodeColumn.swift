@@ -122,7 +122,11 @@ final class CodeColumn {
             let place = CodeLineMark.Place(
                 row: CGRect(x: area.minX, y: top, width: area.width, height: next - textTop),
                 top: top, height: height(of: index), textTop: textTop)
-            row.mark.drawBackdrop(at: place, in: context) { origin.x + x(of: $0, in: row) }
+            row.mark.drawBackdrop(at: place, in: context) { part in
+                let from = origin.x + x(of: part.lowerBound, in: row)
+                let to = origin.x + x(of: part.upperBound, in: row)
+                return [CGRect(x: from, y: top, width: max(to - from, 0), height: place.height)]
+            }
             if let (selection, color) = selection, let text = rows[index].text,
                 let (part, toEnd) = selection.part(of: index, length: text.utf16.count)
             {

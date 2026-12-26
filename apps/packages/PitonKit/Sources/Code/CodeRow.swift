@@ -92,6 +92,26 @@ public enum CodeRow: Sendable, Hashable {
     }
 }
 
+extension CodeRow {
+    /// A diff's rows as a patch: each line after its marker, lines left out as `⋯`.
+    public static func patch(_ rows: [CodeRow]) -> String {
+        rows.compactMap { row in
+            switch row {
+            case .gap, .omitted: return "⋯"
+            case .blank: return nil
+            case .line(let line):
+                let text = line.runs.map(\.text).joined()
+                switch line.change {
+                case .none: return " " + text
+                case .added: return "+" + text
+                case .removed: return "-" + text
+                }
+            }
+        }
+        .joined(separator: "\n")
+    }
+}
+
 public struct CodeLine: Sendable, Hashable {
     /// A line's number: in one text, or a diff's old and new (nil on the side that lacks it).
     public enum Number: Sendable, Hashable {

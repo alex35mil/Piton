@@ -46,19 +46,47 @@ public struct PushAddress: Codable, Sendable, Hashable {
 
 /// What the host says when this device registers, on every connection.
 public struct Registered: Decodable, Sendable, Hashable {
-    /// The unread sessions.
+    /// The unread sessions whose notification still stands.
     public let open: Set<SessionKey>
     /// The number for the app's icon, which a push may have changed since the app last heard it.
     public let badge: Int
 }
 
-/// A notification the host asks this Mac app to show itself, while push isn't in use: nothing of it left the connection.
-public struct LocalNotification: Decodable, Sendable, Hashable {
-    public let title: String
-    public let subtitle: String
-    public let body: String
-    /// What a tap or a reply acts on, as a push carries it (`PushPayload`).
-    public let payload: JSON
+/// What the host asks this Mac app to do with notifications itself: nothing of it left the connection.
+public enum LocalNotification: Decodable, Sendable, Hashable {
+    /// Show one, while push isn't in use.
+    case show(Shown)
+    /// Take back `session`'s, shown up to `at` (Unix ms): its question closed.
+    case handled(host: String, session: SessionKey, at: UInt64)
+
+    public struct Shown: Decodable, Sendable, Hashable {
+        public let title: String
+        public let subtitle: String
+        public let body: String
+        /// What a tap or a reply acts on, as a push carries it (`PushPayload`).
+        public let payload: JSON
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, host, session, at
+    }
+
+    private enum Kind: String, Decodable {
+        case show, handled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self =
+            switch try container.decode(Kind.self, forKey: .kind) {
+            case .show: .show(try Shown(from: decoder))
+            case .handled:
+                .handled(
+                    host: try container.decode(String.self, forKey: .host),
+                    session: try container.decode(SessionKey.self, forKey: .session),
+                    at: try container.decode(UInt64.self, forKey: .at))
+            }
+    }
 }
 
 /// What Piton put in a push, beside what iOS shows.
@@ -114,10 +142,8 @@ public struct ShownNotification: Decodable, Sendable, Hashable {
     public enum Action: Sendable, Hashable {
         /// Send the session a message.
         case reply
-        /// Answer a dialog with text.
-        case answer(dialog: String)
-        /// Answer a dialog with yes or no.
-        case confirm(dialog: String)
+        /// Say yes to a question.
+        case approve(question: String)
         /// Only in the app.
         case open
 
@@ -125,8 +151,7 @@ public struct ShownNotification: Decodable, Sendable, Hashable {
         var category: String {
             switch self {
             case .reply: "reply"
-            case .answer: "answer"
-            case .confirm: "confirm"
+            case .approve: "approve"
             case .open: "open"
             }
         }
@@ -135,21 +160,19 @@ public struct ShownNotification: Decodable, Sendable, Hashable {
 
 extension ShownNotification.Action: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case kind, dialog
+        case kind, question
     }
 
     private enum Kind: String, Decodable {
-        case reply, answer, confirm, open
+        case reply, approve, open
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        func dialog() throws -> String { try container.decode(String.self, forKey: .dialog) }
         self =
             switch try container.decode(Kind.self, forKey: .kind) {
             case .reply: .reply
-            case .answer: .answer(dialog: try dialog())
-            case .confirm: .confirm(dialog: try dialog())
+            case .approve: .approve(question: try container.decode(String.self, forKey: .question))
             case .open: .open
             }
     }

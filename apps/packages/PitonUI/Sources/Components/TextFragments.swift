@@ -66,18 +66,14 @@ final class CodeLineMark: NSObject, @unchecked Sendable {
         let textTop: CGFloat
     }
 
-    /// Draws what's behind the line; `x` is where the character at a UTF-16 offset in it starts.
-    func drawBackdrop(at place: Place, in context: CGContext, x: (Int) -> CGFloat) {
+    /// Draws what's behind the line; `rects` is where a part of it (UTF-16 offsets) is, one for each line it wraps over.
+    func drawBackdrop(at place: Place, in context: CGContext, rects: (Range<Int>) -> [CGRect]) {
         switch backdrop {
         case .band(let color, let parts, let strong, let radius):
             context.setFillColor(color)
             context.fill(place.row)
             context.setFillColor(strong)
-            for part in parts {
-                let from = x(part.lowerBound)
-                let rect = CGRect(
-                    x: from, y: place.top, width: max(x(part.upperBound) - from, 0), height: place.height)
-                guard rect.width > 0 else { continue }
+            for rect in parts.flatMap(rects) where rect.width > 0 {
                 let corner = min(radius, rect.width / 2, rect.height / 2)
                 context.addPath(CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil))
                 context.fillPath()
@@ -321,12 +317,18 @@ final class DecoratedFragment: NSTextLayoutFragment, @unchecked Sendable {
         let place = CodeLineMark.Place(
             row: CGRect(x: origin, y: point.y, width: width, height: layoutFragmentFrame.height),
             top: point.y + top, height: bottom - top, textTop: layoutFragmentFrame.minY)
-        mark.drawBackdrop(at: place, in: context) { offset in
-            // Code never wraps: it's all on the first text line.
-            guard let line = textLineFragments.first else { return point.x }
-            let range = line.characterRange
-            let index = min(range.location + offset, NSMaxRange(range))
-            return point.x + line.typographicBounds.minX + line.locationForCharacter(at: index).x
+        mark.drawBackdrop(at: place, in: context) { part in
+            textLineFragments.compactMap { line in
+                let shown = line.characterRange
+                let (from, to) = (max(part.lowerBound, shown.location), min(part.upperBound, NSMaxRange(shown)))
+                guard from < to else { return nil }
+                let bounds = line.typographicBounds
+                let start = bounds.minX + line.locationForCharacter(at: from).x
+                // Past a wrapped line's last character is the next line's first.
+                let wrapsHere = to == NSMaxRange(shown) && line !== textLineFragments.last
+                let end = wrapsHere ? bounds.maxX : bounds.minX + line.locationForCharacter(at: to).x
+                return CGRect(x: point.x + start, y: point.y + bounds.minY, width: end - start, height: bounds.height)
+            }
         }
         guard let line = textLineFragments.first else { return }
         let baseline = point.y + line.typographicBounds.minY + line.glyphOrigin.y

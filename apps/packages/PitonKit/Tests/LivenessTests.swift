@@ -78,8 +78,8 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
 @Test func anAnsweringConnectionStaysOpen() async throws {
     let transport = FakeTransport()
     let connection = try await connect(transport)
-    try await Task.sleep(for: .milliseconds(600))
-    #expect(await transport.probes >= 2, "probed while quiet")
+    // Waited for, not timed: with the whole suite running, a probe can come late.
+    try await until("probed twice while quiet") { await transport.probes >= 2 }
     #expect(await connection.isOpen)
     await connection.close()
 }

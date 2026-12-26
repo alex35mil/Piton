@@ -1,11 +1,87 @@
 import PitonKit
 import QuartzCore
+import SwiftUI
 
 #if os(macOS)
     import AppKit
 #else
     import UIKit
 #endif
+
+/// A request to scroll a SwiftUI scroll view, a key's mostly. `count` tells a repeat from the last one.
+struct KeyScroll: Equatable {
+    enum Move: Equatable {
+        /// Down (1) or up (-1).
+        case by(Int)
+        /// At once: it shows something else.
+        case top
+    }
+
+    private(set) var move = Move.top
+    private(set) var count = 0
+
+    mutating func scroll(_ direction: Int) {
+        move = .by(direction)
+        count += 1
+    }
+
+    mutating func toTop() {
+        move = .top
+        count += 1
+    }
+}
+
+extension View {
+    /// This scroll view moves by most of what it shows each time a key asks. `overflows` hears whether there's more than
+    /// it shows.
+    func scrolls(by request: KeyScroll, overflows: @escaping (Bool) -> Void = { _ in }) -> some View {
+        modifier(ScrolledByKeys(request: request, overflows: overflows))
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether a key's scroll glides, unless Reduce Motion is on. A test turns it off: nothing animates while the display
+    /// sleeps.
+    @Entry var keyScrollAnimates = true
+}
+
+private struct ScrolledByKeys: ViewModifier {
+    let request: KeyScroll
+    let overflows: (Bool) -> Void
+    @Environment(\.keyScrollAnimates) private var animates
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var shown = Shown()
+
+    private struct Shown: Equatable {
+        var offset: CGFloat = 0
+        var height: CGFloat = 0
+        var content: CGFloat = 0
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Shown.self) { geometry in
+                Shown(
+                    offset: geometry.contentOffset.y, height: geometry.containerSize.height,
+                    content: geometry.contentSize.height)
+            } action: { _, now in
+                shown = now
+                overflows(now.content > now.height + 1)
+            }
+            .onChange(of: request) { _, request in
+                switch request.move {
+                case .top: position.scrollTo(edge: .top)
+                case .by(let direction):
+                    let furthest = max(shown.content - shown.height, 0)
+                    let step = max(shown.height * 0.7, 40) * CGFloat(direction)
+                    withAnimation(animates && !ScrollGlider.systemReducesMotion() ? .easeOut(duration: 0.15) : nil) {
+                        position.scrollTo(y: min(max(shown.offset + step, 0), furthest))
+                    }
+                }
+            }
+    }
+}
 
 /// What `ScrollGlider` scrolls.
 @MainActor

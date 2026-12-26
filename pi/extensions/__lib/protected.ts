@@ -15,6 +15,8 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 
 import { channel, requestWrite } from "./agent.js"
+import { theirReason } from "./approval.js"
+import { formatReviewNotes, type ReviewNote } from "./review-notes.js"
 import { BIN_ENV, pitonBinary, RESOLVE_FORMAT, runPitonSync, type PitonFailure } from "./settings.js"
 
 /**
@@ -80,7 +82,9 @@ export async function writeProtected(file: string, content: string, signal?: Abo
             if (outcome.modified) throw new Error(`the user changed ${file} before approving it; read it again`)
             return
         case "rejected":
-            throw new Error(`the user rejected the change to ${file}`)
+            throw new Error(
+                `the user rejected the change to ${file}.${theirReason(outcome.reason)}${formatReviewNotes(outcome.notes as ReviewNote[])}`,
+            )
         case "refused":
             throw new Error(outcome.reason)
     }

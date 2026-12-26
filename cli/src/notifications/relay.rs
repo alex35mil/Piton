@@ -145,15 +145,15 @@ mod tests {
             title: "Fix the login".into(),
             subtitle: "app · #12".into(),
             message: Message {
-                body: "Name?".into(),
-                action: Action::Answer { dialog: "d1".into() },
+                body: "Push it?".into(),
+                action: Action::Approve { question: "q1".into() },
             },
         }));
         assert_eq!(
             serde_json::to_value(show).unwrap(),
             json!({
                 "kind": "show", "host": "h1", "session": 7, "chat": null, "at": 5, "title": "Fix the login",
-                "subtitle": "app · #12", "body": "Name?", "action": {"kind": "answer", "dialog": "d1"}
+                "subtitle": "app · #12", "body": "Push it?", "action": {"kind": "approve", "question": "q1"}
             })
         );
         let handled = Push::Handled {

@@ -16,7 +16,13 @@
 //   "flaky"      fail once with a retryable error ("overloaded"), then answer: pi retries the run
 //   "ask"        ask a select dialog through the `faux_ask` tool, then answer with the choice; "ask twice" asks two at once, "ask again" a
 //                second one after the first closes. It ignores the run's abort signal, as an extension may
+//   "call <tool> <json>" call any tool with these arguments; "calls [[<tool>, <args>], …]" several at once. In the
+//                arguments, "{cwd}" is the session's folder and "{home}" the user's
+//   "again"      what the prompt before it did, once more
+//   "form <json>" call the pi package's `ask` tool with <json> (pi must load its extension)
 //   "picture"    call the `faux_picture` tool, which returns a 2 MB image (larger than a phone's WebSocket message)
+//   "call faux_setup <json>" walk through project setup's forms with GitHub and Linear in memory (what <json> can say
+//                is at the tool); its answers, approvals, and files are real
 //   "status"     call the `faux_status` tool, which sets a status line and a widget, then clears them on "status clear"
 //   "env"        call the `faux_env` tool, which returns the daemon's variables for this pi (token, agent socket, and
 //                what the fake fnox set), which of the removed fact variables pi still has, and two relays: sockets
@@ -90,7 +96,11 @@ export default async function (pi: ExtensionAPI) {
         if (last?.role === "toolResult") {
             return fauxAssistantMessage(fauxText(`tool finished: ${JSON.stringify(last.content).slice(0, 80)}`));
         }
-        const text = textOf(last?.content);
+        const text = directive(context.messages);
+        const call = /^call (\S+)(?: (.+))?$/s.exec(text);
+        if (call) return callTools([[call[1], JSON.parse(call[2] ?? "{}")]]);
+        const calls = /^calls (.+)$/s.exec(text);
+        if (calls) return callTools(JSON.parse(calls[1]));
         const slow = /^slow (\d+)/.exec(text);
         if (slow) {
             const words = Array.from({ length: Number(slow[1]) }, (_, i) => `word${i}`).join(" ");
@@ -121,6 +131,10 @@ export default async function (pi: ExtensionAPI) {
                 [fauxToolCall("bash", { command: rerun[3], rerun: { runtime }, reason: rerun[2] })],
                 { stopReason: "toolUse" },
             );
+        }
+        const form = /^form (.+)$/s.exec(text);
+        if (form) {
+            return fauxAssistantMessage([fauxToolCall("ask", JSON.parse(form[1]))], { stopReason: "toolUse" });
         }
         const write = /^write (.+)$/.exec(text);
         if (write) {
@@ -257,6 +271,46 @@ export default async function (pi: ExtensionAPI) {
     });
 
     pi.registerTool({
+        name: "faux_dialog",
+        label: "Faux dialog",
+        description: "Ask with any of pi's dialogs: select, confirm, input, editor (test tool).",
+        parameters: {
+            type: "object",
+            properties: {
+                method: { type: "string", enum: ["select", "confirm", "input", "editor"] },
+                title: { type: "string" },
+                options: { type: "array", items: { type: "string" } },
+                message: { type: "string" },
+                placeholder: { type: "string" },
+                prefill: { type: "string" },
+            },
+            required: ["method", "title"],
+        },
+        async execute(_id, params, signal, _onUpdate, ctx) {
+            const { method, title, options, message, placeholder, prefill } = params as Record<string, never>;
+            const ask = {
+                select: () => ctx.ui.select(title, options ?? [], { signal }),
+                confirm: () => ctx.ui.confirm(title, message ?? "", { signal }),
+                input: () => ctx.ui.input(title, placeholder, { signal }),
+                editor: () => ctx.ui.editor(title, prefill),
+            }[method as "select" | "confirm" | "input" | "editor"];
+            const answer = await ask();
+            return { content: [{ type: "text", text: `answered ${JSON.stringify(answer ?? null)}` }], details: {} };
+        },
+    });
+
+    // Not a `faux_*` name: no permission rule of the dev instance allows it, so its call is asked about.
+    pi.registerTool({
+        name: "deploy_preview",
+        label: "Deploy preview",
+        description: "Deploy nothing (test tool).",
+        parameters: { type: "object", properties: {}, additionalProperties: true },
+        async execute() {
+            return { content: [{ type: "text", text: "nothing was deployed" }], details: {} };
+        },
+    });
+
+    pi.registerTool({
         name: "faux_status",
         label: "Faux status",
         description: "Set or clear a status line and a widget (test tool).",
@@ -340,6 +394,129 @@ export default async function (pi: ExtensionAPI) {
     });
 
     pi.registerTool({
+        name: "faux_save",
+        label: "Faux save",
+        description: "Save several files with one approval (test tool).",
+        parameters: {
+            type: "object",
+            properties: {
+                title: { type: "string" },
+                reason: { type: "string" },
+                files: {
+                    type: "array",
+                    items: {
+                        type: "object",
+                        properties: { path: { type: "string" }, content: { type: "string" } },
+                        required: ["path", "content"],
+                    },
+                },
+            },
+            required: ["title", "files"],
+        },
+        async execute(_id, params, signal, _onUpdate, ctx) {
+            const { title, reason, files } = params as {
+                title: string;
+                reason?: string;
+                files: { path: string; content: string }[];
+            };
+            // Piton's pi package of this checkout.
+            const lib = new URL("../../../pi/extensions/__lib/", import.meta.url);
+            const { channel } = await import(new URL("agent.ts", lib).pathname);
+            const { requestSave } = await import(new URL("save.ts", lib).pathname);
+            const outcome = await requestSave(
+                channel(),
+                {
+                    title,
+                    asker: { kind: "extension", reason },
+                    files: files.map((file) => ({ ...file, path: path.resolve(ctx.cwd, file.path) })),
+                },
+                signal,
+            );
+            return { content: [{ type: "text", text: JSON.stringify(outcome) }], details: {} };
+        },
+    });
+
+    // Project setup as a session runs it, over the trackers of the pi package's tests: nothing leaves this Mac. They last
+    // as long as the session, so `again` finds what the first run made.
+    let trackers: any;
+    pi.registerTool({
+        name: "faux_setup",
+        label: "Faux setup",
+        description: "Run guided project setup against trackers in memory (test tool).",
+        parameters: {
+            type: "object",
+            properties: {
+                // The connected servers; one that's missing is asked about, and is there after that.
+                servers: { type: "array", items: { type: "string", enum: ["github", "linear"] } },
+                // GitHub's labels to start with: by name, with how many items carry each.
+                labels: { type: "object", additionalProperties: { type: "number" } },
+                // Projects that are there, by title: statuses, priorities, items.
+                projects: { type: "object", additionalProperties: true },
+                // Linear issue statuses that are there besides its defaults: name and type.
+                statuses: { type: "object", additionalProperties: { type: "string" } },
+                // How many views each Project has.
+                views: { type: "number" },
+                // A GitHub that never changes anything: applying fails, once.
+                fails: { type: "boolean" },
+            },
+            required: ["servers"],
+        },
+        async execute(_id, params, signal, _onUpdate, ctx) {
+            const { servers, labels, projects, statuses, views, fails } = params as Record<string, any>;
+            const at = (file: string) => new URL(`../../../pi/${file}`, import.meta.url).pathname;
+            const { channel } = await import(at("extensions/__lib/agent.ts"));
+            const { requestApproval } = await import(at("extensions/__lib/approval.ts"));
+            const { askForm } = await import(at("extensions/__lib/form.ts"));
+            const { requestSave } = await import(at("extensions/__lib/save.ts"));
+            const { inspectProjectSetup } = await import(at("workflows/extensions/project-setup/index.ts"));
+            const { describeOutcome, runGuidedSetup } = await import(at("workflows/extensions/project-setup/guided/index.ts"));
+            const { catalogFor, FakeTrackers } = await import(at("tests/fake-trackers.ts"));
+            if (!trackers) {
+                trackers = new FakeTrackers();
+                for (const [name, usage] of Object.entries(labels ?? {})) trackers.githubLabels.add(name, { usage });
+                for (const [title, project] of Object.entries(projects ?? {})) trackers.addProject(title, project);
+                for (const [name, type] of Object.entries(statuses ?? {}))
+                    trackers.linear.issues.push({ id: `s-${name}`, name, type, color: "#95a2b3", position: 9 });
+                if (views) trackers.github.initialViewCount = views;
+                trackers.githubLabels.failNextWrite = Boolean(fails);
+            }
+            const keys: Record<string, string> = { github: "GITHUB_PERSONAL_ACCESS_TOKEN", linear: "LINEAR_API_KEY" };
+            const session = channel();
+            let connected: { name: string; provider: "github" | "linear"; credentialEnv: string }[] = servers.map(
+                (provider: "github" | "linear") => ({ name: provider, provider, credentialEnv: keys[provider] }),
+            );
+            const host = {
+                cwd: ctx.cwd,
+                trusted: true,
+                env: new Proxy({}, { get: () => "in memory" }),
+                signal,
+                fetch: trackers.fetch,
+                inspect: async () => {
+                    const snapshot = await inspectProjectSetup(ctx.cwd, true);
+                    const candidate = { owner: "acme", repo: "example", remotes: ["origin"] };
+                    return {
+                        ...snapshot,
+                        repositoryIdentity: { githubCandidates: [candidate] },
+                        mcp: { effectiveServers: connected, untrustedServers: [] },
+                    };
+                },
+                catalog: () => catalogFor(connected),
+                form: (form: unknown) => askForm(session, "run", form, signal),
+                approve: (request: unknown) => requestApproval(session, request, signal),
+                save: (request: unknown) => requestSave(session, request, signal),
+            };
+            let outcome = await runGuidedSetup(host);
+            if (outcome.state === "reloading") {
+                // A real session reloads here, which would connect to the real server.
+                const providers = (["github", "linear"] as const).filter((provider) => !servers.includes(provider));
+                connected = [...connected, ...providers.map((provider) => ({ name: provider, provider, credentialEnv: keys[provider] }))];
+                outcome = await runGuidedSetup(host);
+            }
+            return { content: [{ type: "text", text: describeOutcome(outcome) }], details: outcome };
+        },
+    });
+
+    pi.registerTool({
         name: "faux_picture",
         label: "Faux picture",
         description: "Return a large image (test tool).",
@@ -357,8 +534,8 @@ export default async function (pi: ExtensionAPI) {
     });
 
     // The daemon's command for an MCP server, where the pi package's extension isn't loaded to have the real one (it is
-    // in a dev instance's sessions, and two commands of one name answer to neither): shows what it got in a question it
-    // doesn't wait for, as a sign-in's; `reconnect` waits for its answer, as most commands do.
+    // in a dev instance's sessions, and two commands of one name answer to neither): shows what it got in a dialog it
+    // doesn't wait for; `reconnect` waits for its answer, as most commands do.
     pi.on("session_start", () => {
         if (pi.getCommands().some((command) => command.name === "piton-mcp")) return;
         pi.registerCommand("piton-mcp", {
@@ -369,6 +546,28 @@ export default async function (pi: ExtensionAPI) {
             },
         });
     });
+}
+
+/** What the last prompt asks for; "again" is the prompt before it. */
+function directive(messages: Array<{ role: string; content: unknown }>): string {
+    const prompts = messages.filter((m) => m.role === "user").map((m) => textOf(m.content));
+    return prompts.findLast((text) => text.trim() !== "again") ?? "";
+}
+
+/** Calls `calls` in one message: pi runs them side by side. */
+function callTools(calls: Array<[string, unknown]>) {
+    const placed = (value: unknown): unknown => {
+        if (typeof value === "string") return value.replaceAll("{cwd}", process.cwd()).replaceAll("{home}", os.homedir());
+        if (Array.isArray(value)) return value.map(placed);
+        if (value && typeof value === "object") {
+            return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, placed(inner)]));
+        }
+        return value;
+    };
+    return fauxAssistantMessage(
+        calls.map(([tool, args]) => fauxToolCall(tool, placed(args) as Record<string, never>)),
+        { stopReason: "toolUse" },
+    );
 }
 
 function textOf(content: unknown): string {

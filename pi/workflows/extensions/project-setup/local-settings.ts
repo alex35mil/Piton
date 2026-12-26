@@ -18,14 +18,16 @@ export function ensureLocalSettingsExclusion(
         throw new Error(`${relativePath} is in Git or staged; local setup cannot overwrite it`)
     }
 
+    return excludeFromGit(root, LOCAL_SETTINGS_EXCLUDE)
+}
+
+/** Makes sure `.git/info/exclude` has the line `rule`, which keeps files out of Git in this clone only. */
+export function excludeFromGit(root: string, rule: string): { excludePath: string; changed: boolean } {
     const excludePath = path.resolve(root, Git.run(root, ["rev-parse", "--git-path", "info/exclude"]))
     const existing = fs.existsSync(excludePath) ? fs.readFileSync(excludePath, "utf-8") : ""
-    if (existing.split(/\r?\n/).includes(LOCAL_SETTINGS_EXCLUDE)) return { excludePath, changed: false }
+    if (existing.split(/\r?\n/).includes(rule)) return { excludePath, changed: false }
 
     fs.mkdirSync(path.dirname(excludePath), { recursive: true })
-    fs.appendFileSync(
-        excludePath,
-        `${existing.length > 0 && !existing.endsWith("\n") ? "\n" : ""}${LOCAL_SETTINGS_EXCLUDE}\n`,
-    )
+    fs.appendFileSync(excludePath, `${existing.length > 0 && !existing.endsWith("\n") ? "\n" : ""}${rule}\n`)
     return { excludePath, changed: true }
 }

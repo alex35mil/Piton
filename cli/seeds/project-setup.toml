@@ -1,0 +1,52 @@
+# Project setup's forms, to walk through them: one project per case, each with a running session that asks the first form.
+# GitHub and Linear are in memory, and last as long as the session: nothing leaves this Mac. The approvals and the saved
+# files are real, in the scratch project. Accepting everything is one key or tap per form. Send `again` once it's done, or
+# after leaving with Later, to go on or to change what was set up. What faux_setup takes is in
+# cli/tests/fixtures/faux-extension.ts.
+
+# GitHub's usual labels are there, so some kinds are matched and the others are kept.
+[[projects]]
+name = "setup-github"
+files = { "README.md" = "# New on GitHub\n", ".gitignore" = "node_modules/\n" }
+
+[[projects.sessions]]
+title = "New on GitHub"
+live = 'call faux_setup {"servers": ["github"], "labels": {"bug": 12, "enhancement": 7, "documentation": 0, "good first issue": 2, "question": 1, "wontfix": 0}}'
+
+# One status needs a choice: "In Review" is there, as a completed one. GitHub keeps the pull requests.
+[[projects]]
+name = "setup-linear"
+files = { "README.md" = "# New on Linear\n" }
+
+[[projects.sessions]]
+title = "New on Linear"
+live = 'call faux_setup {"servers": ["linear", "github"], "statuses": {"In Review": "completed", "Triage": "backlog"}}'
+
+# The server's registration has its own approval. A real session then reloads; this one goes straight on.
+[[projects]]
+name = "setup-connect"
+files = { "README.md" = "# Without a server\n" }
+
+[[projects.sessions]]
+title = "No server yet"
+live = 'call faux_setup {"servers": []}'
+
+# Choose "Roadmap (#1)" on the sheet: it has two views and statuses of its own names. "Bugs (#2)" lacks some.
+[[projects]]
+name = "setup-adopt"
+files = { "README.md" = "# With Projects\n" }
+
+[[projects.sessions]]
+title = "Adopt a Project"
+live = """call faux_setup {"servers": ["github"], "views": 2, "projects": {
+  "Roadmap": {"statuses": ["Backlog", "Ready", "In progress", "Reviewing", "Done", "Canceled"], "priorities": ["P0", "P1", "P2"], "items": 41, "shortDescription": "Where we're going"},
+  "Bugs": {"statuses": ["New", "Fixed"], "items": 9}}}"""
+
+# The labels fail once, after the Project was made. Send `again`: it goes on, and makes no second Project.
+[[projects]]
+name = "setup-fails"
+files = { "README.md" = "# Interrupted\n" }
+
+[[projects.sessions]]
+title = "GitHub fails halfway"
+live = 'call faux_setup {"servers": ["github"], "fails": true}'

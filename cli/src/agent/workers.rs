@@ -11,18 +11,23 @@
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::{
-    answer::{Offer, Once},
-    block::{CHOOSE_BELOW, PersistScope},
+    answer::{Offer, Once, denied},
+    block::{PersistScope, ScopeFiles, scope_of},
 };
 use crate::{
     config::{PermissionMode, SessionPermission},
     daemon::{Daemon, Deleted, WorkerEntry},
     project::{WorkerInfo, WorkerRefusal},
-    session::{SessionCmd, SessionKey},
+    session::{
+        SessionCmd, SessionKey,
+        question::{
+            self, Asker, Class, Detail, Note, Offered, Question, Subject,
+            answer::{Checked, Kind, Unfit},
+        },
+    },
 };
 
 /// What a session's agent asks.
@@ -41,14 +46,15 @@ impl Offer for ForSession {
 }
 
 /// The user's answer to a delete: once (one delete the daemon bounds), for this session, always (saves `delete_worker =
-/// "allow"` in the chosen file's `[sessions.permissions]`), or deny.
-pub type WorkerAnswer = super::answer::Answer<Once<()>, ForSession, PersistScope, ()>;
+/// "allow"` in the chosen file's `[sessions.permissions]`), or deny, with why.
+pub type WorkerAnswer = super::answer::Answer<Once<()>, ForSession, PersistScope, Option<String>>;
 
 /// Approve or not: a follow-up that has no broader answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Approval {
     Approved,
-    Denied,
+    /// With why, when the user said.
+    Denied(Option<String>),
 }
 
 /// A question the session asks for a worker operation, with where its answer goes. Dropping it unanswered closes its
@@ -57,7 +63,12 @@ pub enum Approval {
 pub enum Asked {
     /// May the agent delete this worker?
     Delete {
+        /// The worker's folder, with its label.
+        worker: String,
+        /// What else ends with it.
         lines: Vec<String>,
+        /// Where "always" saves.
+        files: ScopeFiles,
         reply: oneshot::Sender<WorkerAnswer>,
     },
     /// The worker has uncommitted changes or unpushed commits.
@@ -74,89 +85,62 @@ pub enum Asked {
     },
 }
 
-/// An option of a worker question's dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Choice {
-    /// [`CHOOSE_BELOW`]: no answer yet; the question is shown again.
-    AskAgain,
-    Delete(WorkerAnswerChoice),
-    Approval(Approval),
-}
-
-/// [`WorkerAnswer`] without its payloads, as an option names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WorkerAnswerChoice {
-    Once,
-    Session,
-    Always(PersistScope),
-    Deny,
-}
-
 impl Asked {
-    /// The options, in order, with what each answers. The first decides nothing, as in every Piton question.
-    fn options(&self) -> Vec<(String, Choice)> {
-        let ask_again = (CHOOSE_BELOW.to_string(), Choice::AskAgain);
+    pub fn question(&self) -> Question {
+        let deny = |label: &str| question::Offer::Deny { reason: true }.labeled(label);
+        let once = |label: &str, loses_work: bool| question::Offer::Once { loses_work }.labeled(label);
+        let ask = |title: &str, subject: String, answers: Vec<Offered>| Question {
+            class: Class::Approval,
+            title: title.into(),
+            asker: Asker::Agent { reason: None },
+            subject: Some(Subject::Text { text: subject }),
+            notes: Vec::new(),
+            details: Vec::new(),
+            link: None,
+            fields: Vec::new(),
+            answers,
+        };
         match self {
-            Asked::Delete { .. } => vec![
-                ask_again,
-                ("Allow once".into(), Choice::Delete(WorkerAnswerChoice::Once)),
-                (
-                    "Allow for this session".into(),
-                    Choice::Delete(WorkerAnswerChoice::Session),
-                ),
-                (
-                    format!("Always allow {}", PersistScope::Project.label()),
-                    Choice::Delete(WorkerAnswerChoice::Always(PersistScope::Project)),
-                ),
-                (
-                    format!("Always allow {}", PersistScope::Global.label()),
-                    Choice::Delete(WorkerAnswerChoice::Always(PersistScope::Global)),
-                ),
-                ("Deny".into(), Choice::Delete(WorkerAnswerChoice::Deny)),
-            ],
-            Asked::Leftovers { .. } => vec![
-                ask_again,
-                (
-                    "Delete anyway (this work is lost)".into(),
-                    Choice::Approval(Approval::Approved),
-                ),
-                ("Keep the worker".into(), Choice::Approval(Approval::Denied)),
-            ],
-            Asked::Children { .. } => vec![
-                ask_again,
-                ("Delete them all".into(), Choice::Approval(Approval::Approved)),
-                ("Keep the workers".into(), Choice::Approval(Approval::Denied)),
-            ],
+            Asked::Delete {
+                worker, lines, files, ..
+            } => Question {
+                notes: lines.iter().map(Note::plain).collect(),
+                ..ask(
+                    "Delete this worker?",
+                    worker.clone(),
+                    vec![
+                        once("Allow once", false),
+                        question::Offer::Session.labeled("Allow for this session"),
+                        question::Offer::Always {
+                            fields: vec![files.permission_field(SessionPermission::DeleteWorker)],
+                        }
+                        .labeled("Always allow"),
+                        deny("Deny"),
+                    ],
+                )
+            },
+            Asked::Leftovers { path, lines, .. } => Question {
+                notes: vec![Note::loss("It has work that isn't pushed.")],
+                details: vec![Detail::approved("What would be lost", lines.clone())],
+                ..ask(
+                    "Delete this worker and lose its work?",
+                    path.display().to_string(),
+                    vec![once("Delete anyway", true), deny("Keep the worker")],
+                )
+            },
+            Asked::Children { path, children, .. } => Question {
+                notes: vec![Note::loss(
+                    "It's a parent's worker. Its children's workers are deleted with it, their sessions stopped and \
+                     archived, and their uncommitted or unpushed work lost.",
+                )],
+                details: vec![Detail::approved("Its children's workers", children.clone())],
+                ..ask(
+                    "Delete this worker and its children's?",
+                    path.display().to_string(),
+                    vec![once("Delete them all", true), deny("Keep the workers")],
+                )
+            },
         }
-    }
-
-    fn title(&self) -> String {
-        match self {
-            Asked::Delete { lines, .. } => {
-                format!("The agent asks to delete a worker.\n\n{}", lines.join("\n"))
-            }
-            Asked::Leftovers { path, lines, .. } => {
-                format!("{} has work that isn't pushed:\n{}", path.display(), lines.join("\n"))
-            }
-            Asked::Children { path, children, .. } => format!(
-                "{} is a parent's worker. Its children's workers are deleted with it, their sessions stopped and \
-                 archived, and their uncommitted or unpushed work lost:\n{}",
-                path.display(),
-                children.join("\n")
-            ),
-        }
-    }
-
-    /// The question as pi's dialog record.
-    pub fn dialog(&self, id: &str) -> Value {
-        let options: Vec<String> = self.options().into_iter().map(|(label, _)| label).collect();
-        json!({
-            "type": "extension_ui_request",
-            "id": id,
-            "method": "select",
-            "title": self.title(),
-            "options": options,
-        })
     }
 
     /// Whether the asker stopped waiting.
@@ -185,46 +169,83 @@ impl Asked {
         }
     }
 
-    /// A client's `extension_ui_response`: sends the answer, or returns the question to show again. A dismissal or an
-    /// unknown option answers no.
-    pub fn answer(self, answer: &serde_json::Map<String, Value>) -> Answered {
-        let value = answer.get("value").and_then(Value::as_str);
-        let choice = value.and_then(|v| self.options().into_iter().find(|(label, _)| label == v).map(|(_, c)| c));
-        match (self, choice) {
-            (asked, Some(Choice::AskAgain)) => Answered::AskAgain(asked),
-            (Asked::Delete { reply, .. }, Some(Choice::Delete(choice))) => {
-                let (answer, for_session) = match choice {
-                    WorkerAnswerChoice::Once => (WorkerAnswer::Narrowest(Once(())), false),
-                    WorkerAnswerChoice::Session => (WorkerAnswer::Session(ForSession), true),
-                    WorkerAnswerChoice::Always(scope) => (WorkerAnswer::Always(scope), false),
-                    WorkerAnswerChoice::Deny => (WorkerAnswer::Deny(()), false),
-                };
-                let _ = reply.send(answer);
-                Answered::Done { for_session }
-            }
-            (Asked::Leftovers { reply, .. } | Asked::Children { reply, .. }, Some(Choice::Approval(a))) => {
-                let _ = reply.send(a);
-                Answered::Done { for_session: false }
-            }
-            (Asked::Delete { reply, .. }, _) => {
-                let _ = reply.send(WorkerAnswer::Deny(()));
-                Answered::Done { for_session: false }
-            }
-            (Asked::Leftovers { reply, .. } | Asked::Children { reply, .. }, _) => {
-                let _ = reply.send(Approval::Denied);
-                Answered::Done { for_session: false }
-            }
+    /// The user's answer goes to the asker. One that doesn't fit gives the question back.
+    pub fn answer(self, answer: &Checked) -> Result<Answered, Box<(Asked, Unfit)>> {
+        match self {
+            Asked::Delete {
+                worker,
+                lines,
+                files,
+                reply,
+            } => match read_answer(answer) {
+                Ok(answer) => {
+                    let done = match &answer {
+                        WorkerAnswer::Session(ForSession) => Answered::ForSession,
+                        WorkerAnswer::Narrowest(_) | WorkerAnswer::Always(_) | WorkerAnswer::Deny(_) => Answered::Done,
+                    };
+                    let _ = reply.send(answer);
+                    Ok(done)
+                }
+                Err(unfit) => {
+                    let asked = Asked::Delete {
+                        worker,
+                        lines,
+                        files,
+                        reply,
+                    };
+                    Err(Box::new((asked, unfit)))
+                }
+            },
+            Asked::Leftovers { path, lines, reply } => match read_approval(answer) {
+                Ok(answer) => {
+                    let _ = reply.send(answer);
+                    Ok(Answered::Done)
+                }
+                Err(unfit) => Err(Box::new((Asked::Leftovers { path, lines, reply }, unfit))),
+            },
+            Asked::Children { path, children, reply } => match read_approval(answer) {
+                Ok(answer) => {
+                    let _ = reply.send(answer);
+                    Ok(Answered::Done)
+                }
+                Err(unfit) => Err(Box::new((Asked::Children { path, children, reply }, unfit))),
+            },
         }
     }
 }
 
-/// What a client's answer did.
-#[derive(Debug)]
+fn read_answer(answer: &Checked) -> Result<WorkerAnswer, Unfit> {
+    Ok(match answer.answer {
+        Kind::Once => WorkerAnswer::Narrowest(Once(())),
+        Kind::Session => WorkerAnswer::Session(ForSession),
+        Kind::Always => WorkerAnswer::Always(scope_of(answer)?),
+        Kind::Deny => WorkerAnswer::Deny(answer.reason.clone()),
+        other @ (Kind::UntilSettled | Kind::Yes | Kind::No | Kind::Send | Kind::Dismiss) => {
+            return Err(Unfit::NotOffered(other));
+        }
+    })
+}
+
+fn read_approval(answer: &Checked) -> Result<Approval, Unfit> {
+    Ok(match answer.answer {
+        Kind::Once => Approval::Approved,
+        Kind::Deny => Approval::Denied(answer.reason.clone()),
+        other @ (Kind::UntilSettled
+        | Kind::Session
+        | Kind::Always
+        | Kind::Yes
+        | Kind::No
+        | Kind::Send
+        | Kind::Dismiss) => return Err(Unfit::NotOffered(other)),
+    })
+}
+
+/// What the user's answer did for the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answered {
-    /// No answer yet: show the question again.
-    AskAgain(Asked),
-    /// Answered; `for_session`: the user allowed deletes for the rest of the session.
-    Done { for_session: bool },
+    Done,
+    /// The user allowed deletes for the rest of the session.
+    ForSession,
 }
 
 /// What the agent gets back, one line.
@@ -299,7 +320,8 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
                 };
             }
             let lines = delete_lines(&daemon, &worker, &workspace);
-            if let Some(response) = approve(&daemon, session, &source, lines).await {
+            let named = format!("{} ({})", worker.path.display(), worker.label);
+            if let Some(response) = approve(&daemon, session, &source, named, lines).await {
                 return response;
             }
             detached(delete(daemon.clone(), session, source, worker.path)).await
@@ -307,9 +329,9 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
     }
 }
 
-/// What the delete question shows: the worker, its live sessions (they stop), and whether the asking session ends.
+/// What ends with the worker: its live sessions (they stop), and the asking session when it's one.
 fn delete_lines(daemon: &Daemon, worker: &WorkerInfo, workspace: &Path) -> Vec<String> {
-    let mut lines = vec![format!("Worker: {} ({})", worker.path.display(), worker.label)];
+    let mut lines = Vec::new();
     let sessions = daemon.sessions_in(&worker.path);
     if !sessions.is_empty() {
         lines.push(format!("Its {} live session(s) stop.", sessions.len()));
@@ -333,6 +355,7 @@ async fn approve(
     daemon: &std::sync::Arc<Daemon>,
     session: SessionKey,
     source: &Path,
+    worker: String,
     lines: Vec<String>,
 ) -> Option<WorkerResponse> {
     let permission = SessionPermission::DeleteWorker;
@@ -360,8 +383,18 @@ async fn approve(
         }
         PermissionMode::Ask => {}
     }
+    let files = match ScopeFiles::of(&daemon.config().paths, source) {
+        Ok(files) => files,
+        Err(e) => return Some(not_done(e)),
+    };
     let (reply, answer) = oneshot::channel();
-    let answer = match ask(daemon, session, Asked::Delete { lines, reply }, answer).await {
+    let asked = Asked::Delete {
+        worker,
+        lines,
+        files,
+        reply,
+    };
+    let answer = match ask(daemon, session, asked, answer).await {
         Ok(answer) => answer,
         Err(response) => return Some(response),
     };
@@ -371,9 +404,10 @@ async fn approve(
             scope.allow_logged(daemon, session, source, permission);
             None
         }
-        WorkerAnswer::Deny(()) => Some(not_done(
+        WorkerAnswer::Deny(reason) => Some(not_done(denied(
             "the user denied it; don't delete this worker again unless they ask",
-        )),
+            reason.as_deref(),
+        ))),
     }
 }
 
@@ -393,9 +427,7 @@ async fn ask<T>(
     }
     // Wakes the session when the asker stops waiting, so it drops the question or closes its dialog at once.
     let _wake = super::socket::WakeOnDrop(handle.tx.clone());
-    answer
-        .await
-        .map_err(|_| not_done("the user didn't answer (dismissed, timed out, or the run ended)"))
+    answer.await.map_err(|_| not_done(super::answer::UNANSWERED))
 }
 
 /// Deletes the worker, asking about a parent's children's workers and leftovers ("Delete anyway", once).
@@ -433,7 +465,9 @@ async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: Pat
                 .await
                 {
                     Ok(Approval::Approved) => with_children = true,
-                    Ok(Approval::Denied) => return not_done("the user kept the workers"),
+                    Ok(Approval::Denied(reason)) => {
+                        return not_done(denied("the user kept the workers", reason.as_deref()));
+                    }
                     Err(response) => return response,
                 }
             }
@@ -441,7 +475,9 @@ async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: Pat
                 let (reply, answer) = oneshot::channel();
                 match ask(&daemon, session, Asked::Leftovers { path: at, lines, reply }, answer).await {
                     Ok(Approval::Approved) => force = true,
-                    Ok(Approval::Denied) => return not_done("the user kept the worker"),
+                    Ok(Approval::Denied(reason)) => {
+                        return not_done(denied("the user kept the worker", reason.as_deref()));
+                    }
                     Err(response) => return response,
                 }
             }
@@ -452,50 +488,56 @@ async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: Pat
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
-    fn answered(value: &str) -> serde_json::Map<String, Value> {
-        json!({ "value": value }).as_object().unwrap().clone()
+    fn check(asked: &Asked, answer: Value) -> Checked {
+        asked.question().check(serde_json::from_value(answer).unwrap()).unwrap()
     }
 
     fn delete_question() -> (Asked, oneshot::Receiver<WorkerAnswer>) {
         let (reply, rx) = oneshot::channel();
         (
             Asked::Delete {
-                lines: vec!["Worker: /p/r.workers/x".into()],
+                worker: "/p/r.workers/x".into(),
+                lines: Vec::new(),
+                files: ScopeFiles {
+                    project: "/p/r/.piton/config.local.toml".into(),
+                    global: "/g/config.toml".into(),
+                },
                 reply,
             },
             rx,
         )
     }
 
-    /// Each option answers what it says; the first asks again; a dismissal denies.
+    /// Each answer reaches the asker as what it says.
     #[test]
-    fn options_answer_what_they_say() {
+    fn answers_reach_the_asker() {
+        let always = |scope: &str| json!({"answer": "always", "fields": {"scope": {"option": scope}}});
         let cases = [
-            ("Allow once", WorkerAnswer::Narrowest(Once(()))),
-            ("Allow for this session", WorkerAnswer::Session(ForSession)),
+            (json!({"answer": "once"}), WorkerAnswer::Narrowest(Once(()))),
+            (json!({"answer": "session"}), WorkerAnswer::Session(ForSession)),
+            (always("project"), WorkerAnswer::Always(PersistScope::Project)),
+            (always("global"), WorkerAnswer::Always(PersistScope::Global)),
+            (json!({"answer": "deny"}), WorkerAnswer::Deny(None)),
             (
-                "Always allow in this project",
-                WorkerAnswer::Always(PersistScope::Project),
+                json!({"answer": "deny", "reason": "in use"}),
+                WorkerAnswer::Deny(Some("in use".into())),
             ),
-            ("Always allow everywhere", WorkerAnswer::Always(PersistScope::Global)),
-            ("Deny", WorkerAnswer::Deny(())),
         ];
-        for (label, expected) in cases {
+        for (answer, expected) in cases {
             let (asked, mut rx) = delete_question();
-            let for_session = match asked.answer(&answered(label)) {
-                Answered::Done { for_session } => for_session,
-                Answered::AskAgain(_) => panic!("{label} asked again"),
-            };
-            assert_eq!(for_session, matches!(expected, WorkerAnswer::Session(_)), "{label}");
-            assert_eq!(rx.try_recv().unwrap(), expected, "{label}");
+            let checked = check(&asked, answer);
+            let did = asked.answer(&checked).unwrap();
+            assert_eq!(
+                did == Answered::ForSession,
+                matches!(expected, WorkerAnswer::Session(_)),
+                "{expected:?}"
+            );
+            assert_eq!(rx.try_recv().unwrap(), expected);
         }
-        let (asked, _rx) = delete_question();
-        assert!(matches!(asked.answer(&answered(CHOOSE_BELOW)), Answered::AskAgain(_)));
-        let (asked, mut rx) = delete_question();
-        asked.answer(&json!({"cancelled": true}).as_object().unwrap().clone());
-        assert_eq!(rx.try_recv().unwrap(), WorkerAnswer::Deny(()));
     }
 
     #[test]
@@ -520,11 +562,44 @@ mod tests {
             lines: vec!["Unpushed commits:".into()],
             reply,
         };
-        let dialog = asked.dialog("piton:worker:1");
-        assert_eq!(dialog["method"], "select");
-        assert!(dialog["title"].as_str().unwrap().contains("Unpushed commits:"));
-        asked.answer(&answered("Delete anyway (this work is lost)"));
+        let question = asked.question();
+        assert_eq!(question.details[0].lines, ["Unpushed commits:"]);
+        assert_eq!(
+            question.offers(Kind::Once).unwrap().answer,
+            question::Offer::Once { loses_work: true }
+        );
+        let checked = check(&asked, json!({"answer": "once"}));
+        asked.answer(&checked).unwrap();
         assert_eq!(rx.try_recv().unwrap(), Approval::Approved);
+    }
+
+    /// What a yes loses or deletes is listed whole in pi.nvim, however long; its dialogs can't unfold.
+    #[test]
+    fn what_a_yes_approves_is_never_cut() {
+        let lines: Vec<String> = (0..14).map(|n| format!("item-{n}")).collect();
+        let path = || PathBuf::from("/p/r.workers/x");
+        for asked in [
+            Asked::Leftovers {
+                path: path(),
+                lines: lines.clone(),
+                reply: oneshot::channel().0,
+            },
+            Asked::Children {
+                path: path(),
+                children: lines.clone(),
+                reply: oneshot::channel().0,
+            },
+        ] {
+            let question = asked.question();
+            let dialog = question::rpc::Steps::new(&question).dialog(&question, "d");
+            let text = dialog["title"].as_str().unwrap();
+            for line in &lines {
+                assert!(
+                    text.lines().any(|shown| shown == format!("- {line}")),
+                    "{line} in {text}"
+                );
+            }
+        }
     }
 
     /// "Always" saves `"allow"` in the chosen file's `[sessions.permissions]`.

@@ -53,9 +53,11 @@ pub enum ConfigSetOutcome {
     Applied { path: PathBuf },
     /// The file already holds these values: nothing to ask.
     Unchanged { path: PathBuf },
-    /// The user rejected it, with their notes.
+    /// The user rejected it, with why, or their notes, when they gave some.
     Rejected {
         path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
         notes: Vec<serde_json::Value>,
     },
     /// Not asked: an invalid change, a file that isn't protected, or a failure.
@@ -90,7 +92,7 @@ pub async fn serve(daemon: &Daemon, session: SessionKey, request: ConfigSetReque
                 path,
                 edited_by_user: modified,
             },
-            super::WriteOutcome::Rejected { notes } => ConfigSetOutcome::Rejected { path, notes },
+            super::WriteOutcome::Rejected { reason, notes } => ConfigSetOutcome::Rejected { path, reason, notes },
             super::WriteOutcome::Refused { reason } => ConfigSetOutcome::Refused { reason },
         },
         super::write::ProtectedResponse::Ended => ConfigSetOutcome::Ended,

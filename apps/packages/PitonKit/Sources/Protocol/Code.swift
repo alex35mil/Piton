@@ -213,17 +213,12 @@ extension CodeDiff.Side: Decodable {
     }
 }
 
-/// A pending dialog the core recognized as a file review: what the session state's `review` says.
-public struct FileReview: Codable, Sendable, Hashable {
-    public let path: String
-    public let language: String?
-
-    /// The answers, as option values every reader of pi's file review format understands.
-    public static let accept = "Accept"
-    public static let reject = "Reject"
+/// The diffs of the files a question would change, in its subject's order (`session.file_review`).
+public struct FileReview: Decodable, Sendable, Hashable {
+    public let files: [FileDiff]
 }
 
-/// A file change's diff: a pending review's (`session.file_review`) or an `edit` or `write` call's (`session.tool_diff`).
+/// A file change's diff: one a question is about, or an `edit` or `write` call's (`session.tool_diff`).
 public struct FileDiff: Decodable, Sendable, Hashable {
     public enum Diff: Sendable, Hashable {
         /// Both versions of the whole file were known: each line highlighted as part of its version.

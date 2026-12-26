@@ -8,11 +8,13 @@ import net from "node:net";
 import assert from "node:assert/strict";
 
 import { liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { answering, picking, said } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const rootPackage = join(root, "../pi");
 const queueExt = join(rootPackage, "extensions/queue/index.ts");
+const askExt = join(rootPackage, "extensions/ask/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The conversation's messages, without each run's closing line (`run`: "Cooked in 1m 3s").
 const messages = (items) => items.filter((i) => i.type !== "run");
@@ -52,6 +54,24 @@ function runsOf({ text, runs }) {
     return out;
 }
 
+/// A `files` diff's lines as a patch shows them, each after its marker.
+function patchOf({ kind, blocks, old, new: made }) {
+    assert.equal(kind, "files");
+    const [removed, shown] = [old, made].map((side) => side.code.text.split("\n"));
+    const take = (from, count, marker) => from.splice(0, count).map((line) => marker + line);
+    return blocks.flatMap((block) => {
+        switch (block.kind) {
+            case "gap": return ["⋯"];
+            case "same": return take(shown, block.lines, " ");
+            case "changed": return [...take(removed, block.removed, "-"), ...take(shown, block.added, "+")];
+            default: throw new Error(`a diff has no block ${block.kind}`);
+        }
+    });
+}
+
+/// The markers of a diff's lines.
+const markers = (diff) => patchOf(diff).map((line) => line[0]);
+
 /// The faux model makes the project's titles, so a draft's session gets past its title step.
 async function writeTitleModel(ctx) {
     mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
@@ -89,8 +109,10 @@ function setup(options = {}) {
             projects: options.roots === false ? {} : { folders: [root] },
             development: { socket },
             logging: { file: join(dir, "piton.log") },
+            ...(options.approvals ? { approvals: { timeout: options.approvals } } : {}),
             // `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
-            pi: { args: ["-e", ext, ...(options.queue ? ["-e", queueExt] : []),
+            pi: { args: ["-e", ext, "-e", askExt, ...(options.queue ? ["-e", queueExt] : []),
+                ...(options.permissions ? ["-e", join(rootPackage, "extensions/permissions/index.ts")] : []),
                 ...(options.overlap ? ["--no-extensions", "-e", join(rootPackage, "extensions/status/index.ts")] : []),
                 "--model", "faux/faux-1"] },
             // fnox off: no test resolves the user's secrets (the tracker test's credential lookup stops at the environment).
@@ -109,6 +131,37 @@ async function startDaemon(ctx) {
     d.exited = new Promise((r) => d.on("exit", (code) => r(code)));
     d.err = () => err;
     return d;
+}
+
+/// The dialogs `piton attach` in the workspace gets, and its answers to them: what pi.nvim does with a question.
+function attachedDialogs(ctx) {
+    const child = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.ws, env: ctx.env, stdio: ["pipe", "pipe", "ignore"] });
+    const dialogs = [];
+    let buf = "";
+    child.stdout.on("data", (chunk) => {
+        buf += chunk;
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+            const record = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!record) continue;
+            const parsed = JSON.parse(record);
+            if (parsed.type === "extension_ui_request" && ["select", "confirm", "input", "editor"].includes(parsed.method)) dialogs.push(parsed);
+        }
+    });
+    return {
+        dialogs,
+        /// The first dialog that `is`, once it's there.
+        async dialog(is, ms = 15000) {
+            for (const until = Date.now() + ms; Date.now() < until; await sleep(20)) {
+                const found = dialogs.find(is);
+                if (found) return found;
+            }
+            throw new Error(`no such dialog; got ${JSON.stringify(dialogs).slice(0, 600)}`);
+        },
+        respond: (id, answer) => child.stdin.write(JSON.stringify({ type: "extension_ui_response", id, ...answer }) + "\n"),
+        close: () => child.stdin.end(),
+    };
 }
 
 /// A view client on `device` (`mac`, `iphone`, `ipad`): requests with ids, replies, and pushed lines.
@@ -194,7 +247,8 @@ function viewClient(ctx, name, device = "mac") {
 }
 
 /// One request on the daemon's agent socket (or the faux extension's relay to it, which sends from pi's process).
-function agentRequest(socket, token, request) {
+/// `onSent` gets the open connection, to close it early.
+function agentRequest(socket, token, request, onSent) {
     return new Promise((resolve, reject) => {
         const sock = net.connect(socket);
         let buf = "";
@@ -208,7 +262,33 @@ function agentRequest(socket, token, request) {
         });
         sock.on("error", reject);
         sock.write(JSON.stringify({ token, request }) + "\n");
+        onSent?.(sock);
     });
+}
+
+/// An idle session watched by `c`, with what a test of approvals needs: `approve` sends the request from pi's process.
+async function approving(ctx, c) {
+    const { key } = await live(c, ctx.ws, { prompt: "env" });
+    await c.req("session.watch", { session: key });
+    const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+    const env = () => c.model(key).items.find((i) => i.type === "tool" && i.status === "done");
+    await c.wait(() => env() && c.model(key).state?.status === "idle", 20000);
+    const output = await c.req("session.tool_output", { session: key, call_id: env().call_id });
+    const { token, relay } = JSON.parse(output.content[0].text);
+    const question = () => c.model(key).state?.question ?? null;
+    const shows = async () => {
+        await c.wait(() => question());
+        return question();
+    };
+    return {
+        key,
+        question,
+        shows,
+        idle,
+        approve: (request) => agentRequest(relay, token, { type: "approve", ...request }),
+        save: (title, files) => agentRequest(relay, token, { type: "save", title, asker: { kind: "extension" }, files }),
+        answer: (asked, kind, more) => c.req("session.answer", { session: key, question: asked.id, answer: answering(asked, kind, more) }),
+    };
 }
 
 const tests = {
@@ -270,68 +350,89 @@ const tests = {
         const plain = await write(join(ctx.ws, "src.rs"), "x");
         assert.equal(plain.outcome, "refused");
 
-        // A protected write waits for the user: a dialog in the shape pi.nvim's diff view opens.
+        // The question that shows, and answering it.
+        const question = () => c.model(key).state?.question;
+        /// The next question that shows, other than `before`.
+        const shows = async (before) => {
+            await c.wait(() => question() && question().id !== before?.id);
+            return question();
+        };
+        const none = () => c.wait(() => !question());
+        const answer = (asked, kind, more) =>
+            c.req("session.answer", { session: key, question: asked.id, answer: answering(asked, kind, more) });
+
+        // A protected write waits for the user, typed for the apps and in the shape pi.nvim's diff view opens.
+        const editor = attachedDialogs(ctx);
         const pending = write(target, '{"allow":["read"]}\n');
-        const st = await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
-        assert.equal(st.change.state.status, "needs_input");
-        const dialog = st.change.state.dialogs[0];
-        assert.match(dialog.id, /^piton:write:/);
+        const asked = await shows();
+        assert.equal(c.model(key).state.status, "needs_input");
+        assert.match(asked.id, /^piton:write:/);
+        assert.equal(asked.class, "approval");
+        assert.ok(asked.deadline > Date.now(), "an approval times out");
+        const path = realpathSync(ctx.ws) + "/.piton/config.toml";
+        const files = [{ path, language: "toml" }];
+        assert.deepEqual(asked.subject, { kind: "changes", files });
+        assert.ok(!JSON.stringify(asked).includes("toolInput"), "the apps never see pi's format");
+        const dialog = await editor.dialog((d) => d.id === asked.id);
         const title = JSON.parse(dialog.title);
         assert.equal(title.toolName, "write");
-        assert.equal(title.toolInput.path, realpathSync(ctx.ws) + "/.piton/config.toml");
+        assert.equal(title.toolInput.path, path);
         // The current content, so a client that can't read the file shows a diff (null: the file is new).
         assert.equal(title.current, null);
-        // The daemon marks it as a review, and serves its diff highlighted: a new file, every line added.
-        assert.deepEqual(dialog.review, { path: title.toolInput.path, language: "toml" });
-        const review = await c.req("session.file_review", { session: key, dialog: dialog.id });
+        // The daemon serves its diff highlighted: a new file, every line added.
+        const [review] = (await c.req("session.file_review", { session: key, question: asked.id })).files;
         assert.equal(review.language, "toml");
         assert.equal(review.diff.kind, "files");
         assert.deepEqual(review.diff.blocks, [{ kind: "changed", old: 1, removed: 0, new: 1, added: 1 }]);
         assert.ok(runsOf(review.diff.new.code).some(([text, meaning]) => text === '"read"' && meaning === 9), JSON.stringify(review));
         // One at a time: a second write waits its turn instead of being refused, and shows once the first is answered.
         const second = write(target, "{}");
-        await sleep(300);
-        assert.deepEqual(c.model(key).state.dialogs.map((d) => d.id), [dialog.id], "the second waits");
-        // The user approves with their own version and a note; the daemon writes it, and never tells pi. The second
-        // write's dialog follows (waited for from before the answer, so the change can't slip past).
-        const shown = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1 && m.change.state.dialogs[0].id !== dialog.id);
-        await c.req("session.answer", {
-            session: key,
-            request_id: dialog.id,
-            answer: { value: JSON.stringify({ result: "AcceptModified", content: '{"allow":[]}\n', notes: [{ note: "n" }] }) },
-        });
+        await c.wait(() => question()?.waiting === 1);
+        assert.equal(question().id, asked.id, "the second waits");
+        // An answer it doesn't offer is refused, and the question stays.
+        const unfit = await c.reqRaw("session.answer", { session: key, question: asked.id, answer: { answer: "session" } });
+        assert.match(unfit.error, /doesn't offer `session`/);
+        assert.equal(question().id, asked.id);
+        // The user approves in the editor with their own version and a note; the daemon writes it, and never tells pi.
+        // The second write's question follows.
+        editor.respond(dialog.id, { value: JSON.stringify({ result: "AcceptModified", content: '{"allow":[]}\n', notes: [{ note: "n" }] }) });
         const outcome = await pending;
         assert.deepEqual(outcome, { type: "write", outcome: "approved", modified: true, content: '{"allow":[]}\n', notes: [{ note: "n" }] });
         assert.equal(readFileSync(target, "utf8"), '{"allow":[]}\n');
-        const secondDialog = (await shown).change.state.dialogs[0];
-        assert.match(secondDialog.id, /^piton:write:/);
+        const next1 = await shows(asked);
+        assert.match(next1.id, /^piton:write:/);
         // Its diff is against the file as it is when it's shown: the first write's content.
-        assert.equal(JSON.parse(secondDialog.title).current, '{"allow":[]}\n');
-        const closed = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 0);
-        await c.req("session.answer", { session: key, request_id: secondDialog.id, answer: { value: "Reject" } });
+        const [against] = (await c.req("session.file_review", { session: key, question: next1.id })).files;
+        assert.deepEqual(markers(against.diff), ["-", "+"]);
+        await answer(next1, "deny");
         assert.equal((await second).outcome, "rejected");
-        assert.equal((await closed).change.state.status, "idle");
+        await none();
+        assert.equal(c.model(key).state.status, "idle");
 
-        // A dialog of pi's own holds the slot: a write asked while it's open shows only once it's answered.
+        // An approval takes the place of a dialog of pi's own, which comes back as it was and is answered.
         await c.req("session.send", { session: key, message_id: "a", text: "ask" });
-        const asked = await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
-        const piDialog = asked.change.state.dialogs[0];
-        assert.doesNotMatch(piDialog.id, /^piton:/);
-        const behind = write(target, "behind");
-        await sleep(300);
-        assert.deepEqual(c.model(key).state.dialogs.map((d) => d.id), [piDialog.id], "the write waits for pi's dialog");
-        const after = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.some((d) => d.id.startsWith("piton:write:")));
-        await c.req("session.answer", { session: key, request_id: piDialog.id, answer: { value: "alpha" } });
-        const writeDialog = (await after).change.state.dialogs.find((d) => d.id.startsWith("piton:write:"));
-        await c.req("session.answer", { session: key, request_id: writeDialog.id, answer: { value: "Reject" } });
-        assert.equal((await behind).outcome, "rejected");
-        await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.status === "idle" && m.change.state.dialogs.length === 0, 20000);
+        const byPi = await shows();
+        assert.doesNotMatch(byPi.id, /^piton:/);
+        assert.equal(byPi.class, "input");
+        const ahead = write(target, "ahead");
+        const over = await shows(byPi);
+        assert.match(over.id, /^piton:write:/);
+        assert.equal(over.waiting, 1);
+        // Denied with a reason, the agent gets it and the run goes on.
+        await answer(over, "deny", { reason: "not now" });
+        assert.deepEqual(await ahead, { type: "write", outcome: "rejected", reason: "not now", notes: [] });
+        await c.wait(() => question()?.id === byPi.id);
+        // Sent again under its id, on the editor's own connection.
+        await editor.dialog((d) => d.id === byPi.id && editor.dialogs.filter((sent) => sent.id === d.id).length === 2);
+        await c.req("session.answer", { session: key, question: byPi.id, answer: picking(question(), "alpha") });
+        await c.wait(() => !question() && c.model(key).state.status === "idle", 20000);
+        editor.close();
 
         // Rejected: nothing written.
         const rejected = write(target, "bad");
-        const again = await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
-        await c.req("session.answer", { session: key, request_id: again.change.state.dialogs[0].id, answer: { value: "Reject" } });
+        await answer(await shows(), "deny");
         assert.equal((await rejected).outcome, "rejected");
+        await none();
         assert.equal(readFileSync(target, "utf8"), '{"allow":[]}\n');
 
         // A skill isn't protected: the agent writes it itself, and a request for it is refused without asking.
@@ -344,49 +445,49 @@ const tests = {
         // instead of being refused as "another is waiting".
         const abandoned = net.connect(relay);
         abandoned.write(JSON.stringify({ token, request: { type: "write", path: target, content: "left" } }) + "\n");
-        await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
-        const closing = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 0);
+        await shows();
         abandoned.destroy();
-        await closing;
+        await none();
         const next = write(target, "again");
-        const reasked = await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
-        await c.req("session.answer", { session: key, request_id: reasked.change.state.dialogs[0].id, answer: { value: "Reject" } });
+        await answer(await shows(), "deny");
         assert.equal((await next).outcome, "rejected");
+        await none();
         assert.equal(readFileSync(target, "utf8"), '{"allow":[]}\n');
 
-        // Deletes and renames: asked like a write, with a dialog that says what happens; only protected files.
+        // Deletes and renames: asked like a write, with a question that says what happens; only protected files.
         const change = (request) => agentRequest(relay, token, request);
-        const shownChange = () => c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
-        const answerChange = async (pending, value) => {
-            const dialog = (await shownChange()).change.state.dialogs[0];
-            await c.req("session.answer", { session: key, request_id: dialog.id, answer: { value } });
-            return [dialog, await pending];
+        const answerChange = async (pending, kind, more) => {
+            const asked = await shows();
+            await answer(asked, kind, more);
+            const outcome = await pending;
+            await none();
+            return [asked, outcome];
         };
         const old = join(ctx.ws, ".pi", "old.json");
         mkdirSync(join(ctx.ws, ".pi"), { recursive: true });
         writeFileSync(old, "{}");
-        const [renameDialog, renamed] = await answerChange(
+        const [rename, renamed] = await answerChange(
             change({ type: "rename", from: old, to: join(ctx.ws, ".pi", "extensions", "new.json") }),
-            "Rename",
+            "once",
         );
-        assert.match(renameDialog.id, /^piton:rename:/);
-        assert.match(renameDialog.title, /^rename \(protected\): .*old\.json → .*new\.json \(runs code in every session\)$/);
+        assert.match(rename.id, /^piton:rename:/);
+        assert.match(said(rename), /old\.json → .*new\.json\n.*runs code in every session/);
         assert.deepEqual(renamed, { type: "rename", outcome: "done" });
         const moved = join(ctx.ws, ".pi", "extensions", "new.json");
         assert.ok(existsSync(moved) && !existsSync(old));
-        const [, kept] = await answerChange(change({ type: "delete", path: moved }), "Deny");
-        assert.deepEqual(kept, { type: "delete", outcome: "denied" });
+        const [, kept] = await answerChange(change({ type: "delete", path: moved }), "deny", { reason: "in use" });
+        assert.deepEqual(kept, { type: "delete", outcome: "denied", reason: "in use" });
         assert.ok(existsSync(moved), "denied: nothing deleted");
-        const [deleteDialog, deleted] = await answerChange(change({ type: "delete", path: moved }), "Delete");
-        assert.match(deleteDialog.id, /^piton:delete:/);
-        assert.match(deleteDialog.title, /\na file of 2 bytes$/);
+        const [remove, deleted] = await answerChange(change({ type: "delete", path: moved }), "once");
+        assert.match(remove.id, /^piton:delete:/);
+        assert.match(said(remove), /of 2 bytes/);
         assert.deepEqual(deleted, { type: "delete", outcome: "done" });
         assert.ok(!existsSync(moved) && !existsSync(join(ctx.ws, ".pi", "extensions")), "the emptied folder went too");
         const plainDelete = await change({ type: "delete", path: join(ctx.ws, "src.rs") });
         assert.equal(plainDelete.outcome, "refused");
         assert.match(plainDelete.reason, /with bash/);
         assert.equal((await agentRequest(childRelay, token, { type: "delete", path: target })).why, "not_allowed");
-        assert.equal(c.model(key).state.dialogs.length, 0, "refusals ask nothing");
+        assert.equal(question(), null, "refusals ask nothing");
 
         // `config_set` from a process pi started (`piton mcp`): keys, never text. The daemon plans the file's new text
         // and asks with the write dialog; approved, it writes it; rejected, nothing changes. A bash call can't send it.
@@ -395,24 +496,23 @@ const tests = {
         const configSet = (changes) =>
             agentRequest(childRelay, token, { type: "config_set", level: "repository", changes });
         const approvedSet = configSet({ "chats.project.timestamps": false });
-        const shownSet = await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
-        const setDialog = shownSet.change.state.dialogs[0];
-        const setTitle = JSON.parse(setDialog.title);
-        assert.equal(setTitle.toolInput.path, realpathSync(config));
-        assert.match(setTitle.toolInput.content, /^# kept\n[\s\S]*stamps = false/);
-        assert.equal(setTitle.current, "# kept\n[workflows.branches]\nformat = \"identifier-title\"\n");
-        await c.req("session.answer", { session: key, request_id: setDialog.id, answer: { value: "Accept" } });
+        const set = await shows();
+        assert.equal(set.subject.files[0].path, realpathSync(config));
+        const setDiff = patchOf((await c.req("session.file_review", { session: key, question: set.id })).files[0].diff);
+        assert.ok(setDiff.some((l) => l.startsWith("+") && l.includes("stamps = false")), JSON.stringify(setDiff));
+        assert.ok(!setDiff.some((l) => l.startsWith("-")), "what the file had stays");
+        await answer(set, "once");
         assert.deepEqual(await approvedSet, { outcome: "approved", path: realpathSync(config), edited_by_user: false });
         assert.match(readFileSync(config, "utf8"), /stamps = false/);
         const rejectedSet = configSet({ "chats.project.timestamps": true });
-        const shownAgain = await c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
-        await c.req("session.answer", { session: key, request_id: shownAgain.change.state.dialogs[0].id, answer: { value: "Reject" } });
-        assert.equal((await rejectedSet).outcome, "rejected");
+        await answer(await shows(set), "deny", { reason: "I read them" });
+        assert.deepEqual([(await rejectedSet).outcome, (await rejectedSet).reason], ["rejected", "I read them"]);
+        await none();
         assert.match(readFileSync(config, "utf8"), /stamps = false/, "rejected: nothing written");
         assert.equal((await configSet({ "chats.project.timestamps": false })).outcome, "unchanged");
         const invalidSet = await configSet({ "workflows.branches.format": "nope" });
         assert.equal(invalidSet.outcome, "refused");
-        assert.equal(c.model(key).state.dialogs.length, 0, "an invalid or empty change asks nothing");
+        assert.equal(question(), null, "an invalid or empty change asks nothing");
 
         // The session ends: its token stops working.
         await c.req("session.stop", { session: key });
@@ -420,6 +520,256 @@ const tests = {
         const ended = await agentRequest(socket, token, { type: "write", path: target, content: "{}" });
         assert.deepEqual([ended.type, ended.reason], ["refused", "unknown_token"]);
         c.close();
+    },
+
+    async "approvals: kept for the session, saved as rules, and denied by one rule"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const { key, approve, question, shows, answer, idle } = await approving(ctx, c);
+        const push = {
+            title: "Run this command?",
+            asker: { kind: "agent", reason: "to publish" },
+            subject: { kind: "command", command: "git push origin main" },
+            notes: [{ text: "No rule allows this command, so it asks." }],
+            session: { key: "push", label: "Allow for this session" },
+            always: { commands: ["git push origin main"] },
+        };
+        // For the session: the one that waits already, and later ones, are approved without asking.
+        const [first, second] = [approve(push), approve(push)];
+        await c.wait(() => question()?.waiting === 1);
+        const asked = question();
+        assert.equal(asked.class, "approval");
+        assert.match(said(asked), /^Run this command\?\nto publish\n.*git push origin main\nNo rule allows/);
+        assert.deepEqual(asked.answers.map((a) => a.answer), ["once", "session", "always", "deny"]);
+        await answer(asked, "session");
+        for (const outcome of [first, second, approve(push)]) {
+            assert.deepEqual(await outcome, { type: "approval", outcome: "approved" });
+        }
+        await c.wait(() => !question());
+
+        // Always, in a host session too: the rule as the user edited it, in the project's own file.
+        const build = approve({ ...push, session: undefined, always: { commands: ["cargo build -q"] } });
+        const always = await shows();
+        const bad = await c.reqRaw("session.answer", { session: key, question: always.id,
+            answer: answering(always, "always", { fields: { rule0: "mcp__github__x" } }) });
+        assert.match(bad.error, /mcp\(server, tool\)/, "a rule the extension can't read is refused");
+        await answer(always, "always", { fields: { rule0: "bash(cargo *)" } });
+        assert.equal((await build).outcome, "approved");
+        assert.match(readFileSync(join(ctx.ws, ".piton/config.local.toml"), "utf8"), /\[tools\.permissions\]\nallow = \["bash\(cargo \*\)"\]/);
+        await c.wait(() => !question());
+
+        // With no run going on, a denial only refuses the action.
+        const text = { title: "Create this?", asker: { kind: "extension" }, subject: { kind: "text", text: "a label" } };
+        const alone = approve(text);
+        await answer(await shows(), "deny");
+        assert.deepEqual(await alone, { type: "approval", outcome: "denied", notes: [] });
+        await c.wait(() => !question());
+
+        // During one: with a reason it goes on, without one it stops, and nothing else it asked shows meanwhile.
+        await idle();
+        await c.req("session.send", { session: key, message_id: "r", text: "slow 400" });
+        await c.wait(() => c.model(key).state.status === "working");
+        const refused = approve(text);
+        await answer(await shows(), "deny", { reason: "use the old one" });
+        assert.deepEqual(await refused, { type: "approval", outcome: "denied", reason: "use the old one", notes: [] });
+        await sleep(300);
+        assert.equal(c.model(key).state.status, "working", "the run goes on");
+        const stopped = approve(text);
+        const behind = approve({ ...text, title: "And this?" });
+        await c.wait(() => question()?.waiting === 1);
+        const from = c.lines.length;
+        await answer(question(), "deny");
+        assert.equal((await stopped).outcome, "denied");
+        assert.equal((await behind).outcome, "not_answered", "what else the run asked ended with it");
+        await c.wait((m) => c.lines.indexOf(m) >= from && m.change?.item?.type === "run" && m.change.item.outcome === "aborted");
+        await idle();
+        const news = c.lines.slice(from).filter((m) => m.type === "change").map((m) => m.change);
+        assert.ok(!news.some((change) => change.state?.question?.title === "And this?"), "and never showed");
+        await c.wait(() => !question());
+
+        // The editor: Deny asks why. A change opens as its diff, which the editor writes itself as the user accepts it.
+        await idle();
+        const editor = attachedDialogs(ctx);
+        const inEditor = approve(text);
+        const select = await editor.dialog((d) => d.title?.startsWith("Create this?"));
+        assert.ok(select.timeout > 0 && select.timeout <= 600_000, `the time left: ${select.timeout}`);
+        editor.respond(select.id, { value: "Deny" });
+        const why = await editor.dialog((d) => d.method === "input");
+        assert.ok(why.timeout > 0);
+        editor.respond(why.id, { value: "too early" });
+        assert.equal((await inEditor).reason, "too early");
+        await c.wait(() => !question());
+        const file = join(ctx.ws, "a.txt");
+        writeFileSync(file, "old\n");
+        const edit = { title: "Edit a.txt?", asker: { kind: "agent" },
+            subject: { kind: "change", toolName: "edit", toolInput: { path: file, edits: [{ oldText: "old", newText: "new" }] } } };
+        for (const [value, outcome] of [
+            ["Accept", { outcome: "approved" }],
+            [JSON.stringify({ result: "Accepted" }), { outcome: "applied", notes: [] }],
+            [JSON.stringify({ result: "AcceptModified", content: "mine" }), { outcome: "applied", content: "mine", notes: [] }],
+            [JSON.stringify({ result: "Rejected", notes: [{ note: "n" }] }), { outcome: "denied", notes: [{ note: "n" }] }],
+        ]) {
+            const change = approve(edit);
+            const review = await shows();
+            const [{ diff }] = (await c.req("session.file_review", { session: key, question: review.id })).files;
+            assert.deepEqual(markers(diff), ["-", "+"]);
+            const dialog = await editor.dialog((d) => d.id === review.id);
+            assert.equal(JSON.parse(dialog.title).toolName, "edit");
+            assert.ok(dialog.timeout > 0, "a diff left open closes in time, so it can't write the file later");
+            editor.respond(dialog.id, { value });
+            assert.deepEqual(await change, { type: "approval", ...outcome });
+            await c.wait(() => !question());
+        }
+        editor.close();
+        c.close();
+    },
+
+    async "several files are saved by one answer, or none is"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const { key, save, question, shows, answer, idle } = await approving(ctx, c);
+        const ws = realpathSync(ctx.ws);
+        const at = (path) => join(ws, path);
+        const read = (path) => (existsSync(at(path)) ? readFileSync(at(path), "utf8") : null);
+        mkdirSync(at(".piton"), { recursive: true });
+        writeFileSync(at(".piton/config.local.toml"), "");
+        writeFileSync(at(".gitignore"), "target\n");
+        const local = { path: at(".piton/config.local.toml"), content: "[workflows.branches]\nusername = \"alex\"\n" };
+        const ignore = { path: at(".gitignore"), content: "target\n/.piton/.local\n" };
+        const workflow = { path: at(".github/workflows/intake.yml"), content: "on: pull_request\n" };
+        const files = [local, ignore, workflow];
+        const untouched = () => assert.deepEqual([read(".gitignore"), read(".github/workflows/intake.yml")], ["target\n", null]);
+
+        // Denied: nothing is written. One file it may not write refuses them all, unasked.
+        const denied = save("Save this?", files);
+        await answer(await shows(), "deny", { reason: "not yet" });
+        assert.deepEqual(await denied, { type: "save", outcome: "denied", reason: "not yet" });
+        const outside = await save("Save this?", [ignore, { path: join(ctx.dir, "outside"), content: "x" }]);
+        assert.equal(outside.outcome, "refused");
+        untouched();
+
+        // The question: every file, what it controls, and every diff. One that changes meanwhile stops all of them.
+        await c.wait(() => !question());
+        const stale = save("Save this?", files);
+        const asked = await shows();
+        assert.deepEqual([asked.class, asked.title], ["approval", "Save this?"]);
+        assert.ok(asked.deadline > Date.now());
+        assert.deepEqual(asked.subject.files.map((f) => f.path), files.map((f) => f.path));
+        assert.match(asked.subject.files[0].notes[0].text, /loosen the sandbox/);
+        const diffs = (await c.req("session.file_review", { session: key, question: asked.id })).files;
+        assert.deepEqual(diffs.map((f) => f.path), files.map((f) => f.path));
+        assert.deepEqual(diffs.map((f) => markers(f.diff)), [["+", "+"], [" ", "+"], ["+"]]);
+        writeFileSync(at(".gitignore"), "theirs\n");
+        await answer(asked, "once");
+        assert.deepEqual(await stale, { type: "save", outcome: "changed", files: [ignore.path] });
+        assert.equal(read(".piton/config.local.toml"), "");
+        writeFileSync(at(".gitignore"), "target\n");
+
+        // In the editor: one dialog with every diff, which writes nothing itself.
+        await c.wait(() => !question());
+        const editor = attachedDialogs(ctx);
+        const saved = save("Save this?", files);
+        const dialog = await editor.dialog((d) => d.title?.startsWith("Save this?"));
+        assert.equal(dialog.method, "select");
+        assert.ok(dialog.timeout > 0);
+        for (const part of ["loosen the sandbox", "+username = \"alex\"", " target\n+/.piton/.local", "+on: pull_request"]) {
+            assert.ok(dialog.title.includes(part), `${part} in ${dialog.title}`);
+        }
+        untouched();
+        editor.respond(dialog.id, { value: "Save" });
+        assert.deepEqual(await saved, { type: "save", outcome: "saved", files: files.map((f) => f.path) });
+        for (const file of files) assert.equal(readFileSync(file.path, "utf8"), file.content);
+        assert.deepEqual(await save("Save this?", files), { type: "save", outcome: "saved", files: [] }, "nothing to ask");
+        editor.close();
+
+        // Without a reason, the run stops.
+        await idle();
+        await c.req("session.send", { session: key, message_id: "r", text: "slow 400" });
+        await c.wait(() => c.model(key).state.status === "working");
+        const stopped = save("Save this?", [{ ...ignore, content: "other\n" }]);
+        await answer(await shows(), "deny");
+        assert.deepEqual(await stopped, { type: "save", outcome: "denied" });
+        await c.wait(() => c.model(key).items.findLast((i) => i.type === "run")?.outcome === "aborted");
+        assert.equal(read(".gitignore"), ignore.content);
+        c.close();
+    },
+
+    "a permission prompt is an approval: pi's call waits for it, and its result says why it was denied": {
+        setup: { permissions: true },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            mkdirSync(join(ctx.ws, ".piton"));
+            const config = join(ctx.ws, ".piton/config.local.toml");
+            writeFileSync(config, '[tools.permissions]\ndefault_mode = "ask"\nask = ["bash(touch *)"]\n');
+            const { key } = await live(c, ctx.ws, { prompt: "hi" });
+            await c.req("session.watch", { session: key });
+            const question = () => c.model(key).state?.question ?? null;
+            const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+            const runs = () => c.model(key).items.filter((i) => i.type === "run");
+            /// Asks the faux model for `command`: the question it brings, and answering it to the run's end.
+            let ended = 1;
+            const asks = async (command) => {
+                // Idle is told before the run's closing line.
+                await c.wait(() => runs().length === ended);
+                await idle();
+                ended += 1;
+                await c.req("session.send", { session: key, message_id: command, text: `bash ${command}` });
+                await c.wait(() => question());
+                const asked = question();
+                const answer = async (kind, more) => {
+                    await c.req("session.answer", { session: key, question: asked.id, answer: answering(asked, kind, more) });
+                    await c.wait(() => runs().length === ended, 20000);
+                    const tool = c.model(key).items.findLast((i) => i.type === "tool");
+                    const output = await c.req("session.tool_output", { session: key, call_id: tool.call_id });
+                    return { tool, run: runs().at(-1).outcome, text: output.content.map((part) => part.text).join("") };
+                };
+                return { asked, answer };
+            };
+
+            // Your own rule: named with its file, and no Always, which wouldn't end it.
+            const ruled = await asks("touch a.txt");
+            assert.equal(ruled.asked.class, "approval");
+            assert.deepEqual(ruled.asked.subject, { kind: "command", command: "touch a.txt" });
+            assert.ok(said(ruled.asked).includes(`\`bash(touch *)\`, in ${realpathSync(config)}`), said(ruled.asked));
+            assert.deepEqual(ruled.asked.answers.map((a) => a.answer), ["once", "session", "deny"]);
+            const denied = await ruled.answer("deny", { reason: "use the other file" });
+            assert.match(denied.text, /use the other file/);
+            assert.equal(denied.run, "done", "the run went on with the reason");
+            assert.ok(!existsSync(join(ctx.ws, "a.txt")));
+            const silent = await (await asks("touch b.txt")).answer("deny");
+            assert.equal(silent.run, "aborted", "without one it stopped");
+            assert.ok(!existsSync(join(ctx.ws, "b.txt")));
+
+            // No rule: Always saves one, which the next call runs by.
+            const free = await (await asks("echo one")).answer("always");
+            assert.match(free.text, /one/);
+            assert.match(readFileSync(config, "utf8"), /bash\(echo one \*\)/);
+            await idle();
+            await c.req("session.send", { session: key, message_id: "again", text: "bash echo one two" });
+            const last = () => c.model(key).items.findLast((i) => i.type === "tool");
+            await c.wait(() => last()?.kind.command === "echo one two" && last().status === "done", 20000).catch(() => {
+                throw new Error(`asked again, or never ran: ${JSON.stringify([question(), last()])}`);
+            });
+            c.close();
+        },
+    },
+
+    "approvals: no answer in time isn't a denial": {
+        setup: { approvals: "1s" },
+        async run(ctx) {
+            const c = viewClient(ctx, "mac");
+            const { key, approve, save, question } = await approving(ctx, c);
+            await c.req("session.send", { session: key, message_id: "r", text: "slow 200" });
+            await c.wait(() => c.model(key).state.status === "working");
+            const outcome = await approve({ title: "Go?", asker: { kind: "agent" }, subject: { kind: "text", text: "x" } });
+            assert.equal(outcome.outcome, "not_answered");
+            assert.match(outcome.reason, /didn't answer in time/);
+            const unsaved = await save("Save?", [{ path: join(ctx.ws, "new.txt"), content: "x" }]);
+            assert.equal(unsaved.outcome, "not_answered");
+            assert.ok(!existsSync(join(ctx.ws, "new.txt")));
+            await c.wait(() => !question() && c.model(key).state.status === "idle", 30000);
+            const run = c.model(key).items.findLast((i) => i.type === "run");
+            assert.equal(run.outcome, "done", "the run went on to its end");
+            c.close();
+        },
     },
 
     "tracker: the creation route's issues say why there are none, and a missing credential is named, never sent": {
@@ -577,7 +927,7 @@ const tests = {
         c.close();
     },
 
-    async "MCP servers: pi's report shows in the context, an action reaches pi, and a question pi dropped closes"(ctx) {
+    async "MCP servers: pi's report shows in the context, and an action reaches pi"(ctx) {
         const c = viewClient(ctx, "mac");
         const key = (await live(c, ctx.ws, { prompt: "env" })).key;
         await c.req("session.watch", { session: key });
@@ -600,17 +950,17 @@ const tests = {
         await c.wait(() => c.model(key).items.some((i) => i.type === "notice" && i.text.includes("chat")), 10000);
 
         assert.equal((await act("chat", "sign_in")).ok, true);
-        const dialogs = () => c.model(key).state?.dialogs ?? [];
-        await c.wait(() => dialogs().length === 1, 10000);
-        const { title } = dialogs()[0];
-        assert.equal(title, "Waiting: sign_in chat\nhttps://example.invalid/start");
+        const question = () => c.model(key).state?.question;
+        await c.wait(() => question(), 10000);
+        // A page on the title's last line is the question's link.
+        assert.equal(question().title, "Waiting: sign_in chat");
+        assert.equal(question().link, "https://example.invalid/start");
         // The command added no message, and a prompt goes through while its question waits.
         const users = c.model(key).items.filter((i) => i.type === "user").length;
         await c.req("session.send", { session: key, message_id: "during", text: "hello" });
         await c.wait(() => c.model(key).items.filter((i) => i.type === "user").length === users + 1, 20000);
-        assert.equal(dialogs().length, 1);
-        assert.equal((await agentRequest(relay, token, { type: "dialog_closed", title })).type, "ok");
-        await c.wait(() => dialogs().length === 0, 10000);
+        await c.req("session.answer", { session: key, question: question().id, answer: answering(question(), "dismiss") });
+        await c.wait(() => !question(), 10000);
         assert.equal((await act("other", "turn_off")).ok, false);
         assert.equal((await act("chat", "remove")).ok, false);
         c.close();
@@ -650,19 +1000,20 @@ const tests = {
         c.close();
     },
 
-    async "tools and dialogs; answering from the view"(ctx) {
+    async "tools and questions; answering from the view"(ctx) {
         const c = viewClient(ctx, "phone");
         const key = await settled(c, ctx.ws);
         await c.req("session.send", { session: key, message_id: "m1", text: "ask" });
-        const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.dialogs.length === 1);
+        const st = await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.question);
         assert.equal(st.change.state.status, "needs_input");
-        const dialog = st.change.state.dialogs[0];
-        assert.equal(dialog.method, "select");
-        // An ordinary select isn't a file review: no `review`, and its diff is refused.
-        assert.equal(dialog.review, undefined);
-        const notReview = await c.reqRaw("session.file_review", { session: key, dialog: dialog.id });
+        const { question } = st.change.state;
+        assert.deepEqual([question.class, question.title, question.asker.kind], ["input", "Pick one", "extension"]);
+        assert.deepEqual(question.fields[0].options.map((o) => o.label), ["alpha", "beta"]);
+        // An ordinary select is about no file's change: its diff is refused.
+        assert.equal(question.subject, undefined);
+        const notReview = await c.reqRaw("session.file_review", { session: key, question: question.id });
         assert.equal(notReview.ok, false);
-        assert.match(notReview.error, /isn't a file review/);
+        assert.match(notReview.error, /about a file's change/);
         // Code is highlighted by its name, and comes back plain without one it knows.
         const code = await c.req("code.highlight", { language: "rs", code: "fn x() {}\n" });
         assert.equal(code.language, "rust");
@@ -670,10 +1021,10 @@ const tests = {
         assert.deepEqual(runsOf(code)[0], ["fn", 1]);
         const plain = await c.req("code.highlight", { language: "haskell", code: "main = 1" });
         assert.deepEqual(plain, { text: "main = 1\n" });
-        await c.req("session.answer", { session: key, request_id: dialog.id, answer: { value: "beta" } });
-        const late = await c.reqRaw("session.answer", { session: key, request_id: dialog.id, answer: { value: "alpha" } });
+        await c.req("session.answer", { session: key, question: question.id, answer: picking(question, "beta") });
+        const late = await c.reqRaw("session.answer", { session: key, question: question.id, answer: picking(question, "alpha") });
         assert.equal(late.ok, false, "a second answer is refused");
-        await c.wait((m) => m.type === "change" && m.change.op === "state" && m.change.state.status === "idle" && m.change.state.dialogs.length === 0, 20000);
+        await c.wait(() => c.model(key).state.status === "idle" && !c.model(key).state.question, 20000);
         await sleep(300);
         const { items } = c.model(key);
         const tool = items.find((i) => i.type === "tool");
@@ -690,15 +1041,17 @@ const tests = {
     async "an abort closes the run's questions, whoever asked them, and the run ends"(ctx) {
         const c = viewClient(ctx, "mac");
         const key = await settled(c, ctx.ws);
-        const dialogs = () => c.model(key).state.dialogs;
-        // One question, two at once, and one that's followed by another: the tool ignores the abort.
-        for (const [text, open] of [["ask", 1], ["ask twice", 2], ["ask again", 1]]) {
+        const question = () => c.model(key).state.question;
+        const shows = (title) => c.wait(() => question()?.title === title);
+        // One question, two at once (one shows, one waits), and one that's followed by another: the tool ignores the
+        // abort.
+        for (const [text, waiting] of [["ask", 0], ["ask twice", 1], ["ask again", 0]]) {
             await c.req("session.send", { session: key, message_id: `m-${text}`, text });
-            await c.wait(() => dialogs().length === open);
+            await c.wait(() => question()?.waiting === waiting);
             const closed = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.status === "idle", 5000);
             await c.req("session.abort", { session: key });
             await closed;
-            assert.deepEqual(dialogs(), [], text);
+            assert.equal(question(), null, text);
         }
         // A command's question asked during the run isn't the run's: it stays, through the run's end too.
         await c.req("session.send", { session: key, message_id: "m-env", text: "env" });
@@ -708,36 +1061,171 @@ const tests = {
         const servers = [{ name: "chat", state: { kind: "needs_sign_in" } }];
         assert.equal((await agentRequest(relay, token, { type: "mcp_servers", servers })).type, "ok");
         await c.req("session.send", { session: key, message_id: "m-beside", text: "ask" });
-        await c.wait(() => dialogs().length === 1);
+        await shows("Pick one");
         await c.req("session.mcp_server", { session: key, server: "chat", action: "sign_in" });
-        await c.wait(() => dialogs().length === 2);
-        const signIn = dialogs().find((d) => d.title.startsWith("Waiting"));
+        await c.wait(() => question()?.waiting === 1);
         await c.req("session.abort", { session: key });
-        await c.wait(() => dialogs().length === 1);
-        assert.equal(dialogs()[0].id, signIn.id);
+        await shows("Waiting: sign_in chat");
+        const signIn = question();
         await c.req("session.send", { session: key, message_id: "m-after", text: "after" });
         await c.wait(() => /echo: after/.test(JSON.stringify(c.model(key).items)));
-        assert.equal(dialogs()[0]?.id, signIn.id);
-        await c.req("session.answer", { session: key, request_id: signIn.id, answer: { value: "http://127.0.0.1/" } });
-        await c.wait(() => dialogs().length === 0);
+        assert.equal(question()?.id, signIn.id);
+        const typed = answering(signIn, "send", { fields: { [signIn.fields[0].id]: "http://127.0.0.1/" } });
+        await c.req("session.answer", { session: key, question: signIn.id, answer: typed });
+        await c.wait(() => !question());
+
+        // Pushed aside by an approval: the run's dialog is cancelled all the same, and the run ends.
+        await c.wait(() => c.model(key).state.status === "idle");
+        await c.req("session.send", { session: key, message_id: "m-aside", text: "ask" });
+        await shows("Pick one");
+        const writing = agentRequest(relay, token, { type: "write", path: join(ctx.ws, ".piton/config.toml"), content: "{}" });
+        await shows("Write `config.toml`?");
+        const settledRun = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.status === "idle", 5000);
+        await c.req("session.abort", { session: key });
+        await settledRun;
+        assert.equal((await writing).outcome, "refused", "the approval ended with the run");
+        assert.equal(question(), null);
 
         // What the run asks while a command waits for its own question is still the run's.
         await c.wait(() => c.model(key).state.status === "idle");
         await c.req("session.send", { session: key, message_id: "m-both", text: "ask again" });
-        await c.wait(() => dialogs().length === 1);
-        const first = dialogs()[0];
+        await shows("First");
         const command = c.req("session.mcp_server", { session: key, server: "chat", action: "reconnect" });
-        await c.wait(() => dialogs().length === 2);
-        const waiting = dialogs().find((d) => d.title.startsWith("Waiting"));
-        await c.req("session.answer", { session: key, request_id: first.id, answer: { value: "alpha" } });
-        await c.wait(() => dialogs().some((d) => d.title === "Second"));
+        await c.wait(() => question()?.waiting === 1);
+        await c.req("session.answer", { session: key, question: question().id, answer: picking(question(), "alpha") });
+        // The command's was asked before the run's second, which waits behind it.
+        await c.wait(() => question()?.title === "Waiting: reconnect chat" && question().waiting === 1);
+        const waiting = question();
+        const ended = c.waitNew((m) => m.type === "change" && m.change.op === "state" && m.change.state.question?.waiting === 0, 5000);
         await c.req("session.abort", { session: key });
-        assert.deepEqual(dialogs().map((d) => d.id), [waiting.id]);
-        await c.req("session.answer", { session: key, request_id: waiting.id, answer: { value: "done" } });
+        assert.equal((await ended).change.state.question.id, waiting.id, "only the run's was cancelled");
+        const done = answering(waiting, "send", { fields: { [waiting.fields[0].id]: "done" } });
+        await c.req("session.answer", { session: key, question: waiting.id, answer: done });
         await command;
-        await c.wait(() => dialogs().length === 0);
+        await c.wait(() => !question());
         c.close();
     },
+    async "a form: asked by the agent's tool and by an extension, answered in the app or pi's dialogs, or not at all"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const key = (await live(c, ctx.ws, { prompt: "env" })).key;
+        await c.req("session.watch", { session: key });
+        const tool = (name) => c.model(key).items.findLast((i) => i.type === "tool" && i.name === name && i.status === "done");
+        const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+        const output = async (name) => (await c.req("session.tool_output", { session: key, call_id: tool(name).call_id })).content[0].text;
+        await c.wait(() => tool("faux_env"), 20000);
+        await idle();
+        const { token, relay, childRelay } = JSON.parse(await output("faux_env"));
+        const question = () => c.model(key).state?.question;
+        const shows = (title) => c.wait(() => question()?.title === title);
+        const answer = (kind, more) => c.req("session.answer", { session: key, question: question().id, answer: answering(question(), kind, more) });
+        const ask = (form, onSent, owner = "run") => agentRequest(relay, token, { type: "form", owner, form: { asker: "extension", ...form } }, onSent);
+
+        // The agent's tool: the run waits, and the typed answer is its result.
+        const asks = {
+            question: "Which first?",
+            explanation: "Both are unblocked.",
+            fields: [{ kind: "choice", id: "task", options: [{ label: "Parser", description: "The rest needs it." }, { label: "CLI" }], recommended: "Parser" }],
+        };
+        const editor = attachedDialogs(ctx);
+        await c.req("session.send", { session: key, message_id: "m-form", text: `form ${JSON.stringify(asks)}` });
+        await shows("Which first?");
+        assert.equal(c.model(key).state.status, "needs_input");
+        const asked = question();
+        assert.deepEqual([asked.class, asked.asker, asked.deadline], ["input", { kind: "agent", reason: "Both are unblocked." }, undefined]);
+        assert.deepEqual(asked.answers.map((a) => a.answer), ["send", "dismiss"]);
+        const dialog = await editor.dialog((d) => d.id === asked.id);
+        assert.match(dialog.title, /Parser \(recommended\): The rest needs it\./);
+        // An approval goes ahead of it, and it comes back as it was.
+        const writing = agentRequest(relay, token, { type: "write", path: join(ctx.ws, ".piton/config.toml"), content: "{}" });
+        await shows("Write `config.toml`?");
+        await answer("deny", { reason: "not now" });
+        assert.equal((await writing).outcome, "rejected");
+        await shows("Which first?");
+        assert.equal(question().id, asked.id);
+        await answer("send", { fields: { task: { own: "Docs" } } });
+        await c.wait(() => tool("ask"));
+        assert.equal(await output("ask"), '{"task":{"own":"Docs"}}');
+        await idle();
+
+        // An extension's, answered through pi's dialogs, one field at a time.
+        const filled = ask({ title: "Sign in", link: "https://a.example/x", fields: [
+            { id: "where", kind: "choice", options: [{ id: "new", label: "New", reveals: { fields: [{ id: "name", kind: "text" }] } }] },
+        ] });
+        const where = await editor.dialog((d) => d.title.startsWith("Sign in"));
+        assert.match(where.title, /https:\/\/a\.example\/x$/);
+        assert.equal(question().link, "https://a.example/x");
+        editor.respond(where.id, { value: "New" });
+        const name = await editor.dialog((d) => d.title.startsWith("Sign in") && d.method === "input");
+        editor.respond(name.id, { value: "Piton" });
+        assert.deepEqual(await filled, { type: "answered", fields: { where: { option: "new" }, name: "Piton" } });
+
+        // Skipped; and one that can't be answered is refused without showing.
+        const skipped = ask({ title: "Go on?", dismiss: "Later" });
+        await shows("Go on?");
+        await answer("dismiss");
+        assert.deepEqual(await skipped, { type: "skipped" });
+        const refused = await ask({ title: "Pick", fields: [{ id: "f", kind: "choice", options: [] }] });
+        assert.equal(refused.type, "form_refused");
+        assert.match(refused.message, /`f` has nothing to choose from/);
+        const child = await agentRequest(childRelay, token, { type: "form", owner: "run", form: { title: "x", asker: "agent" } });
+        assert.deepEqual([child.type, child.why], ["refused", "not_allowed"]);
+
+        // Whoever asked stops waiting (a sign-in the browser completed): it leaves.
+        let connection;
+        ask({ title: "Withdrawn" }, (sock) => (connection = sock), "command").catch(() => {});
+        await shows("Withdrawn");
+        connection.destroy();
+        await c.wait(() => !question());
+        editor.close();
+        c.close();
+    },
+
+    async "cancelling a run closes its form, and the ones it still asks; a command's stays"(ctx) {
+        const c = viewClient(ctx, "mac");
+        const key = (await live(c, ctx.ws, { prompt: "env" })).key;
+        await c.req("session.watch", { session: key });
+        const env = () => c.model(key).items.find((i) => i.type === "tool" && i.name === "faux_env" && i.status === "done");
+        const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+        await c.wait(() => env(), 20000);
+        await idle();
+        const { token, relay } = JSON.parse((await c.req("session.tool_output", { session: key, call_id: env().call_id })).content[0].text);
+        const question = () => c.model(key).state?.question;
+        const ask = (title, owner) => agentRequest(relay, token, { type: "form", owner, form: { title, asker: "extension" } });
+
+        // The agent's own tool.
+        const asks = { question: "Which first?", fields: [{ kind: "text", id: "task" }] };
+        await c.req("session.send", { session: key, message_id: "m-tool", text: `form ${JSON.stringify(asks)}` });
+        await c.wait(() => question()?.title === "Which first?");
+        await c.req("session.abort", { session: key });
+        await idle();
+        assert.equal(question(), null);
+
+        // Code that doesn't hear the cancel: the tool keeps trying to write into a folder that isn't there.
+        const folder = join(ctx.ws, "later");
+        await c.req("session.send", { session: key, message_id: "m-write", text: `write ${join(folder, "x")}` });
+        await c.wait(() => c.model(key).items.some((i) => i.type === "tool" && i.name === "faux_write"));
+        const runs = ask("The run's", "run");
+        await c.wait(() => question()?.title === "The run's");
+        const commands = ask("The command's", "command");
+        await c.wait(() => question()?.waiting === 1);
+        // Answered once the run ended, which the tool holds up.
+        const aborted = c.req("session.abort", { session: key });
+        assert.deepEqual(await runs, { type: "closed" });
+        await c.wait(() => question()?.title === "The command's");
+        assert.deepEqual(await ask("Too late", "run"), { type: "closed" });
+        assert.ok(!c.lines.some((l) => l.change?.state?.question?.title === "Too late"), "it never showed");
+        mkdirSync(folder);
+        await aborted;
+        // The run ends, and another answers: the command's is still there.
+        await c.req("session.send", { session: key, message_id: "m-after", text: "after" });
+        await c.wait(() => /echo: after/.test(JSON.stringify(c.model(key).items)), 20000);
+        assert.equal(question()?.title, "The command's");
+        await c.req("session.answer", { session: key, question: question().id, answer: answering(question(), "send") });
+        assert.deepEqual(await commands, { type: "answered", fields: {} });
+        await c.wait(() => !question());
+        c.close();
+    },
+
     async "an edit call carries its kind, and session.tool_diff returns its diff"(ctx) {
         const c = viewClient(ctx, "phone");
         const key = await settled(c, ctx.ws);

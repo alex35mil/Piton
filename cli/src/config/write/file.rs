@@ -243,6 +243,23 @@ impl ConfigFile {
         })
     }
 
+    /// Adds `rules` to `[tools.permissions] allow`, keeping the ones there: what a permission prompt's "always" saves.
+    pub fn allow_rules(&self, paths: &Paths, rules: &[crate::config::PermissionRule]) -> Result<(), EntryError> {
+        let files = self.level.files(paths);
+        for rule in rules {
+            change_entry(
+                &files,
+                &["tools", "permissions", "allow"],
+                EntryShape::List,
+                rule.text(),
+                self.sharing,
+                &EntryChange::Set(rule.text().into()),
+                &|text, path, sharing| self.level.validate(text, path, sharing),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Writes `changes`, keeping comments and layout.
     pub fn write(&self, paths: &Paths, changes: &[KeyChange]) -> Result<(), EditError> {
         let path = self.path(paths)?;
@@ -450,6 +467,49 @@ mod tests {
         assert_eq!(parsed["sandbox"]["filesystem"]["/b"].as_str(), Some("write"));
         assert_eq!(parsed["sandbox"]["commands"].as_array().unwrap().len(), 2, "kept");
         assert!(written.contains("\"~/.cache/x\" = \"write\""), "{written}");
+    }
+
+    /// A prompt's rules join the ones there, each once, with the file's comments kept; a missing file is made.
+    #[test]
+    fn allow_rules_join_the_list() {
+        use crate::config::PermissionRule;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().into(),
+            global: dir.path().join(".config/piton"),
+        };
+        let source = dir.path().join("repo");
+        let global = ConfigFile {
+            level: WriteLevel::Global,
+            sharing: Sharing::Shared,
+        };
+        let project = ConfigFile {
+            level: WriteLevel::Repository { source },
+            sharing: Sharing::Local,
+        };
+        let path = global.path(&paths).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "[tools.permissions]\n# safe\nallow = [\n    \"read\", # mine\n]\n",
+        )
+        .unwrap();
+        let rules = ["bash(git push *)", "read", "bash(echo \"x\" *)"].map(|rule| PermissionRule::new(rule).unwrap());
+        for file in [&global, &project] {
+            file.allow_rules(&paths, &rules).unwrap();
+            file.allow_rules(&paths, &rules).unwrap();
+        }
+        let allowed = |file: &ConfigFile| {
+            let text = std::fs::read_to_string(file.path(&paths).unwrap()).unwrap();
+            let table: toml::Table = toml::from_str(&text).unwrap();
+            let allow = table["tools"]["permissions"]["allow"].as_array().unwrap().clone();
+            let allow: Vec<String> = allow.iter().map(|rule| rule.as_str().unwrap().to_string()).collect();
+            (text, allow)
+        };
+        let (text, rules) = allowed(&global);
+        assert_eq!(rules, ["read", "bash(git push *)", "bash(echo \"x\" *)"]);
+        assert!(text.contains("# safe") && text.contains("# mine"), "{text}");
+        assert_eq!(allowed(&project).1, ["bash(git push *)", "read", "bash(echo \"x\" *)"]);
     }
 
     /// A key is a TOML dotted key: bare parts, or quoted ones holding dots and slashes.

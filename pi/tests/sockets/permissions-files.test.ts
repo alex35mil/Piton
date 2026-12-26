@@ -1,6 +1,6 @@
 import "../host-runtime.ts"
 import { factsLine } from "../host-runtime.ts"
-import { fixture, note, protectedArgs, textOf } from "../permissions-files-fixture.ts"
+import { args, fixture, note, protectedArgs, textOf } from "../permissions-files-fixture.ts"
 
 import assert from "node:assert/strict"
 import * as fs from "node:fs"
@@ -10,7 +10,7 @@ import { describe, it } from "node:test"
 import { Worker } from "node:worker_threads"
 
 import { clearFactsCache } from "../../extensions/__lib/agent.ts"
-import { clearProtectedCache } from "../../extensions/__lib/protected.ts"
+import { clearProtectedCache, writeProtected } from "../../extensions/__lib/protected.ts"
 import { daemonDecides } from "../../extensions/permissions/index.ts"
 import { PROTECTED_TOOLS, registerProtectedTools } from "../../extensions/permissions/protected.ts"
 
@@ -107,7 +107,7 @@ describe("protected files in a session", () => {
         const h = await fixture("allow")
         const daemon = fakeDaemon(h.root, [
             { outcome: "approved", modified: true, content: "mine", notes: [note] },
-            { outcome: "rejected", notes: [] },
+            { outcome: "rejected", reason: "I set it by hand", notes: [] },
             { outcome: "refused", reason: "another protected write is waiting" },
         ])
         await daemon.start()
@@ -120,11 +120,29 @@ describe("protected files in a session", () => {
             const rejected = await h.run("write", protectedArgs("write"))
             assert.equal(rejected.isError, true)
             assert.match(textOf(rejected), /^\[rejected\]/)
-            assert.equal(h.aborted(), true, "a rejection without notes ends the turn, like the review")
+            assert.match(textOf(rejected), /I set it by hand/)
+            assert.equal(h.aborted(), false, "the daemon stops the run, when there's no reason")
 
             const refused = await h.run("write", protectedArgs("write"))
             assert.equal(refused.isError, true)
             assert.match(textOf(refused), /another protected write/)
+        } finally {
+            await daemon.stop()
+            await h.cleanup()
+        }
+    })
+
+    it("tells project setup why the user rejected its write", async () => {
+        const h = await fixture("allow")
+        const daemon = fakeDaemon(h.root, [
+            { outcome: "rejected", reason: "use Linear", notes: [] },
+            { outcome: "rejected", notes: [note] },
+        ])
+        await daemon.start()
+        try {
+            const file = path.join(h.root, ".piton/config.toml")
+            await assert.rejects(writeProtected(file, "x"), /rejected.*use Linear/)
+            await assert.rejects(writeProtected(file, "x"), (error: Error) => error.message.includes(note.note))
         } finally {
             await daemon.stop()
             await h.cleanup()
@@ -138,7 +156,7 @@ describe("protected files in a session", () => {
             { outcome: "done" },
             { outcome: "done" },
             { outcome: "refused", reason: "src/a.ts isn't a protected file of this session; delete it with bash" },
-            { outcome: "denied" },
+            { outcome: "denied", reason: "it's used" },
         ])
         await daemon.start()
         try {
@@ -174,12 +192,68 @@ describe("protected files in a session", () => {
             assert.equal(h.aborted(), false, "a refusal keeps the turn")
 
             const denied = await h.run("delete_protected_file", { path: ".pi/settings.json" })
-            assert.match(textOf(denied), /^\[rejected\]/)
-            assert.equal(h.aborted(), true, "a denial ends the turn")
+            assert.match(textOf(denied), /^\[rejected\].*it's used/)
+            assert.equal(h.aborted(), false, "the daemon stops the run, when there's no reason")
             assert.equal(h.prompts(), 0, "nothing asked here")
         } finally {
             await daemon.stop()
             await h.cleanup()
+        }
+    })
+
+    it("asks what the rules ask through the daemon, a file's change with its diff", async () => {
+        const approval = (outcome: object) => ({ type: "approval", ...outcome })
+        const daemon = fakeDaemon(os.tmpdir(), [
+            approval({ outcome: "approved" }),
+            approval({ outcome: "applied", content: "mine", notes: [note] }),
+            approval({ outcome: "denied", reason: "keep it", notes: [] }),
+            approval({ outcome: "denied", notes: [note] }),
+            approval({ outcome: "not_answered", reason: "the user didn't answer in time" }),
+            approval({ outcome: "approved" }),
+            approval({ outcome: "denied", reason: "ask me instead", notes: [] }),
+        ])
+        // Registered with the channel there, as in a session.
+        await daemon.start()
+        const s = await fixture("ask", { ask: ["read"] })
+        try {
+            const approved = await s.run("write", args("write"))
+            assert.equal(approved.isError, false, textOf(approved))
+            assert.equal(s.content(), "after")
+            assert.equal(s.writes(), 1, "approved: the tool writes it")
+            const request = daemon.requests[0] as unknown as Record<string, unknown>
+            assert.deepEqual(request.subject, {
+                kind: "change",
+                toolName: "write",
+                toolInput: { path: "target.txt", content: "after" },
+            })
+            const applied = await s.run("write", args("write"))
+            assert.match(textOf(applied), /user's version[\s\S]*mine/)
+            assert.ok(textOf(applied).includes(note.note))
+            assert.equal(s.writes(), 1, "the editor wrote it already")
+            const denied = await s.run("write", args("write"))
+            assert.equal(denied.isError, true)
+            assert.match(textOf(denied), /^\[rejected\][\s\S]*keep it/)
+            assert.ok(textOf(await s.run("write", args("write"))).includes(note.note))
+            const unanswered = await s.run("write", args("write"))
+            assert.equal(unanswered.isError, true)
+            assert.match(textOf(unanswered), /in time/)
+            assert.equal(s.writes(), 1)
+
+            // Any other tool, before it runs; the question names the rule and its file.
+            const event = { type: "tool_call", toolName: "read", toolCallId: "r", input: { path: "target.txt" } }
+            const ask = () => s.hooks.get("tool_call")![0]!(event as never, s.context as never)
+            assert.equal(await ask(), undefined)
+            const asked = daemon.requests.at(-1) as unknown as { notes: { text: string }[]; always?: unknown }
+            assert.match(asked.notes[0]!.text, /`read`, in .*config\.toml/)
+            assert.equal(asked.always, undefined, "an allow rule wouldn't end it")
+            const blocked = (await ask()) as { block: boolean; reason: string }
+            assert.equal(blocked.block, true)
+            assert.match(blocked.reason, /ask me instead/)
+            assert.equal(s.prompts(), 0, "pi's own dialogs aren't used")
+            assert.equal(s.aborted(), false)
+        } finally {
+            await daemon.stop()
+            await s.cleanup()
         }
     })
 

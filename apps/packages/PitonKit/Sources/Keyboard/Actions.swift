@@ -14,11 +14,17 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case prompt
     /// Only while composing a session that doesn't exist yet. A failed first run already has a session.
     case newSessionPrompt = "new_session_prompt"
-    /// A message's diagram, open over the whole window. It and `explorer` are what the Inspector shows, one context for
-    /// each kind: active while it shows, wherever keyboard focus is.
+    /// The question a session asks, while it has the keys instead of the prompt box (`ActionHandler.answering`).
+    case question
+    /// The question's rows, while no text field in it is being typed in: keys that type run here.
+    case questionRows = "question_rows"
+    /// A message's diagram, open over the whole window. It, `explorer`, and `changes` are what the Inspector shows, one
+    /// context for each kind: active while it shows, wherever keyboard focus is.
     case diagram
     /// A file of the session's checkout, or its diff, opened from the explorer over the whole window.
     case explorer
+    /// The files a question would change, their whole diffs, open over the whole window.
+    case changes
     /// The session picker (⌘T): chats, sessions, and drafts.
     case sessionPicker = "session_picker"
     /// The new-session flow's projects: its root, or Change Project over a step. Its rows are projects and folders.
@@ -45,13 +51,41 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var parent: KeymapContext? {
         switch self {
         case .app: nil
-        case .sessionList, .conversation, .picker, .diagram, .explorer, .floatingChat: .app
+        case .sessionList, .conversation, .picker, .diagram, .explorer, .changes, .floatingChat: .app
         // A live session's box is in its conversation; a new session's box has no conversation around it, and the
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
         case .newSessionPrompt: .prompt
+        case .question: .conversation
+        case .questionRows: .question
         case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker:
             .picker
+        }
+    }
+
+    /// Where text typed or pasted goes while keyboard focus is in this context, for keys the keymap doesn't bind.
+    public enum Typing: Sendable, Hashable {
+        /// Whatever has the focus there takes it.
+        case here
+        /// The prompt box in front, which takes the focus with it when it hasn't got it: nothing else here is typed in.
+        case prompt
+        /// Nothing takes it.
+        case nowhere
+    }
+
+    public var typing: Typing {
+        switch self {
+        // Nothing in the window has the focus, or something with no context of its own (a widget's text).
+        case .app, .sessionList, .conversation, .prompt, .newSessionPrompt, .floatingChat: .prompt
+        // A reason, a pattern.
+        case .question: .here
+        case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
+            .sessionActionPicker:
+            .here
+        // Its letters and digits are answers.
+        case .questionRows: .nowhere
+        // It covers the prompt box.
+        case .diagram, .explorer, .changes: .nowhere
         }
     }
 
@@ -79,8 +113,11 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
             true
         // The box's text.
         case .prompt, .newSessionPrompt: true
+        // Its text fields: a reason, a pattern.
+        case .question: true
+        case .questionRows: false
         // Nothing to type in.
-        case .diagram, .explorer: false
+        case .diagram, .explorer, .changes: false
         // Its prompt box.
         case .floatingChat: true
         }
@@ -95,7 +132,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     /// may go to an action that gives it back when it can't run (↑ to edit a queued message, → to open a folder).
     public func refusal(_ chord: KeyChord, for action: AppAction) -> FieldUse? {
         guard !chord.hasCommandModifier, !chord.key.isFunctionKey, acceptsText,
-            let use = chord.key.fieldUse(shifted: chord.modifiers.contains(.shift))
+            let use = chord.key.fieldUse
         else { return nil }
         switch use {
         case .types: return .types
@@ -111,8 +148,11 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .picker: "Pickers"
         case .prompt: "Prompt box"
         case .newSessionPrompt: "New session prompt"
+        case .question: "Question"
+        case .questionRows: "Question rows"
         case .diagram: "Diagram"
         case .explorer: "Explorer"
+        case .changes: "Changes"
         case .sessionPicker: "Session picker"
         case .projectPicker: "Project picker"
         case .trackerPicker: "Tracker picker"
@@ -128,7 +168,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
 public enum FieldUse: Sendable, Hashable {
     /// Types a character (a letter, a digit, punctuation, Space).
     case types
-    /// Edits the text (⌫, ⌦, ⇧↩'s line break).
+    /// Edits the text (⌫, ⌦).
     case edits
     /// Moves the caret, a picker's selection, its folders, or its tabs (the arrows, Home, End, Page Up and Down).
     case moves
@@ -316,6 +356,9 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case sendOrSteer = "prompt.send_or_steer"
     /// Sends the prompt box as a follow-up while the agent works (after its run), a message when it's idle.
     case sendOrFollowUp = "prompt.send_or_follow_up"
+    /// A line break in the prompt box. With the two above, what ends a text being written: a question's text fields take
+    /// the same keys (`ActionHandler.textKey`).
+    case insertNewline = "prompt.insert_newline"
     /// In an empty prompt box: opens the queued message closest to the box for editing.
     case editLastQueued = "prompt.edit_last_queued"
     /// While a queued message is open in the prompt box: leaves it as it was, and the box gets back what it had.
@@ -331,6 +374,42 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// The first or last agent response of the latest turn to the top of the conversation on screen.
     case scrollToFirstResponse = "conversation.scroll_to_first_response"
     case scrollToLastResponse = "conversation.scroll_to_last_response"
+    /// The keys to the question the session asks, from its prompt box.
+    case answerQuestion = "conversation.answer_question"
+    /// The next or previous row; between the lines of a text first.
+    case selectNextQuestionRow = "question.select_next_row"
+    case selectPreviousQuestionRow = "question.select_previous_row"
+    /// The next or previous row, out of a text too.
+    case selectNextQuestionField = "question.select_next_field"
+    case selectPreviousQuestionField = "question.select_previous_field"
+    /// The answer that says no: Deny, Skip, Dismiss.
+    case refuseQuestion = "question.refuse"
+    /// Back a step.
+    case goBackInQuestion = "question.go_back"
+    /// The question's one switch (Sandbox or Host), from any row.
+    case flipQuestionSwitch = "question.flip_switch"
+    /// Unfolds the question's lists, or folds them.
+    case toggleQuestionDetails = "question.toggle_details"
+    /// What the question says, up or down.
+    case scrollQuestionUp = "question.scroll_up"
+    case scrollQuestionDown = "question.scroll_down"
+    /// Sends a form, or chooses the selected answer.
+    case chooseQuestionRow = "question_rows.choose"
+    /// Ticks the selected box, flips its switch, or opens its list.
+    case toggleQuestionRow = "question_rows.toggle"
+    /// Into the selected row's list, and back out of it; a switch's options.
+    case stepIntoQuestionRow = "question_rows.step_in"
+    case stepOutOfQuestionRow = "question_rows.step_out"
+    /// The question's answers by number.
+    case chooseQuestionRow1 = "question_rows.choose_1"
+    case chooseQuestionRow2 = "question_rows.choose_2"
+    case chooseQuestionRow3 = "question_rows.choose_3"
+    case chooseQuestionRow4 = "question_rows.choose_4"
+    case chooseQuestionRow5 = "question_rows.choose_5"
+    case chooseQuestionRow6 = "question_rows.choose_6"
+    case chooseQuestionRow7 = "question_rows.choose_7"
+    case chooseQuestionRow8 = "question_rows.choose_8"
+    case chooseQuestionRow9 = "question_rows.choose_9"
     /// Back to the session from an open diagram.
     case closeDiagram = "diagram.close"
     /// The diagram's drawing or its source.
@@ -351,6 +430,13 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case scrollFileDown = "explorer.scroll_lines_down"
     /// Copies the file's text.
     case copyFile = "explorer.copy"
+    /// Back to the question from its open changes.
+    case closeChanges = "changes.close"
+    /// The changes, up or down by `AppAction.scrollStep` lines.
+    case scrollChangesUp = "changes.scroll_lines_up"
+    case scrollChangesDown = "changes.scroll_lines_down"
+    /// Copies the changes, marked as a diff's are.
+    case copyChanges = "changes.copy"
     /// Inside the floating chat: a picker of the chats, nearest first, to switch it to another.
     case switchFloatingChat = "floating_chat.switch_chat"
     /// Inside the floating chat: the chat it shows, in the window instead.
@@ -431,6 +517,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .selectImages: "Select Images"
         case .sendOrSteer: "Send or Steer"
         case .sendOrFollowUp: "Send or Follow Up"
+        case .insertNewline: "Insert New Line"
         case .editLastQueued: "Edit Last Queued Message"
         case .cancelEdit: "Cancel Editing Queued Message"
         case .scrollLineUp: "Scroll Up One Line"
@@ -440,6 +527,30 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .scrollToBottom: "Scroll to Bottom"
         case .scrollToFirstResponse: "Scroll to First Response"
         case .scrollToLastResponse: "Scroll to Last Response"
+        case .answerQuestion: "Answer Question"
+        case .selectNextQuestionRow: "Select Next Row"
+        case .selectPreviousQuestionRow: "Select Previous Row"
+        case .selectNextQuestionField: "Select Next Field"
+        case .selectPreviousQuestionField: "Select Previous Field"
+        case .refuseQuestion: "Deny or Skip"
+        case .chooseQuestionRow: "Send or Choose"
+        case .toggleQuestionRow: "Toggle or Open"
+        case .stepIntoQuestionRow: "Open List"
+        case .stepOutOfQuestionRow: "Leave List"
+        case .goBackInQuestion: "Go Back"
+        case .scrollQuestionUp: "Scroll Question Up"
+        case .scrollQuestionDown: "Scroll Question Down"
+        case .flipQuestionSwitch: "Flip Switch"
+        case .toggleQuestionDetails: "Unfold or Fold Details"
+        case .chooseQuestionRow1: "Choose Row 1"
+        case .chooseQuestionRow2: "Choose Row 2"
+        case .chooseQuestionRow3: "Choose Row 3"
+        case .chooseQuestionRow4: "Choose Row 4"
+        case .chooseQuestionRow5: "Choose Row 5"
+        case .chooseQuestionRow6: "Choose Row 6"
+        case .chooseQuestionRow7: "Choose Row 7"
+        case .chooseQuestionRow8: "Choose Row 8"
+        case .chooseQuestionRow9: "Choose Row 9"
         case .closeDiagram: "Close Diagram"
         case .toggleDiagramView: "Toggle Diagram and Source"
         case .copyDiagram: "Copy Diagram Source"
@@ -451,6 +562,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .scrollFileUp: "Scroll File Up \(Self.scrollStep) Lines"
         case .scrollFileDown: "Scroll File Down \(Self.scrollStep) Lines"
         case .copyFile: "Copy File"
+        case .closeChanges: "Close Changes"
+        case .scrollChangesUp: "Scroll Changes Up \(Self.scrollStep) Lines"
+        case .scrollChangesDown: "Scroll Changes Down \(Self.scrollStep) Lines"
+        case .copyChanges: "Copy Changes"
         }
     }
 
@@ -491,6 +606,13 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit,
+            .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
+            .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
+            .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
+            .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2,
+            .chooseQuestionRow3,
+            .chooseQuestionRow4, .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8,
+            .chooseQuestionRow9, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
@@ -529,6 +651,13 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .changeThinking,
             .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
+            .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
+            .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
+            .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
+            .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2,
+            .chooseQuestionRow3,
+            .chooseQuestionRow4, .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8,
+            .chooseQuestionRow9, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp,
             .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram,
             .toggleDiagramView, .copyDiagram, .closeFile,
@@ -568,6 +697,13 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
+            .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
+            .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
+            .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
+            .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2,
+            .chooseQuestionRow3,
+            .chooseQuestionRow4, .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8,
+            .chooseQuestionRow9, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,
             .sendOrSteer,
             .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
@@ -580,11 +716,13 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
 
     /// Whether its key goes on to the focused view when it can't run, instead of being taken: an action bound to a key
     /// the view has its own meaning for (↑ moves the caret in a box with text; Esc ends an input method's composition, and
-    /// on iOS hides the keyboard; → and ← move a picker field's caret while a query is typed).
+    /// on iOS hides the keyboard; → and ← move a picker field's caret while a query is typed; ⇥ in a box whose session asks
+    /// nothing; ↑ and ↓ between a question's text's lines).
     public var passesThroughWhenUnavailable: Bool {
         switch self {
         case .editLastQueued, .cancelEdit, .openFolder, .closeFolder, .selectParentFolder, .selectNextTab,
-            .selectPreviousTab:
+            .selectPreviousTab, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
+            .scrollQuestionUp, .scrollQuestionDown:
             true
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
@@ -604,12 +742,16 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openPromptInItemWorker,
             .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
             .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout,
+            .insertNewline, .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion,
+            .flipQuestionSwitch, .chooseQuestionRow, .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow,
+            .toggleQuestionDetails, .chooseQuestionRow1, .chooseQuestionRow2, .chooseQuestionRow3, .chooseQuestionRow4,
+            .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8, .chooseQuestionRow9,
             .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
             .sendOrFollowUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
-            .runSessionAction:
+            .runSessionAction, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges:
             false
         }
     }

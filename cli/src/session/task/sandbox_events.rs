@@ -20,21 +20,17 @@ impl SessionTask {
         let Some(waiting) = network.decide(user, to, reply) else {
             return;
         };
-        self.enqueue(Question::Network(network::NetworkQuestion::new(waiting)));
+        self.enqueue(Ask::Network(network::NetworkQuestion::new(waiting)));
     }
 
     /// Who a proxy user is, as the network question names it: pi, or the call's command.
-    pub(super) fn who(&self, user: &crate::launch::sandbox::network::User) -> String {
+    pub(super) fn who(&self, user: &crate::launch::sandbox::network::User) -> crate::agent::block::Connecting {
+        use crate::agent::block::Connecting;
         match self.calls.owner(&user.0) {
-            commands::TagOwner::Call(id) => self
-                .calls
-                .command_of(&id)
-                .map_or_else(|| "A command".to_string(), |c| format!("`{c}`")),
-            commands::TagOwner::PiRun => "A run from pi's process (an extension or a workflow tool)".to_string(),
-            commands::TagOwner::Session
-            | commands::TagOwner::GoneCall
-            | commands::TagOwner::Typed
-            | commands::TagOwner::Other => "pi (an MCP server, an extension, or pi itself)".to_string(),
+            commands::TagOwner::Call(id) => Connecting::Command(self.calls.command_of(&id).map(str::to_string)),
+            commands::TagOwner::PiRun => Connecting::PiRun,
+            commands::TagOwner::GoneCall | commands::TagOwner::Typed => Connecting::Command(None),
+            commands::TagOwner::Session | commands::TagOwner::Other => Connecting::Pi,
         }
     }
 
@@ -42,28 +38,22 @@ impl SessionTask {
     pub(super) fn answer_network(
         &mut self,
         question: network::NetworkQuestion,
-        deadline: Option<Instant>,
-        answer: &Map<String, Value>,
+        answer: crate::agent::block::NetworkAnswer,
     ) {
-        use crate::agent::block::NetworkAnswer;
+        use crate::agent::block::{NetworkAnswer, network_entry};
         let key = lock(&self.shared).key;
         let to = question.to.clone();
         let Some(network) = &mut self.network else {
             question.settle(&network::refused(&to, "this session has no gate"));
             return;
         };
-        let verdict = match crate::agent::block::read_network_answer(answer) {
-            NetworkAnswer::AskAgain => {
-                // Shown again: the connections keep waiting under a new dialog.
-                self.show(Question::Network(question), deadline);
-                return;
-            }
+        let verdict = match answer {
             NetworkAnswer::Session => {
                 crate::log!("session {key}: the user allowed {to} for this session");
                 network.allow_for_session(to.clone());
                 crate::launch::sandbox::network::Verdict::Allow { literal: false }
             }
-            NetworkAnswer::Persist(scope) => {
+            NetworkAnswer::Always(scope) => {
                 let entry = crate::config::NetworkTarget::Host {
                     host: to.host.clone(),
                     port: Some(to.port),
@@ -71,12 +61,12 @@ impl SessionTask {
                 let saved = self
                     .commands
                     .as_ref()
-                    .map(|c| c.persist_lift(scope, &crate::launch::sandbox::grant::Lift::Network(entry.clone())));
+                    .map(|c| c.persist_lift(scope, &network_entry(&to)));
                 match saved {
                     Some(Ok(file)) => {
                         crate::log!(
                             "session {key}: saved `{}` in {}",
-                            crate::launch::sandbox::grant::Lift::Network(entry.clone()).entry(),
+                            network_entry(&to).entry(),
                             file.display()
                         );
                         // Every live session that reads this file takes it (this one included), and new calls inherit it.
@@ -96,9 +86,50 @@ impl SessionTask {
                     None => network::refused(&to, "no configuration to save to"),
                 }
             }
-            NetworkAnswer::NotNow => network::refused(&to, "the user didn't allow it"),
+            NetworkAnswer::Deny(why) => {
+                crate::log!("session {key}: the user denied {to}");
+                let refused = question.refuse(network::denied(&to, why.as_deref()));
+                if let (Some(user), Some(why)) = (self.tell_calls(&refused), why) {
+                    self.say_to_agent(format!(
+                        "I didn't let {} connect to {to}: {why}",
+                        self.who(&user).name()
+                    ));
+                }
+                return;
+            }
         };
         question.settle(&verdict);
+    }
+
+    /// Tells the commands that made refused connections why: it goes in each one's result. Returns someone else who made
+    /// one, whose result Piton doesn't write: pi, an MCP server, an extension, or the job of a command that ended.
+    pub(super) fn tell_calls(
+        &mut self,
+        refused: &network::RefusedConnections,
+    ) -> Option<crate::launch::sandbox::network::User> {
+        let mut other = None;
+        for user in &refused.users {
+            match self.calls.owner(&user.0) {
+                commands::TagOwner::Call(id) if self.calls.tell(&id, &refused.reason) => {}
+                // The user sees their own command fail.
+                commands::TagOwner::Typed | commands::TagOwner::Other => {}
+                commands::TagOwner::Call(_)
+                | commands::TagOwner::GoneCall
+                | commands::TagOwner::PiRun
+                | commands::TagOwner::Session => other = Some(user.clone()),
+            }
+        }
+        other
+    }
+
+    /// The user's words to the agent about an answer no call's result can carry: a queued message of theirs, which joins
+    /// the run going on. With none, there's no one to tell, and it doesn't start one.
+    fn say_to_agent(&mut self, text: String) {
+        if self.replay.run_active() && !self.replay.aborting() {
+            self.view
+                .add_queued(crate::session::queue::Lane::Steer, text, Vec::new());
+            self.queue_changed();
+        }
     }
 
     /// A connection the gate refused: recorded for the call that made it (its block list shows it), else logged.
@@ -274,14 +305,14 @@ impl SessionTask {
             (Ok(offer), live) => {
                 crate::log!("session {key}: {process} was blocked: {summary}");
                 let question = question(Some(offer), live);
-                self.enqueue(Question::Process(question));
+                self.enqueue(Ask::Process(question));
                 return;
             }
             // No saved form (Git's control files, the keychain with fnox off), but pi's sandbox can be widened now.
             (Err(_), live @ Live::Lift(_)) => {
                 crate::log!("session {key}: {process} was blocked: {summary} (liftable while it runs)");
                 let question = question(None, live);
-                self.enqueue(Question::Process(question));
+                self.enqueue(Ask::Process(question));
                 return;
             }
             (Err(why), Live::No(_)) => notice::notice(
@@ -338,7 +369,11 @@ impl SessionTask {
 
     /// The user's answer to a process question: lift it in pi's running sandbox until the run settles or for the
     /// session, save the entry (and lift it now), or leave it.
-    pub(super) fn answer_process(&mut self, question: commands::ProcessQuestion, answer: &Map<String, Value>) {
+    pub(super) fn answer_process(
+        &mut self,
+        question: commands::ProcessQuestion,
+        answer: crate::agent::block::ProcessAnswer,
+    ) {
         use crate::agent::{
             answer::{Answer, UntilSettled},
             block::Live,
@@ -355,30 +390,27 @@ impl SessionTask {
             target: question.target.clone(),
             who,
         };
-        let answer = crate::agent::block::read_process_answer(answer, &question.live, question.offer.is_some());
         let live = match &question.live {
             Live::Lift(lift) => Some(lift.clone()),
             Live::No(_) => None,
         };
         match answer {
-            // Shown again, under a new dialog.
-            None => self.show(Question::Process(question), None),
-            Some(Answer::Deny(())) => {
+            Answer::Deny(()) => {
                 crate::log!("session {key}: the user left {} blocked for now", question.process);
             }
-            Some(Answer::Narrowest(UntilSettled(()))) => {
+            Answer::Narrowest(UntilSettled(())) => {
                 if let Some(lift) = live {
                     crate::log!("session {key}: {} lifted until the run settles", lift.describe());
                     self.grant_live(lift, lifts::Scope::UntilSettled, Some(block()));
                 }
             }
-            Some(Answer::Session(())) => {
+            Answer::Session(()) => {
                 if let Some(lift) = live {
                     crate::log!("session {key}: {} lifted for the session", lift.describe());
                     self.grant_live(lift, lifts::Scope::Session, Some(block()));
                 }
             }
-            Some(Answer::Always(scope)) => {
+            Answer::Always(scope) => {
                 let Some(offer) = &question.offer else { return };
                 let Some(commands) = &mut self.commands else { return };
                 let entry = offer.at(grant_scope(scope)).clone();
@@ -522,7 +554,7 @@ impl SessionTask {
             return;
         }
         crate::log!("session {key}: asking about a lift: {}", request.reason);
-        self.enqueue(Question::Lift(PendingLift {
+        self.enqueue(Ask::Lift(PendingLift {
             targets,
             reason: request.reason,
             reply,
@@ -530,20 +562,18 @@ impl SessionTask {
     }
 
     /// The user's answer to an explicit lift.
-    pub(super) fn answer_lift(&mut self, pending: PendingLift, deadline: Option<Instant>, answer: &Map<String, Value>) {
+    pub(super) fn answer_lift(&mut self, pending: PendingLift, answer: crate::agent::lift::LiftAnswer) {
         use crate::agent::{
             answer::{Answer, Once},
             lift::LiftDecision,
         };
         let key = lock(&self.shared).key;
-        match crate::agent::lift::read_answer(answer) {
-            // Asks again, under a new dialog.
-            None => self.show(Question::Lift(pending), deadline),
-            Some(Answer::Narrowest(Once(()))) => {
+        match answer {
+            Answer::Narrowest(Once(())) => {
                 crate::log!("session {key}: lift approved once");
                 let _ = pending.reply.send(LiftDecision::Granted(pending.targets));
             }
-            Some(Answer::Session(())) => {
+            Answer::Session(()) => {
                 crate::log!("session {key}: lift approved for the session");
                 // Later requests and blocks for these are answered without asking; pi's sandbox is widened for them.
                 for target in &pending.targets {
@@ -551,10 +581,10 @@ impl SessionTask {
                 }
                 let _ = pending.reply.send(LiftDecision::Granted(pending.targets));
             }
-            Some(Answer::Always(never)) => match never {},
-            Some(Answer::Deny(())) => {
+            Answer::Always(never) => match never {},
+            Answer::Deny(reason) => {
                 crate::log!("session {key}: lift denied");
-                let _ = pending.reply.send(LiftDecision::Denied);
+                let _ = pending.reply.send(LiftDecision::Denied { reason });
             }
         }
     }
