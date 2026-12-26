@@ -246,6 +246,7 @@ mod tests {
             session: Some(9),
             chain,
             place: crate::chat::Place::Listed,
+            parent_kind: None,
             gates: None,
             models: Default::default(),
         }

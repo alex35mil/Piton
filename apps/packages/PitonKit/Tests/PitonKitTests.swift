@@ -769,6 +769,14 @@ private let decoder = JSONDecoder()
     #expect(chatOnly[0].rows.map(\.id) == ["session:5", "group:github:me/app#10"])
     #expect(chatOnly[1].rows.isEmpty)
     #expect(chatOnly[1].chat?.chat == 3)
+    // An Epic's chat with a session lists its project though nothing else does; one never started doesn't.
+    let startedChat = ChatEntry(
+        chat: 7, scope: epicChat.scope, name: "Rollout", parentKind: .epic,
+        session: try session(9, "/p/app", nil, live("working")))
+    let started = Store.group([], groups: [epic], chats: [startedChat])
+    #expect(started.map(\.name) == ["app"])
+    #expect(started[0].rows.map(\.id) == ["group:github:me/app#10"])
+    #expect(Store.group([], groups: [epic], chats: [epicChat]).isEmpty)
 
     let later = Store.group([
         try session(1, "/p/app", nil, live("needs_input")),

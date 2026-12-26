@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Daemon, RouteError,
-    chats::ItemStart,
+    chats::{ItemStart, ParentItem},
     drafts::TargetRequest,
     route::{Caller, CreateRequest, OwnSession},
 };
@@ -158,7 +158,7 @@ pub enum Planned {
     /// A Task's (or unclassified) item: a session of its own.
     Task { item: TrackerItem },
     /// An Epic's or a parent Task's item: its chat starts with the first prompt.
-    Parent { item: TrackerItem },
+    Parent { parent: ParentItem },
     /// Work with no item.
     Prompt,
 }
@@ -169,10 +169,12 @@ impl Planned {
     fn recheck(self, recorded: impl FnOnce(&TrackerItemId) -> Option<WorkflowEntityKind>) -> Self {
         match self {
             Planned::Task { item } => match recorded(&item.id).map(ItemStart::of_recorded) {
-                Some(ItemStart::ParentChat) => Planned::Parent { item },
+                Some(ItemStart::ParentChat { kind }) => Planned::Parent {
+                    parent: ParentItem { item, kind },
+                },
                 Some(ItemStart::Session) | None => Planned::Task { item },
             },
-            Planned::Parent { item } => Planned::Parent { item },
+            Planned::Parent { parent } => Planned::Parent { parent },
             Planned::Prompt => Planned::Prompt,
         }
     }
@@ -187,7 +189,7 @@ impl PlannedStart {
         };
         let mut lines = match &self.what {
             Planned::Task { item } => vec![format!("Task: {}", item_line(item))],
-            Planned::Parent { item } => vec![format!("Starts its chat: {}", item_line(item))],
+            Planned::Parent { parent } => vec![format!("Starts its chat: {}", item_line(&parent.item))],
             Planned::Prompt => vec![format!(
                 "Prompt: {}",
                 self.text
@@ -422,7 +424,9 @@ impl Daemon {
                     None => NewCheckout::NewWorker,
                 };
                 let what = match start {
-                    ItemStart::ParentChat => Planned::Parent { item },
+                    ItemStart::ParentChat { kind } => Planned::Parent {
+                        parent: ParentItem { item, kind },
+                    },
                     ItemStart::Session => Planned::Task { item },
                 };
                 (what, text, None, checkout)
@@ -534,12 +538,12 @@ impl Daemon {
         };
         let what = planned.what.recheck(|item| self.recorded_kind(&planned.project, item));
         match what {
-            Planned::Parent { item } => {
+            Planned::Parent { parent } => {
                 let models = planned.settings.chat_models(&planned.choice);
                 let chat = self
                     .start_parent(
                         &planned.project,
-                        item,
+                        parent,
                         planned.text,
                         planned.choice,
                         models,
@@ -633,7 +637,7 @@ impl Daemon {
     async fn start_parent(
         self: &Arc<Self>,
         project: &Path,
-        item: TrackerItem,
+        parent: ParentItem,
         text: String,
         choice: ModelChoice,
         models: ChatModels,
@@ -642,7 +646,7 @@ impl Daemon {
     ) -> Result<ChatId, StartRefusal> {
         let scope = ChatScope::Parent {
             source: project.to_path_buf(),
-            item: item.clone(),
+            item: parent.item.clone(),
         };
         let unused = {
             let state = lock(&self.state);
@@ -656,7 +660,9 @@ impl Daemon {
             }
         };
         let first = unused.then_some(choice);
-        let chat = self.start_in_parent_chat(project, item, text, None, first, by).await?;
+        let chat = self
+            .start_in_parent_chat(project, parent, text, None, first, by)
+            .await?;
         if unused && let Err(e) = lock(&self.state).set_chat_gates(chat, gates) {
             crate::log!("chat {chat}: can't keep the gates it was started with: {e}");
         }
@@ -684,6 +690,7 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::relations::ParentKind;
 
     #[test]
     fn requests_parse_strictly() {
@@ -999,7 +1006,7 @@ mod tests {
         let task = || Planned::Task { item: item.clone() };
         assert!(matches!(
             task().recheck(|_| Some(WorkflowEntityKind::ParentTask)),
-            Planned::Parent { item: parent } if parent == item
+            Planned::Parent { parent } if parent == ParentItem { item: item.clone(), kind: ParentKind::Task }
         ));
         assert!(matches!(
             task().recheck(|_| Some(WorkflowEntityKind::Task)),

@@ -799,7 +799,8 @@ threads ("Threads" below) are its focused siblings at the source. Only a parent'
 **The list** (`daemon/chats/list.rs`): the `sessions` broadcast carries `chats`, the app's first, then by name: `{chat,
 scope, name, parent?, session?, message_at?, favorite}`. `name` is the daemon's: "Assistant" for the app's, "‹project›'s
 agent" for a project's (a bare apostrophe after a name ending in "s": "Notes' agent"), a parent's own title.
-`parent` is a parent's kind (`epic` or `task`) from the relations. `session` is its session's list entry while it has
+`parent` is a parent's kind (`epic` or `task`): the relations', else the one kept with the chat when it was started or
+opened. `session` is its session's list entry while it has
 one (a chat's session is listed nowhere else). `message_at` is its newest message across its chain. `favorite` marks a
 project chat whose project is in `projects.favorites`. The list has the Assistant, every chat the state database keeps, a chat
 for every favorite project and every project with a session of the user's that isn't archived, and a chat for every
@@ -928,6 +929,11 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   prompt given directly is only the message. A chat's own session is never rerouted, since it is the parent's chat, and
   neither is an agent's start, which has decided this already: both are created with `create_own_session`, which
   doesn't ask.
+- **A started Epic is listed before its agent records it.** Its chat keeps the kind its item was found to be
+  (`Chat.parent_kind`, `chats.parent_kind`), saved with the chat before any list has it, so its group is in the list
+  while its worker is still being created, and stays when the worker or the launch fails and nothing ever records it.
+  Once the relations record the parent, they decide its kind, title, and children; the group is the same one, in the
+  same place.
 - **A Task that becomes a parent** keeps the models its session runs with, as its chat's own choice. When a workflow tool records a tracked Task's entity as a parent Task (its accepted
   plan lists subtasks; `workflow_entity_started` or `_changed`), its newest standalone session for that item becomes
   the parent's chat's: the session's owner is the chat, and its pi file the chain's first link. It leaves the session
@@ -1016,8 +1022,8 @@ chat extension registers there:
 
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the Assistant; each project's first
 row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
-its symbol, a parent's kind tag before the title, its name, the status dot while its session runs, a parent's
-reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
+its symbol, a parent's kind tag before the title, its name, its session's status dot until it's stopped (starting and
+failed too), a parent's reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
 its row's: "Session menus" below) (`ChatView`). Once the chat has a
 session, that session's screen in any state (its conversation, its progress, Resume); before its first message, the
 chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
@@ -1575,7 +1581,8 @@ There are no separate worker headers. The conversation's own cards (errors, dial
 role outlines (`PitonCard`).
 
 **Chats in the list.** The Assistant is the list's first row, above every project. Each project's first row is its
-chat ("Chats"); a favorite project is listed even with nothing running, for its chat.
+chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or
+parent Task's chat in it has a session.
 
 **Nesting.** An Epic's or parent Task's sessions sit under that parent: its own sessions (an Epic's `/epic` session
 from before chats) and its children's. The group's head is the parent's chat, a chat row with the kind tag before the
@@ -1588,7 +1595,8 @@ actions, and selection, as a top-level card has. A group's rows sit 4 pt apart, 
 rows; its last row (`GroupLine.closesGroup`) is spaced from what follows as any other row. Groups mirror the work as a tree: a parent Task under an Epic is its own
 group nested in the Epic's, so every session appears once. The daemon decides the groups and sends them with the list
 (`groups`, `session/groups.rs`): from each project's work relations (`State::parents`: started Epics and parent Tasks
-with their children's items in plan order, planned and started) and the parents' chats; a session goes to its nearest
+with their children's items in plan order, planned and started) and the parents' chats (one the relations don't record
+yet is a parent with no children: `with_started`); a session goes to its nearest
 parent (a subtask's parent Task, not that Task's Epic), a session for a parent's own item to that parent, and a group
 exists when it holds a session or its parent has a chat. A group's `created_at` is its parent's chat's, so the group
 keeps its place as its children's sessions start, stop, and go away: only new top-level rows appear above it. A group
