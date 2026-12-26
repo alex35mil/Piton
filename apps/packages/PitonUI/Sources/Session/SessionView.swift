@@ -166,8 +166,8 @@ struct ConversationView: View {
             }
         }
         // On iOS, a tap on the history, or a drag from it that reaches the box, hides the on-screen keyboard (not with a
-        // hardware keyboard).
-        .dismissesKeyboard(below: boxTop)
+        // hardware keyboard), and a tap outside a message's selected text ends the selection.
+        .releasesFocus(below: boxTop)
         // Until the snapshot comes, the spinner (or why the watch failed) in the column; while older history loads, a
         // spinner over the list's top.
         .overlay { snapshotWait }

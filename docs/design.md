@@ -1740,13 +1740,18 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
   as every step is with Reduce Motion on.
 - **Touch:** copy buttons always show (there's no hover); a pending or queued card's menu is its menu button's (there's
   no right-click); a tooltip shows on a tap and hides after a few seconds, as `pitonTooltip` does on touch.
+- **Selected text (touch):** a message's text has the focus while some of it is selected, and its selection goes when
+  the focus does, as on the Mac (UIKit only hides it, and showed it again later). A tap elsewhere on the history ends
+  it, with a hardware keyboard too; a tap in that text is the text view's own, and a drag leaves it, since it may be the
+  selection's handle (`FocusRelease`). It stays as its message grows and as rows arrive or go: iOS's list inserts and
+  deletes those rows (`RowChanges`), so the others keep their cells, where reloading them all took the focus away.
 
 On touch with
 no hardware keyboard, a menu without search (+, a short plain select) doesn't take focus, so the keyboard stays as
 it was while it's open. A searchable menu focuses its field. With a hardware keyboard (an iPad's), menus take
-the arrows and ↩ as on the Mac. Without a hardware keyboard, a tap anywhere on the history hides the on-screen
+the arrows and ↩ as on the Mac. Without a hardware keyboard, while a field has the focus, a tap anywhere on the history hides the on-screen
 keyboard at once (a control tapped still does its own thing), and so does a drag that starts in the history once the
-finger reaches the box or anything below it, the keyboard included (`KeyboardDismissal`: UIKit recognizers alongside
+finger reaches the box or anything below it, the keyboard included (`FocusRelease`: UIKit recognizers alongside
 the history's own gestures; SwiftUI's tap waited out a possible double tap over selectable text, and the system's
 interactive dismissal started only where the finger met the keyboard). Only focus goes; the box keeps its text. With a
 hardware keyboard connected (`HardwareKeyboard`), neither takes focus from the box.
