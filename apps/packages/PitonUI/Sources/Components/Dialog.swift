@@ -103,6 +103,33 @@ struct PitonDialog<Content: View>: View {
     }
 }
 
+/// A captioned list in a dialog's content (grants, files, sessions), straight on the dialog, with no panel around it.
+/// The caption takes a role's color when what's listed is a warning or a loss.
+struct PitonDialogList<Rows: View>: View {
+    let caption: String
+    let role: Role?
+    let note: String?
+    let rows: Rows
+    @Environment(\.theme) private var theme
+
+    init(_ caption: String, role: Role? = nil, note: String? = nil, @ViewBuilder rows: () -> Rows) {
+        self.caption = caption
+        self.role = role
+        self.note = note
+        self.rows = rows()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.space.xs) {
+            SectionLabel(caption, color: role?.colors(theme).fg)
+            rows
+            if let note {
+                Text(note).font(theme.typography.content(.footnote)).foregroundStyle(theme.dim)
+            }
+        }
+    }
+}
+
 /// A dialog's primary action answers ↩.
 private struct DialogDefaultAction: ViewModifier {
     let primary: Bool

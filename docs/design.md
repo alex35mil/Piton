@@ -965,7 +965,7 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
 - **Done: the worker is deleted.** A parent's chat runs in the worker made for its item, so deleting that worker
   means its work is done: the chat moves to the project's History (`chat::Place::InHistory`, migration 11's
   `chats.retired_at`), out of the list and ⌘T, and the daemon doesn't list it again for its record. Its session is
-  archived with the worker's, even with "Delete All Worker Sessions" (the conversation is the chat's), and
+  archived with the worker's, even with "Delete Sessions Too" (the conversation is the chat's), and
   `worker.delete_check` names the chat (`chat: {chat, name}`). From History, `chat.restore` lists it again (its next
   message makes a new worker for the item and carries the conversation on there), and `chat.delete` deletes it for
   good: its pi files, memory, archive, its sessions' records, and its rows. A listed chat isn't deleted, nor one
@@ -2027,10 +2027,11 @@ title bar (`.windowStyle(.hiddenTitleBar)`): each column draws its own top row a
 drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds New Session
 and the sidebar's toggle; the detail's is a session's or chat's heading (another screen's is empty); while the sidebar is
 hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row. That opens a confirmation from
-`worker.delete_check`: plain when only the asking session is affected, otherwise naming the running sessions that will
-stop, the ones that move to History, the parent's chat that moves there with them, and the work that will be lost,
-with a "Delete All Worker Sessions" switch. A parent's worker lists each child's worker deleted with it (its item, "not
-done" when it isn't, the sessions that stop, its chat, and its leftovers) under a warning. The dialog closes once the host accepts the deletion. Its sessions, and a
+`worker.delete_check`: its message names the worker, its clone, and what happens to the asking session and a parent's
+chat (which moves to History). Under it come captioned lists (`PitonDialogList`) of only what else is at stake, the
+worst first: the work that will be lost; each child's worker deleted with a parent's (its item, "not done" when it
+isn't, the sessions that stop, its chat, and its leftovers); and the worker's other sessions, each with what happens to
+it. A "Delete Sessions Too" switch deletes the conversations instead of keeping them in History. The dialog closes once the host accepts the deletion. Its sessions, and a
 parent's chat, show "Deleting" with nothing to do to them until they leave the list, with no message. When it fails they
 show "Delete failed", and their screen the error with Keep Worker and Retry…, which opens the confirmation again. The project's History resumes and deletes its entries; archived ones show
 as `archived · <worker>`, and a parent's chat as `<kind> chat · worker deleted`, with Restore.
