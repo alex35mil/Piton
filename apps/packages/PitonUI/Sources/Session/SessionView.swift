@@ -4,13 +4,13 @@ import SwiftUI
 /// One session: a live one's conversation; otherwise its state (`SessionStateView`): its progress, a failure, or
 /// Resume. A standalone session has its title and its menu: on the Mac a heading in the conversation column
 /// (`SessionHeading`, its project over its title), on iOS the navigation bar. A chat's session shows the chat's own
-/// (`ChatView`), so it leaves them out (`chrome: .none`).
+/// (`ChatView`), and the floating panel has a header (`FloatingPanel`), so there it leaves them out (`chrome: .none`).
 public struct SessionView: View {
     /// What the session shows of itself over its screen.
     enum Chrome {
         /// Its title and its menu (`SessionMenu`).
         case session
-        /// Nothing: the screen around it has its own (a chat's).
+        /// Nothing: the screen around it has its own (a chat's, the floating panel's).
         case none
     }
 
@@ -148,9 +148,9 @@ struct ConversationView: View {
                 draft.follow(session: host)
             }
             .onChange(of: hostDraft?.images) { _, images in attachments.follow(images) }
-            // The keys' moves, from anywhere in the window while this conversation is on screen.
+            // The keys' moves, from anywhere in the window while this conversation is in front.
             .onChange(of: actions.scrollRequest) { _, request in
-                if let request { move(request.move) }
+                if let request, request.session == session { move(request.move) }
             }
         // Watching is driven by the selection in RootView, not by this view's lifecycle: on iPhone the split view
         // reports the detail as gone right after showing it (onDisappear, task cancellation), while it stays visible.

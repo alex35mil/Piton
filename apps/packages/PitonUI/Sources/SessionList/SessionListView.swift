@@ -7,13 +7,13 @@ import SwiftUI
 /// under one row; its history (every stopped conversation, pi's own files included) is in the project's menu.
 struct SessionListView: View {
     @Bindable var store: Store
-    @Binding var selected: Selected?
+    @Binding var selected: SessionScreen?
     @Environment(ActionHandler.self) private var actions
     @Environment(\.theme) private var theme
     /// The project whose history is open.
     @State private var history: ProjectGroup?
 
-    init(store: Store, selected: Binding<Selected?>) {
+    init(store: Store, selected: Binding<SessionScreen?>) {
         self.store = store
         self._selected = selected
     }

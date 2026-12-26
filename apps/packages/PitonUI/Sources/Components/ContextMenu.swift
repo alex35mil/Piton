@@ -38,7 +38,7 @@ extension View {
         }
 
         /// Whether the view is in front: no menu, modal, or Inspector over it.
-        private var front: Bool { actions.menu == nil && actions.isFront(inModal) && actions.inspector == nil }
+        private var front: Bool { actions.menu == nil && actions.isFront(inModal) }
 
         /// Opens the menu with its corner at `point` (in the view, from its top-leading corner).
         private func open(at point: CGPoint) {

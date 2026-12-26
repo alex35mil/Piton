@@ -55,7 +55,7 @@
             #expect(runs.count == 2)
         }
 
-        /// The window's own box, under the floating chat, leaves the key to the chat's box.
+        /// The window's own box, under the floating panel, leaves the key to the panel's box.
         @Test func onlyTheBoxInFrontTakesTheRequest() async {
             let actions = ActionHandler(
                 store: Store(

@@ -262,10 +262,9 @@ private let decoder = JSONDecoder()
 /// A chat's history across a rotation, as the daemon pages it: the earlier session's message, a divider per rotation
 /// (with its reason, or none when it wasn't kept), and the next session's carry-over, each its own entry, in id order.
 /// An empty chat session's snapshot pages back from its first id.
-/// The floating chat opens on the chat one level up from what's on screen and lists the chats above it first: for a
-/// session, the chat of the nearest group holding it, then its project's, then the app's; for a chat, the same above it,
-/// never itself. The others after.
-@Test func theFloatingChatsTargetsStartNearestWhatsOnScreen() {
+/// The chats around what the window shows start one level up from it: for a session, the chat of the nearest group
+/// holding it, then its project's, then the app's; for a chat, the same above it, never itself.
+@Test func theChatsAroundStartNearestWhatsOnScreen() {
     let item = SessionItem(id: "github:o/r#10", reference: "#10", title: "Epic")
     let app = ChatEntry(chat: 1, scope: .app, name: "Assistant")
     let project = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's Agent")
@@ -284,23 +283,21 @@ private let decoder = JSONDecoder()
             parent: .init(id: item.id, reference: "#10", title: "Epic", kind: .epic), chat: 3, createdAt: 0,
             children: [.session(7), .group(nested)])
     ]
-    let targets = { (focus: Store.FloatingFocus) in
-        Store.floatingTargets(for: focus, chats: chats, groups: groups, project: { _ in "/p/app" })
+    let around = { (focus: Store.ChatFocus) in
+        Store.chatsAround(focus, chats: chats, groups: groups, project: { _ in "/p/app" }).map(\.chat)
     }
-    #expect(
-        targets(.session(8)).around.map(\.chat) == [4, 2, 1], "the nearest parent's chat, the project's, the app's")
-    #expect(targets(.session(7)).around.map(\.chat) == [3, 2, 1])
-    #expect(targets(.session(9)).around.map(\.chat) == [2, 1], "a session in no group: its project's")
-    #expect(targets(.chat(4)).around.map(\.chat) == [3, 2, 1], "a parent Task's chat: its Epic's, the project's")
-    #expect(targets(.chat(3)).around.map(\.chat) == [2, 1], "an Epic's chat: its project's")
-    #expect(targets(.chat(5)).around.map(\.chat) == [1], "a project's chat: the app's, never itself")
-    #expect(targets(.chat(1)).around.isEmpty, "the Assistant: nothing above it")
-    #expect(!targets(.chat(5)).others.map(\.chat).contains(5))
-    #expect(targets(.project("/p/app")).around.map(\.chat) == [2, 1])
-    #expect(targets(.nothing).around.map(\.chat) == [1])
+    #expect(around(.session(8)) == [4, 2, 1], "the nearest parent's chat, the project's, the app's")
+    #expect(around(.session(7)) == [3, 2, 1])
+    #expect(around(.session(9)) == [2, 1], "a session in no group: its project's")
+    #expect(around(.chat(4)) == [3, 2, 1], "a parent Task's chat: its Epic's, the project's")
+    #expect(around(.chat(3)) == [2, 1], "an Epic's chat: its project's")
+    #expect(around(.chat(5)) == [1], "a project's chat: the app's, never itself")
+    #expect(around(.chat(1)).isEmpty, "the Assistant: nothing above it")
+    #expect(around(.project("/p/app")) == [2, 1])
+    #expect(around(.nothing) == [1])
 
     // Project's Chat: the project of what's on screen, an Epic's chat's included; none over a project's or the app's.
-    let source = { (focus: Store.FloatingFocus) in
+    let source = { (focus: Store.ChatFocus) in
         Store.projectChatSource(for: focus, chats: chats, project: { _ in "/p/app" })
     }
     #expect(source(.session(7)) == "/p/app")
@@ -309,12 +306,11 @@ private let decoder = JSONDecoder()
     #expect(source(.project("/p/site")) == "/p/site")
     #expect(source(.nothing) == nil)
     // Workstream Chat: the nearest Epic or parent Task holding it.
-    let parent = { (focus: Store.FloatingFocus) in Store.parentChat(for: focus, groups: groups) }
+    let parent = { (focus: Store.ChatFocus) in Store.parentChat(for: focus, groups: groups) }
     #expect(parent(.session(8)) == 4)
     #expect(parent(.session(7)) == 3)
     #expect(parent(.chat(4)) == 3, "a parent Task's chat: its Epic's")
     #expect(parent(.chat(3)) == nil && parent(.session(9)) == nil && parent(.project("/p/app")) == nil)
-    #expect(targets(.session(8)).others.map(\.chat) == [3, 5], "the rest, as the list has them")
 }
 
 /// A chat's memory as the daemon sends it: entries with their sources, the size against the budget, the write mode, and

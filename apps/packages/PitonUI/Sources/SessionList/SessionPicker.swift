@@ -6,8 +6,9 @@ import SwiftUI
 /// drafts), then working, then idle, then the chats that aren't running, the latest activity first within each. A row is
 /// its title (a draft's first line, a chat's name) over its project and, when it's for one, its tracker item's reference
 /// (`app · #12`), with its kind tag, status, and bell on the right; a search matches each of its words in the title, the
-/// project, the checkout, or the reference (`FuzzyMatch`). ↩ shows the session or chat, or opens the draft. The list is
-/// taken as the picker opens, so rows don't move under the user while they choose.
+/// project, the checkout, or the reference (`FuzzyMatch`). ↩ shows it in the screen in front: the window, or
+/// the floating panel while that's open. ⌘↩ shows it in the floating panel. The list is taken as the picker opens, so
+/// rows don't move under the user while they choose.
 struct SessionPicker: View {
     let handler: ActionHandler
     @State private var model: PickerModel
@@ -22,7 +23,7 @@ struct SessionPicker: View {
     }
 
     @MainActor
-    private static func page(handler: ActionHandler) -> PickerPage {
+    static func page(handler: ActionHandler) -> PickerPage {
         let items = handler.store.switchable.map { row in item(row, handler: handler) }
         return PickerPage(
             context: .sessionPicker, title: "Switch", placeholder: "Search chats and sessions",
@@ -40,12 +41,7 @@ struct SessionPicker: View {
                 id: row.id, title: chat.name, subtitle: subtitle(project ?? "app", reference),
                 accessories: [.badge(kind(chat), .quiet)] + status + unread(chat.unread),
                 keywords: [project, reference].compactMap { $0 },
-                actions: [
-                    PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
-                        handler?.switchingSession = false
-                        handler?.select(chat: chat.chat)
-                    }
-                ])
+                actions: actions(.chat(chat.chat), show: "Show", handler: handler))
         case .session(let session, let live):
             let reference = session.item?.reference
             return PickerItem(
@@ -54,12 +50,7 @@ struct SessionPicker: View {
                     .badge(kind(session), .quiet), .badge(live.status.label, tone(live.status)),
                 ] + unread(session.unread),
                 keywords: [project, session.checkout.label, reference].compactMap { $0 },
-                actions: [
-                    PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
-                        handler?.switchingSession = false
-                        handler?.select(session.key)
-                    }
-                ])
+                actions: actions(.session(session.key), show: "Show", handler: handler))
         case .draft(let draft, _):
             let prompt = NewPrompt(draft: draft)
             let reference = prompt?.session.item?.reference
@@ -67,13 +58,24 @@ struct SessionPicker: View {
                 id: row.id, title: draft.text.split(separator: "\n").first.map(String.init) ?? "New session",
                 subtitle: subtitle(project ?? "", reference), accessories: [.badge("Draft", .quiet)],
                 keywords: [project, prompt?.session.checkout.label, reference].compactMap { $0 },
-                actions: [
-                    PickerAction(.showSession, title: "Open", systemImage: "arrow.right") { [weak handler] in
-                        handler?.switchingSession = false
-                        if let prompt { handler?.selected = .newSession(prompt) }
-                    }
-                ])
+                actions: prompt.map { actions(.newSession($0), show: "Open", handler: handler) } ?? [])
         }
+    }
+
+    /// What a row does with its screen: ↩ shows it in the screen in front (the window, or the floating panel while it's
+    /// open), ⌘↩ in the floating panel.
+    @MainActor
+    private static func actions(_ screen: SessionScreen, show: String, handler: ActionHandler) -> [PickerAction] {
+        [
+            PickerAction(.showSession, title: show, systemImage: "arrow.right") { [weak handler] in
+                handler?.switchingSession = false
+                handler?.show(screen)
+            },
+            PickerAction(.openFloating, systemImage: "rectangle.stack") { [weak handler] in
+                handler?.switchingSession = false
+                handler?.float(screen)
+            },
+        ]
     }
 
     /// An unread row's bell, after its tags: they vary in width, so only at the end do the bells line up.

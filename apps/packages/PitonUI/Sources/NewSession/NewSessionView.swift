@@ -15,14 +15,14 @@ struct NewSessionView: View {
     @State private var busy = false
     @Environment(ActionHandler.self) private var actions
     @State private var error: String?
-    let created: (Selected) -> Void
+    let created: (SessionScreen) -> Void
     /// The prompt was sent as it opened: its owner marks it sent, so it isn't sent again.
     let sent: () -> Void
     @Environment(\.typography) private var typography
 
     init(
         store: Store, prompt: NewPrompt, sent: @escaping () -> Void = {},
-        created: @escaping (Selected) -> Void
+        created: @escaping (SessionScreen) -> Void
     ) {
         self.store = store
         self.created = created
@@ -97,7 +97,6 @@ struct NewSessionView: View {
             .inConversationColumn()
             .padding(.vertical, theme.space.s)
         }
-        .barTitle("New Session", phone: .large)
         .task { workers = (try? await store.projectWorkers(project)) ?? [] }
         // Sent as it opens (a tracker item's Start): the same submit the user would make, so a failure leaves the text
         // in the box with the error, to send again. Once only: `prompt` keeps its id across retargets.

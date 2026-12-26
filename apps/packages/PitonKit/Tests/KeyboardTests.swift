@@ -568,15 +568,20 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(!stack.closeTop())
 }
 
-/// Inside the floating chat, ⌘T switches its chat instead of the window's session, and ⇧⌘↩ opens it in the window;
-/// ⇧⌘P opens the project's chat from anywhere.
-@Test func theFloatingChatsKeys() throws {
+/// ⇧⌘↩ opens in the window what the floating panel shows; ⌘T is the same session picker as the window's, whose rows ↩
+/// shows and ⌘↩ opens in the panel. ⇧⌘P opens the project's chat from anywhere.
+@Test func theFloatingPanelsKeys() throws {
     for device in ClientDevice.allCases {
         let keymap = Keymap(file: [], device: device)
-        let floating: [KeymapContext] = [.app, .floatingChat, .conversation, .prompt]
-        #expect(keymap.resolve(try seq("command+t"), on: floating) == .action(.switchFloatingChat))
+        let floating: [KeymapContext] = [.app, .floatingPanel, .conversation, .prompt]
+        #expect(keymap.resolve(try seq("command+t"), on: floating) == .action(.switchSession))
         #expect(keymap.resolve(try seq("command+t"), on: window) == .action(.switchSession))
-        #expect(keymap.resolve(try seq("shift+command+return"), on: floating) == .action(.openFloatingChatInWindow))
+        #expect(keymap.resolve(try seq("shift+command+return"), on: floating) == .action(.openFloatingInWindow))
+        #expect(
+            keymap.resolve(try seq("shift+command+return"), on: window) != .action(.openFloatingInWindow))
+        let rows = KeymapContext.sessionPicker.path
+        #expect(keymap.resolve(try seq("return"), on: rows) == .action(.showSession))
+        #expect(keymap.resolve(try seq("command+return"), on: rows) == .action(.openFloating))
         #expect(keymap.resolve(try seq("shift+command+p"), on: window) == .action(.openProjectChat))
     }
 }
@@ -606,8 +611,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             .scrollSidebarDown,
         ])
     #expect(
-        AppAction.available(on: [.app, .floatingChat], device: .mac).filter { $0.context == .floatingChat } == [
-            .switchFloatingChat, .openFloatingChatInWindow,
+        AppAction.available(on: [.app, .floatingPanel], device: .mac).filter { $0.context == .floatingPanel } == [
+            .openFloatingInWindow
         ])
     #expect(AppAction.available(on: [.app, .conversation, .prompt], device: .mac).contains(.changeModel))
     #expect(!AppAction.available(on: list, device: .mac).contains(.changeModel))

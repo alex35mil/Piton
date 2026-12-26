@@ -58,7 +58,7 @@ public final class Store {
     /// Every session the host keeps, in any state but archived.
     public internal(set) var sessions: [SessionEntry] = []
     /// The drafts of sessions not created yet, newest first.
-    public private(set) var drafts: [Draft] = []
+    public internal(set) var drafts: [Draft] = []
     /// Sessions under their Epic or parent Task, as the daemon groups them.
     public private(set) var sessionGroups: [SessionGroup] = []
     /// The chats: the app's first, then by name, as the daemon lists them.
@@ -81,7 +81,7 @@ public final class Store {
     public var keymap: Keymap { Keymap(file: keymapBlocks, device: device) }
     /// Models of watched sessions, and of the last few shown before them (`kept`), by key. A kept session's model is what
     /// it was when it stopped being watched: watching it again shows it at once and catches it up.
-    public private(set) var models: [SessionKey: SessionModel] = [:]
+    public internal(set) var models: [SessionKey: SessionModel] = [:]
     /// The model names loaded lists have given, while the app runs: what a model select shows before its list loads.
     public private(set) var modelNames = ModelNames()
     /// The sessions no longer watched whose models stay, most recent last.
@@ -1338,8 +1338,8 @@ public final class Store {
         chats.first { $0.session?.key == key }
     }
 
-    /// What's on screen, for the floating chat.
-    public enum FloatingFocus: Sendable, Hashable {
+    /// What the window shows, for the chats around it.
+    public enum ChatFocus: Sendable, Hashable {
         case chat(ChatID)
         case session(SessionKey)
         /// A session not created yet: its project.
@@ -1350,14 +1350,14 @@ public final class Store {
     /// The chats around what's on screen, nearest first, one level up from it: for a session, its parent Task's or Epic's
     /// chat (the nearest group it's in); for a parent Task's chat, its Epic's; then the project's, then the app's. A chat
     /// on screen is never one of them (it's already shown): from a project's chat only the app's is around, from the
-    /// app's none. The others follow, as the list has them.
-    public func floatingTargets(for focus: FloatingFocus) -> (around: [ChatEntry], others: [ChatEntry]) {
-        Self.floatingTargets(for: focus, chats: chats, groups: sessionGroups, project: { self.entry($0)?.project })
+    /// app's none.
+    func chatsAround(_ focus: ChatFocus) -> [ChatEntry] {
+        Self.chatsAround(focus, chats: chats, groups: sessionGroups, project: { self.entry($0)?.project })
     }
 
-    nonisolated static func floatingTargets(
-        for focus: FloatingFocus, chats: [ChatEntry], groups: [SessionGroup], project projectOf: (SessionKey) -> String?
-    ) -> (around: [ChatEntry], others: [ChatEntry]) {
+    nonisolated static func chatsAround(
+        _ focus: ChatFocus, chats: [ChatEntry], groups: [SessionGroup], project projectOf: (SessionKey) -> String?
+    ) -> [ChatEntry] {
         var around: [ChatEntry] = []
         func add(_ chat: ChatEntry?) {
             if let chat, !around.contains(where: { $0.chat == chat.chat }) { around.append(chat) }
@@ -1379,24 +1379,21 @@ public final class Store {
             break
         }
         add(chats.first { $0.scope == .app })
-        let shown: ChatID? =
-            switch focus {
-            case .chat(let id): id
-            case .session, .project, .nothing: nil
-            }
-        around.removeAll { $0.chat == shown }
-        let others = chats.filter { chat in chat.chat != shown && !around.contains { $0.chat == chat.chat } }
-        return (around, others)
+        switch focus {
+        case .chat(let shown): around.removeAll { $0.chat == shown }
+        case .session, .project, .nothing: break
+        }
+        return around
     }
 
     /// The project whose chat Project's Chat opens for what's on screen: a session's, a chat's (an Epic's chat runs in its
     /// project), or a new session's. None over the Assistant or the project's own chat, or with nothing on screen.
-    public func projectChatSource(for focus: FloatingFocus) -> String? {
+    public func projectChatSource(for focus: ChatFocus) -> String? {
         Self.projectChatSource(for: focus, chats: chats, project: { self.entry($0)?.project })
     }
 
     nonisolated static func projectChatSource(
-        for focus: FloatingFocus, chats: [ChatEntry], project projectOf: (SessionKey) -> String?
+        for focus: ChatFocus, chats: [ChatEntry], project projectOf: (SessionKey) -> String?
     ) -> String? {
         switch focus {
         case .chat(let id):
@@ -1413,11 +1410,11 @@ public final class Store {
 
     /// The chat of the Epic or parent Task holding what's on screen: a session's nearest group's, or, for a parent Task's
     /// chat, its Epic's. None when nothing holds it.
-    public func parentChat(for focus: FloatingFocus) -> ChatID? {
+    public func parentChat(for focus: ChatFocus) -> ChatID? {
         Self.parentChat(for: focus, groups: sessionGroups)
     }
 
-    nonisolated static func parentChat(for focus: FloatingFocus, groups: [SessionGroup]) -> ChatID? {
+    nonisolated static func parentChat(for focus: ChatFocus, groups: [SessionGroup]) -> ChatID? {
         switch focus {
         case .chat(let id): groups.lazy.compactMap { $0.headChat(around: id) }.first
         case .session(let key): groups.lazy.compactMap { $0.headChat(holding: key) }.first
@@ -1425,13 +1422,13 @@ public final class Store {
         }
     }
 
-    /// The chat the floating chat opens on: the first chat around what's on screen. Over a chat, none when nothing is
-    /// above it (the app's); elsewhere the list's first when nothing is around.
-    public func floatingChat(for focus: FloatingFocus) -> ChatID? {
-        let (around, others) = floatingTargets(for: focus)
+    /// The chat Floating Chat opens: the first chat around what the window shows. Over a chat, none when nothing is above
+    /// it (the app's); elsewhere the list's first when nothing is around.
+    public func floatingChat(for focus: ChatFocus) -> ChatID? {
+        let nearest = chatsAround(focus).first?.chat
         switch focus {
-        case .chat: return around.first?.chat
-        case .session, .project, .nothing: return around.first?.chat ?? others.first?.chat
+        case .chat: return nearest
+        case .session, .project, .nothing: return nearest ?? chats.first?.chat
         }
     }
 

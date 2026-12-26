@@ -10,7 +10,7 @@ struct ProjectHistoryView: View {
     let store: Store
     let project: String
     let name: String
-    let done: (Selected?) -> Void
+    let done: (SessionScreen?) -> Void
     @State private var sessions: [ProjectHistoryEntry] = []
     @State private var hasMore = false
     @State private var failed: String?

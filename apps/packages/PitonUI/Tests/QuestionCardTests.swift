@@ -17,10 +17,15 @@
         static func command(_ text: String = "git push origin main", id: String = "c", waiting: Int = 0) throws
             -> Question
         {
+            try commandLine(text, id: id, waiting: waiting).decode(Question.self)
+        }
+
+        /// The same as the host sends it.
+        static func commandLine(_ text: String = "git push origin main", id: String = "c", waiting: Int = 0) -> JSON {
             let side = { (id: String, label: String) -> JSON in
                 .object(["id": .string(id), "label": .string(label), "recommended": .bool(false)])
             }
-            return try JSON.object([
+            return .object([
                 "id": .string(id), "class": .string("approval"),
                 "title": .string("Run this on the host, outside the sandbox?"),
                 "asker": .object([
@@ -61,7 +66,7 @@
                 ]),
                 "deadline": .integer(Int64(Date.now.timeIntervalSince1970 * 1000) + 540_000),
                 "waiting": .integer(Int64(waiting)),
-            ]).decode(Question.self)
+            ])
         }
 
         private func card(
@@ -245,7 +250,7 @@
             #expect(actions.path == KeymapContext.prompt.path)
         }
 
-        /// In the floating chat, Esc leaves a question's step before it closes the chat; the window's question under it
+        /// In the floating panel, Esc leaves a question's step before it closes the panel; the window's question under it
         /// has no keys.
         @Test func theQuestionInFrontHasTheKeys() throws {
             let actions = handler()
@@ -259,12 +264,12 @@
             let floating = card(try Self.command(id: "f"), actions, clock: Clock(), modal: chat)
             _ = actions.press(KeyChord(.tab))
             #expect(floating.hasKeys)
-            #expect(actions.path.prefix(2) == [.app, .floatingChat])
+            #expect(actions.path.prefix(2) == [.app, .floatingPanel])
             _ = actions.press(KeyChord(.digit5))
             #expect(floating.open.step == .deny)
             #expect(actions.escapeInFloatingQuestion())
             #expect(floating.open.step == nil && floating.hasKeys)
-            #expect(!actions.escapeInFloatingQuestion(), "now it closes the chat")
+            #expect(!actions.escapeInFloatingQuestion(), "now it closes the panel")
         }
 
         /// The title and the answers stay in place while they fit with some of the rest; else all of it scrolls.

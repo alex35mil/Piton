@@ -50,12 +50,12 @@ enum SessionMenu {
                 actions.confirmStop(session)
             }
             return group(.views, context(session, actions) + explorer(session, actions))
-                + group(.identity, [rename] + unread(session, actions))
+                + group(.identity, [rename] + floating(.session(key), actions) + unread(session, actions))
                 + group(.lifecycle, run(session, actions, stop: stop) + delete(session, actions))
                 + worker(session, actions)
         case .chat(let id):
             guard let chat = actions.store.chat(id) else { return [] }
-            let own = memory(chat, actions) + floating(chat, actions)
+            let own = memory(chat, actions) + floating(.chat(id), actions)
             // Before its first message there's nothing else to act on.
             guard let session = chat.session, !inDeletion(session) else { return group(.identity, own) }
             let store = actions.store
@@ -191,13 +191,11 @@ enum SessionMenu {
         ]
     }
 
-    /// Not over itself: neither the chat on screen nor the one floating already.
-    private static func floating(_ chat: ChatEntry, _ actions: ActionHandler) -> [MenuEntry] {
-        guard actions.selectedChat?.chat != chat.chat, actions.floating != chat.chat else { return [] }
+    /// Not for what's on screen already, in the window or in the floating panel.
+    private static func floating(_ screen: SessionScreen, _ actions: ActionHandler) -> [MenuEntry] {
+        guard !actions.isShown(screen) else { return [] }
         return [
-            MenuEntry(id: "floating", title: "Open Floating", systemImage: "rectangle.stack") {
-                actions.floating = chat.chat
-            }
+            MenuEntry(id: "floating", title: "Open Floating", systemImage: "rectangle.stack") { actions.float(screen) }
         ]
     }
 

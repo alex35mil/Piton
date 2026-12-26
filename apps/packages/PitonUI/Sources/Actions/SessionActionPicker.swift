@@ -48,7 +48,7 @@ struct SessionActionPicker: View {
             ])
     }
 
-    /// The session or chat it acts on, by name: with the floating chat open, not the one the window's heading names.
+    /// The session or chat it acts on, by name: with the floating panel open, not the one the window's heading names.
     @MainActor
     private static func title(_ target: SessionMenuTarget, _ store: Store) -> String {
         switch target {

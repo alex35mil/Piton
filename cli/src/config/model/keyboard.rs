@@ -174,7 +174,7 @@ pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
     ("worker_picker", Some("picker")),
     ("command_palette", Some("picker")),
     ("session_action_picker", Some("picker")),
-    ("floating_chat", None),
+    ("floating_panel", None),
 ];
 
 /// The contexts' names, in order.
@@ -195,7 +195,7 @@ pub const CONTEXTS: &[&str] = &[
     "worker_picker",
     "command_palette",
     "session_action_picker",
-    "floating_chat",
+    "floating_panel",
 ];
 
 /// The window: what an action's context is when it runs anywhere, and an action's name prefix.
@@ -231,31 +231,34 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "app.start_session_from_tracker_in_current_project",
         "Lists the tracker issues of the project on screen.",
     ),
-    ("app.rename_session", "Renames the selected session."),
+    (
+        "app.rename_session",
+        "Renames the session in front (in the floating panel, else the selected one).",
+    ),
     (
         "app.mark_session_unread",
-        "Marks the session or chat in front unread (the floating chat, else the selected one), to keep it for later, and closes it.",
+        "Marks the session or chat in front unread (in the floating panel, else the selected one), to keep it for later, and closes it.",
     ),
     (
         "app.stop_session",
-        "Stops the selected session (or chat's session), after asking.",
+        "Stops the session or chat in front (in the floating panel, else the selected one), after asking.",
     ),
     (
         "app.restart_session",
-        "Restarts the live session or chat in front (the floating chat, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something.",
+        "Restarts the live session or chat in front (in the floating panel, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something.",
     ),
     (
         "app.compact_context",
-        "Has the live session or chat in front (the floating chat, else the selected one) summarize its conversation now, to free its context. Only between runs.",
+        "Has the live session or chat in front (in the floating panel, else the selected one) summarize its conversation now, to free its context. Only between runs.",
     ),
     (
         "app.clear_context",
-        "Starts the selected chat (the Assistant's or a project's) on a new session, the last exchanges carried over.",
+        "Starts the chat in front (the Assistant's or a project's) on a new session, the last exchanges carried over.",
     ),
-    ("app.edit_chat_memory", "Opens the selected chat's memory editor."),
+    ("app.edit_chat_memory", "Opens the memory editor of the chat in front."),
     (
         "app.open_floating_chat",
-        "Opens a chat over the window without leaving what's open.",
+        "Opens the chat nearest to what's in the window in the floating panel, without leaving what's open.",
     ),
     (
         "app.open_assistant",
@@ -284,11 +287,11 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ("app.open_command_palette", "Opens the command palette."),
     (
         "app.switch_session",
-        "Opens the session picker: chats, sessions, and drafts.",
+        "Opens the session picker: chats, sessions, and drafts. With the floating panel open, it switches what the panel shows.",
     ),
     (
         "app.show_session_actions",
-        "Lists what can be done to the session or chat in front (the floating chat, else the selected one): the same actions as its menu.",
+        "Lists what can be done to the session or chat in front (in the floating panel, else the selected one): the same actions as its menu.",
     ),
     ("app.select_next_session", "Selects the next row in the sidebar."),
     (
@@ -305,7 +308,11 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ),
     (
         "session_picker.show_session",
-        "Shows the selected chat or session, or opens the selected draft.",
+        "Shows the selected chat or session, or opens the selected draft: in the window, or in the floating panel while it's open.",
+    ),
+    (
+        "session_picker.open_floating",
+        "Shows the selected chat, session, or draft in the floating panel, over what's in the window.",
     ),
     (
         "project_picker.choose_project",
@@ -556,12 +563,8 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ("changes.scroll_lines_down", "Scrolls the open changes down 15 lines."),
     ("changes.copy", "Copies the open changes."),
     (
-        "floating_chat.switch_chat",
-        "In the floating chat: picks another chat to show, nearest first.",
-    ),
-    (
-        "floating_chat.open_in_window",
-        "In the floating chat: shows its chat in the window instead.",
+        "floating_panel.open_in_window",
+        "In the floating panel: shows what it has in the window instead.",
     ),
 ];
 

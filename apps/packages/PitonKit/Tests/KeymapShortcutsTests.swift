@@ -102,10 +102,10 @@ private func states(_ shortcuts: KeymapShortcuts, _ action: AppAction) -> [Strin
     let inBox: [KeymapContext] = [.app, .conversation, .prompt]
     let issues = keymap.resolved(on: inBox).flatMap(\.issues)
     #expect(issues.allSatisfy { $0.keepsBinding })
-    // The defaults' own: the floating chat's ⌘T over the window's.
+    // The defaults' own: a picker's ⌘K over the window's.
     let defaults = KeymapShortcuts(Keymap(file: [], device: .mac))
-    let chat = defaults.shadows(of: .switchFloatingChat, try seq("command+t"), at: .floatingChat)
-    #expect(chat.first?.outer.action == .switchSession)
+    let picker = defaults.shadows(of: .showPickerActions, try seq("command+k"), at: .picker)
+    #expect(picker.first?.outer.action == .showSessionActions)
 }
 
 /// Sequences that start the same way in different contexts are shadowing too: the deeper one runs there, the outer one

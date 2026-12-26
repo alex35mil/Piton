@@ -13,7 +13,7 @@ public final class ModalStack {
 
     public var isEmpty: Bool { entries.isEmpty }
 
-    /// Whether nothing is open over `modal` (nil: the window itself): a prompt box inside a modal (the floating chat's)
+    /// Whether nothing is open over `modal` (nil: the window itself): a prompt box inside a modal (the floating panel's)
     /// takes focus and its keys while that modal is the topmost.
     public func isClear(above modal: UUID?) -> Bool {
         switch modal {
