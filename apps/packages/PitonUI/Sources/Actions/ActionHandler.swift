@@ -333,12 +333,21 @@ public final class ActionHandler {
     /// What each screen watches: the window, the floating panel, and the search view. Two may show one session.
     var watchedConversations: [WatchedConversation?] { [watched, floatingWatched, searchWatched] }
 
-    /// The screens show `new` in place of `old`. Every screen that changed lets go before any watches anew: a session that
-    /// stops is let go by the store for all of them at once, so one screen's letting go would take another's new watch.
+    /// The screens show `new` in place of `old`. A conversation both have stays watched, whichever screen has it: one opened
+    /// from the search keeps what's loaded. The others are all let go before any is watched anew: a session that stops is
+    /// let go by the store for every screen at once, so one screen's letting go would take another's new watch.
     func watch(_ new: [WatchedConversation?], after old: [WatchedConversation?]) {
-        let changed = zip(old, new).filter { $0 != $1 }
-        for case (let old?, _) in changed { store.unwatch(old.session) }
-        for case (_, let new?) in changed { store.watch(new.session, as: new.kind) }
+        var taken = new.compactMap { $0 }
+        var left: [WatchedConversation] = []
+        for conversation in old.compactMap({ $0 }) {
+            if let kept = taken.firstIndex(of: conversation) {
+                taken.remove(at: kept)
+            } else {
+                left.append(conversation)
+            }
+        }
+        for conversation in left { store.unwatch(conversation.session) }
+        for conversation in taken { store.watch(conversation.session, as: conversation.kind) }
     }
 
     /// The conversation the search view reads: the store watches it beside the window's and the panel's.

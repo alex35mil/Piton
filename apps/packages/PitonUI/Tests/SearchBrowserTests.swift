@@ -232,6 +232,25 @@ struct SearchBrowserTests {
         #expect(store.models[7] == nil)
     }
 
+    /// Opened from the search view, a conversation moves to the window with what's loaded, whichever comes first: the message
+    /// being looked for, or the screens' change.
+    @Test func anOpenedResultKeepsItsConversation() async throws {
+        try await open()
+        defer { actions.store.stop() }
+        let result = try #require(search.reading?.result)
+        let before = actions.watchedConversations
+        search.open(result)
+        let after = actions.watchedConversations
+        #expect(before[0] == nil && before[2] != nil && after == [before[2], nil, nil])
+        for _ in 0..<20 { await Task.yield() }
+        actions.watch(after, after: before)
+        #expect(actions.store.models[7] != nil)
+        try await until { actions.finder(7).find.matches != nil }
+        #expect(actions.finder(7).find.summary == "3 of 4" && actions.dialog == nil)
+        let requests = await host.requests.compactMap { $0["type"]?.string }
+        #expect(requests.filter { $0 == "session.watch" }.count == 1 && !requests.contains("session.unwatch"))
+    }
+
     /// Closed and opened again, it's as it was; ↩ shows the result in the window.
     @Test func itComesBackAsItWasLeft() async throws {
         try await open()
