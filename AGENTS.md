@@ -54,6 +54,12 @@ Each area's code structure (where a new module, file, or type goes, and how it's
 - Run tests only through those tasks, also a few of them or a temporary probe (`mise run apps:test:unit --filter <pattern>`):
   they end a hung run and name the test that hung. Never run a bare `swift test`. When a run times out, find out why that
   test hung before running it again.
+- Look at every UI change before its PR opens: `mise run apps:render <screen>` draws the app's screens from fixed data to
+  PNGs, in the sandbox, with nothing shown. Draw each screen the change touches, in every state and layout it affects,
+  light and dark, open the PNGs with the read tool, and fix what's wrong. When the change concerns focus, keys, clicks, or
+  a menu, do them (`--do`) and check the focus it reports too. A state no screen has gets one in
+  `apps/packages/PitonRender/Sources/Screens/`. The PR says what was looked at, and what a picture can't show (iOS's own
+  code, blurs) and so wasn't (`docs/development.md`, "Seeing and driving the UI").
 - `apps:bench` (`piton-bench`) takes over the user's screen while it runs: its window stays in front and receives the
   scroll and key events it sends. Run it only for a reason you can name: a Task's before and after measurements, a
   regression it showed that needs finding or a fix that needs confirming (bisecting commits, checking a fix), or the

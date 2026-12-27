@@ -28,7 +28,7 @@ apps/              Swift side
   Package.swift    all library code (PitonKit, PitonUI, Mermaid, ElkSwift)
   project.yml      XcodeGen spec for the app targets; Piton.xcodeproj and Info.plist are generated, not committed
   packages/        PitonKit (protocol, connection, session store; no UI), PitonUI (shared SwiftUI); both grouped by
-                   the same feature folders. Mermaid (the diagram renderer, vendored from beautiful-mermaid-swift and
+                   the same feature folders. PitonBench and PitonRender: development tools, never in an app. Mermaid (the diagram renderer, vendored from beautiful-mermaid-swift and
                    owned here) and ElkSwift (its layout engine, vendored unmodified, EPL-2.0) keep their upstream
                    style: format and lint skip them. Each ships its LICENSE and NOTICES.md
   ios/             iOS/iPadOS app target (thin)
@@ -61,6 +61,7 @@ load when they read the area's files.
 | `mise run dev:iphone` / `dev:ipad` | Install Piton Dev on the phone or the iPad, beside Piton (host only) |
 | `mise run apps:generate` | Generate `apps/Piton.xcodeproj` from `apps/project.yml` |
 | `mise run apps:build` | Build the iOS (simulator) and macOS apps into `apps/.build/xcode` |
+| `mise run apps:render [<screen>…]` | Draw the apps' screens from fixed data to PNGs, after clicks and keys, with nothing shown ([below](#seeing-and-driving-the-ui)) |
 | `mise run apps:test` | Every Swift package test group this environment can run: `apps:test:unit`, `apps:test:e2e` |
 | `mise run apps:test:unit` | Swift package unit tests (protocol fixtures; no daemon or pi) |
 | `mise run apps:test:e2e` | PitonKit's `Connection` against this checkout's debug daemon and real pi (faux model, host mode) |
@@ -248,6 +249,46 @@ sees only the command it's given, not what the task runs. Say what to look at in
   helper need an active Apple Developer Program membership.
 - Apple-side conventions (project setup, signing, app structure, theming) follow the author's Kiddo app (private):
   align with its patterns, but don't copy its code or internals into this public repository.
+
+### Seeing and driving the UI
+
+`mise run apps:render <screen>…` draws the app's screens to PNGs, in a sandboxed worker too, without launching an app or
+showing a window. Without a screen it lists them: the Mac's whole window, the session list, a session in each state,
+questions, every settings page, setup, widgets, and components. `settings/` draws a group.
+
+```sh
+mise run apps:render session/idle                       # each layout it has, light and dark
+mise run apps:render window/idle --appearance dark --do "key command+p" --do "type gate" --do "shot found" --do "key return"
+mise run apps:render components/fields --layout phone --do "click Name" --do "type hello" --elements
+```
+
+- **Pictures** are `<screen>-<layout>-<appearance>.png` in `apps/.build/renders`, or in `--out`. `--layout mac|phone` and
+  `--appearance light|dark` narrow them; `--size 900x600` changes the window.
+- **Steps** (`--do`, in order) go to the drawn window as the user's would, through the app's own shortcuts and focus:
+  `click`, `double-click`, `right-click`, and `hover` on `x,y` (points from the top left) or on an element's label;
+  `scroll 200` toward the end (`scroll -200 on 400,300`); `key` with the keymap's names (`command+k`, `shift+return`, `down
+  down`); `type`; `wait 300` (milliseconds); and `shot name`, which saves the picture as it is then. After each step it says
+  where the focus is, with the text and the caret: `click Name → focus: text "Name", "", caret at 0`.
+- **`--elements`** lists what's on screen at the end, with labels and places, to find what to click.
+- **It fails** (exit 1) on an unknown screen, a layout the screen doesn't have, a step that finds nothing to act on, or data the app can't read. A `note:`
+  names a request the fixture daemon has no answer to.
+
+**Adding a screen.** One entry in its feature's file in `apps/packages/PitonRender/Sources/Screens/`: a name, what it
+shows, its sizes, and its view. `inAppWindow` gives a view on its own what the app's window does (actions, keys, menus,
+dialogs); `steps` are done before its picture, to open what it's about. Its data is `Fixtures.app()` unless it has its own:
+an in-process daemon (`FixtureDaemon`) serves it through the app's real store. The settings, a session's context, and the
+questions are PitonKit's protocol fixtures, which the daemon's tests keep current. `apps:test:unit` draws every screen.
+
+**What it can't show:**
+
+- **iOS's own code.** `phone` is the Mac build at an iPhone's width, in a compact size class: the shared SwiftUI layout,
+  without the UIKit conversation rows, navigation and tab bars, sheets, touch, or the on-screen keyboard.
+- **What the window server draws:** blurs look flat, and a system menu isn't shown (its entries are printed).
+- **Input methods, dragging, and wheel events:** `scroll` moves the scroll view itself.
+- **Every setting:** a settings page has those of the protocol fixture, one or a few a section.
+
+Nothing it does reaches your Mac: its windows are clear and off every display, it never becomes the active app, Copy
+writes to a pasteboard of its own, links are only printed, and it keeps no preferences or logs.
 
 ### Measuring the conversation
 

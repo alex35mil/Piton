@@ -77,6 +77,18 @@ let package = Package(
             dependencies: ["PitonKit", "PitonUI", "PitonBenchFixture"],
             path: "packages/PitonBench/Bench"
         ),
+        // The app's screens drawn from fixed data to PNGs, and driven (`mise run apps:render`, docs/development.md): never
+        // part of an app (macOS only). A debug build: it reaches PitonKit's and PitonUI's internals, as the tests do.
+        .executableTarget(
+            name: "piton-render",
+            dependencies: ["PitonKit", "PitonUI", "PitonBenchFixture"],
+            path: "packages/PitonRender/Sources"
+        ),
+        .testTarget(
+            name: "PitonRenderTests",
+            dependencies: ["piton-render"],
+            path: "packages/PitonRender/Tests"
+        ),
     ],
     swiftLanguageModes: [.v6]
 )
