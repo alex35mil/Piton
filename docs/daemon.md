@@ -37,9 +37,10 @@ Deleting a worker, from any client, archives its sessions: they leave the list, 
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
 file, and can delete a worker with all its sessions.
 
-The apps don't wait for a worker's deletion: its sessions show "Deleting" until they leave the list, and a restart of the
-daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens the
-session, which shows why, with Keep Worker and Retry. See "Sessions" in [design.md](design.md).
+The apps don't wait for a worker's deletion: its sessions show "Deleting" until the clone's files are gone, and a restart
+of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens
+the session, which shows why, with Keep Worker and Retry. When only some files couldn't be removed, the sessions show
+"Files not removed": the worker can't be kept any more, and Retry removes what's left. See "Sessions" in [design.md](design.md).
 
 ## Workers
 
@@ -71,7 +72,7 @@ An agent in a session can list and delete its own project's workers too, through
 tools (the pi package's `workers` extension). Piton asks you in the session first, unless `[sessions.permissions]
 delete_worker` answers ("Agents start sessions" below); listing never asks. It gets a new worker only by starting a
 session in one. Deleting a worker with uncommitted or unpushed
-work asks again every time, showing that work. A session may delete the worker it runs in; it ends with it.
+work, or with sessions you flagged ("Flags" below), asks again every time, showing them. A session may delete the worker it runs in; it ends with it.
 
 Per-project settings live in `.piton/config.toml` in the source checkout (read only from there, never from a worker):
 `[workers.clone]` says how clones are made, `[workers.permissions]` decides what Piton does for workers without
@@ -120,7 +121,9 @@ creating a worker and leaves your checkout as it is after shipping.
 
 Creating workers and updating your checkout run one at a time for each repository, whoever asks: a second one there waits
 for the first. A deletion waits for neither. A deleted worker's folder is moved to `<repo>.workers/.deleted/` first and its
-files removed from there; anything left is removed when the daemon next starts.
+files removed from there, which can take half a minute; `piton worker delete` returns once it's moved. Until the files
+are gone, no new worker gets that name. What can't be removed is listed by `piton worker ls` with why;
+`piton worker delete` on the same path tries again, and so does the daemon when it next starts.
 
 ## pi.nvim
 
@@ -202,6 +205,12 @@ kill_after = "3s"         # after SIGTERM, before SIGKILL
 [pi.commands]
 memory_percent = 50       # how much of the Mac's memory one command and everything it starts may use together;
                           # over it, the command is stopped and the agent told
+
+[sessions]
+flag_order = ["needs_decision", "needs_review", "monitoring", "on_hold"]  # the order you're offered your flags in
+
+[sessions.flags]          # your flags, over the default ones ("Flags" below): add, change, or false to remove
+blocked = { name = "Blocked", color = "red" }  # red, orange, yellow, green, blue, purple, gray
 
 [workspace.runs.verbs]    # a run's verbs, picked at random per run (below)
 built_in = true           # pick from Piton's own too; false: only from yours
@@ -336,7 +345,7 @@ Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the windo
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
 inside that, `find_bar` beside `prompt` (while the find bar's field has the focus), and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
-`tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K), and `search_picker` (⇧⌘F), and `floating_chat` (while the floating chat is in front;
+`tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K), and `search_picker` (⇧⌘F), and `floating_panel` (while the floating panel is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
 
@@ -362,21 +371,23 @@ defaults:
 
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
-  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the floating chat, else the selected session or chat; it closes), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
-  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘A: the Assistant, floating),
+  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the session or chat in front closes), `flag_session` (⌃F: flags the session or chat in front, or edits its flag), `flag_session_as.<key>` (no key: the same with that flag chosen, `app.flag_session_as.on_hold`), `clear_session_flag` (no key), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
+  `edit_chat_memory` (the chat's in front), `open_floating_chat` (⌘J: the chat nearest to what's in the window, floating), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_files` (⌘E: the explorer on
   the shown session's checkout), `open_changes` (⌘D: the same on its unstaged and staged changes),
   `open_command_palette` (⌘P),
-  `switch_session` (⌘T), `search_sessions` (⇧⌘F: the messages of every session and chat, running or not, in every
-  project), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
+  `switch_session` (⌘T: with the floating panel open, it switches what the panel shows), `search_sessions` (⇧⌘F: the messages of every session and chat, running or not, in every
+  project; a result opens in the floating panel while it's open), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
   (⇧⌘G, but in a prompt box, where it opens the gates), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
   them), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
-  `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓).
-- **`floating_chat.`:** `switch_chat` (⌘T: a picker of the chats, nearest first) and `open_in_window` (⇧⌘↩).
+  `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓). What's in front is what the floating panel
+  shows while it's open, else what the window shows.
+- **`floating_panel.`:** `open_in_window` (⇧⌘↩: what the panel shows, in the window instead).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
   (⌘O).
-- **`session_picker.`:** `show_session` (↩).
+- **`session_picker.`:** `show_session` (↩: in the window, or in the floating panel while it's open) and
+  `open_floating` (⌘↩: in the floating panel, over what's in the window).
 - **`project_picker.`:** a project row's `choose_project` (↩: the project, then where the trigger goes),
   `open_prompt_in_new_worker` (⌘↩), `open_prompt_in_source` (⌥↩), `pick_tracker_issue` (⌃↩),
   `open_prompt_in_existing_worker` (⌥⌘↩), `toggle_favorite`, and `select_parent_folder` (←, in the folder tree); a
@@ -672,6 +683,47 @@ told when is in docs/design.md, "Notifications").
 - **When something isn't pushed,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
 - A push notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
 
+### Flags
+
+Flag a session or chat to come back to it, with a note about why: ⌃F, or **Flag…** in its menu or ⌘K. The panel has
+your flags and the note under them: type the note if you want one, then ⌘1 to ⌘9 or a click takes a flag at once, or choose one with
+↑ and ↓ and press ↩. ⇧↩ adds a line. The flag stays until you clear it, whatever happens in the session, and it's the same on
+all your devices. The agent never sees it. To change or clear it (⌘⌫), open the panel again; over the prompt box, click the
+note to edit it in place, or × to clear.
+
+The flag and its note's first line show on the session's card and in Switch Session (⌘T), which lists stopped sessions
+too while they're flagged, and searches their notes and flags' names. The card's tooltip and the open session
+have the whole note.
+
+**Your flags.** You start with Needs Decision (orange), Needs Review (purple), Monitoring (blue: done and in use, but you're
+watching it), and On Hold (gray). Change them, remove them, or add your own in Settings › Sessions › Flags, or in `config.host.toml`, which has only
+what differs:
+
+```toml
+[sessions.flags]
+blocked = { name = "Blocked by Someone", short = "Blocked", color = "red", priority = "low" }  # added
+on_hold = { name = "Paused", color = "yellow" }  # changed
+monitoring = false                              # removed
+```
+
+- Drag them in Settings to change their order, which ⌘1 to ⌘9 follow, or list their keys: `flag_order = ["needs_review",
+  "blocked"]` in `[sessions]`. The ones you don't list come after: the default ones, then yours in the file's order.
+- `priority` is where ⌘T lists the sessions with the flag. The unread ones are always first; then `high`, then `normal`
+  among the sessions without a flag, and `low` at the end. Needs Decision and Needs Review are `high`, On Hold is `low`, and
+  a flag that doesn't say is `normal`. The session list keeps its order.
+- `short` is optional: what cards and ⌘T call the flag, up to 16 characters.
+- The colors are `red`, `orange`, `yellow`, `green`, `blue`, `purple`, and `gray`, as your theme draws them (Settings ›
+  Appearance › Component Colors changes each).
+- `on_hold` is the flag's key: up to 48 lowercase letters, digits, `_`, and `-`. Sessions and shortcuts keep it, so a new name
+  or color shows everywhere at once. Settings makes the key from the name you type.
+- When you remove a flag that sessions have, Settings asks what they get instead: another flag, none, or their note alone
+  under a gray flag. Removed in the file, they keep the note.
+- Each can have a shortcut, in Settings › Keyboard or as `"command+1" = "app.flag_session_as.on_hold"`.
+
+**A flagged session doesn't disappear unnoticed.** Stopped, it stays in the list instead of folding away. Before its worker is
+deleted you're told what you flagged, also when an agent deletes it and `delete_worker = "allow"` would answer; `piton worker
+delete` refuses without `--force`. Archived, it's in the project's History with its flag.
+
 ### Models
 
 The apps and `piton start` use the same new-session defaults. Set them in the global `config.toml`, then
@@ -871,7 +923,7 @@ max_working = 8         # sessions working at once before an agent's start is re
 [sessions.permissions]
 # ask (the default), allow, or deny; the nearest file that sets one wins
 start_session = "ask"    # an agent starting a session you asked for
-delete_worker = "ask"    # an agent deleting a worker; one with uncommitted or unpushed work asks you even when allowed
+delete_worker = "ask"    # an agent deleting a worker; one with uncommitted or unpushed work or flagged sessions asks you even when allowed
 ```
 
 On `"ask"`, the agent asks you, showing the work, where it runs, and its settings: once, for this chat or session (until

@@ -102,7 +102,7 @@ private struct KeyDispatch: ViewModifier {
                                 return true
                             }
                         }
-                        // In the floating chat's box, Esc cancels an edit of a queued message before it closes the chat.
+                        // In the floating panel's box, Esc cancels an edit of a queued message before it closes the panel.
                         if chord == KeyChord(.escape), !composing, handler.screenUncovered,
                             handler.floatingModal != nil,
                             handler.canRun(.cancelEdit, on: handler.path)
@@ -110,8 +110,8 @@ private struct KeyDispatch: ViewModifier {
                             handler.perform(.cancelEdit, on: handler.path)
                             return true
                         }
-                        // In a step of the floating chat's question too: back a step.
-                        if chord == KeyChord(.escape), !composing, handler.escapeInFloatingQuestion() { return true }
+                        // In a step of the panel's question too, back a step, and in its find bar, which closes.
+                        if chord == KeyChord(.escape), !composing, handler.escapeInFloatingPanel() { return true }
                         // Esc and ⌘W close the topmost modal first, wherever focus is in it.
                         if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)),
                             handler.modals.closeTop()
@@ -194,14 +194,23 @@ private struct KeyDispatch: ViewModifier {
                 } else if !handler.modals.isEmpty {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
-                    ModalKeyButtons(modals: handler.modals) { handler.escapeInFloatingQuestion() }
+                    ModalKeyButtons(modals: handler.modals) { handler.escapeBeforeModal() }
                     if let keys = handler.activeOverlayKeys {
-                        ForEach(keys.chords, id: \.self) { chord in
+                        // Esc is registered above, once: of two, only the first would run.
+                        ForEach(keys.chords.filter { $0 != KeyChord(.escape) }, id: \.self) { chord in
                             Button("") { _ = handler.activeOverlayKeys?.press(chord) }
                                 .keyboardShortcut(KeyEquivalents.shortcut(chord))
                                 .opacity(0)
                                 .accessibilityHidden(true)
                         }
+                    }
+                } else if let keys = handler.activeOverlayKeys {
+                    // The flag's note being edited over the prompt box.
+                    ForEach(keys.chords, id: \.self) { chord in
+                        Button("") { _ = handler.activeOverlayKeys?.press(chord) }
+                            .keyboardShortcut(KeyEquivalents.shortcut(chord))
+                            .opacity(0)
+                            .accessibilityHidden(true)
                     }
                 } else if handler.inspector != nil {
                     // ⌘W, as on the Mac (its other keys are keymap bindings, registered above). ⌘C stays the
@@ -246,7 +255,7 @@ private struct KeyDispatch: ViewModifier {
             let keymap = handler.keymap
             let path = handler.path
             var menu = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
-            // Esc in the floating chat is registered with its modal's (`ModalKeyButtons`).
+            // Esc in the floating panel is registered with its modal's (`ModalKeyButtons`).
             if !handler.modals.isEmpty { menu.insert(KeyChord(.escape)) }
             var seen: Set<KeyChord> = []
             let bound = keymap.active(on: path).filter { binding in

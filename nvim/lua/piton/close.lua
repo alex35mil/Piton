@@ -56,7 +56,8 @@ function M.delete(agent)
             end
         end
 
-        -- The daemon checks a parent's children, then leftovers, before it changes anything: each answer retries.
+        -- The daemon checks a parent's children, then leftovers with flagged sessions, before it changes anything: each
+        -- answer retries.
         local force, with_children = false, false
         local result = cli.delete(agent.path, force, with_children)
         if result.kind == "refused" and result.refusal.kind == "has_children" then
@@ -72,7 +73,7 @@ function M.delete(agent)
             result = cli.delete(agent.path, force, with_children)
         end
         if result.kind == "refused" and result.refusal.kind == "leftovers" then
-            local message = "Agent " .. agent.label .. " isn't clean:\n" .. table.concat(result.refusal.lines, "\n")
+            local message = "Agent " .. agent.label .. cli.leftovers(result.refusal)
             if not config.confirm(message .. "\n\nDelete anyway?") then
                 log.info("Kept agent: " .. agent.path)
                 return

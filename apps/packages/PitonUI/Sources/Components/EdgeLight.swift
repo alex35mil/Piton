@@ -9,7 +9,8 @@ import SwiftUI
 
 /// Work going on along a straight edge: a thin light sweeping across it, in a role's color (the accent by default). Laid
 /// over the window's top while the connection is being opened (`LinkNoticeView`), `height` thick (the theme's border
-/// width by default). Along the bottom of a surface with corners, the light follows them (`EdgeLightView.follow`).
+/// width by default). On a surface with corners, the light follows them, along its bottom and back along its top
+/// (`EdgeLightView.follow`).
 ///
 /// Core Animation runs the sweep (a gradient layer's position in a small platform view), as `PitonSpinner`'s bars, so
 /// no SwiftUI view updates or lays out per frame. With Reduce Motion the light stands still in the middle.
@@ -34,6 +35,13 @@ private enum Band {
     static let cycle: CFTimeInterval = 1.6
 }
 
+/// A surface's edges the light takes in turn: along the bottom to the right, then, once it's gone there, along the top
+/// back to the left. Each edge has its own light, waiting out of sight during the other's turn; started together, they
+/// read as one.
+enum LitEdge: CaseIterable {
+    case bottom, top
+}
+
 @MainActor
 private final class SweepLayers {
     /// Holds the band and stays still, so its mask (an edge that isn't straight) does too.
@@ -41,6 +49,8 @@ private final class SweepLayers {
     private let band = CAGradientLayer()
     private var animated = true
     private var width: CGFloat = 0
+    /// The surface's edge it lights; nil for a straight edge of its own, crossed again and again.
+    private var edge: LitEdge?
 
     func install(in layer: CALayer) {
         layer.masksToBounds = true
@@ -50,12 +60,16 @@ private final class SweepLayers {
         layer.addSublayer(track)
     }
 
-    /// Shows the light only inside `edge`, in the view's space.
-    func follow(_ edge: CGPath) {
+    /// Shows the light only inside `strip`, in the view's space: the surface's `edge`.
+    func follow(_ edge: LitEdge, strip: CGPath, inWindow: Bool) {
+        if self.edge != edge {
+            self.edge = edge
+            run(inWindow: inWindow)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let mask = track.mask as? CAShapeLayer ?? CAShapeLayer()
-        mask.path = edge
+        mask.path = strip
         track.mask = mask
         CATransaction.commit()
     }
@@ -83,15 +97,28 @@ private final class SweepLayers {
         }
     }
 
-    /// Sweeps while in a window and animated; otherwise the band rests in the middle.
+    /// Sweeps while in a window and animated; otherwise the band rests in the middle, on a surface only the bottom's.
     func run(inWindow: Bool) {
         band.removeAnimation(forKey: "sweep")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        band.isHidden = !animated && edge == .top
+        CATransaction.commit()
         guard animated, inWindow, width > 0 else { return }
-        let half = width * Band.width / 2
-        let sweep = CABasicAnimation(keyPath: "position.x")
-        sweep.fromValue = -half
-        sweep.toValue = width + half
-        sweep.duration = Band.cycle
+        let left = -width * Band.width / 2
+        let right = width - left
+        let sweep = CAKeyframeAnimation(keyPath: "position.x")
+        switch edge {
+        case nil:
+            sweep.values = [left, right]
+            sweep.duration = Band.cycle
+        case .bottom:
+            sweep.values = [left, right, right]
+            sweep.duration = Band.cycle * 2
+        case .top:
+            sweep.values = [right, right, left]
+            sweep.duration = Band.cycle * 2
+        }
         sweep.repeatCount = .infinity
         sweep.isRemovedOnCompletion = false
         band.add(sweep, forKey: "sweep")
@@ -99,30 +126,35 @@ private final class SweepLayers {
 }
 
 extension CGPath {
-    /// The band along this outline's bottom, `thickness` deep, in a space whose y grows down: what the outline covers
-    /// that it wouldn't if it moved up by `thickness`. It runs up a rounded or cut corner, thinning to nothing where the
-    /// side is upright, and never leaves the outline.
-    func bottomEdge(thickness: CGFloat) -> CGPath {
-        var up = CGAffineTransform(translationX: 0, y: -thickness)
-        guard let raised = copy(using: &up) else { return self }
-        return subtracting(raised)
+    /// The band along this outline's `edge`, `thickness` deep, in a space whose y grows down: what the outline covers
+    /// that it wouldn't if it moved away from that edge by `thickness`. It runs into a rounded or cut corner, thinning to
+    /// nothing where the side is upright, and never leaves the outline.
+    func strip(along edge: LitEdge, thickness: CGFloat) -> CGPath {
+        let away =
+            switch edge {
+            case .bottom: -thickness
+            case .top: thickness
+            }
+        var move = CGAffineTransform(translationX: 0, y: away)
+        guard let moved = copy(using: &move) else { return self }
+        return subtracting(moved)
     }
 }
 
 extension EdgeLightView {
-    /// Lays the light along the bottom of the surface drawn with `outline` (in the superview's space), `thickness` deep,
+    /// Lays the light along `edge` of the surface drawn with `outline` (in the superview's space), `thickness` deep,
     /// following its corners. No thickness (a theme's borders can be 0 wide) shows no light.
-    func follow(bottomOf outline: CGPath, thickness: CGFloat) {
-        let edge = outline.bottomEdge(thickness: thickness)
+    func follow(_ edge: LitEdge, of outline: CGPath, thickness: CGFloat) {
+        let strip = outline.strip(along: edge, thickness: thickness)
         // An empty path's box is null, at infinity: no frame for a view.
-        frame = edge.isEmpty ? .zero : edge.boundingBoxOfPath
+        frame = strip.isEmpty ? .zero : strip.boundingBoxOfPath
         var local = CGAffineTransform(translationX: -frame.minX, y: -frame.minY)
-        layers.follow(edge.copy(using: &local) ?? edge)
+        layers.follow(edge, strip: strip.copy(using: &local) ?? strip, inWindow: window != nil)
     }
 }
 
-/// The light as a platform view: `PitonEdgeLight` hosts one, and the conversation's native rows lay one along a working
-/// block's bottom.
+/// The light as a platform view: `PitonEdgeLight` hosts one, and the conversation's native rows lay one along each
+/// `LitEdge` of a working block.
 #if os(macOS)
     final class EdgeLightView: NSView {
         fileprivate let layers = SweepLayers()

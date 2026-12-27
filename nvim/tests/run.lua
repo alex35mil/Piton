@@ -305,6 +305,26 @@ test("approved worker deletion retries with force through the daemon", function(
     equal({ false, true }, forced)
 end)
 
+test("one confirmation names unpushed work and flagged sessions together", function()
+    local agent = { path = directory("flagged worker"), label = "Flagged" }
+    local refusal = { kind = "leftovers", path = agent.path, lines = { "dirty" }, flagged = { "Fix login: On Hold" } }
+    replace(cli, "delete", function(_, force)
+        if force then return { kind = "deleted", stopped = 0 } end
+        return { kind = "refused", refusal = refusal }
+    end)
+    local messages = {}
+    piton.setup({ confirm = function(message)
+        messages[#messages + 1] = message
+        return true
+    end })
+    close.delete(agent)
+    equal(1, #messages)
+    assert(messages[1]:find("isn't clean:\ndirty", 1, true))
+    assert(messages[1]:find("has flagged sessions:\nFix login: On Hold", 1, true))
+    -- Flagged sessions alone.
+    equal(" has flagged sessions:\nA: Flagged", cli.leftovers({ lines = {}, flagged = { "A: Flagged" } }))
+end)
+
 test("a parent's worker asks once about its children's, then deletes them with it", function()
     local agent = { path = directory("parent worker"), label = "Epic" }
     local asked = {}

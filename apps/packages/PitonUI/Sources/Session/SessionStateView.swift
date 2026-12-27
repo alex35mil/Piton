@@ -27,7 +27,7 @@ struct SessionStateView: View {
                 existing: session.draft?.text)
             let images = DraftImages(store: store, draft: draft, attached: session.draft?.images ?? [])
             _box = State(initialValue: (draft, images))
-        case .creating(.resume, _), .failed(.resume, _, _, _), .live, .stopped, .deleting, .deleteFailed:
+        case .creating(.resume, _), .failed(.resume, _, _, _), .live, .stopped, .deleting, .deleteFailed, .clearFailed:
             _box = State(initialValue: nil)
         }
     }
@@ -46,25 +46,28 @@ struct SessionStateView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(GridBackground())
         .safeAreaInset(edge: .bottom) {
-            if let box {
-                PromptBox(
-                    store: store, draft: box.draft, images: box.images, placeholder: "Prompt", state: promptState,
-                    send: .first { _ in retry() }
-                ) {
-                    ModelControls(
-                        store: store, source: .firstRun(session.key, session.state), project: session.project,
-                        choice: session.choice,
-                        chat: store.chat(running: session.key).map { chat in
-                            (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
+            VStack(spacing: theme.space.s) {
+                FlagStrip(store: store, session: session.key)
+                if let box {
+                    PromptBox(
+                        store: store, draft: box.draft, images: box.images, placeholder: "Prompt", state: promptState,
+                        send: .first { _ in retry() }
+                    ) {
+                        ModelControls(
+                            store: store, source: .firstRun(session.key, session.state), project: session.project,
+                            choice: session.choice,
+                            chat: store.chat(running: session.key).map { chat in
+                                (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
+                            }
+                        ) { pick in
+                            request { try await store.choose(session.key, pick.choice) }
                         }
-                    ) { pick in
-                        request { try await store.choose(session.key, pick.choice) }
                     }
                 }
-                .padding(.horizontal)
-                .inConversationColumn()
-                .padding(.vertical, theme.space.s)
             }
+            .padding(.horizontal)
+            .inConversationColumn()
+            .padding(.vertical, box == nil && session.flag == nil ? 0 : theme.space.s)
         }
         // The host's draft, under whichever device's box made it: the box joins it (`PromptDraft.follow`).
         .onChange(of: session.draft.map { HostDraft(key: $0.key, text: $0.text) }) { _, host in
@@ -76,7 +79,7 @@ struct SessionStateView: View {
     /// Disabled while the steps run; enabled once they failed, to edit and send again.
     private var promptState: PromptState {
         switch session.state {
-        case .creating, .deleting, .deleteFailed: .disabled
+        case .creating, .deleting, .deleteFailed, .clearFailed: .disabled
         case .failed, .live, .stopped: .enabled
         }
     }

@@ -26,13 +26,13 @@ import {
     linearPhaseGroup,
     planActivityWrites,
 } from "../integrations/phase.js"
+import { createdTrackerItem } from "../integrations/created-item.js"
 import { requireProviderCall } from "../integrations/provider-evidence.js"
 import { trackerRecordFromObject } from "../integrations/records.js"
 import { type KeptStateReport, reportItemState } from "../integrations/kept-state.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
 import { planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
 import { preflightIssueConversion } from "./convert.js"
-import { createdTrackerItem } from "./created.js"
 import { type EntityInitialization, initializeEntity } from "./entity.js"
 import { seedInitializedEntityResourceIds } from "./resource-ids.js"
 

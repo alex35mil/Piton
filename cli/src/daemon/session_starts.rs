@@ -128,7 +128,8 @@ fn counts_as_working(state: &ListedState) -> bool {
         ListedState::Failed { .. }
         | ListedState::Stopped
         | ListedState::Deleting
-        | ListedState::DeleteFailed { .. } => false,
+        | ListedState::DeleteFailed { .. }
+        | ListedState::ClearFailed { .. } => false,
     }
 }
 

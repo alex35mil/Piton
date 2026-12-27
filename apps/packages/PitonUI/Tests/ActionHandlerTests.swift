@@ -211,7 +211,7 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     #expect(actions.selected == nil)
 }
 
-/// Mark as Unread acts on what's in front: the floating chat over the selection, and nothing when that chat never ran,
+/// Mark as Unread acts on what's in front: the floating panel over the selection, and nothing when its chat never ran,
 /// rather than the session hidden behind it.
 @MainActor
 @Test func markAsUnreadActsOnWhatIsInFront() throws {
@@ -221,10 +221,10 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     actions.store.chats = [ran, ChatEntry(chat: 3, scope: .project(source: "/p/site"), name: "site")]
     actions.selected = .chat(2)
     #expect(actions.sessionInFront?.key == session.key)
-    actions.floating = 3
+    actions.float(.chat(3))
     #expect(actions.sessionInFront == nil)
     actions.selected = nil
-    actions.floating = 2
+    actions.float(.chat(2))
     #expect(actions.sessionInFront?.key == session.key)
     actions.markUnread(session.key)
     #expect(actions.floating == nil, "it closes")
@@ -242,10 +242,8 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
 @Test func aSearchResultOpensItsSession() throws {
     let actions = handler()
     actions.store.sessions = [try stoppedSession()]
-    actions.floating = 9
     actions.open(result(.session), words: ["sign"])
     #expect(actions.selected == .session(7))
-    #expect(actions.floating == nil)
     #expect(actions.watched == WatchedConversation(session: 7, kind: .stopped))
     actions.store.sessions = [try liveSession(.idle)]
     #expect(actions.watched == WatchedConversation(session: 7, kind: .live))
@@ -294,11 +292,67 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     actions.store.chats = [
         ChatEntry(chat: 3, scope: .project(source: "/p/app"), name: "app", session: try stoppedSession())
     ]
-    actions.floating = 3
-    #expect(actions.canRun(.findInSession, on: [.app]), "the floating chat's")
+    actions.float(.chat(3))
+    #expect(actions.canRun(.findInSession, on: [.app]), "the floating panel's")
 }
 
-/// The session action picker opens on what's in front: the floating chat, else the selected session or chat; a new
+/// With the floating panel open, a result opens in it, as Switch Session does: the window stays. The one the window shows
+/// closes the panel instead.
+@MainActor
+@Test func aSearchResultOpensInThePanelInFront() throws {
+    let actions = handler()
+    actions.store.sessions = [try stoppedSession()]
+    actions.store.chats = [ChatEntry(chat: 3, scope: .project(source: "/p/app"), name: "app")]
+    actions.select(chat: 5)
+    let window = actions.selected
+    actions.float(.chat(3))
+    actions.open(result(.session), words: ["sign"])
+    #expect(actions.selected == window && actions.floating == .session(7))
+    #expect(actions.floatingWatched == WatchedConversation(session: 7, kind: .stopped), "read from its file")
+    actions.perform(.findInSession, on: [.app])
+    #expect(actions.finder(7).isOpen && actions.finding && !actions.promptHasKeys)
+    actions.select(7)
+    actions.float(.chat(3))
+    actions.open(result(.session), words: ["sign"])
+    #expect(actions.selected == .session(7) && actions.floating == nil)
+}
+
+/// Resuming a pi file's conversation puts its session where the conversation was, and nowhere once that's closed.
+@MainActor
+@Test func aResumedConversationTakesItsPlace() throws {
+    let actions = handler()
+    actions.select(chat: 3)
+    actions.float(.chat(4))
+    actions.open(result(.file("/s/a.jsonl", resumable: true)), words: [])
+    actions.showResumed(12, from: 7)
+    #expect(actions.selected == .chat(3) && actions.floating == .session(12))
+    actions.open(result(.file("/s/a.jsonl", resumable: true)), words: [])
+    actions.closeFloating()
+    actions.showResumed(12, from: 7)
+    #expect(actions.selected == .chat(3) && actions.floating == nil)
+    actions.open(result(.file("/s/a.jsonl", resumable: true)), words: [])
+    actions.showResumed(12, from: 7)
+    #expect(actions.selected == .session(12))
+}
+
+/// The Inspector is the window's: opened from a conversation that's only read in the panel, that conversation comes with
+/// it, still read.
+@MainActor
+@Test func inspectingAPastConversationInThePanelKeepsIt() throws {
+    let actions = handler()
+    actions.select(chat: 3)
+    actions.float(.chat(4))
+    actions.open(result(.archived), words: [])
+    let past = actions.floating
+    actions.finder(7).open()
+    actions.inspect(diagram)
+    #expect(actions.finder(7).isOpen, "on screen throughout")
+    #expect(actions.floating == nil && actions.inspector != nil)
+    #expect(actions.selected == past)
+    #expect(actions.watched == WatchedConversation(session: 7, kind: .stopped))
+}
+
+/// The session action picker opens on what's in front: the floating panel's, else the selected session or chat; a new
 /// session's prompt and no selection have none. ↩ closes it and runs the row's action.
 @MainActor
 @Test func theSessionActionPickerActsOnWhatIsInFront() throws {
@@ -310,9 +364,9 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     actions.selected = .newSession(NewPrompt(session: NewSession(project: "/p/app", checkout: .source)))
     #expect(!actions.canRun(.showSessionActions), "not created yet")
     actions.select(session.key)
-    actions.floating = 3
+    actions.float(.chat(3))
     #expect(actions.sessionMenuTarget == .chat(3))
-    actions.floating = nil
+    actions.closeFloating()
     actions.perform(.showSessionActions, on: actions.path)
     #expect(actions.choosingSessionAction == .session(session.key))
     #expect(!actions.canRun(.showSessionActions), "open already")

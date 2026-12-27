@@ -18,7 +18,7 @@
     "command_palette",
     "session_action_picker",
     "search_picker",
-    "floating_chat"
+    "floating_panel"
   ],
   "row_kinds": {
     "project_picker": [
@@ -37,6 +37,8 @@
     "app.start_session_from_tracker_in_current_project",
     "app.rename_session",
     "app.mark_session_unread",
+    "app.flag_session",
+    "app.clear_session_flag",
     "app.stop_session",
     "app.restart_session",
     "app.compact_context",
@@ -65,6 +67,7 @@
     "picker.show_menu",
     "picker.change_project",
     "session_picker.show_session",
+    "session_picker.open_floating",
     "project_picker.choose_project",
     "project_picker.open_prompt_in_new_worker",
     "project_picker.open_prompt_in_source",
@@ -152,8 +155,7 @@
     "changes.scroll_lines_up",
     "changes.scroll_lines_down",
     "changes.copy",
-    "floating_chat.switch_chat",
-    "floating_chat.open_in_window"
+    "floating_panel.open_in_window"
   ],
   "descriptions": {
     "app.start_session": {
@@ -174,35 +176,43 @@
     },
     "app.rename_session": {
       "context": "app",
-      "description": "Renames the selected session."
+      "description": "Renames the session in front (in the floating panel, else the selected one)."
     },
     "app.mark_session_unread": {
       "context": "app",
-      "description": "Marks the session or chat in front unread (the floating chat, else the selected one), to keep it for later, and closes it."
+      "description": "Marks the session or chat in front unread (in the floating panel, else the selected one), to keep it for later, and closes it."
+    },
+    "app.flag_session": {
+      "context": "app",
+      "description": "Flags the session or chat in front (in the floating panel, else the selected one) to come back to, with a note, or edits its flag."
+    },
+    "app.clear_session_flag": {
+      "context": "app",
+      "description": "Clears the flag of the session or chat in front (in the floating panel, else the selected one)."
     },
     "app.stop_session": {
       "context": "app",
-      "description": "Stops the selected session (or chat's session), after asking."
+      "description": "Stops the session or chat in front (in the floating panel, else the selected one), after asking."
     },
     "app.restart_session": {
       "context": "app",
-      "description": "Restarts the live session or chat in front (the floating chat, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something."
+      "description": "Restarts the live session or chat in front (in the floating panel, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something."
     },
     "app.compact_context": {
       "context": "app",
-      "description": "Has the live session or chat in front (the floating chat, else the selected one) summarize its conversation now, to free its context. Only between runs."
+      "description": "Has the live session or chat in front (in the floating panel, else the selected one) summarize its conversation now, to free its context. Only between runs."
     },
     "app.clear_context": {
       "context": "app",
-      "description": "Starts the selected chat (the Assistant's or a project's) on a new session, the last exchanges carried over."
+      "description": "Starts the chat in front (the Assistant's or a project's) on a new session, the last exchanges carried over."
     },
     "app.edit_chat_memory": {
       "context": "app",
-      "description": "Opens the selected chat's memory editor."
+      "description": "Opens the memory editor of the chat in front."
     },
     "app.open_floating_chat": {
       "context": "app",
-      "description": "Opens a chat over the window without leaving what's open."
+      "description": "Opens the chat nearest to what's in the window in the floating panel, without leaving what's open."
     },
     "app.open_assistant": {
       "context": "app",
@@ -234,7 +244,7 @@
     },
     "app.switch_session": {
       "context": "app",
-      "description": "Opens the session picker: chats, sessions, and drafts."
+      "description": "Opens the session picker: chats, sessions, and drafts. With the floating panel open, it switches what the panel shows."
     },
     "app.search_sessions": {
       "context": "app",
@@ -242,7 +252,7 @@
     },
     "app.find_in_session": {
       "context": "app",
-      "description": "Finds text in the conversation in front (the floating chat's, else the selected one's), all of it."
+      "description": "Finds text in the conversation in front (the floating panel's, else the selected one's), all of it."
     },
     "app.find_next": {
       "context": "app",
@@ -258,7 +268,7 @@
     },
     "app.show_session_actions": {
       "context": "app",
-      "description": "Lists what can be done to the session or chat in front (the floating chat, else the selected one): the same actions as its menu."
+      "description": "Lists what can be done to the session or chat in front (in the floating panel, else the selected one): the same actions as its menu."
     },
     "app.select_next_session": {
       "context": "app",
@@ -290,7 +300,11 @@
     },
     "session_picker.show_session": {
       "context": "session_picker",
-      "description": "Shows the selected chat or session, or opens the selected draft."
+      "description": "Shows the selected chat or session, or opens the selected draft: in the window, or in the floating panel while it's open."
+    },
+    "session_picker.open_floating": {
+      "context": "session_picker",
+      "description": "Shows the selected chat, session, or draft in the floating panel, over what's in the window."
     },
     "project_picker.choose_project": {
       "context": "project_picker",
@@ -640,13 +654,9 @@
       "context": "changes",
       "description": "Copies the open changes."
     },
-    "floating_chat.switch_chat": {
-      "context": "floating_chat",
-      "description": "In the floating chat: picks another chat to show, nearest first."
-    },
-    "floating_chat.open_in_window": {
-      "context": "floating_chat",
-      "description": "In the floating chat: shows its chat in the window instead."
+    "floating_panel.open_in_window": {
+      "context": "floating_panel",
+      "description": "In the floating panel: shows what it has in the window instead."
     }
   },
   "modifiers": [

@@ -165,8 +165,10 @@ public actor Connection {
     /// when it fails.
     @discardableResult
     private func probeQuietly(reason: String) async -> Bool {
-        let flag = Task { [liveness] in
-            try? await Task.sleep(for: liveness.unresponsiveAfter)
+        // From the probe, not from when the task gets to run: a busy machine can start it late.
+        let due = ContinuousClock.now + liveness.unresponsiveAfter
+        let flag = Task {
+            try? await Task.sleep(until: due, clock: .continuous)
             guard !Task.isCancelled else { return }
             self.markSilent()
         }
@@ -474,6 +476,18 @@ public actor Connection {
         try await send(.sessionMarkUnread(session))
     }
 
+    public func flag(_ session: SessionKey, kind: String, note: String) async throws {
+        try await send(.sessionFlag(session, kind: kind, note: note))
+    }
+
+    public func clearFlag(_ session: SessionKey) async throws {
+        try await send(.sessionClearFlag(session))
+    }
+
+    public func replaceFlag(_ kind: String, with: String?) async throws {
+        try await send(.sessionReplaceFlag(kind: kind, with: with))
+    }
+
     /// The models a session can use, and what it starts with. Before a session runs, the host lists them where its
     /// sessions run: the first list in a project takes a few seconds.
     public func models(for target: ModelsFor) async throws -> ModelList {
@@ -509,6 +523,11 @@ public actor Connection {
     /// Keeps a worker whose deletion failed.
     public func keepWorker(_ path: String) async throws {
         try await send(.workerKeep(path: path))
+    }
+
+    /// Tries again to remove what's left of a deleted worker's files: answered once it began.
+    public func clearWorker(_ path: String) async throws {
+        try await send(.workerClear(path: path))
     }
 
     /// Deletes a worker the user confirmed from `check`: answered once the host accepted it.
@@ -768,6 +787,7 @@ public actor Connection {
             settle(id)
             waiting.removeValue(forKey: id)?.resume(throwing: RequestError.refused(error))
         case .sessions(let list):
+            diagnostics.record("list.received \(Diagnostics.summary(list))")
             continuation.yield(.sessions(list))
         case .daemon(let state):
             continuation.yield(.daemon(state))

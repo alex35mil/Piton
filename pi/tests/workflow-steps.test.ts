@@ -398,6 +398,98 @@ describe("workflow step tools", () => {
             }
         })
 
+        it("asks for a pending publication's recovery reads with what decides the gate", async () => {
+            for (const tracker of ["github", "linear"] as const) {
+                const f = await fixture(tracker, { gate: true })
+                try {
+                    fs.writeFileSync(
+                        path.join(f.directory, "plan.md"),
+                        "# Plan\n\n## Overview\n\nDo it.\n\n## Steps\n\nOne.\n",
+                    )
+                    const issue = {
+                        tool: "mcp__github__issue_read",
+                        arguments: { method: "get", ...repository, issue_number: 23 },
+                        response: text({ number: 23, labels: [] }),
+                    }
+                    const given =
+                        tracker === "github"
+                            ? { reads: { labels: issue } }
+                            : { labels: { catalog: [{ id: "g", name: "Gate: Plan", isGroup: false }], applied: [] } }
+                    const publish = (input: object) =>
+                        publishPlan(f.root, { entityDir: f.entityDir, ...input }, tools, github.trackedPublishing)
+                    const first = await publish(given)
+                    assert.ok(first.state === "ready", JSON.stringify(first))
+                    // The create never ran: one reply names the gate's labels and every recovery read.
+                    const asked = await publish({})
+                    assert.ok(asked.state === "readRequired", JSON.stringify(asked))
+                    const keys = new Set(asked.reads.map((read) => read.as))
+                    assert.ok(keys.has("published"))
+                    assert.equal(keys.has("labels"), tracker === "github")
+                    assert.equal(asked.also?.length ?? 0, tracker === "linear" ? 1 : 0)
+                    // With the labels alone, only the recovery reads are left.
+                    const rest = await publish(given)
+                    assert.ok(rest.state === "readRequired" && rest.reads.every((read) => read.as === "published"))
+                    assert.equal(rest.also, undefined)
+                } finally {
+                    f.cleanup()
+                }
+            }
+        })
+
+        it("passes the plan gate only once Linear's recovery has read the listed document", async () => {
+            const f = await fixture("linear", { gate: true })
+            try {
+                const source = "# Plan\n\n## Overview\n\nDo it.\n\n## Steps\n\nOne.\n"
+                fs.writeFileSync(path.join(f.directory, "plan.md"), source)
+                const prepared = await trackerPublication(
+                    f.root,
+                    { entityDir: f.entityDir, action: "prepare", source },
+                    tools,
+                    github.trackedPublishing,
+                )
+                assert.ok(prepared.state === "mutation-needed")
+                const labels = { catalog: [{ id: "g", name: "Gate: Plan", isGroup: false }], applied: [] }
+                const publish = (published?: object[]) =>
+                    publishPlan(
+                        f.root,
+                        { entityDir: f.entityDir, labels, ...(published ? { reads: { published } } : {}) },
+                        tools,
+                        github.trackedPublishing,
+                    )
+                const planGates = async () =>
+                    ((await readEntityStatus(f.directory)).approvals ?? []).filter(({ gate }) => gate === "plan")
+                const evidence = (read: { tool: string; arguments: object }, response: object) => ({
+                    tool: read.tool,
+                    arguments: read.arguments,
+                    response,
+                })
+                const asked = await publish()
+                assert.ok(asked.state === "readRequired", JSON.stringify(asked))
+                const listed = {
+                    id: "44444444-4444-4444-8444-444444444444",
+                    title: "Plan",
+                    url: "https://linear.app/example/document/plan-44444444-4444-4444-8444-444444444444",
+                    archivedAt: null,
+                    issue: { id: "ENG-23" },
+                    project: null,
+                }
+                const pages = [
+                    evidence(asked.reads[0], { id: "ENG-23", uuid: "eng-23-uuid" }),
+                    evidence(asked.reads[1], { documents: [listed], hasNextPage: false }),
+                ]
+                const more = await publish(pages)
+                assert.ok(more.state === "readRequired", JSON.stringify(more))
+                assert.equal(more.reads[0].tool, "mcp__linear__get_document")
+                assert.deepEqual(await planGates(), [])
+                const content = prepared.mutation.arguments.content
+                const found = await publish([...pages, evidence(more.reads[0], { ...listed, content })])
+                assert.ok(found.state === "ready", JSON.stringify(found))
+                assert.equal((await planGates()).length, 1)
+            } finally {
+                f.cleanup()
+            }
+        })
+
         it("on Linear, asks for the label facts and decides the gate from the catalog", async () => {
             const f = await fixture("linear", { gate: true })
             try {
@@ -711,6 +803,50 @@ describe("workflow step tools", () => {
             }
         })
 
+        it("on Linear, asks for the issue read and the label facts together, then for the PRs with them", async () => {
+            const f = await fixture("linear")
+            try {
+                fs.writeFileSync(
+                    path.join(f.directory, "result.md"),
+                    "## Overview\n\nDelivered.\n\n## Changes\n\nOne.\n",
+                )
+                f.finalReview()
+                const submit = (input: object) => submitTask(f.root, { entityDir: f.entityDir, ...input }, tools)
+                // Reads without the issue are asked for it too, not stopped.
+                for (const input of [{}, { reads: {} }]) {
+                    const asked = await submit(input)
+                    assert.ok(asked.state === "readRequired", JSON.stringify(asked))
+                    assert.deepEqual(
+                        asked.reads.map((read) => read.as),
+                        ["issue"],
+                    )
+                    assert.ok(asked.also?.length === 1 && asked.also[0].startsWith("labels"))
+                }
+                const issue = {
+                    tool: "mcp__linear__get_issue",
+                    arguments: { id: "eng-23-uuid" },
+                    response: text({ id: "ENG-23", uuid: "eng-23-uuid", title: "Example" }),
+                }
+                const catalog = [
+                    { id: "phase", name: "Phase", isGroup: true, groupType: "singleSelect" as const },
+                    { id: "planning", name: "Planning", isGroup: false, parentId: "phase" },
+                    { id: "execution", name: "Execution", isGroup: false, parentId: "phase" },
+                    { id: "self", name: "Self-Review", isGroup: false, parentId: "phase" },
+                ]
+                const ready = await submit({ reads: { issue }, labels: { catalog, applied: ["self"] } })
+                assert.ok(ready.state === "ready", JSON.stringify(ready))
+                const repeat = await submit({})
+                assert.ok(repeat.state === "readRequired", JSON.stringify(repeat))
+                assert.deepEqual(
+                    repeat.reads.map((read) => read.as),
+                    ["pullRequests"],
+                )
+                assert.ok(repeat.also?.length === 1 && repeat.also[0].startsWith("labels"))
+            } finally {
+                f.cleanup()
+            }
+        })
+
         it("records a submission the session's gates approved as the session's, once", async () => {
             const f = await fixture()
             try {
@@ -884,8 +1020,8 @@ describe("workflow step tools", () => {
 
     describe("ship_task", () => {
         /** A submitted Task with PR #7 recorded; with `part`, a Task in parts whose first part holds the intent. */
-        async function submitted(options: { part?: boolean } = {}) {
-            const f = await fixture()
+        async function submitted(options: { part?: boolean; tracker?: "github" | "linear" } = {}) {
+            const f = await fixture(options.tracker)
             const sha = f.git("rev-parse", "23-example")
             const status = await readEntityStatus(f.directory)
             const forge = { provider: "github", repository, head: "23-example", target: "main" }
@@ -908,7 +1044,7 @@ describe("workflow step tools", () => {
             await recordResourceIds(f.directory, [
                 {
                     scope: {
-                        entity: "23-example",
+                        entity: path.basename(f.directory),
                         kind: "github-pull-request",
                         mcpServer: "github",
                         repository,
@@ -935,12 +1071,14 @@ describe("workflow step tools", () => {
             return { f, sha, pr }
         }
 
-        it("asks for the PR read, then the commit title, then returns the merge and the read after it", async () => {
+        it("asks for the PR read and the commit title together, then returns the merge and the read after it", async () => {
             const { f, sha, pr } = await submitted()
             try {
                 const asked = await shipTask(f.root, { entityDir: f.entityDir }, tools)
                 assert.ok(asked.state === "readRequired")
                 assert.deepEqual(asked.reads[0].arguments, { method: "get", ...repository, pullNumber: 7 })
+                assert.ok(asked.also?.length === 1 && asked.also[0].startsWith("commitTitle"))
+                // A call without the title is still asked for it: a merge needs one.
                 const title = await shipTask(f.root, { entityDir: f.entityDir, reads: { pullRequest: pr({}) } }, tools)
                 assert.ok(title.state === "readRequired" && title.also?.[0].startsWith("commitTitle"))
                 const merge = await shipTask(
@@ -955,6 +1093,26 @@ describe("workflow step tools", () => {
                 assert.equal(merge.next[1].tool, "mcp__github__pull_request_read")
                 // Nothing merged yet: the gate isn't passed until the read shows the merge.
                 assert.equal((await readEntityStatus(f.directory)).approvals, undefined)
+            } finally {
+                f.cleanup()
+            }
+        })
+
+        it("on Linear, names the label facts finishing needs before it's asked to finish", async () => {
+            const { f, pr } = await submitted({ tracker: "linear" })
+            try {
+                const asked = await shipTask(f.root, { entityDir: f.entityDir }, tools)
+                assert.ok(asked.state === "readRequired")
+                assert.deepEqual(
+                    asked.also?.map((line) => line.split(":")[0]),
+                    ["commitTitle", "labels"],
+                )
+                const merge = await shipTask(
+                    f.root,
+                    { entityDir: f.entityDir, reads: { pullRequest: pr({}) }, commitTitle: "refactor: example (#7)" },
+                    tools,
+                )
+                assert.ok(merge.state === "ready" && merge.then?.includes("labels:"), JSON.stringify(merge))
             } finally {
                 f.cleanup()
             }

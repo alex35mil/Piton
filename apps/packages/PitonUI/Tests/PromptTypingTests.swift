@@ -60,7 +60,7 @@
             floating.modal = chat
             floating.enabled = true
             actions.register(box: floating)
-            #expect(actions.typingBox === floating, "the floating chat's own box")
+            #expect(actions.typingBox === floating, "the floating panel's own box")
             actions.unregister(box: floating)
             #expect(actions.typingBox == nil, "never the box under it")
         }

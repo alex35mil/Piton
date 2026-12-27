@@ -14,11 +14,11 @@ struct ChatView: View {
     var body: some View {
         #if os(macOS)
             ChatContent(store: store, chat: chat)
-                .sessionHeading(.chat(chat.chat), project: project, title: chat.name)
+                .sessionHeading(.chat(chat.chat), project: SessionHeading.project(of: chat), title: chat.name)
         #else
             ChatContent(store: store, chat: chat)
                 .barTitle(chat.name, phone: .inline)
-                .navigationSubtitle(project ?? "")
+                .navigationSubtitle(SessionHeading.project(of: chat) ?? "")
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
@@ -30,18 +30,10 @@ struct ChatView: View {
                 }
         #endif
     }
-
-    /// The project line: a parent's chat's project; none for a project's (its name is the project's) or the app's.
-    private var project: String? {
-        switch chat.scope {
-        case .parent(let source, _): SessionHeading.projectName(source)
-        case .app, .project: nil
-        }
-    }
 }
 
 /// A chat's screen without the window's bar: its session's screen once it has one, else the chat's own. The window's
-/// detail (`ChatView`) and the floating chat both show it.
+/// detail (`ChatView`) and the floating panel both show it.
 struct ChatContent: View {
     let store: Store
     let chat: ChatEntry

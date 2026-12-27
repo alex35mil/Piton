@@ -70,6 +70,13 @@ struct Diagnostics: Sendable {
         return "\(head) \(kind) \(location)"
     }
 
+    /// A session list by its counts, so the log says when the app had which: `deleting` are the sessions whose worker is
+    /// being deleted, chats' included.
+    static func summary(_ list: SessionList) -> String {
+        let deleting = (list.sessions + list.chats.compactMap(\.session)).filter { $0.state == .deleting }.count
+        return "sessions=\(list.sessions.count) chats=\(list.chats.count) deleting=\(deleting)"
+    }
+
     /// A protocol field's name as is; anything else (daemon-provided text) as `?`.
     private static func field(_ name: String) -> String {
         name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]{0,39}/) != nil ? name : "?"

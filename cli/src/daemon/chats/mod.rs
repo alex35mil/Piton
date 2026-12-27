@@ -67,6 +67,51 @@ pub(in crate::daemon) enum NextModels {
     Kept,
 }
 
+/// What a project's chats, or the Assistant, follow until the user chooses otherwise. One whose configuration can't be
+/// read has the built-in ones.
+#[derive(Default)]
+struct ChatDefaults {
+    gates: Gates,
+    models: ModelChoice,
+}
+
+impl ChatDefaults {
+    /// `Daemon::chat_gates`, over these defaults.
+    fn gates(&self, chat: &Chat) -> Option<Gates> {
+        gates_over(chat, || self.gates)
+    }
+
+    /// `Daemon::chat_models_view`, over these defaults.
+    fn models(&self, chat: &Chat) -> ChatModelsView {
+        ChatModelsView {
+            chosen: chat.models.clone(),
+            default: self.models.clone(),
+        }
+    }
+}
+
+/// A parent's chat's gates: its own, else the `default`. The other chats have none.
+fn gates_over(chat: &Chat, default: impl FnOnce() -> Gates) -> Option<Gates> {
+    match chat.scope {
+        ChatScope::Parent { .. } => Some(chat.gates.unwrap_or_else(default)),
+        ChatScope::App | ChatScope::Project { .. } => None,
+    }
+}
+
+fn configured_gates(config: &crate::config::Resolved) -> Gates {
+    config
+        .sessions
+        .as_ref()
+        .map(|sessions| sessions.defaults.gates.resolve())
+        .unwrap_or_default()
+}
+
+fn configured_models(config: &crate::config::Resolved) -> std::result::Result<ModelChoice, String> {
+    super::defaults::SessionDefaults::resolve(config)
+        .map(|defaults| defaults.choice)
+        .map_err(|e| e.to_string())
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MemorySize {
     pub size: u32,
@@ -236,11 +281,8 @@ impl Daemon {
     /// The gates a parent's chat drives its work with: the ones the user chose, else the defaults its scope's
     /// configuration gives. None for the Assistant's and a project's chat: they drive no work of their own, so they have no
     /// gates to choose (their session follows the configured defaults, `chat_session_gates`).
-    pub(super) fn chat_gates(&self, chat: &Chat) -> Option<Gates> {
-        match chat.scope {
-            ChatScope::Parent { .. } => Some(chat.gates.unwrap_or_else(|| self.default_gates(&chat.scope))),
-            ChatScope::App | ChatScope::Project { .. } => None,
-        }
+    fn chat_gates(&self, chat: &Chat) -> Option<Gates> {
+        gates_over(chat, || self.default_gates(&chat.scope))
     }
 
     /// The gates a chat's session follows: its chat's, else the configured defaults.
@@ -251,10 +293,20 @@ impl Daemon {
     /// `[sessions.defaults] gates` for the chat's scope. A configuration that can't be read leaves today's behavior.
     fn default_gates(&self, scope: &ChatScope) -> Gates {
         self.chat_config(scope)
-            .ok()
-            .and_then(|r| r.sessions.ok())
-            .map(|sessions| sessions.defaults.gates.resolve())
+            .map(|config| configured_gates(&config))
             .unwrap_or_default()
+    }
+
+    /// What the chats of `scope`'s project (or the Assistant) follow until the user chooses otherwise: its configuration
+    /// read once, for a list of chats.
+    fn chat_defaults(&self, scope: &ChatScope) -> ChatDefaults {
+        let Ok(config) = self.chat_config(scope) else {
+            return ChatDefaults::default();
+        };
+        ChatDefaults {
+            gates: configured_gates(&config),
+            models: configured_models(&config).unwrap_or_default(),
+        }
     }
 
     /// The user's choice of a parent's chat's gates, kept until they change it again. Its session reads them at its
@@ -278,9 +330,7 @@ impl Daemon {
     /// The default a chat of `scope` follows: `[sessions.defaults] models` of its scope's configuration, now.
     fn default_models(&self, scope: &ChatScope) -> std::result::Result<ModelChoice, String> {
         let config = self.chat_config(scope).map_err(|e| e.to_string())?;
-        super::defaults::SessionDefaults::resolve(&config)
-            .map(|defaults| defaults.choice)
-            .map_err(|e| e.to_string())
+        configured_models(&config)
     }
 
     /// What the default the live chat session `record` can follow is now, complete, for its model list; `None` for a
@@ -310,7 +360,7 @@ impl Daemon {
     }
 
     /// A chat's models for the apps. A configuration that can't be read shows pi's defaults as the default.
-    pub(super) fn chat_models_view(&self, chat: &Chat) -> ChatModelsView {
+    fn chat_models_view(&self, chat: &Chat) -> ChatModelsView {
         ChatModelsView {
             chosen: chat.models.clone(),
             default: self.default_models(&chat.scope).unwrap_or_default(),
@@ -614,7 +664,13 @@ impl Daemon {
             OwnSession::Created(entry) => {
                 // Only the session: its pi's reports may have changed the chain already (`chat_identity`), and the old
                 // chain stays, so a new session after a deleted worker continues the conversation.
-                lock(&self.state).set_chat_session(chat.id, entry.key)?;
+                let state = lock(&self.state);
+                state.set_chat_session(chat.id, entry.key)?;
+                // The user flagged the chat, not the session that ran it.
+                if let Some(earlier) = chat.session {
+                    state.move_flag(earlier, entry.key)?;
+                }
+                drop(state);
                 crate::log!("chat {}: session {} created", chat.id, entry.key);
                 // The list carries the chat's session.
                 let _ = self.list_changed.send(());

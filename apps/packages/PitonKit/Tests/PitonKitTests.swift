@@ -262,10 +262,9 @@ private let decoder = JSONDecoder()
 /// A chat's history across a rotation, as the daemon pages it: the earlier session's message, a divider per rotation
 /// (with its reason, or none when it wasn't kept), and the next session's carry-over, each its own entry, in id order.
 /// An empty chat session's snapshot pages back from its first id.
-/// The floating chat opens on the chat one level up from what's on screen and lists the chats above it first: for a
-/// session, the chat of the nearest group holding it, then its project's, then the app's; for a chat, the same above it,
-/// never itself. The others after.
-@Test func theFloatingChatsTargetsStartNearestWhatsOnScreen() {
+/// The chats around what the window shows start one level up from it: for a session, the chat of the nearest group
+/// holding it, then its project's, then the app's; for a chat, the same above it, never itself.
+@Test func theChatsAroundStartNearestWhatsOnScreen() {
     let item = SessionItem(id: "github:o/r#10", reference: "#10", title: "Epic")
     let app = ChatEntry(chat: 1, scope: .app, name: "Assistant")
     let project = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's Agent")
@@ -284,23 +283,21 @@ private let decoder = JSONDecoder()
             parent: .init(id: item.id, reference: "#10", title: "Epic", kind: .epic), chat: 3, createdAt: 0,
             children: [.session(7), .group(nested)])
     ]
-    let targets = { (focus: Store.FloatingFocus) in
-        Store.floatingTargets(for: focus, chats: chats, groups: groups, project: { _ in "/p/app" })
+    let around = { (focus: Store.ChatFocus) in
+        Store.chatsAround(focus, chats: chats, groups: groups, project: { _ in "/p/app" }).map(\.chat)
     }
-    #expect(
-        targets(.session(8)).around.map(\.chat) == [4, 2, 1], "the nearest parent's chat, the project's, the app's")
-    #expect(targets(.session(7)).around.map(\.chat) == [3, 2, 1])
-    #expect(targets(.session(9)).around.map(\.chat) == [2, 1], "a session in no group: its project's")
-    #expect(targets(.chat(4)).around.map(\.chat) == [3, 2, 1], "a parent Task's chat: its Epic's, the project's")
-    #expect(targets(.chat(3)).around.map(\.chat) == [2, 1], "an Epic's chat: its project's")
-    #expect(targets(.chat(5)).around.map(\.chat) == [1], "a project's chat: the app's, never itself")
-    #expect(targets(.chat(1)).around.isEmpty, "the Assistant: nothing above it")
-    #expect(!targets(.chat(5)).others.map(\.chat).contains(5))
-    #expect(targets(.project("/p/app")).around.map(\.chat) == [2, 1])
-    #expect(targets(.nothing).around.map(\.chat) == [1])
+    #expect(around(.session(8)) == [4, 2, 1], "the nearest parent's chat, the project's, the app's")
+    #expect(around(.session(7)) == [3, 2, 1])
+    #expect(around(.session(9)) == [2, 1], "a session in no group: its project's")
+    #expect(around(.chat(4)) == [3, 2, 1], "a parent Task's chat: its Epic's, the project's")
+    #expect(around(.chat(3)) == [2, 1], "an Epic's chat: its project's")
+    #expect(around(.chat(5)) == [1], "a project's chat: the app's, never itself")
+    #expect(around(.chat(1)).isEmpty, "the Assistant: nothing above it")
+    #expect(around(.project("/p/app")) == [2, 1])
+    #expect(around(.nothing) == [1])
 
     // Project's Chat: the project of what's on screen, an Epic's chat's included; none over a project's or the app's.
-    let source = { (focus: Store.FloatingFocus) in
+    let source = { (focus: Store.ChatFocus) in
         Store.projectChatSource(for: focus, chats: chats, project: { _ in "/p/app" })
     }
     #expect(source(.session(7)) == "/p/app")
@@ -309,12 +306,11 @@ private let decoder = JSONDecoder()
     #expect(source(.project("/p/site")) == "/p/site")
     #expect(source(.nothing) == nil)
     // Workstream Chat: the nearest Epic or parent Task holding it.
-    let parent = { (focus: Store.FloatingFocus) in Store.parentChat(for: focus, groups: groups) }
+    let parent = { (focus: Store.ChatFocus) in Store.parentChat(for: focus, groups: groups) }
     #expect(parent(.session(8)) == 4)
     #expect(parent(.session(7)) == 3)
     #expect(parent(.chat(4)) == 3, "a parent Task's chat: its Epic's")
     #expect(parent(.chat(3)) == nil && parent(.session(9)) == nil && parent(.project("/p/app")) == nil)
-    #expect(targets(.session(8)).others.map(\.chat) == [3, 5], "the rest, as the list has them")
 }
 
 /// A chat's memory as the daemon sends it: entries with their sources, the size against the budget, the write mode, and
@@ -459,6 +455,16 @@ private let decoder = JSONDecoder()
     #expect(models.valueType == .models && SettingModels(models.value) == .profile(name: "work", choice: work))
     let profiles = try #require(state.setting(.project, "models.profiles"))
     #expect(profiles.valueType == .modelProfiles && SettingEntries(profiles)?.rows.map(\.models) == [work])
+    // The kinds of flags, a default one as the user changed it; a shortcut names one by its key.
+    #expect(state.sessionFlags.map(\.label) == ["Needs Decision", "Needs Review", "Monitoring", "Hold"])
+    let flags = try #require(state.setting(.host, "sessions.flags"))
+    let entries = try #require(FlagEntries(flags))
+    #expect(entries.colors == FlagColor.allCases.map { SettingChoice($0.rawValue) }, "every color")
+    #expect(entries.priorities == FlagPriority.allCases.map { SettingChoice($0.rawValue) })
+    #expect(entries.rows.map(\.name) == ["Needs Decision", "Needs Review", "Monitoring", "On Hold"])
+    #expect(entries.rows.map(\.placement) == [nil, nil, nil, .shared])
+    #expect(try decoder.decode(SettingValueType.self, from: JSONEncoder().encode(flags.valueType)) == flags.valueType)
+    #expect(Keymap(file: state.keyboardShortcuts, device: .ipad).boundFlags == ["on_hold"])
     let port = try #require(state.setting(.host, "integrations.tailscale.port"))
     #expect(port.applies == .restart(pending: true))
     #expect(roots.applies == .live)
@@ -886,6 +892,39 @@ private let decoder = JSONDecoder()
         unreadFirst.map(\.id) == [
             "session:4", "chat:3", "session:3", "session:2", "chat:1", "session:1", "draft:d1", "session:5", "chat:2",
         ])
+
+    // After the unread, whatever their flag, a flag's priority decides: high first, normal as without one, low last. One
+    // that isn't running is offered while it's flagged.
+    let flagged = { (priority: String?, fields: [String: JSON]) in
+        var flag: [String: JSON] = ["key": .string("a")]
+        flag["kind"] = priority.map {
+            .object(["name": .string("A"), "color": .string("red"), "priority": .string($0)])
+        }
+        return fields.merging(["flag": .object(flag)]) { $1 }
+    }
+    let prioritized = Store.switchable(
+        [
+            try session(1, "/p/app", nil, active("needs_input", 90)),
+            try session(2, "/p/app", nil, flagged("high", ["state": .string("stopped")])),
+            try session(3, "/p/app", nil, flagged("high", active("idle", 20))),
+            try session(4, "/p/app", nil, missed(active("idle", 5))),
+            try session(5, "/p/app", nil, missed(flagged("low", ["state": .string("stopped")]))),
+            try session(6, "/p/app", nil, ["state": .string("stopped")]),
+            try session(7, "/p/app", nil, flagged("low", active("needs_input", 99))),
+            try session(9, "/p/app", nil, flagged("normal", active("working", 50))),
+            try session(10, "/p/app", nil, active("working", 60)),
+            try session(11, "/p/app", nil, flagged(nil, active("idle", 50))),
+        ], drafts: [try draft("d1", 7)],
+        chats: [
+            ChatEntry(
+                chat: 3, scope: .project(source: "/p/site"), name: "site's Agent",
+                session: try session(8, "/p/site", nil, flagged("high", active("working", 1))))
+        ])
+    #expect(
+        prioritized.map(\.id) == [
+            "session:4", "session:5", "chat:3", "session:3", "session:2", "session:1", "draft:d1", "session:10",
+            "session:9", "session:11", "session:7",
+        ])
 }
 
 /// A project's groups and loose sessions share one order, newest first by creation, and a group's place is its own: its
@@ -960,15 +999,21 @@ private let decoder = JSONDecoder()
     }
     let sessions = list.sessions
     // Every state: live (with a composer draft), one waiting for its new worker for a tracker item, creating, a failed
-    // new worker with its protected files, a stopped one in a worker, a failed resume, and two whose worker's deletion
-    // goes on or failed.
-    #expect(sessions.map(\.key) == [7, 8, 9, 10, 11, 12, 14, 15])
+    // new worker with its protected files, a stopped one in a worker, a failed resume, and three whose worker's deletion
+    // goes on, failed, or left files.
+    #expect(sessions.map(\.key) == [7, 8, 9, 10, 11, 12, 14, 15, 16])
     #expect(sessions[6].state == .deleting && sessions[6].waitReason == nil)
     guard case .deleteFailed(let why) = sessions[7].state else {
         Issue.record("a failed deletion: \(sessions[7].state)")
         return
     }
     #expect(why.contains("Permission denied") && sessions[7].waitReason == .failed)
+    guard case .clearFailed(let left) = sessions[8].state else {
+        Issue.record("files left: \(sessions[8].state)")
+        return
+    }
+    #expect(left.contains(".deleted/left-1") && sessions[8].waitReason == .failed)
+    #expect(sessions[8].workspace == "/Users/me/Projects/app.workers/left", "what a retry names")
     let live = sessions[0]
     #expect(live.live?.status == .working)
     #expect(live.live?.piFile == "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl")
@@ -981,6 +1026,15 @@ private let decoder = JSONDecoder()
     #expect(live.messagesWaiting == 2, "other agents' messages its pi doesn't have yet")
     #expect(sessions[1].messagesWaiting == 0, "absent: none")
     #expect(live.unread && !sessions[1].unread, "absent: read")
+    let kind = SessionFlagKind(key: "on_hold", name: "On Hold", short: "Hold", color: .yellow, priority: .low)
+    let onHold = SessionFlag(key: "on_hold", kind: kind, note: "waiting for the review\nthen merge")
+    #expect(live.flag == onHold && sessions[1].flag == nil)
+    #expect(onHold.text == "On Hold: waiting for the review\nthen merge")
+    #expect(onHold.summary == "waiting for the review", "a list's one line")
+    #expect(try decoder.decode(SessionFlag.self, from: JSONEncoder().encode(onHold)) == onHold)
+    // Its kind is gone: the note is still there.
+    #expect(SessionFlag(key: "on_hold", kind: nil, note: "later").text == "Removed Flag: later")
+    #expect(SessionFlag(key: "on_hold", kind: kind).text == "On Hold")
     #expect(sessions[1].state == .creating(run: .first, step: .title))
     #expect(sessions[1].draft?.text == "/task #12 Fix login ")
     #expect(sessions[1].checkout == .newWorker)
@@ -1062,7 +1116,13 @@ private let decoder = JSONDecoder()
     #expect(
         history.sessions == [
             .session(key: 11, title: "Fix login", checkout: .worker(name: "fix-login"), updatedAt: 5),
-            .archived(key: 14, title: "Old work", worker: "old-work", updatedAt: 4),
+            .archived(
+                key: 14, title: "Old work", worker: "old-work", updatedAt: 4,
+                flag: SessionFlag(
+                    key: "on_hold",
+                    kind: .init(
+                        key: "on_hold", name: "On Hold", short: "Hold", color: .yellow, priority: .low),
+                    note: "waiting for the review\nthen merge")),
             .file(
                 file: "/Users/me/.config/pi/agent/sessions/--app--/old.jsonl", title: nil, checkout: .source,
                 updatedAt: 3),
@@ -1238,6 +1298,13 @@ private let decoder = JSONDecoder()
     #expect(Request.sessionRename(3, title: "x").json(id: "r")["title"]?.string == "x")
     let mark = Request.sessionMarkUnread(3).json(id: "u")
     #expect(mark["type"]?.string == "session.mark_unread" && mark["session"]?.uint64 == 3)
+    let flag = Request.sessionFlag(3, kind: "on_hold", note: "later").json(id: "f")
+    #expect(flag["type"]?.string == "session.flag" && flag["kind"]?.string == "on_hold")
+    #expect(flag["note"]?.string == "later" && flag["session"]?.uint64 == 3)
+    #expect(Request.sessionClearFlag(3).json(id: "c")["type"]?.string == "session.clear_flag")
+    let replace = Request.sessionReplaceFlag(kind: "on_hold", with: "monitoring").json(id: "r")
+    #expect(replace["type"]?.string == "session.replace_flag" && replace["with"]?.string == "monitoring")
+    #expect(Request.sessionReplaceFlag(kind: "on_hold", with: nil).json(id: "r")["with"] == nil)
     let restart = Request.sessionRestart(3, interrupt: true).json(id: "s")
     #expect(restart["type"]?.string == "session.restart" && restart["session"]?.uint64 == 3)
     #expect(restart["interrupt"] == .bool(true))

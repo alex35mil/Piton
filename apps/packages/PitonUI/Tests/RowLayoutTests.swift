@@ -90,6 +90,61 @@
             #expect(layouts.layout(run, width: 600).height == closed)
         }
 
+        /// A tool run's block opens and closes by a click anywhere on its header, the card's padding included: collapsed,
+        /// the header's and the status line's areas cover the whole card without overlapping; expanded, the header's
+        /// covers all that's above the calls.
+        @Test func aToolRunsPaddingIsClickable() throws {
+            let layouts = layouts()
+            let run = try #require(
+                try rows().first { row in
+                    if case .entry(.tools, _) = row { true } else { false }
+                })
+            let closed = layouts.layout(run, width: 600)
+            let card = CGRect(x: 0, y: 0, width: 600, height: closed.height)
+            let areas = tapAreas(closed.parts)
+            try #require(areas.count == 2)
+            #expect(areas[0].minX == card.minX && areas[0].minY == card.minY && areas[0].width == card.width)
+            #expect(areas[1].minX == card.minX && areas[1].minY == areas[0].maxY && areas[1].width == card.width)
+            #expect(areas[1].maxY == card.maxY)
+
+            let toggle = try #require(folds(closed.parts).first)
+            toggle()
+            let opened = layouts.layout(run, width: 600).parts
+            let calls = try #require(
+                opened.lazy.compactMap { part -> CGRect? in
+                    if case .scroll(_, let frame, _, _) = part { frame } else { nil }
+                }.first)
+            #expect(tapAreas(opened) == [CGRect(x: 0, y: 0, width: 600, height: calls.minY)])
+        }
+
+        /// A line's view takes clicks over all its tap's area, its items drawn where the line has them.
+        @Test func aLinesViewCoversItsTapsArea() throws {
+            let context = RowContext(
+                store: store, session: LongConversation.session, images: ImageLibrary(store: store))
+            let style = style
+            let symbol = LineItem.symbol("circle", size: 12, color: style.text)
+            func shown(_ tap: LineTap) -> (view: RowLineView, item: CGRect)? {
+                let node = RowNode.card(
+                    "card", CardLook(fill: style.raised, border: .clear), padding: 12, .line("line", [symbol], tap: tap)
+                )
+                let placed = RowPlacer(style: style).place(node, row: "row", width: 200)
+                let row = MessageRowView()
+                row.frame = CGRect(x: 0, y: 0, width: 200, height: placed.height)
+                row.show(
+                    RowDrawing(
+                        row: .end, parts: placed.parts, leading: 0, style: style, marks: nil, context: context))
+                guard let view = row.subviews.lazy.compactMap({ $0 as? RowLineView }).first,
+                    let item = view.subviews.first
+                else { return nil }
+                return (view, view.convert(item.frame, to: row))
+            }
+            let plain = try #require(shown(LineTap {}))
+            let reaching = try #require(shown(.header(padding: 12, below: 12) {}))
+            #expect(reaching.item == plain.item)
+            #expect(plain.view.hitTest(CGPoint(x: 2, y: 2)) == nil)
+            #expect(reaching.view.hitTest(CGPoint(x: 2, y: 2)) === reaching.view)
+        }
+
         /// A pending message's status follows the prompt box and the link: the tail changes when the link drops (so its
         /// row is drawn again, saying Not sent), and its menu offers Edit only while the box is empty when the menu opens,
         /// not when the row was made.
@@ -281,9 +336,19 @@
         private func folds(_ parts: [PlacedPart]) -> [@MainActor () -> Void] {
             parts.flatMap { part -> [@MainActor () -> Void] in
                 switch part {
-                case .line(_, _, _, let tap, _): tap.map { [$0] } ?? []
+                case .line(_, _, _, let tap, _): tap.map { [$0.action] } ?? []
                 case .scroll(_, _, _, let inner): folds(inner)
                 case .text, .card, .box, .images, .rule, .bar, .button, .tooltip: []
+                }
+            }
+        }
+
+        /// Where the row's own lines take clicks, in order; a scroll box's content is in its own space.
+        private func tapAreas(_ parts: [PlacedPart]) -> [CGRect] {
+            parts.compactMap { part in
+                switch part {
+                case .line(_, _, _, let tap, _): tap?.frame
+                case .text, .card, .box, .scroll, .images, .rule, .bar, .button, .tooltip: nil
                 }
             }
         }

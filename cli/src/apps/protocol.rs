@@ -190,6 +190,25 @@ pub enum ViewRequest {
     /// leaves it first, since a session on screen is read again when its user comes back.
     #[serde(rename = "session.mark_unread")]
     SessionMarkUnread { session: u64 },
+    /// Flags a session (a chat's too) for the user, or changes its flag: `{}`. `kind` is one of
+    /// `DaemonState::session_flags`; `note` is what it's for, empty or absent for none.
+    #[serde(rename = "session.flag")]
+    SessionFlag {
+        session: u64,
+        kind: crate::session::flag::FlagKey,
+        #[serde(default)]
+        note: String,
+    },
+    /// Clears a session's flag, if it has one: `{}`.
+    #[serde(rename = "session.clear_flag")]
+    SessionClearFlag { session: u64 },
+    /// Gives every session flagged with `kind` the flag `with`, or clears it without one: `{}`. For a kind that's removed.
+    #[serde(rename = "session.replace_flag")]
+    SessionReplaceFlag {
+        kind: crate::session::flag::FlagKey,
+        #[serde(default)]
+        with: Option<crate::session::flag::FlagKey>,
+    },
     /// Deletes a session for good (its record and pi's file), or a pi session file of a project that no record has.
     #[serde(rename = "session.delete")]
     SessionDelete(ResumeTarget),
@@ -211,6 +230,9 @@ pub enum ViewRequest {
     /// Keeps a worker whose deletion failed: its sessions are as they were, stopped. `{}`.
     #[serde(rename = "worker.keep")]
     WorkerKeep { path: PathBuf },
+    /// Tries again to remove what's left of a deleted worker's files. `{}`: the session list shows how it goes on.
+    #[serde(rename = "worker.clear")]
+    WorkerClear { path: PathBuf },
     /// One list of the workspace's tracker's open items that no worker is for yet, for the creation route's tabs:
     /// `priority` or `recent`. Replies `workflows_off`, `no_tracker`, or `ready` with the items.
     #[serde(rename = "tracker.issues")]
@@ -614,6 +636,8 @@ pub struct DaemonState {
     /// The client file's `[[keyboard.shortcuts]]` blocks as written, every device's (the apps resolve them and check a
     /// write for the devices it covers): the last good read's when the file can't be used.
     pub keyboard_shortcuts: Vec<crate::config::KeymapBlock>,
+    /// The kinds of flags a session can have, in the order the user is offered them.
+    pub session_flags: Vec<crate::session::flag::OfferedKind>,
     /// The theme this device draws with (or why its selection can't be used), and every theme for the selects.
     pub theme: crate::apps::ThemeState,
     /// Why the global files' latest version can't be used (the settings are the last good values).

@@ -10,7 +10,9 @@ struct SettingEditor: View {
     let setting: Setting
 
     var body: some View {
-        if let entries = SettingEntries(setting) {
+        if let flags = FlagEntries(setting, order: store.daemon?.setting(.host, FlagEntries.orderKey)?.value) {
+            FlagsEditor(store: store, setting: setting, flags: flags)
+        } else if let entries = SettingEntries(setting) {
             EntriesEditor(store: store, setting: setting, entries: entries)
         } else {
             switch setting.valueType {
@@ -20,7 +22,7 @@ struct SettingEditor: View {
                 WidgetListEditor(store: store, setting: setting, choices: widgets)
             case .textList, .bool, .text, .commandLine, .integer, .integerOrWord, .duration, .choice, .choiceList, .map,
                 .models,
-                .modelProfiles, .token:
+                .modelProfiles, .flags, .token:
                 WholeListEditor(store: store, setting: setting)
             }
         }
@@ -80,6 +82,9 @@ private struct EntriesEditor: View {
                 },
                 add: .draft(placeholder: "Name", commit: { send(entries.add($0)) }, cancel: {}),
                 scoped: true)
+        case .flags:
+            // `FlagsEditor`'s.
+            EmptyView()
         case .choices:
             PitonListEditor(
                 setting.title, description: setting.description,

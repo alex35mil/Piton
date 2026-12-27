@@ -17,7 +17,7 @@ public struct AppCommands: Commands {
     static let menuActions: [AppAction] = [
         .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
         .startSessionFromTrackerInCurrentProject,
-        .renameSession, .markSessionUnread, .compactContext, .restartSession, .stopSession,
+        .renameSession, .markSessionUnread, .flagSession, .compactContext, .restartSession, .stopSession,
         .showSessionActions, .openFiles, .openChanges, .openCommandPalette, .switchSession,
         .selectNextSession, .selectPreviousSession, .searchSessions, .findInSession, .findNext, .findPrevious,
     ]
@@ -30,6 +30,7 @@ public struct AppCommands: Commands {
             item(.startSessionFromTrackerInCurrentProject, title: "New Session from Tracker in Current Project…")
             item(.renameSession, title: "Rename Session…")
             item(.markSessionUnread)
+            item(.flagSession)
             item(.compactContext)
             item(.restartSession)
             item(.stopSession)

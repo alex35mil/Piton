@@ -25,7 +25,7 @@ private func state(_ value: JSON) throws -> DaemonState {
         "sessions": .integer(0),
         "logging": .object(["policy": .object(["mode": .string("info")]), "default": .string("info")]),
         "settings_error": .null, "credential_refresh": .object(["state": .string("none")]),
-        "keyboard_shortcuts": .array([]), "settings_sections": .array([]),
+        "keyboard_shortcuts": .array([]), "session_flags": .array([]), "settings_sections": .array([]),
         "theme": .object([
             "error": .string("no theme"), "contrast": .array([]), "themes": .array([]), "tokens": .array([]),
             "customizations": .array([]),

@@ -1766,6 +1766,64 @@ pub static TOKENS: &[Token] = &[
         "\"#FFFFFF\"",
         "The symbol and number on it.",
     ),
+    // A flagged session's symbol, by the flag's color (`session::flag::FlagColor`). Each follows a color the palette keeps
+    // readable on its surfaces already, so a theme that sets none of them reads too.
+    token(
+        "flag.red.color",
+        TokenGroup::ComponentColors,
+        "Red Flag",
+        Color,
+        "\"{color.danger.fg}\"",
+        "The symbol of a session's red flag.",
+    ),
+    token(
+        "flag.orange.color",
+        TokenGroup::ComponentColors,
+        "Orange Flag",
+        Color,
+        "\"mix({color.danger.fg}, {color.warning.fg}, 50%)\"",
+        "The symbol of a session's orange flag.",
+    ),
+    token(
+        "flag.yellow.color",
+        TokenGroup::ComponentColors,
+        "Yellow Flag",
+        Color,
+        "\"{color.warning.fg}\"",
+        "The symbol of a session's yellow flag.",
+    ),
+    token(
+        "flag.green.color",
+        TokenGroup::ComponentColors,
+        "Green Flag",
+        Color,
+        "\"{color.success.fg}\"",
+        "The symbol of a session's green flag.",
+    ),
+    token(
+        "flag.blue.color",
+        TokenGroup::ComponentColors,
+        "Blue Flag",
+        Color,
+        "\"{color.syntax.property}\"",
+        "The symbol of a session's blue flag.",
+    ),
+    token(
+        "flag.purple.color",
+        TokenGroup::ComponentColors,
+        "Purple Flag",
+        Color,
+        "\"{color.syntax.operator}\"",
+        "The symbol of a session's purple flag.",
+    ),
+    token(
+        "flag.gray.color",
+        TokenGroup::ComponentColors,
+        "Gray Flag",
+        Color,
+        "\"{color.text.secondary}\"",
+        "The symbol of a session's gray flag.",
+    ),
     // Markdown in messages.
     token(
         "markdown.code.background",
@@ -1805,7 +1863,7 @@ pub static TOKENS: &[Token] = &[
         "Floating Panel Padding",
         Length,
         "\"{space.base} * 5\"",
-        "The room inside a panel over the window (the floating chat, the memory editor), from its edges to its content.",
+        "The room inside a panel over the window (the floating panel, the memory editor), from its edges to its content.",
     ),
     token(
         "toast.duration",

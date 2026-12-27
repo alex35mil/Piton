@@ -9,7 +9,7 @@ import {
 } from "../../../../extensions/__lib/mcp.js"
 import { PRIORITY_NOT_SET } from "../../__lib/domain.js"
 import { planTaskMarker } from "../../__lib/plan-tasks.js"
-import type { ReadRequired, Ready, Step, Stop } from "../../__lib/steps.js"
+import type { Read, ReadRequired, Ready, Step, Stop } from "../../__lib/steps.js"
 import type { GitHubTracker, LinearTracker } from "../config.js"
 import { issueProjectItem, issueProjectItemQuery } from "../github/project-reads.js"
 import { requireProviderCall } from "../provider-evidence.js"
@@ -82,7 +82,7 @@ export async function processPlanTasks(
     const tracker = ctx.tracker
     const gathered =
         tracker.provider === "github"
-            ? githubChildren(tracker, ctx.item, reads, tools)
+            ? githubChildren(ctx, tracker, reads, tools)
             : linearChildren(tracker, ctx.item, reads, tools)
     if (gathered.state !== "ready") return gathered
     const links = linkCandidates(ctx, gathered.children, reads, tools)
@@ -163,6 +163,26 @@ function assertEarlierReads(reads: Reads): void {
 
 type Gathered = { state: "ready"; parentPriority: string; children: PlanChildren } | ReadRequired<ReadKey> | Stop
 
+/** The markers of the tagged, uncanceled Tasks whose issue isn't among the parent's `children`, in plan order. */
+function linkMarkers(ctx: ParentContext, children: string[]): string[] {
+    const known = new Set(children)
+    return readPlanTasks(ctx).flatMap((task) => {
+        const marker = planTaskMarker(task)
+        return marker && !(task.issue === "tagged" && task.canceled) && !known.has(marker) ? [marker] : []
+    })
+}
+
+const linkRequest = ({ tracker }: ParentContext, marker: string, tools: McpToolCatalog) =>
+    tracker.provider === "github"
+        ? call(tracker.mcpServer, "projects_list", issueProjectItemQuery(tracker, Number(marker.slice(1))), tools)
+        : call(tracker.mcpServer, "get_issue", { id: marker }, tools)
+
+/** The `links` reads still missing: one for each of `markers`, in order. */
+const linkReads = (ctx: ParentContext, markers: string[], reads: Reads, tools: McpToolCatalog): Read<ReadKey>[] =>
+    markers
+        .slice(reads.links?.length ?? 0)
+        .map((marker) => ({ ...linkRequest(ctx, marker, tools), as: "links", list: true }))
+
 /**
  * The tagged, uncanceled Tasks whose issue isn't a child yet: one read each under `links`, in plan order, then their
  * facts. GitHub reads the Project item (its `content.id` is the issue ID linking needs); Linear reads the issue.
@@ -173,29 +193,19 @@ function linkCandidates(
     reads: Reads,
     tools: McpToolCatalog,
 ): { state: "ready"; candidates: LinkCandidate[] } | ReadRequired<ReadKey> {
-    const known = new Set(children.issues.map((issue) => issue.marker))
-    const markers = readPlanTasks(ctx).flatMap((task) => {
-        const marker = planTaskMarker(task)
-        return marker && !(task.issue === "tagged" && task.canceled) && !known.has(marker) ? [marker] : []
-    })
+    const markers = linkMarkers(
+        ctx,
+        children.issues.map((issue) => issue.marker),
+    )
     if (markers.length === 0) return { state: "ready", candidates: [] }
     const tracker = ctx.tracker
     const server = tracker.mcpServer
-    const request = (marker: string) =>
-        tracker.provider === "github"
-            ? call(server, "projects_list", issueProjectItemQuery(tracker, Number(marker.slice(1))), tools)
-            : call(server, "get_issue", { id: marker }, tools)
+    const missing = linkReads(ctx, markers, reads, tools)
+    if (missing.length) return { state: "readRequired", reads: missing }
     const given = reads.links ?? []
-    if (given.length < markers.length)
-        return {
-            state: "readRequired",
-            reads: markers
-                .slice(given.length)
-                .map((marker) => ({ ...request(marker), as: "links" as const, list: true as const })),
-        }
     const candidates = markers.map((marker, index): LinkCandidate => {
         const evidence = given[index]
-        const expected = request(marker)
+        const expected = linkRequest(ctx, marker, tools)
         requireProviderCall(
             evidence,
             {
@@ -247,12 +257,8 @@ const call = (server: string, operation: string, args: Record<string, unknown>, 
 
 // GitHub ------------------------------------------------------------------------------------------------------------
 
-function githubChildren(
-    tracker: GitHubTracker,
-    item: ParentContext["item"],
-    reads: Reads,
-    tools: McpToolCatalog,
-): Gathered {
+function githubChildren(ctx: ParentContext, tracker: GitHubTracker, reads: Reads, tools: McpToolCatalog): Gathered {
+    const item = ctx.item
     if (item.provider !== "github") throw new Error("unreachable: a GitHub parent")
     // An issue-scoped Priority lives in each issue's Issue Fields, which no read here returns: without it, children
     // would look unprioritized and get the parent's Priority written over their own.
@@ -299,17 +305,25 @@ function githubChildren(
         return { state: "stop", reason: `the parent #${parentNumber} has no item in the configured Project` }
     const parentPriority = parent.priority ?? PRIORITY_NOT_SET
 
-    // Then one Project item read for each sub-issue, in order.
+    // Then one Project item read for each sub-issue, in order, with the reads of the issues still to link.
     const items = reads.items ?? []
-    if (items.length < subs.length)
+    if (items.length < subs.length) {
+        const markers = linkMarkers(
+            ctx,
+            subs.map((sub) => `#${number(sub)}`),
+        )
         return {
             state: "readRequired",
-            reads: subs.slice(items.length).map((sub) => ({
-                ...call(server, "projects_list", issueProjectItemQuery(tracker, number(sub)), tools),
-                as: "items" as const,
-                list: true as const,
-            })),
+            reads: [
+                ...subs.slice(items.length).map((sub) => ({
+                    ...call(server, "projects_list", issueProjectItemQuery(tracker, number(sub)), tools),
+                    as: "items" as const,
+                    list: true as const,
+                })),
+                ...linkReads(ctx, markers, reads, tools),
+            ],
         }
+    }
     const issues: GitHubPlanChild[] = subs.map((sub, index) => {
         const found = issueProjectItem(tracker, items[index], number(sub), tools)
         const id = sub.id

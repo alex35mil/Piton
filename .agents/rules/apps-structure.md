@@ -18,7 +18,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     app belongs to (`Instance`: the installed one or Piton Dev, with its socket and the app's own folders).
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
     `Changes`, `Incoming`, `Questions`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Files`, `Chats`,
-    `Notifications`, `SessionSearch`). They mirror the daemon's
+    `Notifications`, `Flags`, `SessionSearch`). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`,
     `Explorer/` (a session's checkout as trees, and its state): each feature's models.
@@ -40,8 +40,11 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Components/` and `Theme/`: the component library and theme (`.agents/rules/apps-ui.md`).
   - `Session/`, `SessionList/`, `NewSession/`, `Settings/`, `Onboarding/`, `Actions/`, `Inspector/` (the full-window
     view, `InspectorFrame` every kind shares, and each kind's content), `Explorer/` (the panel, its keys, and its menu entries), `Chats/` (a chat's sidebar row and its
-    parent group, the chat's screen and its history's dividers, the memory editor, the floating chat): the feature folders, matching PitonKit's where both packages have the feature.
-    A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own.
+    parent group, the chat's screen and its history's dividers, the memory editor): the feature folders, matching PitonKit's where both packages have the feature.
+    A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own. What the
+    window's detail and the floating panel show is one type (`SessionScreen`, `Actions/ActionHandler.swift`), and opening
+    one is the handler's; the panel's view is `Session/FloatingPanel`. What the actions open over the screen in front
+    (menus, dialogs, pickers) is `Actions/WindowOverlays`.
   - `Search/`: the find bar over a conversation (`FindBar`, with `FindBarModel`: asking the host, and what the list marks)
     and the picker over every session's messages (`SearchPicker`). Marking a text view's matches is the text component's
     (`Components/MatchMarks`).

@@ -17,14 +17,14 @@ enum SessionMenuTarget: Hashable {
 /// message resumes it.
 ///
 /// While its worker is being deleted, nothing is done to a session. After a deletion that failed, the worker is kept or
-/// deleted again.
+/// deleted again; after one that left files, they can only be tried again.
 @MainActor
 enum SessionMenu {
     /// The sections without a title, in order.
     private enum Group: String {
         /// What to look at beside the conversation: its context, files, and changes.
         case views
-        /// The session or chat itself: its name, memory, and unread mark.
+        /// The session or chat itself: its name, memory, unread mark, and flag.
         case identity
         /// Its pi and its context: clearing, compacting, restarting, stopping, resuming, and deleting.
         case lifecycle
@@ -44,7 +44,7 @@ enum SessionMenu {
         case .session(let key):
             // A conversation the list doesn't have is only read.
             guard let session = actions.store.entry(key) else { return group(.views, find(key, actions)) }
-            guard !inDeletion(session) else { return [] }
+            if let deletion = deletion(session, actions) { return group(.lifecycle, deletion) }
             let rename = MenuEntry(id: "rename", title: "Rename\u{2026}", systemImage: "pencil") {
                 actions.rename(session)
             }
@@ -52,29 +52,39 @@ enum SessionMenu {
                 actions.confirmStop(session)
             }
             return group(.views, context(session, actions) + find(key, actions) + explorer(session, actions))
-                + group(.identity, [rename] + unread(session, actions))
+                + group(
+                    .identity,
+                    [rename] + floating(.session(key), actions) + unread(session, actions) + flag(session, actions))
                 + group(.lifecycle, run(session, actions, stop: stop) + delete(session, actions))
                 + worker(session, actions)
         case .chat(let id):
             guard let chat = actions.store.chat(id) else { return [] }
-            let own = memory(chat, actions) + floating(chat, actions)
+            let own = memory(chat, actions) + floating(.chat(id), actions)
             // Before its first message there's nothing else to act on.
-            guard let session = chat.session, !inDeletion(session) else { return group(.identity, own) }
+            guard let session = chat.session else { return group(.identity, own) }
+            if let deletion = deletion(session, actions) { return group(.identity, own) + group(.lifecycle, deletion) }
             let store = actions.store
             let stop = MenuEntry(id: "stop", title: "Stop Session", systemImage: "stop.fill") {
                 actions.run("Chat didn't stop") { try await store.stopChat(id) }
             }
             return group(.views, context(session, actions) + find(session.key, actions) + explorer(session, actions))
-                + group(.identity, own + unread(session, actions))
+                + group(.identity, own + unread(session, actions) + flag(session, actions))
                 + group(.lifecycle, clear(chat, actions) + run(session, actions, stop: stop))
                 + worker(session, actions)
         }
     }
 
-    private static func inDeletion(_ session: SessionEntry) -> Bool {
+    /// All there is to do to a session whose worker is being deleted or isn't whole any more; nil for any other.
+    private static func deletion(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry]? {
         switch session.state {
-        case .deleting: true
-        case .creating, .live, .failed, .stopped, .deleteFailed: false
+        case .deleting: []
+        case .clearFailed:
+            [
+                MenuEntry(id: "clear-worker", title: "Retry Removing Files", systemImage: "arrow.clockwise") {
+                    actions.clearWorker(of: session)
+                }
+            ]
+        case .creating, .live, .failed, .stopped, .deleteFailed: nil
         }
     }
 
@@ -98,8 +108,7 @@ enum SessionMenu {
         switch actions.store.device {
         case .mac: return []
         case .iphone, .ipad:
-            let shown = actions.floating == nil ? actions.watched : actions.floatingWatched
-            guard shown?.session == session else { return [] }
+            guard actions.conversationInFront == session else { return [] }
             return [
                 MenuEntry(id: "find", title: "Find\u{2026}", systemImage: "magnifyingglass") {
                     actions.finder(session).open()
@@ -126,11 +135,21 @@ enum SessionMenu {
         ]
     }
 
+    /// One entry, whose dialog clears a flag too: the menu has to fit the smallest window whole.
+    private static func flag(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        [
+            MenuEntry(
+                id: "flag", title: session.flag == nil ? "Flag\u{2026}" : "Edit or Clear Flag\u{2026}",
+                systemImage: "flag"
+            ) { actions.flag(session) }
+        ]
+    }
+
     /// What its state allows: `stop` and the other things done to a running pi, or getting one running.
     private static func run(_ session: SessionEntry, _ actions: ActionHandler, stop: MenuEntry) -> [MenuEntry] {
         let store = actions.store
         switch session.state {
-        case .creating, .deleting: return []
+        case .creating, .deleting, .clearFailed: return []
         case .deleteFailed:
             return [
                 MenuEntry(id: "keep-worker", title: "Keep Worker", systemImage: "arrow.uturn.backward") {
@@ -173,7 +192,7 @@ enum SessionMenu {
 
     private static func delete(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
         switch session.state {
-        case .creating, .live, .deleting, .deleteFailed: return []
+        case .creating, .live, .deleting, .deleteFailed, .clearFailed: return []
         case .failed, .stopped:
             return [
                 MenuEntry(id: "delete", title: "Delete Session\u{2026}", systemImage: "trash", role: .danger) {
@@ -209,13 +228,11 @@ enum SessionMenu {
         ]
     }
 
-    /// Not over itself: neither the chat on screen nor the one floating already.
-    private static func floating(_ chat: ChatEntry, _ actions: ActionHandler) -> [MenuEntry] {
-        guard actions.selectedChat?.chat != chat.chat, actions.floating != chat.chat else { return [] }
+    /// Not for what's on screen already, in the window or in the floating panel.
+    private static func floating(_ screen: SessionScreen, _ actions: ActionHandler) -> [MenuEntry] {
+        guard !actions.isShown(screen) else { return [] }
         return [
-            MenuEntry(id: "floating", title: "Open Floating", systemImage: "rectangle.stack") {
-                actions.floating = chat.chat
-            }
+            MenuEntry(id: "floating", title: "Open Floating", systemImage: "rectangle.stack") { actions.float(screen) }
         ]
     }
 

@@ -27,11 +27,12 @@ struct CommandPalette: View {
     @MainActor
     private static func page(handler: ActionHandler, path: [KeymapContext]) -> PickerPage {
         let keymap = handler.keymap
-        let actions = AppAction.available(on: path, device: handler.store.device)
+        let flags = handler.store.flagKinds
+        let actions = AppAction.available(on: path, device: handler.store.device, flags: flags)
             .filter { $0 != .openCommandPalette && !$0.context.isWithin(.picker) && handler.canRun($0, on: path) }
         let items = actions.map { action in
             PickerItem(
-                id: action.rawValue, title: action.title,
+                id: action.rawValue, title: action.title(flags),
                 accessories: keymap.sequences(for: action, on: path).map { .keys($0.sequence) },
                 keywords: [action.context.title],
                 actions: [

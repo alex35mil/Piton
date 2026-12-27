@@ -52,6 +52,12 @@
                 let pair = try #require(EditorDraft(.pair(first: "a", second: "b", commit: { added = [$0, $1] })))
                 pair.commit(["one", "two"])
                 #expect(pair.placeholders == ["a", "b"] && added == ["one", "two"])
+                #expect(!pair.isComplete(["one", " "]))
+                let stacked = try #require(
+                    EditorDraft(
+                        .stacked(first: "a", second: "b", commit: { added = [$0, $1] }, cancel: {})))
+                #expect(
+                    stacked.isComplete(["one", ""]) && !stacked.isComplete([" ", "two"]), "the second is optional")
                 #expect(EditorDraft(.none) == nil && EditorDraft(.menu([])) == nil)
             }
 

@@ -63,6 +63,8 @@ pub enum Trigger {
     Exited,
     /// The deletion of the worker it runs in failed.
     DeleteFailed { message: String },
+    /// The worker it ran in was deleted, but some of its files couldn't be removed.
+    ClearFailed { message: String },
     /// A process one of its commands started wouldn't end: the warning the session shows.
     ProcessLeft { text: String },
 }
@@ -239,6 +241,10 @@ impl Trigger {
             }),
             Trigger::DeleteFailed { message } => Some(Message {
                 body: cut(&format!("Worker wasn't deleted: {message}"), BODY_MAX),
+                action: Action::Open,
+            }),
+            Trigger::ClearFailed { message } => Some(Message {
+                body: cut(&format!("Worker's files weren't all removed: {message}"), BODY_MAX),
                 action: Action::Open,
             }),
             Trigger::ProcessLeft { text } => Some(Message {
@@ -671,7 +677,16 @@ mod tests {
         let lost = |lines: Vec<String>| {
             let (reply, _answer) = tokio::sync::oneshot::channel();
             let path = "/p/r.workers/x".into();
-            asked(crate::agent::workers::Asked::Leftovers { path, lines, reply }.question())
+            let flagged = Vec::new();
+            asked(
+                crate::agent::workers::Asked::Leftovers {
+                    path,
+                    lines,
+                    flagged,
+                    reply,
+                }
+                .question(),
+            )
         };
         let short = lost(vec!["M a.rs".into()]);
         assert_eq!(

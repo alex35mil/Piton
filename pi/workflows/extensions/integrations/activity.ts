@@ -4,10 +4,10 @@ import { compile } from "../../../extensions/__lib/schema.js"
 import { getMcpToolName, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
 import * as project from "../../../extensions/__lib/project.js"
 import { type LifecycleState, type Phase, PhaseSchema } from "../__lib/domain.js"
-import { readEntityStatus, resolveEntityDirectory } from "../__lib/entity.js"
+import { type EntityStatus, readEntityStatus, resolveEntityDirectory } from "../__lib/entity.js"
 import { assertArtifactPersistencePrepared } from "../__lib/project-config.js"
 import type { ReadRequired, Ready, Stop } from "../__lib/steps.js"
-import { loadIntegrationRoles } from "./config.js"
+import { loadIntegrationRoles, type TrackerConfig } from "./config.js"
 import { reportItemState } from "./kept-state.js"
 import { activityState, LinearPhaseInputSchema, linearPhaseFacts, planActivityWrites, trackerPhase } from "./phase.js"
 import { assertEntityTracker } from "./policy.js"
@@ -50,6 +50,26 @@ export async function setActivity(
 }
 
 /**
+ * What a step still needs for the board's writes, as `also` lines: Linear's label facts when Phase is configured, since
+ * a Phase is a label there. A step that asks for reads names them with its first ones.
+ */
+export function missingLabelFacts(
+    status: EntityStatus,
+    roles: ReturnType<typeof loadIntegrationRoles>,
+    labels: unknown,
+): string[] {
+    if (labels !== undefined || status.tracker.provider === "local" || roles.tracker.state !== "on") return []
+    return phaseIsLabel(roles.tracker.config)
+        ? [
+              "labels: the item's label catalog (the configured Phase group and its children) and its applied label IDs, with complete pagination",
+          ]
+        : []
+}
+
+const phaseIsLabel = (tracker: TrackerConfig) =>
+    tracker.provider === "linear" && trackerPhase(tracker).state === "configured"
+
+/**
  * The Status-and-Phase writes for an entity: `lifecycle`, and `activity` while In Progress. `submit_task` and
  * `ship_task` use it for In Review and Done, which clear Phase. Once the writes are ready, the state they set is
  * reported to piton's daemon (`kept-state.ts`); a report that fails says so in the reply and changes nothing else.
@@ -74,17 +94,10 @@ export async function activityWrites(
     assertEntityTracker(status, tracker)
     const item = { entity: status.entity, tracker: requireTrackerItem(status.tracker, "set_activity") }
     const resolveTool = (server: string, operation: string) => getMcpToolName(server, operation, tools)
-    const needsLabels = tracker.provider === "linear" && trackerPhase(tracker).state === "configured"
-    if (needsLabels && labels === undefined)
-        return {
-            state: "readRequired",
-            reads: [],
-            also: [
-                "labels: the item's label catalog (the configured Phase group and its children) and its applied label IDs, with complete pagination",
-            ],
-        }
+    const missing = missingLabelFacts(status, roles, labels)
+    if (missing.length) return { state: "readRequired", reads: [], also: missing }
     let facts
-    if (needsLabels) {
+    if (phaseIsLabel(tracker)) {
         if (!LabelFactsValidator.check(labels)) throw new Error("set_activity labels: pass { catalog, applied }")
         const native = linearPhaseFacts(labels)
         if (native.provider !== "linear") throw new Error("unreachable: Linear label facts")
