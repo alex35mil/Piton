@@ -527,6 +527,8 @@ public struct Keymap: Sendable, Hashable {
             // The explorer, on the checkout's files or its changes.
             (KeySequence(KeyChord(.e, [.command])), .action(.openFiles)),
             (KeySequence(KeyChord(.d, [.command])), .action(.openChanges)),
+            // R for review.
+            (KeySequence(KeyChord(.r, [.command])), .action(.toggleReviewPanel)),
             // Workstream Chat has no key: the Assistant binds one for the user when asked.
             (KeySequence(KeyChord(.p, [.shift, .command])), .action(.openProjectChat)),
             // In the window, not the session list: on the Mac the prompt box keeps focus, so the list rarely has it.
@@ -715,6 +717,30 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.down, [.control])), .action(.scrollFileDown)),
                 (KeySequence(KeyChord(.up, [.option, .command])), .action(.scrollFileUp)),
                 (KeySequence(KeyChord(.down, [.option, .command])), .action(.scrollFileDown)),
+            ]),
+        // The Review Panel's: ⌃⌘ for all that moves in it, so they work from the prompt box beside it. ⇧⌘↩ is the floating
+        // panel's key for the window too.
+        KeymapBlock(
+            context: [.reviewPanel],
+            values: [
+                (KeySequence(KeyChord(.escape)), .action(.reviewPanel(.close))),
+                (KeySequence(KeyChord(.return, [.shift, .command])), .action(.reviewPanel(.toggleFullWindow))),
+                (KeySequence(KeyChord(.return, [.control, .command])), .action(.reviewPanel(.toggleFocus))),
+                (KeySequence(KeyChord(.right, [.control, .command])), .action(.reviewPanel(.selectNextVariant))),
+                (KeySequence(KeyChord(.left, [.control, .command])), .action(.reviewPanel(.selectPreviousVariant))),
+                (KeySequence(KeyChord(.up, [.control, .command])), .action(.reviewPanel(.selectNewerRevision))),
+                (KeySequence(KeyChord(.down, [.control, .command])), .action(.reviewPanel(.selectOlderRevision))),
+                (KeySequence(KeyChord(.rightBracket, [.control, .command])), .action(.reviewPanel(.selectNextMockup))),
+                (
+                    KeySequence(KeyChord(.leftBracket, [.control, .command])),
+                    .action(.reviewPanel(.selectPreviousMockup))
+                ),
+                (KeySequence(KeyChord(.digit1, [.control, .command])), .action(.reviewPanel(.showPanelSize))),
+                (KeySequence(KeyChord(.digit2, [.control, .command])), .action(.reviewPanel(.showWideSize))),
+                (KeySequence(KeyChord(.digit3, [.control, .command])), .action(.reviewPanel(.showTabletSize))),
+                (KeySequence(KeyChord(.digit4, [.control, .command])), .action(.reviewPanel(.showMobileSize))),
+                (KeySequence(KeyChord(.equal, [.control, .command])), .action(.reviewPanel(.widen))),
+                (KeySequence(KeyChord(.minus, [.control, .command])), .action(.reviewPanel(.narrow))),
             ]),
         // The search view, and in it the conversation's own keys. The results are the sidebar there, so its scrolling keys
         // are the window's; ↑ and ↓ select them as in every picker, and Esc closes the view as any modal.

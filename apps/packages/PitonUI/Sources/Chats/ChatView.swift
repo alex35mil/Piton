@@ -20,6 +20,10 @@ struct ChatView: View {
                 .barTitle(chat.name, phone: .inline)
                 .navigationSubtitle(SessionHeading.project(of: chat) ?? "")
                 .toolbar {
+                    if let session = chat.session {
+                        ToolbarItem(placement: .primaryAction) { PreviewsButton(session: session.key) }
+                            .sharedBackgroundVisibility(.hidden)
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
                             SessionMenuItems(target: .chat(chat.chat))

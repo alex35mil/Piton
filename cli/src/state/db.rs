@@ -143,6 +143,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 26: the sessions the user flagged (`state/flags.rs`), each with its kind's key (`session::flag::FlagKey`), its
     // note, and when it was flagged or last edited (Unix ms).
     "CREATE TABLE session_flags (session INTEGER PRIMARY KEY, kind TEXT NOT NULL, note TEXT, at INTEGER NOT NULL);",
+    // 27: what sessions' agents showed the user (`state/previews.rs`, `crate::previews`): each preview by its session and
+    // title, with the newest revision the user opened; and its revisions, each with when it was shown (Unix ms), its
+    // variants (JSON), and the folder its pages are in (in the state folder's `previews/`).
+    "CREATE TABLE previews (id INTEGER PRIMARY KEY AUTOINCREMENT, session INTEGER NOT NULL, title TEXT NOT NULL, \
+     seen INTEGER NOT NULL DEFAULT 0, UNIQUE (session, title)); \
+     CREATE TABLE preview_revisions (preview INTEGER NOT NULL, number INTEGER NOT NULL, at INTEGER NOT NULL, \
+     variants TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (preview, number));",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

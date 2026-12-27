@@ -191,12 +191,12 @@ struct RenderCommand {
         for step in screen.steps { try await perform(step) { _ in } }
         let file = "\(screen.name.replacing("/", with: "-"))-\(layout.rawValue)-\(appearance.rawValue)"
         for step in options.steps {
-            try await perform(step) { name in try save("\(file)-\(name)") }
+            try await perform(step) { name in try await save("\(file)-\(name)") }
             if let window = app.keyWindow { print("  \(step) → focus: \(Focus(in: window))") }
             for request in app.asked { print("  \(request)") }
             app.asked = []
         }
-        try save(file)
+        try await save(file)
         if options.elements, let window = app.keyWindow {
             for element in await Driver(app: app).elements(in: window) { print("  \(element)") }
         }
@@ -207,7 +207,7 @@ struct RenderCommand {
         }
     }
 
-    private func perform(_ step: Step, shot: (String) throws -> Void) async throws {
+    private func perform(_ step: Step, shot: (String) async throws -> Void) async throws {
         let driver = Driver(app: app)
         switch step {
         case .click(let click, let target): try await driver.click(click, target)
@@ -216,7 +216,7 @@ struct RenderCommand {
         case .key(let sequence): try await driver.press(sequence)
         case .type(let text): try await driver.type(text)
         case .wait(let time): try await Task.sleep(for: time)
-        case .shot(let name): try shot(name)
+        case .shot(let name): try await shot(name)
         }
         app.tellKey()
         switch step {
@@ -240,16 +240,19 @@ struct RenderCommand {
             let now = app.keyWindow?.picture(.points).flatMap { picture in
                 picture.bitmapData.map { Data(bytes: $0, count: picture.bytesPerRow * picture.pixelsHigh) }
             }
-            same = now == last ? same + 1 : 0
+            // A mockup's page loads in another process: it isn't in that picture.
+            same = now == last && app.keyWindow?.pagesLoaded != false ? same + 1 : 0
             last = now
         }
     }
 
     /// Saves the window on top as `<name>.png`, and says where.
-    private func save(_ name: String) throws {
+    private func save(_ name: String) async throws {
         // What the screen's sheet is over is in its picture.
         guard var window = app.keyWindow else { throw Problem.noPicture }
         while let parent = window.sheetParent { window = parent }
+        let pages = await window.showPages()
+        defer { for page in pages { page.removeFromSuperview() } }
         guard let png = window.picture(.pixels)?.representation(using: .png, properties: [:]) else {
             throw Problem.noPicture
         }

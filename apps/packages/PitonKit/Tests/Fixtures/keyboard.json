@@ -12,6 +12,7 @@
     "diagram",
     "explorer",
     "changes",
+    "review_panel",
     "search",
     "session_picker",
     "project_picker",
@@ -52,6 +53,7 @@
     "app.refresh_credentials",
     "app.open_files",
     "app.open_changes",
+    "app.toggle_review_panel",
     "app.open_command_palette",
     "app.switch_session",
     "app.search_sessions",
@@ -156,6 +158,21 @@
     "changes.scroll_lines_up",
     "changes.scroll_lines_down",
     "changes.copy",
+    "review_panel.close",
+    "review_panel.toggle_full_window",
+    "review_panel.toggle_focus",
+    "review_panel.select_next_variant",
+    "review_panel.select_previous_variant",
+    "review_panel.select_newer_revision",
+    "review_panel.select_older_revision",
+    "review_panel.select_next_mockup",
+    "review_panel.select_previous_mockup",
+    "review_panel.show_panel_size",
+    "review_panel.show_wide_size",
+    "review_panel.show_tablet_size",
+    "review_panel.show_mobile_size",
+    "review_panel.widen",
+    "review_panel.narrow",
     "floating_panel.open_in_window"
   ],
   "descriptions": {
@@ -238,6 +255,10 @@
     "app.open_changes": {
       "context": "app",
       "description": "Opens the explorer on the unstaged and staged changes in the shown session's checkout."
+    },
+    "app.toggle_review_panel": {
+      "context": "app",
+      "description": "Opens the Review Panel on the newest mockup the shown session's agent made, or closes it."
     },
     "app.open_command_palette": {
       "context": "app",
@@ -654,6 +675,66 @@
     "changes.copy": {
       "context": "changes",
       "description": "Copies the open changes."
+    },
+    "review_panel.close": {
+      "context": "review_panel",
+      "description": "While the Review Panel covers the window: puts it back beside the conversation where it fits, else closes it."
+    },
+    "review_panel.toggle_full_window": {
+      "context": "review_panel",
+      "description": "Gives the Review Panel the whole window, or puts it back beside the conversation."
+    },
+    "review_panel.toggle_focus": {
+      "context": "review_panel",
+      "description": "Moves the keyboard focus into the open mockup, or back out of it."
+    },
+    "review_panel.select_next_variant": {
+      "context": "review_panel",
+      "description": "Shows the open mockup's next variant."
+    },
+    "review_panel.select_previous_variant": {
+      "context": "review_panel",
+      "description": "Shows the open mockup's previous variant."
+    },
+    "review_panel.select_newer_revision": {
+      "context": "review_panel",
+      "description": "Shows the open mockup's next newer revision."
+    },
+    "review_panel.select_older_revision": {
+      "context": "review_panel",
+      "description": "Shows the open mockup's next older revision."
+    },
+    "review_panel.select_next_mockup": {
+      "context": "review_panel",
+      "description": "Shows the session's next mockup."
+    },
+    "review_panel.select_previous_mockup": {
+      "context": "review_panel",
+      "description": "Shows the session's previous mockup."
+    },
+    "review_panel.show_panel_size": {
+      "context": "review_panel",
+      "description": "Shows the mockup at the Review Panel's own size."
+    },
+    "review_panel.show_wide_size": {
+      "context": "review_panel",
+      "description": "Shows the mockup at a wide screen's size (1440 by 900)."
+    },
+    "review_panel.show_tablet_size": {
+      "context": "review_panel",
+      "description": "Shows the mockup at a tablet's size (820 by 1180)."
+    },
+    "review_panel.show_mobile_size": {
+      "context": "review_panel",
+      "description": "Shows the mockup at a phone's size (390 by 844)."
+    },
+    "review_panel.widen": {
+      "context": "review_panel",
+      "description": "Makes the Review Panel wider beside the conversation."
+    },
+    "review_panel.narrow": {
+      "context": "review_panel",
+      "description": "Makes the Review Panel narrower beside the conversation."
     },
     "floating_panel.open_in_window": {
       "context": "floating_panel",

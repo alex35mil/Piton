@@ -14,6 +14,7 @@
 //! - [`failed_starts`]: the sessions whose start failed: whether the user was told, or it was retried.
 //! - [`unread`]: the sessions where something happened the user hasn't seen.
 //! - [`flags`]: the sessions the user flagged.
+//! - [`previews`]: what sessions' agents showed the user.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
@@ -21,8 +22,8 @@
 //! each repository's grants, `crate::trust`), `sessions`, `drafts`, `projects`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`, and
 //! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
-//! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), and `surviving_processes`
-//! (`crate::processes`).
+//! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
+//! (`crate::processes`), and `previews` and `preview_revisions` (`crate::previews`).
 
 mod chats;
 mod db;
@@ -30,6 +31,7 @@ mod devices;
 mod failed_starts;
 mod flags;
 mod messages;
+mod previews;
 mod processes;
 mod relations;
 mod sessions;

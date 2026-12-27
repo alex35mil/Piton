@@ -37,6 +37,28 @@ enum Fixtures {
         static let past: SessionKey = 28
     }
 
+    /// `app()`, whose idle session's agent showed two mockups, one in two revisions. `unseen`: the newest wasn't opened yet.
+    static func mockups(unseen: Bool = true) -> FixtureData {
+        var data = app()
+        if case .object(var list) = data.sessions, case .array(let sessions)? = list["sessions"] {
+            list["sessions"] = .array(
+                sessions.map { session in
+                    guard case .object(var fields) = session, session["key"] == .integer(Int64(Session.idle)) else {
+                        return session
+                    }
+                    fields["previews"] = ["newest": ["preview": 1, "revision": 2], "unseen": .bool(unseen)]
+                    return .object(fields)
+                })
+            data.sessions = .object(list)
+        }
+        data.watched[Session.idle] = [
+            snapshot(Session.idle, "Keep the reading spot", .idle, Conversation.mockup), context,
+        ]
+        data.replies["previews.list"] = ["previews": Mockups.previews]
+        data.pages = Mockups.pages
+        return data
+    }
+
     /// Everything a window shows: every session of `Session`, two chats, and answers for what the pickers and the explorer
     /// ask. `question` is the one the asking session waits with.
     static func app(question: JSON = Questions.command) -> FixtureData {
@@ -370,9 +392,73 @@ enum Fixtures {
         ]
     }
 
+    /// The mockups `mockups()` has: three variants of a settings page.
+    private enum Mockups {
+        static let names = ["Cards", "List", "Compact"]
+
+        static let previews: JSON = {
+            let variants = { (names: ArraySlice<String>) -> JSON in
+                .array(names.map { ["name": .string($0), "content": ["kind": "page"]] })
+            }
+            return [
+                [
+                    "id": 2, "title": "Empty state", "seen": 1,
+                    "revisions": [["number": 1, "at": ago(minutes: 90), "variants": variants(names[..<1])]],
+                ],
+                [
+                    "id": 1, "title": "Settings page", "seen": 1,
+                    "revisions": [
+                        ["number": 1, "at": ago(minutes: 40), "variants": variants(names[..<2])],
+                        ["number": 2, "at": ago(minutes: 3), "variants": variants(names[...])],
+                    ],
+                ],
+            ]
+        }()
+
+        /// It says how wide it's laid out, and has two columns only on a wide screen.
+        static let pages: [String] = names.map { name in
+            """
+            <!doctype html><meta name="viewport" content="width=device-width"><title>\(name)</title><style>
+            :root { color-scheme: light dark }
+            body { margin: 0; font: 15px -apple-system; background: light-dark(#f6f5f2, #1b1c20) }
+            header { padding: 20px 24px; background: light-dark(#fff, #26272d); font-weight: 600; font-size: 20px }
+            main { display: grid; gap: 16px; padding: 24px }
+            @media (min-width: 700px) { main { grid-template-columns: 1fr 1fr } }
+            section { padding: 18px; background: light-dark(#fff, #26272d); border-radius: \(name == "Cards" ? 14 : 0)px }
+            small { opacity: .6 } button { font: inherit; padding: 6px 12px }
+            </style><header>Settings \u{b7} \(name) <small id="width"></small></header><main>
+            <section><b>Account</b><p>Name, email, and devices.</p><button>Edit</button></section>
+            <section><b>Appearance</b><p>Theme, fonts, and density.</p><input placeholder="Search themes"></section>
+            <section><b>Notifications</b><p>What reaches your phone.</p></section>
+            <section><b>Shortcuts</b><p>Every action has a key.</p></section></main>
+            <script>const say = () => { document.getElementById("width").textContent = innerWidth + " px" };
+            say(); addEventListener("resize", say)</script>
+            """
+        }
+    }
+
     // MARK: Conversations
 
     enum Conversation {
+        /// `finished`, then a mockup the agent showed, after the tests it ran.
+        static let mockup: [JSON] = {
+            let show = tool("mockup-1", "show_mockup", ["title": "Settings page"], "The user can open it.")
+            guard case .object(var item) = show.item(id: 9, message: 8, status: .finished) else { return finished }
+            item["view"] = [
+                "type": "preview", "preview": 1, "revision": 2, "title": "Settings page",
+                "variants": .array(Mockups.names.map(JSON.string)),
+            ]
+            item["actions"] = [["type": "showed", "title": "Settings page"]]
+            return finished + [
+                LongConversation.user(id: 7, text: "Show me how the settings page could look."),
+                LongConversation.assistant(id: 8, text: "", calls: [show], streaming: false),
+                .object(item),
+                LongConversation.assistant(
+                    id: 10, text: "Three ways to lay it out. **Cards** reads best on a phone.", calls: [],
+                    streaming: false),
+            ]
+        }()
+
         /// A turn that ran a few tools and answered.
         static let finished: [JSON] = {
             let read = tool(

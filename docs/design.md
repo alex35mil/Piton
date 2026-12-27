@@ -1455,7 +1455,8 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
       shell command), `edited {file}` (an `edit` or a `write`, by its file's name), `searched` (`web_search`),
       `fetched` (`fetch`), `called {server}` (an MCP tool, `mcp__<server>__<tool>`, by its server as people read it:
       "GitHub"), `reviewed {signoff}` (any call whose result declares a review view, by its signoff, whatever the tool's
-      name: `review`, `review_task`, `review_epic`, `review_pull_request`), `used {tool}` (any other tool). One action
+      name: `review`, `review_task`, `review_epic`, `review_pull_request`), `showed {title}` (a mockup: any call whose
+      result declares a preview view), `used {tool}` (any other tool). One action
       for most calls; a `codemode` call is never one, but the calls its script made, each by its view or else its name.
     - `kind`, tagged by `type`: `read {path, lines?}` (the lines it returned, once done: pi's count when pi cut the
       file, else the text's, at most the `limit` asked for), `bash {command}`, `edit {path}`, `write {path}` (their
@@ -1473,7 +1474,8 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
       (`cli/src/session/tool_view.rs`; the pi package's convention is `extensions/__lib/tool-view.ts`). The core keys on
       what the result declares, never on the tool's name, and sends a view only when it's one the core knows and it
       matches exactly; otherwise there's none and the call draws by its kind. A later result without one keeps it.
-      Today's one view is `review {findings: [{id, title, severity: blocking|note, problem, use_case, impact,
+      The views are `preview {preview, revision, title, variants}`, a revision `show_mockup` showed ("Previews"), and
+      `review {findings: [{id, title, severity: blocking|note, problem, use_case, impact,
       resolution, user_decision?}], signoff: approved|blocked}`, which every review tool (`review`, `review_task`,
       `review_epic`, `review_pull_request`) declares from its validated report.
     - `status`: `pending`, `running`, `done`, `error`, `rejected`, `aborted`. A finished result whose text starts with
@@ -1682,6 +1684,8 @@ arrive out of request order.
 | `conversation.locate {session, role, at}` | `{item}`: the item that shows a result's message, null when the conversation doesn't have it |
 | `session.tool_output {session, call_id}` | pi's full tool result, images as references |
 | `session.image {session, image}` | `{mime_type, data}`: one image's base64 data, by the id in its reference |
+| `previews.list {session}` | `{previews: [{id, title, seen, revisions: [{number, at, variants: [{name, content: {kind: "page"}}]}]}]}`: what the session's agent showed, running or not, previews and revisions oldest first; `seen` is the newest revision opened on any device, 0 for none. See "Previews" |
+| `preview.page {preview, revision, variant}` | `{data}`: a variant's HTML in base64, by its place in the revision; the revision is seen from then on. Refused when it isn't kept |
 | `session.file_review {session, question}` | `{files: [{path, language?, diff}]}`: the diffs of the files a question would change, in its subject's order, highlighted. `diff` is `{kind: "files", blocks, old, new}` (a diff) or `{kind: "hunks", hunks: [{removed, added}]}`, each side highlighted code. Refused when the question isn't open or isn't about a change. See "Code highlighting" |
 | `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as one of `session.file_review`'s files: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
 | `session.files {session}` | `{root, files, truncated}`: the files of the session's checkout, from its top folder `root`: tracked and untracked, never ignored, at most 50,000. Refused outside a Git checkout, as the next three are |
@@ -2854,6 +2858,46 @@ live session, belongs to it as an Inspector does (showing another session closes
 opens, when its mode changes, and when it's brought over a file, never by itself. Its keys (the arrows, ↩, ⇥, and the Inspector's scrolling keys for the preview; ← and → are the search field's while it has text) are its own, as an
 open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and in the session's and the chat's "…" menu.
 
+**Previews** (`cli/src/previews/`, PitonKit's and PitonUI's `Previews/`). An agent shows the user a mockup with the pi package's
+`show_mockup`, and the user looks at it in the Review Panel. In code it's a preview: a review is one of code.
+
+- **A preview** has a title and numbered revisions, each with one to six named variants. The same title shown again in a
+  session is a revision; another title, another preview. What a variant shows is a sum type (`previews::Content`), an HTML
+  `page` its only kind.
+- **Kept by the daemon:** its tables are `previews` and `preview_revisions`, its pages files in the state folder's
+  `previews/<folder>/`, one random folder per revision, written before its row; a folder no row names goes at start. The
+  agent's later edits to its file change nothing. It's deleted with its session, and moves with a chat that goes on in a new one, as a
+  flag does. pi's process reads the agent's files, in the session's sandbox, and sends their text (`preview_show`): the
+  daemon opens no path an agent names.
+- **Noticed, never opened by itself:** a session's entry has `previews {newest: {preview, revision}, unseen}`. The
+  conversation has a card for it under the tool calls' block (`ToolRun.previews`, calls a `codemode` script made too), and the
+  session's heading a button, with a dot until every preview's newest revision was opened on some device. An open panel stays on the
+  revision it shows and offers the newer one.
+- **The panel** (`PreviewPanel` what it shows, `PreviewPanelView`) is the session's, over the detail's trailing edge from top to
+  bottom in the widgets' place, as wide as the user made it (kept per device; the conversation keeps
+  `layout.column.min.width`), or over the whole window with the sidebar hidden. Where it doesn't fit beside the conversation
+  (an iPhone, a narrow window) it covers it. It's one view in one place either way, so its page isn't loaded again.
+- **Sizes:** the panel's own, or a device's screen (`PreviewSize`): the page lays out at exactly that width, so its breakpoints
+  apply, and is scaled down to fit, never up.
+- **Focus:** beside the conversation the prompt box keeps the focus. Covering it, the conversation isn't in front, as under the
+  Inspector: none of its keys, its question's included, does anything. In the mockup (a click, or ⌃⌘↩) what's typed and Esc are
+  the page's.
+
+**A mockup's page is contained** (`PageIsolation`). It's an agent's code running in the user's app, outside that agent's sandbox:
+a page with a network would be a way out of it. Each limit covers what the others don't, as tried in a real web view
+(`PageIsolationTests`):
+
+- a scheme of its own, whose handler answers one address with the page; no file or web origin;
+- a content security policy in that answer's headers: only what's inline loads;
+- content rules that block every other load: the policy lets `<link rel="preconnect">` connect;
+- navigation refused but within the page, and so are forms, new windows, and downloads;
+- Lockdown Mode for the page: no WebRTC, which the policy and the rules don't cover, and no WebGL or WebAssembly;
+- a proxy that isn't there: WebKit connects to a clicked link's host before it asks whether to go there, from outside the page.
+  Only this device's own addresses are never proxied: such a connection opens and closes without a byte;
+- a data store in memory for each page, no script or message handler, and no to what it asks the user for.
+
+Without its content rules a page isn't loaded, and the panel says why.
+
 Blocks sit apart, more around lists, quotes, tables, code, and headings than between paragraphs. Copy Response
 appears only on the run footer ("⧉ Cooked in 1m 3s") and copies the final agent reply (`SessionModel.turnCopies`).
 A steer does not end a run. Interim messages never get their own copy button, even in rebuilt history without
@@ -3028,7 +3072,9 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   ⌘C copies what it shows unless text is selected (then the Edit menu copies the selection), both before the window and
   Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
-  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); and `floating_panel`, while the floating panel is the screen in
+  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); `review_panel`, while the Review Panel shows: beside the
+  conversation right under the window, so the conversation's and the prompt box's keys win, and alone while it covers the window or
+  its mockup has the focus ("Previews"); and `floating_panel`, while the floating panel is the screen in
   front, which the window puts under what has focus inside it (`[app, floating_panel, conversation, prompt]`), so its
   keys win over the window's. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
@@ -3067,7 +3113,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   kind of flag has an action too, `app.flag_session_as.<key>`, with no key: the only action name with a part of the user's
   (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone opens the panel as
   Flag Session does. In
-  `floating_panel`, Open in Window ⇧⌘↩; Change Project ⌘O in the
+  `floating_panel`, Open in Window ⇧⌘↩; Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md); Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus, and the list never takes it), through the rows the list shows: drafts and
@@ -3462,8 +3508,9 @@ with its source and time), `session_tracker_items` (the tracker items each sessi
 widget and the session list follow), and `workers` (each worker
 the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (migration 20:
 the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
-where something happened the user hasn't seen, with when), and `session_flags` (migration 26: the sessions the user flagged, each
-with its kind's key and its note). Rows
+where something happened the user hasn't seen, with when), `session_flags` (migration 26: the sessions the user flagged, each
+with its kind's key and its note), and `previews` and `preview_revisions` (migration 27: what sessions' agents showed the user, the
+pages files in the state folder's `previews/`, which an export leaves out). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
@@ -3894,6 +3941,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `session_retry` | pi (the agent whose failed start it is to retry) | no | — |
 | `message_send` | pi | no | — |
 | `process_stop` | pi | no | — |
+| `preview_show` | pi | no (the user opens it, or doesn't) | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
 | `mcp_servers` | pi | no | — |

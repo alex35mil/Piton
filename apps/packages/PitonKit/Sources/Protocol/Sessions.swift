@@ -105,6 +105,8 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public let unread: Bool
     /// The user's flag, until they clear it.
     public let flag: SessionFlag?
+    /// What its agent showed the user; nil without any.
+    public let previews: PreviewsMark?
 
     public var id: SessionKey { key }
 
@@ -117,7 +119,9 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     }
 
     private enum Keys: String, CodingKey {
-        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates, unread, flag
+        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates, unread,
+            flag,
+            previews
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case messageAt = "message_at"
@@ -145,6 +149,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         messagesWaiting = try c.decodeIfPresent(Int.self, forKey: .messagesWaiting) ?? 0
         unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
         flag = try c.decodeIfPresent(SessionFlag.self, forKey: .flag)
+        previews = try c.decodeIfPresent(PreviewsMark.self, forKey: .previews)
         state = try SessionState(from: decoder)
     }
 }

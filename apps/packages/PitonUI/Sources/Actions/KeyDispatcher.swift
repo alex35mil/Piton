@@ -129,6 +129,8 @@ private struct KeyDispatch: ViewModifier {
                             default: false
                             }
                         if handler.pressInInspector(chord, textSelected: selected) { return true }
+                        // ⌘W with the Review Panel over the window.
+                        if handler.pressInReviewPanel(chord) { return true }
                         // ⌘C on a question's page copies its address.
                         if chord == KeyChord(.c, [.command]), !selected, handler.answering?.copyLink() == true {
                             return true
@@ -218,6 +220,11 @@ private struct KeyDispatch: ViewModifier {
                 } else if handler.finding {
                     // ⌘W closes the find bar, as on the Mac.
                     Button("") { _ = handler.closeFindBar() }
+                        .keyboardShortcut("w", modifiers: .command)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                } else if handler.reviewPanelCovers {
+                    Button("") { _ = handler.pressInReviewPanel(KeyChord(.w, [.command])) }
                         .keyboardShortcut("w", modifiers: .command)
                         .opacity(0)
                         .accessibilityHidden(true)
