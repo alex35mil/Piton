@@ -256,7 +256,7 @@ sees only the command it's given, not what the task runs. Say what to look at in
 
 `mise run apps:render <screen>…` draws the app's screens to PNGs, in a sandboxed worker too, without launching an app or
 showing a window. Without a screen it lists them: the Mac's whole window, the session list, a session in each state,
-questions, every settings page, setup, widgets, and components. `settings/` draws a group.
+questions, the search of every session, every settings page, setup, widgets, and components. `settings/` draws a group.
 
 ```sh
 mise run apps:render session/idle                       # each layout it has, light and dark

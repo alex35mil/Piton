@@ -127,13 +127,16 @@ struct RenderTests {
         for run in [label, screen] { try? FileManager.default.removeItem(at: run.folder) }
     }
 
+    /// The groups of screens.
+    private static let groups = [
+        "window", "sessions", "session", "question", "search", "settings", "setup", "widgets", "components",
+    ]
+
     /// Every prepared screen draws, and its data is still what the app reads and asks for. A group at a time, so they run
     /// side by side.
-    @Test(arguments: [
-        "window/", "sessions/", "session/", "question/", "settings/", "setup/", "widgets/", "components/",
-    ])
+    @Test(arguments: groups)
     func everyScreenDraws(group: String) async throws {
-        let run = try await render(group, "--appearance", "dark")
+        let run = try await render("\(group)/", "--appearance", "dark")
         defer { try? FileManager.default.removeItem(at: run.folder) }
         #expect(run.code == 0, "\(run.output)")
         #expect(!run.output.contains("note:"), "\(run.output)")
@@ -141,7 +144,7 @@ struct RenderTests {
         #expect(drawn > 0 && drawn == run.output.split(separator: "\n").count { $0.hasSuffix(".png") })
     }
 
-    /// The groups above are all there are.
+    /// `groups` has all there are.
     @Test func everyScreenIsInAGroup() async throws {
         let list = try await render()
         let groups = Set(
@@ -149,9 +152,6 @@ struct RenderTests {
                 $0.split(separator: "/").first
             }
             .map { $0.trimmingCharacters(in: .whitespaces) })
-        #expect(
-            groups == [
-                "window", "sessions", "session", "question", "search", "settings", "setup", "widgets", "components",
-            ])
+        #expect(groups == Set(Self.groups))
     }
 }
