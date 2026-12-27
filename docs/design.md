@@ -1719,8 +1719,9 @@ device; Settings > Workspace > Session List):
   pi reports it, so a restart or a stop doesn't change it. A session with no message yet shows none.
 - **Compact:** one line: the state's dot, the title, and the draft mark.
 
-There are no separate worker headers. The conversation's own cards (errors, dialogs, questions, tool calls) keep their
-role outlines (`PitonCard`).
+There are no separate worker headers. The conversation's own cards (errors, dialogs, questions) keep their role
+outlines (`PitonCard`); a user message and a tool call read by their fill and marker, without an outline, as does a tool
+call's output or diff box by its own fill.
 
 **Chats in the list.** The Assistant is the list's first row, above every project. Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or
@@ -2799,9 +2800,11 @@ text being written and a tool running show right above it, so it doesn't repeat 
 message in readable text, the level's tint and a full-height marker. Consecutive tool calls form one block: agent text
 (or an agent error) between calls starts a new block, and an agent message that only calls tools adds no break. It
 takes two lines: its header (the number of calls as a badge, and the number that failed as a red badge when any did),
-then where it stands (`ToolRunProgress`). While a call runs, its tool and what it works on (a command, a path; for
+then where it stands (`ToolRunProgress`). A click or tap anywhere on the collapsed block expands it, and one on the
+header collapses it again; a header that folds its card takes the card's padding around it too (`LineTap`). While a call runs, its tool and what it works on (a command, a path; for
 `codemode`, its newest nested call) with its time ticking, and a light sweeping along the block's bottom edge
-and up its corners, in the theme's corner style (`EdgeLightView`, Core Animation, as the spinner), the marker in the accent. Once every call ended, what its calls
+to the right, then back along its top to the left, and into its corners, in the theme's corner style (`EdgeLightView`,
+Core Animation, as the spinner; with Reduce Motion it rests in the middle of the bottom), the marker in the accent. Once every call ended, what its calls
 did (`ToolRunSummary`, from their `actions`): a clause per kind of action in the order each first shows, edits and
 other tools named (three, then "+N more"), reads, commands, searches, fetches, and each MCP server's calls counted, a
 review by its signoff ("Read 4 files · Ran 3 commands · Called GitHub 5 times · Edited view.rs, runs.rs · Used

@@ -86,16 +86,18 @@
                         opacity: look.opacity)
                     cards.append((id, frame, look.hover))
                     if look.light, let outline = surface.fill.path {
-                        let light = lights.take(id) {
-                            EdgeLightView()
-                        } install: {
-                            parent.addSubview($0)
+                        for edge in LitEdge.allCases {
+                            let light = lights.take("\(id).\(edge)") {
+                                EdgeLightView()
+                            } install: {
+                                parent.addSubview($0)
+                            }
+                            light.isHidden = false
+                            light.follow(edge, of: outline, thickness: style.borderWidth)
+                            light.update(
+                                color: style.accent.cgColor,
+                                animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
                         }
-                        light.isHidden = false
-                        light.follow(bottomOf: outline, thickness: style.borderWidth)
-                        light.update(
-                            color: style.accent.cgColor,
-                            animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
                     }
                     if let menu = look.menu {
                         let area = menus.take(id) {
@@ -114,7 +116,7 @@
                     } install: { [weak parent] in
                         if let layer = parent?.layer { $0.install(in: layer) }
                     }
-                    surface.show(at(rect), corner: nil, style: style, fill: style.base, border: style.hairline)
+                    surface.show(at(rect), corner: nil, style: style, fill: style.base, border: .clear)
                 case .rule(let id, let color, let rect), .bar(let id, let color, let rect):
                     let surface = surfaces.take(id) {
                         RowSurface()
@@ -137,9 +139,11 @@
                         parent.addSubview($0)
                     }
                     view.isHidden = false
-                    view.frame = at(rect)
+                    // Its view covers all that its tap takes, the items where the line has them.
+                    let area = tap?.frame ?? rect
+                    view.frame = at(area)
                     view.show(
-                        items.map { ($0.item, $0.frame.offsetBy(dx: -rect.minX, dy: -rect.minY)) }, tap: tap,
+                        items.map { ($0.item, $0.frame.offsetBy(dx: -area.minX, dy: -area.minY)) }, tap: tap?.action,
                         tooltip: tooltip, style: style, context: context, row: self)
                 case .scroll(let id, let rect, let content, let inner):
                     let view = scrolls.take(id) {
