@@ -33,6 +33,8 @@ enum Fixtures {
         static let stopped: SessionKey = 25
         static let failed: SessionKey = 26
         static let creating: SessionKey = 27
+        /// One the session list doesn't have: its worker was deleted, or it's a pi file of no session.
+        static let past: SessionKey = 28
     }
 
     /// Everything a window shows: every session of `Session`, two chats, and answers for what the pickers and the explorer
@@ -63,6 +65,8 @@ enum Fixtures {
                         state: ["question": question, "run": ["verb": "Cooking spaghetti", "doing": .null]])
                 ],
                 Session.empty: [snapshot(Session.empty, "New thread", .idle, [])],
+                Session.stopped: [read(Session.stopped, Conversation.finished)],
+                Session.past: [read(Session.past, Conversation.finished)],
             ],
             replies: replies)
     }
@@ -205,6 +209,47 @@ enum Fixtures {
         guard case .object(var fields) = line, case .object(let shown)? = fields["state"] else { return line }
         fields["state"] = .object(shown.merging(state) { $1 })
         return .object(fields)
+    }
+
+    /// A conversation no pi runs, read from its file: no state, and nothing after it.
+    private static func read(_ session: SessionKey, _ items: [JSON]) -> JSON {
+        guard case .object(var fields) = snapshot(session, "", .idle, items) else { return .null }
+        fields["state"] = .null
+        return .object(fields)
+    }
+
+    // MARK: Search
+
+    /// `app()`, whose search finds `results` with `words`.
+    static func searching(_ results: [JSON], words: [String]) -> FixtureData {
+        var data = app()
+        data.replies["sessions.search"] = [
+            "results": .array(results), "words": .array(words.map(JSON.string)), "more": false, "reading": false,
+        ]
+        return data
+    }
+
+    /// Messages of `Conversation.finished` in a stopped, a running, and a deleted worker's session, newest first.
+    static let results: [JSON] = [
+        result(Session.stopped, "session", "Move the settings into sections", item: 6),
+        result(Session.stopped, "session", "Move the settings into sections", item: 1),
+        result(Session.working, "session", "Paint titles by state", item: 6),
+        result(Session.past, "archived", "Name the row's colors", item: 1),
+    ]
+
+    /// One the conversation doesn't have any more.
+    static let lostResult = result(Session.stopped, "session", "Move the settings into sections", item: 90)
+
+    private static func result(_ session: SessionKey, _ place: String, _ title: String, item: Int) -> JSON {
+        [
+            "session": .integer(Int64(session)), "place": ["kind": .string(place)], "title": .string(title),
+            "project": .string(project), "role": item == 1 ? "user" : "agent",
+            "at": .integer(LongConversation.time + Int64(item)),
+            "text": item == 1
+                ? "Make the row's title follow the session's state, and test it."
+                : "The title follows the state now, and the tests pass. What changed: Row.color switches over every state, so a new one doesn't compile until it has a color."
+                ,
+        ]
     }
 
     // MARK: Answers

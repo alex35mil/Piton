@@ -530,20 +530,24 @@ struct SearchBrowser: View {
     }
 
     private func row(_ result: SearchResult) -> some View {
-        PitonRow(
-            result.text,
-            subtitle: "\(result.message.role.label) \u{00b7} \(MessageTime.header(result.message.at, now: .now))",
-            selected: result.id == model.selected?.id, highlight: highlight(result)
-        ) { EmptyView() }
-        .titleLines(2)
+        Button {
+            model.select(result)
+        } label: {
+            PitonRow(
+                result.text,
+                subtitle: "\(result.message.role.label) \u{00b7} \(MessageTime.header(result.message.at, now: .now))",
+                selected: result.id == model.selected?.id, highlight: highlight(result)
+            ) { EmptyView() }
+            .titleLines(2)
+        }
+        .buttonStyle(.plain)
+        // A click leaves the field the focus.
+        .focusable(false)
         .id(result.id)
         #if os(macOS)
-            // A double click opens it; the first click selects at once.
+            // Beside the click, not instead of it: waiting for a second one would delay every selection.
             .simultaneousGesture(TapGesture(count: 2).onEnded { model.open(result) })
         #endif
-        .simultaneousGesture(TapGesture().onEnded { model.select(result) })
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.select(result) }
     }
 
     /// The characters of the words in a result's text.

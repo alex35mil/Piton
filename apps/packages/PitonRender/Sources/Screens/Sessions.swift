@@ -3,20 +3,55 @@ import SwiftUI
 
 @testable import PitonUI
 
-/// A session alone, without the window's sidebar: watched while it's live, as the window does.
+/// A session alone, without the window's sidebar: watched while it's live, or from its file while it's stopped, as the
+/// window does.
 private struct LoneSession: View {
     let store: Store
     let session: SessionKey
+    @Environment(ActionHandler.self) private var actions
 
-    private var isLive: Bool { store.entry(session)?.live != nil }
+    private var watched: WatchedConversation? { WatchedConversation(store.entry(session)) }
+
+    /// The session whose widgets show: a live one's.
+    private var shown: SessionKey? {
+        switch watched?.kind {
+        case .live: session
+        case .stopped, nil: nil
+        }
+    }
 
     var body: some View {
-        SessionLayout(store: store, session: isLive ? session : nil) {
+        SessionLayout(store: store, session: shown) {
             SessionView(store: store, session: session)
         }
-        .onChange(of: isLive, initial: true) { _, live in
-            if live { store.watch(session) }
+        .onChange(of: watched, initial: true) { _, watched in
+            if let watched { store.watch(watched.session, as: watched.kind) }
         }
+        // The window's keys act on the session it shows.
+        .onAppear { actions.select(session) }
+    }
+}
+
+/// A conversation the session list doesn't have, as a search's result opens it.
+private struct LonePast: View {
+    let store: Store
+    let stopped: StoppedConversation
+
+    var body: some View {
+        SessionLayout(store: store, session: nil) {
+            PastConversationView(
+                store: store,
+                past: PastConversation(
+                    session: Fixtures.Session.past, title: "Name the row's colors", project: Fixtures.project,
+                    stopped: stopped))
+        }
+        .onAppear { store.watch(Fixtures.Session.past, as: .stopped) }
+    }
+}
+
+private func past(_ name: String, _ about: String, _ stopped: StoppedConversation) -> Screen {
+    Screen("session/\(name)", about, .both(860, 800)) {
+        LonePast(store: $0.store, stopped: stopped).inAppWindow($0)
     }
 }
 
@@ -29,8 +64,8 @@ private func list(_ name: String, _ about: String, data: FixtureData = Fixtures.
     return Screen("sessions/\(name)", about, .both(320, 800), data: data) { List(store: $0.store).inAppWindow($0) }
 }
 
-private func session(_ name: String, _ about: String, _ key: SessionKey) -> Screen {
-    Screen("session/\(name)", about, .both(860, 800)) {
+private func session(_ name: String, _ about: String, _ key: SessionKey, steps: [String] = []) -> Screen {
+    Screen("session/\(name)", about, .both(860, 800), steps: steps) {
         LoneSession(store: $0.store, session: key).inAppWindow($0)
     }
 }
@@ -43,6 +78,19 @@ let sessionScreens: [Screen] = [
     session("working", "A tool running, and a queued message", Fixtures.Session.working),
     session("empty", "A session with no messages", Fixtures.Session.empty),
     session("stopped", "A stopped session", Fixtures.Session.stopped),
+    session(
+        "find", "Find over the prompt box, with matches", Fixtures.Session.idle,
+        steps: ["key command+f", "type state", "wait 600"]),
+    session(
+        "stopped-find", "Find over a stopped session's Resume", Fixtures.Session.stopped,
+        steps: ["key command+f", "type state", "wait 600"]),
+    past("archived", "A conversation whose worker was deleted", .archived),
+    past(
+        "file", "A pi file's conversation, which can be resumed",
+        .file("/s/old.jsonl", project: Fixtures.project, resumable: true)),
+    past(
+        "file-gone", "A pi file's conversation whose checkout is gone",
+        .file("/s/old.jsonl", project: Fixtures.project, resumable: false)),
     session("failed", "A first run that failed", Fixtures.Session.failed),
     session("creating", "A session starting", Fixtures.Session.creating),
 ]
