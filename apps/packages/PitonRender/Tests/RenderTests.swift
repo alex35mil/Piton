@@ -150,6 +150,8 @@ struct RenderTests {
             }
             .map { $0.trimmingCharacters(in: .whitespaces) })
         #expect(
-            groups == ["window", "sessions", "session", "question", "settings", "setup", "widgets", "components"])
+            groups == [
+                "window", "sessions", "session", "question", "search", "settings", "setup", "widgets", "components",
+            ])
     }
 }
