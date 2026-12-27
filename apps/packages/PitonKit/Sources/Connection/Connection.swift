@@ -165,8 +165,10 @@ public actor Connection {
     /// when it fails.
     @discardableResult
     private func probeQuietly(reason: String) async -> Bool {
-        let flag = Task { [liveness] in
-            try? await Task.sleep(for: liveness.unresponsiveAfter)
+        // From the probe, not from when the task gets to run: a busy machine can start it late.
+        let due = ContinuousClock.now + liveness.unresponsiveAfter
+        let flag = Task {
+            try? await Task.sleep(until: due, clock: .continuous)
             guard !Task.isCancelled else { return }
             self.markSilent()
         }
