@@ -101,7 +101,14 @@ pub enum Refused {
 /// How a run ends.
 enum End {
     Stopped,
-    Failed { step: Step, reason: String },
+    Failed {
+        step: Step,
+        reason: String,
+    },
+    /// The process its `start` keeps ended by itself, whatever else was going on.
+    AppExited {
+        code: i32,
+    },
 }
 
 fn failed(step: Step, reason: impl Into<String>) -> End {
@@ -111,7 +118,7 @@ fn failed(step: Step, reason: impl Into<String>) -> End {
     }
 }
 
-/// The app once it's ready: the process its `start` keeps, or none when `start` finished.
+/// The app once it's ready: the process its `start` keeps, or none when `start` finished, and while there's no app.
 struct App(Option<Child>);
 
 impl App {
@@ -132,21 +139,23 @@ pub async fn drive(job: Job, mut asks: mpsc::UnboundedReceiver<Ask>, now: watch:
     let mut driver = Driver {
         job,
         now,
+        app: App(None),
         held: Vec::new(),
     };
-    match driver.live(&mut asks).await {
+    let (step, reason) = match driver.live(&mut asks).await {
         End::Stopped => {
             driver.apply(Event::Stop);
             driver.clean().await;
             driver.apply(Event::Ended);
+            return;
         }
-        // The state says so once nothing runs any more: only then can another run take its place.
-        End::Failed { step, reason } => {
-            driver.job.logs.note(&format!("{step} failed: {reason}"));
-            driver.clean().await;
-            driver.apply(Event::Failed { step, reason });
-        }
-    }
+        End::Failed { step, reason } => (step, reason),
+        End::AppExited { code } => (Step::Start, format!("the app ended by itself with exit code {code}")),
+    };
+    driver.job.logs.note(&format!("{step} failed: {reason}"));
+    // The state says so once nothing runs any more: only then can another run take its place.
+    driver.clean().await;
+    driver.apply(Event::Failed { step, reason });
 }
 
 /// Runs only the definition's `stop`, for a run another daemon left behind.
@@ -154,6 +163,7 @@ pub async fn stop_left(job: Job) {
     let mut driver = Driver {
         job,
         now: watch::Sender::new(Now::new(State::Stopping)),
+        app: App(None),
         held: Vec::new(),
     };
     driver.clean().await;
@@ -162,6 +172,7 @@ pub async fn stop_left(job: Job) {
 struct Driver {
     job: Job,
     now: watch::Sender<Now>,
+    app: App,
     /// Every command started and what it left running: they end with the app, not with their command.
     held: Vec<Running>,
 }
@@ -183,8 +194,8 @@ impl Driver {
     async fn live(&mut self, asks: &mut mpsc::UnboundedReceiver<Ask>) -> End {
         match self.begin(asks).await {
             Err(end) => end,
-            Ok(mut app) => loop {
-                match self.ready(&mut app, asks).await {
+            Ok(()) => loop {
+                match self.ready(asks).await {
                     Ok(()) => {}
                     Err(end) => return end,
                 }
@@ -193,7 +204,7 @@ impl Driver {
     }
 
     /// From nothing to a ready app.
-    async fn begin(&mut self, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<App, End> {
+    async fn begin(&mut self, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<(), End> {
         if let Some(prepare) = self.job.definition.prepare.clone() {
             self.step(Step::Prepare, &prepare, asks).await?;
         }
@@ -201,24 +212,22 @@ impl Driver {
         self.seed_and_start(asks).await
     }
 
-    async fn seed_and_start(&mut self, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<App, End> {
+    async fn seed_and_start(&mut self, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<(), End> {
         if let Some(seed) = self.job.definition.seed.clone() {
             self.step(Step::Seed, &seed, asks).await?;
         }
         self.apply(Event::Done);
-        let app = self.start_app(asks).await?;
+        self.app = self.start_app(asks).await?;
         self.keep_processes();
         self.apply(Event::Done);
-        Ok(app)
+        Ok(())
     }
 
     /// Waits on a ready app: does one thing that's asked, or ends.
-    async fn ready(&mut self, app: &mut App, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<(), End> {
+    async fn ready(&mut self, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<(), End> {
         let ask = tokio::select! {
             ask = asks.recv() => ask,
-            code = app.exited() => {
-                return Err(failed(Step::Start, format!("the app ended by itself with exit code {code}")));
-            }
+            code = self.app.exited() => return Err(End::AppExited { code }),
             over = over_memory(&mut self.held) => return Err(failed(Step::Start, over)),
             () = tokio::time::sleep(LOOK) => {
                 self.keep_processes();
@@ -247,7 +256,8 @@ impl Driver {
                         self.job.logs.note(&format!("reload failed: {reason}"));
                         let _ = done.send(Err(reason));
                     }
-                    Err(End::Stopped) => return Err(End::Stopped),
+                    // Whoever asked hears from the run's state how it ended.
+                    Err(end @ (End::Stopped | End::AppExited { .. })) => return Err(end),
                 }
                 self.apply(Event::Done);
                 Ok(())
@@ -264,7 +274,7 @@ impl Driver {
                     None => {
                         self.clean().await;
                         self.apply(Event::StartOver);
-                        *app = self.seed_and_start(asks).await?;
+                        self.seed_and_start(asks).await?;
                     }
                 }
                 Ok(())
@@ -279,6 +289,7 @@ impl Driver {
         let holds = self.job.place.holds.clone();
         let code = tokio::select! {
             code = finished(&mut child, output) => code,
+            code = self.app.exited() => return Err(End::AppExited { code }),
             () = stop_asked(asks) => return Err(End::Stopped),
             over = over_memory(&mut self.held) => return Err(failed(step, over)),
             () = holds.unheld_for(limit) => return Err(failed(step, self.too_long())),
@@ -345,6 +356,9 @@ impl Driver {
             Ready::Exit | Ready::Output(_) => return Ok(()),
         };
         tokio::select! {
+            // First: a server that ended may have left another one's answer at its address.
+            biased;
+            code = self.app.exited() => Err(End::AppExited { code }),
             () = ready::answers(&address) => Ok(()),
             () = stop_asked(asks) => Err(End::Stopped),
             () = tokio::time::sleep(self.job.definition.timeout.get()) => Err(failed(step, self.too_long())),
@@ -419,6 +433,8 @@ impl Driver {
 
     /// Runs `stop`, then ends every process the run started.
     async fn clean(&mut self) {
+        // Its end is wanted from here on. Kept until everything ended: dropping it kills the app, before `stop` had its turn.
+        let _app = std::mem::replace(&mut self.app, App(None));
         if let Some(stop) = self.job.definition.stop.clone() {
             self.job.logs.note(&format!("stop: {stop}"));
             match self.start(&stop) {
@@ -697,6 +713,55 @@ mod tests {
         };
         assert!(reason.contains("300ms"), "{reason}");
         assert_eq!(run.alive(), []);
+    }
+
+    /// `stop` has its turn while the app still runs, for a stop and for a reset without a command.
+    #[tokio::test]
+    async fn stop_runs_before_the_app_is_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = run(
+            "[web]\nstart = 'echo $$ > pid; echo up; while :; do sleep 0.05; done'\nready = { output = 'up' }\n\
+             stop = 'sleep 0.2; if kill -0 $(cat pid); then echo alive >> seen; else echo gone >> seen; fi'\n",
+            dir.path(),
+            &BTreeMap::new(),
+        );
+        assert_eq!(run.settled().await, State::Ready);
+        run.reset().await.unwrap();
+        assert_eq!(run.settled().await, State::Ready);
+        run.stop().await;
+        assert_eq!(read(dir.path(), "seen"), "alive\nalive\n");
+        assert_eq!(run.alive(), []);
+    }
+
+    /// An app that ends while it's reloaded or reset fails the run at once, not after the step's `timeout`: here `reload`
+    /// and `reset` end the app and go on.
+    #[tokio::test]
+    async fn an_app_that_ends_during_a_step() {
+        for step in [Step::Reload, Step::Reset] {
+            let dir = tempfile::tempdir().unwrap();
+            let text = format!(
+                "[web]\nstart = 'echo $$ > pid; echo up; trap \"exit 3\" TERM; while :; do sleep 0.05; done'\n\
+                 ready = {{ output = 'up' }}\n{step} = 'kill $(cat pid); sleep 60'\n"
+            );
+            let mut run = run(&text, dir.path(), &BTreeMap::new());
+            assert_eq!(run.settled().await, State::Ready);
+            let (taken, _begins) = oneshot::channel();
+            let (done, ended) = oneshot::channel();
+            let ask = match step {
+                Step::Reload => Ask::Reload { taken, done },
+                Step::Prepare | Step::Seed | Step::Start | Step::Reset => {
+                    drop(done);
+                    Ask::Reset { taken }
+                }
+            };
+            run.asks.send(ask).unwrap();
+            let State::Failed { reason, .. } = run.until(|state| state.phase() == Phase::Over).await else {
+                panic!("the app ended");
+            };
+            assert!(reason.contains("exit code 3"), "{step}: {reason}");
+            assert!(ended.await.is_err(), "never said to run on");
+            assert_eq!(run.alive(), []);
+        }
     }
 
     /// A failed reload leaves the app running; without a command it's refused.

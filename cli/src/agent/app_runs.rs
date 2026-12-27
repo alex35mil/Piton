@@ -9,7 +9,7 @@ use tokio::sync::oneshot;
 
 use super::answer::{UNANSWERED, denied};
 use crate::{
-    app_runs::{AppRun, Phase, ShownAppRun},
+    app_runs::{AppRun, Phase, Refused, ShownAppRun},
     config::tables::app_runs::AppRunDefinition,
     daemon::{AppRunPlan, AppRunRefusal, AppRunStart, Asks, Daemon},
     session::{
@@ -269,9 +269,15 @@ async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: AppRunOp) -> Resul
         }
         AppRunOp::Reload { name } => {
             let run = daemon.app_run(session, &name)?;
-            match run.reload().await.map_err(AppRunRefusal::from)? {
-                Ok(()) => Ok(now(&run)),
-                Err(reason) => Err(AppRunRefusal::Failed {
+            match run.reload().await {
+                Ok(Ok(())) => Ok(now(&run)),
+                // The app ended, maybe by the reload: its state says how, once nothing of it runs.
+                Err(Refused::Over) => {
+                    run.settled().await;
+                    Ok(now(&run))
+                }
+                Err(refused @ (Refused::Busy | Refused::NoReload)) => Err(AppRunRefusal::from(refused).into()),
+                Ok(Err(reason)) => Err(AppRunRefusal::Failed {
                     message: format!(
                         "the reload failed, and the app runs on as it was: {reason}\n{}",
                         run.logs.tail(FAILED_LINES)
