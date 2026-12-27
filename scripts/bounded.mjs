@@ -5,7 +5,8 @@
 //
 // When the command runs longer than <minutes>, or prints nothing for the idle minutes (default: 5), it says which tests
 // had started and not finished and what still runs, then ends every process the command started and exits 124. Ctrl-C
-// and SIGTERM end them all too. Otherwise it exits as the command does.
+// and SIGTERM end them all too. Otherwise it exits as the command does, except that a Swift test process that ended
+// before its run did (a test ended it) fails the command: `swift test` passes when that process exits 0.
 //
 // Progress lines (a test started or passed, a file compiled) are read, not shown: the output is failures and summaries.
 import { spawn, spawnSync } from "node:child_process";
@@ -19,19 +20,28 @@ const TIMED_OUT = 124;
 /// How many tests and output lines the report shows.
 const SHOWN = 20;
 
-/// What a line of output says about a test, by the runner that prints it. `show`: whether the line is passed on.
+/// What a line of output says about a test, or a test process's whole run, by the runner that prints it. `show`: whether
+/// the line is passed on.
 const LINES = [
-    // Swift Testing, after its symbol: `◇ Test "name" started.`, `✔ Test name() passed after 0.1 seconds.`
+    // Swift Testing's run, one per test process. Its end may follow what a test printed without a line break.
+    { pattern: /^\S+\s+Test run started\.$/, event: "runStarted", show: false },
+    { pattern: /Test run with \d+ tests? .*(?:passed|failed) after /, event: "runFinished", show: true },
+    // Swift Testing, after its symbol: `◇ Test "name" started.`, `✔ Test name() passed after 0.1 seconds.`;
+    // one with arguments finishes as `Test name(x:) with 3 test cases passed after …`.
     { pattern: /^\S+\s+Test (?!run |case )(.+?) started\.$/, event: "started", show: false },
-    { pattern: /^\S+\s+Test (?!run |case )(.+?) passed after /, event: "finished", show: false },
-    { pattern: /^\S+\s+Test (?!run |case )(.+?) (?:failed after |skipped)/, event: "finished", show: true },
-    { pattern: /^\S+\s+(?:Suite .+ (?:started\.|passed after .*)|Test run started\.|Test case passing .* (?:started\.|passed after .*))$/, event: "progress", show: false },
+    { pattern: /^\S+\s+Test (?!run |case )(.+?)(?: with \d+ test cases?)? passed after /, event: "finished", show: false },
+    { pattern: /^\S+\s+Test (?!run |case )(.+?)(?: with \d+ test cases?)? (?:failed after |skipped)/, event: "finished", show: true },
+    { pattern: /^\S+\s+(?:Suite .+ (?:started\.|passed after .*)|Test case passing .* (?:started\.|passed after .*))$/, event: "progress", show: false },
     { pattern: /^\S+\s+(?:Testing Library Version|Target Platform): /, event: "progress", show: false },
-    // XCTest, which prints the measurements of its performance tests too.
+    // XCTest's suites, one inside another: the outermost is its process's run, and each start has its end.
+    { pattern: /^Test Suite '.+' started at /, event: "runStarted", show: false },
+    { pattern: /Test Suite '.+' passed at /, event: "runFinished", show: false },
+    { pattern: /Test Suite '.+' failed at /, event: "runFinished", show: true },
+    // Its tests, and the measurements of its performance tests.
     { pattern: /^Test Case '(.+)' started\.$/, event: "started", show: false },
     { pattern: /^Test Case '(.+)' passed /, event: "finished", show: false },
     { pattern: /^Test Case '(.+)' (?:failed|skipped) /, event: "finished", show: true },
-    { pattern: /^Test Suite '.+' (?:started|passed) at |^\s+Executed \d+ tests?, with 0 failures | measured \[.+performanceMetricID:/, event: "progress", show: false },
+    { pattern: /^\s+Executed \d+ tests?, with 0 failures | measured \[.+performanceMetricID:/, event: "progress", show: false },
     // SwiftPM's build.
     { pattern: /^(?:\[(?:\d+ ?\/ ?\d+|Planning deferred tasks)\]|Building for |Build complete!)/, event: "progress", show: false },
     // Rust's libtest: it names a test when it finishes, or once it has run for 60 seconds.
@@ -47,6 +57,8 @@ const LINES = [
 const { limit, idle, command } = parse(process.argv.slice(2));
 /// The tests that started and didn't finish, in the order they started.
 const unfinished = new Set();
+/// How many test processes' runs started and didn't finish (XCTest's suites each count).
+let openRuns = 0;
 const last = [];
 
 // A session of its own: Ctrl-C reaches this script alone, which then ends everything.
@@ -93,7 +105,12 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 
 child.on("exit", (code, signal) => {
     const exit = () => {
-        if (!ending) process.exit(code ?? 128 + constants.signals[signal]);
+        if (ending) return;
+        const status = code ?? 128 + constants.signals[signal];
+        if (openRuns === 0) process.exit(status);
+        console.error("\nbounded: a test process ended before its tests finished: a test may have ended it.");
+        sayUnfinished();
+        process.exit(status || 1);
     };
     // Its last lines; a background process that kept the pipes open doesn't hold the result.
     child.on("close", exit);
@@ -114,6 +131,12 @@ function read(line) {
             case "finished":
                 unfinished.delete(match[1]);
                 break;
+            case "runStarted":
+                openRuns++;
+                break;
+            case "runFinished":
+                openRuns--;
+                break;
             case "progress":
                 break;
         }
@@ -122,19 +145,24 @@ function read(line) {
     return true;
 }
 
+/// Names the tests that started and didn't finish.
+function sayUnfinished() {
+    if (unfinished.size === 0) {
+        console.error("\nNo test it names was running.");
+        return;
+    }
+    console.error(`\nTests that started and didn't finish (${unfinished.size}), the first started first:`);
+    for (const name of [...unfinished].slice(0, SHOWN)) console.error(`  ${name}`);
+    if (unfinished.size > SHOWN) console.error(`  and ${unfinished.size - SHOWN} more`);
+}
+
 async function timedOut(why) {
     if (ending) return;
     ending = true;
     const running = tree(child.pid);
     const say = (text = "") => console.error(text);
     say(`\nbounded: stopped \`${command.join(" ")}\`: ${why}.`);
-    if (unfinished.size > 0) {
-        say(`\nTests that started and didn't finish (${unfinished.size}), the first started first:`);
-        for (const name of [...unfinished].slice(0, SHOWN)) say(`  ${name}`);
-        if (unfinished.size > SHOWN) say(`  and ${unfinished.size - SHOWN} more`);
-    } else {
-        say("\nNo test it names was running.");
-    }
+    sayUnfinished();
     say("\nStill running:");
     for (const pid of running) say(`  ${describe(pid)}`);
     say(`\nIts last output:`);
