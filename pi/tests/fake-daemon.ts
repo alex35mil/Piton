@@ -410,7 +410,7 @@ export class FakeSource {
  */
 export async function writeEntityStatus(directory: string, status: EntityStatus): Promise<void> {
     const current = await readEntity(directory).catch(() => undefined)
-    if (!current) return void (await startEntity(directory, status))
+    if (!current) return void (await startEntity(directory, status, { kind: "new" }))
     const shipped = status.entity === "task" ? (status.parts?.shipped ?? []) : []
     const client = entityRelations(directory)
     for (const part of shipped) {
@@ -492,6 +492,7 @@ export function writeRawEntity(
     const existing = source.entity(path.resolve(directory))
     const answer = source.handle({
         type: "workflow_entity_started",
+        start: existing?.shape ? "resumed" : "new",
         directory: path.resolve(directory),
         ...record,
         ...(existing?.shape ? { revision: existing.revision } : {}),
