@@ -48,6 +48,12 @@ struct SessionWidgetsView: View {
                     work: work, checkedAt: context.checkedAt, problems: context.problems,
                     extended: extended(.work, context), extends: SessionWidget.work.extends(in: context))
             }
+        case .appRuns:
+            if !context.appRuns.isEmpty {
+                AppRunsWidget(runs: context.appRuns, endpoint: store.endpoint) { run, action in
+                    actions.act(action, on: run, of: session)
+                }
+            }
         case .diff:
             if let diff = context.diff {
                 DiffWidget(

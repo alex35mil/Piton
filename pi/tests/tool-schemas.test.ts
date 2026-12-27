@@ -5,6 +5,7 @@ import { describe, it } from "node:test"
 import { createEventBus, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
 
+import { APP_RUN_TOOLS, registerAppRunTools } from "../extensions/app-runs/index.ts"
 import { registerChat } from "../extensions/chat/index.ts"
 import { ASK_TOOL } from "../extensions/__lib/form.ts"
 import { registerAskTool } from "../extensions/ask/index.ts"
@@ -46,6 +47,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerProtectedTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerMessageTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerStopProcessTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerAppRunTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerAskTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserRequestTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerSubscriptionTools(
@@ -107,6 +109,7 @@ describe("every registered tool's schema", () => {
             USER_REQUEST_TOOL,
             ASK_TOOL,
             STOP_PROCESS_TOOL,
+            ...APP_RUN_TOOLS,
         ])
             assert.ok(names.includes(name), name)
     })

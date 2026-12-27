@@ -24,7 +24,7 @@ use nix::{
 };
 
 pub use self::{
-    registry::{AfterExit, Registry, Report, Survivor, shown_command},
+    registry::{AfterExit, Registry, Report, Running, Survivor, shown_command},
     table::{Process, Table, descends_from},
 };
 
@@ -78,6 +78,27 @@ impl Tree {
             sessions: BTreeSet::from([root]),
             seen: BTreeMap::new(),
         }
+    }
+
+    /// The tree of `processes`, each by its pid and when it started: those that still run, with everything they started
+    /// and everything in their sessions.
+    fn of(processes: &[(i32, u64)], table: &Table) -> Self {
+        let seen: BTreeMap<i32, Process> = processes
+            .iter()
+            .filter_map(|(pid, started)| table.same(*pid, *started))
+            .map(|p| (p.pid, p.clone()))
+            .collect();
+        let mut tree = Self {
+            root: 0,
+            sessions: seen
+                .values()
+                .map(|p| p.session)
+                .filter(|session| *session != 0)
+                .collect(),
+            seen,
+        };
+        tree.refresh(table);
+        tree
     }
 
     /// Follows the tree to `table`: ended processes go, new ones come.
@@ -404,6 +425,19 @@ pub(crate) mod tests {
         // Another command got the number of the command's own session, which ended.
         tree.refresh(&Table::of([process(11, 2, 1, 11), process(10, 20, 1, 10)]));
         assert_eq!(pids(&tree), [11]);
+    }
+
+    /// What another daemon started is found by the processes it kept, never by a pid someone else has now.
+    #[test]
+    fn a_tree_is_found_again_by_its_processes() {
+        let table = Table::of([
+            process(11, 2, 1, 10),
+            process(12, 3, 1, 10),
+            process(13, 4, 11, 13),
+            process(20, 9, 1, 20),
+        ]);
+        assert_eq!(pids(&Tree::of(&[(10, 1), (11, 2), (20, 5)], &table)), [11, 12, 13]);
+        assert!(Tree::of(&[(20, 5)], &table).is_empty());
     }
 
     /// A tree's jobs are the sessions its programs started; its own isn't one.

@@ -597,6 +597,20 @@ fn handle(
             crate::log!("view client {watcher}: session {session}: {action:?} MCP server {server}");
             view_command(find(session), watcher, ViewCommand::McpServer { server, action })
         }
+        ViewRequest::SessionAppRun { session, name, action } => {
+            crate::log!("view client {watcher}: session {session}: {action:?} app run {name}");
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    daemon
+                        .act_on_app_run(session, &name, action)
+                        .await
+                        .map(|()| json!({}))
+                        .map_err(|e| e.to_string())
+                }
+                .boxed(),
+            )
+        }
         ViewRequest::SessionSetModel { session, model } => {
             crate::log!("view client {watcher}: session {session} uses {}", model.pattern());
             view_command(find(session), watcher, ViewCommand::SetModel(model))

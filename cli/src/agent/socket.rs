@@ -272,6 +272,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         Authorized::ProcessStop { session, pid } => {
             send(&mut write, &super::processes::stop(&daemon, session, pid).await).await;
         }
+        Authorized::AppRun { session, op } => {
+            // Closing the connection withdraws a question; a run that began goes on (`app_runs.rs`).
+            tokio::select! {
+                response = super::app_runs::serve(daemon.clone(), session, op) => {
+                    send(&mut write, &response).await;
+                }
+                _ = closed(&mut lines) => {}
+            }
+        }
         Authorized::MessageSend { session, request } => {
             // The state database and the records: off the runtime. Once stored, it's delivered whatever the connection.
             let answer = {

@@ -1663,6 +1663,7 @@ arrive out of request order.
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
 | `session.mcp_server {session, server, action}` | `{}` once pi took it; `action` is `reconnect`, `sign_in`, `turn_off`, or `turn_on` (for the session only). The `context` line says how it ended. Refused for a session that isn't live and a server it didn't report |
+| `session.app_run {session, name, action}` | `{}`; `action` is `open` (on the daemon's Mac, whichever device asks; refused while the run isn't ready), `reset` (replies as it begins; the `context` line says how it goes on), or `stop` (once nothing of it runs). See "App runs" |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
@@ -2128,7 +2129,7 @@ conversation's area starts under the toolbar:
 #### Session widgets
 
 What's around a live session, in widgets (`SessionWidgetsView`, `Widgets.swift`; `PitonWidget` tiles in the session
-cards' style): the ones `[workspace.widgets] shown` lists for the device, in that order (unset: all five), each Default or
+cards' style): the ones `[workspace.widgets] shown` lists for the device, in that order (unset: all six), each Default or
 Extended as its entry says (`{ name = "diff", extended = true }`; a name alone: Default). The list is one setting per
 device section (`SessionWidgetList` in PitonKit); Settings > Workspace > Widgets lists the shown ones in
 order and shows, hides, moves, and extends widgets by writing the whole list of the section in effect, a widget with no option set by its
@@ -2157,6 +2158,9 @@ widget with nothing to show is left out.
     its Status. A click opens the issue or the pull
     request. The default shows one row, `History  3 tasks / 4 PRs` (each item and pull request counted once; the core
     counts them). History shows kept values; listing earlier items doesn't extend the live read.
+- **App Runs** (`AppRunsWidget`): the session's app runs, each with its state, a shield when it's on the host, its address,
+  and what can be done to it now (Open only in an app on the daemon's own Mac). A failed one says at which step, why, and
+  the last lines it printed. One form only.
 - **Diff:** the total diff of what would ship: against the merge base of `HEAD` and `origin/<base>` (a worker's
   recorded base, else the source's default branch), with uncommitted and untracked (not ignored) files counted in;
   `+added −removed` and the file count. While a merge isn't committed yet, the commit being merged in counts as part of
@@ -2320,6 +2324,8 @@ its worker. In order, each while it applies:
   failed resume. A session's stop asks first; a chat's (`chat.stop`) doesn't, since its next message resumes it;
 - a stopped or failed session's Delete Session…. A chat has no rename or delete: the daemon names it, and it's always
   there;
+- under an "App Runs" title, what can be done to each of a watched session's runs, named (Open web, Reset web to Seed, Stop
+  web);
 - in a worker, under a "Worker ‹name›" title, New Session Here (the floating panel closes, which would cover the new
   prompt) and Delete Worker…, a chat's too.
 
@@ -2327,7 +2333,7 @@ The row's context menu is the system's (the session list, above), and so is iOS'
 bar; the Mac's "…" opens Piton's menu (`PitonMenuList`) with every entry in view (`MenuHeight.whole`: it scrolls only when
 the window has no room), has no tooltip, and closes it on a second click: a click anywhere outside a window's menu closes
 it, the top row included. **Session Actions** (⌘K, `app.show_session_actions`, also in the
-File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the worker's section titled, for what the floating panel shows while it's
+File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the app runs' and the worker's sections titled, for what the floating panel shows while it's
 open, else the selected session or chat: ↩ closes it and runs the entry. Its rows are taken as it opens.
 
 A chat has the same heading on the Mac, with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
@@ -3463,7 +3469,8 @@ widget and the session list follow), and `workers` (each worker
 the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (migration 20:
 the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
 where something happened the user hasn't seen, with when), and `session_flags` (migration 26: the sessions the user flagged, each
-with its kind's key and its note). Rows
+with its kind's key and its note), and `app_runs` and `app_run_host_answers` (migration 27: the live app runs, and the ones the
+user always allows on the host; "App runs"). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
@@ -3894,6 +3901,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `session_retry` | pi (the agent whose failed start it is to retry) | no | — |
 | `message_send` | pi | no | — |
 | `process_stop` | pi | no | — |
+| `app_run` | pi | a start on the host, unless always allowed, or in another session's place | once |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
 | `mcp_servers` | pi | no | — |
@@ -4294,7 +4302,8 @@ with no helper and no policy, and only a saved `runtime = "host"` entry or the u
   - **pi has a tree too**, so what it started itself ends with it: MCP servers, and in a host session the agent's
     commands, which pi runs. There each session its commands start has the memory limit; pi itself never does. pi
     stops a host session's timed-out command by its process group, so what leaves the group stays until the session ends.
-  - Limit: when the daemon itself is killed, what its commands had running stays.
+  - Limit: when the daemon itself is killed, what its commands had running stays (an app run's ends at the next start:
+    "App runs").
 - Limit: commands the daemon runs don't go through fnox's proxy. And pi reports a call running before its permission
   gate decides, so another command could ask the daemon to run a call that's still waiting for an `ask` answer; only a
   command the user granted runs widened that way, and any other rerun asks the user.
@@ -4437,14 +4446,70 @@ only a process's first refusal and folds repeats; refusals inside commands that 
 
 Every request and its outcome is logged in the daemon log, never a command's output.
 
+### App runs
+
+A project's app, running from one checkout with a seed (#994; use in [daemon.md](daemon.md#app-runs)). The project's
+configuration describes it (`[app_runs.<name>]`, `config/model/tables/app_runs.rs`), an agent starts it by name, and the
+daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows nothing about how the app is shown.
+
+- **The agent names a run, never a command.** The definition is read from the source checkout's `.piton/`, a protected
+  file, for a worker too. The agent gives a name and a seed file, whose real path must be in the checkout or the
+  project's `.piton/.local/`. A definition grants nothing by itself, so it isn't part of the trust question.
+- **One task per run** (`driver.rs`) runs the definition's commands and is the only one that changes its state. The state
+  is one sum type with one transition function (`state.rs`): `preparing`, `seeding`, `starting`, `ready`; from there
+  `reloading` and `resetting`, each back to `ready`, a reset without a command of its own through `seeding` again; and from
+  any of these `stopping` then `stopped`, or `failed` with its step and reason. `failed` is set only once what the run
+  started has ended, so its place is free then. A failed reload leaves the app running as it was: code that doesn't compile
+  yet isn't the end of it.
+- **Processes** are followed as a bash call's are ("Asking when the sandbox blocks": a session of its own, the whole tree,
+  the memory limit). What each command leaves running is the run's, and ends with it. The daemon can't follow what macOS
+  launches (`open`), so a run that's ready when its `start` finishes must have a `stop`.
+- **Ready** is an address that answers, a text printed, or `start` finishing. The daemon asks the address from outside
+  any sandbox, so the configuration takes only this Mac's, and a name is never looked up (`ready.rs`).
+- **Where it runs:** the session's own sandbox, tagged `<session tag>-a<n>`, with a proxy user of its own at the gate. What
+  the sandbox blocks for it is said in its output, where the agent looks for why it failed. On the host, only as
+  "Launching on the host" says. Its commands get the session's launch environment without what reaches `agent.sock`.
+- **One holder at a time** (`AppRuns::claim`): a name once per checkout of a project, or once per Mac with `once_per =
+  "mac"`. A start that finds its place taken is refused with the holder; `replace` asks the user when the holder is another
+  session's, and stops exactly the run they were told of.
+- **It ends with its session:** the session's task waits for its runs to end before it says the session ended
+  (`Hooks::ending`), so a worker's deletion and the daemon's shutdown wait too. `stop` has 20 s.
+- **After a crash:** `app_runs` in the state database has each live run's `Spec` and its processes (each by its pid and when
+  it started), never its environment. The next start ends them, then runs `stop` with the same folder and variables, its
+  environment and sandbox resolved again, before any session resumes. A sandboxed run's `stop` never runs on the host: when
+  its sandbox can't be resolved, it doesn't run.
+- **Its output** is the last 256 KB, in memory, for its own session's agent: every sandbox can read the daemon's `logs/`.
+- **Shown** in the session's `context` line (`app_runs`), so in the App Runs widget and, for the keyboard, in the session
+  menu. Open is the user's alone (`session.app_run`): the daemon opens the address, or the Mac app of a run on the host.
+  An app the agent built runs outside every sandbox once it's opened, so a sandboxed run's is never opened.
+
+The agent's side is `app_run` on `agent.sock` (`agent/app_runs.rs`) and the pi package's `app-runs` extension, whose tools
+are there only when the project describes a run.
+
+### Launching on the host
+
+One set of rules for what an agent has the daemon launch outside every sandbox: app runs now, and deploying (below) once
+it's built.
+
+1. **The user allowed it,** for one project and exactly what they were shown. No repository, configuration file, or agent
+   can. A kept answer is in the state database (`app_run_host_answers`), beside the trust decisions, and `piton trust
+   reset` forgets both.
+2. **It's trust in the project's agents.** What runs is code from a checkout the agent writes, whatever the command says.
+   The question says so.
+3. **A request names something** configured or built in, never a command, a path to run, or arguments.
+4. **What runs comes from the source's protected configuration,** or Piton's own list, and in the session's own checkout.
+5. **The command gets the launch environment** without the session's token, and is followed and ended by the daemon.
+6. **What exists once per Mac has one holder,** and taking its place is the user's choice.
+
 ### Deploying from a sandbox
 
 Status: planned. Today installs are host-only (`mise run cli:install`, `apps:mac`, `apps:iphone`, `apps:ipad`).
 
 An agent in a sandboxed session may deploy what it built: the daemon, the Mac app, or the iOS app on the iPhone or
-iPad. This doesn't widen what the agent can do: the code it wrote runs on the host once deployed, whoever runs the
-deploy, so a person approving each one adds no safety. What deploying must not do is disrupt work in progress, and
-that's what gates it: the daemon decides when a deploy may take effect, and an agent can't skip that check.
+iPad. It follows "Launching on the host": the user allows a project's agents to deploy once, since a person approving
+each deploy adds no safety (the code the agent wrote runs on the host once deployed, whoever runs the deploy). What
+deploying must not do besides is disrupt work in progress, and that's what gates it: the daemon decides when a deploy may
+take effect, and an agent can't skip that check.
 
 The sandbox keeps every restriction it has. A deploy is a request, and the host does the work:
 

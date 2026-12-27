@@ -9,19 +9,23 @@
 use std::{path::Path, process::Stdio, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use tokio::{io::AsyncReadExt, process::Command, sync::mpsc};
+use tokio::{
+    io::AsyncReadExt,
+    process::{Child, ChildStderr, ChildStdout, Command},
+    sync::mpsc,
+};
 
 use super::socket::{WakeOnDrop, Writer, send};
 use crate::{
     config::CommandPattern,
     daemon::Daemon,
     launch::{Env, sandbox::Policy},
-    processes::{self, AfterExit, Overuse, Process, Registry},
+    processes::{self, AfterExit, Overuse, Process, Registry, Running},
     session::{Holds, SessionCmd, SessionKey},
 };
 
 /// How long output may still arrive after the shell exits, as pi waits for its pipes (`EXIT_STDIO_GRACE_MS`).
-const EXIT_GRACE: Duration = Duration::from_millis(100);
+pub const EXIT_GRACE: Duration = Duration::from_millis(100);
 
 /// A request to run something through the daemon (`agent.sock`, `run`): a bash call or `!` command of a sandboxed
 /// session, or a program code in pi's process asks to run (#407).
@@ -707,14 +711,18 @@ pub enum RunEnd {
     Failed { reason: String },
 }
 
-/// Runs `spec`, sending its output to `events` as it comes, until the shell exits. Dropping the returned future (the
-/// agent stopped waiting), the timeout, and the memory limit stop every process it started.
-pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> RunEnd {
+/// A command that was started. Dropping it stops everything the command started.
+pub struct Started {
+    pub child: Child,
+    pub running: Running,
+    pub stdout: ChildStdout,
+    pub stderr: ChildStderr,
+}
+
+/// Starts `spec`'s command where its runtime says, in a session of its own. Its timeout is the caller's.
+pub fn start(spec: &RunSpec<'_>) -> Result<Started, String> {
     let mut command = match spec.runtime {
-        Runtime::Session(policy) | Runtime::Widened { policy, .. } => match sandboxed(&spec, policy) {
-            Ok(command) => command,
-            Err(reason) => return RunEnd::Failed { reason },
-        },
+        Runtime::Session(policy) | Runtime::Widened { policy, .. } => sandboxed(spec, policy)?,
         // No helper and no policy: the shell or program itself, with the environment the daemon chose for a host run.
         Runtime::Host { .. } => {
             let argv = spec.spawn.argv();
@@ -730,35 +738,48 @@ pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = processes::own_session(&mut command).spawn();
-    let mut child = match child {
-        Ok(child) => child,
-        Err(e) => {
-            return RunEnd::Failed {
-                reason: format!("can't start {program}: {e}"),
-            };
-        }
-    };
-    let Some(root) = child.id().map(|pid| pid as i32) else {
-        return RunEnd::Failed {
-            reason: "it has no pid".into(),
-        };
-    };
+    let mut child = processes::own_session(&mut command)
+        .spawn()
+        .map_err(|e| format!("can't start {program}: {e}"))?;
+    let root = child.id().map(|pid| pid as i32).ok_or("it has no pid")?;
     // The child's pid is its group's and its session's: the call's token is its processes' from now on.
     if let Some(call) = spec.call {
         call.started(root);
     }
-    // Dropped with the run when the agent stops waiting: it stops everything the command started.
-    let mut running = spec.owner.processes.command_started(
+    let running = spec.owner.processes.command_started(
         spec.owner.session,
         spec.owner.command.to_string(),
         root,
         after_exit(spec.runtime),
     );
-    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return RunEnd::Failed {
-            reason: "no output pipes".into(),
-        };
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err("no output pipes".into());
+    };
+    Ok(Started {
+        child,
+        running,
+        stdout,
+        stderr,
+    })
+}
+
+/// A command's exit code: its own, or 128 + the signal that ended it.
+pub fn exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status.code().or_else(|| status.signal().map(|s| 128 + s)).unwrap_or(1)
+}
+
+/// Runs `spec`, sending its output to `events` as it comes, until the shell exits. Dropping the returned future (the
+/// agent stopped waiting), the timeout, and the memory limit stop every process it started.
+pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> RunEnd {
+    let Started {
+        mut child,
+        mut running,
+        mut stdout,
+        mut stderr,
+    } = match start(&spec) {
+        Ok(started) => started,
+        Err(reason) => return RunEnd::Failed { reason },
     };
     let forward = |events: mpsc::UnboundedSender<RunEvent>| {
         move |chunk: &[u8]| {
@@ -808,11 +829,10 @@ pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> 
     };
     let left = running.exited().await;
     match status {
-        Ok(status) => {
-            use std::os::unix::process::ExitStatusExt;
-            let code = status.code().or_else(|| status.signal().map(|s| 128 + s)).unwrap_or(1);
-            RunEnd::Exited { code, left }
-        }
+        Ok(status) => RunEnd::Exited {
+            code: exit_code(status),
+            left,
+        },
         Err(e) => RunEnd::Failed {
             reason: format!("waiting for the command: {e}"),
         },
@@ -837,7 +857,8 @@ fn sandboxed(spec: &RunSpec<'_>, policy: &Policy) -> Result<Command, String> {
     Ok(command)
 }
 
-async fn pump(reader: &mut (impl AsyncReadExt + Unpin), mut send: impl FnMut(&[u8])) {
+/// Hands what `reader` gives to `send` until it closes.
+pub async fn pump(reader: &mut (impl AsyncReadExt + Unpin), mut send: impl FnMut(&[u8])) {
     let mut buf = vec![0u8; 16 * 1024];
     loop {
         match reader.read(&mut buf).await {

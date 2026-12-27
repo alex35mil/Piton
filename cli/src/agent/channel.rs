@@ -588,6 +588,8 @@ pub enum Request {
     UserRequest { op: super::user_request::UserRequestOp },
     /// The agent stops a process one of its commands left running (`processes.rs`).
     ProcessStop { pid: i32 },
+    /// The session's app runs: what the project describes, a start, its output, and what's done to one (`app_runs.rs`).
+    AppRun { op: super::app_runs::AppRunOp },
 }
 
 impl Request {
@@ -630,6 +632,7 @@ impl Request {
             Request::MessageSend(_) => "message_send",
             Request::UserRequest { .. } => "user_request",
             Request::ProcessStop { .. } => "process_stop",
+            Request::AppRun { .. } => "app_run",
         }
     }
 
@@ -696,6 +699,12 @@ impl Request {
             Request::UserRequest { .. } => Asks::Never,
             // Only what the session's own commands started.
             Request::ProcessStop { .. } => Asks::Never,
+            // A start on the host the user doesn't always allow, or in another session's place.
+            Request::AppRun { .. } => Asks::When(super::answer::Offered {
+                narrowest: super::answer::Narrowest::Once,
+                session: false,
+                always: true,
+            }),
         }
     }
 }
@@ -789,6 +798,10 @@ pub enum Authorized {
         session: SessionKey,
         pid: i32,
     },
+    AppRun {
+        session: SessionKey,
+        op: super::app_runs::AppRunOp,
+    },
 }
 
 /// Which callers may send each request: everyone in the session but the launch helper reads facts; only pi's process
@@ -872,6 +885,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::MessageSend(request), Caller::Pi { session }) => Ok(Authorized::MessageSend { session, request }),
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
         (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
+        (Request::AppRun { op }, Caller::Pi { session }) => Ok(Authorized::AppRun { session, op }),
         (
             Request::WorkflowEntityStarted {
                 start,
@@ -1035,6 +1049,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::MessageSend(_)
             | Request::UserRequest { .. }
             | Request::ProcessStop { .. }
+            | Request::AppRun { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
             | Request::SourceUpdate { .. }

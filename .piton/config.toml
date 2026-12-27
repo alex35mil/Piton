@@ -4,6 +4,15 @@ presets = ["swift", "rust", "node"]
 [workers.clone]
 skipped_paths = ["apps/.build/index-build"]
 
+# Piton Dev, this checkout's daemon and Mac app beside the installed Piton (docs/development.md).
+[app_runs.dev]
+start = 'mise run dev ${PITON_SEED:+--seed "$PITON_SEED"}'
+ready = "exit"
+stop = "mise run dev:stop"
+needs_host = true
+once_per = "mac"
+timeout = "20m"
+
 [tools.permissions]
 deny = [
     "read(*mise.local.toml)"

@@ -1,6 +1,7 @@
 //! The task that runs one pi: it owns pi's stdin and stdout and drives the session's models (questions, commands,
 //! the network gate, lifts, the view). Its handlers are split by job, one child module each.
 
+mod app_runs;
 mod asking;
 mod attention;
 mod bash_runs;
@@ -152,9 +153,10 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
     });
 
     let session_tag = spec.policy.as_ref().map(|p| p.tag.clone()).unwrap_or_default();
+    let shell = crate::agent::PiShell::read(&spec.env, &config.paths.home, &spec.workspace.path);
     let commands = spec.commands.map(|policies| commands::Commands {
         policies,
-        shell: crate::agent::PiShell::read(&spec.env, &config.paths.home, &spec.workspace.path),
+        shell: shell.clone(),
         env: spec.env.clone(),
         source: spec.source.clone(),
         checkout: spec.checkout.clone(),
@@ -183,6 +185,9 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         worker_deletes_allowed: false,
         approved: std::collections::HashSet::new(),
         source: spec.source,
+        shell,
+        env: spec.env,
+        app_run_logs: HashMap::new(),
         commands,
         calls: commands::Calls::new(&session_tag),
         process: commands::ProcessBlocks::default(),
@@ -320,6 +325,11 @@ struct SessionTask {
     approved: std::collections::HashSet<String>,
     /// The project's source checkout: where "this project" saves.
     source: PathBuf,
+    /// pi's shell and the launch environment, which the session's app runs get too.
+    shell: crate::agent::PiShell,
+    env: launch::Env,
+    /// Each app run's output, by its sandbox's tag: where what the sandbox blocked for it is said.
+    app_run_logs: HashMap<String, Arc<crate::app_runs::Logs>>,
     /// What approved commands run with: sandboxed sessions only.
     commands: Option<commands::Commands>,
     /// The bash calls pi is running, and whose sandbox each tag is.
@@ -532,7 +542,9 @@ impl SessionTask {
         let keep = self.stderr_tail.len().saturating_sub(STDERR_TAIL);
         self.stderr_tail.drain(..keep);
         let key = lock(&self.shared).key;
-        // Before anyone hears the session ended: a worker deleted right after has nothing running in it.
+        // Before anyone hears the session ended: a worker deleted right after has nothing running in it. The app runs
+        // first, by their own `stop`.
+        (self.hooks.ending)(key).await;
         self.processes.end_session(key).await;
 
         let forced = matches!(
@@ -726,6 +738,11 @@ impl SessionTask {
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
             SessionCmd::StartQuestion { asked } => self.enqueue(Ask::SessionStart(asked)),
             SessionCmd::SourceUpdateQuestion { asked } => self.enqueue(Ask::SourceUpdate(asked)),
+            SessionCmd::AppRunQuestion { asked } => self.enqueue(Ask::AppRun(asked)),
+            SessionCmd::AppRunPlace { host, logs, reply } => {
+                let _ = reply.send(self.app_run_place(host, logs));
+            }
+            SessionCmd::AppRuns(runs) => self.app_runs_changed(runs),
             SessionCmd::Approve { request, reply } => self.approval(request, reply),
             SessionCmd::Save { request, reply } => self.save(request, reply),
             SessionCmd::Told { call, reply } => {

@@ -4515,6 +4515,29 @@ mod tests {
                         from_session: 9,
                         scope: Some("CLAUDE_CODE_OAUTH_TOKEN · ~/.config/fnox/config.toml".into()),
                     }),
+                    app_runs: vec![
+                        crate::app_runs::ShownAppRun {
+                            name: "web".into(),
+                            state: crate::app_runs::State::Ready,
+                            since: 1_793_350_000_000,
+                            host: false,
+                            address: Some("http://localhost:5173".into()),
+                            opens: true,
+                            output: None,
+                        },
+                        crate::app_runs::ShownAppRun {
+                            name: "dev".into(),
+                            state: crate::app_runs::State::Failed {
+                                step: crate::app_runs::Step::Start,
+                                reason: "its command ended with exit code 1".into(),
+                            },
+                            since: 1_793_350_030_000,
+                            host: true,
+                            address: None,
+                            opens: false,
+                            output: Some("error: Piton Dev didn't build".into()),
+                        },
+                    ],
                     environment: Environment {
                         runtime: RuntimeDetails::Sandbox {
                             profile: "standard".into(),
