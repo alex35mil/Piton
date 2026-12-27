@@ -173,6 +173,7 @@ const agentMessages = (c, session) => items(c, session).filter((i) => i.type ===
 async function recordEpic(ctx, rec, task) {
     const epic = await agentRequest(rec.relay, rec.token, {
         type: "workflow_entity_started",
+        start: "new",
         directory: join(ctx.source, ".piton/.local/epics/10-e"),
         owner: { kind: "tracked", item: item(10, "Epic 10") },
         shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -187,6 +188,7 @@ async function recordEpic(ctx, rec, task) {
     assert.equal(planned.type, "relations", JSON.stringify(planned));
     const started = await agentRequest(task.relay, task.token, {
         type: "workflow_entity_started",
+        start: "new",
         directory: join(ctx.source, ".piton/.local/epics/10-e/tasks/11-t"),
         owner: { kind: "tracked", item: item(11, "Task 11") },
         shape: { kind: "task", branch: { name: "11-t", start: "main", target: "main" } },

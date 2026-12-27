@@ -1,13 +1,13 @@
 //! The workers the daemon made (`workers`): each clone by path, with its source, the item it's for, and its base
-//! branch. The daemon writes a row when it creates a worker and removes it when it deletes one; a worker's item and
-//! base are read from here (`project::worker` takes the rows), never from its Git config.
+//! branch. The daemon writes a row when it creates a worker, changes its item when its session becomes a parent's chat,
+//! and removes it when it deletes the worker; a worker's item and base are read from here (`project::worker` takes the rows), never from its Git config.
 
 use std::path::Path;
 
 use rusqlite::{Connection, params};
 
 use super::{StateError, db::State, sqlite};
-use crate::relations::WorkerRow;
+use crate::relations::{TrackerItemId, WorkerRow};
 
 impl State {
     /// Saves a worker, replacing a row for its path (a folder made again after a removal the daemon didn't see).
@@ -26,6 +26,17 @@ impl State {
             )
             .map_err(|source| sqlite(self.path(), source))?;
         Ok(())
+    }
+
+    /// Makes the worker at `path` the one for `item`, whatever it was for. Whether there's a row for it.
+    pub fn set_worker_item(&self, path: &Path, item: &TrackerItemId) -> Result<bool, StateError> {
+        self.conn()
+            .execute(
+                "UPDATE workers SET item = ?2 WHERE path = ?1",
+                params![path.to_string_lossy(), item.to_string()],
+            )
+            .map(|n| n > 0)
+            .map_err(|source| sqlite(self.path(), source))
     }
 
     /// Forgets a worker. Whether there was one.
@@ -85,6 +96,18 @@ mod tests {
             [row("a", Some("github:o/r#1")), row("b", None)]
         );
         assert_eq!(state.workers(Path::new("/p/other")).unwrap(), []);
+        // A worker whose session became a parent's chat is the parent's, whatever it was for.
+        let epic: TrackerItemId = "github:o/r#9".parse().unwrap();
+        for name in ["a", "b"] {
+            let path = PathBuf::from(format!("/p/app.workers/{name}"));
+            assert!(state.set_worker_item(&path, &epic).unwrap());
+        }
+        assert!(!state.set_worker_item(Path::new("/p/app.workers/c"), &epic).unwrap());
+        assert_eq!(
+            state.workers(Path::new("/p/app")).unwrap(),
+            [row("a", Some("github:o/r#9")), row("b", Some("github:o/r#9"))]
+        );
+        state.put_worker(&row("b", None)).unwrap();
         assert!(state.delete_worker(Path::new("/p/app.workers/a")).unwrap());
         assert!(!state.delete_worker(Path::new("/p/app.workers/a")).unwrap());
         assert_eq!(state.workers(Path::new("/p/app")).unwrap(), [row("b", None)]);

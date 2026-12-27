@@ -5,12 +5,13 @@
 
 use std::path::Path;
 
+use super::chats::ParentRecorded;
 use crate::{
     relations::{
-        FoundPart, Kept, ParentRecord, Phase, PhaseRead, PullRequestFacts, PullRequestView, RelationError, Repository,
-        SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase,
-        WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef,
-        WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        FoundPart, Kept, ParentKind, ParentRecord, Phase, PhaseRead, PullRequestFacts, PullRequestView, RelationError,
+        Repository, SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView,
+        WorkBase, WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner,
+        WorkflowEntityRef, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
     },
     session::{
         SessionKey,
@@ -22,29 +23,31 @@ use crate::{
 type Result<T> = std::result::Result<T, RelationError>;
 
 impl super::Daemon {
-    /// An entity started in `source` by `session`, which takes its item up. A Task started as a parent (its plan lists
-    /// subtasks) moves its session into its chat.
+    /// An entity started in `source` by `session`, which takes its item up. A session that starts an Epic or a parent
+    /// Task becomes its chat's (`start` says whether it does, `chats/parents.rs`).
     pub fn workflow_entity_started(
+        self: &std::sync::Arc<Self>,
+        source: &Path,
+        facts: &WorkflowEntityFacts,
+        start: WorkflowEntityStart,
+        session: SessionKey,
+    ) -> Result<WorkflowEntityView> {
+        let before = self.entity_kind(source, &facts.owner);
+        let view = lock(&self.state).start_workflow_entity(source, facts, session, now_ms())?;
+        self.became_parent(source, facts, before, ParentRecorded::Started(start), session);
+        Ok(view)
+    }
+
+    /// `session` changed a recorded entity's facts. One whose Task became a parent, or an Epic, becomes its chat's.
+    pub fn workflow_entity_changed(
         self: &std::sync::Arc<Self>,
         source: &Path,
         facts: &WorkflowEntityFacts,
         session: SessionKey,
     ) -> Result<WorkflowEntityView> {
         let before = self.entity_kind(source, &facts.owner);
-        let view = lock(&self.state).start_workflow_entity(source, facts, session, now_ms())?;
-        self.became_parent(source, &facts.owner, before, facts.shape.kind());
-        Ok(view)
-    }
-
-    /// A recorded entity's facts changed. A Task that became a parent moves its session into its chat.
-    pub fn workflow_entity_changed(
-        self: &std::sync::Arc<Self>,
-        source: &Path,
-        facts: &WorkflowEntityFacts,
-    ) -> Result<WorkflowEntityView> {
-        let before = self.entity_kind(source, &facts.owner);
         let view = lock(&self.state).change_workflow_entity(source, facts)?;
-        self.became_parent(source, &facts.owner, before, facts.shape.kind());
+        self.became_parent(source, facts, before, ParentRecorded::Changed, session);
         Ok(view)
     }
 
@@ -60,26 +63,29 @@ impl super::Daemon {
         }
     }
 
-    /// A tracked Task recorded as a parent now, and not before: its session moves into its chat.
+    /// A tracked item `session` recorded as an Epic's or a parent Task's now, and not before (`before` is its recorded
+    /// kind then; a converted Linear Task's Project had none): the session moves into the parent's chat.
     fn became_parent(
         self: &std::sync::Arc<Self>,
         source: &Path,
-        owner: &WorkflowEntityOwner,
+        facts: &WorkflowEntityFacts,
         before: Option<WorkflowEntityKind>,
-        now: WorkflowEntityKind,
+        recorded: ParentRecorded,
+        session: SessionKey,
     ) {
-        let WorkflowEntityOwner::Tracked { item } = owner else {
+        let WorkflowEntityOwner::Tracked { item } = &facts.owner else {
             return;
         };
-        match (before, now) {
-            (Some(WorkflowEntityKind::Task) | None, WorkflowEntityKind::ParentTask) => {
-                self.task_became_parent(source, item)
-            }
-            (
-                Some(WorkflowEntityKind::Task | WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask) | None,
+        let kind = match (before, facts.shape.kind()) {
+            (Some(WorkflowEntityKind::Task) | None, WorkflowEntityKind::Epic) => ParentKind::Epic,
+            (Some(WorkflowEntityKind::Task) | None, WorkflowEntityKind::ParentTask) => ParentKind::Task,
+            (Some(WorkflowEntityKind::Task) | None, WorkflowEntityKind::Task)
+            | (
+                Some(WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask),
                 WorkflowEntityKind::Task | WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask,
-            ) => {}
-        }
+            ) => return,
+        };
+        self.move_into_parent_chat(source, item, kind, recorded, session);
     }
 
     /// A started entity's workflow state, over the revision the tool read.

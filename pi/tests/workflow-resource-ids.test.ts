@@ -67,20 +67,24 @@ async function fixture() {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "workflow-resourceIds-")))
     const directory = path.join(root, ".piton/.local/tasks", entity)
     fs.mkdirSync(directory, { recursive: true })
-    await startEntity(directory, {
-        entity: "task",
-        slug: "example",
-        title: "Example",
-        kind: "chore",
-        parent: { kind: "none" },
-        branch: { state: "ready", name: "7-example", start: "main", target: "main", source: "generated" },
-        tracker: {
-            provider: "github",
-            repository,
-            external: { issueNumber: 7 },
-            planComment: { state: "unpublished" },
+    await startEntity(
+        directory,
+        {
+            entity: "task",
+            slug: "example",
+            title: "Example",
+            kind: "chore",
+            parent: { kind: "none" },
+            branch: { state: "ready", name: "7-example", start: "main", target: "main", source: "generated" },
+            tracker: {
+                provider: "github",
+                repository,
+                external: { issueNumber: 7 },
+                planComment: { state: "unpublished" },
+            },
         },
-    })
+        { kind: "new" },
+    )
     const stored = async () => (await readEntity(directory)).resourceIds
     return { root, directory, stored, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
 }

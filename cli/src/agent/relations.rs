@@ -13,7 +13,8 @@ use crate::{
     relations::{
         Lifecycle, Phase, PullRequestFacts, PullRequestView, RelationError, RelationRefusal, Repository, Source,
         TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkflowEntityFacts, WorkflowEntityOwner,
-        WorkflowEntityRef, WorkflowEntityShape, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView,
+        WorkflowState,
     },
     session::{SessionKey, context::PullState},
 };
@@ -54,7 +55,10 @@ pub enum ByRequest {
 /// What a session's workflow tools ask about relations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelationRequest {
-    WorkflowEntityStarted(WorkflowEntityRequest),
+    WorkflowEntityStarted {
+        entity: WorkflowEntityRequest,
+        start: WorkflowEntityStart,
+    },
     WorkflowEntityChanged(WorkflowEntityRequest),
     WorkflowEntityWorkflow {
         directory: PathBuf,
@@ -191,7 +195,7 @@ impl Checkouts {
 /// and the session list read again.
 pub fn serve(daemon: &std::sync::Arc<Daemon>, session: SessionKey, request: RelationRequest) -> RelationAnswer {
     let effect = match &request {
-        RelationRequest::WorkflowEntityStarted(_)
+        RelationRequest::WorkflowEntityStarted { .. }
         | RelationRequest::WorkflowEntityChanged(_)
         | RelationRequest::WorkflowEntityWorkflow { .. }
         | RelationRequest::PlanPublished { .. }
@@ -250,12 +254,12 @@ fn answer(
     };
     let refused = |refusal: RelationRefusal| RelationAnswer::from(RelationError::from(refusal));
     match request {
-        RelationRequest::WorkflowEntityStarted(request) => match checkouts.workflow_entity(request) {
-            Ok(facts) => workflow_entity(daemon.workflow_entity_started(&source, &facts, session)),
+        RelationRequest::WorkflowEntityStarted { entity, start } => match checkouts.workflow_entity(entity) {
+            Ok(facts) => workflow_entity(daemon.workflow_entity_started(&source, &facts, start, session)),
             Err(refusal) => refused(refusal),
         },
         RelationRequest::WorkflowEntityChanged(request) => match checkouts.workflow_entity(request) {
-            Ok(facts) => workflow_entity(daemon.workflow_entity_changed(&source, &facts)),
+            Ok(facts) => workflow_entity(daemon.workflow_entity_changed(&source, &facts, session)),
             Err(refusal) => refused(refusal),
         },
         RelationRequest::WorkflowEntityWorkflow {

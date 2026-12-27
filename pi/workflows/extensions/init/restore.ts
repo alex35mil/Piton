@@ -205,7 +205,7 @@ export async function restoreEpic(cwd: string, input: RestoreEpicInput, tools: M
         fs.writeFileSync(path.join(directory, LOCAL_NOTES_FILE), "# Notes\n")
         writeTextAtomically(path.join(directory, "epic.md"), plan.source)
         // The daemon records the Epic and its published plan, as on the machine that started it.
-        await startEntity(directory, status)
+        await startEntity(directory, status, { kind: "restored" })
         const url = publishedPlanUrl(tracker)
         if (url) await entityRelations(directory).planPublished(directory, url)
         await readEntityStatus(directory)

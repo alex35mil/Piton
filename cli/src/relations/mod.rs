@@ -28,7 +28,7 @@ pub use self::{
     workflow_entity::{
         ChildView, FoundPart, OwnerView, ParentView, Part, PartsRead, PullRequestFacts, PullRequestView, Repository,
         WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape,
-        WorkflowEntityState, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        WorkflowEntityStart, WorkflowEntityState, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
     },
 };
 

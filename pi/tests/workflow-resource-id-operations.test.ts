@@ -131,7 +131,7 @@ async function fixture() {
         },
         forge: { provider: "github", repository: repo, head: prScope.head, target: prScope.target },
     }
-    await startEntity(directory, metadata as EntityStatus)
+    await startEntity(directory, metadata as EntityStatus, { kind: "new" })
     /** Replaces the Task's status, as a tool's write would. */
     const write = (status: Record<string, unknown>) => writeEntityStatus(directory, status as EntityStatus)
     // A saved final review round as the review tool leaves it.
@@ -594,18 +594,22 @@ describe("resource ID operations", () => {
             )
             const epicDir = path.join(f.root, ".piton/.local/epics/9-rollout")
             fs.mkdirSync(epicDir, { recursive: true })
-            await startEntity(epicDir, {
-                slug: "rollout",
-                title: "Rollout",
-                entity: "epic",
-                base: "main",
-                tracker: {
-                    provider: "github",
-                    repository: repo,
-                    external: { issueNumber: 9 },
-                    planComment: { state: "unpublished" },
+            await startEntity(
+                epicDir,
+                {
+                    slug: "rollout",
+                    title: "Rollout",
+                    entity: "epic",
+                    base: "main",
+                    tracker: {
+                        provider: "github",
+                        repository: repo,
+                        external: { issueNumber: 9 },
+                        planComment: { state: "unpublished" },
+                    },
                 },
-            })
+                { kind: "new" },
+            )
             await assert.rejects(
                 beginPullRequestCreation(f.root, epicDir, {}, mcpTools),
                 /this Epic has no umbrella branch/,
@@ -613,21 +617,25 @@ describe("resource ID operations", () => {
             // A parent Task without an umbrella branch has nothing to deliver either: its subtasks deliver.
             const parentDir = path.join(f.root, ".piton/.local/tasks/8-split")
             fs.mkdirSync(parentDir, { recursive: true })
-            await startEntity(parentDir, {
-                slug: "split",
-                title: "Split",
-                entity: "parentTask",
-                kind: "feature",
-                parent: { kind: "none" },
-                tracker: {
-                    provider: "github",
-                    repository: repo,
-                    external: { issueNumber: 8 },
-                    planComment: { state: "unpublished" },
+            await startEntity(
+                parentDir,
+                {
+                    slug: "split",
+                    title: "Split",
+                    entity: "parentTask",
+                    kind: "feature",
+                    parent: { kind: "none" },
+                    tracker: {
+                        provider: "github",
+                        repository: repo,
+                        external: { issueNumber: 8 },
+                        planComment: { state: "unpublished" },
+                    },
+                    base: "main",
+                    accepted: { relation: "none", tasks: [] },
                 },
-                base: "main",
-                accepted: { relation: "none", tasks: [] },
-            })
+                { kind: "new" },
+            )
             await assert.rejects(
                 beginPullRequestCreation(f.root, parentDir, {}, mcpTools),
                 /this parent Task has no umbrella branch/,
@@ -888,7 +896,7 @@ describe("resource ID operations", () => {
                     planComment: { state: "unpublished" },
                 },
             }
-            await startEntity(epicDir, epic as EntityStatus)
+            await startEntity(epicDir, epic as EntityStatus, { kind: "new" })
             // Like a Task, a new PR needs the parent's finished final review.
             await assert.rejects(
                 beginPullRequestCreation(f.root, epicDir, { evidence: issueRead("Rollout", 9) }, mcpTools),

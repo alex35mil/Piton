@@ -24,7 +24,7 @@ async function project(): Promise<string> {
     for (const [directory, status] of Object.entries(fixture.entities)) {
         const absolute = path.join(root, ".piton/.local", directory)
         fs.mkdirSync(absolute, { recursive: true })
-        await startEntity(absolute, status)
+        await startEntity(absolute, status, { kind: "new" })
     }
     return root
 }

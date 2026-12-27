@@ -99,6 +99,20 @@ pub enum WorkflowEntityState {
 #[serde(transparent)]
 pub struct WorkflowState(pub serde_json::Map<String, serde_json::Value>);
 
+/// How a workflow tool started an entity in its session: what tells the session that works on it from one that only
+/// needed its record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowEntityStart {
+    /// New work.
+    New,
+    /// Rebuilt from its tracker item and published plan, on a machine that doesn't have it: also by a child's session,
+    /// whose start needs its parent's record.
+    Restored,
+    /// Already recorded: the session goes on with it.
+    Resumed,
+}
+
 /// A started entity's facts, as a workflow tool reports them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowEntityFacts {

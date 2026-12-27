@@ -16,7 +16,7 @@ use std::{
 pub(in crate::daemon) use history::EarlierMessages;
 pub use list::ChatEntry;
 pub(in crate::daemon) use list::chat_name;
-pub(in crate::daemon) use parents::{ItemStart, ParentItem};
+pub(in crate::daemon) use parents::{ItemStart, ParentItem, ParentRecorded};
 use serde::Serialize;
 use serde_json::{Value, json};
 

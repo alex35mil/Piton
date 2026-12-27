@@ -13,6 +13,7 @@ import { readEntity, readEntityStatus } from "../workflows/extensions/__lib/enti
 import { entityRelations } from "../workflows/extensions/__lib/entity-record.ts"
 import { prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
 import { startEpic, type StartEpic, type StartEpicInput } from "../workflows/extensions/init/start-epic.ts"
+import { fakeDaemon } from "./fake-daemon.ts"
 import { fixtureCatalog, workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 import { kindLabelNames, kindLabels, linearKindGroup, linearPhases, phaseValues } from "./workflow-phase-fixtures.ts"
 import { githubIssueRead } from "./workflow-issue-reads-fixture.ts"
@@ -178,6 +179,9 @@ describe("start_epic", () => {
         )
         assert.deepEqual(result.next[2].arguments.assignees, ["alex"])
         assert.deepEqual(result.next[2].arguments.labels, [kindLabelNames.epic])
+        // It's new work: the daemon makes this session the Epic's chat's.
+        const started = fakeDaemon.source(cwd).requests.find((request) => request.type === "workflow_entity_started")
+        assert.equal(started?.start, "new")
         // Its In Progress and Planning are kept as intent at once.
         const view = await entityRelations(path.join(cwd, result.directory)).byDirectory(
             path.join(cwd, result.directory),

@@ -492,9 +492,10 @@ pub enum Request {
     },
     /// A form the agent or other code in pi's process asks the user to fill in (`form.rs`).
     Form(super::form::FormRequest),
-    /// A workflow entity started in this session (`relations.rs`): the session takes its item up.
+    /// A workflow entity started in this session (`relations.rs`): the session takes its item up, and `start` says how.
     /// It carries the entity's workflow state, and the revision read when the entity is already started.
     WorkflowEntityStarted {
+        start: crate::relations::WorkflowEntityStart,
         directory: std::path::PathBuf,
         owner: crate::relations::WorkflowEntityOwner,
         shape: crate::relations::WorkflowEntityShape,
@@ -873,6 +874,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
         (
             Request::WorkflowEntityStarted {
+                start,
                 directory,
                 owner,
                 shape,
@@ -883,8 +885,8 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             Caller::Pi { session },
         ) => Ok(Authorized::Relation {
             session,
-            request: super::relations::RelationRequest::WorkflowEntityStarted(
-                super::relations::WorkflowEntityRequest {
+            request: super::relations::RelationRequest::WorkflowEntityStarted {
+                entity: super::relations::WorkflowEntityRequest {
                     directory,
                     owner,
                     shape,
@@ -893,7 +895,8 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
                     revision,
                     from: None,
                 },
-            ),
+                start,
+            },
         }),
         (
             Request::WorkflowEntityChanged {
@@ -1256,7 +1259,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"worker_delete","path":"/p/r.workers/x"}}"#,
             r#"{"token":"t","request":{"type":"source_update","branch":"main"}}"#,
             r#"{"token":"t","request":{"type":"changed","server":"github"}}"#,
-            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/p/.piton/.local/tasks/1-x","owner":{"kind":"tracked","item":{"id":"github:o/r#1","title":"X"}},"shape":{"kind":"task","branch":{"name":"1-x","start":"main","target":"main"}},"workflow":{"kind":"feature"}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_started","start":"new","directory":"/p/.piton/.local/tasks/1-x","owner":{"kind":"tracked","item":{"id":"github:o/r#1","title":"X"}},"shape":{"kind":"task","branch":{"name":"1-x","start":"main","target":"main"}},"workflow":{"kind":"feature"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_changed","directory":"/p/.piton/.local/tasks/1-x","owner":{"kind":"local","title":"X"},"shape":{"kind":"parent_task","branches":{"base":"main","relation":"none"}},"parent":"github:o/r#9","workflow":{},"revision":3}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_workflow","directory":"/p/.piton/.local/tasks/1-x","revision":3,"workflow":{"kind":"chore"}}}"#,
             r#"{"token":"t","request":{"type":"plan_published","directory":"/p/.piton/.local/tasks/1-x","url":"https://u"}}"#,
@@ -1443,10 +1446,12 @@ mod tests {
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"approved"}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"r","number":2,"state":"open"}}"#,
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"},"x":1}}"#,
-            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"epic","branch":{"name":"a","start":"b","target":"c"}},"workflow":{}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_started","start":"new","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"epic","branch":{"name":"a","start":"b","target":"c"}},"workflow":{}}}"#,
+            // A start says how the entity started.
+            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}},"workflow":{}}}"#,
             // The workflow state is an object, and every started entity carries one.
-            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}},"workflow":[1]}}"#,
-            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_started","start":"new","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}},"workflow":[1]}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_started","start":"new","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_workflow","directory":"/d","workflow":{}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entities","x":1}}"#,
             r#"{"token":"t","request":{"type":"children_planned","parent":"github:o/r#1","children":[{"id":"x","title":"T"}]}}"#,

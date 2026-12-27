@@ -163,7 +163,7 @@ async function writeEntity(
               }),
         tracker,
     }
-    await startEntity(path.join(cwd, directory), metadata as EntityStatus)
+    await startEntity(path.join(cwd, directory), metadata as EntityStatus, { kind: "new" })
     return directory
 }
 

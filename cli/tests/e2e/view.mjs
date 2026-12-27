@@ -1952,6 +1952,7 @@ const tests = {
         const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
         const recorded = await agentRequest(relay, token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.ws, ".piton/.local/epics/40-e"),
             owner: { kind: "tracked", item },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -2532,6 +2533,7 @@ const tests = {
         const taskDir = join(repo, ".piton/.local/tasks/12-fix-login-flow");
         const started = await agentRequest(pi.relay, pi.token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: taskDir,
             owner: { kind: "tracked", item },
             shape: { kind: "task", branch: { name: "12-fix-login-flow", start: "main", target: "main" } },
