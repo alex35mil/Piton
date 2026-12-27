@@ -55,13 +55,15 @@ public struct RootView: View {
             })
     }
 
-    /// The sidebar is hidden while the Inspector shows: it takes the whole window. Hiding it by hand, otherwise, stays the
+    /// The sidebar is hidden while the Inspector shows, or the Review Panel covers the window: they take all of it. Hiding it by hand, otherwise, stays the
     /// user's.
     private var columns: Binding<NavigationSplitViewVisibility> {
         Binding(
-            get: { actions.inspector == nil ? sidebarColumns : .detailOnly },
-            set: { visibility in if actions.inspector == nil { sidebarColumns = visibility } })
+            get: { takenWhole ? .detailOnly : sidebarColumns },
+            set: { visibility in if !takenWhole { sidebarColumns = visibility } })
     }
+
+    private var takenWhole: Bool { actions.inspector != nil || actions.reviewPanelCovers }
 
     @State private var sidebarColumns = NavigationSplitViewVisibility.automatic
 

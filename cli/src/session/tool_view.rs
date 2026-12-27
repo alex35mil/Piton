@@ -12,6 +12,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::previews::{PreviewId, RevisionNumber};
+
 /// A view the apps know, matched exhaustively.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -20,6 +22,14 @@ pub enum ToolView {
     Review {
         findings: Vec<ReviewFinding>,
         signoff: Signoff,
+    },
+    /// A revision of a preview the agent showed (the `show_mockup` tool's): the apps open it in the Review Panel.
+    Preview {
+        preview: PreviewId,
+        revision: RevisionNumber,
+        title: String,
+        /// Its variants' names, in order.
+        variants: Vec<String>,
     },
 }
 
@@ -82,7 +92,9 @@ mod tests {
     fn a_review_view_is_read_from_pi_and_sent_snake_case() {
         let details = json!({"view": {"type": "review", "findings": [finding()], "signoff": "blocked"}});
         let view = ToolView::of(Some(&details)).unwrap();
-        let ToolView::Review { findings, signoff } = &view;
+        let ToolView::Review { findings, signoff } = &view else {
+            panic!("review")
+        };
         assert_eq!(*signoff, Signoff::Blocked);
         assert_eq!(findings[0].severity, Severity::Blocking);
         assert_eq!(findings[0].user_decision, None);
@@ -97,6 +109,27 @@ mod tests {
             panic!("review")
         };
         assert_eq!(findings[0].user_decision.as_deref(), Some("Pick one"));
+    }
+
+    #[test]
+    fn a_preview_view_names_its_revision() {
+        let shown =
+            json!({"type": "preview", "preview": 3, "revision": 2, "title": "Settings", "variants": ["Cards", "List"]});
+        let view = ToolView::of(Some(&json!({"view": shown}))).unwrap();
+        assert_eq!(
+            view,
+            ToolView::Preview {
+                preview: 3,
+                revision: 2,
+                title: "Settings".into(),
+                variants: vec!["Cards".into(), "List".into()]
+            }
+        );
+        assert_eq!(serde_json::to_value(&view).unwrap(), shown);
+        assert_eq!(
+            ToolView::of(Some(&json!({"view": {"type": "preview", "title": "Settings"}}))),
+            None
+        );
     }
 
     #[test]

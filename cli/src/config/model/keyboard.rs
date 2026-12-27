@@ -174,6 +174,7 @@ pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
     ("diagram", None),
     ("explorer", None),
     ("changes", None),
+    ("review_panel", None),
     ("search", None),
     ("session_picker", Some("picker")),
     ("project_picker", Some("picker")),
@@ -198,6 +199,7 @@ pub const CONTEXTS: &[&str] = &[
     "diagram",
     "explorer",
     "changes",
+    "review_panel",
     "search",
     "session_picker",
     "project_picker",
@@ -301,6 +303,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     (
         "app.open_changes",
         "Opens the explorer on the unstaged and staged changes in the shown session's checkout.",
+    ),
+    (
+        "app.toggle_review_panel",
+        "Opens the Review Panel on the newest mockup the shown session's agent made, or closes it.",
     ),
     ("app.open_command_palette", "Opens the command palette."),
     (
@@ -604,6 +610,63 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ("changes.scroll_lines_up", "Scrolls the open changes up 15 lines."),
     ("changes.scroll_lines_down", "Scrolls the open changes down 15 lines."),
     ("changes.copy", "Copies the open changes."),
+    (
+        "review_panel.close",
+        "While the Review Panel covers the window: puts it back beside the conversation where it fits, else closes it.",
+    ),
+    (
+        "review_panel.toggle_full_window",
+        "Gives the Review Panel the whole window, or puts it back beside the conversation.",
+    ),
+    (
+        "review_panel.toggle_focus",
+        "Moves the keyboard focus into the open mockup, or back out of it.",
+    ),
+    (
+        "review_panel.select_next_variant",
+        "Shows the open mockup's next variant.",
+    ),
+    (
+        "review_panel.select_previous_variant",
+        "Shows the open mockup's previous variant.",
+    ),
+    (
+        "review_panel.select_newer_revision",
+        "Shows the open mockup's next newer revision.",
+    ),
+    (
+        "review_panel.select_older_revision",
+        "Shows the open mockup's next older revision.",
+    ),
+    ("review_panel.select_next_mockup", "Shows the session's next mockup."),
+    (
+        "review_panel.select_previous_mockup",
+        "Shows the session's previous mockup.",
+    ),
+    (
+        "review_panel.show_panel_size",
+        "Shows the mockup at the Review Panel's own size.",
+    ),
+    (
+        "review_panel.show_wide_size",
+        "Shows the mockup at a wide screen's size (1440 by 900).",
+    ),
+    (
+        "review_panel.show_tablet_size",
+        "Shows the mockup at a tablet's size (820 by 1180).",
+    ),
+    (
+        "review_panel.show_mobile_size",
+        "Shows the mockup at a phone's size (390 by 844).",
+    ),
+    (
+        "review_panel.widen",
+        "Makes the Review Panel wider beside the conversation.",
+    ),
+    (
+        "review_panel.narrow",
+        "Makes the Review Panel narrower beside the conversation.",
+    ),
     (
         "floating_panel.open_in_window",
         "In the floating panel: shows what it has in the window instead.",

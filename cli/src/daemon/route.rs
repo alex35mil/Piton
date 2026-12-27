@@ -582,12 +582,20 @@ impl Daemon {
         }
     }
 
-    /// Removes a session's record and draft.
+    /// Removes a session's record, draft, and previews.
     pub(super) fn forget(&self, key: SessionKey) -> Result<()> {
         let mut records = lock(&self.records.records);
-        lock(&self.state).delete_session(key)?;
+        let pages = {
+            let state = lock(&self.state);
+            let pages = state.session_preview_folders(key)?;
+            state.delete_session(key)?;
+            pages
+        };
         records.remove(&key);
         drop(records);
+        for folder in &pages {
+            self.preview_files.remove(folder);
+        }
         if let Some(draft) = self.drafts.of_session(key) {
             self.drop_draft(&draft.key)?;
         }
@@ -616,6 +624,7 @@ impl Daemon {
         let current = self.current_tracker_items();
         let unread = self.unread_sessions();
         let mut flags = self.shown_flags();
+        let previews = self.preview_marks();
         let drafts = self.drafts.all();
         let draft_of = |key: SessionKey| {
             drafts
@@ -641,6 +650,7 @@ impl Daemon {
                 entry.messages_waiting = waiting.total;
                 entry.unread = unread.contains(&r.key);
                 entry.flag = flags.remove(&r.key);
+                entry.previews = previews.get(&r.key).copied();
                 match self.session_deletion(r) {
                     Some(DeletionState::Deleting | DeletionState::Clearing) => {
                         entry.state = session::ListedState::Deleting

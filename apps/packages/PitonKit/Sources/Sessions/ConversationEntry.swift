@@ -47,6 +47,26 @@ public struct ToolRun: Sendable, Hashable, Identifiable {
     public private(set) var calls: [ToolDisplay]
     /// The silent agent messages it took in, oldest first.
     public private(set) var messages: [ItemID]
+    /// The previews its calls showed, a script's too, in order: each in the last revision the run showed of it.
+    public var previews: [ShownPreview] {
+        var shown: [ShownPreview] = []
+        func add(_ view: ToolView?) {
+            switch view {
+            case .preview(let preview):
+                shown.removeAll { $0.preview == preview.preview }
+                shown.append(preview)
+            case .review, nil: break
+            }
+        }
+        for call in calls {
+            add(call.item.view)
+            switch call.item.kind {
+            case .codemode(_, let nested): for call in nested { add(call.view) }
+            case .read, .bash, .edit, .write, .other: break
+            }
+        }
+        return shown
+    }
     /// How many calls failed.
     public private(set) var failed: Int
     /// The call it shows collapsed: the newest one pending or running, else the last.
@@ -141,12 +161,13 @@ public struct ToolRunSummary: Sendable, Hashable {
         duration = known.isEmpty ? nil : known.reduce(0, +)
         let actions = calls.flatMap(\.item.actions)
         enum Key: Hashable {
-            case read, ran, edited, searched, fetched, reviewed, used
+            case read, ran, edited, searched, fetched, reviewed, showed, used
             case called(String)
         }
         var order: [Key] = []
         var counts: [Key: Int] = [:]
         var files: [String] = []
+        var titles: [String] = []
         var tools: [String] = []
         // The last review's signoff: what the reviews came to. Set with the `reviewed` key, so it's there for its clause.
         var signoff = ReviewSignoff.approved
@@ -164,6 +185,9 @@ public struct ToolRunSummary: Sendable, Hashable {
             case .reviewed(let said):
                 signoff = said
                 key = .reviewed
+            case .showed(let title):
+                if !titles.contains(title) { titles.append(title) }
+                key = .showed
             case .used(let tool):
                 if !tools.contains(tool) { tools.append(tool) }
                 key = .used
@@ -191,6 +215,7 @@ public struct ToolRunSummary: Sendable, Hashable {
                 case .approved: return "Review: approved"
                 case .blocked: return "Review: blocked"
                 }
+            case .showed: return "Showed \(names(titles))"
             case .used: return "Used \(names(tools))"
             }
         }

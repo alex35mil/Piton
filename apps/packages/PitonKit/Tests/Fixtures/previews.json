@@ -1,0 +1,58 @@
+{
+  "previews": [
+    {
+      "id": 3,
+      "title": "Settings page",
+      "seen": 1,
+      "revisions": [
+        {
+          "number": 1,
+          "at": 1700000000000,
+          "variants": [
+            {
+              "name": "Cards",
+              "content": {
+                "kind": "page"
+              }
+            }
+          ]
+        },
+        {
+          "number": 2,
+          "at": 1700000060000,
+          "variants": [
+            {
+              "name": "Cards",
+              "content": {
+                "kind": "page"
+              }
+            },
+            {
+              "name": "List",
+              "content": {
+                "kind": "page"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "page": {
+    "data": "PHA+SGk8L3A+"
+  },
+  "view": {
+    "type": "preview",
+    "preview": 3,
+    "revision": 2,
+    "title": "Settings page",
+    "variants": [
+      "Cards",
+      "List"
+    ]
+  },
+  "action": {
+    "type": "showed",
+    "title": "Settings page"
+  }
+}

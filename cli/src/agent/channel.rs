@@ -588,6 +588,8 @@ pub enum Request {
     UserRequest { op: super::user_request::UserRequestOp },
     /// The agent stops a process one of its commands left running (`processes.rs`).
     ProcessStop { pid: i32 },
+    /// The agent shows the user a preview, for them to open (`previews.rs`).
+    PreviewShow(crate::previews::Shown),
 }
 
 impl Request {
@@ -630,6 +632,7 @@ impl Request {
             Request::MessageSend(_) => "message_send",
             Request::UserRequest { .. } => "user_request",
             Request::ProcessStop { .. } => "process_stop",
+            Request::PreviewShow(_) => "preview_show",
         }
     }
 
@@ -696,6 +699,8 @@ impl Request {
             Request::UserRequest { .. } => Asks::Never,
             // Only what the session's own commands started.
             Request::ProcessStop { .. } => Asks::Never,
+            // The user opens it, or doesn't.
+            Request::PreviewShow(_) => Asks::Never,
         }
     }
 }
@@ -789,6 +794,10 @@ pub enum Authorized {
         session: SessionKey,
         pid: i32,
     },
+    PreviewShow {
+        session: SessionKey,
+        shown: crate::previews::Shown,
+    },
 }
 
 /// Which callers may send each request: everyone in the session but the launch helper reads facts; only pi's process
@@ -872,6 +881,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::MessageSend(request), Caller::Pi { session }) => Ok(Authorized::MessageSend { session, request }),
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
         (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
+        (Request::PreviewShow(shown), Caller::Pi { session }) => Ok(Authorized::PreviewShow { session, shown }),
         (
             Request::WorkflowEntityStarted {
                 start,
@@ -1035,6 +1045,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::MessageSend(_)
             | Request::UserRequest { .. }
             | Request::ProcessStop { .. }
+            | Request::PreviewShow(_)
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
             | Request::SourceUpdate { .. }
@@ -1275,6 +1286,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"form","owner":"run","form":{"title":"Which?","asker":"agent"}}}"#,
             r#"{"token":"t","request":{"type":"save","title":"Save?","asker":{"kind":"extension"},"files":[{"path":"/p","content":""}]}}"#,
             r#"{"token":"t","request":{"type":"session_retry","session":7}}"#,
+            r#"{"token":"t","request":{"type":"preview_show","title":"T","variants":[{"name":"A","content":{"kind":"page","html":"<p>"}}]}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
@@ -1336,6 +1348,8 @@ mod tests {
                 // As for protected files: a save can write them.
                 [true, false, false, false],
                 // Only pi's process retries a session.
+                [true, false, false, false],
+                // Only pi's process shows a preview: its tool reads the files.
                 [true, false, false, false],
             ]
         );

@@ -22,6 +22,15 @@ public final class ActionHandler {
             pruneFinders()
         }
     }
+    /// The Review Panels left open, by session: a session's comes back with it, until it's closed or the app quits.
+    private var reviewPanels: [SessionKey: PreviewPanelModel] = [:]
+    /// The width the user gave the Review Panel on this device, whatever room there is now.
+    private(set) var reviewPanelWidth =
+        UserDefaults.standard.object(forKey: ActionHandler.reviewPanelWidthKey) as? Double ?? PreviewPanelWidth.standard
+    private static let reviewPanelWidthKey = "review_panel.width"
+    /// How wide the Review Panel is beside the conversation, as the layout last measured (`SessionLayout`); nil where it
+    /// doesn't fit there, and takes the whole window.
+    var reviewPanelBeside: Double?
     /// The Inspector over the whole window, while one is open: one part of the selected session, looked into on its own
     /// (`RootView` shows it and hides the sidebar).
     var inspector: SessionInspector? {
@@ -151,11 +160,18 @@ public final class ActionHandler {
     var screenUncovered: Bool { modals.isClear(above: floatingModal) }
 
     /// Whether the screen a view is in (`inModal`: the modal it's inside, nil for the window's own) is in front: nothing
-    /// is open over it. The window's own screen isn't while the floating panel or the Inspector is open.
-    func isFront(_ inModal: UUID?) -> Bool { modals.isClear(above: inModal) && (inModal != nil || inspector == nil) }
+    /// is open over it. The window's own screen isn't while the floating panel or the Inspector is open, or the Review Panel
+    /// covers it.
+    func isFront(_ inModal: UUID?) -> Bool {
+        modals.isClear(above: inModal) && (inModal != nil || (inspector == nil && !reviewPanelCovers))
+    }
 
     init(store: Store) {
         self.store = store
+        switch store.device {
+        case .mac, .ipad: reviewPanelBeside = reviewPanelWidth
+        case .iphone: reviewPanelBeside = nil
+        }
     }
 
     var keymap: Keymap { store.keymap }
@@ -163,6 +179,15 @@ public final class ActionHandler {
     /// From `app` to the focused context. While the Inspector shows, its context is the path's whatever keyboard focus
     /// says (it has nothing to focus, and the hidden session's views mustn't take its keys).
     var path: [KeymapContext] {
+        // The Review Panel over the window, as the Inspector; or the focus in its mockup, which takes what's typed.
+        if modals.isEmpty, reviewPanelCovers || mockupFocused { return KeymapContext.reviewPanel.path }
+        let path = pathInFront
+        guard modals.isEmpty, reviewPanel != nil else { return path }
+        // Beside the conversation: around it, so the conversation's own keys and the prompt box's win.
+        return [.app, .reviewPanel] + path.filter { $0 != .app }
+    }
+
+    private var pathInFront: [KeymapContext] {
         if let answering {
             let around: [KeymapContext] = answering.place.modal == nil ? [.app] : [.app, .floatingPanel]
             return around + [.conversation, .question] + (answering.open.isTyping ? [] : [.questionRows])
@@ -206,7 +231,7 @@ public final class ActionHandler {
 
     /// Whether the prompt box in front may have the focus: no question has the keys, no flag's note is being typed, and no
     /// find bar is open.
-    var promptHasKeys: Bool { answering == nil && typedNote == nil && !finding }
+    var promptHasKeys: Bool { answering == nil && typedNote == nil && !finding && !mockupFocused }
 
     /// The question that has the keys: the one in front, once it took them or the user moved them there. The prompt box
     /// has none then. While a flag's note is typed it hasn't either: a digit would answer it.
@@ -300,7 +325,7 @@ public final class ActionHandler {
     var conversationInFront: SessionKey? {
         if let searchInFront { return searchInFront.reading?.result.session }
         if floating != nil { return floatingWatched?.session }
-        return inspector == nil ? watched?.session : nil
+        return inspector == nil && !reviewPanelCovers ? watched?.session : nil
     }
 
     /// Find in `session`'s conversation.
@@ -621,6 +646,8 @@ public final class ActionHandler {
         case .openFiles, .openChanges:
             return store.link == .connected && activeSession != nil && explorerShown == nil && floating == nil
                 && (inspector == nil || inspector?.file != nil)
+        case .toggleReviewPanel: return canToggleReviewPanel
+        case .reviewPanel(let action): return canRun(action)
         case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
         // Open already: its field takes the focus back.
@@ -749,6 +776,8 @@ public final class ActionHandler {
         case .refreshCredentials: refreshCredentials()
         case .openFiles: explore(.files)
         case .openChanges: explore(.changes)
+        case .toggleReviewPanel: toggleReviewPanel()
+        case .reviewPanel(let action): perform(action)
         case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true
         case .searchSessions:
@@ -825,6 +854,115 @@ public final class ActionHandler {
             Pasteboard.copy(inspectedCopy)
             copiedInspected += 1
         }
+    }
+
+    // MARK: Review Panel
+
+    /// The selected session's open Review Panel. Not while the Inspector is over the window: it comes back with the
+    /// conversation.
+    var reviewPanel: PreviewPanelModel? { inspector == nil ? selection.flatMap { reviewPanels[$0] } : nil }
+
+    /// Whether the Review Panel takes the whole window: the user gave it that, or it doesn't fit beside the conversation.
+    var reviewPanelCovers: Bool {
+        guard let reviewPanel else { return false }
+        return reviewPanelBeside == nil || reviewPanel.panel.place == .wholeWindow
+    }
+
+    /// Whether the keyboard focus is in the Review Panel's mockup: not with a modal over the window, whose own the keys are.
+    var mockupFocused: Bool { modals.isEmpty && reviewPanel?.focused ?? false }
+
+    /// Opens `session`'s Review Panel on a revision its conversation shows. From the search view or the floating panel, its
+    /// screen takes the window first: the panel is the window's.
+    func openReviewPanel(_ wanted: PreviewPanel.Wanted, of session: SessionKey) {
+        if searchingSessions, let result = searchBrowser.reading?.result, result.session == session {
+            searchBrowser.open(result)
+        }
+        if selection != session || floating != nil {
+            selected =
+                [floating, selected].compactMap { $0 }.first { self.session(of: $0) == session }
+                ?? screen(of: session)
+            floating = nil
+        }
+        inspector = nil
+        contextShown = false
+        if let open = reviewPanels[session] {
+            open.open(wanted)
+        } else {
+            reviewPanels[session] = PreviewPanelModel(store: store, session: session, wanted)
+        }
+    }
+
+    private func closeReviewPanel() {
+        if let selection { reviewPanels[selection] = nil }
+    }
+
+    private var canToggleReviewPanel: Bool {
+        guard screenUncovered, floating == nil, inspector == nil else { return false }
+        return reviewPanel != nil || (store.link == .connected && selectedSession?.previews != nil)
+    }
+
+    private func toggleReviewPanel() {
+        if reviewPanel != nil {
+            closeReviewPanel()
+        } else if let selection {
+            openReviewPanel(.newest, of: selection)
+        }
+    }
+
+    /// The panel is `width` wide beside the conversation from now on, as far as there's room.
+    func resizeReviewPanel(to width: Double) {
+        reviewPanelWidth = max(width, PreviewPanelWidth.minimum)
+        UserDefaults.standard.set(reviewPanelWidth, forKey: Self.reviewPanelWidthKey)
+    }
+
+    private func canRun(_ action: ReviewPanelAction) -> Bool {
+        guard modals.isEmpty, menu == nil, let model = reviewPanel else { return false }
+        switch action {
+        // The page's own while it has the focus.
+        case .close:
+            guard reviewPanelCovers else { return false }
+            switch model.page {
+            case .loaded: return !mockupFocused
+            case .loading, .failed: return true
+            }
+        case .toggleFullWindow: return reviewPanelBeside != nil
+        case .toggleFocus:
+            switch model.page {
+            case .loaded: return true
+            case .loading, .failed: return mockupFocused
+            }
+        case .selectNextVariant, .selectPreviousVariant, .selectNewerRevision, .selectOlderRevision,
+            .selectNextMockup, .selectPreviousMockup:
+            return action.move.flatMap(model.panel.after) != nil
+        case .showPanelSize, .showWideSize, .showTabletSize, .showMobileSize: return model.panel.shown != nil
+        case .widen, .narrow: return !reviewPanelCovers
+        }
+    }
+
+    private func perform(_ action: ReviewPanelAction) {
+        guard let model = reviewPanel else { return }
+        switch action {
+        case .close:
+            if reviewPanelBeside != nil { model.change { $0.place = .beside } } else { closeReviewPanel() }
+        case .toggleFullWindow: model.change { $0.place = $0.place.toggled }
+        case .toggleFocus: model.focused.toggle()
+        case .selectNextVariant, .selectPreviousVariant, .selectNewerRevision, .selectOlderRevision,
+            .selectNextMockup, .selectPreviousMockup:
+            if let move = action.move { model.change { $0.make(move) } }
+        case .showPanelSize: model.change { $0.size = .panel }
+        case .showWideSize: model.change { $0.size = .wide }
+        case .showTabletSize: model.change { $0.size = .tablet }
+        case .showMobileSize: model.change { $0.size = .mobile }
+        case .widen: resizeReviewPanel(to: (reviewPanelBeside ?? reviewPanelWidth) + PreviewPanelWidth.step)
+        case .narrow: resizeReviewPanel(to: (reviewPanelBeside ?? reviewPanelWidth) - PreviewPanelWidth.step)
+        }
+    }
+
+    /// ⌘W while the Review Panel covers the window, before the window's menu has it: as Esc.
+    func pressInReviewPanel(_ chord: KeyChord) -> Bool {
+        guard modals.isEmpty, reviewPanelCovers, chord == KeyChord(.w, [.command]) else { return false }
+        perform(ReviewPanelAction.close)
+        return true
     }
 
     /// Whether the Inspector shows the kind `action` is for.
@@ -1407,6 +1545,23 @@ struct OpenExplorer {
 
     let model: ExplorerPanelModel
     var place: Place
+}
+
+extension ReviewPanelAction {
+    /// The step it takes through the mockups; nil for what isn't one.
+    fileprivate var move: PreviewPanel.Move? {
+        switch self {
+        case .selectNextVariant: .variant(1)
+        case .selectPreviousVariant: .variant(-1)
+        case .selectNewerRevision: .revision(1)
+        case .selectOlderRevision: .revision(-1)
+        case .selectNextMockup: .preview(1)
+        case .selectPreviousMockup: .preview(-1)
+        case .close, .toggleFullWindow, .toggleFocus, .showPanelSize, .showWideSize, .showTabletSize, .showMobileSize,
+            .widen, .narrow:
+            nil
+        }
+    }
 }
 
 extension ProjectRow {

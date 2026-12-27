@@ -82,9 +82,49 @@ extension RowBuilder {
         let look = CardLook(
             fill: style.raised, marker: marker, light: run.running)
         let toggle = LineTap.header(padding: padding, below: spacing) { [context] in context.toggle(key, row: row) }
-        return .card(
+        let block = RowNode.card(
             "tools", look, padding: padding,
             .stack([.line("tools.header", header, tap: toggle), body], spacing: spacing))
+        let shown = run.previews
+        // Under the block, so they're there while it's collapsed.
+        return shown.isEmpty ? block : .stack([block] + shown.map(mockup), spacing: style.space.s)
+    }
+
+    /// A mockup the agent showed: a click opens the Review Panel on that revision.
+    private func mockup(_ shown: ShownPreview) -> RowNode {
+        let id = "mockup.\(shown.preview)"
+        let padding = style.space.m
+        let open: @MainActor () -> Void = { [context] in
+            context.actions?.openReviewPanel(.revision(shown.ref), of: context.session)
+        }
+        var facts = [shown.revision > 1 ? "Revision \(shown.revision)" : nil].compactMap(\.self)
+        if shown.variants.count > 1 { facts.append(shown.variants.joined(separator: ", ")) }
+        let header: [LineItem] = [
+            .symbol("rectangle.on.rectangle", size: style.typography.points(.label), color: style.accent),
+            .label(style.sectionLabel("Mockup", color: style.accent)), .spacer(min: 0),
+            .chevron(.block, expanded: false, size: style.typography.points(.label)),
+        ]
+        let reach = LineTap.header(padding: padding, below: style.space.xs, action: open)
+        let title = RowNode.line(
+            "\(id).title",
+            [.label(style.line(shown.title, font: style.callout, color: style.text), truncates: true)],
+            tap: LineTap(leading: padding, bottom: facts.isEmpty ? padding : 0, trailing: padding, action: open))
+        let about =
+            facts.isEmpty
+            ? nil
+            : RowNode.line(
+                "\(id).about",
+                [
+                    .label(
+                        style.line(facts.joined(separator: " \u{b7} "), font: style.caption, color: style.secondary),
+                        truncates: true)
+                ],
+                tap: LineTap(leading: padding, bottom: padding, trailing: padding, action: open))
+        return .card(
+            id, CardLook(fill: style.raised, marker: style.accent), padding: padding,
+            .column(
+                [.line("\(id).header", header, tap: reach, tooltip: "Open in Review Panel"), title, about],
+                spacing: style.space.xs))
     }
 
     /// The collapsed block's second line: the call running with its time, or how it ended.
@@ -184,6 +224,8 @@ extension RowBuilder {
             switch view {
             case .review(let findings, let signoff):
                 return review(call: call, findings: findings, signoff: signoff, row: row)
+            // Its card is under the block.
+            case .preview: break
             }
         }
         switch call.item.kind {
@@ -338,7 +380,7 @@ extension RowBuilder {
                                     .text("\(key).error", outputText($0, color: style.color(.danger), lines: 3)),
                                     leading: style.space.m)
                             },
-                            call.view.map { view in
+                            call.view.flatMap { view in
                                 switch view {
                                 case .review(let findings, let signoff):
                                     .inset(
@@ -346,6 +388,7 @@ extension RowBuilder {
                                             findings: findings, signoff: signoff, name: nil, key: "\(key).review",
                                             row: row),
                                         top: 4, leading: style.space.m, bottom: 4)
+                                case .preview: nil
                                 }
                             },
                         ], spacing: 2)

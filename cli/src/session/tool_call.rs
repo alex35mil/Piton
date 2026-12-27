@@ -310,6 +310,8 @@ pub enum ToolAction {
     Called { server: String },
     /// A review, by its report's signoff: any call whose result declares a review view.
     Reviewed { signoff: Signoff },
+    /// A mockup shown to the user, by its title: any call whose result declares a preview view.
+    Showed { title: String },
     /// Any other tool, by its name.
     Used { tool: String },
 }
@@ -334,6 +336,7 @@ impl ToolAction {
     fn named(name: &str, view: Option<&ToolView>) -> ToolAction {
         match view {
             Some(ToolView::Review { signoff, .. }) => return ToolAction::Reviewed { signoff: *signoff },
+            Some(ToolView::Preview { title, .. }) => return ToolAction::Showed { title: title.clone() },
             None => {}
         }
         if let Some(rest) = name.strip_prefix("mcp__")

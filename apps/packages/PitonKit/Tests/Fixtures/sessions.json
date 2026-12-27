@@ -49,6 +49,13 @@
           "priority": "low"
         },
         "note": "waiting for the review\nthen merge"
+      },
+      "previews": {
+        "newest": {
+          "preview": 3,
+          "revision": 2
+        },
+        "unseen": true
       }
     },
     {

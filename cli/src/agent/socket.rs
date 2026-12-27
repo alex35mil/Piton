@@ -272,6 +272,16 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         Authorized::ProcessStop { session, pid } => {
             send(&mut write, &super::processes::stop(&daemon, session, pid).await).await;
         }
+        Authorized::PreviewShow { session, shown } => {
+            // Writes files and the state database: off the runtime.
+            let answer = {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || super::previews::serve(&daemon, session, shown)).await
+            };
+            let answer = answer
+                .unwrap_or_else(|e| super::previews::PreviewShowResponse::PreviewRefused { message: e.to_string() });
+            send(&mut write, &answer).await;
+        }
         Authorized::MessageSend { session, request } => {
             // The state database and the records: off the runtime. Once stored, it's delivered whatever the connection.
             let answer = {

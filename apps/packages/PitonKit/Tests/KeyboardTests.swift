@@ -660,7 +660,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             .clearSessionFlag, .stopSession,
             .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
-            .openFiles, .openChanges, .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext,
+            .openFiles, .openChanges, .toggleReviewPanel, .openCommandPalette, .switchSession, .searchSessions,
+            .findInSession, .findNext,
             .findPrevious, .showSessionActions, .selectNextSession,
             .selectPreviousSession,
             .scrollSidebarUp,
@@ -806,7 +807,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             .closeFind, .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab,
             .editLastQueued,
             .cancelEdit, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
-            .scrollQuestionUp, .scrollQuestionDown,
+            .scrollQuestionUp, .scrollQuestionDown, .reviewPanel(.close),
         ])
 }
 

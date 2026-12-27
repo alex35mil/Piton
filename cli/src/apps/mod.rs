@@ -9,6 +9,7 @@
 //! the pushed session list.
 
 mod chats;
+mod previews;
 mod protocol;
 mod pushed;
 mod search;
@@ -800,6 +801,12 @@ fn handle(
                 .boxed(),
             )
         }
+        ViewRequest::PreviewsList { session } => previews::list(daemon, session),
+        ViewRequest::PreviewPage {
+            preview,
+            revision,
+            variant,
+        } => previews::page(daemon, crate::previews::RevisionRef { preview, revision }, variant),
         ViewRequest::SessionFileReview { session, question } => {
             let handle = match find(session) {
                 Ok(handle) => handle,

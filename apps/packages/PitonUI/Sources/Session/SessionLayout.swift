@@ -7,10 +7,12 @@ import SwiftUI
 ///
 /// - **Mac:** the panel is docked to the column's right edge. When the window can't hold both, the column moves left
 ///   only as far as it must, then narrows; when it would get narrower than `layout.column.min.width`, the panel isn't
-///   shown. With no session selected there's no panel.
+///   shown. With no session selected there's no panel. An open Review Panel takes its place, at the user's width.
 /// - **Touch:** the panel slides in over the conversation from the right edge: a leftward swipe starting anywhere over
 ///   the conversation pulls it in (`PanelSwipe`), a rightward one or a tap on the scrim puts it away. The session's
 ///   "…" menu opens it too (`ActionHandler.contextShown`).
+/// - **Review Panel:** over the detail's trailing edge from top to bottom, or over all of it. It's one view in one place
+///   either way, so its page stays as it is when it takes the whole window.
 ///
 /// It owns the arrangement only: the views inside place themselves in the column with `.inConversationColumn()`, so
 /// a scroll view can still span the conversation's whole area (it scrolls with the pointer anywhere in it) while its
@@ -25,6 +27,9 @@ struct SessionLayout<Content: View>: View {
     @Environment(\.windowWidth) private var windowWidth
     /// Whether the window's sidebar is shown: the heading's row leaves the traffic lights room when it isn't.
     @Environment(\.sidebarShown) private var sidebarShown
+    /// The sidebar's width while the Review Panel doesn't cover the window. Covering hides the sidebar, and whether the panel
+    /// fits must not follow from that: it would go back and forth.
+    @State private var sidebar: Double = 0
     #if os(iOS)
         /// The panel's visible width while a finger moves it; nil otherwise.
         @State private var dragged: CGFloat?
@@ -47,10 +52,29 @@ struct SessionLayout<Content: View>: View {
                 }
             #else
                 arrangement(layout, geometry)
+                    .toolbar(actions.reviewPanelCovers ? .hidden : .automatic, for: .navigationBar)
             #endif
         }
         // Around the column and the panel: the same canvas as the conversation's.
         .background(GridBackground())
+        .overlay(alignment: .trailing) {
+            if let model = actions.reviewPanel {
+                PreviewPanelView(model: model, covers: actions.reviewPanelCovers)
+                    .frame(
+                        maxWidth: actions.reviewPanelCovers ? .infinity : actions.reviewPanelBeside.map { CGFloat($0) }
+                    )
+                    // The agent showed something more, or it was opened on another device.
+                    .onChange(of: store.entry(model.panel.session)?.previews) { model.refresh() }
+                    .id(model.panel.session)
+            }
+        }
+        .onGeometryChange(for: Double.self) {
+            Double($0.size.width)
+        } action: { detail in
+            measureReviewPanel(detail: detail)
+        }
+        .onChange(of: windowWidth) { measureReviewPanel(detail: nil) }
+        .onChange(of: actions.reviewPanelWidth) { measureReviewPanel(detail: nil) }
         #if os(iOS)
             .modalDismissal(isPresented: actions.contextShown && session != nil) { close() }
             // No panel to show (the session stopped, or its screen is a centered one): it's away, so it doesn't come
@@ -74,6 +98,8 @@ struct SessionLayout<Content: View>: View {
                 )
                 .frame(width: CGFloat(layout.area))
             switch (session, layout.panel) {
+            // The Review Panel's room: it's drawn over it.
+            case (_, .docked) where actions.reviewPanel != nil: Color.clear.frame(width: 0)
             case (let session?, .docked):
                 SessionWidgetsView(store: store, session: session)
                     .frame(width: theme.length("layout.panel.width"))
@@ -96,6 +122,22 @@ struct SessionLayout<Content: View>: View {
         #endif
     }
 
+    /// How wide the Review Panel is beside the conversation, or that it doesn't fit there. `detail`: the detail's width, when
+    /// that's what changed.
+    private func measureReviewPanel(detail: Double?) {
+        let window = Double(windowWidth)
+        if let detail, window > 0, !actions.reviewPanelCovers { sidebar = max(window - detail, 0) }
+        let beside: Double? =
+            switch store.device {
+            case .iphone: nil
+            case .mac, .ipad:
+                PreviewPanelWidth.fitting(
+                    actions.reviewPanelWidth, detail: window - sidebar,
+                    minColumn: Double(theme.length("layout.column.min.width")))
+            }
+        if window > 0, actions.reviewPanelBeside != beside { actions.reviewPanelBeside = beside }
+    }
+
     /// Where the column and the panel go: the detail's place in the window decides where the window's center is.
     ///
     /// Its place comes from sizes, never its position: the detail always ends at the window's trailing edge, so it
@@ -106,16 +148,22 @@ struct SessionLayout<Content: View>: View {
         let detail = Double(geometry.size.width)
         // Before the window is measured: the detail as the window.
         let window = max(Double(windowWidth), detail)
-        #if os(macOS)
-            let panel = ConversationLayout.PanelRequest.docked(
-                width: Double(theme.length("layout.panel.width")),
-                minColumn: Double(theme.length("layout.column.min.width")))
-        #else
-            let panel = ConversationLayout.PanelRequest.none
-        #endif
+        let minColumn = Double(theme.length("layout.column.min.width"))
+        let panel: ConversationLayout.PanelRequest
+        if actions.reviewPanel != nil, !actions.reviewPanelCovers, let width = actions.reviewPanelBeside {
+            panel = .docked(width: width, minColumn: minColumn)
+        } else {
+            #if os(macOS)
+                panel =
+                    session == nil
+                    ? .none : .docked(width: Double(theme.length("layout.panel.width")), minColumn: minColumn)
+            #else
+                panel = .none
+            #endif
+        }
         return ConversationLayout(
             detailMinX: window - detail, detailWidth: detail, windowWidth: window, maxWidth: maxWidth,
-            panel: session == nil ? .none : panel)
+            panel: panel)
     }
 
     // MARK: Touch

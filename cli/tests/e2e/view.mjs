@@ -15,6 +15,7 @@ const ext = join(root, "tests/fixtures/faux-extension.ts");
 const rootPackage = join(root, "../pi");
 const queueExt = join(rootPackage, "extensions/queue/index.ts");
 const askExt = join(rootPackage, "extensions/ask/index.ts");
+const previewsExt = join(rootPackage, "extensions/previews/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The conversation's messages, without each run's closing line (`run`: "Cooked in 1m 3s").
 const messages = (items) => items.filter((i) => i.type !== "run");
@@ -111,7 +112,7 @@ function setup(options = {}) {
             logging: { file: join(dir, "piton.log") },
             ...(options.approvals ? { approvals: { timeout: options.approvals } } : {}),
             // `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
-            pi: { args: ["-e", ext, "-e", askExt, ...(options.queue ? ["-e", queueExt] : []),
+            pi: { args: ["-e", ext, "-e", askExt, "-e", previewsExt, ...(options.queue ? ["-e", queueExt] : []),
                 ...(options.permissions ? ["-e", join(rootPackage, "extensions/permissions/index.ts")] : []),
                 ...(options.overlap ? ["--no-extensions", "-e", join(rootPackage, "extensions/status/index.ts")] : []),
                 "--model", "faux/faux-1"] },
@@ -3011,6 +3012,65 @@ const tests = {
             await c.wait(() => state()?.status === "idle" && (state()?.arriving ?? []).length === 0, 30000);
             c.close();
         },
+    },
+
+    async "previews: an agent shows a mockup, its revisions are kept, and it goes with its session"(ctx) {
+        let c = viewClient(ctx, "mac");
+        const key = await settled(c, ctx.ws);
+        const file = join(ctx.dir, "cards.html");
+        writeFileSync(file, "<p>first");
+        const list = join(ctx.dir, "list.html");
+        writeFileSync(list, "<p>list");
+        const show = async (id, variants) => {
+            const text = `call show_mockup ${JSON.stringify({ title: "Settings page", variants })}`;
+            await c.req("session.send", { session: key, message_id: id, text });
+            const shown = () => c.model(key).items.filter((i) => i.type === "tool" && i.name === "show_mockup");
+            await c.wait(() => c.model(key).state?.status === "idle" && shown().some((i) => i.view?.revision === Number(id.at(-1))), 20000);
+            return shown().at(-1);
+        };
+        const mark = async (client = c) => (await client.req("sessions.list")).sessions.find((s) => s.key === key).previews;
+        const page = async (client, at) => Buffer.from((await client.req("preview.page", at)).data, "base64").toString();
+
+        assert.equal(await mark(), undefined);
+        const item = await show("show-1", [{ name: "Cards", file }]);
+        const { preview } = item.view;
+        assert.deepEqual(item.view, { type: "preview", preview, revision: 1, title: "Settings page", variants: ["Cards"] });
+        assert.deepEqual(item.actions, [{ type: "showed", title: "Settings page" }]);
+        assert.deepEqual(await mark(), { newest: { preview, revision: 1 }, unseen: true });
+
+        // The file changes: what's kept doesn't, until it's shown again.
+        writeFileSync(file, "<p>second");
+        assert.equal(await page(c, { preview, revision: 1, variant: 0 }), "<p>first");
+        assert.deepEqual(await mark(), { newest: { preview, revision: 1 }, unseen: false });
+        await show("show-2", [{ name: "Cards", file }, { name: "List", file: list }]);
+        assert.deepEqual(await mark(), { newest: { preview, revision: 2 }, unseen: true });
+
+        // Another device, after the daemon restarted.
+        c.close();
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+        ctx.daemon = await startDaemon(ctx);
+        c = viewClient(ctx, "phone", "iphone");
+        const { previews } = await c.req("previews.list", { session: key });
+        assert.deepEqual(
+            previews.map((p) => [p.id, p.title, p.seen, p.revisions.map((r) => [r.number, r.variants.map((v) => [v.name, v.content.kind])])]),
+            [[preview, "Settings page", 1, [[1, [["Cards", "page"]]], [2, [["Cards", "page"], ["List", "page"]]]]]],
+        );
+        assert.equal(await page(c, { preview, revision: 1, variant: 0 }), "<p>first");
+        assert.equal(await page(c, { preview, revision: 2, variant: 0 }), "<p>second");
+        assert.equal(await page(c, { preview, revision: 2, variant: 1 }), "<p>list");
+        const missing = await c.reqRaw("preview.page", { preview, revision: 2, variant: 2 });
+        assert.match(missing.error, /isn't kept/);
+
+        // Deleted with its session, its files too.
+        const pages = join(ctx.state, "previews");
+        assert.equal(readdirSync(pages).length, 2);
+        await waitLive(c, key);
+        await c.req("session.stop", { session: key });
+        await c.req("session.delete", { session: key });
+        assert.deepEqual(readdirSync(pages), []);
+        assert.match((await c.reqRaw("preview.page", { preview, revision: 1, variant: 0 })).error, /isn't kept/);
+        c.close();
     },
 
     "workspaces: without roots, the apps can't browse or start sessions": {
