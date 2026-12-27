@@ -15,8 +15,8 @@ import {
     resolveEntityDirectory,
 } from "../__lib/entity.js"
 import { assertWorkerArtifactsLinked } from "../__lib/project-config.js"
-import type { ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
-import { activityWrites } from "../integrations/activity.js"
+import type { Read, ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
+import { activityWrites, missingLabelFacts } from "../integrations/activity.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
 import { beginPullRequestCreation, pendingPullRequestCreation } from "../integrations/creation.js"
 import { pullRequestListing } from "../integrations/forge/github/find-pull-request.js"
@@ -95,21 +95,24 @@ export async function submitTask(
     const roles = loadIntegrationRoles(root)
     if (roles.forge.state !== "on")
         return { state: "stop", reason: "the forge is off: the work stays in local commits, and there's no PR to open" }
-    if (delivery.forge) return repeatSubmission(cwd, input, directory, delivery, tools)
+    const given = input.reads === undefined ? {} : parse(ReadsValidator, input.reads)
+    const labels = missingLabelFacts(status, roles, input.labels)
+    if (delivery.forge)
+        return repeatSubmission(cwd, input, given.pullRequests ?? [], labels, directory, delivery, tools)
 
     // The PR title comes from a fresh read of the tracker issue, so a retitle since the start is kept. A part takes its
     // own title, and a local Task or a tracker that's off has no issue to read.
     const titled = delivery.kind === "part" || status.tracker.provider === "local" || roles.tracker.state !== "on"
-    if (delivery.kind === "part" && !input.partTitle)
-        return {
-            state: "readRequired",
-            reads: [],
-            also: ["partTitle: the part's PR title, saying what this part does"],
-        }
-    if (!titled && input.reads === undefined) return { state: "readRequired", reads: [issueRead(status, roles, tools)] }
-    const reads = input.reads === undefined ? undefined : parse(ReadsValidator, input.reads)
+    // Everything the submission needs is asked for together, before any intent is saved.
+    const reads = titled || given.issue ? [] : [issueRead(status, roles, tools)]
+    const also = [
+        ...(delivery.kind === "part" && !input.partTitle
+            ? ["partTitle: the part's PR title, saying what this part does"]
+            : []),
+        ...labels,
+    ]
+    if (reads.length || also.length) return { state: "readRequired", reads, ...(also.length ? { also } : {}) }
 
-    // The board writes first, so a missing Linear label read is asked for before any intent is saved.
     const board = await activityWrites(cwd, input.entityDir, "inReview", null, input.labels, tools)
     switch (board.state) {
         case "ready":
@@ -129,7 +132,7 @@ export async function submitTask(
             cwd,
             input.entityDir,
             {
-                ...(reads ? { evidence: reads.issue as ProviderEvidence } : {}),
+                ...(given.issue ? { evidence: given.issue as ProviderEvidence } : {}),
                 ...(input.partTitle ? { partTitle: input.partTitle } : {}),
             },
             tools,
@@ -149,11 +152,14 @@ export async function submitTask(
 /**
  * A call with the PR intent already saved: a repeat before the create ran, or after its outcome was lost. Complete
  * pages of the PRs on the intent's head and target decide: none proves the create never ran, so the same create
- * follows; one open PR that matches every rule is recorded; anything else stops for the user.
+ * follows; one open PR that matches every rule is recorded; anything else stops for the user. `labels` names the label
+ * facts still missing, asked for with the pages.
  */
 async function repeatSubmission(
     cwd: string,
     input: Static<typeof SubmitTaskSchema>,
+    pages: ProviderEvidence[],
+    labels: string[],
     directory: string,
     delivery: Delivery,
     tools: McpToolCatalog,
@@ -168,7 +174,6 @@ async function repeatSubmission(
             reason: `the Task's PR is already recorded: ${recorded.value.url}. When it merged and the work goes on (its issue reopened), call reopen_task_in_parts with its pull_request_read get and ship the rest as the next part`,
         }
 
-    const pages = (input.reads === undefined ? undefined : parse(ReadsValidator, input.reads).pullRequests) ?? []
     const listed = pages.flatMap((page, index) => {
         // Each page is the list this step asks for: the intent's head and target, every state, in order.
         requireMcpTool(page.tool, scope.mcpServer, "list_pull_requests", tools, "PR list evidence")
@@ -189,25 +194,26 @@ async function repeatSubmission(
     })
     const lastFull =
         pages.length > 0 && (mcpResponseValue(pages.at(-1)!.response) as unknown[]).length === PULL_REQUEST_PAGE
-    if (pages.length === 0 || lastFull)
-        return {
-            state: "readRequired",
-            reads: [
-                {
-                    tool: getMcpToolName(scope.mcpServer, "list_pull_requests", tools),
-                    arguments: {
-                        ...scope.repository,
-                        head: `${scope.repository.owner}:${scope.head}`,
-                        base: scope.target,
-                        state: "all",
-                        perPage: PULL_REQUEST_PAGE,
-                        page: pages.length + 1,
-                    },
-                    as: "pullRequests",
-                    list: true,
-                },
-            ],
-        }
+    const reads: Read<"pullRequests">[] =
+        pages.length === 0 || lastFull
+            ? [
+                  {
+                      tool: getMcpToolName(scope.mcpServer, "list_pull_requests", tools),
+                      arguments: {
+                          ...scope.repository,
+                          head: `${scope.repository.owner}:${scope.head}`,
+                          base: scope.target,
+                          state: "all",
+                          perPage: PULL_REQUEST_PAGE,
+                          page: pages.length + 1,
+                      },
+                      as: "pullRequests",
+                      list: true,
+                  },
+              ]
+            : []
+    if (reads.length || labels.length)
+        return { state: "readRequired", reads, ...(labels.length ? { also: labels } : {}) }
 
     const board = await activityWrites(cwd, input.entityDir, "inReview", null, input.labels, tools)
     switch (board.state) {

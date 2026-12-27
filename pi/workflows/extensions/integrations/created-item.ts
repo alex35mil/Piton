@@ -1,12 +1,13 @@
 import type { Static } from "typebox"
 
 import { mcpResponsePayload, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
-import type { GitHubTracker } from "../integrations/config.js"
-import { requireProviderCall } from "../integrations/provider-evidence.js"
-import type { EvidenceSchema } from "../integrations/resource-ids/tool.js"
+import type { GitHubTracker } from "./config.js"
+import { requireProviderCall } from "./provider-evidence.js"
+import type { EvidenceSchema } from "./resource-ids/tool.js"
 
 // The create that made a start's tracker item: what marks it as new work, not an adoption. `start_task` and
-// `start_epic` both take it as `reads.created` and check it the same way: the registered create for this very item.
+// `start_epic` both take it as `reads.created` and check it the same way: the registered create for this very item. A
+// Task's create also says which parent the issue has (`issue-parent.ts`).
 
 /** The item a create must have made. */
 export type CreatedItem =

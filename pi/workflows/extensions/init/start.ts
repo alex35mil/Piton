@@ -16,6 +16,7 @@ import {
     type LinearTracker,
     type TrackerConfig,
 } from "../integrations/config.js"
+import { createdTrackerItem } from "../integrations/created-item.js"
 import { discussionFacts, githubComments, linearComments, type DiscussionComment } from "../integrations/discussion.js"
 import { issueProjectItem, issueProjectItemQuery, projectAddress } from "../integrations/github/project-reads.js"
 import { issueParent, type ReadRequest } from "../integrations/issue-parent.js"
@@ -42,7 +43,6 @@ import { type TrackerObject, trackerRecordFromObject } from "../integrations/rec
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
 import type { Read as StepRead, ReadRequired, Stop } from "../__lib/steps.js"
 import { planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
-import { createdTrackerItem } from "./created.js"
 import { initializeEntity } from "./entity.js"
 import { seedInitializedEntityResourceIds } from "./resource-ids.js"
 import { localParent } from "../__lib/entity.js"
@@ -202,7 +202,8 @@ export async function startTask(cwd: string, input: StartTaskInput, tools: McpTo
 
 /**
  * Reads accumulate: the parent's reads build on the ones before them, so they come together. The parent's plan needs
- * the parent read; on GitHub the parent read needs the hierarchy read. Linear's `parentId` replaces `hierarchy`.
+ * the parent read; on GitHub the parent read needs the hierarchy read, or the create of new work. Linear's `parentId`
+ * replaces `hierarchy`.
  */
 function assertEarlierReads(tracker: TrackerConfig, reads: StartTaskInput["reads"]): void {
     const missing = [
@@ -210,6 +211,7 @@ function assertEarlierReads(tracker: TrackerConfig, reads: StartTaskInput["reads
         tracker.provider === "github" &&
             reads.parent !== undefined &&
             reads.hierarchy === undefined &&
+            reads.created === undefined &&
             "hierarchy (for parent)",
     ].filter((entry): entry is string => typeof entry === "string")
     if (missing.length)
@@ -242,6 +244,39 @@ const call = (
 const asCall = (request: ReadRequest, tools: McpToolCatalog) =>
     call(request.server, request.operation, request.arguments, tools)
 
+/** A read the issue's parent needs, under its key; the parent's plan takes a list of pages. */
+const parentRead = (as: "hierarchy" | "parent" | "parentPlan", request: ReadRequest, tools: McpToolCatalog): Read => ({
+    ...asCall(request, tools),
+    as,
+    ...(as === "parentPlan" ? { list: true as const } : {}),
+})
+
+/** The issue's parent as far as its reads tell, with this clone's own entities. */
+const parentOf = (root: string, tracker: TrackerConfig, input: StartTaskInput, tools: McpToolCatalog) => {
+    const { issue, created, hierarchy, parent, parentPlan } = input.reads
+    return issueParent(tracker, { issue, created, hierarchy, parent, parentPlan }, tools, (reference) =>
+        localParent(root, reference),
+    )
+}
+
+/** The next read the issue's parent needs, asked for with the start's other reads; none once it's settled. */
+async function parentReads(
+    root: string,
+    tracker: TrackerConfig,
+    input: StartTaskInput,
+    tools: McpToolCatalog,
+): Promise<Read[]> {
+    const found = await parentOf(root, tracker, input, tools)
+    switch (found.state) {
+        case "readRequired":
+            return [parentRead(found.as, found.read, tools)]
+        case "resolved":
+        case "unclassified":
+        case "tooDeep":
+            return []
+    }
+}
+
 /** What the route and the reads give before initialization, or the step that comes first. */
 type Routed =
     | {
@@ -261,25 +296,12 @@ async function route(
     status: string,
     tools: McpToolCatalog,
 ): Promise<Routed> {
-    const { issue, hierarchy, parent, parentPlan } = input.reads
-    const decided = await routeIssue(root, tracker, { issue, hierarchy, parent, parentPlan, status }, tools)
-    const facts = (
-        await issueParent(tracker, { issue, hierarchy, parent, parentPlan }, tools, (reference) =>
-            localParent(root, reference),
-        )
-    ).facts
+    const { issue, created, hierarchy, parent, parentPlan } = input.reads
+    const decided = await routeIssue(root, tracker, { issue, created, hierarchy, parent, parentPlan, status }, tools)
+    const { facts } = await parentOf(root, tracker, input, tools)
     switch (decided.route) {
         case "readRequired":
-            return {
-                state: "readRequired",
-                reads: [
-                    {
-                        ...asCall(decided.call, tools),
-                        as: decided.as,
-                        ...(decided.as === "parentPlan" ? { list: true as const } : {}),
-                    },
-                ],
-            }
+            return { state: "readRequired", reads: [parentRead(decided.as, decided.call, tools)] }
         case "standalone":
         case "planTask":
             break
@@ -366,7 +388,7 @@ async function initialize(
     planned: boolean,
     tools: McpToolCatalog,
 ) {
-    const { issue, hierarchy, parent, parentPlan } = input.reads
+    const { issue, created, hierarchy, parent, parentPlan } = input.reads
     const intake = input.intake!
     const initialized = await initializeEntity(
         {
@@ -377,6 +399,7 @@ async function initialize(
             kind,
             reads: {
                 issue,
+                ...(created ? { created } : {}),
                 ...(hierarchy ? { hierarchy } : {}),
                 ...(parent ? { parent } : {}),
                 ...(parentPlan ? { parentPlan } : {}),
@@ -411,9 +434,7 @@ async function startGitHub(
     if (created) return startNewGitHub(root, cwd, tracker, input, address, gates, tools)
 
     // Every read the start needs that doesn't depend on another, asked for together.
-    const reads: Read[] = []
-    if (!input.reads.hierarchy)
-        reads.push({ ...call(server, "issue_read", { method: "get_parent", ...address }, tools), as: "hierarchy" })
+    const reads: Read[] = await parentReads(root, tracker, input, tools)
     if (!input.reads.projectItem)
         reads.push({
             ...call(server, "projects_list", issueProjectItemQuery(tracker, number), tools),
@@ -482,7 +503,8 @@ async function startGitHub(
 /**
  * A GitHub issue the agent just created: the create set its assignee and labels, so the start adds it to the Project
  * (recorded with record_resource_ids), sets the intake's Priority, then In Progress and Planning, and the blocker
- * check. It counts as queued for routing, since it isn't on the board yet.
+ * check. It counts as queued for routing, since it isn't on the board yet. Its create names its parent, and it has no
+ * discussion yet, so neither is read.
  */
 async function startNewGitHub(
     root: string,
@@ -494,17 +516,9 @@ async function startNewGitHub(
     tools: McpToolCatalog,
 ): Promise<StartTask> {
     const server = tracker.mcpServer
-    const reads: Read[] = []
-    if (!input.reads.hierarchy)
-        reads.push({ ...call(server, "issue_read", { method: "get_parent", ...address }, tools), as: "hierarchy" })
-    const discussion = githubComments(server, address, input.reads.comments ?? [], tools, { next: true })
-    if (discussion.state === "readRequired")
-        reads.push({ ...asCall(discussion.read, tools), as: "comments", list: true })
-    if (reads.length) return { state: "readRequired", reads }
-
     const routed = await route(root, tracker, input, tracker.fields.status.values.todo, tools)
     if (routed.state !== "ready") return routed
-    const facts: StartFacts = { ...routed.facts, comments: discussionFacts(discussion) }
+    const facts = routed.facts
     const kind = decideKind(routed, tracker, input.intake)
     if (!input.intake || "ask" in kind)
         return { state: "intakeRequired", facts, ...("ask" in kind ? { ask: kind.ask } : {}) }
@@ -571,16 +585,17 @@ async function startLinear(
     if (!issueId) throw new Error("the Linear issue read lacks its UUID")
     if (!inConfiguredTeam(tracker, issue))
         return { state: "stop", reason: `the issue isn't in the configured team ${tracker.team}; it can't start here` }
-    // New work: the create set In Progress, Planning, labels, and the assignee, so only the blocker check is left.
+    // New work: the create set In Progress, Planning, labels, and the assignee, so only the blocker check is left, and
+    // it has no discussion yet.
     const created = input.reads.created
     if (created) {
         const ids = [issueId, ...(typeof issue.id === "string" ? [issue.id] : [])]
         createdTrackerItem(server, created, { provider: "linear", operation: "save_issue", ids }, tools)
     }
-    const reads: Read[] = []
+    const reads: Read[] = await parentReads(root, tracker, input, tools)
     const also: string[] = []
     const discussion = linearComments(server, { issueId }, input.reads.comments ?? [], tools, { next: true })
-    if (discussion.state === "readRequired")
+    if (!created && discussion.state === "readRequired")
         reads.push({ ...asCall(discussion.read, tools), as: "comments", list: true })
     if (!created && !input.status) also.push("status: the issue's status name")
     if ((tracker.labels || tracker.phase) && !input.labels)
