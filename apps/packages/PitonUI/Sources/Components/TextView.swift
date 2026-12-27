@@ -160,6 +160,19 @@ final class TextState<Source: TextSource> {
         private func placeEmbedded() {
             guard let manager = textLayoutManager, let storage = textStorage else { return }
             embedded.place(in: self, manager: manager, storage: storage, origin: textContainerOrigin)
+            placeMarks()
+        }
+
+        /// The matches it marks, its embedded blocks' included.
+        var marks: MatchMarks? {
+            didSet { if marks != oldValue { placeMarks() } }
+        }
+        private let marked = MarkedText()
+
+        private func placeMarks() {
+            guard let manager = textLayoutManager, let storage = textStorage else { return }
+            marked.place(
+                marks, in: self, manager: manager, storage: storage, origin: textContainerOrigin, embedded: embedded)
         }
 
         /// A block scrolled near the window's visible area gets its view: the conversation's scrolling moves this
@@ -388,6 +401,19 @@ final class TextState<Source: TextSource> {
 
         private let embedded = EmbeddedViews()
 
+        /// The matches it marks, its embedded blocks' included.
+        var marks: MatchMarks? {
+            didSet { if marks != oldValue { placeMarks() } }
+        }
+        private let marked = MarkedText()
+
+        private func placeMarks() {
+            guard let manager = textLayoutManager else { return }
+            marked.place(
+                marks, in: self, manager: manager, storage: textStorage,
+                origin: CGPoint(x: textContainerInset.left, y: textContainerInset.top), embedded: embedded)
+        }
+
         func configure() {
             isEditable = false
             isSelectable = true
@@ -464,6 +490,7 @@ final class TextState<Source: TextSource> {
             embedded.place(
                 in: self, manager: manager, storage: textStorage,
                 origin: CGPoint(x: textContainerInset.left, y: textContainerInset.top))
+            placeMarks()
         }
 
         /// Its selection goes when it loses the focus, as on the Mac: UIKit only hides it, and showed it again the next
@@ -492,6 +519,8 @@ final class EmbeddedBlock: NSObject, @unchecked Sendable {
     let slot: AnyHashable
     let content: Content
     let size: CGSize
+    /// The text it shows, for what's searched for in it; nil for a drawing.
+    let text: String?
 
     /// What draws the block: a view made by `make` and given each new block by `update`, which says whether the view
     /// could take it: a slot whose block changes kind (a `mermaid` fence that closes into a diagram) gets a new view.
@@ -500,10 +529,11 @@ final class EmbeddedBlock: NSObject, @unchecked Sendable {
         let update: @MainActor (PlatformView) -> Bool
     }
 
-    init(slot: AnyHashable, content: Content, size: CGSize) {
+    init(slot: AnyHashable, content: Content, size: CGSize, text: String?) {
         self.slot = slot
         self.content = content
         self.size = size
+        self.text = text
     }
 
     /// The block's character: its room, and its view.
@@ -635,6 +665,53 @@ private final class EmbeddedViews {
 
     /// Whether a block has no view yet: the text view then places its blocks again as the conversation scrolls.
     private(set) var pending = false
+
+    /// Gives each block's view its marks, by slot; a block without any has none.
+    func mark(_ marks: [AnyHashable: MatchMarks]) {
+        for (slot, kept) in views { (kept.view as? any EmbeddedBlockView)?.markedText?.marks = marks[slot] }
+    }
+}
+
+/// A text view's marks: its own matches in a view over its text, its embedded blocks' in theirs. Nothing is made for a
+/// text that never had any.
+@MainActor
+private final class MarkedText {
+    private var view: MatchMarksView?
+
+    func place(
+        _ marks: MatchMarks?, in parent: PlatformView, manager: NSTextLayoutManager, storage: NSAttributedString,
+        origin: CGPoint, embedded: EmbeddedViews
+    ) {
+        guard let marks else {
+            guard let view else { return }
+            view.removeFromSuperview()
+            self.view = nil
+            embedded.mark([:])
+            return
+        }
+        let matches = TextMatch.all(marks.matcher, in: storage)
+        let current = marks.current.map { min($0, matches.count - 1) }
+        var rects: [CGRect] = []
+        var currentRects: [CGRect] = []
+        var blocks: [AnyHashable: MatchMarks] = [:]
+        for (index, match) in matches.enumerated() {
+            switch match {
+            case .text(let range):
+                let lines = TextMatch.rects(of: range, in: manager).map { $0.offsetBy(dx: origin.x, dy: origin.y) }
+                if index == current { currentRects = lines } else { rects += lines }
+            case .embedded(let block, _, let own, _):
+                var inside = blocks[block.slot] ?? MatchMarks(matcher: marks.matcher, current: nil, color: marks.color)
+                if index == current { inside.current = own }
+                blocks[block.slot] = inside
+            }
+        }
+        embedded.mark(blocks)
+        let view = self.view ?? MatchMarksView()
+        if view.superview !== parent { parent.addSubview(view) }
+        self.view = view
+        view.frame = parent.bounds
+        view.show(rects, current: currentRects, color: marks.color)
+    }
 }
 
 #if os(macOS)

@@ -16,6 +16,7 @@ mod pi;
 mod processes;
 mod project;
 mod relations;
+mod search;
 mod session;
 mod setup;
 mod state;

@@ -126,9 +126,12 @@ enum SidewaysScroll {
 }
 
 /// A block a message embeds in its text as its own view (`CodeBlockView`, `DiagramBlockView`, `TableBlockView`):
-/// what a vertical scroll inside it passes (`SidewaysScroll.route`).
+/// what a vertical scroll inside it passes (`SidewaysScroll.route`), and where a search's matches in it are marked.
 @MainActor
-protocol EmbeddedBlockView: AnyObject {}
+protocol EmbeddedBlockView: AnyObject {
+    /// The text view that marks its matches; nil for a block whose text isn't searched (a drawing).
+    var markedText: TextKitView? { get }
+}
 
 #if os(macOS)
     /// A view inside a message's text with its own pointer (a diagram's drawing, which opens on a click): the text view,

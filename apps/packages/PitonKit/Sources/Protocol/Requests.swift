@@ -96,6 +96,12 @@ public enum Request: Sendable, Hashable {
     case sessionWatch(SessionKey, from: ResumePoint?, limit: Int?)
     case sessionUnwatch(SessionKey)
     case conversationHistory(SessionKey, before: ItemID, limit: Int?)
+    /// The newest messages of any session, running or not, with every word of `query`.
+    case sessionsSearch(query: String)
+    /// Where `text` is in a session's whole conversation.
+    case conversationFind(SessionKey, TextMatcher)
+    /// The item that shows a message in a session's conversation.
+    case conversationLocate(SessionKey, MessageRef)
     case sessionToolOutput(SessionKey, callID: String)
     /// One image's data, by the id in its reference block.
     case sessionImage(SessionKey, image: ImageID)
@@ -178,7 +184,7 @@ public enum Request: Sendable, Hashable {
             .workerDelete, .workerKeep, .workerClear, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact,
             .sessionWatch,
             .sessionUnwatch,
-            .conversationHistory,
+            .conversationHistory, .sessionsSearch, .conversationFind, .conversationLocate,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight, .sessionSend,
             .sessionAbort,
             .queue,
@@ -437,6 +443,21 @@ public enum Request: Sendable, Hashable {
             session(key)
             fields["before"] = .integer(Int64(before))
             if let limit { fields["limit"] = .integer(Int64(limit)) }
+        case .sessionsSearch(let query):
+            fields["type"] = .string("sessions.search")
+            fields["query"] = .string(query)
+        case .conversationFind(let key, let sought):
+            fields["type"] = .string("conversation.find")
+            session(key)
+            switch sought {
+            case .phrase(let text): fields["text"] = .string(text)
+            case .words(let words): fields["words"] = .array(words.map(JSON.string))
+            }
+        case .conversationLocate(let key, let message):
+            fields["type"] = .string("conversation.locate")
+            session(key)
+            fields["role"] = .string(message.role.rawValue)
+            fields["at"] = .integer(message.at)
         case .sessionToolOutput(let key, let callID):
             fields["type"] = .string("session.tool_output")
             session(key)

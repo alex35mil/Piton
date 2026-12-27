@@ -167,11 +167,14 @@ pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
     ("picker", None),
     ("prompt", Some("conversation")),
     ("new_session_prompt", Some("prompt")),
+    ("find", Some("conversation")),
+    ("find_bar", Some("find")),
     ("question", Some("conversation")),
     ("question_rows", Some("question")),
     ("diagram", None),
     ("explorer", None),
     ("changes", None),
+    ("search", None),
     ("session_picker", Some("picker")),
     ("project_picker", Some("picker")),
     ("tracker_picker", Some("picker")),
@@ -188,11 +191,14 @@ pub const CONTEXTS: &[&str] = &[
     "picker",
     "prompt",
     "new_session_prompt",
+    "find",
+    "find_bar",
     "question",
     "question_rows",
     "diagram",
     "explorer",
     "changes",
+    "search",
     "session_picker",
     "project_picker",
     "tracker_picker",
@@ -302,6 +308,20 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Opens the session picker: chats, sessions, and drafts. With the floating panel open, it switches what the panel shows.",
     ),
     (
+        "app.search_sessions",
+        "Searches the messages of every session and chat, running or not, in every project.",
+    ),
+    (
+        "app.find_in_session",
+        "Finds text in the conversation in front (the floating panel's, else the selected one's), all of it.",
+    ),
+    ("app.find_next", "Goes to the match after the current one."),
+    ("app.find_previous", "Goes to the match before the current one."),
+    (
+        "find.close",
+        "Closes the find bar, or clears the marks of a search's result.",
+    ),
+    (
         "app.show_session_actions",
         "Lists what can be done to the session or chat in front (in the floating panel, else the selected one): the same actions as its menu.",
     ),
@@ -310,8 +330,14 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "app.select_previous_session",
         "Selects the previous row in the sidebar.",
     ),
-    ("app.scroll_sidebar_up", "Scrolls the sidebar up 15 lines."),
-    ("app.scroll_sidebar_down", "Scrolls the sidebar down 15 lines."),
+    (
+        "app.scroll_sidebar_up",
+        "Scrolls the sidebar up 15 lines: the session list, or the results in the search of every session.",
+    ),
+    (
+        "app.scroll_sidebar_down",
+        "Scrolls the sidebar down 15 lines: the session list, or the results in the search of every session.",
+    ),
     ("picker.show_actions", "Lists the selected row's actions."),
     ("picker.show_menu", "Opens the picker's own menu."),
     (
@@ -412,6 +438,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     (
         "session_action_picker.run_action",
         "Runs the selected action on the session or chat.",
+    ),
+    (
+        "search.open_result",
+        "Shows the selected result in its session, in the window; a stopped session's agent doesn't start.",
     ),
     (
         "prompt.open_models",

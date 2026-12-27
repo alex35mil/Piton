@@ -70,12 +70,46 @@ actor FixtureDaemon: Transport {
                     "updated_at": request["at"] ?? .null,
                 ]
             ]
+        case "conversation.find": return ["matches": .array(matches(request))]
+        case "conversation.locate": return ["item": located(request)]
         case "code.highlight": return ["text": .string((request["code"]?.string ?? "") + "\n")]
         case "settings.set":
             set(request["key"], to: request["value"] ?? .null)
             return ["state": data.daemon["state"] ?? .null]
         default: return nil
         }
+    }
+
+    /// The messages of the conversation a request is about, as its watch sends them.
+    private func messages(_ request: JSON) -> [(id: JSON, message: MessageRef, text: String)] {
+        guard let key = request["session"]?.uint64,
+            let items = data.watched[SessionKey(key)]?.lazy.compactMap({ $0["items"]?.array }).first
+        else { return [] }
+        return items.compactMap { item in
+            let roles = ["user": MessageRole.user, "assistant": .agent]
+            guard let role = item["type"]?.string.flatMap({ roles[$0] }), let id = item["id"],
+                let at = item["timestamp"]?.uint64
+            else { return nil }
+            let text = (item["content"]?.array ?? []).compactMap { $0["text"]?.string }.joined(separator: "\n\n")
+            return (id, MessageRef(role: role, at: Int64(at)), text)
+        }
+    }
+
+    /// Where a text, or a search's words, is: a message has every word.
+    private func matches(_ request: JSON) -> [JSON] {
+        let words = (request["words"]?.array ?? []).compactMap(\.string)
+        let sought = request["text"]?.string.map(TextMatcher.phrase) ?? .words(words)
+        return messages(request).compactMap { id, _, text in
+            guard words.allSatisfy({ !TextMatcher.words([$0]).ranges(in: text).isEmpty }) else { return nil }
+            let count = sought.ranges(in: text).count
+            return count == 0 ? nil : ["item": id, "count": .integer(Int64(count))]
+        }
+    }
+
+    private func located(_ request: JSON) -> JSON {
+        messages(request).first {
+            $0.message.role.rawValue == request["role"]?.string && UInt64($0.message.at) == request["at"]?.uint64
+        }?.id ?? .null
     }
 
     /// The setting's new value, in the state every screen shows.

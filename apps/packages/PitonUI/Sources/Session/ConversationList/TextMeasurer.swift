@@ -29,6 +29,14 @@ final class TextMeasurer<Source: TextSource> {
         storage.addTextLayoutManager(manager)
     }
 
+    /// How far below the text's top its `index`th match of `matcher` starts, as last laid out; the last match past the
+    /// last, nil without any.
+    func top(of index: Int, _ matcher: TextMatcher) -> CGFloat? {
+        let matches = TextMatch.all(matcher, in: text)
+        guard !matches.isEmpty else { return nil }
+        return matches[min(index, matches.count - 1)].top(in: manager)
+    }
+
     func height(_ source: Source, width given: CGFloat) -> CGFloat {
         if style != source.style {
             pieces = []

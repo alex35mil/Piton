@@ -82,6 +82,8 @@ struct FloatingPanel: View {
         case .newSession(let prompt):
             NewSessionView(store: store, prompt: prompt) { created in actions.floatCreated(created, from: prompt) }
                 .id(prompt.id)
+        case .past(let past):
+            PastConversationView(store: store, past: past, chrome: .none).id(past)
         }
     }
 
@@ -150,6 +152,10 @@ struct FloatingPanel: View {
                 target: .chat(id))
         case .newSession(let prompt):
             return Title(project: SessionHeading.projectName(prompt.session.project), text: "New Session")
+        case .past(let past):
+            return Title(
+                project: past.project.map(SessionHeading.projectName), text: past.title,
+                target: .past(past))
         }
     }
 

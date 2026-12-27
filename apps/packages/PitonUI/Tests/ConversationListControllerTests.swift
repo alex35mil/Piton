@@ -254,6 +254,47 @@ struct ConversationListControllerTests {
         }
     }
 
+    /// Going to a match shows it a third down the visible height, deep in a tall message too, and reads there; marking
+    /// alone moves nothing, nor does a match that shows already.
+    @Test func aMatchScrollsIntoView() throws {
+        let rows = try rows()
+        let view = StackedList()
+        let list = shown(view, rows: rows)
+        // The message with the most text, by its last word.
+        let messages = rows.compactMap { row -> AssistantDisplay? in
+            if case .entry(.assistant(let message), _) = row { message } else { nil }
+        }
+        let message = try #require(messages.dropLast(2).max { $0.item.text.count < $1.item.text.count })
+        let words = message.item.text.split { !$0.isLetter }.map(String.init)
+        let word = try #require(words.last { $0.count > 3 })
+        let count = TextMatcher.phrase(word).ranges(in: message.item.text).count
+        func matches(_ index: Int, visits: Int) -> RowMatches {
+            RowMatches(
+                matcher: .phrase(word), items: [message.id],
+                current: ConversationFind.Place(item: message.id, index: index), visits: visits)
+        }
+        let end = view.visible.minY
+        list.mark(matches(0, visits: 0))
+        let row = try #require(rows.firstIndex { $0.id == .entry(message.id) })
+        #expect(list.drawing(row)?.marks?.current == 0)
+        #expect(list.drawing(row == 0 ? 1 : 0)?.marks == nil, "no match, no marks")
+        list.mark(matches(0, visits: 1))
+        #expect(view.visible.minY < end)
+        guard case .reading = list.position.mode else {
+            Issue.record("expected reading, got \(list.position.mode)")
+            return
+        }
+        let top = view.top(of: row)
+        let bottom = top + list.rowHeight(row)
+        list.mark(matches(count, visits: 2))
+        // Its line is near the message's end: on screen, above the box.
+        #expect(view.visible.maxY - 120 > bottom - 80, "\(view.visible) \(top)...\(bottom)")
+        #expect(view.visible.minY < bottom)
+        let place = view.visible.minY
+        list.mark(matches(count, visits: 3))
+        #expect(view.visible.minY == place, "it shows already")
+    }
+
     /// A keyboard move during the user's scroll stops it, and where it lands decides the mode.
     @Test func aMoveStopsTheUsersScroll() throws {
         let view = StackedList()

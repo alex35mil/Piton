@@ -84,7 +84,7 @@ fn io(path: &std::path::Path, source: std::io::Error) -> StateError {
     }
 }
 
-fn set_owner_only(path: &std::path::Path) -> Result<(), StateError> {
+pub fn set_owner_only(path: &std::path::Path) -> Result<(), StateError> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|source| io(path, source))
 }

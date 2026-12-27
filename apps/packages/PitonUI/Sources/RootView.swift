@@ -206,6 +206,14 @@ public struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: actions.floating)
+        // The search of every session (⇧⌘F), over all of it: the panel too.
+        .overlay {
+            if actions.searchingSessions {
+                SearchBrowser(model: actions.searchBrowser, store: store, close: actions.closeSearch)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: actions.searchingSessions)
         .windowOverlays(store: store, isFront: floatingSheet == nil)
         .environment(viewer)
         .environment(\.imageLibraries, images)
@@ -220,18 +228,13 @@ public struct RootView: View {
         .keyDispatch(actions)
         // The selection is the source of truth for which session is watched: it changes only when the user navigates
         // (on iPhone, going back clears it). View appear/disappear events aren't reliable for this on iPhone. It stays
-        // watched while the iPad shows the settings, so switching back finds it current. Only a live session has a view
-        // to watch: a draft is watched once it goes live, and a session that stops is let go. The first call has the same
-        // session as both: a window opened on one that's loaded already, with nothing to let go.
-        .onChange(of: watched, initial: true) { old, new in
-            if let old, old != new { store.unwatch(old) }
-            if let new { store.watch(new) }
-        }
-        // The floating panel's session, while it shows a live one: watched beside the selection (the store counts
-        // screens, so the same session on both is one watch).
-        .onChange(of: floatingWatched, initial: true) { old, new in
-            if let old, old != new { store.unwatch(old) }
-            if let new { store.watch(new) }
+        // watched while the iPad shows the settings, so switching back finds it current. A live session's view is watched,
+        // or a stopped one's file: a draft is watched once it goes live, and one that stops or resumes is watched anew.
+        // The floating panel's session and the search view's are watched beside the selection (the store counts screens, so
+        // the same session on two is one watch). The first call has the same as both: a window opened on a session that's
+        // loaded already, with nothing to let go.
+        .onChange(of: actions.watchedConversations, initial: true) { old, new in
+            actions.watch(new, after: old == new ? [] : old)
         }
         .onChange(of: actions.floatingListing) { old, new in actions.floatingListingChanged(from: old, to: new) }
         .onChange(of: onScreen, initial: true) { _, session in store.presence.shows = session }
@@ -257,8 +260,12 @@ public struct RootView: View {
     /// while the app is in use (`Presence`).
     private var onScreen: SessionKey? {
         switch mode {
-        case .sessions: actions.session(of: actions.floating) ?? selection
-        case .settings: nil
+        case .sessions:
+            // The search view covers them all, and nothing happens in a conversation that's only read.
+            if actions.searchingSessions { return nil }
+            if case .past = actions.floating ?? actions.selected { return nil }
+            return actions.session(of: actions.floating) ?? selection
+        case .settings: return nil
         }
     }
 
@@ -270,20 +277,6 @@ public struct RootView: View {
         case .session(let key): actions.select(key)
         case .chat(let chat, _): actions.select(chat: chat)
         }
-    }
-
-    /// The floating panel's session while it's live.
-    private var floatingWatched: SessionKey? {
-        guard let session = actions.session(of: actions.floating), store.entry(session)?.live != nil else {
-            return nil
-        }
-        return session
-    }
-
-    /// The selected session while it's live: a chat's too.
-    private var watched: SessionKey? {
-        guard let selection, store.entry(selection)?.live != nil else { return nil }
-        return selection
     }
 
     #if os(macOS)
@@ -361,7 +354,14 @@ public struct RootView: View {
 
     /// The session whose context the widgets show: the selected one while its conversation shows (it's live). A session
     /// being created, failed, or stopped shows a centered screen instead, with no widgets, as a new session does.
-    private var shownSession: SessionKey? { watched }
+    private var shownSession: SessionKey? {
+        actions.watched.flatMap { watched in
+            switch watched.kind {
+            case .live: watched.session
+            case .stopped: nil
+            }
+        }
+    }
 
     @ViewBuilder private var selectedDetail: some View {
         if case .newSession(let prompt) = actions.selected {
@@ -373,7 +373,7 @@ public struct RootView: View {
                 switch shown {
                 case .session(let key): actions.select(key)
                 case .chat(let chat): actions.select(chat: chat)
-                case .newSession: break
+                case .newSession, .past: break
                 }
             }
             .id(prompt.id)
@@ -384,6 +384,13 @@ public struct RootView: View {
             #endif
         } else if let chat = actions.selectedChat {
             ChatView(store: store, chat: chat)
+                .canvasBars()
+                #if os(iOS)
+                    .toolbar(.hidden, for: .tabBar)
+                #endif
+        } else if case .past(let past) = actions.selected {
+            PastConversationView(store: store, past: past)
+                .id(past)
                 .canvasBars()
                 #if os(iOS)
                     .toolbar(.hidden, for: .tabBar)

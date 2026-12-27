@@ -250,7 +250,7 @@
                 row.frame = CGRect(x: 0, y: 0, width: 200, height: placed.height)
                 row.show(
                     RowDrawing(
-                        row: .end, parts: placed.parts, leading: 0, style: style, context: context))
+                        row: .end, parts: placed.parts, leading: 0, style: style, marks: nil, context: context))
                 guard let view = row.subviews.lazy.compactMap({ $0 as? RowLineView }).first,
                     let item = view.subviews.first
                 else { return nil }

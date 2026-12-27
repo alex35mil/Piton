@@ -17,6 +17,7 @@ final class CodeBlockView: PlatformView, EmbeddedBlockView {
     private let header: BlockHeader
     private let body: CodeBody
     private var code: MarkdownCode
+    var markedText: TextKitView? { body.text }
 
     init(code: MarkdownCode, note: String? = nil, look: CodeBlockLook, highlighter: CodeHighlighter) {
         self.code = code
@@ -97,7 +98,7 @@ final class CodeBlockView: PlatformView, EmbeddedBlockView {
 final class CodeBody: PlatformView {
     private var look: CodeBlockLook
     private let scroll = SidewaysScroll.make()
-    private let text = TextKitView.make()
+    fileprivate let text = TextKitView.make()
     private let state = TextState<CodeText>()
     private var code: MarkdownCode?
     private var highlighted: HighlightedCode?

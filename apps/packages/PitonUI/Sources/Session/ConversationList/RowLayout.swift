@@ -52,6 +52,18 @@ final class RowLayouts {
         return layout
     }
 
+    /// How far below the top of `row`, laid out at `width`, its `index`th match of `matcher` starts; nil when its texts
+    /// have none.
+    func top(of index: Int, _ matcher: TextMatcher, in row: ConversationRow, width: CGFloat) -> CGFloat? {
+        for part in layout(row, width: width).parts {
+            guard case .text(let id, let text, let frame) = part else { continue }
+            if let top = placer.top(of: index, matcher, in: text, id: id, row: Self.key(row.id)) {
+                return frame.minY + top
+            }
+        }
+        return nil
+    }
+
     /// Lets go of what's kept for rows no longer in `ids`.
     func prune(keeping ids: Set<RowID>) {
         placer.prune(keeping: Set(ids.map(Self.key)))

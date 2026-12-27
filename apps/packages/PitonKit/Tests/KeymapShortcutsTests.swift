@@ -18,6 +18,14 @@ private func states(_ shortcuts: KeymapShortcuts, _ action: AppAction) -> [Strin
     }
 }
 
+/// Worked out ahead for the page, the shortcuts are the same.
+@Test func listedShortcutsAreTheSame() {
+    let file = [wire([("command+n", .off), ("option+n", .action("app.start_session"))])]
+    let shortcuts = KeymapShortcuts(Keymap(file: file, device: .mac))
+    let listed = shortcuts.listed()
+    for action in AppAction.builtIn { #expect(listed.shortcuts(for: action) == shortcuts.shortcuts(for: action)) }
+}
+
 /// Each shortcut's state against the defaults: untouched, turned off (by `false`, or taken by another action in the
 /// same context), added, or changed from a default the action no longer has (paired in order).
 @Test func shortcutStatesFollowTheDefaults() throws {

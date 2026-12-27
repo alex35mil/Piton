@@ -49,6 +49,8 @@ struct PitonRow<Trailing: View>: View {
     private var cut: Text.TruncationMode = .middle
     /// The symbol's own color (`symbolColor(_:)`); none, the row's.
     private var symbolColor: Color?
+    /// How many lines the title may take (`titleLines(_:)`).
+    private var titleLines = 1
     @ViewBuilder var trailing: () -> Trailing
     /// Where it sits in a tree (`tree(_:toggle:)`); nil for a flat list.
     private var tree: PickerTreePlace?
@@ -88,6 +90,13 @@ struct PitonRow<Trailing: View>: View {
     func subtitleCut(_ cut: Text.TruncationMode) -> Self {
         var row = self
         row.cut = cut
+        return row
+    }
+
+    /// The row, a long title on up to `lines` lines: a message's text, which is read rather than recognized.
+    func titleLines(_ lines: Int) -> Self {
+        var row = self
+        row.titleLines = lines
         return row
     }
 
@@ -131,7 +140,7 @@ struct PitonRow<Trailing: View>: View {
                 Text(marked(title, highlight))
                     .font(theme.typography.content(text.title))
                     .foregroundStyle(layers.text ?? theme.text)
-                    .lineLimit(1)
+                    .lineLimit(titleLines)
                 if let subtitle {
                     Text(marked(subtitle, subtitleHighlight))
                         .font(theme.typography.data(text.subtitle))

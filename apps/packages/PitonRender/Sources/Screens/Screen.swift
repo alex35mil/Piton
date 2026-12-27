@@ -104,7 +104,8 @@ struct Screen {
 
     /// Every screen, in the order they're listed. Each feature's are in its own file.
     static let all: [Screen] =
-        windowScreens + sessionScreens + questionScreens + settingsScreens + settingRowScreens + setupScreens
+        windowScreens + sessionScreens + questionScreens + searchScreens + settingsScreens + settingRowScreens
+        + setupScreens
         + widgetScreens + componentScreens
 
     /// The screens `name` means: that one, or a group (`settings/`, `settings/*`).

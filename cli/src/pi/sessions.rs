@@ -63,6 +63,51 @@ pub fn default_folder(agent_dir: &Path, workspace: &Path) -> PathBuf {
     agent_dir.join("sessions").join(format!("--{safe}--"))
 }
 
+/// The session files of `source`'s checkouts, each with the working folder it recorded: its own and every worker's, the
+/// ones of workers deleted since included. pi names a checkout's folder after its path, so a deleted worker's is found by
+/// the workers folder it was in.
+pub fn checkout_files(
+    source: &Path,
+    env: &crate::launch::Env,
+    home: &Path,
+    project_trusted: bool,
+) -> Vec<(PathBuf, PathBuf)> {
+    let (own, shared) = folder(source, env, home, project_trusted);
+    let mut folders = vec![own.clone()];
+    if !shared
+        && let Some(workers) = crate::project::workers_dir(source)
+        && let Some(prefix) = default_folder(Path::new(""), &workers)
+            .file_name()
+            .and_then(|name| name.to_str()?.strip_suffix("--").map(|name| format!("{name}-")))
+        && let Some(Ok(all)) = own.parent().map(std::fs::read_dir)
+    {
+        folders.extend(
+            all.filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+                .map(|entry| entry.path()),
+        );
+    }
+    folders
+        .iter()
+        .flat_map(|folder| files(folder))
+        .filter_map(|(file, _)| {
+            let cwd = working_folder(&file)?;
+            // Two paths can give one folder name, and a shared folder holds every workspace's.
+            (cwd == source || crate::project::worker_name(&cwd, source).is_some()).then_some((file, cwd))
+        })
+        .collect()
+}
+
+/// The working folder in `file`'s header; `None` when it isn't a session file.
+fn working_folder(file: &Path) -> Option<PathBuf> {
+    let line = BufReader::new(std::fs::File::open(file).ok()?).lines().next()?.ok()?;
+    let header: Value = serde_json::from_str(&line).ok()?;
+    if header.get("type")?.as_str()? != "session" {
+        return None;
+    }
+    Some(header.get("cwd")?.as_str()?.into())
+}
+
 /// One session file, summarized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
@@ -274,6 +319,45 @@ mod tests {
             folder(&workspace, &env, home, true),
             (PathBuf::from("/env/sessions"), true)
         );
+    }
+
+    #[test]
+    fn a_projects_files_include_its_deleted_workers() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let agent = home.join("agent");
+        let source = home.join("app");
+        std::fs::create_dir_all(&source).unwrap();
+        let env: crate::launch::Env = [("PI_CODING_AGENT_DIR".to_string(), agent.display().to_string())].into();
+        let write = |folder: &Path, name: &str, cwd: &Path| {
+            std::fs::create_dir_all(folder).unwrap();
+            let header = serde_json::json!({"type": "session", "id": name, "cwd": cwd});
+            std::fs::write(folder.join(name), format!("{header}\n")).unwrap();
+        };
+        // The worker's folder isn't there any more, only what pi kept of it.
+        let gone = home.join("app.workers/fix-login");
+        write(&default_folder(&agent, &source), "own.jsonl", &source);
+        write(&default_folder(&agent, &gone), "gone.jsonl", &gone);
+        // Another project whose folder's name starts the same.
+        let other = home.join("app.workers-old");
+        write(&default_folder(&agent, &other), "other.jsonl", &other);
+        let found = |env: &crate::launch::Env| {
+            let mut found: Vec<PathBuf> = checkout_files(&source, env, home, false)
+                .into_iter()
+                .map(|(_, cwd)| cwd)
+                .collect();
+            found.sort();
+            found
+        };
+        assert_eq!(found(&env), [source.clone(), gone.clone()]);
+        // One folder for every workspace: told apart by their working folders.
+        let shared = home.join("shared");
+        for (name, cwd) in [("a.jsonl", &source), ("b.jsonl", &gone), ("c.jsonl", &other)] {
+            write(&shared, name, cwd);
+        }
+        let mut env = env;
+        env.insert("PI_CODING_AGENT_SESSION_DIR".into(), shared.display().to_string());
+        assert_eq!(found(&env), [source.clone(), gone.clone()]);
     }
 
     #[test]

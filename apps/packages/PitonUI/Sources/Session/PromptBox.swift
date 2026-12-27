@@ -278,7 +278,8 @@ struct PromptBox<Leading: View>: View {
             // The Inspector over the window's box, or a modal: the box gives up focus, so typing never reaches it hidden,
             // and takes it back when that closes.
             .onChange(of: actions.isFront(inModal)) { takeFocus() }
-            // The question over the box takes the keys (⇥), as a flag's note being edited does, and gives them back.
+            // The question over the box takes the keys (⇥), as a flag's note being edited and the find bar do, and gives
+            // them back.
             .onChange(of: actions.promptHasKeys) { takeFocus() }
             // Back in the window (from another app or window): whatever took the first responder while it was away (the
             // window itself, the hosting view), the box takes focus again. Not over an open menu, and not from another
@@ -305,7 +306,7 @@ struct PromptBox<Leading: View>: View {
                 case .app, .conversation, .prompt, .newSessionPrompt, .question, .questionRows, .picker, .diagram,
                     .explorer, .changes, .sessionPicker,
                     .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker,
-                    .floatingPanel:
+                    .search, .find, .findBar, .floatingPanel:
                     break
                 }
             }
@@ -515,7 +516,7 @@ struct PromptBox<Leading: View>: View {
         }
 
         /// Whether the focus is the box's to have: its screen is in front (no modal or Inspector over the
-        /// one it's in), and neither the question over it nor a flag's note has the keys.
+        /// one it's in), and neither the question over it, a flag's note, nor an open find bar has the keys.
         private var mayFocus: Bool { actions.isFront(inModal) && actions.promptHasKeys }
 
         /// The caret in the text, where it was, for keys pressed elsewhere: true once the field has it.

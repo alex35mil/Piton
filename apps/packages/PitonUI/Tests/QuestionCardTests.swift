@@ -260,16 +260,16 @@
             actions.modals.push(chat) {}
             actions.floatingModal = chat
             #expect(!window.hasKeys)
-            #expect(!actions.escapeInFloatingQuestion())
+            #expect(!actions.escapeInFloatingPanel())
             let floating = card(try Self.command(id: "f"), actions, clock: Clock(), modal: chat)
             _ = actions.press(KeyChord(.tab))
             #expect(floating.hasKeys)
             #expect(actions.path.prefix(2) == [.app, .floatingPanel])
             _ = actions.press(KeyChord(.digit5))
             #expect(floating.open.step == .deny)
-            #expect(actions.escapeInFloatingQuestion())
+            #expect(actions.escapeInFloatingPanel())
             #expect(floating.open.step == nil && floating.hasKeys)
-            #expect(!actions.escapeInFloatingQuestion(), "now it closes the panel")
+            #expect(!actions.escapeInFloatingPanel(), "now it closes the panel")
         }
 
         /// The title and the answers stay in place while they fit with some of the rest; else all of it scrolls.

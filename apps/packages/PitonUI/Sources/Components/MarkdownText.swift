@@ -79,6 +79,14 @@ enum MarkdownEmbed {
         case .diagram(let diagram): diagram.source
         }
     }
+
+    /// The text it shows: the code; none for a drawing, whose source isn't searched.
+    var text: String? {
+        switch self {
+        case .code(let code): code.code
+        case .diagram: nil
+        }
+    }
 }
 
 /// How a message draws its embedded blocks (code, diagrams): made by the view that shows the message, which knows how to
@@ -344,20 +352,20 @@ private struct MarkdownBuilder {
             })
         embed(
             content, size: CGSize(width: available, height: source.height),
-            copy: CopiedText.plain(alone, in: NSRange(location: 0, length: alone.length)), context: context,
-            before: before)
+            copy: CopiedText.plain(alone, in: NSRange(location: 0, length: alone.length)), text: alone.string,
+            context: context, before: before)
     }
 
     /// A block drawn by its own view, as a paragraph of its own: its character takes the view's room, and a copy gives
-    /// `copy` and a newline for it.
+    /// `copy` and a newline for it. `text`: what it shows, when that's text.
     private mutating func embed(
-        _ content: EmbeddedBlock.Content, size: CGSize, copy: String, context: Context, before: CGFloat
+        _ content: EmbeddedBlock.Content, size: CGSize, copy: String, text: String?, context: Context, before: CGFloat
     ) {
         var attributes = paragraphAttributes(font: style.body, context: context, before: before)
         attributes[.pitonCopy] = copy + "\n"
         attributes[.pitonParagraph] = ParagraphDecoration(
             bars: context.bars, line: style.line, lineWidth: style.lineWidth, barWidth: style.barWidth)
-        output.append(EmbeddedBlock(slot: slot(), content: content, size: size).character(attributes))
+        output.append(EmbeddedBlock(slot: slot(), content: content, size: size, text: text).character(attributes))
         var newline = paragraphAttributes(font: style.body, context: context, before: before)
         newline[.pitonCopy] = ""
         output.append(NSAttributedString(string: "\n", attributes: newline))
@@ -445,8 +453,8 @@ private struct MarkdownBuilder {
         let available = max(width - context.indent, 1)
         let block = embeds.make(item)
         embed(
-            block.content, size: CGSize(width: available, height: block.height), copy: item.copy, context: context,
-            before: before)
+            block.content, size: CGSize(width: available, height: block.height), copy: item.copy, text: item.text,
+            context: context, before: before)
     }
 
     private mutating func paragraph(

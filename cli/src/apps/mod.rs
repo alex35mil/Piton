@@ -11,6 +11,7 @@
 mod chats;
 mod protocol;
 mod pushed;
+mod search;
 mod settings;
 mod tailnet;
 mod websocket;
@@ -45,7 +46,7 @@ pub use self::{
     workspaces::{by_name as folder_by_name, check_start as check_workspace, roots as workspace_roots},
 };
 use crate::{
-    daemon::Daemon,
+    daemon::{Conversation, Daemon},
     project::{changes, files},
     session::{
         ClientId, DEFAULT_VIEW_WINDOW, GivenAnswer, QueueCommand, QueueOutcome, SendMode, SessionCmd, SessionHandle,
@@ -63,7 +64,7 @@ pub async fn serve(
     out: mpsc::UnboundedSender<Arc<str>>,
 ) {
     let watcher: ClientId = daemon.next_client_id();
-    let mut watching: BTreeMap<u64, SessionHandle> = BTreeMap::new();
+    let mut watching: BTreeMap<u64, Conversation> = BTreeMap::new();
     let mut pushed = {
         let daemon = daemon.clone();
         pushed::Pushed::new(move || pushed_lines(&daemon, device))
@@ -125,8 +126,19 @@ pub async fn serve(
         }
     }
     daemon.app_gone(watcher);
-    for handle in watching.values() {
-        let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
+    for conversation in watching.values() {
+        unwatch(conversation, watcher);
+    }
+}
+
+/// The connection stops watching `conversation`: a running session stops sending it; a stopped one sent nothing after
+/// its snapshot.
+fn unwatch(conversation: &Conversation, watcher: ClientId) {
+    match conversation {
+        Conversation::Live(handle) => {
+            let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
+        }
+        Conversation::Stopped(_) => {}
     }
 }
 
@@ -178,12 +190,17 @@ fn handle(
     device: crate::config::Device,
     name: Option<&str>,
     watcher: ClientId,
-    watching: &mut BTreeMap<u64, SessionHandle>,
+    watching: &mut BTreeMap<u64, Conversation>,
     notified: &mut Option<String>,
     out: &mpsc::UnboundedSender<Arc<str>>,
     request: ViewRequest,
 ) -> Handled {
     let find = |key: u64| daemon.session(key).ok_or_else(|| format!("no live session {key}"));
+    // Where a session's conversation is read from: the file this connection watches it in, else its running pi.
+    let reading = |watching: &BTreeMap<u64, Conversation>, key: u64| match watching.get(&key) {
+        Some(stopped @ Conversation::Stopped(_)) => Ok(stopped.clone()),
+        Some(Conversation::Live(_)) | None => find(key).map(Conversation::Live),
+    };
     match request {
         ViewRequest::SessionsList => Ok(sessions_value(daemon)).into(),
         ViewRequest::DaemonState => Ok(json!({"state": daemon.state(device)})).into(),
@@ -678,10 +695,16 @@ fn handle(
             )
         }
         ViewRequest::SessionCompact { session } => view_command(find(session), watcher, ViewCommand::Compact),
+        ViewRequest::SessionsSearch { query } => search::sessions(daemon, query),
+        ViewRequest::ConversationFind { session, sought } => {
+            search::find(daemon, session, reading(watching, session), sought)
+        }
+        ViewRequest::ConversationLocate { session, message } => {
+            search::locate(daemon, session, reading(watching, session), message)
+        }
         ViewRequest::SessionWatch { session, from, limit } => {
-            let handle = match find(session) {
-                Ok(handle) => handle,
-                Err(e) => return Err(e).into(),
+            let Some(conversation) = daemon.conversation(session) else {
+                return Err(format!("no live session {session}")).into();
             };
             crate::log!(
                 "view client {watcher}: watch session {session}{}",
@@ -691,9 +714,24 @@ fn handle(
                 )
             );
             if let Some(previous) = watching.remove(&session) {
-                let _ = previous.tx.send(SessionCmd::Unwatch { watcher });
+                unwatch(&previous, watcher);
             }
+            watching.insert(session, conversation.clone());
             let limit = limit.unwrap_or(DEFAULT_VIEW_WINDOW);
+            let handle = match conversation {
+                Conversation::Live(handle) => handle,
+                Conversation::Stopped(stopped) => {
+                    let out = out.clone();
+                    return Handled::Later(
+                        async move {
+                            let from = from.map(|from| (ViewId::new(from.view), from.seq));
+                            let _ = out.send(stopped.watched(from, limit).await?);
+                            Ok(json!({}))
+                        }
+                        .boxed(),
+                    );
+                }
+            };
             let from = match from {
                 Some(from) => WatchFrom::Resume {
                     view: ViewId::new(from.view),
@@ -715,15 +753,15 @@ fn handle(
                 })
                 .is_err()
             {
+                watching.remove(&session);
                 return Err(format!("session {session} ended")).into();
             }
-            watching.insert(session, handle);
             Ok(json!({})).into()
         }
         ViewRequest::SessionUnwatch { session } => {
             crate::log!("view client {watcher}: unwatch session {session}");
-            if let Some(handle) = watching.remove(&session) {
-                let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
+            if let Some(conversation) = watching.remove(&session) {
+                unwatch(&conversation, watcher);
             }
             Ok(json!({})).into()
         }
@@ -731,48 +769,33 @@ fn handle(
             let limit = limit.unwrap_or(DEFAULT_VIEW_WINDOW);
             // A chat's session pages on into its chain's earlier files; any other pages its own view.
             let daemon = daemon.clone();
+            let conversation = reading(watching, session);
             Handled::Later(
                 async move {
-                    match daemon.chat_conversation_history(session, before, limit).await {
+                    let conversation = conversation?;
+                    let page = daemon.chat_conversation_history(session, &conversation, before, limit);
+                    match page.await {
                         Some(page) => page,
-                        None => {
-                            let handle = daemon
-                                .session(session)
-                                .ok_or_else(|| format!("no live session {session}"))?;
-                            let (reply, rx) = oneshot::channel();
-                            if handle
-                                .tx
-                                .send(SessionCmd::ConversationHistory { before, limit, reply })
-                                .is_err()
-                            {
-                                return Err("session ended".to_string());
-                            }
-                            rx.await.map_err(|_| "session ended".to_string())?
-                        }
+                        None => conversation.history(before, limit).await,
                     }
                 }
                 .boxed(),
             )
         }
         ViewRequest::SessionToolOutput { session, call_id } => {
-            ask(find(session), |reply| SessionCmd::ToolOutput { call_id, reply })
+            let conversation = reading(watching, session);
+            Handled::Later(async move { conversation?.tool_output(call_id).await }.boxed())
         }
         ViewRequest::SessionImage { session, image } => {
-            // A chat's earlier file serves its own images; the running view serves the rest.
+            // A chat's earlier file serves its own images; its current view serves the rest.
             let daemon = daemon.clone();
+            let conversation = reading(watching, session);
             Handled::Later(
                 async move {
-                    if let Some(found) = daemon.chat_image(session, image).await {
-                        return found;
+                    match daemon.chat_image(session, image).await {
+                        Some(found) => found,
+                        None => conversation?.image(image).await,
                     }
-                    let handle = daemon
-                        .session(session)
-                        .ok_or_else(|| format!("no live session {session}"))?;
-                    let (reply, rx) = oneshot::channel();
-                    if handle.tx.send(SessionCmd::Image { image, reply }).is_err() {
-                        return Err("session ended".to_string());
-                    }
-                    rx.await.map_err(|_| "session ended".to_string())?
                 }
                 .boxed(),
             )
@@ -801,18 +824,11 @@ fn handle(
             )
         }
         ViewRequest::SessionToolDiff { session, call_id } => {
-            let handle = match find(session) {
-                Ok(handle) => handle,
-                Err(e) => return Err(e).into(),
-            };
-            let (tx, rx) = oneshot::channel();
-            if handle.tx.send(SessionCmd::ToolDiff { call_id, reply: tx }).is_err() {
-                return Err("session ended".to_string()).into();
-            }
+            let conversation = reading(watching, session);
             // As a review's: reading the file, diffing, and highlighting happen off the session's task.
             Handled::Later(
                 async move {
-                    let (change, before, workspace) = rx.await.map_err(|_| "session ended".to_string())??;
+                    let (change, before, workspace) = conversation?.tool_change(call_id).await?;
                     tokio::task::spawn_blocking(move || {
                         serde_json::to_value(crate::session::file_change::diff(&change, &before, &workspace))
                             .map_err(|e| e.to_string())

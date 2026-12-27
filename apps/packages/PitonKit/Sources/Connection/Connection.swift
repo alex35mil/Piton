@@ -602,6 +602,37 @@ public actor Connection {
         return page
     }
 
+    /// Loads older items into the watched model until it has `item`, and yields the model once, with them all. False when
+    /// the conversation doesn't go back to it.
+    public func load(_ session: SessionKey, through item: ItemID) async throws -> Bool {
+        var loaded = false
+        defer { if loaded, let model = models[session] { continuation.yield(.session(model)) } }
+        while let model = models[session], model.hasMore, model.earliest > item {
+            let page = try decode(
+                try await send(.conversationHistory(session, before: model.earliest, limit: Self.widePage)),
+                as: ConversationHistory.self)
+            guard !page.items.isEmpty else { break }
+            models[session]?.prepend(page)
+            loaded = true
+        }
+        return models[session]?.items.contains { $0.id == item } ?? false
+    }
+
+    /// The entries a page has on the way to an item: as many as the daemon gives at once.
+    private static let widePage = 200
+
+    public func searchSessions(_ query: String) async throws -> SearchResults {
+        try decode(try await send(.sessionsSearch(query: query)), as: SearchResults.self)
+    }
+
+    public func find(_ session: SessionKey, _ sought: TextMatcher) async throws -> [FindMatch] {
+        try decode(try await send(.conversationFind(session, sought)), as: FindReply.self).matches
+    }
+
+    public func locate(_ session: SessionKey, _ message: MessageRef) async throws -> ItemID? {
+        try decode(try await send(.conversationLocate(session, message)), as: LocateReply.self).item
+    }
+
     public func toolOutput(_ session: SessionKey, callID: String) async throws -> JSON {
         try await send(.sessionToolOutput(session, callID: callID))
     }

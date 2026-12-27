@@ -163,6 +163,18 @@ final class RowPlacer {
         }
     }
 
+    /// How far below its own top text part `id` of `row`, placed before, has its `index`th match.
+    func top(of index: Int, _ matcher: TextMatcher, in text: RowTextSource, id: String, row: String) -> CGFloat? {
+        let key = "\(row)|\(id)"
+        switch text {
+        case .markdown(let source):
+            return measurer(key, MarkdownText.self).top(of: index, matcher).map { $0 + source.vertical }
+        case .plain(let source):
+            return measurer(key, PlainText.self).top(of: index, matcher).map { $0 + source.vertical }
+        case .code(let source): return measurer(key, CodeText.self).top(of: index, matcher).map { $0 + source.vertical }
+        }
+    }
+
     private func measurer<Source: TextSource>(_ key: String, _: Source.Type) -> TextMeasurer<Source> {
         if let kept = measurers[key] as? TextMeasurer<Source> { return kept }
         let made = TextMeasurer<Source>()

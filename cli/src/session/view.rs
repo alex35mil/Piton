@@ -42,7 +42,7 @@ use super::{
     tool_call::{self, ToolAction, ToolKind},
     tool_view::ToolView,
 };
-use crate::{launch::SessionRuntime, session::SessionStatus};
+use crate::{launch::SessionRuntime, search, session::SessionStatus};
 
 /// Snapshot and conversation-history window bounds, in entries (`entries.rs`: a run of tool calls is one).
 pub const DEFAULT_WINDOW: usize = 50;
@@ -76,6 +76,13 @@ impl ViewId {
             AtomicU64::new(ms * 1000)
         });
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// The view of a file no pi runs, last changed at `modified` (Unix milliseconds): the same until the file changes, so
+    /// a client coming back to it keeps its copy. The last of the thousand ids of that millisecond, which no daemon run
+    /// started then gets to.
+    fn of_file(modified: u64) -> Self {
+        Self(modified * 1000 + 999)
     }
 }
 
@@ -218,6 +225,15 @@ pub enum Item {
         #[serde(skip_serializing_if = "Option::is_none")]
         timestamp: Option<i64>,
     },
+}
+
+/// A message of a view that's searched, by the item that shows it.
+#[derive(Debug, Clone)]
+pub struct Message {
+    pub item: ItemId,
+    pub message: search::MessageRef,
+    /// Its text blocks, as the user typed or the agent wrote them.
+    pub content: Vec<String>,
 }
 
 /// One exchange a carry-over brings: the user's message and the agent's reply, capped as the agent got them.
@@ -880,25 +896,87 @@ impl View {
         entries::window_start(&self.items, end, limit.clamp(1, MAX_WINDOW), MAX_ITEMS)
     }
 
-    /// The items of a pi file no pi runs (a chat's earlier session), as a rebuild from its entries makes them, numbered
-    /// from `first_id`: the file's lines are the entries `get_entries` returns, its header aside. The newest
-    /// [`MAX_ITEMS`]; none when it can't be read.
-    pub fn file_items(key: u64, file: &std::path::Path, first_id: ItemId) -> Value {
-        let Some(view) = Self::of_file(key, file, first_id) else {
-            return json!([]);
-        };
-        let start = view.items.len().saturating_sub(MAX_ITEMS);
-        json!(&view.items[start..])
+    /// The messages that are searched (`crate::search`), oldest first.
+    pub fn messages(&self) -> Vec<Message> {
+        self.items
+            .iter()
+            .filter_map(|item| {
+                let (role, timestamp, content) = match item {
+                    Item::User { timestamp, content, .. } => (search::Role::User, timestamp, search::texts(content)),
+                    Item::Assistant { timestamp, content, .. } => {
+                        (search::Role::Agent, timestamp, search::blocks_texts(content))
+                    }
+                    Item::Tool { .. }
+                    | Item::Summary { .. }
+                    | Item::Notice { .. }
+                    | Item::Run { .. }
+                    | Item::Other { .. }
+                    | Item::Rotation { .. }
+                    | Item::CarryOver { .. }
+                    | Item::AgentMessage { .. } => return None,
+                };
+                Some(Message {
+                    item: item.id(),
+                    message: search::MessageRef {
+                        role,
+                        at: (*timestamp)?,
+                    },
+                    content: content.into_iter().map(str::to_string).collect(),
+                })
+            })
+            .collect()
     }
 
-    /// An image of a pi file no pi runs (a chat's earlier session), by the id `file_items` gave it.
+    /// The conversation of a pi file no pi runs (a stopped session's), numbered as its session's view would be, for
+    /// reading only. `None` when it can't be read.
+    pub fn stopped(key: u64, file: &std::path::Path, numbering: super::Numbering) -> Option<View> {
+        let (_, modified) = search::index::stamp(file)?;
+        let (conversation, first_id, earlier) = match numbering {
+            super::Numbering::Session => (Conversation::Session, 1, false),
+            super::Numbering::Chat { base, earlier } => (Conversation::Chat, base, earlier),
+        };
+        let mut view = Self::of_file(key, file, conversation, first_id)?;
+        view.id = ViewId::of_file(modified);
+        view.earlier = earlier;
+        Some(view)
+    }
+
+    /// The view of a chat whose next session has no file yet: no items, and whether there's earlier history.
+    pub fn unwritten(key: u64, numbering: super::Numbering) -> View {
+        match numbering {
+            super::Numbering::Session => View::new(key),
+            super::Numbering::Chat { base, earlier } => {
+                let mut view = View::numbered_from(key, base);
+                view.earlier = earlier;
+                view
+            }
+        }
+    }
+
+    /// The items of a chat's earlier file, as a rebuild from its entries makes them, numbered from `first_id`: the file's
+    /// lines are the entries `get_entries` returns, its header aside. None when it can't be read.
+    pub fn file_items(key: u64, file: &std::path::Path, first_id: ItemId) -> Value {
+        match Self::of_file(key, file, Conversation::Chat, first_id) {
+            Some(view) => json!(view.items),
+            None => json!([]),
+        }
+    }
+
+    /// The searched messages of a chat's earlier file, by the ids `file_items` gives their items.
+    pub fn file_messages(key: u64, file: &std::path::Path, first_id: ItemId) -> Vec<Message> {
+        Self::of_file(key, file, Conversation::Chat, first_id).map_or_else(Vec::new, |view| view.messages())
+    }
+
+    /// An image of a chat's earlier file, by the id `file_items` gave it.
     pub fn file_image(key: u64, file: &std::path::Path, first_id: ItemId, image: ImageId) -> Option<Image> {
-        Self::of_file(key, file, first_id)?.images.remove(&image)
+        Self::of_file(key, file, Conversation::Chat, first_id)?
+            .images
+            .remove(&image)
     }
 
     /// A pi file's conversation rebuilt from its entries: items numbered from `first_id`, images from
     /// `chat_file_images(first_id)`. `None` when it can't be read.
-    fn of_file(key: u64, file: &std::path::Path, first_id: ItemId) -> Option<View> {
+    fn of_file(key: u64, file: &std::path::Path, conversation: Conversation, first_id: ItemId) -> Option<View> {
         use std::io::BufRead;
         let opened = std::fs::File::open(file).ok()?;
         let entries: Vec<Value> = std::io::BufReader::new(opened)
@@ -912,6 +990,7 @@ impl View {
         data.insert("entries".into(), Value::Array(entries));
         data.insert("leafId".into(), leaf.unwrap_or(Value::Null));
         let mut view = View::numbered_from(key, first_id);
+        view.conversation = conversation;
         view.next_image = chat_file_images(first_id);
         view.begin_reset();
         view.finish_reset(&data, &[]);
@@ -3767,6 +3846,103 @@ mod tests {
         assert!(View::file_image(1, &file, chat_base(0), user_image).is_none());
     }
 
+    /// A conversation of `count` exchanges in a pi file, its last assistant message only a tool call.
+    fn conversation_file(dir: &std::path::Path, count: i64) -> PathBuf {
+        let file = dir.join("conversation.jsonl");
+        let mut lines = vec![json!({"type":"session","id":"s","cwd":"/p"})];
+        let mut parent = Value::Null;
+        let mut push = |id: String, message: Value| {
+            lines.push(json!({"type":"message","id":id,"parentId":parent,"message":message}));
+            parent = json!(id);
+        };
+        for n in 0..count {
+            push(
+                format!("u{n}"),
+                json!({"role":"user","timestamp":n * 10,"content":format!("question {n}")}),
+            );
+            push(
+                format!("a{n}"),
+                json!({"role":"assistant","timestamp":n * 10 + 1,"stopReason":"stop",
+                    "content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":format!("answer {n}")}]}),
+            );
+        }
+        push(
+            "last".into(),
+            json!({"role":"assistant","timestamp":count * 10,"stopReason":"toolUse",
+                "content":[{"type":"toolCall","id":"c","name":"bash","arguments":{"command":"ls"}}]}),
+        );
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(&file, text).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_stopped_sessions_file_is_read_as_its_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = conversation_file(dir.path(), 3);
+        let view = View::stopped(7, &file, crate::session::Numbering::Session).unwrap();
+        let snapshot = view.snapshot(2);
+        assert_eq!(snapshot["state"], Value::Null, "no pi, no state");
+        assert_eq!(snapshot["has_more"], true);
+        let first = snapshot["items"][0]["id"].as_u64().unwrap();
+        let page = view.conversation_history(first, 50);
+        assert_eq!(page["items"][0]["content"], "question 0");
+        assert_eq!(page["has_more"], false);
+        // A client coming back keeps its copy while the file is as it was.
+        let id = ViewId::new(snapshot["view"].as_u64().unwrap());
+        let again = View::stopped(7, &file, crate::session::Numbering::Session).unwrap();
+        assert_eq!(caught_up(&again, id, 0)["items"], json!([]));
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let opened = std::fs::File::options().write(true).open(&file).unwrap();
+        opened.set_modified(later).unwrap();
+        let changed = View::stopped(7, &file, crate::session::Numbering::Session).unwrap();
+        assert!(matches!(
+            changed.catch_up(id, 0),
+            CatchUp::Snapshot(SnapshotReason::OtherView)
+        ));
+        let missing = dir.path().join("missing.jsonl");
+        assert!(View::stopped(7, &missing, crate::session::Numbering::Session).is_none());
+    }
+
+    #[test]
+    fn the_searched_messages_are_what_was_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = conversation_file(dir.path(), 2);
+        let view = View::stopped(7, &file, crate::session::Numbering::Session).unwrap();
+        let said: Vec<(search::Role, i64, String)> = view
+            .messages()
+            .into_iter()
+            .map(|m| (m.message.role, m.message.at, m.content.join("|")))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (search::Role::User, 0, "question 0".to_string()),
+                (search::Role::Agent, 1, "answer 0".to_string()),
+                (search::Role::User, 10, "question 1".to_string()),
+                (search::Role::Agent, 11, "answer 1".to_string()),
+                // It says nothing: nothing in it matches.
+                (search::Role::Agent, 20, String::new()),
+            ]
+        );
+    }
+
+    /// A chat's earlier file is served whole, however long: a page is cut to its limit by the chat's history.
+    #[test]
+    fn an_earlier_files_items_and_messages_share_their_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = conversation_file(dir.path(), 300);
+        let items = View::file_items(1, &file, chat_base(0));
+        let items = items.as_array().unwrap();
+        assert!(items.len() > MAX_ITEMS, "{}", items.len());
+        assert_eq!(items[0]["content"], "question 0");
+        let messages = View::file_messages(1, &file, chat_base(0));
+        for message in messages.iter().take(3) {
+            let item = items.iter().find(|i| i["id"] == json!(message.item)).unwrap();
+            assert_eq!(item["timestamp"], json!(message.message.at));
+        }
+    }
+
     /// Writes the protocol fixtures the Swift client decodes (`apps/packages/PitonKit/Tests/Fixtures`), so a protocol
     /// change that the Swift types don't follow fails PitonKit's tests. Fails here when the committed fixtures are
     /// stale; regenerate with `PITON_WRITE_FIXTURES=1 cargo test fixtures`.
@@ -5158,6 +5334,43 @@ mod tests {
                         .to_vec(),
                 )
                 .to_string(),
+            ),
+            (
+                // A search's results, one for each place a session is found in, and what Find and locating a message answer.
+                "search.json",
+                {
+                    use crate::daemon::{ResultPlace, SearchResult, SearchResults};
+                    let result = |place, role, project: Option<&str>| SearchResult {
+                        session: 7,
+                        place,
+                        title: project.map(|_| "Test builds".into()),
+                        project: project.map(Into::into),
+                        message: search::MessageRef {
+                            role,
+                            at: 1_700_000_000_000,
+                        },
+                        text: "…get signing past the firewall?".into(),
+                    };
+                    let file = ResultPlace::File {
+                        file: "/s/old.jsonl".into(),
+                        resumable: true,
+                    };
+                    json!({
+                        "results": SearchResults {
+                            results: vec![
+                                result(ResultPlace::Session, search::Role::User, Some("/p/app")),
+                                result(ResultPlace::Chat { chat: 3 }, search::Role::Agent, None),
+                                result(ResultPlace::Archived, search::Role::User, Some("/p/app")),
+                                result(file, search::Role::Agent, Some("/p/app")),
+                            ],
+                            words: vec!["firewall".into(), "sign".into()],
+                            more: true,
+                            reading: false,
+                        },
+                        "matches": [crate::daemon::Match { item: 4, count: 2 }],
+                    })
+                    .to_string()
+                },
             ),
             (
                 // The names `[keyboard]` takes, for PitonKit to check against its own context, action, modifier, and

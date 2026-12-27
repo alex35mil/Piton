@@ -22,7 +22,8 @@
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-        func show(_ source: RowTextSource, frame: CGRect, linkColor: PlatformColor) {
+        func show(_ source: RowTextSource, frame: CGRect, linkColor: PlatformColor, marks: MatchMarks?) {
+            defer { text.marks = marks }
             self.frame = frame
             text.linkTextAttributes = [.foregroundColor: linkColor]
             // The text wraps at the part's width; its view takes the bleed on each side as well.

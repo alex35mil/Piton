@@ -26,6 +26,7 @@
                 let _ = seen.positions.append(position)
                 ConversationList(
                     store: store, session: 1, images: ImageLibrary(store: store), bottomInset: 80, command: nil,
+                    matches: nil,
                     queue: QueueRowActions(
                         open: { _ in }, change: { _ in },
                         pending: { _ in PendingStatus(shown: .sending, entries: [], help: "") })

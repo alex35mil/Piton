@@ -55,6 +55,7 @@ tree-sitter-yaml = "0.7.2"
 usage-rs = { version = "7", features = ["completions"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 schemars = { version = "1.2.3", default-features = false, features = ["derive", "indexmap2", "preserve_order", "std"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 
 [lints.rust]
 # Denied everywhere; the one exception (clonefile(2) in worker.rs) is allowed locally with a SAFETY comment.

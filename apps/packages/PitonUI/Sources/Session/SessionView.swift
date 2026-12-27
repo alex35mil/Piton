@@ -1,8 +1,8 @@
 import PitonKit
 import SwiftUI
 
-/// One session: a live one's conversation; otherwise its state (`SessionStateView`): its progress, a failure, or
-/// Resume. A standalone session has its title and its menu: on the Mac a heading in the conversation column
+/// One session: a live one's conversation; a stopped one's, only to be read, with Resume under it (`StoppedBar`);
+/// otherwise its state (`SessionStateView`): its progress or a failure. A standalone session has its title and its menu: on the Mac a heading in the conversation column
 /// (`SessionHeading`, its project over its title), on iOS the navigation bar. A chat's session shows the chat's own
 /// (`ChatView`), and the floating panel has a header (`FloatingPanel`), so there it leaves them out (`chrome: .none`).
 public struct SessionView: View {
@@ -41,16 +41,63 @@ public struct SessionView: View {
 
     private var content: some View {
         Group {
-            if let entry, entry.live == nil {
-                // One view per run: a first run's box stays put (and keeps what's typed) from its steps to its failure
-                // and back; a resume or a stopped session is another.
-                SessionStateView(store: store, session: entry).id("\(session)-\(entry.state.screen)")
-            } else {
+            switch entry?.state {
+            case .stopped?:
                 ConversationView(
-                    store: store, session: session, draft: entry?.draft,
+                    store: store, session: session, draft: nil, footer: .stopped(.session),
+                    images: images?.library(for: session) ?? ImageLibrary(store: store))
+            case .creating?, .failed?, .deleting?, .deleteFailed?, .clearFailed?:
+                if let entry {
+                    // One view per run: a first run's box stays put (and keeps what's typed) from its steps to its
+                    // failure and back; a resume is another.
+                    SessionStateView(store: store, session: entry).id("\(session)-\(entry.state.screen)")
+                }
+            case .live?, nil:
+                ConversationView(
+                    store: store, session: session, draft: entry?.draft, footer: .prompt,
                     images: images?.library(for: session) ?? ImageLibrary(store: store))
             }
         }
+    }
+}
+
+/// A conversation the session list doesn't have, opened from a search: only to be read, under its own heading,
+/// or none where the screen around it has one (the floating panel's).
+struct PastConversationView: View {
+    let store: Store
+    let past: PastConversation
+    var chrome: SessionView.Chrome = .session
+    @Environment(\.imageLibraries) private var images
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
+        switch chrome {
+        case .session: headed
+        case .none: conversation
+        }
+    }
+
+    private var conversation: some View {
+        ConversationView(
+            store: store, session: past.session, draft: nil, footer: .stopped(past.stopped),
+            images: images?.library(for: past.session) ?? ImageLibrary(store: store))
+    }
+
+    @ViewBuilder private var headed: some View {
+        let project = past.project.map(SessionHeading.projectName)
+        #if os(macOS)
+            conversation.sessionHeading(.past(past), project: project, title: past.title)
+        #else
+            conversation.barTitle(past.title, phone: .inline)
+                .navigationSubtitle(project ?? "")
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Find", systemImage: "magnifyingglass") { actions.finder(past.session).open() }
+                            .buttonStyle(PitonButton(.glyph, role: .quiet))
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+        #endif
     }
 }
 
@@ -86,8 +133,17 @@ extension View {
     }
 }
 
-/// A live session: the conversation, the question it asks, and the prompt box.
+/// A session's conversation: a live one's, with the question it asks and the prompt box, or a stopped one's, only to be
+/// read (`StoppedBar`). Find's bar shows right over the prompt box (`FindBar`).
 struct ConversationView: View {
+    /// What's over the conversation's bottom.
+    enum Footer {
+        case prompt
+        case stopped(StoppedConversation)
+        /// Nothing: the search view shows it, a running session's too, only to be read. It has a finder of its own.
+        case search(FindBarModel)
+    }
+
     @Environment(\.theme) private var theme
     let store: Store
     let session: SessionKey
@@ -118,10 +174,12 @@ struct ConversationView: View {
     #endif
     /// The session's images, fetched once while the store keeps the session (`ImageLibraries`).
     let images: ImageLibrary
+    private let footer: Footer
 
-    init(store: Store, session: SessionKey, draft: SessionDraft?, images: ImageLibrary) {
+    init(store: Store, session: SessionKey, draft: SessionDraft?, footer: Footer, images: ImageLibrary) {
         self.store = store
         self.session = session
+        self.footer = footer
         self.hostDraft = draft
         let box = PromptDraft(
             store: store, target: .session(session), key: draft?.key ?? UUID().uuidString, existing: draft?.text)
@@ -131,7 +189,19 @@ struct ConversationView: View {
     }
 
     private var model: SessionModel? { store.models[session] }
-    private var live: LiveSession? { store.entry(session)?.live }
+    private var finder: FindBarModel {
+        switch footer {
+        case .prompt, .stopped: actions.finder(session)
+        case .search(let finder): finder
+        }
+    }
+    /// Whether it's the search view's: read beside the session's own screen, whose place and questions it leaves alone.
+    private var isSearch: Bool {
+        switch footer {
+        case .search: true
+        case .prompt, .stopped: false
+        }
+    }
 
     var body: some View {
         // The box over the conversation's bottom, so the conversation shows through around it: the list leaves the box's
@@ -150,7 +220,7 @@ struct ConversationView: View {
             .onChange(of: hostDraft?.images) { _, images in attachments.follow(images) }
             // The keys' moves, from anywhere in the window while this conversation is in front.
             .onChange(of: actions.scrollRequest) { _, request in
-                if let request, request.session == session { move(request.move) }
+                if let request, request.session == session, actions.isFront(inModal) { move(request.move) }
             }
         // Watching is driven by the selection in RootView, not by this view's lifecycle: on iPhone the split view
         // reports the detail as gone right after showing it (onDisappear, task cancellation), while it stays visible.
@@ -161,6 +231,7 @@ struct ConversationView: View {
     private var history: some View {
         ConversationList(
             store: store, session: session, images: images, bottomInset: boxHeight, command: listCommand,
+            matches: finder.matches, showsTail: !isSearch,
             queue: QueueRowActions(
                 open: { open($0) }, change: { change($0) }, pending: { unsent.status(of: $0) })
         ) { report in
@@ -186,6 +257,8 @@ struct ConversationView: View {
             case .none?, .available?, .failed?, nil: EmptyView()
             }
         }
+        // What arrived is looked in too.
+        .onChange(of: model?.displays.last?.id) { finder.messagesArrived() }
         .overlay(alignment: .bottom) {
             box.onGeometryChange(for: CGFloat.self) {
                 $0.size.height
@@ -237,6 +310,7 @@ struct ConversationView: View {
     /// The list's mode changed: the ↓ button follows it, and the session keeps where it was left reading.
     private func listMoved(_ position: ConversationPosition) {
         listPosition = position
+        guard !isSearch else { return }
         switch position.saving {
         case .unchanged: break
         case .following: store.readingSpots[session] = nil
@@ -266,7 +340,7 @@ struct ConversationView: View {
 
     private var box: some View {
         VStack(spacing: theme.space.s) {
-            if let question = model?.state?.question {
+            if !isSearch, let question = model?.state?.question {
                 QuestionCard(
                     model: QuestionCardModel(
                         question, at: questionPlace, store: store, actions: actions,
@@ -277,11 +351,10 @@ struct ConversationView: View {
                 // Another question is another card: nothing typed or opened in one stays for the next.
                 .id(question.id)
             }
-            // Its own view, its inputs the session and its draft: this view redraws as the conversation scrolls (the
-            // scroll state is its), and the box's text field was laid out again each time (`piton-bench --draft`).
             VStack(spacing: theme.space.s) {
-                FlagStrip(store: store, session: session)
-                LiveBox(store: store, session: session, draft: draft, attachments: attachments)
+                if !isSearch { FlagStrip(store: store, session: session) }
+                if finder.isOpen { FindBar(model: finder) }
+                footerContent
             }
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
@@ -292,7 +365,7 @@ struct ConversationView: View {
             // reads away from the end. On the box's own surface and outline, quieter than the conversation's buttons. An
             // overlay of the box, so it takes no room.
             .overlay(alignment: bottomButton.alignment) {
-                if offersBottom {
+                if offersBottom, !isSearch {
                     let pad = theme.length("prompt.padding")
                     Button("Scroll to Bottom", systemImage: "arrow.down") { followAgain() }
                         .buttonStyle(PitonButton(prompt: .floatingIcon))
@@ -317,6 +390,19 @@ struct ConversationView: View {
             $0.frame(in: .global).minY
         } action: {
             boxTop = $0
+        }
+    }
+
+    @ViewBuilder private var footerContent: some View {
+        switch footer {
+        case .prompt:
+            // Its own view, its inputs the session and its draft: this view redraws as the conversation scrolls (the
+            // scroll state is its), and the box's text field was laid out again each time (`piton-bench --draft`).
+            LiveBox(store: store, session: session, draft: draft, attachments: attachments)
+        case .stopped(let stopped):
+            StoppedBar(store: store, session: session, stopped: stopped)
+        case .search:
+            Color.clear.frame(height: 0)
         }
     }
 

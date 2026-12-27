@@ -168,7 +168,8 @@ struct FloatingPanelTests {
         actions.store.sessions.append(try stoppedSession(["key": .integer(9)]))
         let modal = open(.session(9), in: actions)
         #expect(!actions.canRun(.stopSession), "stopped already: not the live one behind it")
-        #expect(!actions.canRun(.scrollToBottom, on: KeymapContext.conversation.path))
+        actions.perform(.scrollToBottom, on: KeymapContext.conversation.path)
+        #expect(actions.scrollRequest?.session == 9, "a stopped one's conversation is read")
         #expect(actions.sessionMenuTarget == .session(9))
         actions.modals.remove(modal)
 
@@ -177,6 +178,23 @@ struct FloatingPanelTests {
         #expect(actions.scrollRequest?.session == 8)
         actions.perform(.stopSession)
         #expect(actions.dialog != nil)
+    }
+
+    /// Esc in the panel's find bar closes the bar; the next one is the panel's.
+    @Test func escapeClosesThePanelsFindBarFirst() throws {
+        let actions = try window()
+        _ = open(.session(8), in: actions)
+        actions.perform(.findInSession)
+        #expect(actions.finder(8).isOpen)
+        for focus in [KeymapContext.findBar, .prompt] {
+            actions.finder(8).open()
+            actions.focused = focus
+            #expect(actions.escapeBeforeModal())
+            #expect(!actions.finder(8).isOpen && actions.floating == .session(8))
+        }
+        #expect(!actions.escapeBeforeModal(), "now the panel's")
+        actions.finder(8).open()
+        #expect(actions.closeFindBar() && !actions.closeFindBar(), "\u{2318}W the same")
     }
 
     /// Where a draft runs is changed in the panel too.

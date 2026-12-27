@@ -87,6 +87,35 @@ extension View {
     }
 }
 
+extension View {
+    /// What scrolls up under a heading over this fades out on the way, so the conversation's first line never sits against
+    /// it. The fade grows with the scroll, from none at the top (the first message shows whole) to its full height once
+    /// that much has scrolled under it. `width`: the conversation's, when there's more beside it.
+    func fadesUnderHeading(width: CGFloat? = nil) -> some View { modifier(HeadingFade(width: width)) }
+}
+
+private struct HeadingFade: ViewModifier {
+    let width: CGFloat?
+    /// How far the conversation is scrolled from its top (`ScrolledFromTopKey`).
+    @State private var scrolled: CGFloat?
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(ScrolledFromTopKey.self) { scrolled = $0 }
+            .overlay(alignment: .topLeading) {
+                let height = min(max(scrolled ?? 0, 0), theme.space.l)
+                if height > 0 {
+                    LinearGradient(
+                        colors: [theme.base, theme.base.opacity(0)], startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(width: width, height: height)
+                    .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
 #if os(macOS)
     /// The Mac's detail under its top row: the shown screen's heading (`HeadingKey`) laid out on the conversation column
     /// the layout gives, or an empty row for a screen with none (a new session's, no selection), so every screen's
@@ -99,9 +128,6 @@ extension View {
         let sidebarShown: Bool
         @ViewBuilder var content: () -> Content
         @State private var heading: HeadingContent?
-        /// How far the conversation is scrolled from its top (`ScrolledFromTopKey`).
-        @State private var scrolled: CGFloat?
-        @Environment(\.theme) private var theme
 
         var body: some View {
             VStack(spacing: 0) {
@@ -117,21 +143,8 @@ extension View {
                 }
                 content()
                     .onPreferenceChange(HeadingKey.self) { heading = $0 }
-                    .onPreferenceChange(ScrolledFromTopKey.self) { scrolled = $0 }
-                    // What scrolls up under the heading fades out on the way, so the conversation's first line never
-                    // sits against the title: over the conversation's area only, never the widgets' panel beside it.
-                    // It grows with the scroll, from none at the top (the first message shows whole) to its full
-                    // height once that much has scrolled under it.
-                    .overlay(alignment: .topLeading) {
-                        let height = min(max(scrolled ?? 0, 0), theme.space.l)
-                        if height > 0 {
-                            LinearGradient(
-                                colors: [theme.base, theme.base.opacity(0)], startPoint: .top, endPoint: .bottom
-                            )
-                            .frame(width: conversationArea, height: height)
-                            .allowsHitTesting(false)
-                        }
-                    }
+                    // Over the conversation's area only, never the widgets' panel beside it.
+                    .fadesUnderHeading(width: conversationArea)
             }
         }
     }

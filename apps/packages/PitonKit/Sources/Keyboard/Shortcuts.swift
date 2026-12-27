@@ -113,6 +113,8 @@ public struct KeymapShortcuts: Sendable {
     private let takenBy: [Taken: AppAction]
     /// Each context's path resolved once: every question here is about one of them.
     private let resolvedPaths: [KeymapContext: [Keymap.Entry]]
+    /// The built-in actions' shortcuts, once they're worked out (`listed`).
+    private var lists: [AppAction: [KeymapShortcut]] = [:]
 
     private struct Taken: Hashable {
         let action: AppAction
@@ -273,6 +275,15 @@ public struct KeymapShortcuts: Sendable {
         self.resolvedPaths = resolvedPaths
     }
 
+    /// The same, with every built-in action's shortcuts worked out: for the page, which asks for all of them several times
+    /// each time it draws. An edit's check asks for few or none.
+    public func listed() -> KeymapShortcuts {
+        var listed = self
+        listed.lists = Dictionary(
+            uniqueKeysWithValues: AppAction.builtIn.map { ($0, Self.shortcuts(for: $0, in: resolvedPaths)) })
+        return listed
+    }
+
     /// What's active at `context` for a row of `kind`, from the paths resolved once.
     public func active(at context: KeymapContext, kind: PickerRowKind?) -> [ActiveBinding] {
         Keymap.active(resolvedPaths[context] ?? [], kind: kind)
@@ -281,6 +292,12 @@ public struct KeymapShortcuts: Sendable {
     /// An action's shortcuts on this device: at its context and each one inside it, defaults first in their order
     /// (turned-off ones where they were), then the user's.
     public func shortcuts(for action: AppAction) -> [KeymapShortcut] {
+        lists[action] ?? Self.shortcuts(for: action, in: resolvedPaths)
+    }
+
+    private static func shortcuts(for action: AppAction, in resolvedPaths: [KeymapContext: [Keymap.Entry]])
+        -> [KeymapShortcut]
+    {
         var out: [KeymapShortcut] = []
         for context in KeymapContext.allCases where context.isWithin(action.context) {
             let defaults = Self.defaults(of: action, at: context)
