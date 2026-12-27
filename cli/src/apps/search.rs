@@ -9,7 +9,7 @@ use serde_json::json;
 use super::Handled;
 use crate::{
     daemon::{Conversation, Daemon},
-    search::MessageRef,
+    search::{MessageRef, Sought},
     session::SessionKey,
 };
 
@@ -28,12 +28,12 @@ pub(super) fn find(
     daemon: &Arc<Daemon>,
     session: SessionKey,
     conversation: Result<Conversation, String>,
-    text: String,
+    sought: Sought,
 ) -> Handled {
     let daemon = daemon.clone();
     Handled::Later(
         async move {
-            let matches = daemon.find_in(session, &conversation?, &text).await?;
+            let matches = daemon.find_in(session, &conversation?, sought).await?;
             Ok(json!({"matches": matches}))
         }
         .boxed(),

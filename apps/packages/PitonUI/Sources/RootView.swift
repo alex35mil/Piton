@@ -206,6 +206,14 @@ public struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: actions.floating)
+        // The search of every session (⇧⌘F), over all of it: the panel too.
+        .overlay {
+            if actions.searchingSessions {
+                SearchBrowser(model: actions.searchBrowser, store: store, close: actions.closeSearch)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: actions.searchingSessions)
         .windowOverlays(store: store, isFront: floatingSheet == nil)
         .environment(viewer)
         .environment(\.imageLibraries, images)
@@ -226,6 +234,8 @@ public struct RootView: View {
         // The floating panel's session: watched beside the selection (the store counts screens, so the same session on
         // both is one watch).
         .onChange(of: actions.floatingWatched, initial: true) { old, new in watch(new, after: old) }
+        // The search view's, beside both.
+        .onChange(of: actions.searchWatched, initial: true) { old, new in watch(new, after: old) }
         .onChange(of: actions.floatingListing) { old, new in actions.floatingListingChanged(from: old, to: new) }
         .onChange(of: onScreen, initial: true) { _, session in store.presence.shows = session }
         // A closed window, or a tab in front of this one, shows none.
@@ -251,7 +261,8 @@ public struct RootView: View {
     private var onScreen: SessionKey? {
         switch mode {
         case .sessions:
-            // Nothing happens in a conversation that's only read.
+            // The search view covers them all, and nothing happens in a conversation that's only read.
+            if actions.searchingSessions { return nil }
             if case .past = actions.floating ?? actions.selected { return nil }
             return actions.session(of: actions.floating) ?? selection
         case .settings: return nil

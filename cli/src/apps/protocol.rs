@@ -268,9 +268,14 @@ pub enum ViewRequest {
     /// The newest messages of any session, running or not, with every word of `query` (`daemon::SearchResults`).
     #[serde(rename = "sessions.search")]
     SessionsSearch { query: String },
-    /// Where `text` is in a session's whole conversation, oldest first: `{matches: [{item, count}]}`.
+    /// Where a `text`, or a search's `words`, is in a session's whole conversation, oldest first:
+    /// `{matches: [{item, count}]}`.
     #[serde(rename = "conversation.find")]
-    ConversationFind { session: u64, text: String },
+    ConversationFind {
+        session: u64,
+        #[serde(flatten)]
+        sought: crate::search::Sought,
+    },
     /// The item that shows a message (a search result's `role` and `at`) in a session's conversation: `{item}`, null when
     /// the conversation doesn't have it.
     #[serde(rename = "conversation.locate")]
@@ -731,7 +736,7 @@ mod tests {
 
     #[test]
     fn search_requests_parse() {
-        use crate::search::{MessageRef, Role};
+        use crate::search::{MessageRef, Role, Sought};
         let request = parse(serde_json::json!({"id": 1, "type": "sessions.search", "query": "firewall signing"}));
         assert!(
             matches!(&request, ViewRequest::SessionsSearch { query } if query == "firewall signing"),
@@ -739,7 +744,12 @@ mod tests {
         );
         let request = parse(serde_json::json!({"id": 2, "type": "conversation.find", "session": 4, "text": "sign"}));
         assert!(
-            matches!(&request, ViewRequest::ConversationFind { session: 4, text } if text == "sign"),
+            matches!(&request, ViewRequest::ConversationFind { session: 4, sought: Sought::Text(text) } if text == "sign"),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 2, "type": "conversation.find", "session": 4, "words": ["sign"]}));
+        assert!(
+            matches!(&request, ViewRequest::ConversationFind { session: 4, sought: Sought::Words(words) } if words == &["sign"]),
             "{request:?}"
         );
         let request = parse(serde_json::json!({

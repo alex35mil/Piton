@@ -344,6 +344,31 @@ impl Reader {
     }
 }
 
+/// How many of `words` each of `texts` has, in their order, when it has every one: 0 otherwise. They're found as a search of
+/// the index finds them, by the same table in memory.
+pub(super) fn count<'a>(words: &Words, texts: impl Iterator<Item = &'a str>) -> Result<Vec<usize>, IndexError> {
+    let counted = || -> rusqlite::Result<Vec<usize>> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch(SCHEMA)?;
+        let mut counts = Vec::new();
+        let tx = conn.transaction()?;
+        {
+            let mut insert = tx.prepare("INSERT INTO messages (id, file, role, at, text) VALUES (?1, 0, '', 0, ?2)")?;
+            for text in texts {
+                insert.execute(params![counts.len() as i64, text])?;
+                counts.push(0);
+            }
+            let mut found = tx.prepare("SELECT rowid, highlight(words, 0, ?2, '') FROM words WHERE words MATCH ?1")?;
+            let mut rows = found.query(params![words.expression(), MARK.to_string()])?;
+            while let Some(row) = rows.next()? {
+                counts[row.get::<_, i64>(0)? as usize] = row.get::<_, String>(1)?.matches(MARK).count();
+            }
+        }
+        Ok(counts)
+    };
+    counted().map_err(|source| database(Path::new(":memory:"), source))
+}
+
 /// The first line of `text`, as a title: at most 80 characters.
 fn first_line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;

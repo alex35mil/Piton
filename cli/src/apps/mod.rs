@@ -696,8 +696,8 @@ fn handle(
         }
         ViewRequest::SessionCompact { session } => view_command(find(session), watcher, ViewCommand::Compact),
         ViewRequest::SessionsSearch { query } => search::sessions(daemon, query),
-        ViewRequest::ConversationFind { session, text } => {
-            search::find(daemon, session, reading(watching, session), text)
+        ViewRequest::ConversationFind { session, sought } => {
+            search::find(daemon, session, reading(watching, session), sought)
         }
         ViewRequest::ConversationLocate { session, message } => {
             search::locate(daemon, session, reading(watching, session), message)

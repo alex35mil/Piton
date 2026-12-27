@@ -291,7 +291,7 @@ struct PromptBox<Leading: View>: View {
                 case .app, .conversation, .prompt, .newSessionPrompt, .question, .questionRows, .picker, .diagram,
                     .explorer, .changes, .sessionPicker,
                     .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker,
-                    .searchPicker, .findBar, .floatingPanel:
+                    .search, .find, .findBar, .floatingPanel:
                     break
                 }
             }

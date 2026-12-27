@@ -190,7 +190,7 @@ final class ConversationListController: GlidingScroll {
         if let new, new.visits != old?.visits { showCurrent(new) }
     }
 
-    /// Scrolls to the current match: a third down the visible height, unless it shows already, clear of the find bar.
+    /// Scrolls to the current match: a third down the visible height, unless it shows already.
     private func showCurrent(_ matches: RowMatches) {
         guard let place = matches.current, let row = index[.entry(place.item)] else { return }
         var offset: CGFloat = 0
@@ -201,7 +201,7 @@ final class ConversationListController: GlidingScroll {
             restore(kept)
             offset = layouts?.top(of: place.index, matches.matcher, in: rows[row], width: width) ?? 0
             let shown = view.top(of: row) + offset - view.visible.minY
-            guard shown < FindBar.room(style.theme) || shown > visibleHeight - style.space.xl * 2 else { return }
+            guard shown < style.space.xl || shown > visibleHeight - style.space.xl * 2 else { return }
         }
         handle(.move(.place(ReadingSpot(entry: place.item, offset: offset - visibleHeight / 3))))
     }

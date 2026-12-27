@@ -19,6 +19,8 @@ struct ConversationList: View {
     let command: ConversationListCommand?
     /// What a search marks in it.
     let matches: RowMatches?
+    /// Whether what follows the entries shows (`TailContent`): not where the conversation is only read.
+    var showsTail = true
     /// The queue's and pending messages' actions, as the prompt box keeps them.
     let queue: QueueRowActions
     let report: (ConversationListReport) -> Void
@@ -43,6 +45,10 @@ struct ConversationList: View {
     /// The session's rows as the model and the store have them now.
     private var rows: [ConversationRow] {
         let model = store.models[session]
+        guard showsTail else {
+            return ConversationRow.rows(
+                entries: model?.entries ?? [], turnCopies: model?.turnCopies ?? [:], tail: TailContent())
+        }
         let pending = store.pending(for: session)
         let tail = TailContent(
             pending: pending, connected: store.link.isConnected, queue: model?.state?.queue.messages ?? [],

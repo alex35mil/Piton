@@ -134,12 +134,14 @@ extension View {
 }
 
 /// A session's conversation: a live one's, with the question it asks and the prompt box, or a stopped one's, only to be
-/// read (`StoppedBar`). Find's bar shows over its top (`FindBar`).
+/// read (`StoppedBar`). Find's bar shows right over the prompt box (`FindBar`).
 struct ConversationView: View {
     /// What's over the conversation's bottom.
     enum Footer {
         case prompt
         case stopped(StoppedConversation)
+        /// Nothing: the search view shows it, a running session's too, only to be read. It has a finder of its own.
+        case search(FindBarModel)
     }
 
     @Environment(\.theme) private var theme
@@ -187,7 +189,19 @@ struct ConversationView: View {
     }
 
     private var model: SessionModel? { store.models[session] }
-    private var finder: FindBarModel { actions.finder(session) }
+    private var finder: FindBarModel {
+        switch footer {
+        case .prompt, .stopped: actions.finder(session)
+        case .search(let finder): finder
+        }
+    }
+    /// Whether it's the search view's: read beside the session's own screen, whose place and questions it leaves alone.
+    private var isSearch: Bool {
+        switch footer {
+        case .search: true
+        case .prompt, .stopped: false
+        }
+    }
 
     var body: some View {
         // The box over the conversation's bottom, so the conversation shows through around it: the list leaves the box's
@@ -206,7 +220,7 @@ struct ConversationView: View {
             .onChange(of: hostDraft?.images) { _, images in attachments.follow(images) }
             // The keys' moves, from anywhere in the window while this conversation is in front.
             .onChange(of: actions.scrollRequest) { _, request in
-                if let request, request.session == session { move(request.move) }
+                if let request, request.session == session, actions.isFront(inModal) { move(request.move) }
             }
         // Watching is driven by the selection in RootView, not by this view's lifecycle: on iPhone the split view
         // reports the detail as gone right after showing it (onDisappear, task cancellation), while it stays visible.
@@ -217,7 +231,7 @@ struct ConversationView: View {
     private var history: some View {
         ConversationList(
             store: store, session: session, images: images, bottomInset: boxHeight, command: listCommand,
-            matches: finder.matches,
+            matches: finder.matches, showsTail: !isSearch,
             queue: QueueRowActions(
                 open: { open($0) }, change: { change($0) }, pending: { unsent.status(of: $0) })
         ) { report in
@@ -242,9 +256,6 @@ struct ConversationView: View {
             case .loading?: earlierLoading
             case .none?, .available?, .failed?, nil: EmptyView()
             }
-        }
-        .overlay(alignment: .top) {
-            if finder.isOpen { FindBar(model: finder) }
         }
         // What arrived is looked in too.
         .onChange(of: model?.displays.last?.id) { finder.messagesArrived() }
@@ -299,6 +310,7 @@ struct ConversationView: View {
     /// The list's mode changed: the ↓ button follows it, and the session keeps where it was left reading.
     private func listMoved(_ position: ConversationPosition) {
         listPosition = position
+        guard !isSearch else { return }
         switch position.saving {
         case .unchanged: break
         case .following: store.readingSpots[session] = nil
@@ -328,7 +340,7 @@ struct ConversationView: View {
 
     private var box: some View {
         VStack(spacing: theme.space.s) {
-            if let question = model?.state?.question {
+            if !isSearch, let question = model?.state?.question {
                 QuestionCard(
                     model: QuestionCardModel(
                         question, at: questionPlace, store: store, actions: actions,
@@ -340,7 +352,8 @@ struct ConversationView: View {
                 .id(question.id)
             }
             VStack(spacing: theme.space.s) {
-                FlagStrip(store: store, session: session)
+                if !isSearch { FlagStrip(store: store, session: session) }
+                if finder.isOpen { FindBar(model: finder) }
                 footerContent
             }
             .onGeometryChange(for: CGFloat.self) {
@@ -352,7 +365,7 @@ struct ConversationView: View {
             // reads away from the end. On the box's own surface and outline, quieter than the conversation's buttons. An
             // overlay of the box, so it takes no room.
             .overlay(alignment: bottomButton.alignment) {
-                if offersBottom {
+                if offersBottom, !isSearch {
                     let pad = theme.length("prompt.padding")
                     Button("Scroll to Bottom", systemImage: "arrow.down") { followAgain() }
                         .buttonStyle(PitonButton(prompt: .floatingIcon))
@@ -388,6 +401,8 @@ struct ConversationView: View {
             LiveBox(store: store, session: session, draft: draft, attachments: attachments)
         case .stopped(let stopped):
             StoppedBar(store: store, session: session, stopped: stopped)
+        case .search:
+            Color.clear.frame(height: 0)
         }
     }
 

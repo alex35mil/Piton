@@ -30,6 +30,18 @@ private struct Fixture: Decodable {
                 "id": .string("1"), "type": .string("sessions.search"), "query": .string("firewall signing"),
             ]))
     #expect(
+        Request.conversationFind(4, .phrase("sign")).json(id: "3")
+            == .object([
+                "id": .string("3"), "type": .string("conversation.find"), "session": .integer(4),
+                "text": .string("sign"),
+            ]))
+    #expect(
+        Request.conversationFind(4, .words(["sign", "fire"])).json(id: "3")
+            == .object([
+                "id": .string("3"), "type": .string("conversation.find"), "session": .integer(4),
+                "words": .array([.string("sign"), .string("fire")]),
+            ]))
+    #expect(
         Request.conversationLocate(4, MessageRef(role: .agent, at: 17)).json(id: "2")
             == .object([
                 "id": .string("2"), "type": .string("conversation.locate"), "session": .integer(4),

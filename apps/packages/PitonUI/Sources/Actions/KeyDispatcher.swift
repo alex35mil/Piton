@@ -112,6 +112,8 @@ private struct KeyDispatch: ViewModifier {
                         }
                         // In a step of the panel's question too, back a step, and in its find bar, which closes.
                         if chord == KeyChord(.escape), !composing, handler.escapeInFloatingPanel() { return true }
+                        // ⌘W closes a find bar in front, in the panel or the window.
+                        if chord == KeyChord(.w, [.command]), handler.closeFindBar() { return true }
                         // Esc and ⌘W close the topmost modal first, wherever focus is in it.
                         if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)),
                             handler.modals.closeTop()
@@ -194,7 +196,8 @@ private struct KeyDispatch: ViewModifier {
                 } else if !handler.modals.isEmpty {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
-                    ModalKeyButtons(modals: handler.modals) { handler.escapeBeforeModal() }
+                    ModalKeyButtons(
+                        modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeFindBar)
                     if let keys = handler.activeOverlayKeys {
                         // Esc is registered above, once: of two, only the first would run.
                         ForEach(keys.chords.filter { $0 != KeyChord(.escape) }, id: \.self) { chord in
@@ -212,6 +215,12 @@ private struct KeyDispatch: ViewModifier {
                             .opacity(0)
                             .accessibilityHidden(true)
                     }
+                } else if handler.finding {
+                    // ⌘W closes the find bar, as on the Mac.
+                    Button("") { _ = handler.closeFindBar() }
+                        .keyboardShortcut("w", modifiers: .command)
+                        .opacity(0)
+                        .accessibilityHidden(true)
                 } else if handler.inspector != nil {
                     // ⌘W, as on the Mac (its other keys are keymap bindings, registered above). ⌘C stays the
                     // system's: a shortcut here would take it from a selection it can't see; the bar's copy button

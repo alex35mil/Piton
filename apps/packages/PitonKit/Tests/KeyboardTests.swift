@@ -603,7 +603,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 }
 
 /// Find in the conversation, and in every session; ↩ and ⇧↩ in the bar go up and down. In the prompt box ⇧⌘G stays the
-/// gates'.
+/// gates', but while matches are marked.
 @Test func theSearchKeys() throws {
     let bar: [KeymapContext] = KeymapContext.findBar.path
     for device in ClientDevice.allCases {
@@ -618,7 +618,26 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         #expect(keymap.resolve(try seq("return"), on: bar) == .action(.findPrevious))
         #expect(keymap.resolve(try seq("shift+return"), on: bar) == .action(.findNext))
         #expect(keymap.resolve(try seq("escape"), on: bar) == .action(.closeFind))
+        let marked = KeymapContext.prompt.path + [.find]
+        #expect(keymap.resolve(try seq("shift+command+g"), on: marked) == .action(.findPrevious))
+        #expect(keymap.resolve(try seq("escape"), on: marked) == .action(.closeFind))
+        #expect(keymap.resolve(try seq("escape"), on: window + [.find]) == .action(.closeFind))
+        #expect(keymap.resolve(try seq("return"), on: marked) == .action(.sendOrSteer), "only the bar's field's")
     }
+}
+
+/// The search view's results scroll by the sidebar's keys, the user's own too, unless the view has others.
+@Test func theResultsScrollByTheSidebarsKeys() throws {
+    let view: [KeymapContext] = [.app, .search, .conversation]
+    let defaults = Keymap(file: [], device: .mac)
+    #expect(defaults.resolve(try seq("control+option+command+down"), on: view) == .action(.scrollSidebarDown))
+    let moved = wire([("option+shift+down", .action("app.scroll_sidebar_down"))])
+    let keymap = Keymap(file: [moved], device: .mac)
+    #expect(keymap.resolve(try seq("option+shift+down"), on: view) == .action(.scrollSidebarDown))
+    let own = Keymap(
+        file: [moved, wire(["search"], [("option+j", .action("app.scroll_sidebar_down"))])], device: .mac)
+    #expect(own.resolve(try seq("option+j"), on: view) == .action(.scrollSidebarDown))
+    #expect(own.resolve(try seq("option+j"), on: window) == .unbound)
 }
 
 /// The four new-session triggers: ⌘ an empty prompt, ⌃ the tracker, ⇧ in the project on screen.

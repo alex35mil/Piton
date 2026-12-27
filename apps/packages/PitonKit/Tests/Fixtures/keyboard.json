@@ -5,19 +5,20 @@
     "picker",
     "prompt",
     "new_session_prompt",
+    "find",
     "find_bar",
     "question",
     "question_rows",
     "diagram",
     "explorer",
     "changes",
+    "search",
     "session_picker",
     "project_picker",
     "tracker_picker",
     "worker_picker",
     "command_palette",
     "session_action_picker",
-    "search_picker",
     "floating_panel"
   ],
   "row_kinds": {
@@ -57,7 +58,7 @@
     "app.find_in_session",
     "app.find_next",
     "app.find_previous",
-    "find_bar.close",
+    "find.close",
     "app.show_session_actions",
     "app.select_next_session",
     "app.select_previous_session",
@@ -95,7 +96,7 @@
     "worker_picker.open_prompt",
     "command_palette.run_command",
     "session_action_picker.run_action",
-    "search_picker.open_result",
+    "search.open_result",
     "prompt.open_models",
     "prompt.open_gates",
     "prompt.change_model",
@@ -262,9 +263,9 @@
       "context": "app",
       "description": "Goes to the match before the current one."
     },
-    "find_bar.close": {
-      "context": "find_bar",
-      "description": "Closes the find bar."
+    "find.close": {
+      "context": "find",
+      "description": "Closes the find bar, or clears the marks of a search's result."
     },
     "app.show_session_actions": {
       "context": "app",
@@ -280,11 +281,11 @@
     },
     "app.scroll_sidebar_up": {
       "context": "app",
-      "description": "Scrolls the sidebar up 15 lines."
+      "description": "Scrolls the sidebar up 15 lines: the session list, or the results in the search of every session."
     },
     "app.scroll_sidebar_down": {
       "context": "app",
-      "description": "Scrolls the sidebar down 15 lines."
+      "description": "Scrolls the sidebar down 15 lines: the session list, or the results in the search of every session."
     },
     "picker.show_actions": {
       "context": "picker",
@@ -414,9 +415,9 @@
       "context": "session_action_picker",
       "description": "Runs the selected action on the session or chat."
     },
-    "search_picker.open_result": {
-      "context": "search_picker",
-      "description": "Shows the selected message in its session; a stopped session's agent doesn't start."
+    "search.open_result": {
+      "context": "search",
+      "description": "Shows the selected result in its session, in the window; a stopped session's agent doesn't start."
     },
     "prompt.open_models": {
       "context": "prompt",

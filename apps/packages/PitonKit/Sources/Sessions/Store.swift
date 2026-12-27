@@ -157,6 +157,8 @@ public final class Store {
     private var watched: Dictionary<SessionKey, Int>.Keys { watchers.keys }
     /// The watched sessions no pi runs: read from their files, whatever the session list says of them, until they're live.
     private var stopped: Set<SessionKey> = []
+    /// The watched sessions the host answered the watch of: what's asked of their conversations is read where it's watched.
+    private var answered: Set<SessionKey> = []
     private var runner: Task<Void, Never>?
     private let diagnostics = Diagnostics()
     private var pathMonitor: NWPathMonitor?
@@ -478,10 +480,19 @@ public final class Store {
             } else {
                 try await connection.watch(session)
             }
+            if self?.watchers[session] != nil { self?.answered.insert(session) }
         } failed: { [weak self] error in
             // A screen still shows it: its conversation says why it doesn't come.
             guard let self, self.watchers[session] != nil else { return }
             self.watchFailures[session] = String(describing: error)
+        }
+    }
+
+    /// Waits until a screen's watch of `session` was answered and its conversation is here; throws why it won't be.
+    public func shown(_ session: SessionKey) async throws {
+        while !(answered.contains(session) && models[session]?.resumePoint != nil) {
+            if let failure = watchFailures[session] { throw Connection.RequestError.refused(failure) }
+            try await Task.sleep(for: .milliseconds(20))
         }
     }
 
@@ -494,6 +505,7 @@ public final class Store {
             return
         }
         watchers[session] = nil
+        answered.remove(session)
         contexts[session] = nil
         watchFailures[session] = nil
         // A stopped one's isn't kept: the next session list would say it isn't live.
@@ -512,6 +524,7 @@ public final class Store {
     /// Forgets a session that ended or that the daemon refused, whoever was watching it.
     private func forget(_ session: SessionKey) {
         watchers[session] = nil
+        answered.remove(session)
         stopped.remove(session)
         models[session] = nil
         _ = kept.take(session)
@@ -1682,8 +1695,8 @@ public final class Store {
     }
 
     /// Where `text` is in the whole conversation of a watched session, oldest first.
-    public func find(_ session: SessionKey, text: String) async throws -> [FindMatch] {
-        try await read { try await $0.find(session, text: text) }
+    public func find(_ session: SessionKey, _ sought: TextMatcher) async throws -> [FindMatch] {
+        try await read { try await $0.find(session, sought) }
     }
 
     /// The item that shows `message` in a watched session's conversation; nil when it doesn't have it.
@@ -1906,6 +1919,8 @@ public final class Store {
         trace.record("connect.subscribing")
         try await connection.subscribeSessions()
         trace.record("connect.subscribed elapsed=\(started.duration(to: .now))", detail: .info)
+        // An earlier connection's watches are asked for again.
+        answered = []
         for key in Array(watched) {
             do {
                 if let model = models[key], model.resumePoint != nil {
@@ -1915,6 +1930,7 @@ public final class Store {
                     trace.record("watch.snapshot session=\(key)")
                     try await connection.watch(key)
                 }
+                if watchers[key] != nil { answered.insert(key) }
             } catch Connection.RequestError.refused {
                 trace.record("watch.refused session=\(key)")
                 forget(key)

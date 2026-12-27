@@ -186,12 +186,15 @@ struct FloatingPanelTests {
         _ = open(.session(8), in: actions)
         actions.perform(.findInSession)
         #expect(actions.finder(8).isOpen)
-        actions.focused = .prompt
-        #expect(!actions.escapeBeforeModal(), "the bar hasn't the focus")
-        actions.focused = .findBar
-        #expect(actions.escapeBeforeModal())
-        #expect(!actions.finder(8).isOpen && actions.floating == .session(8))
+        for focus in [KeymapContext.findBar, .prompt] {
+            actions.finder(8).open()
+            actions.focused = focus
+            #expect(actions.escapeBeforeModal())
+            #expect(!actions.finder(8).isOpen && actions.floating == .session(8))
+        }
         #expect(!actions.escapeBeforeModal(), "now the panel's")
+        actions.finder(8).open()
+        #expect(actions.closeFindBar() && !actions.closeFindBar(), "\u{2318}W the same")
     }
 
     /// Where a draft runs is changed in the panel too.

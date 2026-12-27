@@ -1,7 +1,7 @@
 import Foundation
 
-/// Find in one conversation: the text looked for, the matches the host counted over the whole conversation, and the
-/// current one. A match is an item and its place among the item's own, so it holds in a conversation that isn't loaded.
+/// What's looked for in one conversation (Find's text, or the words of a search's result), the matches the host counted
+/// over the whole conversation, and the current one. A match is an item and its place among the item's own, so it holds in a conversation that isn't loaded.
 ///
 /// A new text starts at the newest match, since a conversation opens at its end. Looking again as messages arrive keeps
 /// the current match.
@@ -65,14 +65,42 @@ public struct ConversationFind: Sendable, Equatable {
         case failed(String)
     }
 
-    public private(set) var text = ""
+    /// What's looked for; nil before anything is.
+    public private(set) var sought: TextMatcher?
     public private(set) var phase = Phase.empty
 
     public init() {}
 
+    /// Find's text, as typed.
+    public var text: String {
+        switch sought {
+        case .phrase(let text): text
+        case .words, nil: ""
+        }
+    }
+
+    /// A search's `words` are looked for, around one of its results.
+    public mutating func look(for words: [String]) {
+        sought = .words(words)
+        phase = .searching(nil)
+    }
+
+    /// The host answered: `items` have the words, oldest first, and the search's result is in `item`, the current one
+    /// from its first match.
+    public mutating func answered(_ items: [FindMatch], at item: ItemID) {
+        guard case .searching = phase else { return }
+        var items = items
+        // The result has the words, whatever the count says of its text as it is now.
+        if !items.contains(where: { $0.item == item && $0.count > 0 }) {
+            items.removeAll { $0.item == item }
+            items.insert(FindMatch(item: item, count: 1), at: items.firstIndex { $0.item > item } ?? items.endIndex)
+        }
+        phase = Matches(items, from: Place(item: item, index: 0)).map(Phase.found) ?? .none
+    }
+
     /// The user changed the text: whether it's to be looked for.
     public mutating func type(_ text: String) -> Bool {
-        self.text = text
+        sought = .phrase(text)
         let looks = !text.allSatisfy(\.isWhitespace)
         phase = looks ? .searching(nil) : .empty
         return looks

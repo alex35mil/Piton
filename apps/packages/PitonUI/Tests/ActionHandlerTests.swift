@@ -272,6 +272,13 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     #expect(!actions.canRun(.findInSession), "nothing selected")
     actions.store.sessions = [try stoppedSession()]
     actions.select(7)
+    // Nothing in it takes the focus: its keys work all the same.
+    for focus in [KeymapContext.app, .sessionList] {
+        actions.focused = focus
+        #expect(actions.press(KeyChord(.up, [.option, .command])) == .run(.scrollLinesUp))
+        #expect(actions.scrollRequest?.session == 7)
+    }
+    actions.focused = .app
     #expect(actions.press(KeyChord(.f, [.command])) == .run(.findInSession))
     let finder = actions.finder(7)
     #expect(finder.isOpen && actions.finding)
@@ -285,6 +292,17 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     actions.focused = .findBar
     #expect(actions.press(KeyChord(.escape)) == .run(.closeFind))
     #expect(!finder.isOpen)
+    // From the prompt box too, unless a queued message is edited in it; ⌘W closes the bar, not the window.
+    actions.perform(.findInSession)
+    actions.focused = .prompt
+    actions.promptBox.editing = true
+    #expect(actions.press(KeyChord(.escape)) == .run(.cancelEdit))
+    actions.promptBox.editing = false
+    #expect(actions.press(KeyChord(.escape)) == .run(.closeFind) && !finder.isOpen)
+    #expect(!actions.closeFindBar(), "none open: the window's")
+    actions.perform(.findInSession)
+    #expect(actions.closeFindBar() && !finder.isOpen)
+    actions.focused = .app
     actions.perform(.findInSession)
     actions.selected = nil
     #expect(!finder.isOpen, "left with its conversation")
@@ -296,41 +314,40 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     #expect(actions.canRun(.findInSession, on: [.app]), "the floating panel's")
 }
 
-/// With the floating panel open, a result opens in it, as Switch Session does: the window stays. The one the window shows
-/// closes the panel instead.
+/// A result opened from the search view takes the window: the floating panel over it closes. Its marks go with Esc,
+/// wherever the focus is, and leave the prompt box its focus.
 @MainActor
-@Test func aSearchResultOpensInThePanelInFront() throws {
+@Test func aSearchResultOpensInTheWindow() throws {
     let actions = handler()
     actions.store.sessions = [try stoppedSession()]
     actions.store.chats = [ChatEntry(chat: 3, scope: .project(source: "/p/app"), name: "app")]
     actions.select(chat: 5)
-    let window = actions.selected
-    actions.float(.chat(3))
-    actions.open(result(.session), words: ["sign"])
-    #expect(actions.selected == window && actions.floating == .session(7))
-    #expect(actions.floatingWatched == WatchedConversation(session: 7, kind: .stopped), "read from its file")
-    actions.perform(.findInSession, on: [.app])
-    #expect(actions.finder(7).isOpen && actions.finding && !actions.promptHasKeys)
-    actions.select(7)
     actions.float(.chat(3))
     actions.open(result(.session), words: ["sign"])
     #expect(actions.selected == .session(7) && actions.floating == nil)
+    #expect(actions.finder(7).isActive && !actions.finding && actions.promptHasKeys)
+    actions.focused = .prompt
+    #expect(!actions.closeFindBar(), "no bar: ⌘W is the window's")
+    #expect(actions.press(KeyChord(.escape)) == .run(.closeFind))
+    #expect(!actions.finder(7).isActive)
+    #expect(actions.press(KeyChord(.escape)) == .passThrough, "the box's")
 }
 
 /// Resuming a pi file's conversation puts its session where the conversation was, and nowhere once that's closed.
 @MainActor
 @Test func aResumedConversationTakesItsPlace() throws {
     let actions = handler()
-    actions.select(chat: 3)
-    actions.float(.chat(4))
     actions.open(result(.file("/s/a.jsonl", resumable: true)), words: [])
+    let past = try #require(actions.selected)
+    actions.select(chat: 3)
+    actions.float(past)
     actions.showResumed(12, from: 7)
     #expect(actions.selected == .chat(3) && actions.floating == .session(12))
-    actions.open(result(.file("/s/a.jsonl", resumable: true)), words: [])
+    actions.float(past)
     actions.closeFloating()
     actions.showResumed(12, from: 7)
     #expect(actions.selected == .chat(3) && actions.floating == nil)
-    actions.open(result(.file("/s/a.jsonl", resumable: true)), words: [])
+    actions.selected = past
     actions.showResumed(12, from: 7)
     #expect(actions.selected == .session(12))
 }
@@ -340,10 +357,10 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
 @MainActor
 @Test func inspectingAPastConversationInThePanelKeepsIt() throws {
     let actions = handler()
-    actions.select(chat: 3)
-    actions.float(.chat(4))
     actions.open(result(.archived), words: [])
-    let past = actions.floating
+    let past = try #require(actions.selected)
+    actions.select(chat: 3)
+    actions.float(past)
     actions.finder(7).open()
     actions.inspect(diagram)
     #expect(actions.finder(7).isOpen, "on screen throughout")

@@ -293,16 +293,6 @@ struct ConversationListControllerTests {
         let place = view.visible.minY
         list.mark(matches(count, visits: 3))
         #expect(view.visible.minY == place, "it shows already")
-        // One near the top is behind the find bar: it comes out from under it.
-        list.mark(matches(0, visits: 4))
-        let clear = view.visible.minY
-        let third = (view.visible.height - 120) / 3
-        let behind = (style.space.xl + FindBar.room(style.theme)) / 2
-        let under = clear - view.top(of: row) + third - behind
-        list.handle(.move(.place(ReadingSpot(entry: message.id, offset: under))))
-        #expect(view.visible.minY > clear)
-        list.mark(matches(0, visits: 5))
-        #expect(abs(view.visible.minY - clear) < 1, "\(view.visible.minY), not \(clear)")
     }
 
     /// A keyboard move during the user's scroll stops it, and where it lands decides the mode.

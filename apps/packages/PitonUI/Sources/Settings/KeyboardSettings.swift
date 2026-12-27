@@ -21,6 +21,7 @@ struct KeyboardSettings: View {
     /// The last refused edit, under its action's row.
     @State private var problem: (action: AppAction, message: String)?
     @State private var alternate = false
+    @State private var kept = KeptShortcuts()
     @FocusState private var searchFocused: Bool
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var width
@@ -80,7 +81,7 @@ struct KeyboardSettings: View {
 
     var body: some View {
         let keymap = store.keymap
-        let shortcuts = KeymapShortcuts(keymap)
+        let shortcuts = kept.shortcuts(of: keymap)
         let search = KeymapSearch(query)
         let groups = self.groups(shortcuts, search)
         PitonPage(settingsTitle(.keyboard, store), lead: SettingsSection.keyboard.lead) {
@@ -545,6 +546,21 @@ struct KeyboardSettings: View {
         case .iphone: "iPhone"
         case .ipad: "iPad"
         }
+    }
+}
+
+/// The page's shortcuts, worked out once for a keymap: the page draws again for every key typed in its search and for the
+/// recorder, and only an edit changes them.
+@MainActor
+private final class KeptShortcuts {
+    private var last: KeymapShortcuts?
+
+    func shortcuts(of keymap: Keymap) -> KeymapShortcuts {
+        // The defaults are the app's, so the file and the device say which keymap it is.
+        if let last, last.keymap.device == keymap.device, last.keymap.file == keymap.file { return last }
+        let new = KeymapShortcuts(keymap).listed()
+        last = new
+        return new
     }
 }
 

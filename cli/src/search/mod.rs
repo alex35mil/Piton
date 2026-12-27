@@ -1,6 +1,6 @@
 //! Searching what was said in conversations: the messages a search covers ([`Said`]: the user's and the agent's, as they
-//! read on screen), Find's matching inside one conversation ([`Phrase`]), and the words a search of every session looks
-//! for ([`Words`]) in the index of all of them ([`index`]).
+//! read on screen), what's looked for inside one conversation ([`Sought`]: Find's text, or a search's words), and the words
+//! a search of every session looks for ([`Words`]) in the index of all of them ([`index`]).
 //!
 //! Tool calls, their output, thinking, and summaries are never searched: they'd bury the messages. A message is named by
 //! its role and time ([`MessageRef`]), never by a view's item id, which is new each time pi starts.
@@ -64,6 +64,34 @@ pub fn blocks_texts(blocks: &[Value]) -> Vec<&str> {
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
         .filter_map(|b| b.get("text").and_then(Value::as_str))
         .collect()
+}
+
+/// What's looked for in one conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sought {
+    /// Find's text, as typed.
+    Text(String),
+    /// A search's words: the messages with every one.
+    Words(Vec<String>),
+}
+
+impl Sought {
+    /// How many times each of `texts` has it, in their order: 0 for one that doesn't.
+    pub fn count<'a>(&self, texts: impl Iterator<Item = &'a str>) -> Result<Vec<usize>, String> {
+        match self {
+            Sought::Text(text) => {
+                let phrase = Phrase::new(text);
+                Ok(texts
+                    .map(|text| phrase.as_ref().map_or(0, |phrase| phrase.count(text)))
+                    .collect())
+            }
+            Sought::Words(words) => match Words::new(&words.join(" ")) {
+                Some(words) => index::count(&words, texts).map_err(|e| e.to_string()),
+                None => Ok(texts.map(|_| 0).collect()),
+            },
+        }
+    }
 }
 
 /// What Find looks for in one conversation: the text as typed, in any case.
@@ -151,6 +179,26 @@ mod tests {
         assert_eq!(words.list(), ["firewall", "config", "toml"]);
         assert_eq!(words.expression(), r#""firewall"* AND "config"* AND "toml"*"#);
         assert_eq!(Words::new(" \"*\" "), None);
+    }
+
+    #[test]
+    fn a_searchs_words_are_counted_as_the_index_finds_them() {
+        let texts = [
+            "Signing past the firewall, re-sign: unsigned",
+            "only the firewall",
+            "un Été, sign",
+        ];
+        let count = |words: &[&str]| {
+            Sought::Words(words.iter().map(|w| w.to_string()).collect())
+                .count(texts.into_iter())
+                .unwrap()
+        };
+        assert_eq!(count(&["sign", "fire"]), [3, 0, 0], "every word, each a word's start");
+        assert_eq!(count(&["sign", "signing"]), [2, 0, 0], "a word both start is one match");
+        assert_eq!(count(&["ete"]), [0, 0, 1]);
+        assert_eq!(count(&[]), [0, 0, 0]);
+        let text = Sought::Text("FIREWALL".into());
+        assert_eq!(text.count(texts.into_iter()).unwrap(), [1, 1, 0]);
     }
 
     #[test]

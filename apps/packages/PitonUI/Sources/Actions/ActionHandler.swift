@@ -126,8 +126,10 @@ public final class ActionHandler {
     var palette: [KeymapContext]?
     /// The session picker (⌘T) is open.
     var switchingSession = false
-    /// The search picker (⇧⌘F) is open.
-    var searchingSessions = false
+    /// The search of every session (⇧⌘F) is on screen, over the window.
+    private(set) var searchingSessions = false
+    /// The search, kept while it's closed: it comes back as it was left.
+    @ObservationIgnored private(set) lazy var searchBrowser = SearchBrowserModel(handler: self)
     /// Find in each conversation on screen, made when one is first asked for: gone once its conversation is.
     @ObservationIgnored private var finders: [SessionKey: FindBarModel] = [:]
     /// The session action picker (⌘K), while it's open: the session or chat it acts on.
@@ -166,11 +168,28 @@ public final class ActionHandler {
             return around + [.conversation, .question] + (answering.open.isTyping ? [] : [.questionRows])
         }
         if typedNote != nil { return floatingModal == nil ? [.app] : [.app, .floatingPanel] }
+        if searchInFront != nil { return [.app, .search, .conversation] }
         // The floating panel in front: its context under whatever has focus inside it (its conversation, its box).
         if floatingModal != nil, screenUncovered, modals.topID == floatingModal {
-            return [.app, .floatingPanel] + focused.path.filter { $0 != .app }
+            return finding(conversing([.app, .floatingPanel] + focused.path.filter { $0 != .app }))
         }
-        return (inspector?.actions.context ?? focused).path
+        return finding(conversing((inspector?.actions.context ?? focused).path))
+    }
+
+    /// `path` with the conversation in front on it while nothing in it has the focus: one without a prompt box (a stopped
+    /// session's) has nothing to focus, and takes its keys all the same.
+    private func conversing(_ path: [KeymapContext]) -> [KeymapContext] {
+        guard conversationInFront != nil, let last = path.last, [.app, .sessionList, .floatingPanel].contains(last)
+        else { return path }
+        return path + [.conversation]
+    }
+
+    /// `path` with `find` innermost while the conversation in front has matches looked for or marked, wherever the focus
+    /// is: its Esc clears them. Not while a queued message is edited, whose Esc comes first.
+    private func finding(_ path: [KeymapContext]) -> [KeymapContext] {
+        guard finderInFront != nil, !path.contains(.find) else { return path }
+        if path.contains(.prompt), promptBox.editing { return path }
+        return path + [.find]
     }
 
     /// The question on the screen in front.
@@ -271,9 +290,15 @@ public final class ActionHandler {
         }
     }
 
-    /// The session whose conversation is in front: the floating panel's while it's open, else the window's, unless the
-    /// Inspector covers it.
+    /// The search view, while nothing is open over it: the keys are its own then.
+    private var searchInFront: SearchBrowserModel? {
+        searchingSessions && modals.topID == searchBrowser.modal ? searchBrowser : nil
+    }
+
+    /// The session whose conversation is in front: the one the search view reads, else the floating panel's while it's
+    /// open, else the window's, unless the Inspector covers it.
     var conversationInFront: SessionKey? {
+        if let searchInFront { return searchInFront.reading?.result.session }
         if floating != nil { return floatingWatched?.session }
         return inspector == nil ? watched?.session : nil
     }
@@ -286,13 +311,30 @@ public final class ActionHandler {
         return made
     }
 
-    /// Find in the conversation in front, while its bar is open.
-    private var openFinder: FindBarModel? {
-        conversationInFront.map(finder).flatMap { $0.isOpen ? $0 : nil }
+    /// Find in the conversation in front, while its bar is open or a search's result is marked.
+    private var finderInFront: FindBarModel? {
+        if let searchInFront { return searchInFront.reading?.finder }
+        return
+            conversationInFront.map(finder).flatMap { $0.isActive ? $0 : nil }
     }
 
     /// Whether the conversation in front has its find bar open: the prompt box leaves it the focus.
-    var finding: Bool { openFinder != nil }
+    var finding: Bool { finderInFront?.isOpen ?? false }
+
+    /// ⌘W before it closes the floating panel or the window: closes the find bar in front. Whether there was one.
+    func closeFindBar() -> Bool {
+        guard screenUncovered, let finderInFront, finderInFront.isOpen else { return false }
+        finderInFront.close()
+        return true
+    }
+
+    func closeSearch() { searchingSessions = false }
+
+    /// The conversation the search view reads: the store watches it beside the window's and the panel's.
+    var searchWatched: WatchedConversation? {
+        guard searchingSessions, let reading = searchBrowser.reading else { return nil }
+        return conversation(of: screen(of: reading.result))
+    }
 
     private func pruneFinders() {
         let shown = Set([selection, session(of: floating)].compactMap { $0 })
@@ -302,28 +344,31 @@ public final class ActionHandler {
         }
     }
 
-    /// Shows a search's result: its message in its session, the search's words marked. No agent starts.
-    /// It opens where the user is, as Switch Session does: in the floating panel while it's open, else in the window.
+    /// Shows a search's result in the window: its message in its session, the search's words marked. No agent starts.
     func open(_ result: SearchResult, words: [String]) {
         // Its message, not where the session was left.
         store.readingSpots[result.session] = nil
+        selected = screen(of: result)
+        floating = nil
+        // The conversation, not what the Inspector shows over it.
+        inspector = nil
+        finder(result.session).show(result.message, words: words) { [weak self] why in
+            self?.reportFailure("Message wasn't found", message: why)
+        }
+    }
+
+    /// The screen of a search's result: its session's, or, when the session list doesn't have it, the conversation's own.
+    private func screen(of result: SearchResult) -> SessionScreen {
         let past = { (stopped: StoppedConversation) in
             PastConversation(
                 session: result.session, title: result.title ?? "Untitled", project: result.project, stopped: stopped)
         }
-        let screen: SessionScreen =
-            switch result.place {
-            case .session: .session(result.session)
-            case .chat(let chat): .chat(chat)
-            case .archived: .past(past(.archived))
-            case .file(let file, let resumable):
-                .past(past(.file(file, project: result.project ?? "", resumable: resumable)))
-            }
-        show(screen)
-        // The window's conversation, not what the Inspector shows over it.
-        if floating == nil { inspector = nil }
-        finder(result.session).show(result.message, words: words) { [weak self] why in
-            self?.reportFailure("Message wasn't found", message: why)
+        switch result.place {
+        case .session: return .session(result.session)
+        case .chat(let chat): return .chat(chat)
+        case .archived: return .past(past(.archived))
+        case .file(let file, let resumable):
+            return .past(past(.file(file, project: result.project ?? "", resumable: resumable)))
         }
     }
 
@@ -553,17 +598,21 @@ public final class ActionHandler {
                 && (inspector == nil || inspector?.file != nil)
         case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
-        case .searchSessions: return store.link == .connected && !searchingSessions
+        // Open already: its field takes the focus back.
+        case .searchSessions: return store.link == .connected && (screenUncovered || searchingSessions)
         // The conversation in front, with nothing over it.
         case .findInSession: return screenUncovered && conversationInFront != nil
-        case .findNext, .findPrevious: return screenUncovered && openFinder?.find.matches != nil
-        case .closeFind: return screenUncovered && openFinder != nil
+        case .findNext, .findPrevious:
+            return (screenUncovered || searchInFront != nil) && finderInFront?.find.matches != nil
+        case .closeFind: return screenUncovered && finderInFront != nil
         case .showSessionActions:
             guard choosingSessionAction == nil, let target = sessionMenuTarget else { return false }
             return !SessionMenu.entries(for: target, actions: self).isEmpty
         case .selectNextSession, .selectPreviousSession: return !sessionOrder.isEmpty
-        // The session list on screen, with nothing over it.
-        case .scrollSidebarUp, .scrollSidebarDown: return modals.isEmpty && inspector == nil && sidebar.canScroll
+        // The search view's results, or the session list on screen with nothing over it.
+        case .scrollSidebarUp, .scrollSidebarDown:
+            if let searchInFront { return searchInFront.list.canScroll }
+            return modals.isEmpty && inspector == nil && sidebar.canScroll
         // The open picker's, while it's the topmost modal: its own moves (menus, folders, tabs), or the selected row's
         // or the page menu's entry for it (a row without one does nothing).
         case .changeProject, .showPickerActions, .showPickerMenu, .showSession, .openFloating, .chooseProject,
@@ -574,7 +623,7 @@ public final class ActionHandler {
             .startItemSession, .editItemPrompt,
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
-            .runCommand, .runSessionAction, .openSearchResult:
+            .runCommand, .runSessionAction:
             return activePicker?.model.canRun(action) ?? false
         // The box on the focus path: its selects and its file picker, unless a menu or a modal is open.
         // (The floating panel's box counts: it's the screen in front.)
@@ -592,7 +641,8 @@ public final class ActionHandler {
         // The conversation in front, a stopped one too, with no modal over it.
         case .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse:
-            return screenUncovered && conversationInFront != nil
+            return (screenUncovered || searchInFront != nil) && conversationInFront != nil
+        case .openSearchResult: return searchInFront?.selected != nil
         // An Inspector is open, with no modal over it.
         case .closeDiagram, .toggleDiagramView, .closeFile, .toggleFileView, .closeChanges:
             return modals.isEmpty && inspects(action)
@@ -654,7 +704,7 @@ public final class ActionHandler {
             .startItemSession, .editItemPrompt,
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
-            .runCommand, .runSessionAction, .openSearchResult:
+            .runCommand, .runSessionAction:
             activePicker?.model.run(action)
         case .renameSession: if let session = standaloneSessionInFront { rename(session) }
         case .markSessionUnread: if let session = sessionInFront { markUnread(session.key) }
@@ -676,16 +726,20 @@ public final class ActionHandler {
         case .openChanges: explore(.changes)
         case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true
-        case .searchSessions: searchingSessions = true
+        case .searchSessions:
+            if searchingSessions { searchBrowser.appear() }
+            // The iPhone's sheet would cover it.
+            if PanelPresentation.current == .sheet { floating = nil }
+            searchingSessions = true
         case .findInSession: if let conversationInFront { finder(conversationInFront).open() }
-        case .findNext: openFinder?.step(forward: true)
-        case .findPrevious: openFinder?.step(forward: false)
-        case .closeFind: openFinder?.close()
+        case .findNext: finderInFront?.step(forward: true)
+        case .findPrevious: finderInFront?.step(forward: false)
+        case .closeFind: finderInFront?.close()
         case .showSessionActions: choosingSessionAction = sessionMenuTarget
         case .selectNextSession: moveSelection(by: 1)
         case .selectPreviousSession: moveSelection(by: -1)
-        case .scrollSidebarUp: sidebar.scroll(lines: -AppAction.scrollStep)
-        case .scrollSidebarDown: sidebar.scroll(lines: AppAction.scrollStep)
+        case .scrollSidebarUp: (searchInFront?.list ?? sidebar).scroll(lines: -AppAction.scrollStep)
+        case .scrollSidebarDown: (searchInFront?.list ?? sidebar).scroll(lines: AppAction.scrollStep)
         case .openGates: promptRequests.gates += 1
         case .openModels: promptRequests.models.open(.overview)
         case .changeModel: promptRequests.models.open(.list(ModelMenu.Spot(agent: .main, setting: .model)))
@@ -700,6 +754,7 @@ public final class ActionHandler {
         case .sendOrFollowUp:
             promptRequests.send = PromptRequests.Send(mode: .followUp, count: promptRequests.send.count + 1)
         case .insertNewline: TextEditing.insertNewline()
+        case .openSearchResult: searchInFront.map { search in search.selected.map(search.open) }
         case .scrollLineUp: scroll(.lines(-1))
         case .scrollLineDown: scroll(.lines(1))
         case .scrollLinesUp: scroll(.lines(-AppAction.scrollStep))
@@ -1125,6 +1180,7 @@ public final class ActionHandler {
         if let menu, top == menu.id { return menu.keys }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
         if let flagging, top == flagging.modal { return flagging }
+        if searchingSessions, top == searchBrowser.modal { return searchBrowser }
         return nil
     }
 
@@ -1192,7 +1248,7 @@ public final class ActionHandler {
     }
 
     /// Esc inside the floating panel, before it closes the panel: a step back in its question, or its find bar closing
-    /// while that has the focus.
+    /// or a result's marks going.
     func escapeInFloatingPanel() -> Bool {
         let stepsBack = answering.map { $0.place.modal != nil && $0.open.step != nil } ?? false
         let closesFind = floatingModal != nil && canRun(.closeFind, on: path)
@@ -1579,7 +1635,8 @@ private struct ModalKeys: ViewModifier {
         #if os(iOS)
             content.background {
                 if let handler {
-                    ModalKeyButtons(modals: handler.modals) { handler.escapeBeforeModal() }
+                    ModalKeyButtons(
+                        modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeFindBar)
                 }
             }
         #else
@@ -1593,11 +1650,13 @@ struct ModalKeyButtons: View {
     let modals: ModalStack
     /// What takes Esc before the modal does; true when it did.
     var escape: () -> Bool = { false }
+    /// The same for ⌘W.
+    var close: () -> Bool = { false }
 
     var body: some View {
         ZStack {
             Button("") { if !escape() { modals.closeTop() } }.keyboardShortcut(.escape, modifiers: [])
-            Button("") { modals.closeTop() }.keyboardShortcut("w", modifiers: .command)
+            Button("") { if !close() { modals.closeTop() } }.keyboardShortcut("w", modifiers: .command)
         }
         .opacity(0)
         .allowsHitTesting(false)

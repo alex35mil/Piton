@@ -14,7 +14,10 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case prompt
     /// Only while composing a session that doesn't exist yet. A failed first run already has a session.
     case newSessionPrompt = "new_session_prompt"
-    /// The find bar over a conversation, while its field has the focus.
+    /// A conversation with its find bar open, or with the words of a search's result marked: active wherever the focus is
+    /// in it (`ActionHandler.path`).
+    case find
+    /// The find bar's field, while it has the focus.
     case findBar = "find_bar"
     /// The question a session asks, while it has the keys instead of the prompt box (`ActionHandler.answering`).
     case question
@@ -27,6 +30,9 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case explorer
     /// The files a question would change, their whole diffs, open over the whole window.
     case changes
+    /// The search of every session (⇧⌘F), open over the whole window, with the conversation of the result it shows inside
+    /// it: active while it shows, wherever keyboard focus is.
+    case search
     /// The session picker (⌘T): chats, sessions, and drafts.
     case sessionPicker = "session_picker"
     /// The new-session flow's projects: its root, or Change Project over a step. Its rows are projects and folders.
@@ -39,8 +45,6 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case commandPalette = "command_palette"
     /// The session action picker (⌘K): what can be done to the session or chat in front.
     case sessionActionPicker = "session_action_picker"
-    /// The search picker (⇧⌘F): the messages of every session.
-    case searchPicker = "search_picker"
     /// The floating panel, while it's the screen in front: inside it, the conversation and the box take their own keys
     /// too (the window puts it under them on the focus path).
     case floatingPanel = "floating_panel"
@@ -55,16 +59,16 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var parent: KeymapContext? {
         switch self {
         case .app: nil
-        case .sessionList, .conversation, .picker, .diagram, .explorer, .changes, .floatingPanel: .app
+        case .sessionList, .conversation, .picker, .diagram, .explorer, .changes, .search, .floatingPanel: .app
         // A live session's box is in its conversation; a new session's box has no conversation around it, and the
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
         case .newSessionPrompt: .prompt
-        case .findBar: .conversation
+        case .find: .conversation
+        case .findBar: .find
         case .question: .conversation
         case .questionRows: .question
-        case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker,
-            .searchPicker:
+        case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker:
             .picker
         }
     }
@@ -82,12 +86,12 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var typing: Typing {
         switch self {
         // Nothing in the window has the focus, or something with no context of its own (a widget's text).
-        case .app, .sessionList, .conversation, .prompt, .newSessionPrompt, .floatingPanel: .prompt
+        case .app, .sessionList, .conversation, .find, .prompt, .newSessionPrompt, .floatingPanel: .prompt
         // A reason, a pattern.
         case .question: .here
-        case .findBar: .here
+        case .findBar, .search: .here
         case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
-            .sessionActionPicker, .searchPicker:
+            .sessionActionPicker:
             .here
         // Its letters and digits are answers.
         case .questionRows: .nowhere
@@ -116,7 +120,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .conversation: true
         // Its search field has focus.
         case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
-            .sessionActionPicker, .searchPicker, .findBar:
+            .sessionActionPicker, .search, .find, .findBar:
             true
         // The box's text.
         case .prompt, .newSessionPrompt: true
@@ -155,19 +159,20 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .picker: "Pickers"
         case .prompt: "Prompt box"
         case .newSessionPrompt: "New session prompt"
+        case .find: "Find"
         case .findBar: "Find bar"
         case .question: "Question"
         case .questionRows: "Question rows"
         case .diagram: "Diagram"
         case .explorer: "Explorer"
         case .changes: "Changes"
+        case .search: "Search"
         case .sessionPicker: "Session picker"
         case .projectPicker: "Project picker"
         case .trackerPicker: "Tracker picker"
         case .workerPicker: "Worker picker"
         case .commandPalette: "Command palette"
         case .sessionActionPicker: "Session action picker"
-        case .searchPicker: "Search picker"
         case .floatingPanel: "Floating panel"
         }
     }
@@ -286,14 +291,14 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     /// The session picker: the chats, live sessions, and drafts, the unread ones first (`Store.switchable`). It switches
     /// the screen in front: the floating panel while it's open, else the window.
     case switchSession
-    /// The search picker: the messages of every session and chat, running or not, in every project.
+    /// The search view over the window: the messages of every session and chat, running or not, in every project.
     case searchSessions
     /// The find bar over the conversation in front, its text selected when it's open already.
     case findInSession
     /// The match after the current one, or before it, wrapping.
     case findNext
     case findPrevious
-    /// Closes the find bar.
+    /// Closes the find bar, or clears the marks of a search's result.
     case closeFind
     /// The session action picker: what can be done to the session or chat in front (the floating panel's, else the
     /// selected one), as its menu lists it.
@@ -367,7 +372,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     case runCommand
     /// The session action picker's row: runs its action.
     case runSessionAction
-    /// The search picker's row: shows its message in its session.
+    /// The search view's selected result, in its session, in the window.
     case openSearchResult
     /// The prompt box's model control, opened on its overview (each agent's model and level, the profiles).
     case openModels
@@ -489,8 +494,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         .copyHomeRelativePath,
         .copyFolderName, .startItemSession, .editItemPrompt, .switchToItemSession, .openPromptInItemWorker,
         .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
-        .selectNextTab, .selectPreviousTab, .openPromptInWorker, .runCommand, .runSessionAction, .openSearchResult,
-        .openModels,
+        .selectNextTab, .selectPreviousTab, .openPromptInWorker, .runCommand, .runSessionAction,
+        .openSearchResult, .openModels,
         .openGates, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
         .sendOrSteer, .sendOrFollowUp, .insertNewline, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown,
         .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse,
@@ -542,7 +547,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .findInSession: "app.find_in_session"
         case .findNext: "app.find_next"
         case .findPrevious: "app.find_previous"
-        case .closeFind: "find_bar.close"
+        case .closeFind: "find.close"
         case .showSessionActions: "app.show_session_actions"
         case .selectNextSession: "app.select_next_session"
         case .selectPreviousSession: "app.select_previous_session"
@@ -580,7 +585,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .openPromptInWorker: "worker_picker.open_prompt"
         case .runCommand: "command_palette.run_command"
         case .runSessionAction: "session_action_picker.run_action"
-        case .openSearchResult: "search_picker.open_result"
+        case .openSearchResult: "search.open_result"
         case .openModels: "prompt.open_models"
         case .openGates: "prompt.open_gates"
         case .changeModel: "prompt.change_model"
@@ -825,7 +830,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
-            .openSearchResult, .selectNextSession,
+            .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
             .showSession, .openFloating, .chooseProject,
             .openPromptInNewWorker,
@@ -849,7 +854,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
-            .openFiles, .openChanges, .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction:
+            .openFiles, .openChanges, .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
+            .openSearchResult:
             Set(ClientDevice.allCases)
         case .toggleDiffLayout: [.mac, .ipad]
         }
@@ -878,7 +884,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
-            .openSearchResult, .selectNextSession,
+            .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
             .showSession, .openFloating, .openTrackerPromptInNewWorker,
             .selectNextTab,
@@ -897,7 +903,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram,
             .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile, .openFiles, .openChanges, .toggleDiffLayout,
-            .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction:
+            .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
+            .openSearchResult:
             []
         }
     }
@@ -919,7 +926,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .copyFolderName, .startItemSession,
             .editItemPrompt, .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink,
             .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker, .openPromptInWorker, .runCommand,
-            .runSessionAction, .openSearchResult:
+            .runSessionAction:
             .entry
         case .flagSession, .flagSessionAs, .clearSessionFlag, .startSession, .startSessionInCurrentProject,
             .startSessionFromTracker,
@@ -946,7 +953,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
-            .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions:
+            .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
+            .openSearchResult:
             .none
         }
     }
@@ -971,7 +979,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious,
-            .openSearchResult, .selectNextSession,
+            .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
             .showSession, .openFloating, .chooseProject,
             .openPromptInNewWorker,
@@ -990,7 +998,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
-            .runSessionAction, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges:
+            .runSessionAction, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,
+            .openSearchResult:
             false
         }
     }

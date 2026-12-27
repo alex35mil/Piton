@@ -20,6 +20,17 @@ public struct MessageRef: Codable, Sendable, Hashable {
     }
 }
 
+extension Item {
+    /// What names it as a searched message; nil for what isn't searched.
+    public var message: MessageRef? {
+        switch self {
+        case .user(let item): item.timestamp.map { MessageRef(role: .user, at: $0) }
+        case .assistant(let item): item.timestamp.map { MessageRef(role: .agent, at: $0) }
+        case .tool, .summary, .notice, .run, .other, .rotation, .carryOver, .agentMessage: nil
+        }
+    }
+}
+
 /// What a search of every session found.
 public struct SearchResults: Decodable, Sendable, Hashable {
     /// Newest first.

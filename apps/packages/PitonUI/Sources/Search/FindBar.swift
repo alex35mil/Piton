@@ -2,18 +2,43 @@ import PitonKit
 import SwiftUI
 
 /// Find in one conversation, for its bar and its list: what the user looks for (`ConversationFind`), asking the host as
-/// it's typed, loading the conversation back to the match it goes to, and what the list marks (`RowMatches`). A result of
-/// the search picker is shown through it too: its message, with the words marked and no bar. The window's actions keep
-/// one per conversation on screen (`ActionHandler.finder`).
+/// it's typed, loading the conversation back to the match it goes to, and what the list marks (`RowMatches`). A search's
+/// result is shown through it too: its message, with the words marked and no bar. The window's actions keep one per
+/// conversation on screen (`ActionHandler.finder`), and the search view its own.
 @MainActor
 @Observable
 final class FindBarModel {
     let session: SessionKey
     private let store: Store
-    private(set) var isOpen = false
+    /// What it does now.
+    private enum Mode {
+        case closed
+        /// The bar is open.
+        case bar
+        /// A search's result is shown, its words marked.
+        case result
+    }
+
+    private var mode = Mode.closed
+    /// Whether the bar is open.
+    var isOpen: Bool {
+        switch mode {
+        case .bar: true
+        case .closed, .result: false
+        }
+    }
+    /// Whether matches are looked for or marked: with the bar, or around a search's result.
+    var isActive: Bool {
+        switch mode {
+        case .bar, .result: true
+        case .closed: false
+        }
+    }
     private(set) var find = ConversationFind()
     /// What the list marks.
     private(set) var matches: RowMatches?
+    /// Hears which item the list goes to, once it's loaded.
+    @ObservationIgnored var arriving: @MainActor (ItemID) -> Void = { _ in }
     /// Grows each time the field is to take the focus: Find again while the bar is open.
     private(set) var focusRequests = 0
     /// It waits on the host: for the matches, or for the pages up to one.
@@ -50,16 +75,15 @@ final class FindBarModel {
 
     func open() {
         if !isOpen {
-            stop()
-            matches = nil
-            isOpen = true
+            close()
+            mode = .bar
         }
         focusRequests += 1
     }
 
     func close() {
         stop()
-        isOpen = false
+        mode = .closed
         find = ConversationFind()
         matches = nil
     }
@@ -72,7 +96,7 @@ final class FindBarModel {
     /// Messages arrived in the conversation: the text is looked for again, and the list stays where it is. A search the
     /// host hasn't answered yet goes on first, however often messages arrive.
     func messagesArrived() {
-        guard isOpen else { return }
+        guard isActive else { return }
         arrived = true
         lookAgain()
     }
@@ -82,53 +106,52 @@ final class FindBarModel {
         look(after: .milliseconds(500), goes: false)
     }
 
-    /// Shows a search's result: `message` in this conversation, its `words` marked. `missing` hears when the conversation
-    /// doesn't have it any more, or it can't be read.
+    /// Shows a search's result: `message` in this conversation, the `words` marked in it and in the conversation's other
+    /// messages that have them all, which the steps go through. `missing` hears when the conversation doesn't have it any
+    /// more, or it can't be read.
     func show(_ message: MessageRef, words: [String], missing: @escaping @MainActor (String) -> Void) {
         close()
+        mode = .result
+        find.look(for: words)
         let ticket = loads.begin()
         loading = true
-        Task {
+        looking = Task {
+            let failure: String
             do {
-                try await shown()
+                // Its screen has only just asked for the conversation.
+                try await store.shown(session)
                 let item = try await store.locate(session, message)
-                let found = if let item { try await store.load(session, through: item) } else { false }
+                let loaded = if let item { try await store.load(session, through: item) } else { false }
+                let found = try await store.find(session, .words(words))
                 guard loads.isCurrent(ticket) else { return }
-                loading = false
-                guard let item, found else {
-                    missing("The session doesn't have this message any more: it went back to an earlier point since.")
+                if let item, loaded {
+                    loading = false
+                    find.answered(found, at: item)
+                    visits += 1
+                    mark()
+                    lookAgain()
                     return
                 }
-                visits += 1
-                matches = RowMatches(
-                    matcher: .words(words), items: [item], current: .init(item: item, index: 0), visits: visits)
+                failure = "The session doesn't have this message any more: it went back to an earlier point since."
             } catch {
                 guard loads.isCurrent(ticket) else { return }
-                loading = false
-                missing(String(describing: error))
+                failure = String(describing: error)
             }
-        }
-    }
-
-    /// Waits for the conversation: the host reads it where this connection watches it, and its screen has only just asked
-    /// to.
-    private func shown() async throws {
-        for _ in 0..<750 where store.models[session]?.resumePoint == nil {
-            if let failure = store.watchFailures[session] { throw Connection.RequestError.refused(failure) }
-            try await Task.sleep(for: .milliseconds(20))
+            close()
+            missing(failure)
         }
     }
 
     private func look(after pause: Duration, goes: Bool) {
+        guard let sought = find.sought else { return }
         looking?.cancel()
         arrived = false
         let ticket = looks.begin()
-        let text = find.text
         looking = Task {
             try? await Task.sleep(for: pause)
             guard !Task.isCancelled else { return }
             do {
-                let items = try await store.find(session, text: text)
+                let items = try await store.find(session, sought)
                 guard looks.isCurrent(ticket) else { return }
                 find.answered(items)
             } catch {
@@ -153,13 +176,15 @@ final class FindBarModel {
             guard loaded else { return }
             visits += 1
             mark()
+            arriving(place.item)
         }
     }
 
     private func mark() {
+        guard let sought = find.sought else { return }
         matches = find.matches.map { found in
             RowMatches(
-                matcher: .phrase(find.text), items: Set(found.items.map(\.item)), current: found.place, visits: visits)
+                matcher: sought, items: Set(found.items.map(\.item)), current: found.place, visits: visits)
         }
     }
 
@@ -173,7 +198,7 @@ final class FindBarModel {
     }
 }
 
-/// The find bar over a conversation's top, in its column: the text, which match is the current one, and the buttons for
+/// The find bar, right over a conversation's prompt box: the text, which match is the current one, and the buttons for
 /// the ones around it. ↩ goes up from the newest match, ⇧↩ down (the keymap's `find_bar` context).
 struct FindBar: View {
     @Bindable var model: FindBarModel
@@ -181,12 +206,6 @@ struct FindBar: View {
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
     @Environment(ActionHandler.self) private var actions
-
-    /// How far down the conversation the bar reaches, with room under it: a match above that is behind it.
-    static func room(_ theme: Theme) -> CGFloat {
-        // Its buttons are its tallest part.
-        theme.space.s + theme.control.iconSize + theme.space.s * 2 + theme.space.l
-    }
 
     var body: some View {
         HStack(spacing: theme.space.s) {
@@ -217,9 +236,6 @@ struct FindBar: View {
         .padding(.vertical, theme.space.s)
         .pitonShape(.l, fill: theme.overlay, border: theme.hairline)
         .keymapContext(.findBar)
-        .padding(.horizontal, theme.space.l)
-        .inConversationColumn()
-        .padding(.top, theme.space.s)
         .onChange(of: model.focusRequests, initial: true) {
             Task {
                 // The field joins the window a moment after it appears.
@@ -231,8 +247,21 @@ struct FindBar: View {
 
     private func button(_ title: String, _ symbol: String, _ action: AppAction, run: @escaping () -> Void) -> some View
     {
+        FindButton(title: title, symbol: symbol, action: action, run: run)
+    }
+}
+
+/// A button of the find bar or the search view: its tooltip has the key that does it.
+struct FindButton: View {
+    let title: String
+    let symbol: String
+    let action: AppAction
+    let run: () -> Void
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
         let chord = actions.keymap.menuChord(for: action, on: KeymapContext.findBar.path)
-        return Button(title, systemImage: symbol, action: run)
+        Button(title, systemImage: symbol, action: run)
             .buttonStyle(PitonButton(.glyph, role: .quiet))
             .focusable(false)
             .pitonTooltip(chord.map { "\(title) (\(KeyEquivalents.display($0)))" } ?? title, tap: .containerTaps)
@@ -241,7 +270,7 @@ struct FindBar: View {
 
 extension View {
     /// A field for text to look for: taken as typed, its keyboard's key a search's.
-    @ViewBuilder fileprivate func searchText() -> some View {
+    @ViewBuilder func searchText() -> some View {
         #if os(macOS)
             self
         #else

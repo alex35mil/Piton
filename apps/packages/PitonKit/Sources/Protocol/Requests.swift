@@ -99,7 +99,7 @@ public enum Request: Sendable, Hashable {
     /// The newest messages of any session, running or not, with every word of `query`.
     case sessionsSearch(query: String)
     /// Where `text` is in a session's whole conversation.
-    case conversationFind(SessionKey, text: String)
+    case conversationFind(SessionKey, TextMatcher)
     /// The item that shows a message in a session's conversation.
     case conversationLocate(SessionKey, MessageRef)
     case sessionToolOutput(SessionKey, callID: String)
@@ -446,10 +446,13 @@ public enum Request: Sendable, Hashable {
         case .sessionsSearch(let query):
             fields["type"] = .string("sessions.search")
             fields["query"] = .string(query)
-        case .conversationFind(let key, let text):
+        case .conversationFind(let key, let sought):
             fields["type"] = .string("conversation.find")
             session(key)
-            fields["text"] = .string(text)
+            switch sought {
+            case .phrase(let text): fields["text"] = .string(text)
+            case .words(let words): fields["words"] = .array(words.map(JSON.string))
+            }
         case .conversationLocate(let key, let message):
             fields["type"] = .string("conversation.locate")
             session(key)

@@ -1670,7 +1670,7 @@ arrive out of request order.
 | `session.unwatch {session}` | `{}` |
 | `conversation.history {session, before, limit?}` | `{items, has_more}`: items before item id `before` |
 | `sessions.search {query}` | `{results: [{session, place, title?, project?, role, at, text}], words, more, reading}`: the newest 100 messages of any session with every word of `query` ("Search"). `session` is what `session.watch` takes, running or not; `place` is `{kind: "session"}`, `{kind: "chat", chat}`, `{kind: "archived"}` (its worker was deleted), or `{kind: "file", file, resumable}` (no record has it); `text` is the message around the match, on one line; `words` are what the apps mark; `more`: there are older ones; `reading`: the index still has files to read |
-| `conversation.find {session, text}` | `{matches: [{item, count}]}`: the messages of the whole conversation that have `text`, in any case, oldest first, and how many times |
+| `conversation.find {session, text}` or `{session, words}` | `{matches: [{item, count}]}`: the messages of the whole conversation that have `text`, in any case, or every one of a search's `words`, oldest first, and how many times |
 | `conversation.locate {session, role, at}` | `{item}`: the item that shows a result's message, null when the conversation doesn't have it |
 | `session.tool_output {session, call_id}` | pi's full tool result, images as references |
 | `session.image {session, image}` | `{mime_type, data}`: one image's base64 data, by the id in its reference |
@@ -1809,12 +1809,21 @@ that happens in the session changes it. No reply, tool result, or message an age
 link addresses, and diagrams' sources, a chat's time stamps, or pi's notes about images (`cli/src/search/`). Tool calls,
 their output, thinking, and summaries aren't: they'd bury the messages.
 
-**Search Sessions** (⇧⌘F, `app.search_sessions`; a button over the session list on touch) is a picker of its own
-(`SearchPicker`), not part of Switch Session: that one lists what's open, from what the app has, and this one asks the
-host, and its rows are messages. Each is the message's text around the match over its session's title and project, with
-who wrote it and when, newest first. A message matches when it has every word, in any order, each the start of a word.
-↩ shows it in its session, a third down the screen, its words marked, and starts no agent: in the floating panel while
-it's open, else in the window, as Switch Session does. A session the list doesn't
+**Search Sessions** (⇧⌘F, `app.search_sessions`; a button over the session list on touch) is a view over the whole window
+(`SearchBrowser`), so going through many results takes no reopening. At the left, the field and the results by session, the
+session with the newest one first; each is the message's text around the match, with who wrote it and when. A message
+matches when it has every word, in any order, each the start of a word. At the right, the selected result's conversation,
+at its message, the words marked: only to be read, a running session's too, so it has no prompt box, questions, or queue.
+Reading one starts no agent, and leaves the session's own screen where it was (a finder and rows of its own). It's one of
+the window's modals. ↑↓ go through the results while the field keeps the focus, and Esc and ⌘W close it; its other keys are
+the keymap's, in its context (`search`, with `conversation` inside it): ↩ opens the result, ⌘G and ⇧⌘G go through the
+conversation's matches, the selected result following them, Scroll Sidebar's keys scroll the results, which are the
+sidebar there, and the conversation's keys scroll it. It lives as long
+as the window (`ActionHandler.searchBrowser`): ⇧⌘F brings it back with its text, result, and place. Narrow (the iPhone), the
+results are a screen and a tap opens the conversation over it.
+
+↩, a double click, or Open closes it and shows the session in the window, at the same message, a third down the screen. The
+marks stay, for ⌘G and ⇧⌘G, until Esc. A session the list doesn't
 have (its worker was deleted, or no record has its file) opens as a conversation of its own (`SessionScreen.past`), only to
 be read; a file whose checkout is still there offers Resume, and its session takes the conversation's place.
 
@@ -1828,17 +1837,18 @@ be read; a file whose checkout is still there offers Resume, and its session tak
   changed first. It compares every file's size and time as the daemon starts and when a search asks (at most every 10
   seconds), and reads a session's own file two seconds after a message arrives there. Only lines added since are read
   when they carry the indexed branch on; otherwise the file is read again along its active branch. A search reads through
-  a connection of its own and waits 0.4 seconds at most, then answers with what's there and `reading`; the picker says
+  a connection of its own and waits 0.4 seconds at most, then answers with what's there and `reading`; the view says
   older sessions are still being read, and asks again each second.
 - **A message is named by its role and time,** never by an item id, which is one view's: `conversation.locate` finds the
   item in the view the app has.
 
-**Find in Session** (⌘F, `app.find_in_session`; Find in the session's menu on touch) opens a bar over the conversation in
-front, a stopped session's too (`FindBar`, its state `ConversationFind`): the text, "3 of 12", and the buttons around the
+**Find in Session** (⌘F, `app.find_in_session`; Find in the session's menu on touch) opens a bar right over the
+prompt box of the conversation in front, or over a stopped session's Resume, in the room the conversation leaves it, so it covers no message (`FindBar`, its state `ConversationFind`): the text, "3 of 12", and the buttons around the
 current match. The host counts the matches over the whole conversation, a chat's earlier sessions included
 (`conversation.find`), so what isn't loaded counts; going to one loads the pages back to it first. It takes the text as
 typed, in any case. It starts at the newest match, since a conversation opens at its end, so ↩ goes up and ⇧↩ down; ⌘G and
-⇧⌘G are Find Next and Find Previous. Messages that arrive are looked in too, and the current match stays.
+⇧⌘G are Find Next and Find Previous. Esc closes it wherever the focus is, and ⌘W does before it closes the panel or the
+window. The keys go by the `find` context, which is on the path while matches are looked for or marked. Messages that arrive are looked in too, and the current match stays.
 
 The list marks matches over its texts (`RowMatches`, `MatchMarks`), inside code blocks and wide tables too, so no row
 changes height. Where a match is in its message comes from the row's own layout, without a view, so one deep in a tall
@@ -2996,7 +3006,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘U open its
   model control and file picker as a click does, and Change Model and Change Thinking Level, unbound, open the model
   control in Main's lists; Select Images ⇧⌘I focuses its images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
-  Change Runtime ⇧⌘R). `find_bar`, also under `conversation`, is the find bar's field. `question`, under `conversation`, is the question's while it has the keys, and `question_rows` inside
+  Change Runtime ⇧⌘R). `find`, also under `conversation`, is on the path, innermost, while the find bar is open or a search result's words are marked, whatever has the focus, and `find_bar` inside it is the bar's field. `question`, under `conversation`, is the question's while it has the keys, and `question_rows` inside
   it while none of its text fields is typed in, so its keys can be letters and digits. Other
   contexts are the Inspector's, one for each kind it shows (`diagram`, `explorer` for a file, and `changes` for a question's: its own name is
   internal, so no key or label says it), active while it shows whatever focus says. Each kind has its own form of the shared
@@ -3004,7 +3014,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   ⌘C copies what it shows unless text is selected (then the Edit menu copies the selection), both before the window and
   Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
-  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K), `search_picker` (⇧⌘F); and `floating_panel`, while the floating panel is the screen in
+  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); and `floating_panel`, while the floating panel is the screen in
   front, which the window puts under what has focus inside it (`[app, floating_panel, conversation, prompt]`), so its
   keys win over the window's. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
@@ -3036,7 +3046,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Flag Session ⌃F (F for flag; it takes macOS's Emacs-style "move right" from text fields, as → does the same), Stop Session ⇧⌘⌫ (the live session in front:
-  the floating panel's, else the one selected, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Search Sessions ⇧⌘F, Find in Session ⌘F, Find Next ⌘G, Find Previous ⇧⌘G (in a prompt box that's Gates; in `find_bar`, ↩ goes up, ⇧↩ down, and Esc closes), Session Actions ⌘K (as ⌘K in a picker lists the selected
+  the floating panel's, else the one selected, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Search Sessions ⇧⌘F, Find in Session ⌘F, Find Next ⌘G, Find Previous ⇧⌘G (in a prompt box that's Gates unless matches are marked; in `find_bar`, ↩ goes up and ⇧↩ down; Esc closes it or clears the marks), Session Actions ⌘K (as ⌘K in a picker lists the selected
   row's), Open Floating Chat ⌘J,
   Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, and Workstream Chat have no key:
   the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks). Each
@@ -3100,7 +3110,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   and ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) are the user's to take: the Mac's key monitor
   sees every key first, so a binding takes the key over, bound with a warning naming the command it replaces, and
   removing it gives the key back. No default does: the Find commands' keys are Piton's own Find's. The window's
-  own keys (a modal's Esc and ⌘W, the Inspector's ⌘W and ⌘C) are answered before the keymap whatever it binds. On
+  own keys (the find bar's ⌘W, a modal's Esc and ⌘W, the Inspector's ⌘W and ⌘C) are answered before the keymap whatever it binds. On
   iOS, where the window's shortcuts are registered with the system, ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and text
   editing's keys stay the system's, so a binding on one isn't bound. System Settings' shortcuts aren't read.
 - **Command palette** (⌘P; a toolbar button on iOS): a picker over what can run on the focus path it was opened

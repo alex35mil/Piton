@@ -554,13 +554,19 @@ public struct Keymap: Sendable, Hashable {
                 // Only while the session asks something: otherwise ⇥ is the box's.
                 (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
             ]),
+        // While matches are marked, wherever the focus is: in the prompt box too, whose ⇧⌘G is the gates' otherwise.
+        KeymapBlock(
+            context: [.find],
+            values: [
+                (KeySequence(KeyChord(.escape)), .action(.closeFind)),
+                (KeySequence(KeyChord(.g, [.shift, .command])), .action(.findPrevious)),
+            ]),
         // A conversation opens at its end, so ↩ goes up from there, as a terminal's find does.
         KeymapBlock(
-            context: [.conversation, .findBar],
+            context: [.find, .findBar],
             values: [
                 (KeySequence(KeyChord(.return)), .action(.findPrevious)),
                 (KeySequence(KeyChord(.return, [.shift])), .action(.findNext)),
-                (KeySequence(KeyChord(.escape)), .action(.closeFind)),
             ]),
         // The question's, while it has the keys. The ones that type (digits, R, D) only while none of its fields is typed
         // in; there, ↩ and ⇧↩ are the prompt box's below, so a text is sent and broken the same way in both.
@@ -685,9 +691,6 @@ public struct Keymap: Sendable, Hashable {
         KeymapBlock(
             context: [.picker, .sessionActionPicker],
             values: [(KeySequence(KeyChord(.return)), .every(.action(.runSessionAction)))]),
-        KeymapBlock(
-            context: [.picker, .searchPicker],
-            values: [(KeySequence(KeyChord(.return)), .every(.action(.openSearchResult)))]),
         // What takes the whole window, a context for each kind (`SessionInspector.Actions`): Esc goes back to the session, ⇥
         // toggles its view. ⌘W closes it and ⌘C copies what it shows too, in the window's key handling before the keymap
         // (they're the window and Edit menus').
@@ -712,6 +715,13 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.down, [.control])), .action(.scrollFileDown)),
                 (KeySequence(KeyChord(.up, [.option, .command])), .action(.scrollFileUp)),
                 (KeySequence(KeyChord(.down, [.option, .command])), .action(.scrollFileDown)),
+            ]),
+        // The search view, and in it the conversation's own keys. The results are the sidebar there, so its scrolling keys
+        // are the window's; ↑ and ↓ select them as in every picker, and Esc closes the view as any modal.
+        KeymapBlock(
+            context: [.search],
+            values: [
+                (KeySequence(KeyChord(.return)), .action(.openSearchResult))
             ]),
         KeymapBlock(
             context: [.changes],

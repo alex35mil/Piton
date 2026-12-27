@@ -1899,6 +1899,10 @@ const tests = {
         const { item } = await d.req("conversation.locate", { session: key, role: oldest.role, at: oldest.at });
         const page = await d.req("conversation.history", { session: key, before: snap.items[0].id, limit: 50 });
         assert.match(JSON.stringify(page.items.find((i) => i.id === item).content), /signing past the firewall/);
+        // A result's words go through the conversation's messages that have them all.
+        const around = await d.req("conversation.find", { session: key, words: ["fire", "signing"] });
+        assert.ok(around.matches.some((m) => m.item === item && m.count === 2), JSON.stringify(around));
+        assert.ok(around.matches.length > 1, "the other result's message too");
         const stopped = await d.req("conversation.find", { session: key, text: "past the fire" });
         assert.ok(stopped.matches.some((m) => m.item === item && m.count === 1), JSON.stringify(stopped));
         assert.equal((await d.req("conversation.locate", { session: key, role: "user", at: 1 })).item, null);

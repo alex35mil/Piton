@@ -11,7 +11,7 @@ use tokio::sync::{OnceCell, oneshot};
 
 use super::Daemon;
 use crate::{
-    search::{MessageRef, Phrase, Said},
+    search::{MessageRef, Said, Sought},
     session::{
         self, CatchUp, ImageId, ItemId, Lifecycle, Message, Placement, SessionCmd, SessionHandle, SessionKey, View,
         ViewId, WorkerPlacement,
@@ -38,7 +38,7 @@ pub struct Stopped {
     view: OnceCell<Arc<View>>,
 }
 
-/// One item Find's text is in.
+/// One item that has what's looked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Match {
     pub item: ItemId,
@@ -180,31 +180,27 @@ impl Daemon {
         Some(stopped(Some(file), session::Numbering::Session, project))
     }
 
-    /// Where `text` is in `key`'s whole conversation, a chat's earlier sessions included, oldest first.
+    /// Where `sought` is in `key`'s whole conversation, a chat's earlier sessions included, oldest first.
     pub async fn find_in(
         &self,
         key: SessionKey,
         conversation: &Conversation,
-        text: &str,
+        sought: Sought,
     ) -> Result<Vec<Match>, String> {
-        let Some(phrase) = Phrase::new(text) else {
-            return Ok(Vec::new());
-        };
         let earlier = self.chat_earlier_messages(key).await?;
         let messages = conversation.messages().await?;
         tokio::task::spawn_blocking(move || {
-            let count = |item: ItemId, said: &Said| {
-                let count = phrase.count(&said.text);
-                (count > 0).then_some(Match { item, count })
-            };
-            earlier
-                .iter()
-                .filter_map(|(item, said)| count(*item, said))
-                .chain(said(&messages).filter_map(|(item, said)| count(item, &said)))
-                .collect()
+            let current: Vec<(ItemId, Said)> = said(&messages).collect();
+            let all = || earlier.iter().chain(&current);
+            let counts = sought.count(all().map(|(_, said)| said.text.as_str()))?;
+            Ok(all()
+                .zip(counts)
+                .filter(|(_, count)| *count > 0)
+                .map(|((item, _), count)| Match { item: *item, count })
+                .collect())
         })
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
     }
 
     /// The item that shows `message` in `key`'s conversation; `None` when the conversation doesn't have it (any more).

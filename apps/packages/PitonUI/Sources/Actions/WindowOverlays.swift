@@ -58,12 +58,6 @@ private struct WindowOverlays: ViewModifier {
                 }
             }
             .overlay {
-                // The search picker (⇧⌘F).
-                if isFront, actions.searchingSessions {
-                    SearchPicker(handler: actions)
-                }
-            }
-            .overlay {
                 // The session action picker (⌘K), over the floating panel when it acts on it.
                 if isFront, let target = actions.choosingSessionAction {
                     SessionActionPicker(handler: actions, target: target)

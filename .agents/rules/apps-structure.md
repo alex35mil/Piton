@@ -25,8 +25,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     A question as the user answers it (its rows, steps, and highlighted row) is `Sessions/OpenQuestion`,
     over what's filled in, `Sessions/QuestionForm`; PitonUI's `Session/QuestionCard` draws every question, with
     `QuestionCardModel` (its keys, timing, and sending), `QuestionContent`, and `QuestionRows`.
-  - `Search/`: Find in a conversation (`ConversationFind`: its text, matches, and the current one) and where a search's
-    matches are in a text (`TextMatcher`).
+  - `Search/`: Find in a conversation (`ConversationFind`: what's looked for, the matches, and the current one), where a search's
+    matches are in a text (`TextMatcher`), and a search's results by session (`SearchGroups`).
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
     (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,
     registering, the system's notification center). What only an app delegate hears is each app target's
@@ -46,7 +46,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     one is the handler's; the panel's view is `Session/FloatingPanel`. What the actions open over the screen in front
     (menus, dialogs, pickers) is `Actions/WindowOverlays`.
   - `Search/`: the find bar over a conversation (`FindBar`, with `FindBarModel`: asking the host, and what the list marks)
-    and the picker over every session's messages (`SearchPicker`). Marking a text view's matches is the text component's
+    and the view over the window that searches every session (`SearchBrowser`, with its model). Marking a text view's matches is the text component's
     (`Components/MatchMarks`).
   - `Session/ConversationList/`: the conversation history, drawn in AppKit and UIKit (below). At its root, what both
     platforms share, one concept per file: `ConversationList` (the SwiftUI view `SessionView` hosts),

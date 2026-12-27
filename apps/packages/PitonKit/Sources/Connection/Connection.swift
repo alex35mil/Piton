@@ -625,8 +625,8 @@ public actor Connection {
         try decode(try await send(.sessionsSearch(query: query)), as: SearchResults.self)
     }
 
-    public func find(_ session: SessionKey, text: String) async throws -> [FindMatch] {
-        try decode(try await send(.conversationFind(session, text: text)), as: FindReply.self).matches
+    public func find(_ session: SessionKey, _ sought: TextMatcher) async throws -> [FindMatch] {
+        try decode(try await send(.conversationFind(session, sought)), as: FindReply.self).matches
     }
 
     public func locate(_ session: SessionKey, _ message: MessageRef) async throws -> ItemID? {

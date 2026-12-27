@@ -51,6 +51,21 @@ private let three = [FindMatch(item: 4, count: 2), FindMatch(item: 9, count: 1)]
     #expect(find.summary == "1 of 4")
 }
 
+/// A search's result is the current match, by its first; the others of the conversation are around it.
+@Test func aResultIsTheCurrentMatch() {
+    var find = ConversationFind()
+    find.look(for: ["sign"])
+    #expect(find.text.isEmpty && find.sought == .words(["sign"]))
+    find.answered(three, at: 4)
+    #expect(find.summary == "1 of 3")
+    #expect(summaries(&find, stepping: [true, true, false]) == ["2 of 3", "3 of 3", "2 of 3"])
+    // One the count doesn't have is there all the same.
+    find.look(for: ["sign"])
+    find.answered(three, at: 6)
+    #expect(find.summary == "3 of 4")
+    #expect(find.matches?.place == ConversationFind.Place(item: 6, index: 0))
+}
+
 @Test func anotherTextStartsOver() {
     var find = found(three)
     _ = find.step(forward: false)
