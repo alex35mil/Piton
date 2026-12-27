@@ -31,6 +31,8 @@ final class CodeBlockView: PlatformView, EmbeddedBlockView {
             // Drawn over what's behind it: its panel has rounded corners.
             isOpaque = false
             backgroundColor = .clear
+            // A new size (code still streaming, a turned iPad) draws the panel again instead of stretching it.
+            contentMode = .redraw
         #endif
         addSubview(header)
         addSubview(body)
@@ -86,8 +88,7 @@ final class CodeBlockView: PlatformView, EmbeddedBlockView {
 
     private func place() {
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: look.header)
-        let top = look.header + look.border
-        body.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
+        body.frame = look.page(in: bounds)
     }
 }
 
@@ -239,18 +240,37 @@ struct CodeBlockLook: Equatable {
 
     static func == (a: CodeBlockLook, b: CodeBlockLook) -> Bool { a.theme == b.theme && a.code == b.code }
 
-    /// A block's height: its header, the divider, and its lines with room above and below.
+    /// A block's height around a page `page` tall: its header, the divider, the page, and the outline under it.
+    func height(page: CGFloat) -> CGFloat { ceil(header + border + page + border) }
+
+    /// A code block's height: its page is its lines with room above and below.
     func height(_ code: MarkdownCode) -> CGFloat {
         let lines = code.code.split(separator: "\n", omittingEmptySubsequences: false).count
-        return ceil(header + border + self.code.height(lines: lines) + pad * 2)
+        return height(page: self.code.height(lines: lines) + pad * 2)
     }
 
-    /// Its panel: the theme's shape, read by its raised fill, without an outline, with the divider under the header.
+    /// Where a block's page (its code, its drawing) goes: under the divider and inside the outline, so what scrolls
+    /// sideways never covers it.
+    func page(in rect: CGRect) -> CGRect {
+        let top = header + border
+        return CGRect(
+            x: rect.minX + border, y: rect.minY + top, width: max(rect.width - border * 2, 0),
+            height: max(rect.height - top - border, 0))
+    }
+
+    /// Its panel: the theme's shape in its raised fill, outlined, with the divider under the header. The divider stops
+    /// inside the outline: the line color is translucent, so a crossing would draw darker.
     func drawPanel(in rect: CGRect, context: CGContext) {
         context.addPath(shape.path(in: rect).cgPath)
         context.setFillColor(fill)
         context.fillPath()
+        context.addPath(shape.inset(by: border / 2).path(in: rect).cgPath)
+        context.setStrokeColor(line)
+        context.setLineWidth(border)
+        context.strokePath()
         context.setFillColor(line)
-        context.fill(CGRect(x: rect.minX, y: rect.minY + header, width: rect.width, height: border))
+        context.fill(
+            CGRect(x: rect.minX + border, y: rect.minY + header, width: max(rect.width - border * 2, 0), height: border)
+        )
     }
 }
