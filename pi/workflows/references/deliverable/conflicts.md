@@ -3,6 +3,7 @@
 Read this when a branch must take its target's changes:
 
 - GitHub rejects a Task merge because the PR conflicts with its target;
+- shipping answers `targetMoved`: the target has commits the branch lacks;
 - the user asks to bring a Task branch up to date with its target before it's submitted, such as after siblings merged into an umbrella branch;
 - a parent's umbrella branch falls behind its base.
 
@@ -18,7 +19,7 @@ The branch takes one ordinary merge commit of the target. History isn't rewritte
 
 1. **Fetch** the target and check for conflicts without changing the branch: `git merge-tree --write-tree --name-only --messages <branch> origin/<target>`.
 2. **Unsubmitted Task:** commit the work locally first, with the [commit rules](./submission.md#commits). A merge never runs over uncommitted work.
-3. **No conflicts:** merge with Git's default message (`git merge --no-ff origin/<target>`), run the plan and Project Policy verification, and skip to [push and record](#push-and-record). No resolution plan or review is needed.
+3. **No conflicts:** merge with Git's default message (`git merge --no-ff origin/<target>`), run the plan and Project Policy checks that read, build, or run a file the target changed, fix what fails, and skip to [push and record](#push-and-record). No resolution plan or review is needed.
 
 ## Plan the resolution
 

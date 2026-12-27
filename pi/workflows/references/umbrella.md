@@ -37,7 +37,7 @@ With the user's approval, a parent may commit a small fix straight to its umbrel
 The parent ships its umbrella branch into its base like a Task ships its branch. Start when the user resumes the parent and asks to finish it.
 
 1. **Children:** run [Task issue processing](./plan-tasks.md#task-issue-processing). When its `complete` result lists `open` children, name them and stop: every child must be Done or Canceled first.
-2. **Branch:** run `sync_umbrella_branch`, then switch to the umbrella branch.
+2. **Branch:** run `sync_umbrella_branch`, then switch to the umbrella branch. When the base has commits it lacks, [merge the base in](#keeping-it-current-with-its-base) now, so step 3 checks the result.
 3. **Verify** the integrated branch with every check the Project Policies name, not only each child's. List host-only checks with their exact commands for the user.
 4. **Fix** what verification finds as [the parent's own commits](#the-parents-own-commits). A finding that needs a plan or review becomes one more child, and shipping waits for it.
 5. **Result:** write `result.md` in the parent's directory for the whole initiative, in the [completion artifact](./deliverable.md#completion-artifact) shape. It becomes the PR body.
@@ -47,5 +47,5 @@ The parent ships its umbrella branch into its base like a Task ships its branch.
 Follow [submission](./deliverable/submission.md), then [shipping](./deliverable/shipping.md), with the parent's directory and these differences ([GitHub forge](./integrations/forge/github.md)):
 
 - **Submit** with `prepare_integration_pull_request`, `begin_resource_creation`, `render_provider_body`, `push_umbrella_branch`, the create, `record_resource_creation`, and `prepare_lifecycle_mutation` for In Review.
-- **Ship** with `prepare_integration_shipping`, `prepare_integration_merge`, and `prepare_lifecycle_mutation` for Done.
+- **Ship** with `prepare_integration_shipping`, `prepare_integration_merge`, and `prepare_lifecycle_mutation` for Done. When `shipping` is `targetMoved`, nothing can merge yet: follow its `then`.
 - **After the merge,** GitHub may already have closed the issue: still confirm Done and clear Phase. Cleanup ends on the synchronized base and deletes only the local umbrella branch. Then call `update_source_branch` with the base.
