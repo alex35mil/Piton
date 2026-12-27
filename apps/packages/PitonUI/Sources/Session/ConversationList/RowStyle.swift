@@ -126,6 +126,17 @@ final class RowStyle {
         NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
     }
 
+    /// The time since `since`, at the right edge of the fixed room its line gives it (`LineItem.elapsed`). The text
+    /// carries the alignment: a label draws an attributed text by the text's own paragraph style, not the label's.
+    static func elapsed(since: Int64, now: Date, font: PlatformFont, color: PlatformColor) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .right
+        paragraph.lineBreakMode = .byClipping
+        return NSAttributedString(
+            string: Durations.human(milliseconds: Int64(now.timeIntervalSince1970 * 1000) - since),
+            attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+    }
+
     /// The height `text` takes `width` wide, at most `lines` lines.
     func height(of text: NSAttributedString, width: CGFloat, lines: Int = 0) -> CGFloat {
         guard text.length > 0, width > 0 else { return 0 }
