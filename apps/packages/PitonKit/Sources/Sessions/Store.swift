@@ -60,7 +60,7 @@ public final class Store {
     /// The drafts of sessions not created yet, newest first.
     public internal(set) var drafts: [Draft] = []
     /// Sessions under their Epic or parent Task, as the daemon groups them.
-    public private(set) var sessionGroups: [SessionGroup] = []
+    public internal(set) var sessionGroups: [SessionGroup] = []
     /// The chats: the app's first, then by name, as the daemon lists them.
     public internal(set) var chats: [ChatEntry] = []
     /// Daemon-wide state (keep-awake); nil until the daemon sends it. Setting it updates the key bindings.
@@ -2233,10 +2233,13 @@ public enum ProjectRow: Sendable, Hashable, Identifiable {
 
     public var id: String {
         switch self {
-        case .session(let session): "session:\(session.key)"
+        case .session(let session): Self.id(ofSession: session.key)
         case .group(let group): "group:\(group.parent.id)"
         }
     }
+
+    /// The id of a session's row, in a group (`GroupLine`) or in none: what the list scrolls to.
+    public static func id(ofSession key: SessionKey) -> String { "session:\(key)" }
 
     /// Its sessions, top to bottom, nested groups' included.
     public var sessions: [SessionEntry] {
@@ -2312,7 +2315,7 @@ public struct GroupLine: Sendable, Hashable, Identifiable {
         switch item {
         case .chat(_, let parent), .header(let parent): "group:\(parent.id)"
         case .projectChat(let chat): "chat:\(chat.chat)"
-        case .session(let session): "session:\(session.key)"
+        case .session(let session): ProjectRow.id(ofSession: session.key)
         }
     }
 }
@@ -2338,7 +2341,7 @@ public struct GroupedSessions: Sendable, Hashable {
 
         public var id: String {
             switch self {
-            case .session(let session): "session:\(session.key)"
+            case .session(let session): ProjectRow.id(ofSession: session.key)
             case .group(let group): "group:\(group.parent.id)"
             }
         }
