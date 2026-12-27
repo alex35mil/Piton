@@ -38,7 +38,7 @@ import { stripPublicationSignature } from "../integrations/publication/signature
 import { resourceIdsFromTrackerObject } from "./resource-ids.js"
 import { epicIssue } from "./route.js"
 import { type Parent, parentStart, plannedChild, requireParent } from "../__lib/parent.js"
-import { issueParent, type IssueReads, IssueReadsSchema } from "../integrations/issue-parent.js"
+import { issueParent, type IssueReads, StartReadsSchema } from "../integrations/issue-parent.js"
 import * as Git from "../../../extensions/__lib/git.js"
 import * as Branch from "../__lib/branch.js"
 import {
@@ -107,7 +107,7 @@ export const EpicInitializationPropertiesSchema = Type.Object(
 export const TaskInitializationPropertiesSchema = Type.Object(
     {
         ...Type.Omit(Type.Object(taskEntityProperties), ["entity"]).properties,
-        reads: IssueReadsSchema,
+        reads: StartReadsSchema,
         projectItemId: Type.Optional(
             Type.Integer({
                 minimum: 1,

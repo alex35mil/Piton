@@ -7,7 +7,7 @@ import * as project from "../../../extensions/__lib/project.js"
 import { prDelivery, readEntityStatus, requireDelivery, resolveEntityDirectory } from "../__lib/entity.js"
 import { assertArtifactPersistencePrepared, assertWorkerArtifactsLinked } from "../__lib/project-config.js"
 import type { ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
-import { activityWrites } from "../integrations/activity.js"
+import { activityWrites, missingLabelFacts } from "../integrations/activity.js"
 import { reportPullState } from "../integrations/kept-state.js"
 import { entityWorkItem } from "../integrations/blockers/index.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
@@ -71,7 +71,20 @@ export async function shipTask(
         tool: getMcpToolName(context.scope.mcpServer, "pull_request_read", tools),
         arguments: { method: "get", ...context.scope.repository, pullNumber: number },
     }
-    if (input.reads === undefined) return { state: "readRequired", reads: [{ ...read, as: "pullRequest" }] }
+    const title = `commitTitle: the squash commit title, by the commit skill's message rules, summarizing ${delivery.kind === "part" ? "the part's PR title" : "the Task's title"} (#${number})`
+    // Finishing writes the board, which needs these; the labels are read once the PR is merged.
+    const labels = missingLabelFacts(status, roles, input.labels)
+    if (input.reads === undefined) {
+        const also = [
+            ...(input.commitTitle ? [] : [`${title}; leave it out when the PR is already merged`]),
+            ...labels.map((line) => `${line}; only when the PR is already merged`),
+        ]
+        return {
+            state: "readRequired",
+            reads: [{ ...read, as: "pullRequest" }],
+            ...(also.length ? { also } : {}),
+        }
+    }
 
     const evidence = parse(ReadsValidator, input.reads).pullRequest as ProviderEvidence
     const decision = shippingReadDecision(
@@ -85,14 +98,7 @@ export async function shipTask(
         case "blocked":
             return { state: "stop", reason: decision.reason }
         case "merge-needed": {
-            if (!input.commitTitle)
-                return {
-                    state: "readRequired",
-                    reads: [],
-                    also: [
-                        `commitTitle: the squash commit title, by the commit skill's message rules, summarizing ${delivery.kind === "part" ? "the part's PR title" : "the Task's title"} (#${number})`,
-                    ],
-                }
+            if (!input.commitTitle) return { state: "readRequired", reads: [], also: [title] }
             const merge: Step = {
                 tool: getMcpToolName(context.scope.mcpServer, "merge_pull_request", tools),
                 arguments: { ...decision.arguments, commit_title: input.commitTitle },
@@ -100,7 +106,7 @@ export async function shipTask(
             return {
                 state: "ready",
                 next: [merge, read],
-                then: "Call ship_task again with the PR read taken after the merge, to finish. When the merge fails for failed checks or conflicts, stop and report it.",
+                then: `Call ship_task again with the PR read taken after the merge${labels.map((line) => ` and ${line}`).join("")}, to finish. When the merge fails for failed checks or conflicts, stop and report it.`,
             }
         }
         case "merged":

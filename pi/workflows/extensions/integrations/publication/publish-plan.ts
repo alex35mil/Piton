@@ -7,7 +7,7 @@ import { compile, parse } from "../../../../extensions/__lib/schema.js"
 import type { McpToolCatalog } from "../../../../extensions/__lib/mcp.js"
 import * as project from "../../../../extensions/__lib/project.js"
 import { type EntityStatus, readEntityStatus, resolveEntityDirectory } from "../../__lib/entity.js"
-import type { ReadRequired, Ready, Step, Stop } from "../../__lib/steps.js"
+import type { Read, ReadRequired, Ready, Step, Stop } from "../../__lib/steps.js"
 import { getMcpToolName, mcpResponsePayload } from "../../../../extensions/__lib/mcp.js"
 import { loadIntegrationRoles } from "../config.js"
 import { sessionGates } from "../../../../extensions/__lib/agent.js"
@@ -25,6 +25,7 @@ import { requireProviderCall } from "../provider-evidence.js"
 import { requireTrackerItem, trackerPlanPublication } from "../records.js"
 import { recordPlanPassed } from "../../__lib/approvals.js"
 import { EvidenceSchema } from "../resource-ids/tool.js"
+import { publishedPlanLookups } from "./published-plan.js"
 import { trackerPublication } from "./tracker-publication.js"
 
 // `publish_plan`: publish the entity's current plan in one step. It reads the plan file itself, and returns the
@@ -138,6 +139,16 @@ export async function publishPlan(
     const roles = loadIntegrationRoles(root)
     const firstOfTask = status.entity === "task" && publication !== "published"
     const labelled = firstOfTask && roles.tracker.state === "on" && planGateConfigured(roles.tracker.config)
+    // What decides the gate and recovers a pending first publication is asked for together, before either happens.
+    const needed: Read<"published" | "labels">[] =
+        publication === "pending" && !given.published && roles.tracker.state === "on"
+            ? publishedPlanLookups(tracker, roles.tracker.config.mcpServer, tools).map((lookup) => ({
+                  ...lookup,
+                  as: "published" as const,
+                  list: true as const,
+              }))
+            : []
+    if (needed.length && !labelled) return { state: "readRequired", reads: needed }
     let gate: GateOutcome | undefined
     // No label to read (the project configures no plan gate label): the session decides.
     if (firstOfTask && !labelled) gate = decideGate("plan", await sessionGates(), { kind: "unconfigured" })
@@ -150,7 +161,8 @@ export async function publishPlan(
                     tool: getMcpToolName(config.mcpServer, "issue_read", tools),
                     arguments: { method: "get", ...tracker.repository, issue_number: tracker.external.issueNumber },
                 }
-                if (!given.labels) return { state: "readRequired", reads: [{ ...read, as: "labels" }] }
+                if (!given.labels) needed.unshift({ ...read, as: "labels" })
+                if (!given.labels || needed.length) return { state: "readRequired", reads: needed }
                 requireProviderCall(
                     given.labels,
                     { server: config.mcpServer, operation: "issue_read", expected: read.arguments },
@@ -164,11 +176,17 @@ export async function publishPlan(
                 break
             }
             case "linear":
-                if (input.labels === undefined)
+                if (input.labels === undefined || needed.length)
                     return {
                         state: "readRequired",
-                        reads: [],
-                        also: ["labels: the issue's label catalog and its applied label IDs, with complete pagination"],
+                        reads: needed,
+                        ...(input.labels === undefined
+                            ? {
+                                  also: [
+                                      "labels: the issue's label catalog and its applied label IDs, with complete pagination",
+                                  ],
+                              }
+                            : {}),
                     }
                 if (!LinearLabelsValidator.check(input.labels))
                     throw new Error("publish_plan labels: pass { catalog, applied }")
@@ -177,9 +195,11 @@ export async function publishPlan(
         }
     }
     const gateFacts = gate ? { facts: { gate } } : {}
-    // An open plan gate is passed by the session's gates now; one that waits is passed when the user's approval starts
-    // execution (`set_activity`).
-    if (gate?.gate === "continue") await recordPlanPassed(directory, "published")
+    // An open plan gate is passed by the session's gates, once every read is in; one that waits is passed when the
+    // user's approval starts execution (`set_activity`).
+    const passGate = async () => {
+        if (gate?.gate === "continue") await recordPlanPassed(directory, "published")
+    }
 
     const pending = publication === "pending" || tracker.planAnnouncement?.state === "announcing"
     if (reads && pending) {
@@ -192,6 +212,7 @@ export async function publishPlan(
         switch (recovered.state) {
             case "mutation-needed":
                 // Complete reads without it prove the create never landed: the same create is safe.
+                await passGate()
                 return {
                     state: "ready",
                     next: [{ ...recovered.mutation, record: record() }],
@@ -199,6 +220,7 @@ export async function publishPlan(
                     ...gateFacts,
                 }
             case "identified":
+                await passGate()
                 return {
                     state: "ready",
                     next: [],
@@ -226,6 +248,7 @@ export async function publishPlan(
                 return { state: "stop", reason: `unexpected publication state ${recovered.state} from recovery` }
         }
     }
+    await passGate()
     const result = reads
         ? await trackerPublication(
               cwd,

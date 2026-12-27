@@ -5,7 +5,7 @@ import { mcpResponsePayload, type McpToolCatalog } from "../../../extensions/__l
 import type { ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
 import { incomingPullRequestContext, incomingRevision } from "../integrations/forge/github/incoming-pr-context.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
-import { BoardReadsSchema, boardStep, type BoardReadKey } from "./board.js"
+import { boardPages, BoardReadsSchema, boardStep, type BoardReadKey } from "./board.js"
 import { INCOMING_CHECKOUT_TOOLS } from "./operations.js"
 
 // `start_pr_review`: the start of an incoming PR's private review as one step. `/pr #N` is the request to review it, so
@@ -56,7 +56,11 @@ export function startPrReview(
     const read = selected.read
     if (read.state === "unavailable") return { state: "stop", reason: read.reason }
     const call = { tool: read.tool, arguments: read.arguments }
-    if (input.reads === undefined) return { state: "readRequired", reads: [{ ...call, as: "pullRequest" }] }
+    if (input.reads === undefined)
+        return {
+            state: "readRequired",
+            reads: [{ ...call, as: "pullRequest" }, ...boardPages(context.project, {})],
+        }
 
     const { pullRequest: evidence, ...boardReads } = parse(ReadsValidator, input.reads)
     const revision = incomingRevision(context.roles.forge.config, selected, evidence, tools)
