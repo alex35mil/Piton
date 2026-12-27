@@ -4,7 +4,7 @@ import SwiftUI
 @testable import PitonUI
 
 /// A session alone, without the window's sidebar: watched while it's live, as the window does.
-struct SessionScreen: View {
+private struct LoneSession: View {
     let store: Store
     let session: SessionKey
 
@@ -23,7 +23,7 @@ struct SessionScreen: View {
 private func list(_ name: String, _ about: String, data: FixtureData = Fixtures.app()) -> Screen {
     struct List: View {
         let store: Store
-        @State var selected: Selected? = .session(Fixtures.Session.idle)
+        @State var selected: SessionScreen? = .session(Fixtures.Session.idle)
         var body: some View { SessionListView(store: store, selected: $selected) }
     }
     return Screen("sessions/\(name)", about, .both(320, 800), data: data) { List(store: $0.store).inAppWindow($0) }
@@ -31,7 +31,7 @@ private func list(_ name: String, _ about: String, data: FixtureData = Fixtures.
 
 private func session(_ name: String, _ about: String, _ key: SessionKey) -> Screen {
     Screen("session/\(name)", about, .both(860, 800)) {
-        SessionScreen(store: $0.store, session: key).inAppWindow($0)
+        LoneSession(store: $0.store, session: key).inAppWindow($0)
     }
 }
 
@@ -49,7 +49,7 @@ let sessionScreens: [Screen] = [
 
 private func question(_ name: String, _ about: String, _ question: JSON) -> Screen {
     Screen("question/\(name)", about, .both(860, 800), data: Fixtures.app(question: question)) {
-        SessionScreen(store: $0.store, session: Fixtures.Session.asking).inAppWindow($0)
+        LoneSession(store: $0.store, session: Fixtures.Session.asking).inAppWindow($0)
     }
 }
 

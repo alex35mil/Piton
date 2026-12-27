@@ -124,6 +124,7 @@ extension View {
 private struct AppWindow: ViewModifier {
     let store: Store
     @State private var actions: ActionHandler
+    @State private var viewer = ImageViewerModel()
 
     init(store: Store) {
         self.store = store
@@ -133,14 +134,8 @@ private struct AppWindow: ViewModifier {
     func body(content: Content) -> some View {
         content
             .readingType()
-            .overlay { if let path = actions.palette { CommandPalette(handler: actions, path: path) } }
-            .overlay { if actions.switchingSession { SessionPicker(handler: actions) } }
-            .overlay {
-                if let target = actions.choosingSessionAction { SessionActionPicker(handler: actions, target: target) }
-            }
-            .windowMenu(actions.menu) { actions.menu = nil }
-            .windowTooltip(actions.tooltip)
-            .modalDialog(actions.dialog)
+            .windowOverlays(store: store, isFront: true)
+            .environment(viewer)
             .environment(actions)
             .keyDispatch(actions)
     }
