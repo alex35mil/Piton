@@ -6,7 +6,8 @@ import {
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent"
 import { declaredView, withNestedViews, type NestedViews } from "../__lib/tool-view.js"
-import { decorateReviewCodemode, readReview } from "./review.js"
+import { readReview } from "../__lib/review-notes.js"
+import { decorateReviewCodemode } from "./review.js"
 
 type Outcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>
 
@@ -50,8 +51,7 @@ export function classifyScriptCall(
 ): ScriptCall {
     if (!outcome.isError) return { kind: "ok" }
     if (aborted) return { kind: "cancelled" }
-    if ((name === "edit" || name === "write") && readReview(outcome.result.details)?.notes.length)
-        return { kind: "reviewed" }
+    if (readReview(name, outcome.result.details)?.notes.length) return { kind: "reviewed" }
     const tool = tools.find((candidate) => candidate.name === name)
     if (tool?.outputSchema && outcome.result.structuredContent !== undefined) return { kind: "returned" }
     const error = truncate(textOf(outcome.result) || `Tool "${name}" failed`, FAILED_CALL_ERROR_CHARS)

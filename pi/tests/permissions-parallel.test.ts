@@ -7,7 +7,7 @@ import * as path from "node:path"
 import { it } from "node:test"
 
 import registerPermission from "../extensions/permissions/index.ts"
-import { isFileReviewDetails } from "../extensions/permissions/review.ts"
+import { isFileReviewDetails } from "../extensions/__lib/review-notes.ts"
 import { answer, call, nativeSessionFixture, requestText } from "./native-session-fixture.ts"
 
 it("keeps a completed parallel edit when a different in-flight review returns notes", async () => {

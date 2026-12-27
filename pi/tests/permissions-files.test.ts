@@ -13,7 +13,8 @@ import {
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent"
 import { deniedProtected } from "../extensions/permissions/index.ts"
-import { decorateReviewCodemode, isFileReviewDetails } from "../extensions/permissions/review.ts"
+import { isFileReviewDetails } from "../extensions/__lib/review-notes.ts"
+import { decorateReviewCodemode } from "../extensions/permissions/review.ts"
 import registerRules from "../extensions/rules/index.ts"
 
 describe("native file permission execution", () => {

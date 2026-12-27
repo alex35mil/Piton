@@ -13,7 +13,7 @@ import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/p
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent"
 import registerPermission from "../extensions/permissions/index.ts"
 import registerRules from "../extensions/rules/index.ts"
-import { BASE_RULES_DIR, isBaseRuleActive, ruleName, scanRules } from "../extensions/__lib/rules.ts"
+import { BASE_RULES_DIR, HELD_CALLS_TOOL, isBaseRuleActive, ruleName, scanRules } from "../extensions/__lib/rules.ts"
 import { BIN_ENV, clearSettingsCache } from "../extensions/__lib/settings.ts"
 import registerIntegrations from "../workflows/extensions/integrations/index.ts"
 import { PROJECT_POLICY_PRECEDENCE } from "../workflows/extensions/__lib/project-config.ts"
@@ -562,8 +562,11 @@ describe("native rules model delivery", () => {
                     assert.ok(requestText(context).includes(body), "The native retained tail includes the old reminder")
                     return write()
                 },
-                read(),
-                write(),
+                (context) => {
+                    assert.equal(fs.readFileSync(path.join(h.root, "target.txt"), "utf8"), "before")
+                    assert.ok(requestText(context).includes(body))
+                    return write()
+                },
                 answer("Done"),
             )
             await h.prompt("Edit only after fresh rule delivery")
@@ -571,9 +574,6 @@ describe("native rules model delivery", () => {
                 toolResults(h.events, "write").map((event) => event.isError),
                 [true, false],
             )
-            const reads = toolResults(h.events, "read")
-            assert.equal(reads.length, 2)
-            assert.ok(JSON.stringify(reads[1].result).includes(body))
         } finally {
             await h.cleanup()
         }
@@ -745,6 +745,297 @@ describe("native rules model delivery", () => {
                 writes.map((event) => event.isError),
                 [true, false],
             )
+        } finally {
+            await h.cleanup()
+        }
+    })
+})
+
+describe("held calls", () => {
+    const second = "Second scoped fixture rule: keep notes short."
+    const all = ["read", "write", "edit", "bash", "codemode", HELD_CALLS_TOOL]
+    function setupScopes(root: string) {
+        setup(root)
+        fs.writeFileSync(path.join(root, ".agents/rules/second.md"), `---\npaths: ["*.md"]\n---\n${second}\n`)
+        fs.writeFileSync(path.join(root, "notes.md"), "old notes")
+    }
+    const put = (file: string, content: string) => ({ name: "write", arguments: { path: file, content } })
+    const run = (...calls: number[]) => call({ name: HELD_CALLS_TOOL, arguments: { calls } })
+    const session = () => nativeSessionFixture({ extensions, setup: setupScopes, tools: all })
+    type Session = Awaited<ReturnType<typeof session>>
+    const file = (h: Session, name: string) => {
+        const full = path.join(h.root, name)
+        return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : undefined
+    }
+    const runs = (h: Session) => toolResults(h.events, HELD_CALLS_TOOL)
+    const text = (event: { result: unknown }) => JSON.stringify(event.result)
+
+    it("deliver every scope's rules without a read, then land the whole batch in order", async () => {
+        const h = await session()
+        try {
+            h.respond(
+                call(
+                    put("new.txt", "new"),
+                    put("plain.json", "{}"),
+                    { name: "edit", arguments: { path: "notes.md", edits: [{ oldText: "old", newText: "short" }] } },
+                    { name: "bash", arguments: { command: "cat new.txt plain.json notes.md > built" } },
+                ),
+                (context) => {
+                    for (const name of ["new.txt", "plain.json", "built"]) assert.equal(file(h, name), undefined)
+                    assert.equal(file(h, "notes.md"), "old notes")
+                    const request = requestText(context)
+                    assert.ok(request.includes(body))
+                    assert.ok(request.includes(second))
+                    for (const id of [1, 2, 3, 4]) assert.ok(request.includes(`Held as call ${id}.`))
+                    return run(1, 2, 3, 4)
+                },
+                answer("Done"),
+            )
+            await h.prompt("Create the files and build.")
+            assert.equal(file(h, "built"), "new{}short notes")
+            assert.equal(toolResults(h.events, "read").length, 0)
+            assert.equal(runs(h)[0].isError, false)
+        } finally {
+            await h.cleanup()
+        }
+    })
+
+    it("let the agent replace one call and run the rest", async () => {
+        const h = await session()
+        try {
+            h.respond(
+                call(put("one.txt", "one"), put("two.txt", "two"), put("three.txt", "three")),
+                call(put("two.txt", "two, by the rules"), {
+                    name: HELD_CALLS_TOOL,
+                    arguments: { calls: [1, 3] },
+                }),
+                answer("Done"),
+            )
+            await h.prompt("Create the files.")
+            assert.deepEqual(
+                ["one.txt", "two.txt", "three.txt"].map((name) => file(h, name)),
+                ["one", "two, by the rules", "three"],
+            )
+        } finally {
+            await h.cleanup()
+        }
+    })
+
+    it("don't run before the model has had the rules", async () => {
+        const h = await session()
+        try {
+            h.respond(
+                call(put("new.txt", "new"), { name: HELD_CALLS_TOOL, arguments: { calls: [1] } }),
+                () => {
+                    assert.equal(file(h, "new.txt"), undefined)
+                    return run(1)
+                },
+                answer("Done"),
+            )
+            await h.prompt("Create the file.")
+            assert.deepEqual(
+                runs(h).map((event) => event.isError),
+                [true, false],
+            )
+            assert.equal(file(h, "new.txt"), "new")
+        } finally {
+            await h.cleanup()
+        }
+    })
+
+    it("keep a file that changed after its write was held, and run nothing with it", async () => {
+        const h = await session()
+        try {
+            h.respond(
+                call(put("other.txt", "mine"), put("target.txt", "mine")),
+                () => {
+                    fs.writeFileSync(path.join(h.root, "target.txt"), "the user's")
+                    return run(1, 2)
+                },
+                () => {
+                    assert.equal(file(h, "other.txt"), "before")
+                    return run(1)
+                },
+                answer("Done"),
+            )
+            await h.prompt("Change both files.")
+            assert.equal(file(h, "target.txt"), "the user's")
+            assert.equal(file(h, "other.txt"), "mine")
+            assert.match(text(runs(h)[0]), /target\.txt/)
+        } finally {
+            await h.cleanup()
+        }
+    })
+
+    it("keep a file that changed while an earlier call of the same run was running", async () => {
+        const h = await session()
+        try {
+            h.respond(
+                call(
+                    put("other.txt", "mine"),
+                    { name: "bash", arguments: { command: "printf 'saved meanwhile' > target.txt" } },
+                    put("target.txt", "mine"),
+                ),
+                run(1, 2, 3),
+                answer("Done"),
+            )
+            await h.prompt("Change both files.")
+            assert.equal(file(h, "other.txt"), "mine")
+            assert.equal(file(h, "target.txt"), "saved meanwhile")
+            assert.equal(runs(h)[0].isError, true)
+            assert.match(text(runs(h)[0]), /Still held: call 3/)
+        } finally {
+            await h.cleanup()
+        }
+    })
+
+    it("are refused under the same number when a rule changed, until its new version is delivered", async () => {
+        const h = await session()
+        const changed = "Changed scoped rule: a newer contract."
+        try {
+            h.respond(
+                call(put("new.txt", "new")),
+                () => {
+                    scope(h.root, changed)
+                    return run(1)
+                },
+                (context) => {
+                    assert.equal(file(h, "new.txt"), undefined)
+                    assert.ok(requestText(context).includes(changed))
+                    return run(1)
+                },
+                answer("Done"),
+            )
+            await h.prompt("Create the file.")
+            assert.equal(file(h, "new.txt"), "new")
+        } finally {
+            await h.cleanup()
+        }
+    })
+
+    it("stop at the first failure, stay held until they succeed, and run once", async () => {
+        const h = await session()
+        try {
+            h.respond(
+                call(
+                    put("new.txt", "new"),
+                    { name: "bash", arguments: { command: "test -e ready" } },
+                    { name: "bash", arguments: { command: "echo built >> built" } },
+                ),
+                run(1, 2, 3),
+                () => {
+                    assert.equal(file(h, "new.txt"), "new")
+                    assert.equal(file(h, "built"), undefined)
+                    fs.writeFileSync(path.join(h.root, "ready"), "")
+                    return run(2, 3)
+                },
+                run(3),
+                run(99),
+                answer("Done"),
+            )
+            await h.prompt("Create the file and build.")
+            assert.equal(file(h, "built"), "built\n")
+            assert.deepEqual(
+                runs(h).map((event) => event.isError),
+                [true, false, true, true],
+            )
+            assert.match(text(runs(h)[0]), /Still held: calls 2, 3/)
+        } finally {
+            await h.cleanup()
+        }
+    })
+
+    it("from a script that drops their errors are listed after the batch and can run", async () => {
+        const h = await session()
+        const names = Array.from({ length: 12 }, (_, index) => `file-${index + 1}.txt`)
+        try {
+            h.respond(
+                call({
+                    name: "codemode",
+                    arguments: {
+                        code: `await Promise.allSettled(${JSON.stringify(names)}.map((path) => tools.write({ path, content: path })))`,
+                    },
+                }),
+                (context) => {
+                    const request = requestText(context)
+                    assert.ok(request.includes(body))
+                    for (const [index, name] of names.entries())
+                        assert.ok(request.includes(`${index + 1} (write ${name})`), name)
+                    return run(...names.map((_, index) => index + 1))
+                },
+                answer("Done"),
+            )
+            await h.prompt("Create the files in a script.")
+            assert.deepEqual(
+                names.map((name) => file(h, name)),
+                names,
+            )
+        } finally {
+            await h.cleanup()
+        }
+    })
+
+    it("get their own permission decisions, and the user's notes end the run", async () => {
+        const note = "Rename this before going on."
+        const asked: string[] = []
+        const h = await nativeSessionFixture({
+            extensions,
+            tools: all,
+            setup(root) {
+                setupScopes(root)
+                writePermissions(root, { defaultMode: "ask", deny: ["bash"] })
+            },
+            async review(_root, title) {
+                const target = path.basename(JSON.parse(title).toolInput.path)
+                asked.push(target)
+                if (target !== "one.txt") return "Accept"
+                return JSON.stringify({
+                    result: "AcceptModified",
+                    content: "one, by the user",
+                    notes: [{ path: target, side: "proposed", lineStart: 1, lineEnd: 1, lines: ["one"], note }],
+                })
+            },
+        })
+        try {
+            h.respond(
+                call(put("one.txt", "one"), put("two.txt", "two")),
+                run(1, 2),
+                (context) => {
+                    assert.ok(requestText(context).includes(note))
+                    assert.deepEqual(asked, ["one.txt"])
+                    assert.equal(file(h, "two.txt"), undefined)
+                    return run(2)
+                },
+                answer("Done"),
+            )
+            await h.prompt("Create the files.")
+            assert.deepEqual(asked, ["one.txt", "two.txt"])
+            assert.equal(file(h, "two.txt"), "two")
+            assert.match(text(runs(h)[0]), /Still held: call 2/)
+        } finally {
+            await h.cleanup()
+        }
+    })
+
+    it("are denied by a deny rule as if sent directly", async () => {
+        const h = await nativeSessionFixture({
+            extensions: [registerRules, registerPermission],
+            tools: all,
+            setup(root) {
+                setupScopes(root)
+                writePermissions(root, { defaultMode: "allow", deny: ["bash"] })
+            },
+        })
+        try {
+            h.respond(
+                call(put("one.txt", "one"), { name: "bash", arguments: { command: "echo built > built" } }),
+                run(1, 2),
+                answer("Done"),
+            )
+            await h.prompt("Create the file and build.")
+            assert.equal(file(h, "one.txt"), "one")
+            assert.equal(file(h, "built"), undefined)
+            assert.equal(runs(h)[0].isError, true)
         } finally {
             await h.cleanup()
         }
