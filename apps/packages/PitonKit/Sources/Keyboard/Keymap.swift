@@ -530,13 +530,9 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.up, [.control, .option, .command])), .action(.scrollSidebarUp)),
             (KeySequence(KeyChord(.down, [.control, .option, .command])), .action(.scrollSidebarDown)),
         ]),
-        // The floating chat's, over the window's: ⌘T switches the chat it shows rather than the window's session.
         KeymapBlock(
-            context: [.floatingChat],
-            values: [
-                (KeySequence(KeyChord(.t, [.command])), .action(.switchFloatingChat)),
-                (KeySequence(KeyChord(.return, [.shift, .command])), .action(.openFloatingChatInWindow)),
-            ]),
+            context: [.floatingPanel],
+            values: [(KeySequence(KeyChord(.return, [.shift, .command])), .action(.openFloatingInWindow))]),
         // The conversation's, so they work from its prompt box too. ⌥⌘ and the arrows: ⌘↑ and ⌘↓ are the box's own
         // (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
         KeymapBlock(
@@ -623,10 +619,13 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.k, [.shift, .command])), .every(.action(.showPickerMenu))),
                 (KeySequence(KeyChord(.o, [.command])), .every(.action(.changeProject))),
             ]),
-        // The session picker's row: shows the chat or session, or opens the draft.
+        // The session picker's row: the chat, session, or draft, in the screen in front or in the floating panel.
         KeymapBlock(
             context: [.picker, .sessionPicker],
-            values: [(KeySequence(KeyChord(.return)), .every(.action(.showSession)))]),
+            values: [
+                (KeySequence(KeyChord(.return)), .every(.action(.showSession))),
+                (KeySequence(KeyChord(.return, [.command])), .every(.action(.openFloating))),
+            ]),
         // A row action's place sets its default key: first ↩, then ⌘↩, ⌥↩, ⌃↩. Folders and tabs move on → and ←,
         // giving the keys back to the field's caret while a query is typed.
         KeymapBlock(

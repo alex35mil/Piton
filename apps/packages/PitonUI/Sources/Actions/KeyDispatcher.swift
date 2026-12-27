@@ -102,7 +102,7 @@ private struct KeyDispatch: ViewModifier {
                                 return true
                             }
                         }
-                        // In the floating chat's box, Esc cancels an edit of a queued message before it closes the chat.
+                        // In the floating panel's box, Esc cancels an edit of a queued message before it closes the panel.
                         if chord == KeyChord(.escape), !composing, handler.screenUncovered,
                             handler.floatingModal != nil,
                             handler.canRun(.cancelEdit, on: handler.path)
@@ -110,7 +110,7 @@ private struct KeyDispatch: ViewModifier {
                             handler.perform(.cancelEdit, on: handler.path)
                             return true
                         }
-                        // In a step of the floating chat's question too: back a step.
+                        // In a step of the floating panel's question too: back a step.
                         if chord == KeyChord(.escape), !composing, handler.escapeInFloatingQuestion() { return true }
                         // Esc and ⌘W close the topmost modal first, wherever focus is in it.
                         if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)),
@@ -246,7 +246,7 @@ private struct KeyDispatch: ViewModifier {
             let keymap = handler.keymap
             let path = handler.path
             var menu = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
-            // Esc in the floating chat is registered with its modal's (`ModalKeyButtons`).
+            // Esc in the floating panel is registered with its modal's (`ModalKeyButtons`).
             if !handler.modals.isEmpty { menu.insert(KeyChord(.escape)) }
             var seen: Set<KeyChord> = []
             let bound = keymap.active(on: path).filter { binding in

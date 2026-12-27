@@ -2061,7 +2061,7 @@
           "group": "spacing_and_layout",
           "group_title": "Spacing and Layout",
           "group_colors": false,
-          "summary": "The room inside a panel over the window (the floating chat, the memory editor), from its edges to its content.",
+          "summary": "The room inside a panel over the window (the floating panel, the memory editor), from its edges to its content.",
           "advanced": true,
           "token_type": {
             "kind": "length",

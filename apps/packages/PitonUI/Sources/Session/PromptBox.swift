@@ -110,7 +110,7 @@ struct PromptBox<Leading: View>: View {
     @State private var library: ImageLibrary
     @Environment(\.theme) private var theme
     @Environment(ActionHandler.self) private var actions
-    /// The modal it's inside (the floating chat's), or none: the window's own.
+    /// The modal it's inside (the floating panel's), or none: the window's own.
     @Environment(\.inModal) private var inModal
     @Environment(ImageViewerModel.self) private var viewer: ImageViewerModel?
     #if os(macOS)
@@ -260,10 +260,9 @@ struct PromptBox<Leading: View>: View {
             }
             .onAppear { takeFocus() }
             .onChange(of: state) { takeFocus() }
+            // The Inspector over the window's box, or a modal: the box gives up focus, so typing never reaches it hidden,
+            // and takes it back when that closes.
             .onChange(of: actions.isFront(inModal)) { takeFocus() }
-            // The Inspector takes the window: the box gives up focus, so typing never reaches it hidden, and takes it
-            // back when the Inspector closes.
-            .onChange(of: actions.inspector == nil) { takeFocus() }
             // The question over the box takes the keys (⇥), and gives them back.
             .onChange(of: actions.answering == nil) { takeFocus() }
             // Back in the window (from another app or window): whatever took the first responder while it was away (the
@@ -291,7 +290,7 @@ struct PromptBox<Leading: View>: View {
                 case .app, .conversation, .prompt, .newSessionPrompt, .question, .questionRows, .picker, .diagram,
                     .explorer, .changes, .sessionPicker,
                     .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker,
-                    .floatingChat:
+                    .floatingPanel:
                     break
                 }
             }
@@ -500,11 +499,9 @@ struct PromptBox<Leading: View>: View {
             return editor.isEditable
         }
 
-        /// Whether the focus is the box's to have: its screen is in front (no modal over the one it's in), no Inspector is
-        /// open, and the question over it hasn't got the keys.
-        private var mayFocus: Bool {
-            actions.isFront(inModal) && actions.inspector == nil && actions.answering == nil
-        }
+        /// Whether the focus is the box's to have: its screen is in front (no modal or Inspector over the
+        /// one it's in), and the question over it hasn't got the keys.
+        private var mayFocus: Bool { actions.isFront(inModal) && actions.answering == nil }
 
         /// The caret in the text, where it was, for keys pressed elsewhere: true once the field has it.
         private func takeCaret(in window: NSWindow) async -> Bool {

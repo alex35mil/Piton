@@ -7,7 +7,7 @@ import SwiftUI
 /// state says what memory is for. Docked at the bottom, like a prompt box: the size against its budget (the warning's
 /// color past it, with the daemon's warning above the list), the add field (↩ adds), and one sentence on when the agent
 /// writes to it. Every change is the user's (`chat.memory_change`) and saved as it's made; the agent's write mode never
-/// limits it. A panel over the window on the Mac and iPad (`PitonPanel`, as the floating chat), closed with its close
+/// limits it. A panel over the window on the Mac and iPad (`PitonPanel`, as the floating panel), closed with its close
 /// button, Esc, ⌘W, or a click outside; a sheet on the iPhone, with Done at its top.
 struct MemoryEditorView: View {
     let store: Store
@@ -35,7 +35,7 @@ struct MemoryEditorView: View {
         case failed(String)
     }
 
-    /// The panel's size in the window's `area`: narrower than the floating chat's, for a list of short entries.
+    /// The panel's size in the window's `area`: narrower than the floating panel's, for a list of short entries.
     static func size(in area: CGSize) -> CGSize {
         CGSize(
             width: min(560, max(area.width - 64, 320)),

@@ -1128,7 +1128,7 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
 - **Clear Context** (`app.clear_context`, the chat's menu, the palette): asks first in the window's dialog (the agent
   starts fresh with the last exchanges carried over; the conversation stays), then `chat.clear`; a refusal (the agent
   is working) shows in the same dialog.
-- **Memory** (`app.edit_chat_memory`, the chat's menu): a panel over the window like the floating chat's (a sheet on
+- **Memory** (`app.edit_chat_memory`, the chat's menu): a panel over the window like the floating panel (a sheet on
   the iPhone, with Done), closed with its close button, Esc, ⌘W, or a click outside (`MemoryEditorView`). Titled
   "Memory" with the chat's name under it. The entries fill the body, each with its source ("You", or "From
   conversation" with a source link that unfolds the exchange through `chat.memory_source`) and edit and remove (on
@@ -1136,21 +1136,45 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
   empty state says what memory is for. Docked at the bottom: the size against the budget (the bar in the warning's
   color past it, the daemon's warning above the list), the add field (↩ adds), and one read-only sentence on the write
   mode. Every change is the user's (`chat.memory_change`), saved as it's made.
-- **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu; `app.open_assistant`, ⇧⌘A, for the app's): a
-  panel centered over the window, which dims, the sidebar too. It opens on the chat one level up from what's on screen:
-  for a session, the parent chat of the nearest group holding it, else its project's, else the app's; for a chat, the
-  chat above it (a parent Task's Epic's, an Epic's project's, a project's the app's), never the chat itself, and none
-  over the Assistant (`Store.floatingTargets`). Its header's menu lists those first, then every other chat but the one
-  on screen, and a chat's menu has no Open Floating for the chat on screen; Switch Chat (⌘T inside it) opens the same
-  list as a picker (`FloatingChatPicker`). Project's Chat (`app.open_project_chat`, ⇧⌘P) opens it on the project chat
-  of what's on screen (an Epic's worker included; saved first when new), and Workstream Chat (`app.open_workstream_chat`, no
-  key) on the chat of the Epic or parent Task holding it (`Store.projectChatSource`, `Store.parentChat`). Open in
-  Window (`floating_chat.open_in_window`, ⇧⌘↩) shows its chat in the window; Esc, ⌘W, or a click outside closes it. It watches its chat's
-  session beside the selection's. It shows `ChatContent`, the chat's screen without the window's heading. On the
-  iPhone the same content is a half-height sheet (`PanelPresentation`).
-- **Panels** (`PitonPanel`, the floating chat's and the memory editor's): one surface over the window, with the theme's
-  corners, a hairline edge, and a shadow. A chat's is on the main area's canvas (its base color and grid), so it reads
-  as the chat does in the window; the memory editor, a dialog, is on the overlay's surface (`PanelSurface`). Each has
+- **Floating panel** (`FloatingPanel`): a session, a chat, or a draft in a panel centered over the window, which dims, the
+  sidebar too, so the user answers a question or writes a reply and is back where they were with Esc. It opens on
+  anything from Switch Session (⌘↩ on a row) or a session's or chat's menu (Open Floating), and on a chat from the
+  chats' own actions:
+    - **Floating Chat** (`app.open_floating_chat`, ⌘J): the chat one level up from what the window shows: for a session,
+      the parent chat of the nearest group holding it, else its project's, else the app's; for a chat, the chat above it
+      (a parent Task's Epic's, an Epic's project's, a project's the app's), never the chat itself, and none over the
+      Assistant (`Store.chatsAround`).
+    - **Assistant** (`app.open_assistant`, ⇧⌘A), **Project's Chat** (`app.open_project_chat`, ⇧⌘P: the project chat of
+      what the window shows, an Epic's worker included; saved first when new), and **Workstream Chat**
+      (`app.open_workstream_chat`, no key: the chat of the Epic or parent Task holding it) (`Store.projectChatSource`,
+      `Store.parentChat`). They go by what the window shows, whatever the panel has.
+
+  What it shows is the window's own screen for it (`SessionScreen`, the type both show) without the heading: a live
+  session's conversation with its questions and prompt box; a session being created, failed, or stopped with its
+  progress, Retry, or Resume; a chat, before its first message too; a draft's prompt box, which becomes its session's
+  screen in the panel once sent (unless the panel closed or shows something else by then). It has neither the session's
+  widgets nor the explorer. A diagram, a file, or a question's whole diff opens over the window, in the Inspector, so
+  the session takes the window first.
+
+  Its header has the project over the title, as the window's heading; a click on it opens Switch Session, and so does
+  ⌘T, which lists what it lists in the window and switches what the panel shows, the window staying as it is. A
+  message's sender link opens in the panel too. Then the session's or chat's menu, Open in Window
+  (`floating_panel.open_in_window`, ⇧⌘↩: a draft goes as the host has it by then), and Close, as Esc, ⌘W, or a click
+  outside; the session keeps running. The keys act on what's in front, the panel's session, never the one behind it
+  (`ActionHandler.inFront`): its actions (⌘K), Rename, Stop, Restart, Compact, Mark as Unread, Clear Context, Chat
+  Memory, and scrolling.
+
+  **Nothing is on screen twice** (`ActionHandler.float`): what the window shows is never in the panel. Choosing it there
+  closes the panel, and so does the window coming to show what the panel has (⌥↓, Open in Window). The panel closes too
+  once its session is deleted or discarded, and as the new-session flow opens, which is the window's. Its session is
+  watched beside the selection's, and counts as the one the user is looking at.
+
+  On the iPhone the same content is a half-height sheet that pulls up (`PanelPresentation`). A sheet covers what the
+  window draws, so while it's up, what the window's actions open (menus, dialogs, tooltips, the pickers, the memory
+  editor, the image viewer) opens over the sheet (`WindowOverlays`).
+- **Panels** (`PitonPanel`, the floating panel's and the memory editor's): one surface over the window, with the theme's
+  corners, a hairline edge, and a shadow. The floating panel is on the main area's canvas (its base color and grid), so
+  a session reads as it does in the window; the memory editor, a dialog, is on the overlay's surface (`PanelSurface`). Each has
   a header row with a hairline under it across the panel (`PitonPanelHeader`), and `panel.padding` (20 pt by default)
   from the panel's edges to the header, the conversation, and the box.
 
@@ -1730,8 +1754,9 @@ status. Stopping, creating, failed, and stopped sessions aren't offered; every c
 draft's first line, a chat's name) over its project and, when it's for a tracker item, the item's reference
 (`app · #12`), with its kind tag (App, Project, Epic, Task, Session, Draft), its status in the status's color, and
 last the red bell when it's unread, on the right; a search matches each of its words in the title, the project, the
-checkout, or the reference. ↩ shows the session or chat, or opens the draft. The list is taken as the picker opens, so
-rows don't move while choosing.
+checkout, or the reference. ↩ shows the session or chat, or opens the draft, in the window, and ⌘↩
+(`session_picker.open_floating`) in the floating panel, over what the window shows. With the floating panel open, both
+switch what it shows ("Floating panel", above). The list is taken as the picker opens, so rows don't move while choosing.
 
 Four triggers start a new session, each with one flow, so a project row always says what ↩ does there (where a
 project's own setup would lead is only known after opening it): New Session (⌘N, `app.start_session`) picks a project, then
@@ -2176,8 +2201,9 @@ Files, Changes), the session or chat itself (Rename… to Mark as Unread), its r
 its worker. In order, each while it applies:
 
 - on touch, Context (the side panel), for the live session or chat on screen;
-- Files and Changes (the explorer), for the live session or chat on screen, with no chat floating over it;
-- a session's Rename…; a chat's Edit Memory… and Open Floating (not for the chat on screen or floating already);
+- Files and Changes (the explorer), for the live session or chat on screen, with no floating panel over it;
+- a session's Rename…; a chat's Edit Memory…; then Open Floating (not for what's on screen, in the window or in the
+  floating panel);
 - Mark as Unread, when it's read;
 - Clear Context…, for the Assistant's or a project's chat that has a session;
 - by state: Compact Context (idle), Restart Session (`session.restart`), which asks only when it would lose something,
@@ -2185,14 +2211,14 @@ its worker. In order, each while it applies:
   failed resume. A session's stop asks first; a chat's (`chat.stop`) doesn't, since its next message resumes it;
 - a stopped or failed session's Delete Session…. A chat has no rename or delete: the daemon names it, and it's always
   there;
-- in a worker, under a "Worker ‹name›" title, New Session Here (it closes the floating chat, which would cover the new
+- in a worker, under a "Worker ‹name›" title, New Session Here (the floating panel closes, which would cover the new
   prompt) and Delete Worker…, a chat's too.
 
 The row's context menu is the system's (the session list, above), and so is iOS's "…", an item of the system's navigation
 bar; the Mac's "…" opens Piton's menu (`PitonMenuList`) with every entry in view (`MenuHeight.whole`: it scrolls only when
 the window has no room), has no tooltip, and closes it on a second click: a click anywhere outside a window's menu closes
 it, the top row included. **Session Actions** (⌘K, `app.show_session_actions`, also in the
-File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the worker's section titled, for the floating chat while it's
+File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the worker's section titled, for what the floating panel shows while it's
 open, else the selected session or chat: ↩ closes it and runs the entry. Its rows are taken as it opens.
 
 A chat has the same heading on the Mac, with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
@@ -2888,8 +2914,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   ⌘C copies what it shows unless text is selected (then the Edit menu copies the selection), both before the window and
   Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
-  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); and `floating_chat`, while the floating chat is the screen in
-  front, which the window puts under what has focus inside it (`[app, floating_chat, conversation, prompt]`), so its
+  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); and `floating_panel`, while the floating panel is the screen in
+  front, which the window puts under what has focus inside it (`[app, floating_panel, conversation, prompt]`), so its
   keys win over the window's. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
   context or any context inside it (Stop Session on `x` in the list).
@@ -2919,12 +2945,12 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   specific device (`ipad` over `mobile` over none), then the later block (the file's after the defaults).
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
-  current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the active session: the
-  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Session Actions ⌘K (as ⌘K in a picker lists the selected
+  current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the live session in front:
+  the floating panel's, else the one selected, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Session Actions ⌘K (as ⌘K in a picker lists the selected
   row's), Open Floating Chat ⌘J,
   Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, and Workstream Chat have no key:
   the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks); in
-  `floating_chat`, Switch Chat ⌘T and Open in Window ⇧⌘↩; Change Project ⌘O in the
+  `floating_panel`, Open in Window ⇧⌘↩; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus, and the list never takes it), through the rows the list shows: drafts and
@@ -2942,7 +2968,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page
   Down); in `question_rows`, Send or Choose ↩, Toggle or Open Space, Open and Leave List → and ←, and the answers by
   number, 1 to 9.
-  In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, and Change Project ⌘O; ↩ in `session_picker`. In `project_picker`, a project's
+  In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, and Change Project ⌘O. In `session_picker`, Show ↩ and Open
+  Floating ⌘↩. In `project_picker`, a project's
   Choose Project ↩, Empty Prompt in New Worker ⌘↩, in Source ⌥↩, Pick Tracker Issue ⌃↩, Empty Prompt in
   Existing Worker ⌥⌘↩, and Select Parent Folder ←; a folder's Open or Close ↩, Open →, Close ←. In `tracker_picker`, a new
   item's Start Session ↩ and Edit Prompt ⌘↩, a started item's Switch to Its Session ↩ and Empty Prompt in Its Worker
@@ -2969,8 +2996,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   level, at least one the user's (the later block wins), or a sequence that starts another in the same context (the
   later one is kept). Settings resolves them with Swap or Replace, and the result is written out, so a block needs no marker. A
   binding in a context over another action's outside it, on the same sequence or one that starts the other (⇧⌘K in the
-  pickers and `⇧⌘K A` in the window), is shadowing: the deeper one runs there, the outer one everywhere else, which is what contexts are for (the
-  floating chat's ⌘T over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
+  pickers and `⇧⌘K A` in the window), is shadowing: the deeper one runs there, the outer one everywhere else, which is what contexts are for (a
+  picker's ⌘K over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
   default in that default's own context is a change: the default shows turned off. No two defaults conflict (a test
   checks every path and kind).
 - **Who owns a chord** (`ClientDevice.owner(of:)`): on the Mac no chord is the system's. A shortcut macOS or another

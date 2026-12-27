@@ -1805,7 +1805,7 @@ pub static TOKENS: &[Token] = &[
         "Floating Panel Padding",
         Length,
         "\"{space.base} * 5\"",
-        "The room inside a panel over the window (the floating chat, the memory editor), from its edges to its content.",
+        "The room inside a panel over the window (the floating panel, the memory editor), from its edges to its content.",
     ),
     token(
         "toast.duration",

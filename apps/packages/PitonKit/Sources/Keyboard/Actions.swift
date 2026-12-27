@@ -37,9 +37,9 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case commandPalette = "command_palette"
     /// The session action picker (⌘K): what can be done to the session or chat in front.
     case sessionActionPicker = "session_action_picker"
-    /// The floating chat, while it's the screen in front: inside it, the conversation and the box take their own keys
+    /// The floating panel, while it's the screen in front: inside it, the conversation and the box take their own keys
     /// too (the window puts it under them on the focus path).
-    case floatingChat = "floating_chat"
+    case floatingPanel = "floating_panel"
 
     public static func forPrompt(_ target: DraftTarget) -> KeymapContext {
         switch target {
@@ -51,7 +51,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var parent: KeymapContext? {
         switch self {
         case .app: nil
-        case .sessionList, .conversation, .picker, .diagram, .explorer, .changes, .floatingChat: .app
+        case .sessionList, .conversation, .picker, .diagram, .explorer, .changes, .floatingPanel: .app
         // A live session's box is in its conversation; a new session's box has no conversation around it, and the
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
@@ -76,7 +76,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var typing: Typing {
         switch self {
         // Nothing in the window has the focus, or something with no context of its own (a widget's text).
-        case .app, .sessionList, .conversation, .prompt, .newSessionPrompt, .floatingChat: .prompt
+        case .app, .sessionList, .conversation, .prompt, .newSessionPrompt, .floatingPanel: .prompt
         // A reason, a pattern.
         case .question: .here
         case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
@@ -119,7 +119,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // Nothing to type in.
         case .diagram, .explorer, .changes: false
         // Its prompt box.
-        case .floatingChat: true
+        case .floatingPanel: true
         }
     }
 
@@ -159,7 +159,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .workerPicker: "Worker picker"
         case .commandPalette: "Command palette"
         case .sessionActionPicker: "Session action picker"
-        case .floatingChat: "Floating chat"
+        case .floatingPanel: "Floating panel"
         }
     }
 }
@@ -234,23 +234,23 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case startSessionInCurrentProject = "app.start_session_in_current_project"
     /// The tracker issues of the project on screen, without the projects.
     case startSessionFromTrackerInCurrentProject = "app.start_session_from_tracker_in_current_project"
-    /// Renames the active session.
+    /// Renames the session in front: the floating panel's, else the window's.
     case renameSession = "app.rename_session"
-    /// Marks the session or chat in front unread (the floating chat's, else the selected one), to keep it for later, and
+    /// Marks the session or chat in front unread (the floating panel's, else the selected one), to keep it for later, and
     /// closes it. No default key.
     case markSessionUnread = "app.mark_session_unread"
-    /// Stops the active session: the one selected and shown.
+    /// Stops the live session or chat in front.
     case stopSession = "app.stop_session"
     /// Restarts the live session or chat in front on its conversation, so its pi reads extensions, settings, and
     /// environment again. No default key.
     case restartSession = "app.restart_session"
     /// Has the live session or chat in front summarize its conversation now, between runs. No default key.
     case compactContext = "app.compact_context"
-    /// The selected chat starts a new session now, the last exchanges carried over: an app's or a project's chat.
+    /// The chat in front starts a new session now, the last exchanges carried over: an app's or a project's chat.
     case clearContext = "app.clear_context"
-    /// The selected chat's essential memory, in its editor.
+    /// The essential memory of the chat in front, in its editor.
     case editChatMemory = "app.edit_chat_memory"
-    /// A chat over what's open, without leaving it: the chat for what's selected, switchable to any other.
+    /// A chat in the floating panel, over what's open: the nearest one to what's selected.
     case openFloatingChat = "app.open_floating_chat"
     /// The Assistant over the window: Piton's own helper, from anywhere.
     case openAssistant = "app.open_assistant"
@@ -266,9 +266,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// The explorer on the checkout's unstaged and staged changes.
     case openChanges = "app.open_changes"
     case openCommandPalette = "app.open_command_palette"
-    /// The session picker: the chats, live sessions, and drafts, the unread ones first (`Store.switchable`).
+    /// The session picker: the chats, live sessions, and drafts, the unread ones first (`Store.switchable`). It switches
+    /// the screen in front: the floating panel while it's open, else the window.
     case switchSession = "app.switch_session"
-    /// The session action picker: what can be done to the session or chat in front (the floating chat's, else the
+    /// The session action picker: what can be done to the session or chat in front (the floating panel's, else the
     /// selected one), as its menu lists it.
     case showSessionActions = "app.show_session_actions"
     case selectNextSession = "app.select_next_session"
@@ -282,8 +283,10 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case showPickerMenu = "picker.show_menu"
     /// In the new-session flow, the projects over the current step: another project, then on with that step.
     case changeProject = "picker.change_project"
-    /// The session picker's row: shows the session, or opens the draft.
+    /// The session picker's row: shows the session, or opens the draft, in the screen in front.
     case showSession = "session_picker.show_session"
+    /// The session picker's row, in the floating panel, over what's in the window.
+    case openFloating = "session_picker.open_floating"
     /// A project row: this project, then on with what the trigger asked for (an empty prompt, its tracker issues, the
     /// step Change Project was opened over).
     case chooseProject = "project_picker.choose_project"
@@ -437,10 +440,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case scrollChangesDown = "changes.scroll_lines_down"
     /// Copies the changes, marked as a diff's are.
     case copyChanges = "changes.copy"
-    /// Inside the floating chat: a picker of the chats, nearest first, to switch it to another.
-    case switchFloatingChat = "floating_chat.switch_chat"
-    /// Inside the floating chat: the chat it shows, in the window instead.
-    case openFloatingChatInWindow = "floating_chat.open_in_window"
+    /// Inside the floating panel: what it shows, in the window instead.
+    case openFloatingInWindow = "floating_panel.open_in_window"
 
     /// The lines `scrollLinesUp` and `scrollLinesDown` move, as pi.nvim's history scroll, and the sidebar's actions too.
     public static let scrollStep = 15
@@ -465,8 +466,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .openAssistant: "Assistant"
         case .openProjectChat: "Project's Chat"
         case .openWorkstreamChat: "Workstream Chat"
-        case .switchFloatingChat: "Switch Chat…"
-        case .openFloatingChatInWindow: "Open in Window"
+        case .openFloatingInWindow: "Open in Window"
         case .refreshCredentials: "Refresh Credentials…"
         case .openFiles: "Files"
         case .openChanges: "Changes"
@@ -480,6 +480,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .showPickerActions: "Show Actions"
         case .showPickerMenu: "Show Menu"
         case .showSession: "Show Session"
+        case .openFloating: "Open Floating"
         case .chooseProject: "Choose Project"
         case .openPromptInNewWorker: "Empty Prompt in New Worker"
         case .openPromptInSource: "Empty Prompt in Source"
@@ -590,11 +591,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .renameSession, .markSessionUnread, .stopSession, .restartSession, .compactContext,
             .clearContext, .editChatMemory, .openFloatingChat,
             .openAssistant,
-            .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
+            .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
-            .showSession, .chooseProject,
+            .showSession, .openFloating, .chooseProject,
             .openPromptInNewWorker,
             .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
             .selectParentFolder,
@@ -641,11 +642,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .renameSession, .markSessionUnread, .stopSession, .restartSession, .compactContext,
             .clearContext, .editChatMemory, .openFloatingChat,
             .openAssistant,
-            .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
+            .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
-            .showSession, .openTrackerPromptInNewWorker,
+            .showSession, .openFloating, .openTrackerPromptInNewWorker,
             .selectNextTab,
             .selectPreviousTab, .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel,
             .changeThinking,
@@ -677,7 +678,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .selectParentFolder: .move(.selectFolder)
         case .selectNextTab: .move(.nextTab)
         case .selectPreviousTab: .move(.previousTab)
-        case .changeProject, .showSession, .chooseProject, .openPromptInNewWorker, .openPromptInSource,
+        case .changeProject, .showSession, .openFloating, .chooseProject, .openPromptInNewWorker, .openPromptInSource,
             .pickTrackerIssue,
             .openPromptInExistingWorker, .toggleFavorite, .toggleFolder, .copyAbsolutePath,
             .copyHomeRelativePath,
@@ -692,7 +693,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .markSessionUnread, .stopSession, .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant,
             .openProjectChat,
-            .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow, .refreshCredentials,
+            .openWorkstreamChat, .openFloatingInWindow, .refreshCredentials,
             .openCommandPalette,
             .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
@@ -730,11 +731,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .renameSession, .markSessionUnread, .stopSession, .restartSession, .compactContext,
             .clearContext, .editChatMemory, .openFloatingChat,
             .openAssistant,
-            .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
+            .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
-            .showSession, .chooseProject,
+            .showSession, .openFloating, .chooseProject,
             .openPromptInNewWorker,
             .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
             .toggleFolder, .copyAbsolutePath,

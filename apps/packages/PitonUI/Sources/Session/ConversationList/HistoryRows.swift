@@ -169,7 +169,7 @@ extension RowBuilder {
                             style.sectionLabel(message.from.name, color: style.accent),
                             tooltip: "Open \(message.from.name)"
                         ) {
-                            actions?.select(chat: chat)
+                            actions?.show(.chat(chat))
                         })
                 } else if let session = message.from.session {
                     line.append(
@@ -177,7 +177,7 @@ extension RowBuilder {
                             style.sectionLabel(message.from.name, color: style.accent),
                             tooltip: "Open \(message.from.name)"
                         ) {
-                            actions?.select(session)
+                            if let actions { actions.show(actions.screen(of: session)) }
                         })
                 } else {
                     line.append(.label(style.sectionLabel(message.from.name), truncates: true))

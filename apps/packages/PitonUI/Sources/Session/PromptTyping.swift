@@ -13,7 +13,7 @@ import SwiftUI
 /// were pressed: the field then takes them as its own (an input method, a dead key, and Paste with images included).
 @MainActor
 final class PromptTyping {
-    /// The modal its box is inside (the floating chat's), or none: the window's own.
+    /// The modal its box is inside (the floating panel's), or none: the window's own.
     var modal: UUID?
     /// Whether the box takes input.
     var enabled = false

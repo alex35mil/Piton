@@ -37,17 +37,17 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
 @MainActor
 @Test func aSessionsMenuFollowsItsState() throws {
     let worker = ["new-session", "delete-worker"]
-    #expect(ids(try liveSession(.idle)) == ["rename", "unread", "compact", "restart", "stop"] + worker)
+    #expect(ids(try liveSession(.idle)) == ["rename", "floating", "unread", "compact", "restart", "stop"] + worker)
     // pi's compaction would abort a running turn.
-    #expect(ids(try liveSession(.working)) == ["rename", "unread", "restart", "stop"] + worker)
-    #expect(ids(try stoppedSession()) == ["rename", "unread", "resume", "delete"] + worker)
-    #expect(ids(try failed("first")) == ["rename", "unread", "discard", "delete"] + worker)
-    #expect(ids(try failed("resume")) == ["rename", "unread", "cancel-resume", "delete"] + worker)
+    #expect(ids(try liveSession(.working)) == ["rename", "floating", "unread", "restart", "stop"] + worker)
+    #expect(ids(try stoppedSession()) == ["rename", "floating", "unread", "resume", "delete"] + worker)
+    #expect(ids(try failed("first")) == ["rename", "floating", "unread", "discard", "delete"] + worker)
+    #expect(ids(try failed("resume")) == ["rename", "floating", "unread", "cancel-resume", "delete"] + worker)
     let creating = try sessionEntry([
         "state": .string("creating"), "run": .string("first"), "step": .string("launch"),
     ])
-    #expect(ids(creating) == ["rename", "unread"] + worker)
-    #expect(ids(try stoppedSession(atSource)) == ["rename", "unread", "resume", "delete"])
+    #expect(ids(creating) == ["rename", "floating", "unread"] + worker)
+    #expect(ids(try stoppedSession(atSource)) == ["rename", "floating", "unread", "resume", "delete"])
     #expect(!ids(try stoppedSession(["unread": .bool(true)])).contains("unread"), "unread already")
 }
 
@@ -76,7 +76,7 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     #expect(ids(epic, deleting) == ["memory", "floating"])
     let failed = try sessionEntry(["state": .string("delete_failed"), "message": .string("no")])
     let worker = ["keep-worker", "new-session", "delete-worker"]
-    #expect(ids(failed) == ["rename", "unread"] + worker)
+    #expect(ids(failed) == ["rename", "floating", "unread"] + worker)
     #expect(ids(epic, failed) == ["memory", "floating", "unread"] + worker)
     let left = try sessionEntry(["state": .string("clear_failed"), "message": .string("no")])
     #expect(ids(left) == ["clear-worker"])
@@ -98,18 +98,26 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     #expect(offers())
 }
 
-/// A chat on screen or already floating has no Open Floating.
+/// A session or chat on screen, in the window or in the floating panel, has no Open Floating.
 @MainActor
-@Test func aShownChatHasNoOpenFloating() {
+@Test func whatIsOnScreenHasNoOpenFloating() throws {
     let actions = handler()
+    let session = try stoppedSession()
+    actions.store.sessions = [session]
     actions.store.chats = [ChatEntry(chat: 2, scope: project, name: "app")]
-    let offers = { SessionMenu.entries(for: .chat(2), actions: actions).contains { $0.id == "floating" } }
-    #expect(offers())
-    actions.floating = 2
-    #expect(!offers())
-    actions.floating = nil
-    actions.selected = .chat(2)
-    #expect(!offers())
+    let screens: [(SessionMenuTarget, SessionScreen)] = [
+        (.chat(2), .chat(2)), (.session(session.key), .session(session.key)),
+    ]
+    for (target, screen) in screens {
+        let entry = { SessionMenu.entries(for: target, actions: actions).first { $0.id == "floating" } }
+        actions.selected = nil
+        try #require(entry()).run()
+        #expect(actions.floating == screen)
+        #expect(entry() == nil, "in the panel")
+        actions.closeFloating()
+        actions.selected = screen
+        #expect(entry() == nil, "in the window")
+    }
 }
 
 /// Context opens the side panel of the live session on screen, on touch only: the Mac's is always shown.
@@ -146,7 +154,7 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
         entries().last?.run()
         #expect(actions.explorerShown?.explorer.mode == .changes)
         actions.closeExplorer()
-        actions.floating = 3
+        actions.float(.chat(3))
         #expect(entries().isEmpty, "a chat floats over it")
     }
     let stopped = handler()
@@ -184,13 +192,13 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
         ])
 }
 
-/// The worker's entries: New Session Here opens the flow with the floating chat out of its way, and Delete Worker the
+/// The worker's entries: New Session Here opens the flow with the floating panel out of its way, and Delete Worker the
 /// worker's deletion.
 @MainActor
 @Test func aChatsWorkerEntriesRun() throws {
     let actions = handler()
     actions.store.chats = [ChatEntry(chat: 3, scope: epic, name: "Epic", session: try stoppedSession())]
-    actions.floating = 3
+    actions.float(.chat(3))
     let entries = SessionMenu.entries(for: .chat(3), actions: actions)
     #expect(MenuSection.sections(entries).map(\.title) == [nil, nil, "Worker fix"])
     try #require(entries.first { $0.id == "new-session" }).run()
