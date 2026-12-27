@@ -105,6 +105,7 @@ export async function shipTask(
                 branch: delivery.branch,
                 target: delivery.target,
                 accepted: input.acceptedTarget,
+                before: "merge",
             })
             switch (target.state) {
                 case "targetMoved":

@@ -15,11 +15,11 @@ Submission commits the work, pushes the stored branch, creates or recovers the P
 - Each commit stays within the plan's scope. Commit steps are committed locally in order; nothing is pushed before submission.
 - Use the available `commit` skill for selection and message rules. Without one, use plain Git and the repository's conventions.
 - Stage only the reviewed implementation. Preserve every unrelated staged change and path. Never amend another commit unless the user asks.
-- **No repository changes** (typically research or audit): make one empty commit (`git commit --allow-empty`) so GitHub can open the PR. The completion artifact is the PR body.
+- **No repository changes** (often research or audit): make one empty commit (`git commit --allow-empty`) so GitHub can open the PR. The completion artifact is the PR body.
 
 ## Open the PR
 
-After the last commit, call `submit_task` and run its `next` in one script: the push, the PR create and its record, and In Review with Phase cleared. A part passes its own PR title as `partTitle` ([parts](./parts.md)). Its reply says whether to [ship](./shipping.md) now.
+After the last commit, call `submit_task` and run its `next`: the push, the PR create and its record, and In Review. On `targetMoved`, follow its `then`. A part passes its own PR title as `partTitle` ([parts](./parts.md)). Its reply says whether to [ship](./shipping.md) now.
 
 - Run the create once and record it. A rejected record changes nothing: correct the evidence and record again, never create again.
 - When it stops on existing intent or missing IDs, investigate through the configured tools; never prepare a replacement. When investigation finds a PR that might be the right one, ask the user, then pass its read to `select_pull_request_resource`.
