@@ -1400,7 +1400,7 @@ function entityPath(cwd: string, entity: { directory: string }): string {
 /** The entity, started again in this session: the session takes its item up. */
 async function takeUp(directory: string): Promise<void> {
     const entity = await readEntity(directory)
-    await startEntity(directory, entity.status, entity)
+    await startEntity(directory, entity.status, { kind: "resumed", entity })
 }
 function entityName(entity: Awaited<ReturnType<typeof readWorkflowEntity>>) {
     return { name: path.basename(entity.directory), status: entity.status }

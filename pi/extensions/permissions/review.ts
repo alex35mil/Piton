@@ -1,19 +1,13 @@
 import { type AgentToolResult, type ExtensionToolContext, type ToolDefinition } from "@earendil-works/pi-coding-agent"
-import { Type, type Static } from "typebox"
-import { formatReviewNotes, ReviewNoteSchema } from "../__lib/review-notes.js"
+import { Type } from "typebox"
+import {
+    type FileReview,
+    type FileReviewDetails,
+    formatReviewNotes,
+    readReview,
+    ReviewNoteSchema,
+} from "../__lib/review-notes.js"
 import { compile } from "../__lib/schema.js"
-
-const ReviewSchema = Type.Object({
-    kind: Type.Literal("piton-file-review"),
-    outcome: Type.Union([Type.Literal("accepted"), Type.Literal("modified"), Type.Literal("rejected")]),
-    path: Type.String(),
-    notes: Type.Array(ReviewNoteSchema),
-})
-const ReviewValidator = compile(ReviewSchema)
-export type FileReview = Static<typeof ReviewSchema>
-export interface FileReviewDetails {
-    review: FileReview
-}
 
 export const EditorChoiceSchema = Type.Union([
     Type.Object({ result: Type.Literal("Accepted"), notes: Type.Optional(Type.Array(ReviewNoteSchema)) }),
@@ -34,14 +28,6 @@ export function fileReviewResult(review: FileReview, text: string): AgentToolRes
     }
 }
 
-export function isFileReviewDetails(details: unknown): details is FileReviewDetails {
-    return !!details && typeof details === "object" && "review" in details && ReviewValidator.check(details.review)
-}
-
-export function readReview(details: unknown): FileReview | undefined {
-    return isFileReviewDetails(details) ? details.review : undefined
-}
-
 export function decorateReviewCodemode(native: ToolDefinition): ToolDefinition {
     return {
         ...native,
@@ -53,7 +39,7 @@ export function decorateReviewCodemode(native: ToolDefinition): ToolDefinition {
             const executeTool: ExtensionToolContext["executeTool"] = async (name, args, options) => {
                 if (outcomes.length) throw new Error("This script returned control for user review notes")
                 const outcome = await ctx.executeTool(name, args, options)
-                const review = name === "edit" || name === "write" ? readReview(outcome.result.details) : undefined
+                const review = readReview(name, outcome.result.details)
                 if (review?.notes.length) {
                     outcomes.push(outcome)
                     // Native codemode aborts its per-call signal when a script ends independently.

@@ -987,6 +987,13 @@ export class RelationRefused extends Error {
     }
 }
 
+/**
+ * How a tool started an entity in this session: new work, rebuilt from its tracker item and published plan (also by a
+ * child's session, which needs its parent's record), or already recorded and gone on with. The daemon decides by it
+ * whether the session becomes a parent's chat.
+ */
+export type WorkflowEntityStart = "new" | "restored" | "resumed"
+
 /** A started workflow entity's facts and workflow state, as `workflow_entity_started` and `workflow_entity_changed` carry them. */
 export interface WorkflowEntityFacts {
     directory: string
@@ -1002,7 +1009,8 @@ export interface WorkflowEntityFacts {
 
 /** A relation request as it goes on the wire. */
 export type RelationRequest =
-    | ({ type: "workflow_entity_started" | "workflow_entity_changed" } & WorkflowEntityFacts)
+    | ({ type: "workflow_entity_started"; start: WorkflowEntityStart } & Omit<WorkflowEntityFacts, "from">)
+    | ({ type: "workflow_entity_changed" } & WorkflowEntityFacts)
     | { type: "workflow_entity_workflow"; directory: string; revision: number; workflow: WorkflowState }
     | { type: "plan_published"; directory: string; url: string }
     | { type: "children_planned"; parent: TrackerItemId; children: TrackerItem[] }
@@ -1112,10 +1120,14 @@ export class Relations {
     }
 
     /** A workflow entity started, or started again, in this session, which takes its item up. */
-    workflowEntityStarted(facts: Omit<WorkflowEntityFacts, "from">): Promise<WorkflowEntityView> {
+    workflowEntityStarted(
+        start: WorkflowEntityStart,
+        facts: Omit<WorkflowEntityFacts, "from">,
+    ): Promise<WorkflowEntityView> {
         return this.workflowEntity({
             ...facts,
             type: "workflow_entity_started",
+            start,
             directory: path.resolve(facts.directory),
         })
     }

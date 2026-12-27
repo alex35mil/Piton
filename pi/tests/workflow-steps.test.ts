@@ -122,15 +122,19 @@ async function fixture(
         },
         local: { provider: "local", createdAt: "2026-12-01T09:00:00Z" },
     }[tracker]
-    await startEntity(directory, {
-        slug: "example",
-        title: "Example",
-        entity: "task",
-        kind: "refactor",
-        parent: { kind: "none" },
-        branch: { state: "ready", name: "23-example", start: "main", target: "main", source: "generated" },
-        tracker: record,
-    } as EntityStatus)
+    await startEntity(
+        directory,
+        {
+            slug: "example",
+            title: "Example",
+            entity: "task",
+            kind: "refactor",
+            parent: { kind: "none" },
+            branch: { state: "ready", name: "23-example", start: "main", target: "main", source: "generated" },
+            tracker: record,
+        } as EntityStatus,
+        { kind: "new" },
+    )
     const finalReview = () => {
         const round = path.join(directory, "reviews", "final-001")
         fs.mkdirSync(round, { recursive: true })
@@ -260,18 +264,22 @@ describe("workflow step tools", () => {
                 const epicDir = path.join(f.root, ".piton/.local/epics/10-epic")
                 const epicTask = path.join(epicDir, "tasks/23-example")
                 fs.mkdirSync(epicTask, { recursive: true })
-                await startEntity(epicDir, {
-                    slug: "epic",
-                    title: "Epic",
-                    entity: "epic",
-                    base: "main",
-                    tracker: {
-                        provider: "github",
-                        repository,
-                        external: { issueNumber: 10 },
-                        planComment: { state: "unpublished" },
-                    },
-                } as EntityStatus)
+                await startEntity(
+                    epicDir,
+                    {
+                        slug: "epic",
+                        title: "Epic",
+                        entity: "epic",
+                        base: "main",
+                        tracker: {
+                            provider: "github",
+                            repository,
+                            external: { issueNumber: 10 },
+                            planComment: { state: "unpublished" },
+                        },
+                    } as EntityStatus,
+                    { kind: "new" },
+                )
                 await moveEntity(entity, epicTask, {
                     ...entity.status,
                     parent: { kind: "epic", epic: { provider: "github", issueNumber: 10 } },

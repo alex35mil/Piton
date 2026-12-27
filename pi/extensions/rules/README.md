@@ -39,7 +39,7 @@ Use 2-space indentation. Prefer const over let.
 
 ### Path-Scoped Rules
 
-Have a `paths` glob list in YAML frontmatter. Delivered via read tool results when the agent reads a matching file.
+Have a `paths` glob list in YAML frontmatter. Delivered when the agent reads a matching file, or when its first edit of one is blocked.
 
 ```markdown
 ---
@@ -76,13 +76,25 @@ The extension checks the actual projected model context, then confirms visibilit
 
 Edit/write calls are blocked before editor review or mutation while an applicable rule is unseen. A read earlier in the same pre-authored tool batch or script does not unlock the edit. The script must return to the model, which receives the rules before composing further work.
 
-A blocked edit stops the rest of its turn: every later call in the same batch, or later in the same script, is blocked too, except `read`, which is what the refusal asks for. Otherwise a command after the edit (a build, a test, a benchmark) would run on code the edit was meant to change. A call that started before the blocked edit is already running. The next turn starts clean.
+The block queues the path's rules itself, so they reach the model with the batch's results and no separate read is needed. Every other edit in the batch queues its own path's rules too.
+
+A blocked edit stops the rest of its turn: every later call in the same batch, or later in the same script, is blocked too, except `read`, which changes nothing. Otherwise a command after the edit (a build, a test, a benchmark) would run on code the edit was meant to change. A call that started before the blocked edit is already running. The next turn starts clean.
+
+### Held Calls
+
+The refused calls are held with their exact arguments (`held-calls.ts`), each under a number its refusal starts with. Once the model has the rules, it runs the ones they don't change with `run_held_calls`, and sends only the changed ones again. Calls held from a script are also listed in a message after the batch, since a script can drop its calls' errors.
+
+- **Same gates:** a held call goes through edit blocking and the permissions like any other call. If a rule changed since, the call is refused again under the same number and the new version is delivered. `run_held_calls` itself needs no permission.
+- **In order, one at a time:** the run stops at the first call that fails, or after an edit the user left review notes on. Calls that didn't succeed or didn't run stay held.
+- **Changed files:** a held `write` runs only while its file is as it was when the call was refused; otherwise nothing in that run starts. It's checked again right before that write, and a change by then stops the run there. A held `edit` has to match its text anyway.
+- **Lifetime:** held calls are kept in memory until they succeed, the session restarts, or the user navigates its tree. They survive compaction, after which the rules have to be delivered again before they run.
+- **Not held:** calls only the model can make, such as a whole `codemode` script. Their refusal says to send them again.
 
 Rule versions include the source path, patterns, and body. Changed rules require fresh delivery rather than inheriting an older version's visibility, unless the model made the change: a rule file it wrote is seen in its new version, and so is one it edited from a version it had seen. An edit of a version it hadn't seen leaves the new version unseen, since it changed text it didn't know.
 
 ### Compaction
 
-Compaction clears queued, prepared, and visible rule state and persists the reset. The edit blocker re-engages and the next matching read supplies a full reminder. Pre-compaction read metadata cannot restore visibility, even when its text remains in the retained transcript tail.
+Compaction clears queued, prepared, and visible rule state and persists the reset. The edit blocker re-engages, and the next matching read or blocked edit queues the rules again. Pre-compaction read metadata cannot restore visibility, even when its text remains in the retained transcript tail.
 
 ### Branches and Session Replay
 

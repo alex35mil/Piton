@@ -250,8 +250,10 @@ const tests = {
         const tool = (await until(tools, (found) => found.length > 0, "no env tool"))[0];
         const pi = JSON.parse((await c.req("session.tool_output", { session: epic.key, call_id: tool.call_id })).content[0].text);
         const item = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
+        // It goes on with an Epic started before: it stays a session of its own.
         const started = await agentRequest(pi.relay, pi.token, {
             type: "workflow_entity_started",
+            start: "resumed",
             directory: join(ctx.source, ".piton/.local/epics/10-e"),
             owner: { kind: "tracked", item },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -539,6 +541,7 @@ const tests = {
         const item = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
         await agentRequest(pi.relay, pi.token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.source, ".piton/.local/epics/10-e"),
             owner: { kind: "tracked", item },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -577,6 +580,7 @@ const tests = {
         const record = async () => {
             const reply = await agentRequest(pi.relay, pi.token, {
                 type: "workflow_entity_started",
+                start: "new",
                 directory: join(ctx.source, ".piton/.local/epics/10-e"),
                 owner: { kind: "tracked", item },
                 shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -783,6 +787,7 @@ const tests = {
         for (const n of [10, 20]) {
             const started = await agentRequest(pi.relay, pi.token, {
                 type: "workflow_entity_started",
+                start: "new",
                 directory: join(ctx.source, `.piton/.local/epics/${n}-e`),
                 owner: { kind: "tracked", item: item(n) },
                 shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -898,6 +903,7 @@ const tests = {
         // It records Epic #40, as an Epic's workflow tools do; starting #40 then goes to the Epic's chat.
         const epic = await agentRequest(pi.relay, pi.token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.source, ".piton/.local/epics/40-e"),
             owner: { kind: "tracked", item: item(40, "Epic 40") },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -931,6 +937,7 @@ const tests = {
         // Another Epic, started directly with its prompt (`piton start`): the prompt goes to its chat, never listed as a draft.
         const other = await agentRequest(pi.relay, pi.token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.source, ".piton/.local/epics/41-e"),
             owner: { kind: "tracked", item: item(41, "Epic 41") },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -951,6 +958,7 @@ const tests = {
         // own tool, mid-run, the restart waits for the run to end).
         const parent = await agentRequest(pi.relay, pi.token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.source, ".piton/.local/tasks/50-t"),
             owner: { kind: "tracked", item: item(50, "Task 50") },
             shape: { kind: "parent_task", branches: { base: "main", relation: "none" } },
@@ -977,6 +985,107 @@ const tests = {
         c.close();
     },
 
+    async "a session in a worker that starts an Epic, or turns its Task into one, becomes the Epic's chat's"(ctx, d) {
+        const c = viewClient(ctx);
+        const item = (n) => ({ id: `github:o/r#${n}`, reference: `#${n}`, title: `Item ${n}` });
+        const scope = (n) => ({ kind: "parent", source: ctx.source, item: item(n) });
+        const epic = { kind: "epic", branches: { base: "main", relation: "none" } };
+        const task = { kind: "task", branch: { name: "t", start: "main", target: "main" } };
+        // An idle session's pi may restart, closing this channel, before the reply: `null`.
+        const record = async (pi, n, { start, from, revision, shape = epic }) => {
+            const dir = (kind) => join(ctx.source, `.piton/.local/${kind === "epic" ? "epics" : "tasks"}/${n}-x`);
+            const reply = await agentRequest(pi.relay, pi.token, {
+                ...(start ? { type: "workflow_entity_started", start } : { type: "workflow_entity_changed" }),
+                ...(from ? { from: dir(from) } : {}),
+                ...(revision ? { revision } : {}),
+                directory: dir(shape.kind),
+                owner: { kind: "tracked", item: item(n) },
+                shape,
+                workflow: { kind: shape.kind },
+            });
+            assert.ok(reply === null || reply.type === "relations", JSON.stringify(reply));
+            return reply?.workflow_entity.revision;
+        };
+        const inWorker = async (title, more) => {
+            const entry = await liveSession(c, ctx.source, { prompt: "env", title, checkout: "new_worker", ...more });
+            assert.equal(entry.state, "live", JSON.stringify(entry));
+            return { ...entry, pi: await sessionChannel(c, entry.key) };
+        };
+        const listed = async (key) => (await list(c)).sessions.some((s) => s.key === key);
+        const chatOf = async (n) => (await list(c)).chats.find((chat) => chat.scope.item?.id === item(n).id);
+        const workers = () => readdirSync(join(ctx.dir, "Projects/repo.workers")).length;
+        const restarted = (key) =>
+            until(
+                () => readFileSync(join(ctx.dir, "piton.log"), "utf8"),
+                (log) => log.includes(`session ${key}: restarting as its chat's`),
+                "pi didn't restart as the chat's",
+                60000,
+            );
+
+        // An idea discussed in a worker, with gates of its own; and a newer session made for the item it becomes.
+        const planning = await inWorker("An idea");
+        const gates = { plan: true, submit: false, ship: true };
+        await c.req("session.set_gates", { session: planning.key, gates });
+        const newer = await inWorker("Newer", { item: item(10) });
+        await record(planning.pi, 10, { start: "new" });
+        const moved = await until(() => c.req("chat.open", { scope: scope(10) }), (o) => o.session?.key === planning.key, "the session didn't move");
+        assert.equal(chain(ctx, moved.chat).length, 1, "its file is the chain's first link");
+        assert.deepEqual(moved.gates, gates, "what waits for the user is unchanged");
+        assert.equal(moved.models.chosen.kind, "own", JSON.stringify(moved.models));
+        assert.deepEqual(moved.models.chosen.choice.model, { provider: "faux", id: "faux-1" });
+        // One row: the chat, heading its group. The newer session stays a session.
+        const shown = await list(c);
+        assert.ok(!shown.sessions.some((s) => s.key === planning.key), "it left the session list");
+        assert.deepEqual(shown.groups.find((g) => g.chat === moved.chat)?.children, [{ kind: "session", session: newer.key }]);
+        // It goes on in its worker, on the same file, as the chat's.
+        await restarted(planning.key);
+        await idle(c, scope(10));
+        const before = workers();
+        await c.req("chat.send", { chat: moved.chat, message_id: "m", text: "env" });
+        const now = await sessionChannel(c, planning.key, 2);
+        const facts = await agentRequest(now.relay, now.token, { type: "facts" });
+        assert.equal(facts.owner?.chat, moved.chat, JSON.stringify(facts));
+        const after = await idle(c, scope(10));
+        assert.deepEqual([after.session.key, after.session.workspace], [planning.key, planning.workspace]);
+        assert.equal(workers(), before, "no other worker");
+        assert.equal(chain(ctx, moved.chat).length, 1, "the same file");
+        // The worker is the Epic's: deleting it retires the chat.
+        const check = await c.req("worker.delete_check", { path: planning.workspace });
+        assert.equal(check.chat?.chat, moved.chat, JSON.stringify(check));
+        await c.req("worker.delete", { path: planning.workspace, seen: check.seen });
+        await until(() => list(c), (l) => !l.chats.some((chat) => chat.chat === moved.chat), "the chat is still listed");
+
+        // A Task's session that restores an Epic to start its own work stays the Task's.
+        const child = await inWorker("Task 12", { item: item(12) });
+        await record(child.pi, 30, { start: "restored" });
+        assert.ok(await listed(child.key), "restoring an Epic doesn't move a Task's session");
+        assert.equal((await chatOf(30)).session, undefined);
+        // Turned into an Epic itself, its session moves.
+        const revision = await record(child.pi, 12, { start: "new", shape: task });
+        assert.ok(await listed(child.key), "a Task's session is its own");
+        await record(child.pi, 12, { from: "task", revision });
+        const converted = await until(() => c.req("chat.open", { scope: scope(12) }), (o) => o.session?.key === child.key, "the Task's session didn't move");
+        assert.ok(!(await listed(child.key)));
+        assert.equal((await c.req("worker.delete_check", { path: child.workspace })).chat?.chat, converted.chat);
+
+        // A thread stays a thread: the Epic's chat has no session until its first message.
+        const thread = await liveSession(c, ctx.source, { prompt: "env", title: "Thread" });
+        const threadPi = await sessionChannel(c, thread.key);
+        await record(threadPi, 40, { start: "new" });
+        assert.ok(await listed(thread.key), "a thread isn't moved");
+        const used = await chatOf(40);
+        assert.equal(used.session, undefined);
+        // An Epic whose chat was used keeps it: recorded as a Task and as an Epic again, it takes no session.
+        await c.req("chat.send", { chat: used.chat, message_id: "u", text: "hello" });
+        const own = await until(() => c.req("chat.open", { scope: scope(40) }), (o) => o.session?.state === "live", "no session in Epic 40's chat", 60000);
+        const late = await inWorker("Late");
+        const again = await record(late.pi, 40, { from: "epic", revision: 1, shape: task });
+        await record(late.pi, 40, { from: "task", revision: again });
+        assert.ok(await listed(late.key), "a used chat takes no session");
+        assert.equal((await c.req("chat.open", { scope: scope(40) })).session.key, own.session.key);
+        c.close();
+    },
+
     async "a project chat starts sessions the user asked for: each answer, the limit, gates, and placement"(ctx, d) {
         const c = viewClient(ctx);
         const item = (n, title) => ({ id: `github:o/r#${n}`, reference: `#${n}`, title });
@@ -986,6 +1095,7 @@ const tests = {
         const record = (n, title, shape, dir) =>
             agentRequest(rec.relay, rec.token, {
                 type: "workflow_entity_started",
+                start: "new",
                 directory: join(ctx.source, `.piton/.local/${dir}`),
                 owner: { kind: "tracked", item: item(n, title) },
                 shape,
@@ -1040,7 +1150,7 @@ const tests = {
                 shape,
                 workflow: { kind: "feature" },
             });
-        const planned65 = await recordFromChat({ type: "workflow_entity_started" }, task(65));
+        const planned65 = await recordFromChat({ type: "workflow_entity_started", start: "new" }, task(65));
         assert.equal(planned65.type, "relations", JSON.stringify(planned65));
         const splitting = itemStart(65, { gates: { plan: true, ship: false } });
         const asked65 = await question();

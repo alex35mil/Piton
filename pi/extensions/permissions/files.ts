@@ -13,8 +13,9 @@ import type { TSchema } from "typebox"
 import { channel, requestWrite, type ProtectedOutcome, type SessionChannel } from "../__lib/agent.js"
 import { requestApproval, theirReason, type ApprovalRequest } from "../__lib/approval.js"
 import { isProtected } from "../__lib/protected.js"
+import { type FileReviewDetails, isFileReviewDetails } from "../__lib/review-notes.js"
 import { notApproved } from "./approval.js"
-import { EditorChoiceValidator, fileReviewResult, isFileReviewDetails, type FileReviewDetails } from "./review.js"
+import { EditorChoiceValidator, fileReviewResult } from "./review.js"
 
 type FileKind = "edit" | "write"
 // An ask carries its question, a deny the reason returned to the model.

@@ -640,6 +640,7 @@ await runTests({
         const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
         await agentRequest(relay, token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.source, ".piton/.local/epics/10-e"),
             owner: { kind: "tracked", item: epic },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -683,6 +684,7 @@ await runTests({
 
         const epic = await ask({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(local, "epics/10-e"),
             owner: { kind: "tracked", item: item(10) },
             shape: { kind: "epic", branches: { base: "main", umbrella: "10-e", relation: "umbrella" } },
@@ -706,6 +708,7 @@ await runTests({
         assert.deepEqual(planned.workflow_entity.children.map((child) => child.id), ["github:o/r#11"]);
         const task = await ask({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(local, "epics/10-e/tasks/11-t"),
             owner: { kind: "tracked", item: item(11) },
             shape: { kind: "task", branch: { name: "11-t", start: "10-e", target: "10-e" } },
@@ -782,6 +785,7 @@ await runTests({
         const child = { id: "github:o/r#11", reference: "#11", title: "Task 11" };
         await agentRequest(relay, token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.source, ".piton/.local/epics/10-e"),
             owner: { kind: "tracked", item: epic },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -869,6 +873,7 @@ await runTests({
         const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
         const started = await ask({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.source, ".piton/.local/epics/10-e"),
             owner: { kind: "tracked", item: epic },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },

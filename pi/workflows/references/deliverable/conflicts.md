@@ -11,7 +11,7 @@ The branch takes one ordinary merge commit of the target. History isn't rewritte
 
 | Branch | Target | Review tool | Before the merge | After the push |
 | --- | --- | --- | --- | --- |
-| a submitted Task's | its stored target | `review_task` | nothing | the PR comment, then In Review |
+| a submitted Task's | its stored target | `review_task` | nothing | the PR comment, then In Review; nothing after a clean merge |
 | an unsubmitted Task's | its stored target | `review_task` | commit the work locally | nothing: submission pushes it |
 | a parent's umbrella branch | the parent's base | the parent's review tool | `sync_umbrella_branch` | nothing; once submitted, as a submitted Task's |
 
@@ -49,7 +49,9 @@ When the resolution needs a different approach than the approved plan, run `git 
 
 ## Push and record
 
-An unsubmitted Task stops here: the merge stays local, and [submission](./submission.md) pushes it. Return to Execution, or to Self-Review for a final review when the merge changed behavior.
+An unsubmitted Task stops here: the merge stays local, and [submission](./submission.md) pushes it. After a resolution, return to Execution. When the merge changed behavior, set Self-Review for a final review.
+
+**After a clean merge,** only push (step 2). There is no resolution to summarize or record, and the merge left Status and Phase alone. When a correction moved a submitted Task to In Progress, still return it to In Review.
 
 1. **Summarize** the resolution in plain words: it becomes the PR comment. On request, show `git show --remerge-diff <merge>`.
 2. **Push** the branch once, without force, so CI runs once: the stored Task branch with `git push origin <branch>`, or an umbrella branch with `push_umbrella_branch`.

@@ -551,7 +551,7 @@ async function createEntityArtifacts(
     fs.writeFileSync(path.join(absoluteDirectory, "brief.md"), `# Brief\n\n${request}\n`)
     fs.writeFileSync(path.join(absoluteDirectory, LOCAL_NOTES_FILE), "# Notes\n")
     if (input.entity !== "epic") fs.writeFileSync(path.join(absoluteDirectory, LOCAL_PENDING_FILE), "# Pending\n")
-    await startEntity(absoluteDirectory, status)
+    await startEntity(absoluteDirectory, status, { kind: "new" })
 }
 
 export async function resolveDefaultBranch(root: string): Promise<string> {

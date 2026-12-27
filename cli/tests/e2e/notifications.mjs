@@ -265,6 +265,7 @@ async function epicChat(ctx, c) {
     const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
     const recorded = await pi({
         type: "workflow_entity_started",
+        start: "new",
         directory: join(ctx.ws, ".piton/.local/epics/40-e"),
         owner: { kind: "tracked", item },
         shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -380,6 +381,7 @@ const tests = {
         const item = { id: "github:o/r#41", reference: "#41", title: "Task 41" };
         const recorded = await thread({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.ws, ".piton/.local/epics/40-e/tasks/41-t"),
             owner: { kind: "tracked", item },
             shape: { kind: "task", branch: { name: "41-t", start: "main", target: "main" } },
@@ -499,6 +501,7 @@ const tests = {
         const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
         const recorded = await pi({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.ws, ".piton/.local/epics/40-e"),
             owner: { kind: "tracked", item },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
