@@ -22,7 +22,7 @@ export type ScriptCall =
     /** A failure that rejected in the script, which it may have caught. */
     | { kind: "rejected"; name: string; error: string }
 
-/** Native codemode cuts nested-call errors to this length in `details.calls`. */
+/** The most a listed error shows: native codemode's length for nested-call errors in `details.calls`. */
 export const FAILED_CALL_ERROR_CHARS = 500
 /** Failed calls listed with their errors; later ones are named only. */
 export const FAILED_CALLS_SHOWN = 10
@@ -31,8 +31,11 @@ function textOf(result: AgentToolResult<unknown>): string {
     return result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n")
 }
 
+/** `text` cut in its middle: a tool names the failure first, but bash says how a command ended after its output. */
 function truncate(text: string, maxChars: number): string {
-    return text.length > maxChars ? `${text.slice(0, maxChars - 3)}...` : text
+    if (text.length <= maxChars) return text
+    const start = Math.floor((maxChars - 3) / 4)
+    return `${text.slice(0, start)}...${text.slice(start + 3 - maxChars)}`
 }
 
 /**

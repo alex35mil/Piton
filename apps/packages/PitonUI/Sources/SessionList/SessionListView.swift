@@ -88,7 +88,7 @@ struct SessionListView: View {
                 .onChange(of: selection) { _, key in
                     guard let key else { return }
                     actions.sidebar.stop()
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(key) }
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(ProjectRow.id(ofSession: key)) }
                 }
             #endif
         }
@@ -135,7 +135,8 @@ struct SessionListView: View {
     /// right-click and the menu's outline are the card's (a list row's cell was bigger than the card, and took a
     /// right-click beside it), and a group's hairlines run unbroken between rows (the table spaced its cells apart). The
     /// rows are the same; the list-only modifiers on them (`listRow*`, `swipeActions`, `selectionDisabled`, `tag`) do
-    /// nothing in the stack.
+    /// nothing in the stack. A row's only identity is its `ForEach` id: with an `.id` of its own too, the stack keeps the
+    /// old view, never updated, when the row moves into or out of a group.
     @ViewBuilder private func container<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
         #if os(macOS)
             // A plain stack takes no keyboard focus on a click (a `List`'s table did): the prompt box keeps its caret.
@@ -299,7 +300,6 @@ struct SessionListView: View {
         }
         .contextMenu { SessionMenuItems(target: .chat(chat.chat)) }
         .cardMenuPreview(cardShape)
-        .id(RowKey.chat(chat.chat))
     }
 
     /// A session's card, selecting it: a button on the Mac; on touch the native list's row selection (it cancels when
@@ -321,7 +321,6 @@ struct SessionListView: View {
         }
         .contextMenu { SessionMenuItems(target: .session(session.key)) }
         .cardMenuPreview(cardShape)
-        .id(session.key)
     }
 
     /// A project's menu under its `…`: a new session there, and its history.

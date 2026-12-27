@@ -214,7 +214,7 @@ impl std::fmt::Display for Overuse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "its processes used {} of memory, over the limit of {} ([pi.commands] memory_percent); the largest was {} \
+            "its processes used {} of memory, over the limit of {} ([tools.bash] memory_percent); the largest was {} \
              with {}",
             gigabytes(self.usage.bytes),
             gigabytes(self.limit),

@@ -66,6 +66,9 @@ final class RowPlacer {
             let height = place(
                 child, at: CGPoint(x: origin.x + leading, y: origin.y + top), width: inner, into: &parts)
             return top + height + bottom
+        case .trailing(let child, let share):
+            let inner = max((width * share).rounded(), 1)
+            return place(child, at: CGPoint(x: origin.x + width - inner, y: origin.y), width: inner, into: &parts)
         case .card(let id, let look, let padding, let child):
             let index = parts.count
             parts.append(.gapMarker)
@@ -183,7 +186,7 @@ final class RowPlacer {
 
     /// A line's items from its leading edge: fixed items at their size, a truncating one as wide as it is up to
     /// what's left, spacers sharing the rest. When they don't all fit whole, labels with a short text take it first.
-    /// Items are centered on the line.
+    /// Items are centered on the line's first row: beside a label that wraps, an icon or a time stays with its first line.
     func placeLine(_ items: [LineItem], width: CGFloat) -> (height: CGFloat, items: [(item: LineItem, frame: CGRect)]) {
         let spacing = items.dropLast().reduce(CGFloat(0)) { $0 + Self.gap(after: $1, style: style) }
         var items = items
@@ -212,16 +215,34 @@ final class RowPlacer {
         for index in items.indices where Self.fills(items[index]) {
             sizes[index].width += left / CGFloat(fillers)
         }
-        let height = max(sizes.map(\.height).max() ?? 0, 0)
+        let rows = zip(items, sizes).map { Self.firstRow(of: $0, height: $1.height) }
+        let row = rows.max() ?? 0
+        var height: CGFloat = 0
         var x: CGFloat = 0
         var placed: [(LineItem, CGRect)] = []
         for (index, item) in items.enumerated() {
             if index > 0 { x += Self.gap(after: items[index - 1], style: style) }
             let size = sizes[index]
-            placed.append((item, CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height)))
+            let frame = CGRect(x: x, y: (row - rows[index]) / 2, width: size.width, height: size.height)
+            placed.append((item, frame))
+            height = max(height, frame.maxY)
             x += size.width
         }
         return (ceil(height), placed)
+    }
+
+    /// The height of an item's first row: a label's first line, anything else whole.
+    private static func firstRow(of item: LineItem, height: CGFloat) -> CGFloat {
+        switch item {
+        case .label(let text, _, _, _, _):
+            guard text.length > 0, let font = text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont else {
+                return height
+            }
+            return min(RowStyle.lineHeight(font), height)
+        case .badge, .symbol, .robot, .spinner, .dot, .spacer, .hairline, .elapsed, .copy, .menu, .chevron, .link,
+            .marked:
+            return height
+        }
     }
 
     /// The room after `item` on a line: a disclosure's chevron sits `space.xs + 2` from its label

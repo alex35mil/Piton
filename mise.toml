@@ -334,6 +334,48 @@ flag=
 node ../scripts/bounded.mjs 30 -- swift test --filter "IntegrationTests${usage_filter:+.*$usage_filter}" $flag
 """
 
+[tasks."apps:render"]
+description = "Draw the apps' screens from fixed data to PNGs, after clicks and keys, with nothing shown; without a screen, list them (docs/development.md)"
+dir = "apps"
+depends = ["cli:build"]
+usage = '''
+arg "[screens]" var=#true help="Screens by name; a group is `settings/`"
+flag "--layout <layout>" var=#true help="mac or phone (the Mac build at a phone's width); every one the screen has unless set"
+flag "--appearance <appearance>" var=#true help="light or dark; both unless set"
+flag "--size <size>" help="The window's size in points, as in 1000x700, instead of the screen's own"
+flag "--do <step>" var=#true help="A step done to the screen first, repeated for several: `click Send`, `click 120,40`, `double-click`, `right-click`, `hover`, `scroll 200`, `key command+k`, `type hello`, `wait 300`, `shot name`"
+flag "--elements" help="Also list what's on screen: each element's role, label, value, and place"
+flag "--out <dir>" help="Where the PNGs go, from the repository's root" default="apps/.build/renders"
+'''
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+flag=
+[ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flag=--disable-sandbox
+log=$(mktemp "${TMPDIR:-/tmp}/piton-render-build.XXXXXX")
+trap 'rm -f "$log"' EXIT
+swift build --product piton-render $flag >"$log" 2>&1 || { cat "$log" >&2; exit 1; }
+args=(--out "${usage_out?}")
+[ -z "${usage_size:-}" ] || args+=(--size "$usage_size")
+[ "${usage_elements:-false}" != true ] || args+=(--elements)
+# A repeated value arrives space-separated, each shell-quoted.
+add() {
+  [ -n "$2" ] || return 0
+  eval "values=($2)"
+  for value in "${values[@]}"; do
+    [ -z "$1" ] || args+=("$1")
+    args+=("$value")
+  done
+}
+add --layout "${usage_layout:-}"
+add --appearance "${usage_appearance:-}"
+add --do "${usage_do:-}"
+add "" "${usage_screens:-}"
+cd "{{config_root}}"
+# A step can hold the app (a system panel): it ends by itself.
+node scripts/bounded.mjs 30 --idle 1 -- apps/.build/debug/piton-render "${args[@]}"
+"""
+
 [tasks."apps:bench"]
 description = "Measure the conversation's CPU and main-thread cost in the Mac app's window (docs/development.md)"
 dir = "apps"
@@ -480,12 +522,12 @@ echo "uploaded build $build ($(git rev-parse --short HEAD)); TestFlight shows it
 description = "Format Swift sources (swift-format from the Xcode toolchain, config in .swift-format)"
 dir = "apps"
 # Piton's own sources: the vendored Mermaid renderer and ElkSwift keep their upstream style (only Mermaid's tests are ours).
-run = "swift format --in-place --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/Mermaid/Tests ios macos"
+run = "swift format --in-place --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/PitonRender packages/Mermaid/Tests ios macos"
 
 [tasks."apps:lint"]
 description = "Check Swift formatting without changing files"
 dir = "apps"
-run = "swift format lint --strict --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/Mermaid/Tests ios macos"
+run = "swift format lint --strict --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/PitonRender packages/Mermaid/Tests ios macos"
 
 # Neovim plugin (nvim/): no user configuration or installed plugin dependencies in tests.
 

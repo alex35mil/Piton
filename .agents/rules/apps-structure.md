@@ -91,6 +91,12 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
 - **PitonBench** (`apps/packages/PitonBench/`): development tools that are never part of an app. `Fixture/` (the
   `PitonBenchFixture` target: the fixed long conversation, which PitonKit's tests also use) and `Bench/` (the
   `piton-bench` executable, `mise run apps:bench`). It uses PitonUI's public API only.
+- **PitonRender** (`apps/packages/PitonRender/`): the `piton-render` executable (`mise run apps:render`), a development tool
+  that draws the app's screens from fixed data and drives them; never part of an app. `Screens/` has the prepared screens
+  (`Screen`), one file per feature; `Fixtures/` the in-process daemon and its data; `Stage/` the process as AppKit sees it
+  (`RenderApp`, `SwappedAppKit`), the window, its elements and focus, and the driver; `Command/` the arguments, the steps,
+  and the run. It uses PitonKit's and PitonUI's internals with `@testable import`, so nothing becomes public for it. Its
+  tests run it as a process of its own.
 - **New code** goes in its feature's folder in each package. A new feature gets the same folder name in both. A file
   at a package's `Sources/` root is only the package's entry (`RootView.swift`).
 - **One name per concept per layer.** The model in PitonKit takes the concept's name (`NewSessionFlow`). A PitonUI type

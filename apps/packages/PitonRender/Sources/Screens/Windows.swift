@@ -1,0 +1,40 @@
+import PitonKit
+import SwiftUI
+
+@testable import PitonUI
+
+private let windowSize = ScreenSizes.mac(1280, 800)
+
+/// The Mac app's window (`RootView`) on `session`.
+private func window(
+    _ name: String, _ about: String, session: SessionKey? = nil, data: FixtureData = Fixtures.app(),
+    steps: [String] = []
+) -> Screen {
+    Screen("window/\(name)", about, windowSize, chrome: .window, data: data, steps: steps) {
+        RootView(store: $0.store, initialSession: session)
+    }
+}
+
+/// The Mac's whole window, and what opens over it.
+let windowScreens: [Screen] = [
+    window("idle", "A finished turn, with every widget", session: Fixtures.Session.idle),
+    window("working", "A tool running, and a queued message", session: Fixtures.Session.working),
+    window("question", "A question over the prompt box", session: Fixtures.Session.asking),
+    window("stopped", "A stopped session", session: Fixtures.Session.stopped),
+    window("failed", "A first run that failed", session: Fixtures.Session.failed),
+    window("creating", "A session starting", session: Fixtures.Session.creating),
+    window("none", "No session selected"),
+    window("first", "Nothing started yet", data: Fixtures.nothing),
+    window("palette", "The command palette", session: Fixtures.Session.idle, steps: ["key command+p"]),
+    window("session-picker", "The session picker", session: Fixtures.Session.idle, steps: ["key command+t"]),
+    window("session-actions", "A session's actions", session: Fixtures.Session.idle, steps: ["key command+k"]),
+    window("project-picker", "New Session's projects", session: Fixtures.Session.idle, steps: ["key command+n"]),
+    window(
+        "new-session", "A new session's prompt", session: Fixtures.Session.idle, steps: ["key shift+command+n"]),
+    window("chat", "The project's chat, floating", session: Fixtures.Session.idle, steps: ["key command+j"]),
+    window("explorer", "The checkout's files", session: Fixtures.Session.idle, steps: ["key command+e"]),
+    window(
+        "file", "A file, over the whole window", session: Fixtures.Session.idle,
+        steps: ["key command+e", "type Row.swift", "key return"]),
+    window("changes", "The checkout's changes", session: Fixtures.Session.idle, steps: ["key command+d"]),
+]

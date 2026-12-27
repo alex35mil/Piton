@@ -46,7 +46,7 @@ extension RowBuilder {
             )
             : nil
         return .card(
-            "summary", CardLook(fill: style.raised.withAlphaComponent(0.6), border: nil), padding: style.space.m,
+            "summary", CardLook(fill: style.raised.withAlphaComponent(0.6)), padding: style.space.m,
             .column([fold, body], spacing: spacing))
     }
 
@@ -141,7 +141,7 @@ extension RowBuilder {
             }
         }
         return .card(
-            "carried", CardLook(fill: style.raised.withAlphaComponent(0.6), border: nil), padding: style.space.m,
+            "carried", CardLook(fill: style.raised.withAlphaComponent(0.6)), padding: style.space.m,
             .stack(parts, spacing: style.space.s))
     }
 
@@ -211,7 +211,7 @@ extension RowBuilder {
                     }
                 }
                 return RowNode.card(
-                    id, CardLook(fill: style.raised.withAlphaComponent(0.6), border: nil), padding: style.space.m,
+                    id, CardLook(fill: style.raised.withAlphaComponent(0.6)), padding: style.space.m,
                     .stack(
                         [
                             .line("\(id).header", line),

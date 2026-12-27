@@ -12,8 +12,12 @@ import SwiftUI
 struct WindowHeader<Content: View>: View {
     var trafficLights = false
     var toggle = false
+    /// Whether it keeps what's under it apart (`space.s`): the main window's columns, which scroll right under the row.
+    /// The room is the row's own, so it drags the window too.
+    var roomBelow = false
     @ViewBuilder var content: () -> Content
     @Environment(\.sidebarToggle) private var sidebarToggle
+    @Environment(\.theme) private var theme
     #if os(macOS)
         @State private var clicks = DoubleClick()
     #endif
@@ -31,6 +35,7 @@ struct WindowHeader<Content: View>: View {
             }
         }
         .frame(height: Self.height)
+        .padding(.bottom, roomBelow ? theme.space.s : 0)
         .frame(maxWidth: .infinity)
         // Its controls take clicks, never keyboard focus: the window opened with the sidebar's toggle focused (a ring
         // around it). Each has its key (New Session's, the sidebar's) or the menu its glyph opens.

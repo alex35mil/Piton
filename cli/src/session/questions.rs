@@ -1032,6 +1032,7 @@ mod tests {
                 user: User("pi".into()),
                 to,
                 reply,
+                _hold: network::Holds::default().hold(),
             }],
         });
         (ask, verdict)

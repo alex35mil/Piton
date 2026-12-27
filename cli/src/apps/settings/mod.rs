@@ -1377,15 +1377,29 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.stop.kill_after),
     )
     .described("Time to exit after SIGTERM, before SIGKILL"),
+    project(
+        "tools.bash.timeout",
+        at(Pi, "Bash Tool"),
+        "Time Limit",
+        ValueType::Duration { never: true },
+        |_| json!(crate::config::tables::bash::DEFAULT_TIMEOUT),
+    )
+    .described(
+        "For an agent's command, unless the agent gives it another. Over it, the command is stopped. A repository can \
+         set its own",
+    ),
     host(
-        "pi.commands.memory_percent",
-        at(Pi, "Commands"),
+        "tools.bash.memory_percent",
+        at(Pi, "Bash Tool"),
         "Memory Limit",
         PERCENT,
         Live,
-        |c| json!(c.command_memory_percent),
+        |c| json!(c.bash_memory_percent),
     )
-    .described("Of this Mac's memory, for one command and everything it starts. Over it, the command is stopped"),
+    .described(
+        "Of this Mac's memory, for one command, your own ! commands included, and everything it starts. Over it, the \
+         command is stopped",
+    ),
     // Integrations
     host(
         "integrations.mise.enabled",
@@ -1963,6 +1977,7 @@ fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Resul
     let sandbox = project.sandbox.map_err(|e| e.to_string())?;
     let workers = project.workers.map_err(|e| e.to_string())?;
     let chats = project.chats.map_err(|e| e.to_string())?;
+    let tools = project.tools.map_err(|e| e.to_string())?;
     let mut workflows = json!({ "branches": file_value(&project.branches.map_err(|e| e.to_string())?) });
     workflows["enabled"] = match project.workflows.map_err(|e| e.to_string())? {
         crate::config::Workflows::On => json!(true),
@@ -2002,6 +2017,7 @@ fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Resul
         "sandbox": sandbox_value,
         "workers": file_value(&workers),
         "chats": file_value(&chats),
+        "tools": { "bash": { "timeout": tools.bash.timeout } },
         "workflows": workflows,
         "sessions": sessions_value,
         "models": {"profiles": defaults.profiles},

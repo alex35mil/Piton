@@ -6,7 +6,7 @@
     @testable import PitonKit
     @testable import PitonUI
 
-    /// The Environment widget's MCP servers: how tall each form is says what it shows, and pictures for a look by eye.
+    /// The Environment widget's MCP servers: how tall each form is says what it shows. For a look: `mise run apps:render widgets/`.
     @MainActor
     struct EnvironmentWidgetTests {
         private let actions = ActionHandler(
@@ -33,9 +33,9 @@
         private let off = #"{"name":"old-notes","state":{"kind":"off"}}"#
 
         private func show(
-            _ environment: SessionContext.Environment, extended: Bool, dark: Bool = true
+            _ environment: SessionContext.Environment, extended: Bool
         ) async -> NSHostingView<AnyView> {
-            let theme = Theme(Theme.builtIn, appearance: dark ? .dark : .light)
+            let theme = Theme(Theme.builtIn, appearance: .dark)
             let host = NSHostingView(
                 rootView: AnyView(
                     EnvironmentWidget(environment: environment, act: { _, _ in }, extended: .constant(extended))
@@ -48,7 +48,7 @@
                 contentRect: CGRect(x: 0, y: 0, width: 324, height: 700), styleMask: [.titled], backing: .buffered,
                 defer: false)
             window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.appearance = NSAppearance(named: .darkAqua)
             window.contentView = host
             for _ in 0..<5 {
                 host.layoutSubtreeIfNeeded()
@@ -194,35 +194,6 @@
         @Test func tagsShareTheRoomLeft() {
             #expect(PitonFillRow.widths([60, 20, 40], room: 150) == [70, 30, 50])
             #expect(PitonFillRow.widths([60, 20, 40], room: 60) == [30, 10, 20])
-        }
-
-        /// Written only when asked for: `PITON_WIDGET_SHOTS=<folder>`.
-        @Test(.enabled(if: ProcessInfo.processInfo.environment["PITON_WIDGET_SHOTS"] != nil))
-        func pictures() async throws {
-            let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PITON_WIDGET_SHOTS"]!)
-            let shots: [(String, String)] = [
-                ("fine", [connected("github"), connected("piton"), connected("slack")].joined(separator: ",")),
-                ("failed", [failed("github"), connected("piton"), connected("slack")].joined(separator: ",")),
-                ("several", [failed("github"), failed("linear"), connected("piton"), signIn].joined(separator: ",")),
-                ("many", [failed("a"), failed("linear-dev"), failed("wakes-up"), signIn].joined(separator: ",")),
-                (
-                    "names",
-                    [failed("linear-dev"), signIn, failed("a-server-with-a-long-name")].joined(separator: ",")
-                ),
-                ("off", [connected("github"), off, connected("piton")].joined(separator: ",")),
-            ]
-            for (name, servers) in shots {
-                for extended in [false, true] {
-                    for dark in [true, false] {
-                        let host = await show(try environment(servers), extended: extended, dark: dark)
-                        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                        host.cacheDisplay(in: host.bounds, to: rep)
-                        let png = try #require(rep.representation(using: .png, properties: [:]))
-                        let file = "\(name)-\(extended ? "extended" : "default")-\(dark ? "dark" : "light").png"
-                        try png.write(to: folder.appending(path: file))
-                    }
-                }
-            }
         }
     }
 #endif

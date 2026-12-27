@@ -229,7 +229,7 @@ struct CodeBlockLook: Equatable {
         dim = theme.platformColor("color.text.tertiary")
         success = theme.platformColor("color.success.fg")
         toast = theme.number("toast.duration")
-        fill = theme.resolvedColor("color.surface.base")
+        fill = theme.resolvedColor("color.surface.raised")
         line = theme.resolvedColor("color.border")
         border = theme.borderWidth
         shape = PitonShape(.m, in: theme)
@@ -245,20 +245,12 @@ struct CodeBlockLook: Equatable {
         return ceil(header + border + self.code.height(lines: lines) + pad * 2)
     }
 
-    /// Its panel: the theme's shape filled with the base color, outlined, with the divider under the header. The divider
-    /// stops inside the outline: the line color is translucent, so a crossing would draw darker.
+    /// Its panel: the theme's shape, read by its raised fill, without an outline, with the divider under the header.
     func drawPanel(in rect: CGRect, context: CGContext) {
-        let path = shape.inset(by: border / 2).path(in: rect).cgPath
-        context.addPath(path)
+        context.addPath(shape.path(in: rect).cgPath)
         context.setFillColor(fill)
         context.fillPath()
-        context.addPath(path)
-        context.setStrokeColor(line)
-        context.setLineWidth(border)
-        context.strokePath()
         context.setFillColor(line)
-        context.fill(
-            CGRect(x: rect.minX + border, y: rect.minY + header, width: max(rect.width - border * 2, 0), height: border)
-        )
+        context.fill(CGRect(x: rect.minX, y: rect.minY + header, width: rect.width, height: border))
     }
 }

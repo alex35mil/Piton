@@ -231,8 +231,11 @@ public struct RootView: View {
         // watched while the iPad shows the settings, so switching back finds it current. A live session's view is watched,
         // or a stopped one's file: a draft is watched once it goes live, and one that stops or resumes is watched anew.
         // The floating panel's session and the search view's are watched beside the selection (the store counts screens, so
-        // the same session on two is one watch).
-        .onChange(of: actions.watchedConversations, initial: true) { old, new in actions.watch(new, after: old) }
+        // the same session on two is one watch). The first call has the same as both: a window opened on a session that's
+        // loaded already, with nothing to let go.
+        .onChange(of: actions.watchedConversations, initial: true) { old, new in
+            actions.watch(new, after: old == new ? [] : old)
+        }
         .onChange(of: actions.floatingListing) { old, new in actions.floatingListingChanged(from: old, to: new) }
         .onChange(of: onScreen, initial: true) { _, session in store.presence.shows = session }
         // A closed window, or a tab in front of this one, shows none.
@@ -279,7 +282,7 @@ public struct RootView: View {
     #if os(macOS)
         /// The sidebar's top row: the traffic lights' room, then the sidebar's toggle and New Session at its trailing end.
         private var sidebarHeader: some View {
-            WindowHeader(trafficLights: true) {
+            WindowHeader(trafficLights: true, roomBelow: true) {
                 Spacer(minLength: 0)
                 Button("New Session", systemImage: "plus") { actions.perform(.startSession, on: Self.listPath) }
                     .buttonStyle(PitonButton(.glyph, role: .quiet))
