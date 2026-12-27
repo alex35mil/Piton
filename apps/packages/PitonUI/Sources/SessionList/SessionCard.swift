@@ -3,8 +3,9 @@ import SwiftUI
 
 /// A session in the session list, as a tile: in its normal form where it runs and its state, its title, then its item,
 /// runtime, and clients, with the draft mark and last activity on the right, and a bell on its corner while it's unread; in its compact form one line
-/// (`[workspace.session_list] cards`). A flagged one says what its flag does on a line of its own at the bottom
-/// (`FlagLine`), two lines at most in the normal form and one in the others. Where it runs is an uppercase label, like its state across from it. A thread is always
+/// (`[workspace.session_list] cards`). A flag's badge and note take the clients' place in the normal form, so the card
+/// isn't taller; in the compact form the badge ends the title's line, with the note under it; a thread has both on a line
+/// under its own (`FlagLine`). Where it runs is an uppercase label, like its state across from it. A thread is always
 /// one line, as the chat's row it sits under: its title, then the draft and host marks, its status dot, and when it
 /// last moved. Selection is the tile's leading accent bar, nothing else.
 struct SessionCard: View {
@@ -32,9 +33,10 @@ struct SessionCard: View {
             switch form {
             case .normal: normal
             case .compact: compact
-            case .thread: thread
+            case .thread:
+                thread
+                if let flag = session.flag { FlagLine(flag: flag) }
             }
-            if let flag = session.flag { FlagLine(flag: flag, lines: flagLines) }
         }
         .padding(.vertical, padding.vertical)
         .padding(.leading, padding.leading)
@@ -60,15 +62,21 @@ struct SessionCard: View {
                 .lineLimit(1)
             HStack(spacing: theme.space.s + 2) {
                 if let reference = session.item?.reference {
-                    Text(reference)
+                    Text(reference).fixedSize()
                 }
                 RuntimeMark(runtime: session.runtime)
-                if let clients = session.live?.clients, clients > 0 {
+                if let flag = session.flag {
+                    // Close to both: a separator, not an item of its own.
+                    if session.item?.reference != nil {
+                        Text(verbatim: "\u{00b7}").padding(.horizontal, -theme.space.xs)
+                    }
+                    FlagLine(flag: flag).keepsLineHeight()
+                } else if let clients = session.live?.clients, clients > 0 {
                     ClientsMark(count: clients)
                 }
-                Spacer(minLength: theme.space.s)
+                Spacer(minLength: session.flag == nil ? theme.space.s : 0)
                 if session.draft != nil { DraftMark() }
-                if let at = session.messageAt { LastMessage(at: at) }
+                if let at = session.messageAt { LastMessage(at: at).fixedSize() }
             }
             .foregroundStyle(theme.dim)
             .marksKeepLineHeight()
@@ -77,17 +85,29 @@ struct SessionCard: View {
         }
     }
 
-    private var compact: some View {
+    @ViewBuilder private var compact: some View {
         HStack(spacing: theme.space.s) {
             StatusDot(state: session.state)
             Text(session.displayTitle)
                 .font(typography.content(.sessionCardTitle))
                 .foregroundStyle(session.isStopped ? theme.secondary : theme.text)
                 .lineLimit(1)
+                .frame(
+                    minWidth: session.flag == nil ? nil : typography.points(.sessionCardTitle) * 4, alignment: .leading)
             Spacer(minLength: 0)
             if session.draft != nil { DraftMark().font(typography.data(.caption)) }
+            if let flag = session.flag {
+                FlagBadge(flag: flag, form: .short)
+                    .keepsLineHeight()
+                    .pitonTooltip(flag.text, tap: .containerTaps)
+                    // The title gives way first, down to a few letters.
+                    .layoutPriority(1)
+            }
         }
         .marksKeepLineHeight()
+        if let flag = session.flag, flag.summary != nil {
+            FlagSummary(flag: flag).pitonTooltip(flag.text, tap: .containerTaps)
+        }
     }
 
     /// A chat's row's layout (`ChatRow`): the title gives way first; the dot only while there's something to show
@@ -112,13 +132,6 @@ struct SessionCard: View {
             .font(typography.data(.caption))
         }
         .marksKeepLineHeight()
-    }
-
-    private var flagLines: Int {
-        switch form {
-        case .normal: 2
-        case .compact, .thread: 1
-        }
     }
 
     private var padding: (vertical: CGFloat, leading: CGFloat, trailing: CGFloat) {
@@ -197,6 +210,11 @@ private struct CardMark: View {
 }
 
 extension View {
+    /// Something taller than a card's line (a badge) drawn on it without making it taller, as `CardMark` is.
+    fileprivate func keepsLineHeight() -> some View {
+        fixedSize(horizontal: false, vertical: true).frame(height: 0)
+    }
+
     /// A card's line as tall as one line of its text, with or without marks (`CardMark`) or text in it: a hidden line
     /// of text under it sets the height (a background wouldn't: it never sizes its view).
     fileprivate func marksKeepLineHeight() -> some View {

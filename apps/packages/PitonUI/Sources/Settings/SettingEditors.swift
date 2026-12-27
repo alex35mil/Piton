@@ -10,7 +10,9 @@ struct SettingEditor: View {
     let setting: Setting
 
     var body: some View {
-        if let entries = SettingEntries(setting) {
+        if let flags = FlagEntries(setting, order: store.daemon?.setting(.host, FlagEntries.orderKey)?.value) {
+            FlagsEditor(store: store, setting: setting, flags: flags)
+        } else if let entries = SettingEntries(setting) {
             EntriesEditor(store: store, setting: setting, entries: entries)
         } else {
             switch setting.valueType {
@@ -32,8 +34,6 @@ private struct EntriesEditor: View {
     let store: Store
     let setting: Setting
     let entries: SettingEntries
-    /// The color of the flag being added.
-    @State private var draftColor: String?
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -82,31 +82,9 @@ private struct EntriesEditor: View {
                 },
                 add: .draft(placeholder: "Name", commit: { send(entries.add($0)) }, cancel: {}),
                 scoped: true)
-        case .flags(let colors):
-            let first = colors.first?.name ?? ""
-            PitonListEditor(
-                setting.title, description: setting.description,
-                rows: entries.rows.map { row in
-                    EditorRow(
-                        id: row.id, text: row.flagName, notes: notes(row), muted: row.isOverridden,
-                        name: .field(rename: { await apply(entries.rename(row, to: $0)) }),
-                        trailing: .selects(
-                            [
-                                colorSelect(
-                                    colors,
-                                    Binding(get: { row.flagColor }, set: { send(entries.setColor(row, to: $0)) }))
-                            ], value: colors.title(row.flagColor)),
-                        scope: scope(row), remove: { send(entries.remove(row)) })
-                },
-                add: .draft(
-                    placeholder: "On Hold",
-                    selects: [colorSelect(colors, Binding(get: { draftColor ?? first }, set: { draftColor = $0 }))],
-                    commit: { name in
-                        send(entries.add(name, value: draftColor ?? first))
-                        draftColor = nil
-                    },
-                    cancel: { draftColor = nil }),
-                scoped: true)
+        case .flags:
+            // `FlagsEditor`'s.
+            EmptyView()
         case .choices:
             PitonListEditor(
                 setting.title, description: setting.description,
@@ -127,13 +105,6 @@ private struct EntriesEditor: View {
                         }),
                 scoped: true)
         }
-    }
-
-    /// A flag's color, by its name: the theme's own shade of it is what shows.
-    private func colorSelect(_ colors: [SettingChoice], _ color: Binding<String>) -> SettingSelect {
-        SettingSelect(
-            selection: color, options: colors.map { SelectOption(value: $0.name, title: $0.title) },
-            label: colors.title(color.wrappedValue))
     }
 
     /// Why a row isn't (wholly) in effect.

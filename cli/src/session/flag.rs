@@ -1,11 +1,13 @@
-//! A session's flag: the user's own mark for "come back to this", with an optional one-line note saying why. It stays
-//! until they clear it, whatever happens in the session, and the agent never sees it. Its kind is Piton's (Flagged) or
-//! one the user added (`[sessions.flags]` in the host file), each with a name and a color. A session keeps its kind's
-//! key ([`KeptFlag`], `state/flags.rs`); its name and color are read from the kinds each time ([`FlagKinds::shown`]), so
-//! renaming or recoloring a kind shows on every session that has it, and one whose kind is gone is plain Flagged.
+//! A session's flag: the user's own mark for "come back to this", with an optional note saying why. It stays until they
+//! clear it, whatever happens in the session, and the agent never sees it. Its kind is one of Piton's defaults or one the
+//! user added (`[sessions.flags]` in the host file), each with a name and a color; the user may change or remove any of
+//! them. A session keeps its kind's key ([`KeptFlag`], `state/flags.rs`); its name and color are read from the kinds each
+//! time ([`FlagKinds::shown`]), so renaming or recoloring a kind shows on every session that has it, and one whose kind is
+//! gone keeps its key and its note, and shows neither name nor color.
 
-use std::{collections::BTreeMap, fmt};
+use std::fmt;
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Choice;
@@ -16,19 +18,11 @@ use crate::config::Choice;
 #[serde(transparent)]
 pub struct FlagKey(String);
 
-/// The key of Piton's own kind.
-const FLAGGED: &str = "flagged";
-
 impl FlagKey {
     /// The longest one.
     const MAX: usize = 48;
     /// What one is, for the schemas.
     pub const PATTERN: &'static str = "[a-z0-9][a-z0-9_-]*";
-
-    /// Piton's own kind, Flagged.
-    pub fn flagged() -> Self {
-        FlagKey(FLAGGED.into())
-    }
 
     pub fn as_str(&self) -> &str {
         &self.0
@@ -38,7 +32,7 @@ impl FlagKey {
     pub fn named(name: &str, taken: impl Fn(&FlagKey) -> bool) -> Self {
         let slug = crate::project::name::slug(name);
         let base = slug.as_ref().map_or("flag", |slug| slug.as_str()).replace('-', "_");
-        let free = |key: &FlagKey| key.as_str() != FLAGGED && !taken(key);
+        let free = |key: &FlagKey| !DEFAULTS.iter().any(|default| default.key == key.as_str()) && !taken(key);
         let first = FlagKey(base.clone());
         if free(&first) {
             return first;
@@ -118,41 +112,186 @@ impl FlagColor {
     pub const CHOICES: [Choice; 7] = Choice::plain_all(["red", "orange", "yellow", "green", "blue", "purple", "gray"]);
 }
 
-/// A kind the user added, as the file writes it: `on_hold = { name = "On Hold", color = "yellow" }`.
+/// Where Switch Session lists the sessions with a flag, after the unread ones.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FlagPriority {
+    /// Before every other one.
+    High,
+    /// Where they'd be without a flag.
+    #[default]
+    Normal,
+    /// After every other one.
+    Low,
+}
+
+impl FlagPriority {
+    /// Each as Settings offers it.
+    pub const CHOICES: [Choice; 3] = Choice::plain_all(["high", "normal", "low"]);
+}
+
+/// A kind of flag, as the file writes it: `blocked = { name = "Blocked by Someone", short = "Blocked", color = "red" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FlagKind {
     /// What the apps call it: `On Hold`.
     pub name: String,
+    /// What lists call it, where there's little room: `Hold`. Without it, they use the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short: Option<String>,
     /// Its color: `red`, `orange`, `yellow`, `green`, `blue`, `purple`, or `gray`, as the theme draws it.
     pub color: FlagColor,
+    /// Where Switch Session lists the sessions with it: `high`, before every other but the unread; `normal`, where they'd
+    /// be without it; or `low`, after every other. Default: a default flag's own, else `normal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<FlagPriority>,
 }
 
 impl FlagKind {
     /// The longest name.
     const MAX_NAME: usize = 40;
+    /// The longest short name.
+    const MAX_SHORT: usize = 16;
 
     /// Why it can't be used, if it can't.
     pub fn check(&self) -> Result<(), String> {
-        let name = &self.name;
-        match name.trim() == name
-            && !name.is_empty()
-            && name.chars().count() <= Self::MAX_NAME
-            && !name.contains(char::is_control)
-        {
-            true => Ok(()),
-            false => Err(format!(
+        let shown = |text: &str, max: usize| {
+            text.trim() == text && !text.is_empty() && text.chars().count() <= max && !text.contains(char::is_control)
+        };
+        if !shown(&self.name, Self::MAX_NAME) {
+            return Err(format!(
                 "a flag's name is 1 to {} characters on one line",
                 Self::MAX_NAME
+            ));
+        }
+        match self.short.as_deref().is_none_or(|short| shown(short, Self::MAX_SHORT)) {
+            true => Ok(()),
+            false => Err(format!(
+                "a flag's short name is 1 to {} characters on one line",
+                Self::MAX_SHORT
             )),
         }
     }
 }
 
-/// Every kind of flag there is: Piton's Flagged, and the user's by key.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// An entry of `[sessions.flags]`: a kind the user adds or changes, or `false` for one there isn't.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlagSetting {
+    Kind(FlagKind),
+    Off,
+}
+
+impl FlagSetting {
+    pub fn check(&self) -> Result<(), String> {
+        match self {
+            FlagSetting::Kind(kind) => kind.check(),
+            FlagSetting::Off => Ok(()),
+        }
+    }
+}
+
+impl Serialize for FlagSetting {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            FlagSetting::Kind(kind) => kind.serialize(serializer),
+            FlagSetting::Off => serializer.serialize_bool(false),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for FlagSetting {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = FlagSetting;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a flag's name and color, or false to remove it")
+            }
+
+            fn visit_bool<E: serde::de::Error>(self, on: bool) -> Result<FlagSetting, E> {
+                match on {
+                    false => Ok(FlagSetting::Off),
+                    true => Err(E::custom(
+                        "true isn't a flag: give its name and color, or false to remove it",
+                    )),
+                }
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<FlagSetting, A::Error> {
+                FlagKind::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(FlagSetting::Kind)
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl schemars::JsonSchema for FlagSetting {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "FlagSetting".into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let kind = generator.subschema_for::<FlagKind>();
+        schemars::json_schema!({
+            "description": "A flag, or `false` to remove one.",
+            "anyOf": [kind, { "const": false, "description": "Removes the flag." }]
+        })
+    }
+}
+
+/// A kind there is until the user changes or removes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DefaultKind {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub color: FlagColor,
+    pub priority: FlagPriority,
+}
+
+/// The kinds to start with, each named for what the session needs of the user, the most pressing first: their answer, a
+/// look at what's done, an eye on what's in use, or nothing until something else happens.
+pub const DEFAULTS: [DefaultKind; 4] = [
+    DefaultKind {
+        key: "needs_decision",
+        name: "Needs Decision",
+        color: FlagColor::Orange,
+        priority: FlagPriority::High,
+    },
+    DefaultKind {
+        key: "needs_review",
+        name: "Needs Review",
+        color: FlagColor::Purple,
+        priority: FlagPriority::High,
+    },
+    DefaultKind {
+        key: "monitoring",
+        name: "Monitoring",
+        color: FlagColor::Blue,
+        priority: FlagPriority::Normal,
+    },
+    DefaultKind {
+        key: "on_hold",
+        name: "On Hold",
+        color: FlagColor::Gray,
+        priority: FlagPriority::Low,
+    },
+];
+
+impl DefaultKind {
+    fn kind(&self) -> FlagKind {
+        FlagKind {
+            name: self.name.into(),
+            short: None,
+            color: self.color,
+            priority: Some(self.priority),
+        }
+    }
+}
+
+/// Every kind of flag there is: the defaults, each as the file changes it, then the user's in the file's order.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlagKinds {
-    own: BTreeMap<FlagKey, FlagKind>,
+    kinds: IndexMap<FlagKey, FlagKind>,
 }
 
 /// A kind as the apps offer it.
@@ -163,62 +302,83 @@ pub struct OfferedKind {
     pub kind: FlagKind,
 }
 
+impl Default for FlagKinds {
+    fn default() -> Self {
+        Self::new(IndexMap::new())
+    }
+}
+
 impl FlagKinds {
-    /// The user's kinds as the file has them. Refuses a name that can't be shown, and Piton's own key.
-    pub fn check(own: &BTreeMap<FlagKey, FlagKind>) -> Result<(), String> {
-        own.iter().try_for_each(|(key, kind)| match key.as_str() {
-            FLAGGED => Err(format!(
-                "sessions.flags.{FLAGGED} is Piton's own flag; add yours under another key"
-            )),
-            _ => kind.check().map_err(|reason| format!("sessions.flags.{key}: {reason}")),
+    /// The entries as the file has them. Refuses a name that can't be shown.
+    pub fn check(settings: &IndexMap<FlagKey, FlagSetting>) -> Result<(), String> {
+        settings.iter().try_for_each(|(key, setting)| {
+            setting
+                .check()
+                .map_err(|reason| format!("sessions.flags.{key}: {reason}"))
         })
     }
 
-    pub fn new(own: BTreeMap<FlagKey, FlagKind>) -> Self {
-        Self { own }
-    }
-
-    fn flagged() -> OfferedKind {
-        OfferedKind {
-            key: FlagKey::flagged(),
-            kind: FlagKind {
-                name: "Flagged".into(),
-                color: FlagColor::Orange,
-            },
+    pub fn new(settings: IndexMap<FlagKey, FlagSetting>) -> Self {
+        let mut kinds: IndexMap<FlagKey, FlagKind> = DEFAULTS
+            .iter()
+            .map(|default| (FlagKey(default.key.into()), default.kind()))
+            .collect();
+        for (key, setting) in settings {
+            match setting {
+                // A default keeps its place, and its priority unless the file gives another.
+                FlagSetting::Kind(mut kind) => {
+                    let own = kinds.get(&key).and_then(|default| default.priority);
+                    kind.priority = kind.priority.or(own).or(Some(FlagPriority::default()));
+                    kinds.insert(key, kind);
+                }
+                FlagSetting::Off => {
+                    kinds.shift_remove(&key);
+                }
+            }
         }
+        Self { kinds }
     }
 
-    /// Flagged, then the user's by key.
+    /// These kinds in the user's order: the ones `order` names first, then the rest as they were. A name no kind has says
+    /// nothing: its kind was removed.
+    pub fn ordered(mut self, order: &[FlagKey]) -> Self {
+        let place = |key: &FlagKey| order.iter().position(|named| named == key).unwrap_or(order.len());
+        self.kinds.sort_by(|a, _, b, _| place(a).cmp(&place(b)));
+        self
+    }
+
+    /// Every kind's key, in order.
+    pub fn order(&self) -> Vec<&FlagKey> {
+        self.kinds.keys().collect()
+    }
+
+    /// Every kind, in order.
     pub fn offered(&self) -> Vec<OfferedKind> {
-        std::iter::once(Self::flagged())
-            .chain(self.own.iter().map(|(key, kind)| OfferedKind {
+        self.kinds
+            .iter()
+            .map(|(key, kind)| OfferedKind {
                 key: key.clone(),
                 kind: kind.clone(),
-            }))
+            })
             .collect()
     }
 
-    /// The kind `key` names; Flagged when it's gone.
-    pub fn of(&self, key: &FlagKey) -> OfferedKind {
-        self.own.get(key).map_or_else(Self::flagged, |kind| OfferedKind {
-            key: key.clone(),
-            kind: kind.clone(),
-        })
+    /// Whether there's a kind of this key.
+    pub fn has(&self, key: &FlagKey) -> bool {
+        self.kinds.contains_key(key)
     }
 
     /// `flag` as the apps show it.
     pub fn shown(&self, flag: KeptFlag) -> ShownFlag {
-        let OfferedKind { key, kind } = self.of(&flag.kind);
         ShownFlag {
-            kind: key,
-            name: kind.name,
-            color: kind.color,
+            kind: self.kinds.get(&flag.kind).cloned(),
+            key: flag.kind,
             note: flag.note,
         }
     }
 }
 
-/// What a flag says about its session: one line.
+/// What a flag says about its session: one line or a few.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Note(String);
@@ -234,13 +394,17 @@ impl Note {
     /// The longest one, in characters.
     pub const MAX: usize = 500;
 
-    /// `text` on one line, its runs of whitespace one space each; `None` when nothing is left.
+    /// `text` without the space around it and at its lines' ends; `None` when nothing is left.
     pub fn of(text: &str) -> Result<Option<Self>, NoteTooLong> {
-        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        match line.chars().count() {
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| line.replace(char::is_control, " ").trim_end().to_string())
+            .collect();
+        let note = lines.join("\n").trim().to_string();
+        match note.chars().count() {
             0 => Ok(None),
             length if length > Self::MAX => Err(NoteTooLong { length }),
-            _ => Ok(Some(Note(line))),
+            _ => Ok(Some(Note(note))),
         }
     }
 
@@ -256,22 +420,27 @@ pub struct KeptFlag {
     pub note: Option<Note>,
 }
 
-/// A flag as the apps show it, its kind's name and color as they are now.
+/// A flag as the apps show it, its kind as it is now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownFlag {
-    pub kind: FlagKey,
-    pub name: String,
-    pub color: FlagColor,
+    pub key: FlagKey,
+    /// None once it's gone from the kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<FlagKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
 }
 
 impl fmt::Display for ShownFlag {
-    /// `On Hold: waiting for the review`, or the name alone.
+    /// On one line, for a question or a terminal: `On Hold: waiting for the review`, or the name alone.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.name)?;
+        f.write_str(self.kind.as_ref().map_or("Removed flag", |kind| &kind.name))?;
         match &self.note {
-            Some(note) => write!(f, ": {}", note.as_str()),
+            Some(note) => write!(
+                f,
+                ": {}",
+                note.as_str().split_whitespace().collect::<Vec<_>>().join(" ")
+            ),
             None => Ok(()),
         }
     }
@@ -288,44 +457,85 @@ mod tests {
     fn kind(name: &str, color: FlagColor) -> FlagKind {
         FlagKind {
             name: name.into(),
+            short: None,
             color,
+            priority: None,
         }
     }
 
-    fn kinds(own: &[(&str, &str, FlagColor)]) -> FlagKinds {
-        FlagKinds::new(
-            own.iter()
-                .map(|(at, name, color)| (key(at), kind(name, *color)))
-                .collect(),
-        )
+    fn kinds(file: &str) -> FlagKinds {
+        FlagKinds::new(toml::from_str(file).unwrap())
     }
 
-    /// A session's flag follows its kind: renamed and recolored with it, and plain Flagged, its note kept, once the kind
-    /// is gone.
+    /// A session's flag follows its kind: renamed and recolored with it; once the kind is gone, its key and note stay, so
+    /// a kind that comes back finds it.
     #[test]
     fn a_flag_shows_its_kind_as_it_is_now() {
         let flag = KeptFlag {
             kind: key("on_hold"),
-            note: Note::of("waiting for the review").unwrap(),
+            note: Note::of("waiting for\nthe review").unwrap(),
         };
-        let before = kinds(&[("on_hold", "On Hold", FlagColor::Yellow)]).shown(flag.clone());
+        let before = FlagKinds::default().shown(flag.clone());
         assert_eq!(before.to_string(), "On Hold: waiting for the review");
-        let renamed = kinds(&[("on_hold", "Paused", FlagColor::Blue)]).shown(flag.clone());
-        assert_eq!((renamed.name.as_str(), renamed.color), ("Paused", FlagColor::Blue));
-        let gone = FlagKinds::default().shown(flag);
-        assert_eq!(gone.kind, FlagKey::flagged());
-        assert_eq!(gone.to_string(), "Flagged: waiting for the review");
+        let renamed = kinds("on_hold = { name = \"Paused\", color = \"blue\" }").shown(flag.clone());
+        let paused = FlagKind {
+            priority: Some(FlagPriority::Low),
+            ..kind("Paused", FlagColor::Blue)
+        };
+        assert_eq!(renamed.kind, Some(paused), "still at the end, as On Hold is");
+        let gone = kinds("on_hold = false").shown(flag);
+        assert_eq!((&gone.key, &gone.kind), (&key("on_hold"), &None));
+        assert_eq!(gone.to_string(), "Removed flag: waiting for the review");
+    }
+
+    /// Adding one keeps the defaults; a changed default keeps its place, and one turned off is gone. The user's come after,
+    /// in the file's order.
+    #[test]
+    fn the_file_adds_to_the_defaults() {
+        let keys = |kinds: FlagKinds| -> Vec<String> { kinds.offered().iter().map(|k| k.key.to_string()).collect() };
+        assert_eq!(
+            keys(FlagKinds::default()),
+            ["needs_decision", "needs_review", "monitoring", "on_hold"]
+        );
+        let own = kinds(
+            "zebra = { name = \"Z\", color = \"red\" }\nneeds_decision = { name = \"Decide\", color = \"red\" }\n\
+             apple = { name = \"A\", color = \"red\", priority = \"low\" }\nmonitoring = false\ngone = false",
+        );
+        assert_eq!(own.offered()[0].kind.name, "Decide");
+        let priorities: Vec<_> = own.offered().iter().filter_map(|k| k.kind.priority).collect();
+        use FlagPriority::{High, Low, Normal};
+        assert_eq!(priorities, [High, High, Low, Normal, Low]);
+        assert_eq!(
+            keys(own),
+            ["needs_decision", "needs_review", "on_hold", "zebra", "apple"]
+        );
+        let none = DEFAULTS.map(|d| format!("{} = false", d.key)).join("\n");
+        assert!(kinds(&none).offered().is_empty());
+        for bad in ["a = true", "a = \"red\"", "a = { name = \"A\" }"] {
+            assert!(toml::from_str::<IndexMap<FlagKey, FlagSetting>>(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// The user's order goes first; a kind it doesn't name comes after, and one that's gone is passed over.
+    #[test]
+    fn the_user_orders_the_kinds() {
+        let own = kinds("later = { name = \"Later\", color = \"red\" }");
+        let ordered = own.ordered(&[key("later"), key("gone"), key("on_hold")]);
+        let keys: Vec<&str> = ordered.order().iter().map(|key| key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["later", "on_hold", "needs_decision", "needs_review", "monitoring"]
+        );
     }
 
     #[test]
-    fn flagged_is_offered_first_then_the_users_by_key() {
-        let offered = kinds(&[
-            ("on_hold", "On Hold", FlagColor::Yellow),
-            ("decide", "Needs Decision", FlagColor::Red),
-        ])
-        .offered();
-        let keys: Vec<&str> = offered.iter().map(|k| k.key.as_str()).collect();
-        assert_eq!(keys, ["flagged", "decide", "on_hold"]);
+    fn the_defaults_are_usable_flags() {
+        for default in DEFAULTS {
+            assert_eq!(
+                (default.kind().check(), key(default.key).as_str()),
+                (Ok(()), default.key)
+            );
+        }
     }
 
     #[test]
@@ -336,11 +546,11 @@ mod tests {
             assert_eq!(FlagKey::try_from(key.0.clone()), Ok(key.clone()));
             key.0
         };
-        assert_eq!(named("On Hold", &[]), "on_hold");
-        assert_eq!(named("On Hold!", &["on_hold", "on_hold_2"]), "on_hold_3");
+        assert_eq!(named("Blocked by CI", &[]), "blocked_by_ci");
+        assert_eq!(named("Later!", &["later", "later_2"]), "later_3");
+        assert_eq!(named("On Hold", &[]), "on_hold_2", "a default's");
         assert_eq!(named("Привет", &[]), "privet");
         assert_eq!(named("!?", &["flag"]), "flag_2", "nothing to name it by");
-        assert_eq!(named("Flagged", &[]), "flagged_2", "Piton's own");
         let long = "x".repeat(60);
         let first = named(&long, &[]);
         assert_eq!(named(&long, &[&first]).len(), FlagKey::MAX);
@@ -351,19 +561,31 @@ mod tests {
         for bad in ["", "On Hold", "on.hold", "_x", "é", &"x".repeat(49)] {
             assert!(FlagKey::try_from(bad.to_string()).is_err(), "{bad:?}");
         }
-        let check = |at: &str, name: &str| FlagKinds::check(&[(key(at), kind(name, FlagColor::Red))].into());
-        assert_eq!(check("on_hold", "On Hold"), Ok(()));
+        let check = |name: &str, short: Option<&str>| {
+            let kind = FlagKind {
+                short: short.map(str::to_string),
+                ..kind(name, FlagColor::Red)
+            };
+            FlagKinds::check(&IndexMap::from([(key("on_hold"), FlagSetting::Kind(kind))]))
+        };
+        assert_eq!(check("On Hold", None), Ok(()));
+        assert_eq!(check("On Hold", Some("Hold")), Ok(()));
         for bad in ["", " x", "a\nb", &"x".repeat(41)] {
-            assert!(check("on_hold", bad).unwrap_err().contains("sessions.flags.on_hold"));
+            assert!(check(bad, None).unwrap_err().contains("sessions.flags.on_hold"));
         }
-        assert!(check("flagged", "Mine").unwrap_err().contains("Piton's own"));
+        for bad in ["", "a\nb", &"x".repeat(17)] {
+            assert!(check("On Hold", Some(bad)).unwrap_err().contains("short name"));
+        }
     }
 
     #[test]
-    fn a_note_is_one_line() {
+    fn a_note_keeps_its_lines() {
         assert_eq!(
-            Note::of("  waiting\nfor  it ").unwrap().unwrap().as_str(),
-            "waiting for it"
+            Note::of("\n  waiting \r\n  - for\tit\n\nthen ")
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            "waiting\n  - for it\n\nthen"
         );
         assert_eq!(Note::of(" \n ").unwrap(), None);
         assert!(Note::of(&"é".repeat(Note::MAX)).is_ok());
@@ -373,9 +595,13 @@ mod tests {
         );
     }
 
-    /// The colors Settings offers are the ones the file takes.
+    /// The colors and priorities Settings offers are the ones the file takes.
     #[test]
-    fn every_color_is_offered() {
+    fn every_choice_is_offered() {
+        for choice in FlagPriority::CHOICES {
+            let priority: FlagPriority = serde_json::from_value(choice.name.into()).unwrap();
+            assert_eq!(serde_json::to_value(priority).unwrap(), choice.name);
+        }
         for choice in FlagColor::CHOICES {
             let color: FlagColor = serde_json::from_value(choice.name.into()).unwrap();
             assert_eq!(serde_json::to_value(color).unwrap(), choice.name);

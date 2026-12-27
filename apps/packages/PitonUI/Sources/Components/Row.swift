@@ -47,6 +47,8 @@ struct PitonRow<Trailing: View>: View {
     var text: RowText = .list
     /// Where a subtitle too long for the row is cut: a path or an id in its middle; prose (`subtitleCut(_:)`) at its end.
     private var cut: Text.TruncationMode = .middle
+    /// The symbol's own color (`symbolColor(_:)`); none, the row's.
+    private var symbolColor: Color?
     @ViewBuilder var trailing: () -> Trailing
     /// Where it sits in a tree (`tree(_:toggle:)`); nil for a flat list.
     private var tree: PickerTreePlace?
@@ -89,6 +91,13 @@ struct PitonRow<Trailing: View>: View {
         return row
     }
 
+    /// The row, its symbol always in this color, when there's one: a flag's, which is what tells it apart.
+    func symbolColor(_ color: Color?) -> Self {
+        var row = self
+        row.symbolColor = color
+        return row
+    }
+
     var body: some View {
         let layers = layers
         HStack(spacing: theme.space.m) {
@@ -115,7 +124,7 @@ struct PitonRow<Trailing: View>: View {
             }
             if let symbol {
                 symbolView(symbol)
-                    .foregroundStyle(selected ? theme.accent.fg : theme.secondary)
+                    .foregroundStyle(symbolColor ?? (selected ? theme.accent.fg : theme.secondary))
                     .frame(width: theme.rowSymbolWidth(text))
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -163,7 +172,7 @@ struct PitonRow<Trailing: View>: View {
     @ViewBuilder private func symbolView(_ symbol: PitonSymbol) -> some View {
         switch symbol {
         case .system(let name): Image(systemName: name).modifier(RowSymbolSize(text: text))
-        case .robot, .pi, .work: symbol.view(size: theme.typography.points(text.title))
+        case .robot, .pi, .work, .clearFlag: symbol.view(size: theme.typography.points(text.title))
         }
     }
 

@@ -30,23 +30,23 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     }
 }
 
-/// Each kind of flag has an action named by its key, listed after Flag Session once there's more than Piton's own; a kind
+/// Each kind of flag has an action named by its key, listed after Flag Session; a kind
 /// that's gone is listed while it still has a shortcut, which runs all the same.
 @Test func aKindOfFlagHasItsOwnAction() throws {
-    let flagged = SessionFlagKind(key: "flagged", name: "Flagged", color: .orange)
+    let monitoring = SessionFlagKind(key: "monitoring", name: "Monitoring", color: .blue)
     let onHold = SessionFlagKind(key: "on_hold", name: "On Hold", color: .yellow)
     let action = try #require(AppAction(rawValue: "app.flag_session_as.on_hold"))
     #expect(action == .flagSessionAs("on_hold") && action.rawValue == "app.flag_session_as.on_hold")
     #expect(AppAction(rawValue: "app.flag_session_as.") == nil)
-    #expect(action.title([flagged, onHold]) == "Flag as On Hold…")
-    #expect(action.title([flagged]) == "Flag as on_hold…", "it's gone")
+    #expect(action.title([monitoring, onHold]) == "Flag as On Hold…")
+    #expect(action.title([monitoring]) == "Flag as on_hold…", "it's gone")
     let listed = { (flags: [SessionFlagKind], bound: [String]) in
         AppAction.all(flags: flags, bound: bound).filter { !AppAction.builtIn.contains($0) }
     }
-    #expect(listed([flagged], []).isEmpty)
+    #expect(listed([], []).isEmpty)
     #expect(
-        listed([flagged, onHold], ["on_hold", "old"]).map(\.rawValue).map { $0.split(separator: ".").last } == [
-            "flagged", "on_hold", "old",
+        listed([monitoring, onHold], ["on_hold", "old"]).map(\.rawValue).map { $0.split(separator: ".").last } == [
+            "monitoring", "on_hold", "old",
         ])
     let keymap = Keymap(file: [wire([("command+1", .action("app.flag_session_as.on_hold"))])], device: .mac)
     #expect(keymap.resolve(try seq("command+1"), on: window) == .action(action))
@@ -220,7 +220,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     // row's actions past its first four places (favorites, copying, links, the tracker step's menu) have no key. A
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
     // reached through its overview (⇧⌘M). Workstream Chat has no key: the Assistant binds one when asked.
-    // Clear Flag is the × over the prompt box, and in the flag's dialog. Mark as Unread is in a card's menu and swipe. Restart Session and Compact Context are in the session's menu.
+    // Clear Flag is the × over the prompt box, and in the flag's panel. Mark as Unread is in a card's menu and swipe. Restart Session and Compact Context are in the session's menu.
     #expect(
         bound
             == Set(AppAction.builtIn).subtracting([

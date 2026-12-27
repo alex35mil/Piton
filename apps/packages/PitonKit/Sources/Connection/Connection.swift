@@ -484,6 +484,10 @@ public actor Connection {
         try await send(.sessionClearFlag(session))
     }
 
+    public func replaceFlag(_ kind: String, with: String?) async throws {
+        try await send(.sessionReplaceFlag(kind: kind, with: with))
+    }
+
     /// The models a session can use, and what it starts with. Before a session runs, the host lists them where its
     /// sessions run: the first list in a project takes a few seconds.
     public func models(for target: ModelsFor) async throws -> ModelList {

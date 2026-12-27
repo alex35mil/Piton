@@ -1647,8 +1647,9 @@ arrive out of request order.
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
 | `session.rename {session, title}` | `{}`; any state |
 | `session.mark_unread {session}` | `{}`; any state, a chat's session too; no push |
-| `session.flag {session, kind, note?}` | `{}`; any state, a chat's session too: flags it, or changes its flag. `kind` is a key of `DaemonState.session_flags`; `note` is put on one line, and refused over 500 characters. See "Flags" |
+| `session.flag {session, kind, note?}` | `{}`; any state, a chat's session too: flags it, or changes its flag. `kind` is a key of `DaemonState.session_flags`; one that isn't is refused, unless the session has it already. `note` keeps its lines, trimmed, and is refused over 500 characters. See "Flags" |
 | `session.clear_flag {session}` | `{}`; its flag cleared, if it has one |
+| `session.replace_flag {kind, with?}` | `{}`; every session flagged with `kind`, archived ones too, gets `with` and keeps its note, or is cleared without `with`: the user removes the kind |
 | `models.list {session}`, `{chat}`, `{target}`, or `{settings: "models"}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"); for `settings`, what the Assistant can use, with the global profiles. The first list in a project takes seconds |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
@@ -1752,39 +1753,49 @@ the order drawn.
 
 Switch Session (⌘T, `app.switch_session`, also in the Go menu and the palette) opens one picker over the chats, the live
 sessions, and the drafts of sessions not created yet, where the order does follow state: the unread ones first
-("Notifications"), then the flagged ones ("Flags"), then the rest, all ordered needing input first, then drafts, then
+("Notifications"), then those with a flag of high priority, then the rest, then those with one of low priority ("Flags"), all ordered needing input first, then drafts, then
 working, then idle, then the chats and flagged sessions that aren't running, then the chats never used; within each, the
 latest activity first (a live session's `active_at`, a draft's last edit, a chat's last message) (`Store.switchable`). A
 chat takes its session's status. Stopping, creating, failed, and stopped sessions are offered only when they're flagged;
 every chat is. Each row is the title (a
 draft's first line, a chat's name) over its project and, when it's for a tracker item, the item's reference
 (`app · #12`), with its kind tag (App, Project, Epic, Task, Session, Draft), its status in the status's color, and
-last its flag's symbol and the red bell when it's unread, on the right; a flagged row's subtitle goes on with what the
-flag says. A search matches each of its words in the title, the project, the checkout, the reference, or the flag's name
+last its flag's badge and the red bell when it's unread, on the right; a flagged row's subtitle goes on with the first
+line of its note. A search matches each of its words in the title, the project, the checkout, the reference, or the flag's name
 and note. ↩ shows the session or chat, or opens the draft, in the window, and ⌘↩
 (`session_picker.open_floating`) in the floating panel, over what the window shows. With the floating panel open, both
 switch what it shows ("Floating panel", above). The list is taken as the picker opens, so rows don't move while choosing.
 
-**Flags** (`session/flag.rs`). The user flags a session or chat to come back to it, with an optional one-line note saying
-why. Unlike unread, which means there's something new to read, a flag is the user's alone: only they set, edit, or clear
-it, and nothing that happens in the session changes it. No reply, tool result, or message an agent gets carries one.
+**Flags** (`session/flag.rs`). The user flags a session or chat to come back to it, with an optional note saying why. Unlike
+unread, which means there's something new to read, a flag is the user's alone: only they set, edit, or clear it, and nothing
+that happens in the session changes it. No reply, tool result, or message an agent gets carries one.
 
 - **Kept** in the state database by the session's key (`session_flags`), with its kind's key, so it's the same on every
   device. A chat's is on the session that runs it and moves to the chat's next one (`State::move_flag`).
-- **Kinds:** Piton's own `flagged` (Flagged, orange), and the user's in `[sessions.flags]` of the host file, the file for
-  preferences that are the same on every device: a key with a `name` and a `color`. The daemon resolves a flag's kind each
-  time it sends it (`FlagKinds::shown`), so a new name or color shows at once, and one whose kind is gone reads as Flagged
-  with its note. The key on the session stays, so a kind that comes back (a checkout of other dotfiles, a slip in the
-  file) finds its sessions. Settings adds a kind by its name and the daemon makes the key; renaming never changes it.
+- **Kinds:** four defaults (`DEFAULTS`: Needs Decision, Needs Review, Monitoring, On Hold), with `[sessions.flags]` of the host file, the
+  file for preferences that are the same on every device, over them: an entry adds a kind or changes the one of its key, and
+  `false` removes it. So adding one keeps the defaults, and none is special. A kind has a `name`, a `color`, a
+  `priority`, and, for lists, an optional `short` name. The daemon resolves a flag's kind each time it sends it (`FlagKinds::shown`), so a new name or color
+  shows at once; one whose kind is gone is sent without it, and shows as a gray outline with its note. The key on the
+  session stays, so a kind that comes back (a checkout of other dotfiles, a slip in the file) finds its sessions. Settings
+  adds a kind by its name and the daemon makes the key; renaming never changes it. Removing one there asks what its sessions
+  get instead (`session.replace_flag`).
+- **Order** is the user's too: `flag_order` names the kinds that come first (`FlagKinds::ordered`), and the rest follow, the
+  defaults first. It's a key of its own because a default no file sets has no place in one. Dragging a row in Settings writes
+  all of them.
+- **Priority** (`FlagPriority`: high, normal, low) is where ⌘T lists a flag's sessions; nothing else is ordered by it, so a card
+  doesn't move as it's flagged. An entry that changes a default without giving one keeps the default's.
 - **Colors** are names, never values: each is a theme token (`flag.red.color` to `flag.gray.color`) that follows a color the
   palette already keeps readable, checked for contrast on what a flag is drawn on.
-- **Shown** by the daemon's `SessionEntry.flag`: its symbol and what it says (`SessionFlag.text`: Flagged's note alone,
-  another kind's name and note) on a line of its own at the bottom of a card or a chat's row (`FlagLine`), cut at its end
-  after two lines on a normal card and one on every one-line form, with the whole of it in the tooltip; in ⌘T; whole in a
-  strip over the prompt box (`FlagStrip`), which edits it when clicked and clears it with its ×; and in the project's
-  History.
-- **Set** in one dialog (`FlagSessionDialog`): the kinds when there's more than one (↑ and ↓ go through them), then the
-  note, where ↩ flags.
+- **Shown** by the daemon's `SessionEntry.flag`: its name as a badge in its color (`FlagBadge`), its note as text. A normal
+  card has both on its last line, in the clients' place, so it's no taller than another; a compact one has the badge after
+  the title and the note under it; a chat's row and a thread have both on a line of their own (`FlagLine`). Lists show the
+  note's first line, with all of it in the tooltip; the strip over the prompt box (`FlagStrip`) has all of it, and scrolls. ⌘T
+  and the project's History show it too.
+- **Set** in the flag panel (`FlagPanel`, ⌃F), made for keys and the mouse alike: a row per kind and
+  Clear Flag, each with its key, and the note's field under them, which keeps the focus. The field isn't on top, where a
+  picker's search is. The arrows go through the rows and the note's lines as one column.
+  The strip's note is edited in place (`FlagNoteEdit`); while it is, no key reaches a question or the prompt box.
 - **It doesn't disappear unnoticed.** A stopped session that's flagged stays out of the fold, and a thread in the list.
   Before a worker goes with one in it, the user is told which and what they say, whoever deletes it ("Workers").
 
@@ -2468,7 +2479,7 @@ Every connection starts with a hello declaring its protocol:
 - **`view`:** Piton's control and view protocol (the full list is in "The `view` protocol"):
   - `sessions.list` (every session in any state), `sessions.subscribe` (list changes);
   - `projects.list`, `project.favorite`, `project.open`, `project.workers`, `project.sessions`; `draft.save`, `draft.retarget`;
-    `session.create`, `session.retry`, `session.resume`, `session.discard`, `session.rename`, `session.mark_unread`, `session.flag`, `session.clear_flag`, `session.stop {id}`;
+    `session.create`, `session.retry`, `session.resume`, `session.discard`, `session.rename`, `session.mark_unread`, `session.flag`, `session.clear_flag`, `session.replace_flag`, `session.stop {id}`;
   - `session.watch {id, from?}` → snapshot (or a catch-up) + changes, `session.unwatch`, `conversation.history {id, before, limit}`;
   - `session.send {id, message_id, text, images?, mode: prompt|steer|follow_up}`, `session.abort {id}`,
     `session.answer {id, question, answer}`;
@@ -2628,7 +2639,7 @@ capitalizing its name doesn't make one (`save-explicit`); `daemon.state` sends t
 with each setting, and the ordered section list with each section's group and its subsections, each captioned with
 where its settings live (`config.host.toml › [integrations.tailscale]`) (`settings_sections`, bundled with PitonKit for
 a phone with no host yet). The groups
-and sections are **App:** General, Connection, Appearance, Workspace, Keyboard; **Agents:** Sessions, Chats, Workers, Workflows,
+and sections are **App:** General, Connection, Appearance, Workspace, Keyboard; **Agents:** Projects, Sessions, Chats, Workers, Workflows,
 Sandbox; **System:** Pi, Integrations, Logging. Every section shows on every device but Keyboard, which the iPhone
 leaves out (shortcuts are recorded on a hardware keyboard; the daemon lists each device's sections, and PitonKit
 bundles each device's list for before a host answers), and any client can change the
@@ -2672,7 +2683,7 @@ page is open.
 
 Lists and maps are edited as rows (`PitonListEditor`, `PitonMapEditor`): a header row with the setting's title and Add
 at its trailing end, then the entries on a panel of their own under it, each with its remove button. A list whose
-order matters (the session's widgets) has a handle on each entry to drag it by (`RowReorder`): the others make room, and
+order matters (the session's widgets, the flags) has a handle on each entry to drag it by (`RowReorder`): the others make room, and
 letting go saves the new order once; VoiceOver has Move Up and Move Down on the handle. A list of pairs (a run's verbs)
 has two fields per entry, saved together. Add, Remove, and Keyboard's Reset are one row action (`PitonRowAction`: a dim filled square symbol that fills its square, no hover
 effect; Add `plus.square.fill`, Remove `xmark.square.fill`, Reset `arrow.counterclockwise.square.fill`, a draft's
@@ -2976,13 +2987,14 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   specific device (`ipad` over `mobile` over none), then the later block (the file's after the defaults).
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
-  current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Flag Session ⇧⌘L (Apple Mail's), Stop Session ⇧⌘⌫ (the live session in front:
+  current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Flag Session ⌃F (F for flag; it takes macOS's Emacs-style "move right" from text fields, as → does the same), Stop Session ⇧⌘⌫ (the live session in front:
   the floating panel's, else the one selected, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Session Actions ⌘K (as ⌘K in a picker lists the selected
   row's), Open Floating Chat ⌘J,
   Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, and Workstream Chat have no key:
   the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks). Each
   kind of flag has an action too, `app.flag_session_as.<key>`, with no key: the only action name with a part of the user's
-  (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone flags as Flagged. In
+  (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone opens the panel as
+  Flag Session does. In
   `floating_panel`, Open in Window ⇧⌘↩; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on

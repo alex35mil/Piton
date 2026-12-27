@@ -180,8 +180,8 @@ const fn syntax_pairs(tokens: [&'static str; 18]) -> [Pair; 54] {
     pairs
 }
 
-/// A flag's symbol (`session::flag::FlagColor`) where sessions show it: a card, the strip over the prompt box, a picker.
-/// The colors have to tell flags apart, so they're checked as the graphics they are, not as text.
+/// A flag's symbol and name (`session::flag::FlagColor`) where sessions show it: a card, the strip over the prompt box, a
+/// picker. They follow the roles' colors, and keep what those do.
 pub const FLAG_PAIRS: &[Pair] = &flag_pairs([
     "flag.red.color",
     "flag.orange.color",
@@ -195,10 +195,10 @@ pub const FLAG_PAIRS: &[Pair] = &flag_pairs([
 const FLAG_SURFACES: [&str; 3] = ["tile.background", "color.surface.raised", "overlay.background"];
 
 const fn flag_pairs(tokens: [&'static str; 7]) -> [Pair; 21] {
-    let mut pairs = [pair("", "", NON_TEXT, "a session's flag"); 21];
+    let mut pairs = [pair("", "", ROLE_TEXT, "a session's flag"); 21];
     let mut i = 0;
     while i < 21 {
-        pairs[i] = pair(tokens[i / 3], FLAG_SURFACES[i % 3], NON_TEXT, "a session's flag");
+        pairs[i] = pair(tokens[i / 3], FLAG_SURFACES[i % 3], ROLE_TEXT, "a session's flag");
         i += 1;
     }
     pairs

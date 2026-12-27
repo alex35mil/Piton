@@ -283,7 +283,7 @@ struct Becomes: Equatable {
 extension SessionFlag {
     /// Its line in the confirmation: what the user meant to come back for.
     fileprivate var details: [PitonDialogRow.Detail] {
-        [PitonDialogRow.Detail(text: note.map { "\(name): \($0)" } ?? name, role: .warning)]
+        [PitonDialogRow.Detail(text: text, role: .warning)]
     }
 }
 

@@ -510,8 +510,8 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.n, [.shift, .command])), .action(.startSessionInCurrentProject)),
             (KeySequence(KeyChord(.n, [.control, .shift])), .action(.startSessionFromTrackerInCurrentProject)),
             (KeySequence(KeyChord(.r, [.control, .command])), .action(.renameSession)),
-            // Apple Mail's key for flagging a message.
-            (KeySequence(KeyChord(.l, [.shift, .command])), .action(.flagSession)),
+            // F for flag, beside ⌘F for find. It takes macOS's Emacs-style "move right" from text fields: → does the same.
+            (KeySequence(KeyChord(.f, [.control])), .action(.flagSession)),
             (KeySequence(KeyChord(.delete, [.shift, .command])), .action(.stopSession)),
             (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),

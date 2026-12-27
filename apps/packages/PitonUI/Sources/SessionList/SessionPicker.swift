@@ -2,12 +2,13 @@ import PitonKit
 import SwiftUI
 
 /// The session picker (⌘T): one list of the chats, live sessions, and drafts (`Store.switchable`): the unread ones first,
-/// with the session list's bell, then the rest. Within both, what needs the user comes first (needing input, then
+/// with the session list's bell, then those with a flag of high priority, then the rest, then those with one of low
+/// priority. Within each, what needs the user comes first (needing input, then
 /// drafts), then working, then idle, then the chats that aren't running, the latest activity first within each. A row is
 /// its title (a draft's first line, a chat's name) over its project and, when it's for one, its tracker item's reference
 /// (`app · #12`), with its kind tag, status, and bell on the right; a search matches each of its words in the title, the
-/// project, the checkout, or the reference (`FuzzyMatch`). The flagged ones come after the unread, running or not, with
-/// the flag before the bell and what it says after the project; a search matches the flag's name and note too. ↩ shows
+/// project, the checkout, or the reference (`FuzzyMatch`). The flagged ones are listed running or not, with
+/// the flag before the bell and its note after the project; a search matches the flag's name and note too. ↩ shows
 /// it in the screen in front: the window, or the floating panel while that's open. ⌘↩ shows it in the floating panel.
 /// The list is taken as the picker opens, so rows don't move under the user while they choose.
 struct SessionPicker: View {
@@ -40,7 +41,7 @@ struct SessionPicker: View {
             let status: [PickerAccessory] = chat.live.map { [.badge($0.status.label, tone($0.status))] } ?? []
             return PickerItem(
                 id: row.id, title: chat.name, subtitle: subtitle(project ?? "app", reference, row.flag),
-                subtitleIsProse: row.flag != nil,
+                subtitleIsProse: row.flag?.summary != nil,
                 accessories: [.badge(kind(chat), .quiet)] + status + marks(row),
                 keywords: [project, reference].compactMap { $0 } + words(row.flag),
                 actions: actions(.chat(chat.chat), show: "Show", handler: handler))
@@ -84,7 +85,7 @@ struct SessionPicker: View {
         let reference = session.item?.reference
         return PickerItem(
             id: row.id, title: session.displayTitle, subtitle: subtitle(project ?? "", reference, session.flag),
-            subtitleIsProse: session.flag != nil,
+            subtitleIsProse: session.flag?.summary != nil,
             accessories: [.badge(kind(session), .quiet), status] + marks(row),
             keywords: [project, session.checkout.label, reference].compactMap { $0 } + words(session.flag),
             actions: actions(.session(session.key), show: "Show", handler: handler))
@@ -97,7 +98,7 @@ struct SessionPicker: View {
 
     /// What a search finds a flagged row by.
     private static func words(_ flag: SessionFlag?) -> [String] {
-        [flag?.name, flag?.note].compactMap { $0 }
+        [flag?.kind?.name, flag?.kind?.short, flag?.note].compactMap { $0 }
     }
 
     /// A session's kind tag: Thread at the project's source, else Session.
@@ -117,9 +118,9 @@ struct SessionPicker: View {
         }
     }
 
-    /// The project, the tracker item's reference when there's one, and what its flag says: `app · #12`.
+    /// The project, the tracker item's reference when there's one, and its flag's note: `app · #12`.
     private static func subtitle(_ project: String, _ reference: String?, _ flag: SessionFlag? = nil) -> String {
-        [project, reference, flag?.text].compactMap { $0 }.joined(separator: " \u{00b7} ")
+        [project, reference, flag?.summary].compactMap { $0 }.joined(separator: " \u{00b7} ")
     }
 
     /// A status's color, as the sidebar's cards show it: needing input in the warning color, working in the accent,

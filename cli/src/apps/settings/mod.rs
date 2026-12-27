@@ -102,10 +102,12 @@ pub enum ValueType {
     Models,
     /// The model profiles: a table of names to model choices. Merged entry by entry.
     ModelProfiles,
-    /// The user's kinds of flags: a table of keys to a name and one of `colors`. Merged entry by entry; a new one is added
-    /// by its name ([`flags`]).
+    /// The kinds of flags: a table of keys to a name, a short one, one of `colors`, and one of `priorities`, or `false`, over the `defaults`.
+    /// Merged entry by entry; a new one is added by its name ([`flags`]).
     Flags {
         colors: &'static [Choice],
+        priorities: &'static [Choice],
+        defaults: &'static [crate::session::flag::DefaultKind],
     },
     /// The session's widgets, in order: a list of the listed ones, each once, each its name or a table with its `name`
     /// and, for one that extends, `extended`.
@@ -126,6 +128,8 @@ pub enum Merge {
     /// The nearer file's list replaces the other's. Folders, shown by name, as the project picker lists them; the file
     /// keeps its own order.
     Whole,
+    /// The nearer file's list replaces the other's, and its order is what it says.
+    Ordered,
     /// Items from both files are kept.
     PerEntry,
 }
@@ -143,7 +147,9 @@ impl ValueType {
             Bool
             | Text
             | ValueType::CommandLine
-            | ValueType::TextList { merge: Merge::Whole }
+            | ValueType::TextList {
+                merge: Merge::Whole | Merge::Ordered,
+            }
             | ValueType::Integer { .. }
             | ValueType::IntegerOrWord { .. }
             | ValueType::Duration { .. }
@@ -166,6 +172,7 @@ pub enum Section {
     Appearance,
     Workspace,
     Keyboard,
+    Projects,
     Sessions,
     Chats,
     Workers,
@@ -189,12 +196,13 @@ pub enum Group {
 }
 
 impl Section {
-    pub const ALL: [Section; 13] = [
+    pub const ALL: [Section; 14] = [
         Section::General,
         Section::Connection,
         Section::Appearance,
         Section::Workspace,
         Section::Keyboard,
+        Section::Projects,
         Section::Sessions,
         Section::Chats,
         Section::Workers,
@@ -210,9 +218,12 @@ impl Section {
             Section::General | Section::Connection | Section::Appearance | Section::Workspace | Section::Keyboard => {
                 Group::App
             }
-            Section::Sessions | Section::Chats | Section::Workflows | Section::Sandbox | Section::Workers => {
-                Group::Agents
-            }
+            Section::Projects
+            | Section::Sessions
+            | Section::Chats
+            | Section::Workflows
+            | Section::Sandbox
+            | Section::Workers => Group::Agents,
             Section::Integrations | Section::Pi | Section::Logging => Group::System,
         }
     }
@@ -224,6 +235,7 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Workspace => "Workspace",
             Section::Keyboard => "Keyboard",
+            Section::Projects => "Projects",
             Section::Sessions => "Sessions",
             Section::Chats => "Chats",
             Section::Workflows => "Workflows",
@@ -248,6 +260,7 @@ impl Section {
                 | Section::Connection
                 | Section::Appearance
                 | Section::Workspace
+                | Section::Projects
                 | Section::Sessions
                 | Section::Chats
                 | Section::Workflows
@@ -620,7 +633,8 @@ const RESULT_LENGTH: &str = "Longer results are cut to this";
 const MEMORY_BUDGET: &str = "Past this size, the agent can only shrink the memory";
 
 use Section::{
-    Appearance, Chats, Connection, General, Integrations, Logging, Pi, Sandbox, Sessions, Workers, Workflows, Workspace,
+    Appearance, Chats, Connection, General, Integrations, Logging, Pi, Projects, Sandbox, Sessions, Workers, Workflows,
+    Workspace,
 };
 
 const PUSH_ENABLED: &str = "notifications.push.enabled";
@@ -874,6 +888,25 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.zones.limits.danger),
     )
     .described("The 5-hour and weekly limits bars turn red from this percent"),
+    // Projects
+    host(
+        "projects.folders",
+        at(Projects, "Projects"),
+        "Folders",
+        FOLDER_LIST,
+        Live,
+        empty,
+    )
+    .described("Where the apps browse and start sessions"),
+    host(
+        "projects.favorites",
+        at(Projects, "Projects"),
+        "Favorites",
+        FOLDER_LIST,
+        Live,
+        empty,
+    )
+    .described("Projects the new-session picker offers first"),
     // Sessions
     // Unset (`null`): pi's own defaults.
     project(
@@ -905,6 +938,37 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("What a new session runs in"),
     project(
+        models::PROFILES,
+        at(Sessions, "Model Profiles"),
+        "Profiles",
+        ValueType::ModelProfiles,
+        empty_map,
+    )
+    .described("Named models to choose together, here and in the model menu"),
+    host(
+        flags::FLAGS,
+        at(Sessions, "Flags"),
+        "Flags",
+        ValueType::Flags {
+            colors: &crate::session::flag::FlagColor::CHOICES,
+            priorities: &crate::session::flag::FlagPriority::CHOICES,
+            defaults: &crate::session::flag::DEFAULTS,
+        },
+        Live,
+        empty_map,
+    )
+    .described("What you flag sessions with, in the order you're offered them"),
+    // Drawn by the flags' editor, as their rows' order.
+    host(
+        "sessions.flag_order",
+        at(Sessions, "Flags"),
+        "Order",
+        ValueType::TextList { merge: Merge::Ordered },
+        Live,
+        |c| json!(c.flags.order()),
+    )
+    .described("The order you're offered the flags in"),
+    project(
         "sessions.defaults.gates.plan",
         at(Sessions, "Gates"),
         "Plan",
@@ -928,33 +992,6 @@ pub static CATALOG: &[CatalogEntry] = &[
         waits,
     )
     .described("Wait for you to merge, mark it Done, and clean up"),
-    host(
-        "projects.folders",
-        at(Sessions, "Projects"),
-        "Folders",
-        FOLDER_LIST,
-        Live,
-        empty,
-    )
-    .described("Where the apps browse and start sessions"),
-    host(
-        "projects.favorites",
-        at(Sessions, "Projects"),
-        "Favorites",
-        FOLDER_LIST,
-        Live,
-        empty,
-    )
-    .described("Projects the new-session picker offers first"),
-    host(
-        "approvals.timeout",
-        at(Sessions, "Approvals"),
-        "Timeout",
-        ValueType::Duration { never: true },
-        Live,
-        |c| json!(c.approval_timeout),
-    )
-    .described("How long an approval waits for you; then the action doesn't happen"),
     project(
         "sessions.permissions.start_session",
         at(Sessions, "Permissions"),
@@ -981,25 +1018,15 @@ pub static CATALOG: &[CatalogEntry] = &[
         |_| json!(crate::config::tables::sessions::DEFAULT_MAX_WORKING),
     )
     .described("An agent's start is refused while this many sessions work, yours included; your own never is"),
-    project(
-        models::PROFILES,
-        at(Sessions, "Model Profiles"),
-        "Profiles",
-        ValueType::ModelProfiles,
-        empty_map,
-    )
-    .described("Named models to choose together, here and in the model menu"),
     host(
-        flags::FLAGS,
-        at(Sessions, "Flags"),
-        "Flags",
-        ValueType::Flags {
-            colors: &crate::session::flag::FlagColor::CHOICES,
-        },
+        "approvals.timeout",
+        at(Sessions, "Approvals"),
+        "Timeout",
+        ValueType::Duration { never: true },
         Live,
-        empty_map,
+        |c| json!(c.approval_timeout),
     )
-    .described("Your own flags beside Flagged; a session whose flag you remove here is plain Flagged"),
+    .described("How long an approval waits for you; then the action doesn't happen"),
     // Chats
     project(
         "chats.assistant.memory.write_mode",
@@ -2408,7 +2435,7 @@ mod tests {
             let pair = paths.global_files(entry.scope);
             let local = pair.local.clone().unwrap();
             let item = |name: &str| match entry.key {
-                "workers.clone.skipped_paths" => name.to_string(),
+                "workers.clone.skipped_paths" | "sessions.flag_order" => name.to_string(),
                 _ => format!("~/{name}"),
             };
             // `a.b.c = ["x"]` as a dotted key at the top of the file.
@@ -2423,7 +2450,7 @@ mod tests {
             .value
             .clone();
             let expected = match merge {
-                Merge::Whole => json!([item("local")]),
+                Merge::Whole | Merge::Ordered => json!([item("local")]),
                 Merge::PerEntry => json!([item("shared"), item("local")]),
             };
             assert_eq!(shown, expected, "{}", entry.key);
@@ -2456,7 +2483,7 @@ mod tests {
                 ValueType::ModelProfiles => {
                     json!({ "work": { "model": "p/a", "reviewer": { "kind": "fixed", "model": "p/b", "thinking": "low" } } })
                 }
-                ValueType::Flags { colors } => json!({ "on_hold": { "name": "On Hold", "color": colors[0].name } }),
+                ValueType::Flags { colors, .. } => json!({ "on_hold": { "name": "On Hold", "color": colors[0].name } }),
                 // The opposite of what no file shows (an unset sandbox switch shows the profile's value).
                 Bool => {
                     let _ = std::fs::remove_file(&paths.global_files(entry.scope).shared);
@@ -2474,7 +2501,11 @@ mod tests {
                 Text => json!("/x"),
                 ValueType::CommandLine => json!("/x --name 'two words'"),
                 // `workers.clone.skipped_paths` takes relative paths.
-                ValueType::TextList { .. } if entry.key == "workers.clone.skipped_paths" => json!(["x"]),
+                ValueType::TextList { .. }
+                    if matches!(entry.key, "workers.clone.skipped_paths" | "sessions.flag_order") =>
+                {
+                    json!(["x"])
+                }
                 ValueType::TextList { .. } => json!(["~/x"]),
                 // Keys by table: a host, a Mach service, or a path.
                 ValueType::Map { values, .. } if entry.key == "sandbox.network.connections" => {
@@ -3195,11 +3226,15 @@ mod tests {
             let value = flag(name, "yellow");
             change(name, file, entries::EntryChangeRequest::Add { value })
         };
-        add("On Hold", Sharing::Local).unwrap();
+        add("Later", Sharing::Local).unwrap();
         // The other file has the key: a second one doesn't override it.
-        add("On hold", Sharing::Shared).unwrap();
-        let value = flag("Paused", "blue");
-        change("on_hold", Sharing::Local, entries::EntryChangeRequest::Set { value }).unwrap();
+        add("later", Sharing::Shared).unwrap();
+        // Neither does one named as a default is.
+        add("On Hold", Sharing::Shared).unwrap();
+        let value = json!({ "name": "Paused", "short": "Pause", "color": "blue", "priority": "low" });
+        let set = |entry: &str, value| change(entry, Sharing::Local, entries::EntryChangeRequest::Set { value });
+        set("later", value.clone()).unwrap();
+        set("monitoring", json!(false)).unwrap();
         let shown = info(
             &Snapshot::new(&paths, &no_tools()).info(Device::Mac),
             Scope::Host,
@@ -3208,20 +3243,30 @@ mod tests {
         .clone();
         assert_eq!(
             shown.value,
-            json!({ "on_hold": flag("Paused", "blue"), "on_hold_2": flag("On hold", "yellow") })
+            json!({
+                "later_2": flag("later", "yellow"),
+                "on_hold_2": flag("On Hold", "yellow"),
+                "later": value,
+                "monitoring": false
+            })
         );
         for refused in [
             add("", Sharing::Shared),
             add(&"x".repeat(41), Sharing::Shared),
             change(
-                "on_hold",
+                "later",
                 Sharing::Local,
                 entries::EntryChangeRequest::Set {
                     value: flag("A", "pink"),
                 },
             ),
             change(
-                "on_hold",
+                "off",
+                Sharing::Local,
+                entries::EntryChangeRequest::Add { value: json!(false) },
+            ),
+            change(
+                "later",
                 Sharing::Local,
                 entries::EntryChangeRequest::Rename { to: "paused".into() },
             ),

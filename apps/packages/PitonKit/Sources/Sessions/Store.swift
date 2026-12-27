@@ -1528,7 +1528,7 @@ public final class Store {
         try await require().markUnread(session)
     }
 
-    /// The kinds of flags a session can have, Piton's Flagged first; none until the host's state is here.
+    /// The kinds of flags a session can have, in the order they're offered; none until the host's state is here.
     public var flagKinds: [SessionFlagKind] { daemon?.sessionFlags ?? [] }
 
     /// Flags a session with the kind of that key, or changes its flag: it stays until it's cleared. An empty note is none.
@@ -1538,6 +1538,18 @@ public final class Store {
 
     public func clearFlag(_ session: SessionKey) async throws {
         try await require().clearFlag(session)
+    }
+
+    /// Every session with this kind of flag gets another one, or none.
+    public func replaceFlag(_ kind: String, with: String?) async throws {
+        try await require().replaceFlag(kind, with: with)
+    }
+
+    /// How many listed sessions and chats have this kind of flag.
+    public func flagged(_ kind: String) -> Int {
+        let own = sessions.filter { $0.flag?.key == kind }.map(\.key)
+        let chats = chats.filter { $0.flag?.key == kind }.compactMap { $0.session?.key }
+        return Set(own + chats).count
     }
 
     /// The models a session can use, and what it starts with. Throws when the host can't list them.
@@ -1934,8 +1946,8 @@ public final class Store {
         (a.createdAt, a.key) > (b.createdAt, b.key)
     }
 
-    /// The session picker's rows (⌘T): the unread sessions and chats first, then the flagged ones, then the rest. All in
-    /// the same order: the live sessions and chats needing input, the drafts of sessions not created yet, then the working
+    /// The session picker's rows (⌘T): the unread sessions and chats first, then those with a flag of high priority,
+    /// then the rest, then those with one of low priority (`FlagPriority`). All in the same order: the live sessions and chats needing input, the drafts of sessions not created yet, then the working
     /// and the idle ones, then the chats and flagged sessions that aren't running, then the chats never used; within each
     /// group, the latest activity first (a live session's last status change, a draft's last edit, a chat's or a session's
     /// last message). Sessions on their way out (stopping) or not running (creating, failed, stopped) aren't offered
@@ -2090,7 +2102,7 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// The user's flag on it: listed after the unread. A draft has none.
+    /// The user's flag on it. A draft has none.
     public var flag: SessionFlag? {
         switch self {
         case .session(let session, _), .flagged(let session): session.flag
@@ -2099,10 +2111,18 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// Where the user's marks put it: the unread first, then the flagged, then the rest.
-    var marked: Int { unread ? 0 : flag != nil ? 1 : 2 }
+    /// Where the user's marks put it: the unread first, whatever their flag, then by the flag's priority. One without a
+    /// flag, or whose flag's kind is gone, is as one of normal priority.
+    var marked: Int {
+        if unread { return 0 }
+        return switch flag?.kind?.priority ?? .normal {
+        case .high: 1
+        case .normal: 2
+        case .low: 3
+        }
+    }
 
-    /// Its group in the picker, among the unread, the flagged, or the rest: needing input, drafts (waiting on the user to
+    /// Its group in the picker, among those marked as it is: needing input, drafts (waiting on the user to
     /// send them), working, idle, then chats and flagged sessions that aren't running, then chats never used.
     var group: Int {
         func of(_ status: SessionStatus) -> Int {

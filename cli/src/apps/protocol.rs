@@ -191,7 +191,7 @@ pub enum ViewRequest {
     #[serde(rename = "session.mark_unread")]
     SessionMarkUnread { session: u64 },
     /// Flags a session (a chat's too) for the user, or changes its flag: `{}`. `kind` is one of
-    /// `DaemonState::session_flags`; `note` is what it's for, on one line, empty or absent for none.
+    /// `DaemonState::session_flags`; `note` is what it's for, empty or absent for none.
     #[serde(rename = "session.flag")]
     SessionFlag {
         session: u64,
@@ -202,6 +202,13 @@ pub enum ViewRequest {
     /// Clears a session's flag, if it has one: `{}`.
     #[serde(rename = "session.clear_flag")]
     SessionClearFlag { session: u64 },
+    /// Gives every session flagged with `kind` the flag `with`, or clears it without one: `{}`. For a kind that's removed.
+    #[serde(rename = "session.replace_flag")]
+    SessionReplaceFlag {
+        kind: crate::session::flag::FlagKey,
+        #[serde(default)]
+        with: Option<crate::session::flag::FlagKey>,
+    },
     /// Deletes a session for good (its record and pi's file), or a pi session file of a project that no record has.
     #[serde(rename = "session.delete")]
     SessionDelete(ResumeTarget),
@@ -614,7 +621,7 @@ pub struct DaemonState {
     /// The client file's `[[keyboard.shortcuts]]` blocks as written, every device's (the apps resolve them and check a
     /// write for the devices it covers): the last good read's when the file can't be used.
     pub keyboard_shortcuts: Vec<crate::config::KeymapBlock>,
-    /// The kinds of flags a session can have: Piton's Flagged, then the user's by key.
+    /// The kinds of flags a session can have, in the order the user is offered them.
     pub session_flags: Vec<crate::session::flag::OfferedKind>,
     /// The theme this device draws with (or why its selection can't be used), and every theme for the selects.
     pub theme: crate::apps::ThemeState,

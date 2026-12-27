@@ -224,7 +224,7 @@ struct PitonPicker: View {
         case .unread:
             UnreadMark()
         case .flag(let flag):
-            FlagSymbol(flag: flag).font(theme.typography.content(.footnote))
+            FlagBadge(flag: flag, form: .short)
         }
     }
 

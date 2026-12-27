@@ -3776,14 +3776,14 @@ mod tests {
             launch::SessionRuntime,
             session::{LiveInfo, SessionStatus},
         };
-        // One of the user's own kinds, with a note.
+        // A default the user changed, with a note of two lines.
         let kinds = crate::session::flag::FlagKinds::new(
-            toml::from_str("on_hold = { name = \"On Hold\", color = \"yellow\" }").unwrap(),
+            toml::from_str("on_hold = { name = \"On Hold\", short = \"Hold\", color = \"yellow\" }").unwrap(),
         );
         let on_hold = || {
             Some(kinds.shown(crate::session::flag::KeptFlag {
                 kind: "on_hold".to_string().try_into().unwrap(),
-                note: crate::session::flag::Note::of("waiting for the review, then merge").unwrap(),
+                note: crate::session::flag::Note::of("waiting for the review\nthen merge").unwrap(),
             }))
         };
         // A fixed view id and clock, so the fixtures don't change with the time.
@@ -4770,7 +4770,7 @@ mod tests {
                             location: SettingLocation::File { placement },
                             value_type,
                             applies,
-                            place: SettingPlace { section: SettingsSection::Sessions, subsection: "Projects", advanced: false, widget: None },
+                            place: SettingPlace { section: SettingsSection::Projects, subsection: "Projects", advanced: false, widget: None },
                             title: "Folders",
                             description: None,
                             warning: None,
@@ -4993,7 +4993,7 @@ mod tests {
                                 location: SettingLocation::Entries {
                                     entries: vec![SettingEntryInfo {
                                         entry: "on_hold".into(),
-                                        value: json!({ "name": "On Hold", "color": "yellow" }),
+                                        value: json!({ "name": "On Hold", "short": "Hold", "color": "yellow" }),
                                         placement: Sharing::Shared,
                                         overridden: SettingOverridden::No,
                                         options: Vec::new(),
@@ -5004,9 +5004,13 @@ mod tests {
                                 ..setting(
                                     Scope::Host,
                                     "sessions.flags",
-                                    json!({ "on_hold": { "name": "On Hold", "color": "yellow" } }),
+                                    json!({ "on_hold": { "name": "On Hold", "short": "Hold", "color": "yellow" } }),
                                     None,
-                                    ValueType::Flags { colors: &crate::session::flag::FlagColor::CHOICES },
+                                    ValueType::Flags {
+                                        colors: &crate::session::flag::FlagColor::CHOICES,
+                                        priorities: &crate::session::flag::FlagPriority::CHOICES,
+                                        defaults: &crate::session::flag::DEFAULTS,
+                                    },
                                     AppliesInfo::Live,
                                 )
                             },

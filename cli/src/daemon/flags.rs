@@ -17,11 +17,18 @@ impl Daemon {
             return Err(RouteError::Unknown { key });
         }
         let flag = KeptFlag {
-            // A kind that's gone since the app offered it is Flagged, as it shows.
-            kind: self.config().flags.of(kind).key,
+            kind: kind.clone(),
             note: Note::of(note)?,
         };
-        lock(&self.state).put_flag(key, &flag, session::now_ms())?;
+        let offered = self.config().flags.has(kind);
+        {
+            let state = lock(&self.state);
+            // One whose kind is gone still has its note edited.
+            if !offered && state.flags()?.get(&key).is_none_or(|kept| kept.kind != *kind) {
+                return Err(RouteError::NoFlag { key: kind.clone() });
+            }
+            state.put_flag(key, &flag, session::now_ms())?;
+        }
         let _ = self.list_changed.send(());
         Ok(())
     }
@@ -29,6 +36,16 @@ impl Daemon {
     /// The user clears session `key`'s flag.
     pub fn clear_flag(&self, key: SessionKey) -> Result<(), RouteError> {
         lock(&self.state).clear_flag(key)?;
+        let _ = self.list_changed.send(());
+        Ok(())
+    }
+
+    /// Every session with a flag of `kind`, archived ones too, gets one of `with`, or none: the user removes the kind.
+    pub fn replace_flag(&self, kind: &FlagKey, with: Option<&FlagKey>) -> Result<(), RouteError> {
+        if let Some(with) = with.filter(|with| !self.config().flags.has(with)) {
+            return Err(RouteError::NoFlag { key: with.clone() });
+        }
+        lock(&self.state).replace_flag(kind, with)?;
         let _ = self.list_changed.send(());
         Ok(())
     }

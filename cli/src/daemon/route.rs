@@ -128,6 +128,9 @@ pub enum RouteError {
     /// An image wasn't attached, or isn't there.
     #[error(transparent)]
     Image(#[from] crate::session::attachments::AttachError),
+    /// Flagging with a kind there isn't (any more).
+    #[error("there's no flag {key}")]
+    NoFlag { key: crate::session::flag::FlagKey },
     #[error(transparent)]
     Note(#[from] crate::session::flag::NoteTooLong),
 }

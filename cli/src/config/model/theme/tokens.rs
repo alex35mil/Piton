@@ -1782,7 +1782,7 @@ pub static TOKENS: &[Token] = &[
         "Orange Flag",
         Color,
         "\"mix({color.danger.fg}, {color.warning.fg}, 50%)\"",
-        "The symbol of a session's orange flag: Flagged's, Piton's own.",
+        "The symbol of a session's orange flag.",
     ),
     token(
         "flag.yellow.color",

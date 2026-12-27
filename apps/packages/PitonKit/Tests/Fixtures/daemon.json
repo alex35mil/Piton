@@ -57,7 +57,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -111,7 +111,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -133,7 +133,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -155,7 +155,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -186,7 +186,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -208,7 +208,7 @@
           "pending": false
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -233,7 +233,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -255,7 +255,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -279,7 +279,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -311,7 +311,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -366,7 +366,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -473,7 +473,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -560,6 +560,7 @@
         "value": {
           "on_hold": {
             "name": "On Hold",
+            "short": "Hold",
             "color": "yellow"
           }
         },
@@ -570,6 +571,7 @@
               "entry": "on_hold",
               "value": {
                 "name": "On Hold",
+                "short": "Hold",
                 "color": "yellow"
               },
               "placement": "shared",
@@ -602,6 +604,43 @@
             },
             {
               "name": "gray"
+            }
+          ],
+          "priorities": [
+            {
+              "name": "high"
+            },
+            {
+              "name": "normal"
+            },
+            {
+              "name": "low"
+            }
+          ],
+          "defaults": [
+            {
+              "key": "needs_decision",
+              "name": "Needs Decision",
+              "color": "orange",
+              "priority": "high"
+            },
+            {
+              "key": "needs_review",
+              "name": "Needs Review",
+              "color": "purple",
+              "priority": "high"
+            },
+            {
+              "key": "monitoring",
+              "name": "Monitoring",
+              "color": "blue",
+              "priority": "normal"
+            },
+            {
+              "key": "on_hold",
+              "name": "On Hold",
+              "color": "gray",
+              "priority": "low"
             }
           ]
         },
@@ -1194,6 +1233,18 @@
         "subsections": []
       },
       {
+        "section": "projects",
+        "group": "agents",
+        "group_title": "Agents",
+        "title": "Projects",
+        "subsections": [
+          {
+            "title": "Projects",
+            "caption": "config.host.toml › [projects]"
+          }
+        ]
+      },
+      {
         "section": "sessions",
         "group": "agents",
         "group_title": "Agents",
@@ -1204,28 +1255,24 @@
             "caption": "config.toml › [sessions.defaults]"
           },
           {
+            "title": "Model Profiles",
+            "caption": "config.toml › [models.profiles]"
+          },
+          {
+            "title": "Flags",
+            "caption": "config.host.toml › [sessions]"
+          },
+          {
             "title": "Gates",
             "caption": "config.toml › [sessions.defaults.gates]"
-          },
-          {
-            "title": "Projects",
-            "caption": "config.host.toml › [projects]"
-          },
-          {
-            "title": "Approvals",
-            "caption": "config.host.toml › [approvals]"
           },
           {
             "title": "Permissions",
             "caption": "config.toml › [sessions]"
           },
           {
-            "title": "Model Profiles",
-            "caption": "config.toml › [models.profiles]"
-          },
-          {
-            "title": "Flags",
-            "caption": "config.host.toml › [sessions.flags]"
+            "title": "Approvals",
+            "caption": "config.host.toml › [approvals]"
           }
         ]
       },
@@ -1391,14 +1438,29 @@
     ],
     "session_flags": [
       {
-        "key": "flagged",
-        "name": "Flagged",
-        "color": "orange"
+        "key": "needs_decision",
+        "name": "Needs Decision",
+        "color": "orange",
+        "priority": "high"
+      },
+      {
+        "key": "needs_review",
+        "name": "Needs Review",
+        "color": "purple",
+        "priority": "high"
+      },
+      {
+        "key": "monitoring",
+        "name": "Monitoring",
+        "color": "blue",
+        "priority": "normal"
       },
       {
         "key": "on_hold",
         "name": "On Hold",
-        "color": "yellow"
+        "short": "Hold",
+        "color": "yellow",
+        "priority": "low"
       }
     ],
     "theme": {
@@ -3892,7 +3954,7 @@
           "group": "component_colors",
           "group_title": "Component Colors",
           "group_colors": true,
-          "summary": "The symbol of a session's orange flag: Flagged's, Piton's own.",
+          "summary": "The symbol of a session's orange flag.",
           "advanced": true,
           "token_type": {
             "kind": "color"

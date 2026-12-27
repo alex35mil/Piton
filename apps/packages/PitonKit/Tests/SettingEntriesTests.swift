@@ -67,34 +67,78 @@ private let presets = SettingValueType.choiceList(choices: [
     #expect(model.add("home") == .init(entry: "home", file: .shared, change: .set(ModelChoice.defaults.json)))
 }
 
-/// Flags: one is added by its name, for the host to make its key; renaming or recoloring one writes its value under the
-/// key it has.
-@Test func flagRowsKeepTheirKey() throws {
-    let flag = { (name: String, color: String) in
-        JSON.object(["name": .string(name), "color": .string(color)])
+/// Flags: the defaults are listed whether or not a file has them, then the user's in the file's order. A change to one is
+/// written under the key it has; a default is removed by turning it off, and comes back when that entry goes.
+@Test func flagsAreTheDefaultsWithTheFilesOverThem() throws {
+    let flag = { (name: String, short: String?, color: String) in
+        var fields: [String: JSON] = ["name": .string(name), "color": .string(color)]
+        fields["short"] = short.map(JSON.string)
+        return JSON.object(fields)
     }
+    let defaults = [
+        SessionFlagKind(key: "on_hold", name: "On Hold", color: .gray, priority: .low),
+        SessionFlagKind(key: "needs_decision", name: "Needs Decision", color: .purple),
+        SessionFlagKind(key: "monitoring", name: "Monitoring", color: .blue),
+    ]
     let model = try #require(
-        SettingEntries(
+        FlagEntries(
             setting(
-                .flags(colors: [SettingChoice("red"), SettingChoice("yellow")]),
+                .flags(colors: [SettingChoice("red"), SettingChoice("yellow")], priorities: [], defaults: defaults),
                 [
-                    SettingEntry(entry: "on_hold", value: flag("On Hold", "yellow"), placement: .local),
-                    SettingEntry(entry: "blocked", value: flag("Stuck", "red"), placement: .shared),
+                    SettingEntry(entry: "zebra", value: flag("Zebra", nil, "red"), placement: .shared),
+                    SettingEntry(entry: "blocked", value: flag("Blocked by CI", "CI", "red"), placement: .local),
+                    SettingEntry(entry: "needs_decision", value: flag("Decide", nil, "red"), placement: .local),
+                    SettingEntry(entry: "monitoring", value: .bool(false), placement: .shared),
                 ], key: "sessions.flags")))
-    let row = model.rows[0]
-    #expect(row.flagName == "On Hold" && row.flagColor == "yellow")
+    #expect(model.rows.map(\.key) == ["on_hold", "needs_decision", "monitoring", "zebra", "blocked"])
+    #expect(model.rows.map(\.name) == ["On Hold", "Decide", "Monitoring", "Zebra", "Blocked by CI"])
+    let (hold, decide, monitoring, blocked) = (model.rows[0], model.rows[1], model.rows[2], model.rows[4])
+    #expect(hold.placement == nil && monitoring.state == .removed)
+    #expect(hold.id == "shared.on_hold" && Set(model.rows.map(\.id)).count == 5, "the same row once a file has it")
+
     #expect(
-        model.rename(row, to: " Paused ")
-            == .init(entry: "on_hold", file: .local, change: .set(flag("Paused", "yellow"))))
-    #expect(model.rename(row, to: "On Hold") == nil)
+        model.rename(hold, to: " On Hold ", short: "Hold")
+            == .init(entry: "on_hold", file: .shared, change: .set(flag("On Hold", "Hold", "gray"))))
+    #expect(model.rename(hold, to: "On Hold", short: "") == nil && model.rename(hold, to: " ", short: "x") == nil)
     #expect(
-        model.setColor(row, to: "red") == .init(entry: "on_hold", file: .local, change: .set(flag("On Hold", "red"))))
+        model.rename(blocked, to: "Blocked by CI", short: "")
+            == .init(entry: "blocked", file: .local, change: .set(flag("Blocked by CI", nil, "red"))))
     #expect(
-        model.add("Needs Decision", value: "red")
-            == .init(entry: "Needs Decision", file: .shared, change: .add(flag("Needs Decision", "red"))))
-    #expect(model.add("Later")?.change == .add(flag("Later", "red")), "the first color")
-    #expect(model.add("blocked")?.change == .add(flag("blocked", "red")), "another flag's key, since renamed")
-    #expect(model.add("  ") == nil)
+        model.setColor(blocked, to: .yellow)
+            == .init(entry: "blocked", file: .local, change: .set(flag("Blocked by CI", "CI", "yellow"))))
+    #expect(
+        model.add("Later", short: " ", color: .red, priority: .normal)
+            == .init(entry: "Later", file: .shared, change: .add(flag("Later", nil, "red"))))
+    #expect(model.add("  ", short: "", color: .red, priority: .normal) == nil)
+    // A priority is written when it isn't the flag's own.
+    let written = { (change: SettingEntries.Change?) -> JSON? in
+        switch change?.change {
+        case .set(let value)?, .add(let value)?: value["priority"]
+        case .rename?, .remove?, .move?, nil: nil
+        }
+    }
+    #expect(written(model.setPriority(hold, to: .high)) == .string("high"))
+    #expect(written(model.setPriority(hold, to: .normal)) == .string("normal"))
+    #expect(model.setPriority(hold, to: .low) == nil)
+    #expect(written(model.setPriority(blocked, to: .low)) == .string("low"))
+    #expect(written(model.add("Later", short: "", color: .red, priority: .high)) == .string("high"))
+
+    #expect(model.remove(hold) == .init(entry: "on_hold", file: .shared, change: .set(.bool(false))))
+    #expect(model.remove(decide) == .init(entry: "needs_decision", file: .local, change: .set(.bool(false))))
+    #expect(model.remove(blocked) == .init(entry: "blocked", file: .local, change: .remove))
+    #expect(model.isGoneWithout(hold) && model.isGoneWithout(blocked) && !model.isGoneWithout(monitoring))
+    #expect(model.restore(monitoring) == .init(entry: "monitoring", file: .shared, change: .remove))
+    // The user's order: the flags it names first. Dragged, all of them are named, once each.
+    let ordered = try #require(
+        FlagEntries(
+            setting(.flags(colors: [], priorities: [], defaults: defaults), [], key: "sessions.flags"),
+            order: .array([.string("monitoring"), .string("gone")])))
+    #expect(ordered.rows.map(\.key) == ["monitoring", "on_hold", "needs_decision"])
+    #expect(
+        ordered.ordered(["shared.needs_decision", "shared.monitoring", "shared.on_hold"])
+            == .array([.string("needs_decision"), .string("monitoring"), .string("on_hold")]))
+    #expect(model.restore(hold) == nil && model.move(hold, to: .local) == nil)
+    #expect(model.move(blocked, to: .shared) == .init(entry: "blocked", file: .local, change: .move))
 }
 
 /// Presets: Add offers those in neither file; an option is written in the row's own table, and not setting any writes

@@ -14,6 +14,7 @@ extension SettingsSection {
         case .appearance: .system("paintpalette")
         case .workspace: .system("rectangle.split.3x1")
         case .keyboard: .system("keyboard")
+        case .projects: .system("folder")
         case .sessions: .system("bubble.left.and.text.bubble.right")
         case .chats: .system("ellipsis.bubble")
         case .workflows: .system("arrow.triangle.branch")
@@ -33,7 +34,8 @@ extension SettingsSection {
         case .appearance: "How the apps look. Any setting can differ per device."
         case .workspace: "What the session list and a session show."
         case .keyboard: "Shortcuts for the app's actions."
-        case .sessions: "Where sessions start, what they start with, and when they wait for you."
+        case .projects: "Where your projects are, and the ones you're offered first."
+        case .sessions: "What sessions start with, what you flag them with, and when they wait for you."
         case .chats: "Standing conversations: the Assistant's, each project's, and each workstream's."
         case .workflows: "How Epics and Tasks run. A project's files set its tracker and forge."
         case .sandbox: "What sandboxed sessions may do. Projects can override any of it."
@@ -259,12 +261,14 @@ struct SettingsPage: View {
             KeyboardSettings(store: store)
         case (.logging, _):
             LoggingPage(store: store)
-        case (.workspace, .some), (.sessions, .some), (.chats, .some), (.workflows, .some), (.sandbox, .some),
+        case (.workspace, .some), (.projects, .some), (.sessions, .some), (.chats, .some), (.workflows, .some),
+            (.sandbox, .some),
             (.workers, .some),
             (.integrations, .some),
             (.pi, .some):
             GenericSettings(store: store, section: section) { EmptyView() }
-        case (.workspace, nil), (.sessions, nil), (.chats, nil), (.workflows, nil), (.sandbox, nil), (.workers, nil),
+        case (.workspace, nil), (.projects, nil), (.sessions, nil), (.chats, nil), (.workflows, nil), (.sandbox, nil),
+            (.workers, nil),
             (.integrations, nil),
             (.pi, nil):
             NotConnectedPage(section: section, store: store)

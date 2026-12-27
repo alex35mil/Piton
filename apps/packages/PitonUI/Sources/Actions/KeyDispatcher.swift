@@ -194,14 +194,23 @@ private struct KeyDispatch: ViewModifier {
                 } else if !handler.modals.isEmpty {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
-                    ModalKeyButtons(modals: handler.modals) { handler.escapeInFloatingQuestion() }
+                    ModalKeyButtons(modals: handler.modals) { handler.escapeBeforeModal() }
                     if let keys = handler.activeOverlayKeys {
-                        ForEach(keys.chords, id: \.self) { chord in
+                        // Esc is registered above, once: of two, only the first would run.
+                        ForEach(keys.chords.filter { $0 != KeyChord(.escape) }, id: \.self) { chord in
                             Button("") { _ = handler.activeOverlayKeys?.press(chord) }
                                 .keyboardShortcut(KeyEquivalents.shortcut(chord))
                                 .opacity(0)
                                 .accessibilityHidden(true)
                         }
+                    }
+                } else if let keys = handler.activeOverlayKeys {
+                    // The flag's note being edited over the prompt box.
+                    ForEach(keys.chords, id: \.self) { chord in
+                        Button("") { _ = handler.activeOverlayKeys?.press(chord) }
+                            .keyboardShortcut(KeyEquivalents.shortcut(chord))
+                            .opacity(0)
+                            .accessibilityHidden(true)
                     }
                 } else if handler.inspector != nil {
                     // ⌘W, as on the Mac (its other keys are keymap bindings, registered above). ⌘C stays the

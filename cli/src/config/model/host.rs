@@ -2,15 +2,13 @@
 //! host's preferences the apps change. `config.host.local.toml` wins per key. The pi package reads `[development]` on
 //! whichever machine pi runs.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use super::{
     duration::{ConfigDuration, Timeout},
     tables::{nearer, notifications::NotificationsTable},
 };
-use crate::session::flag::{FlagKey, FlagKind, FlagKinds};
+use crate::session::flag::{FlagKey, FlagKinds, FlagSetting};
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -102,18 +100,27 @@ pub struct ApprovalsTable {
 /// `[sessions]`: what the user can do with their sessions, whatever the project:
 ///
 /// ```toml
+/// [sessions]
+/// flag_order = ["needs_review", "blocked"]
+///
 /// [sessions.flags]
-/// on_hold = { name = "On Hold", color = "yellow" }
-/// needs_decision = { name = "Needs Decision", color = "red" }
+/// blocked = { name = "Blocked by Someone", short = "Blocked", color = "red", priority = "low" }
+/// monitoring = false
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionsTable {
-    /// Your own kinds of flags, beside Piton's Flagged, by key (`on_hold`). Sessions and shortcuts
+    /// The flags' keys in the order you're offered them, which ⌘1 to ⌘9 follow. One you leave out comes after the ones
+    /// you name: the default flags first, then yours as the file has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag_order: Option<Vec<FlagKey>>,
+    /// Your kinds of flags by key, over the default ones (`needs_decision`, `needs_review`,
+    /// `monitoring`, `on_hold`): each entry adds a
+    /// flag, or changes the one that has its key; `false` removes it. Sessions and shortcuts
     /// (`app.flag_session_as.on_hold`) name a flag by its key, so its name and color change without them. A session
-    /// whose flag you delete here is plain Flagged, its note kept. The key `flagged` is Piton's.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub flags: BTreeMap<FlagKey, FlagKind>,
+    /// whose flag is gone keeps its note under a gray flag.
+    #[serde(default, skip_serializing_if = "indexmap::IndexMap::is_empty")]
+    pub flags: indexmap::IndexMap<FlagKey, FlagSetting>,
 }
 
 /// `[workspace]`: what the daemon decides about a session's view. The client file's `[workspace]` has what each device
@@ -473,6 +480,7 @@ impl HostFile {
         nearer(&mut self.pi.stop.terminate_after, n.pi.stop.terminate_after);
         nearer(&mut self.pi.stop.kill_after, n.pi.stop.kill_after);
         nearer(&mut self.pi.commands.memory_percent, n.pi.commands.memory_percent);
+        nearer(&mut self.sessions.flag_order, n.sessions.flag_order);
         self.sessions.flags.extend(n.sessions.flags);
         self.workspace.merge(n.workspace);
         self.integrations.mise.merge(n.integrations.mise);
@@ -532,8 +540,16 @@ mod tests {
         let parse = |text: &str| toml::from_str::<HostFile>(&format!("[sessions.flags]\n{text}\n"));
         let mut file = parse("a = { name = \"A\", color = \"red\" }\nb = { name = \"B\", color = \"red\" }").unwrap();
         file.merge(parse("b = { name = \"Mine\", color = \"blue\" }").unwrap());
-        let names: Vec<&str> = file.sessions.flags.values().map(|kind| kind.name.as_str()).collect();
-        assert_eq!((names, file.check()), (vec!["A", "Mine"], Ok(())));
+        file.merge(parse("on_hold = false").unwrap());
+        let offered = FlagKinds::new(file.sessions.flags.clone()).offered();
+        let names: Vec<&str> = offered.iter().map(|offered| offered.kind.name.as_str()).collect();
+        assert_eq!(
+            (names, file.check()),
+            (
+                vec!["Needs Decision", "Needs Review", "Monitoring", "A", "Mine"],
+                Ok(())
+            )
+        );
         for (bad, says) in [
             ("a = { name = \"A\", color = \"pink\" }", "pink"),
             ("a = { name = \"A\" }", "color"),
@@ -541,8 +557,8 @@ mod tests {
         ] {
             assert!(parse(bad).unwrap_err().to_string().contains(says), "{bad}");
         }
-        let own = parse("flagged = { name = \"Mine\", color = \"red\" }").unwrap();
-        assert!(own.check().unwrap_err().contains("sessions.flags.flagged"));
+        let unnamed = parse("a = { name = \" \", color = \"red\" }").unwrap();
+        assert!(unnamed.check().unwrap_err().contains("sessions.flags.a"));
     }
 
     #[test]

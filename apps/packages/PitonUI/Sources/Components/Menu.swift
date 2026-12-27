@@ -10,6 +10,8 @@ struct MenuEntry: Identifiable {
     /// What it does, in words, under the title: wraps rather than truncates; searched too.
     var description: String?
     var systemImage: String?
+    /// The symbol's own color, when that's what tells entries apart (a flag's); none, the row's.
+    var symbolColor: Color?
     var shortcut: KeySequence?
     var role: Role = .quiet
     /// The section it's listed in; nil: a menu without sections.
@@ -305,6 +307,7 @@ struct PitonMenuList: View {
             if entry.chosen { MenuCheck() }
         }
         .text(.menu)
+        .symbolColor(entry.symbolColor)
         .foregroundStyle(entry.role == .quiet ? theme.text : entry.role.colors(theme).fg)
     }
 

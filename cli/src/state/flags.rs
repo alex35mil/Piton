@@ -37,6 +37,20 @@ impl State {
             .map_err(|source| sqlite(self.path(), source))
     }
 
+    /// Every flag of `kind` becomes one of `with`, its note kept, or is cleared without one.
+    pub fn replace_flag(&self, kind: &FlagKey, with: Option<&FlagKey>) -> Result<(), StateError> {
+        let changed = match with {
+            Some(with) => self.conn().execute(
+                "UPDATE session_flags SET kind = ?2 WHERE kind = ?1",
+                params![kind.as_str(), with.as_str()],
+            ),
+            None => self
+                .conn()
+                .execute("DELETE FROM session_flags WHERE kind = ?1", params![kind.as_str()]),
+        };
+        changed.map(drop).map_err(|source| sqlite(self.path(), source))
+    }
+
     /// `from`'s flag is `to`'s from now on: `to` runs the chat `from` ran.
     pub fn move_flag(&self, from: SessionKey, to: SessionKey) -> Result<(), StateError> {
         self.conn()
@@ -93,15 +107,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("piton.db");
         let state = State::open(&path).unwrap();
-        state.put_flag(7, &flag("flagged", "later"), 1).unwrap();
+        state.put_flag(7, &flag("monitoring", "later"), 1).unwrap();
         state.put_flag(8, &flag("on_hold", ""), 1).unwrap();
         // Edited.
-        state.put_flag(7, &flag("on_hold", "then merge"), 2).unwrap();
+        state.put_flag(7, &flag("on_hold", "then\nmerge"), 2).unwrap();
         drop(state);
         let state = State::open(&path).unwrap();
         assert_eq!(
             state.flags().unwrap(),
-            BTreeMap::from([(7, flag("on_hold", "then merge")), (8, flag("on_hold", ""))])
+            BTreeMap::from([(7, flag("on_hold", "then\nmerge")), (8, flag("on_hold", ""))])
         );
         state.clear_flag(8).unwrap();
         state.clear_flag(8).unwrap();
@@ -110,10 +124,21 @@ mod tests {
         state.move_flag(1, 2).unwrap();
         assert_eq!(
             state.flags().unwrap(),
-            BTreeMap::from([(9, flag("on_hold", "then merge"))])
+            BTreeMap::from([(9, flag("on_hold", "then\nmerge"))])
+        );
+        // Its kind goes, and its sessions with it to another, then to none.
+        let (hold, later) = (flag("on_hold", "").kind, flag("later", "").kind);
+        state.replace_flag(&hold, Some(&later)).unwrap();
+        state.replace_flag(&hold, None).unwrap();
+        assert_eq!(
+            state.flags().unwrap(),
+            BTreeMap::from([(9, flag("later", "then\nmerge"))])
         );
         // A deleted session's goes with it.
         state.delete_session(9).unwrap();
+        assert!(state.flags().unwrap().is_empty());
+        state.put_flag(3, &flag("later", ""), 3).unwrap();
+        state.replace_flag(&later, None).unwrap();
         assert!(state.flags().unwrap().is_empty());
     }
 }

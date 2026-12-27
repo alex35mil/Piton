@@ -96,7 +96,7 @@ pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, curre
             .find(|(s, n, _)| *s == sharing && n == name)
             .map(|(_, _, v)| v)
     };
-    // Names in order: a list's as merged, a map's by key.
+    // Names in order: a list's as merged, a map's by key, but the flags', which are offered in the file's.
     let mut names: Vec<String> = match shape {
         EntryShape::List => current
             .as_array()
@@ -109,8 +109,9 @@ pub(super) fn read(paths: &Paths, entry: &CatalogEntry, shape: EntryShape, curre
             names.push(name.clone());
         }
     }
-    if shape == EntryShape::Map {
-        names.sort();
+    match (shape, entry.value_type) {
+        (EntryShape::List, _) | (EntryShape::Map, ValueType::Flags { .. }) => {}
+        (EntryShape::Map, _) => names.sort(),
     }
     let mut out = Vec::new();
     for name in names {
@@ -260,7 +261,9 @@ pub fn validate_entry(request: EntryRequest) -> Result<EntryEdit, SetError> {
         return Err(wrong("an entry name with no surrounding spaces"));
     }
     let edited = match (&request.change, entry.value_type) {
-        (EntryChangeRequest::Add { .. }, ValueType::Flags { .. }) => EditedEntry::NewFlag(request.entry.clone()),
+        (EntryChangeRequest::Add { value }, ValueType::Flags { .. }) if value.is_object() => {
+            EditedEntry::NewFlag(request.entry.clone())
+        }
         (EntryChangeRequest::Add { .. }, _) => return Err(wrong("a new entry by its own name")),
         (
             EntryChangeRequest::Set { .. }

@@ -580,11 +580,11 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ),
 ];
 
-/// What the action that flags with one of the user's kinds starts with; the kind's key follows
+/// What the action that flags with one kind of flag starts with; the kind's key follows
 /// (`app.flag_session_as.on_hold`).
 pub const FLAG_SESSION_AS: &str = "app.flag_session_as.";
 
-const FLAG_SESSION_AS_DESCRIPTION: &str = "Flags the session or chat in front with the flag of this key: `flagged`, or one of `[sessions.flags]` in the host file. You type its note.";
+const FLAG_SESSION_AS_DESCRIPTION: &str = "Flags the session or chat in front with the flag of this key: a default one (`needs_decision`, `needs_review`, `monitoring`, `on_hold`), or one of `[sessions.flags]` in the host file. You type its note.";
 
 /// The names in [`ACTION_TABLE`], in order.
 pub const ACTIONS: &[&str] = &{

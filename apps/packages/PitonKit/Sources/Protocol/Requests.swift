@@ -63,6 +63,8 @@ public enum Request: Sendable, Hashable {
     /// Flags a session with one of the host's kinds, or changes its flag; an empty note is none.
     case sessionFlag(SessionKey, kind: String, note: String)
     case sessionClearFlag(SessionKey)
+    /// Every session with this kind of flag gets another, or none: the user removes the kind.
+    case sessionReplaceFlag(kind: String, with: String?)
     /// The models a session can use, and what it starts with.
     case modelsList(ModelsFor)
     /// A complete model choice: a live session's pi takes it from its next turn; a failed first run's retry launches
@@ -167,7 +169,7 @@ public enum Request: Sendable, Hashable {
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .sessionMarkUnread,
-            .sessionFlag, .sessionClearFlag,
+            .sessionFlag, .sessionClearFlag, .sessionReplaceFlag,
             .modelsList,
             .sessionChoose, .sessionSetGates, .sessionMcpServer,
             .sessionDelete,
@@ -357,6 +359,10 @@ public enum Request: Sendable, Hashable {
         case .sessionClearFlag(let key):
             fields["type"] = .string("session.clear_flag")
             session(key)
+        case .sessionReplaceFlag(let kind, let with):
+            fields["type"] = .string("session.replace_flag")
+            fields["kind"] = .string(kind)
+            fields["with"] = with.map(JSON.string)
         case .modelsList(let target):
             fields["type"] = .string("models.list")
             switch target {

@@ -43,7 +43,7 @@ pub struct DaemonConfig {
     pub zones: ZonesConfig,
     /// The pairs runs' verbs are picked from (`[workspace.runs.verbs]`).
     pub verbs: crate::session::runs::Verbs,
-    /// The kinds of flags a session can have (`[sessions.flags]`).
+    /// The kinds of flags a session can have (`[sessions.flags]`), in order (`flag_order`).
     pub flags: crate::session::flag::FlagKinds,
     /// Whether notifications are pushed, and through which relay (`[notifications.push]`).
     pub push: crate::notifications::PushDelivery,
@@ -291,7 +291,8 @@ impl DaemonConfig {
                 host.workspace.runs.verbs.built_in.unwrap_or(true),
                 host.workspace.runs.verbs.custom.as_deref().unwrap_or_default(),
             ),
-            flags: crate::session::flag::FlagKinds::new(host.sessions.flags),
+            flags: crate::session::flag::FlagKinds::new(host.sessions.flags)
+                .ordered(&host.sessions.flag_order.unwrap_or_default()),
             paths,
         }
     }

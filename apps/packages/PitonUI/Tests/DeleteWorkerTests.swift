@@ -34,7 +34,10 @@ struct DeleteWorkerTests {
             #expect(try deleteCheck(sessions: [session(7), session(8, now: busy)]).needsAttention, "\(busy)")
         }
         let flagged = session(8).replacing(
-            #""fate""#, with: #""flag":{"kind":"flagged","name":"Flagged","color":"orange","note":"merge"},"fate""#)
+            #""fate""#,
+            with:
+                #""flag":{"key":"on_hold","kind":{"name":"On Hold","color":"gray","priority":"low"},"note":"merge"},"fate""#
+        )
         #expect(try deleteCheck(sessions: [session(7), flagged]).needsAttention, "one the user meant to come back to")
         #expect(try !deleteCheck(sessions: [], chat: "idle").needsAttention)
         #expect(try deleteCheck(sessions: [], chat: "working").needsAttention, "a busy chat")

@@ -555,35 +555,42 @@ await runTests({
         let c = viewClient(socket);
         const other = viewClient(socket);
         const flagOf = async (client, key) => (await client.req("sessions.list")).sessions.find((s) => s.key === key).flag;
-        const kinds = (change, entry = "on_hold") =>
+        const kinds = (change, entry = "blocked") =>
             c.req("settings.entry", { scope: "host", key: "sessions.flags", entry, file: "shared", change });
         const made = await cli(ctx, ["worker", "create", "flagged", "--json"]);
         const worker = made.json.worker.path;
         const { key } = await piSession(c, ctx.source, { worker: basename(worker) });
 
-        // Added by its name: the daemon makes its key, and offers it after its own.
-        await kinds({ kind: "add", value: { name: "On Hold", color: "yellow" } }, "On Hold");
-        const offered = (await c.req("daemon.state")).state.session_flags;
-        assert.deepEqual(offered, [
-            { key: "flagged", name: "Flagged", color: "orange" },
-            { key: "on_hold", name: "On Hold", color: "yellow" },
-        ]);
-        const note = "waiting for the review, then merge";
-        await c.req("session.flag", { session: key, kind: "on_hold", note: ` ${note}\n` });
-        const flag = { kind: "on_hold", name: "On Hold", color: "yellow", note };
+        // Added by its name: the daemon makes its key, and offers it after the defaults, which stay.
+        const offered = async () => (await c.req("daemon.state")).state.session_flags;
+        const defaults = await offered();
+        assert.deepEqual(defaults.map((f) => f.key), ["needs_decision", "needs_review", "monitoring", "on_hold"]);
+        const kind = { name: "Blocked", color: "yellow", priority: "normal" };
+        await kinds({ kind: "add", value: { name: "Blocked", color: "yellow" } }, "Blocked");
+        assert.deepEqual(await offered(), [...defaults, { key: "blocked", ...kind }]);
+        // In the user's order: the ones they name first.
+        const order = (value) => c.req("settings.set", { scope: "host", key: "sessions.flag_order", value });
+        await order(["blocked", "on_hold"]);
+        assert.deepEqual((await offered()).map((f) => f.key), ["blocked", "on_hold", "needs_decision", "needs_review", "monitoring"]);
+        await order(null);
+        const note = "waiting for the review,\nthen merge";
+        await c.req("session.flag", { session: key, kind: "blocked", note: ` ${note}\n` });
+        const flag = { key: "blocked", kind, note };
         assert.deepEqual(await flagOf(other, key), flag, "on another device");
-        assert.match((await c.reqRaw("session.flag", { session: key, kind: "on_hold", note: "x".repeat(501) })).error, /500/);
-        assert.match((await c.reqRaw("session.flag", { session: key + 1000, kind: "flagged" })).error, /no session/);
+        assert.match((await c.reqRaw("session.flag", { session: key, kind: "blocked", note: "x".repeat(501) })).error, /500/);
+        assert.match((await c.reqRaw("session.flag", { session: key + 1000, kind: "blocked" })).error, /no session/);
+        assert.match((await c.reqRaw("session.flag", { session: key, kind: "gone" })).error, /no flag gone/);
 
         // Opened, written to, renamed, and over a restart, it stays; its kind's new name and color show.
         await c.req("presence", { user: { at: key } });
         await c.req("session.send", { session: key, text: "hi", message_id: "flagged-1" });
-        await kinds({ kind: "set", value: { name: "Paused", color: "blue" } });
+        const paused = { name: "Paused", short: "Pause", color: "blue", priority: "low" };
+        await kinds({ kind: "set", value: paused });
         c.close();
         other.close();
         await ctx.restart();
         c = viewClient(socket);
-        assert.deepEqual(await flagOf(c, key), { ...flag, name: "Paused", color: "blue" });
+        assert.deepEqual(await flagOf(c, key), { ...flag, kind: paused });
 
         // The apps' confirmation and the CLI name it, beside the work that would be lost.
         const check = await c.req("worker.delete_check", { path: worker });
@@ -607,9 +614,17 @@ await runTests({
         assert.doesNotMatch(kept, /flag|Paused|review/i);
         assert.ok(existsSync(worker));
 
-        // Its kind deleted, it's plain Flagged with its note; then the user clears it.
+        // Its kind removed, it keeps its note, which can still be edited; moved to another flag, then cleared.
         await kinds({ kind: "remove" });
-        assert.deepEqual(await flagOf(c, key), { kind: "flagged", name: "Flagged", color: "orange", note });
+        assert.deepEqual(await flagOf(c, key), { key: "blocked", note });
+        await c.req("session.flag", { session: key, kind: "blocked", note: "merge" });
+        assert.match((await c.reqRaw("session.replace_flag", { kind: "blocked", with: "gone" })).error, /no flag gone/);
+        await c.req("session.replace_flag", { kind: "blocked", with: "monitoring" });
+        assert.deepEqual(await flagOf(c, key), { key: "monitoring", kind: { name: "Monitoring", color: "blue", priority: "normal" }, note: "merge" });
+        // A default turned off isn't offered.
+        await kinds({ kind: "set", value: false }, "monitoring");
+        assert.deepEqual((await offered()).map((f) => f.key), ["needs_decision", "needs_review", "on_hold"]);
+        assert.deepEqual(await flagOf(c, key), { key: "monitoring", note: "merge" });
         await c.req("session.clear_flag", { session: key });
         assert.equal(await flagOf(c, key), undefined);
         c.close();
@@ -643,7 +658,7 @@ await runTests({
             assert.fail(`the chat never settled after ${text}`);
         };
         const first = await settled("hello");
-        await c.req("session.flag", { session: first.key, kind: "flagged", note: "after the review" });
+        await c.req("session.flag", { session: first.key, kind: "on_hold", note: "after the review" });
         const check = await c.req("worker.delete_check", { path: first.workspace });
         assert.equal(check.chat.flag.note, "after the review", "named before it goes");
         await c.req("worker.delete", { path: first.workspace, seen: check.seen });
@@ -802,11 +817,11 @@ await runTests({
         assert.ok(existsSync(task.path) && existsSync(parent.path));
         // Work and flags in both are refused together, so --force answers for nothing that wasn't shown.
         for (const path of [task.path, parent.path]) writeFileSync(join(path, `left-in-${basename(path)}`), "");
-        await c.req("session.flag", { session: task.key, kind: "flagged", note: "merge it" });
+        await c.req("session.flag", { session: task.key, kind: "on_hold", note: "merge it" });
         const left = (await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--json"])).json.refusal;
         const lines = left.lines.join("\n");
         assert.match(lines, /In worker task:[^]*left-in-task[^]*In worker epic:[^]*left-in-epic/);
-        assert.match(left.flagged.join(), /: Flagged: merge it$/);
+        assert.match(left.flagged.join(), /: On Hold: merge it$/);
         // Deleted again, the Epic's files can't all be removed: the child leaves with its own, the chat stays and says so.
         const stuck = join(parent.path, "apps/.build/stuck");
         mkdirSync(stuck, { recursive: true });

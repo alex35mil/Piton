@@ -15,7 +15,7 @@ struct ChatRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.space.xs + 2) {
             line
-            if let flag = chat.flag { FlagLine(flag: flag, lines: 1) }
+            if let flag = chat.flag { FlagLine(flag: flag) }
         }
         .padding(.vertical, padding)
         .padding(.leading, theme.space.m + 2)

@@ -87,11 +87,11 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     #expect(left.state.label == "Files not removed")
 }
 
-/// A flagged session's entry edits or clears its flag, in one dialog.
+/// A flagged session's entry edits or clears its flag, in one panel.
 @MainActor
 @Test func aFlagIsEditedOrCleared() throws {
     let flag: [String: JSON] = [
-        "flag": .object(["kind": .string("flagged"), "name": .string("Flagged"), "color": .string("orange")])
+        "flag": .object(["key": .string("on_hold")])
     ]
     let actions = handler()
     actions.store.sessions = [try stoppedSession(flag)]
@@ -99,14 +99,14 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
         SessionMenu.entries(for: .session(7), actions: actions).first { $0.id == "flag" })
     #expect(entry.title == "Edit or Clear Flag…")
     entry.run()
-    #expect(actions.dialog != nil)
+    #expect(actions.flagging?.current?.key == "on_hold")
 }
 
 /// A stopped session folds away with its project's others, unless it's flagged: the user means to come back to it. A
 /// stopped thread stays under its project's chat the same way.
 @MainActor
 @Test func aFlaggedSessionDoesntFoldAway() throws {
-    let flag = JSON.object(["kind": .string("flagged"), "name": .string("Flagged"), "color": .string("orange")])
+    let flag = JSON.object(["key": .string("on_hold")])
     let actions = handler()
     actions.store.sessions = [
         try stoppedSession(["key": .integer(1)]), try stoppedSession(["key": .integer(2), "flag": flag]),
@@ -117,17 +117,6 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     #expect(actions.shownRows(in: project).flatMap(\.sessions).map(\.key) == [2, 1])
     #expect(try !stoppedSession(atSource).showsUnderChat)
     #expect(try stoppedSession(atSource.merging(["flag": flag]) { $1 }).showsUnderChat)
-}
-
-/// The dialog opens on the kind that was asked for, else the one the session has; on Flagged once that one is gone.
-@MainActor
-@Test func aFlagsDialogOpensOnItsKind() {
-    let kinds = ["flagged", "on_hold", "decide"].map { SessionFlagKind(key: $0, name: $0, color: .red) }
-    let current = SessionFlag(kind: "decide", name: "decide", color: .red)
-    #expect(FlagSessionDialog.chosen(nil, current: nil, kinds: kinds) == "flagged")
-    #expect(FlagSessionDialog.chosen(nil, current: current, kinds: kinds) == "decide")
-    #expect(FlagSessionDialog.chosen("on_hold", current: current, kinds: kinds) == "on_hold")
-    #expect(FlagSessionDialog.chosen("gone", current: nil, kinds: kinds) == "flagged")
 }
 
 /// A menu made for an Epic while it was unread offers Mark as Unread once it's read: the heading holds only what its

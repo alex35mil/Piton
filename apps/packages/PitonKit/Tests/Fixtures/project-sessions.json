@@ -17,10 +17,14 @@
       "worker": "old-work",
       "updated_at": 4,
       "flag": {
-        "kind": "on_hold",
-        "name": "On Hold",
-        "color": "yellow",
-        "note": "waiting for the review, then merge"
+        "key": "on_hold",
+        "kind": {
+          "name": "On Hold",
+          "short": "Hold",
+          "color": "yellow",
+          "priority": "low"
+        },
+        "note": "waiting for the review\nthen merge"
       }
     },
     {

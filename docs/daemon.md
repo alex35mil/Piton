@@ -206,8 +206,11 @@ kill_after = "3s"         # after SIGTERM, before SIGKILL
 memory_percent = 50       # how much of the Mac's memory one command and everything it starts may use together;
                           # over it, the command is stopped and the agent told
 
-[sessions.flags]          # your own flags beside Flagged ("Flags" below); none until you add some
-on_hold = { name = "On Hold", color = "yellow" }  # red, orange, yellow, green, blue, purple, gray
+[sessions]
+flag_order = ["needs_decision", "needs_review", "monitoring", "on_hold"]  # the order you're offered your flags in
+
+[sessions.flags]          # your flags, over the default ones ("Flags" below): add, change, or false to remove
+blocked = { name = "Blocked", color = "red" }  # red, orange, yellow, green, blue, purple, gray
 
 [workspace.runs.verbs]    # a run's verbs, picked at random per run (below)
 built_in = true           # pick from Piton's own too; false: only from yours
@@ -368,7 +371,7 @@ defaults:
 
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
-  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the session or chat in front closes), `flag_session` (⇧⌘L: flags the session or chat in front, or edits its flag), `flag_session_as.<key>` (no key: the same with that flag chosen, `app.flag_session_as.on_hold`), `clear_session_flag` (no key), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
+  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the session or chat in front closes), `flag_session` (⌃F: flags the session or chat in front, or edits its flag), `flag_session_as.<key>` (no key: the same with that flag chosen, `app.flag_session_as.on_hold`), `clear_session_flag` (no key), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
   `edit_chat_memory` (the chat's in front), `open_floating_chat` (⌘J: the chat nearest to what's in the window, floating), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_files` (⌘E: the explorer on
@@ -677,29 +680,39 @@ told when is in docs/design.md, "Notifications").
 
 ### Flags
 
-Flag a session or chat to come back to it, with a short note about what it waits for: **Flag…** in its menu, ⌘K, or ⇧⌘L.
-The flag stays until you clear it, whatever happens in the session, and it's the same on all your devices. The agent never sees
-it. To edit or clear it, use the same menu entry or key, or the strip over the prompt box: click it to edit, × to clear.
+Flag a session or chat to come back to it, with a note about why: ⌃F, or **Flag…** in its menu or ⌘K. The panel has
+your flags and the note under them: type the note if you want one, then ⌘1 to ⌘9 or a click takes a flag at once, or choose one with
+↑ and ↓ and press ↩. ⇧↩ adds a line. The flag stays until you clear it, whatever happens in the session, and it's the same on
+all your devices. The agent never sees it. To change or clear it (⌘⌫), open the panel again; over the prompt box, click the
+note to edit it in place, or × to clear.
 
-The flag and its note show on the session's card, over the prompt box while it's open, and in Switch Session (⌘T), which
-lists flagged sessions right after the unread ones, stopped ones too, and searches their notes and flags' names. A long note
-is cut on a card; the tooltip and the open session have all of it.
+The flag and its note's first line show on the session's card and in Switch Session (⌘T), which lists stopped sessions
+too while they're flagged, and searches their notes and flags' names. The card's tooltip and the open session
+have the whole note.
 
-**Your own flags.** There's one flag to start with, Flagged. Add others in Settings › Sessions › Flags, or in
-`config.host.toml`:
+**Your flags.** You start with Needs Decision (orange), Needs Review (purple), Monitoring (blue: done and in use, but you're
+watching it), and On Hold (gray). Change them, remove them, or add your own in Settings › Sessions › Flags, or in `config.host.toml`, which has only
+what differs:
 
 ```toml
 [sessions.flags]
-on_hold = { name = "On Hold", color = "yellow" }
-needs_decision = { name = "Needs Decision", color = "red" }
+blocked = { name = "Blocked by Someone", short = "Blocked", color = "red", priority = "low" }  # added
+on_hold = { name = "Paused", color = "yellow" }  # changed
+monitoring = false                              # removed
 ```
 
-- With more than one, Flag… lets you pick which (↑ and ↓ in the note's field), then type the note.
+- Drag them in Settings to change their order, which ⌘1 to ⌘9 follow, or list their keys: `flag_order = ["needs_review",
+  "blocked"]` in `[sessions]`. The ones you don't list come after: the default ones, then yours in the file's order.
+- `priority` is where ⌘T lists the sessions with the flag. The unread ones are always first; then `high`, then `normal`
+  among the sessions without a flag, and `low` at the end. Needs Decision and Needs Review are `high`, On Hold is `low`, and
+  a flag that doesn't say is `normal`. The session list keeps its order.
+- `short` is optional: what cards and ⌘T call the flag, up to 16 characters.
 - The colors are `red`, `orange`, `yellow`, `green`, `blue`, `purple`, and `gray`, as your theme draws them (Settings ›
   Appearance › Component Colors changes each).
 - `on_hold` is the flag's key: up to 48 lowercase letters, digits, `_`, and `-`. Sessions and shortcuts keep it, so a new name
-  or color shows everywhere at once. Settings makes the key from the name you type. `flagged` is taken by Piton's own.
-- A flag you delete leaves its sessions plain Flagged, with their notes.
+  or color shows everywhere at once. Settings makes the key from the name you type.
+- When you remove a flag that sessions have, Settings asks what they get instead: another flag, none, or their note alone
+  under a gray flag. Removed in the file, they keep the note.
 - Each can have a shortcut, in Settings › Keyboard or as `"command+1" = "app.flag_session_as.on_hold"`.
 
 **A flagged session doesn't disappear unnoticed.** Stopped, it stays in the list instead of folding away. Before its worker is

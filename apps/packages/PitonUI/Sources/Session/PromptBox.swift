@@ -263,8 +263,8 @@ struct PromptBox<Leading: View>: View {
             // The Inspector over the window's box, or a modal: the box gives up focus, so typing never reaches it hidden,
             // and takes it back when that closes.
             .onChange(of: actions.isFront(inModal)) { takeFocus() }
-            // The question over the box takes the keys (⇥), and gives them back.
-            .onChange(of: actions.answering == nil) { takeFocus() }
+            // The question over the box takes the keys (⇥), as a flag's note being edited does, and gives them back.
+            .onChange(of: actions.promptHasKeys) { takeFocus() }
             // Back in the window (from another app or window): whatever took the first responder while it was away (the
             // window itself, the hosting view), the box takes focus again. Not over an open menu, and not from another
             // field being edited (a question's pattern), which keeps its focus.
@@ -296,7 +296,7 @@ struct PromptBox<Leading: View>: View {
             }
         #else
             // The same with a hardware keyboard; without one, the question has no keys to take.
-            .onChange(of: actions.answering == nil) { _, prompt in
+            .onChange(of: actions.promptHasKeys) { _, prompt in
                 guard actions.isFront(inModal) else { return }
                 switch HardwareKeyboard.shared.state {
                 case .connected: focused = prompt && state == .enabled
@@ -500,8 +500,8 @@ struct PromptBox<Leading: View>: View {
         }
 
         /// Whether the focus is the box's to have: its screen is in front (no modal or Inspector over the
-        /// one it's in), and the question over it hasn't got the keys.
-        private var mayFocus: Bool { actions.isFront(inModal) && actions.answering == nil }
+        /// one it's in), and neither the question over it nor a flag's note has the keys.
+        private var mayFocus: Bool { actions.isFront(inModal) && actions.promptHasKeys }
 
         /// The caret in the text, where it was, for keys pressed elsewhere: true once the field has it.
         private func takeCaret(in window: NSWindow) async -> Bool {

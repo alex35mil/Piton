@@ -116,7 +116,7 @@ struct ProjectHistoryView: View {
             }
             .font(typography.data(.caption))
             .foregroundStyle(theme.secondary)
-            if let flag = session.flag { FlagLine(flag: flag, lines: 2) }
+            if let flag = session.flag { FlagLine(flag: flag) }
         }
     }
 

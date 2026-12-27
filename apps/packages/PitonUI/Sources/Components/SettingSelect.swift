@@ -8,6 +8,7 @@ struct SettingSelect {
         let id: Int
         let title: String
         let description: String?
+        let symbol: ColoredSymbol?
         let chosen: Bool
         let choose: () -> Void
     }
@@ -30,7 +31,7 @@ struct SettingSelect {
         self.options = options.enumerated().map { index, option in
             Option(
                 id: index, title: option.title, description: option.description,
-                chosen: option.value == selection.wrappedValue,
+                symbol: option.symbol, chosen: option.value == selection.wrappedValue,
                 choose: { selection.wrappedValue = option.value })
         }
         self.isEnabled = isEnabled
@@ -45,7 +46,15 @@ struct SettingSelect {
 /// A setting's select as a dropdown, named by its title when it has one (`Login: Token`).
 struct SettingSelectMenu: View {
     let select: SettingSelect
+    /// Shows the chosen option's symbol instead of words.
+    var symbolOnly = false
     @Environment(\.theme) private var theme
+
+    private var label: SelectLabel {
+        let text = select.title.map { "\($0): \(select.label)" } ?? select.label
+        guard symbolOnly, let symbol = select.options.first(where: \.chosen)?.symbol else { return .text(text) }
+        return .symbol(symbol, name: text)
+    }
 
     var body: some View {
         HStack(spacing: theme.space.s) {
@@ -56,9 +65,10 @@ struct SettingSelectMenu: View {
                     set: { id in select.options.first { $0.id == id }?.choose() }),
                 options: .given(
                     select.options.map {
-                        SelectOption(value: Optional($0.id), title: $0.title, description: $0.description)
+                        SelectOption(
+                            value: Optional($0.id), title: $0.title, description: $0.description, symbol: $0.symbol)
                     }),
-                label: .text(select.title.map { "\($0): \(select.label)" } ?? select.label), look: .field,
+                label: label, look: .field,
                 title: select.title
             )
             .disabled(!select.isEnabled)
@@ -73,11 +83,12 @@ struct SettingSelectChoices: View {
     var body: some View {
         ForEach(select.options) { option in
             PitonSettingRow(
-                option.title, description: option.description,
+                option.title, description: option.description, symbol: option.symbol.map { .system($0.name) },
                 trailing: SettingTrailing<EmptyView>.choice(chosen: option.chosen) {
                     if !option.chosen { option.choose() }
                 }
             )
+            .symbolColor(option.symbol?.color)
             .disabled(!select.isEnabled)
         }
     }

@@ -15,8 +15,8 @@ public struct SettingEntries: Equatable, Sendable {
         case choices([SettingListChoice])
         /// The model profiles' rows: a name, and its models.
         case profiles
-        /// The user's kinds of flags' rows: a name, and one of `colors`. A row's entry is its key, which stays.
-        case flags(colors: [SettingChoice])
+        /// The user's flags' rows, by key: `FlagEntries` says what they are and changes them.
+        case flags
     }
 
     /// One entry of one file.
@@ -38,12 +38,6 @@ public struct SettingEntries: Equatable, Sendable {
 
         /// The models a profile's row sets.
         public var models: ModelChoice { (try? value.decode(ModelChoice.self)) ?? .defaults }
-
-        /// The name a flag's row sets.
-        public var flagName: String { value["name"]?.string ?? entry }
-
-        /// The color a flag's row sets.
-        public var flagColor: String { value["color"]?.string ?? "" }
 
         /// Not in effect at all: a nearer file sets the same entry.
         public var isOverridden: Bool {
@@ -69,7 +63,7 @@ public struct SettingEntries: Equatable, Sendable {
         case .textList: kind = .text
         case .choiceList(let choices): kind = .choices(choices)
         case .modelProfiles: kind = .profiles
-        case .flags(let colors): kind = .flags(colors: colors)
+        case .flags: kind = .flags
         case .bool, .text, .commandLine, .integer, .integerOrWord, .duration, .choice, .models, .textPairs,
             .sessionWidgets, .token:
             return nil
@@ -111,17 +105,11 @@ public struct SettingEntries: Equatable, Sendable {
         public let change: SettingEntryChange
     }
 
-    /// A new entry, in the shared file: a map key with its value, a text item, a choice by its name, a profile that
-    /// sets nothing yet (pi's defaults), or a flag by its name with its color, whose key the host makes.
+    /// A new entry, in the shared file: a map key with its value, a text item, a choice by its name, or a profile
+    /// that sets nothing yet (pi's defaults).
     public func add(_ entry: String, value: String? = nil) -> Change? {
         let entry = entry.trimmingCharacters(in: .whitespaces)
-        guard !entry.isEmpty else { return nil }
-        // A flag's name is no key: the host makes one that's free.
-        if case .flags(let colors) = kind {
-            guard let color = value ?? colors.first?.name else { return nil }
-            return Change(entry: entry, file: .shared, change: .add(Self.flag(entry, color)))
-        }
-        guard !contains(entry, in: .shared) else { return nil }
+        guard !entry.isEmpty, !contains(entry, in: .shared) else { return nil }
         let json: JSON
         switch kind {
         case .flags: return nil
@@ -147,25 +135,11 @@ public struct SettingEntries: Equatable, Sendable {
         return Change(entry: row.entry, file: row.placement, change: .set(models.json))
     }
 
-    private static func flag(_ name: String, _ color: String) -> JSON {
-        .object(["name": .string(name), "color": .string(color)])
-    }
-
-    /// A flag row's new color.
-    public func setColor(_ row: Row, to color: String) -> Change? {
-        guard case .flags = kind, row.flagColor != color else { return nil }
-        return Change(entry: row.entry, file: row.placement, change: .set(Self.flag(row.flagName, color)))
-    }
-
-    /// A map key's, a text item's, or a profile's new name; nil when it's unchanged, empty, or taken in the row's file. A
-    /// flag's is in its value: its key stays, for the sessions and shortcuts that name it.
+    /// A map key's, a text item's, or a profile's new name; nil when it's unchanged, empty, or taken in the row's file.
     public func rename(_ row: Row, to name: String) -> Change? {
         let name = name.trimmingCharacters(in: .whitespaces)
         switch kind {
-        case .choices: return nil
-        case .flags:
-            guard !name.isEmpty, name != row.flagName else { return nil }
-            return Change(entry: row.entry, file: row.placement, change: .set(Self.flag(name, row.flagColor)))
+        case .choices, .flags: return nil
         case .map, .text, .profiles: break
         }
         guard !name.isEmpty, name != row.entry, !contains(name, in: row.placement) else { return nil }

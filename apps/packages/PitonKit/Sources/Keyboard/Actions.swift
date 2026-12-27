@@ -482,11 +482,10 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         .scrollChangesUp, .scrollChangesDown, .copyChanges, .openFloatingInWindow,
     ]
 
-    /// Every action there is with these kinds of flags: each kind's follows Flag Session while there's more than Piton's
-    /// own, which Flag Session alone does. `bound`: kinds that have a shortcut (`Keymap.boundFlags`), listed whether or not
+    /// Every action there is with these kinds of flags: each kind's follows Flag Session. `bound`: kinds that have a shortcut (`Keymap.boundFlags`), listed whether or not
     /// the host still has them, so the shortcut can be deleted.
     public static func all(flags: [SessionFlagKind], bound: [String] = []) -> [AppAction] {
-        let offered = flags.count > 1 ? flags.map(\.key) : []
+        let offered = flags.map(\.key)
         let keys = offered + bound.filter { !offered.contains($0) }
         return builtIn.flatMap { $0 == .flagSession ? [$0] + keys.map(AppAction.flagSessionAs) : [$0] }
     }

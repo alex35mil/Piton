@@ -34,7 +34,7 @@ public struct DaemonState: Codable, Sendable, Hashable {
     /// The client file's `[[keyboard.shortcuts]]` blocks as written, every device's (the last good read's when the
     /// file can't be used).
     public let keyboardShortcuts: [KeymapBlockWire]
-    /// The kinds of flags a session can have: Piton's Flagged, then the user's.
+    /// The kinds of flags a session can have, in the order the user is offered them.
     public let sessionFlags: [SessionFlagKind]
     /// The theme this device draws with, and every theme for the selects.
     public let theme: ThemeState
@@ -373,6 +373,7 @@ public enum SettingsSection: String, Codable, Sendable, Hashable, CaseIterable, 
     case appearance
     case workspace
     case keyboard
+    case projects
     case sessions
     case chats
     case workers
@@ -549,8 +550,10 @@ public enum SettingValueType: Codable, Sendable, Hashable {
     case models
     /// The model profiles: a table of names to model choices (`ModelChoice`). Per entry.
     case modelProfiles
-    /// The user's kinds of flags: a table of keys to a name and one of `colors`. Per entry.
-    case flags(colors: [SettingChoice])
+    /// The kinds of flags: a table of keys to a name, a short one, one of `colors`, and one of `priorities`, or
+    /// `false`, over the `defaults`.
+    /// Per entry (`FlagEntries`).
+    case flags(colors: [SettingChoice], priorities: [SettingChoice], defaults: [SessionFlagKind])
     /// The session's widgets, in order: a list of the listed ones, each once, each its name or a table with its `name`
     /// and, for one that extends, `extended`.
     case sessionWidgets([SettingWidgetChoice])
@@ -558,7 +561,9 @@ public enum SettingValueType: Codable, Sendable, Hashable {
     case token(TokenType)
 
     enum CodingKeys: String, CodingKey {
-        case kind, options, choices, values, placeholder, placeholders, never, widgets, colors, min, max, step, unit,
+        case kind, options, choices, values, placeholder, placeholders, never, widgets, colors, priorities, defaults,
+            min, max,
+            step, unit,
             start, word
         case tokenType = "token_type"
         case numberTitle = "number_title"
@@ -598,7 +603,11 @@ public enum SettingValueType: Codable, Sendable, Hashable {
             self = .textPairs(first: placeholders[0], second: placeholders[1])
         case "models": self = .models
         case "model_profiles": self = .modelProfiles
-        case "flags": self = .flags(colors: try c.decode([SettingChoice].self, forKey: .colors))
+        case "flags":
+            self = .flags(
+                colors: try c.decode([SettingChoice].self, forKey: .colors),
+                priorities: try c.decode([SettingChoice].self, forKey: .priorities),
+                defaults: try c.decode([SessionFlagKind].self, forKey: .defaults))
         case "session_widgets":
             self = .sessionWidgets(try c.decode([SettingWidgetChoice].self, forKey: .widgets))
         case "token": self = .token(try c.decode(TokenType.self, forKey: .tokenType))
@@ -645,9 +654,11 @@ public enum SettingValueType: Codable, Sendable, Hashable {
             try c.encode([first, second], forKey: .placeholders)
         case .models: try c.encode("models", forKey: .kind)
         case .modelProfiles: try c.encode("model_profiles", forKey: .kind)
-        case .flags(let colors):
+        case .flags(let colors, let priorities, let defaults):
             try c.encode("flags", forKey: .kind)
             try c.encode(colors, forKey: .colors)
+            try c.encode(priorities, forKey: .priorities)
+            try c.encode(defaults, forKey: .defaults)
         case .sessionWidgets(let widgets):
             try c.encode("session_widgets", forKey: .kind)
             try c.encode(widgets, forKey: .widgets)
