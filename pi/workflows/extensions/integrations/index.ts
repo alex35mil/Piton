@@ -990,7 +990,7 @@ function shippingMergeOnto(
         case "merged":
             return decision
         case "merge-needed": {
-            const check = checkTarget(root, { branch, target, accepted })
+            const check = checkTarget(root, { branch, target, accepted, before: "merge" })
             switch (check.state) {
                 case "settled":
                     return decision

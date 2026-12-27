@@ -3,7 +3,7 @@
 Read this when a branch must take its target's changes:
 
 - GitHub rejects a Task merge because the PR conflicts with its target;
-- shipping answers `targetMoved`: the target has commits the branch lacks;
+- submission or shipping answers `targetMoved`: the target has commits the branch lacks;
 - the user asks to bring a Task branch up to date with its target before it's submitted, such as after siblings merged into an umbrella branch;
 - a parent's umbrella branch falls behind its base.
 

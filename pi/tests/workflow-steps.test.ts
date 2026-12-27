@@ -764,8 +764,52 @@ describe("workflow step tools", () => {
     })
 
     describe("submit_task", () => {
+        it("returns no push and saves nothing while the target has commits the branch lacks, until they're taken in or accepted", async () => {
+            for (const settle of ["takenIn", "accepted"] as const) {
+                const f = await fixture()
+                try {
+                    const origin = originFixture(f.root)
+                    fs.writeFileSync(
+                        path.join(f.directory, "result.md"),
+                        "## Overview\n\nDone.\n\n## Changes\n\nOne.\n",
+                    )
+                    f.finalReview()
+                    const issue = {
+                        tool: "mcp__github__issue_read",
+                        arguments: { method: "get", ...repository, issue_number: 23 },
+                        response: text({ number: 23, title: "Example", body: "Request." }),
+                    }
+                    const input = { entityDir: f.entityDir, reads: { issue } }
+                    const before = await readEntityStatus(f.directory)
+                    const commit = origin.moveMain("rename a type", writes("type.txt"))
+                    const moved = await submitTask(f.root, input, tools)
+                    assert.ok(moved.state === "targetMoved" && moved.commit === commit, JSON.stringify(moved))
+                    // No PR intent, no passed gate, and no In Review told to the daemon.
+                    assert.deepEqual(await readEntityStatus(f.directory), before)
+                    assert.equal(fakeDaemon.source(f.root).items.get("github:alex/example#23")?.status, undefined)
+
+                    if (settle === "takenIn") {
+                        f.git("switch", "-q", "23-example")
+                        origin.takeInMain()
+                    }
+                    const result = await submitTask(
+                        f.root,
+                        settle === "accepted" ? { ...input, acceptedTarget: commit } : input,
+                        tools,
+                    )
+                    assert.ok(result.state === "ready", JSON.stringify(result))
+                    assert.deepEqual(result.next[0].arguments, { command: "git push origin 23-example" })
+                    // Shipping checks again, so it's told what was accepted.
+                    assert.equal(result.then?.includes(commit), settle === "accepted")
+                } finally {
+                    f.cleanup()
+                }
+            }
+        })
+
         it("asks for the issue read, refuses without a final review, then returns push, create, and In Review", async () => {
             const f = await fixture()
+            originFixture(f.root)
             try {
                 fs.writeFileSync(
                     path.join(f.directory, "result.md"),
@@ -814,6 +858,7 @@ describe("workflow step tools", () => {
 
         it("on Linear, asks for the issue read and the label facts together, then for the PRs with them", async () => {
             const f = await fixture("linear")
+            originFixture(f.root)
             try {
                 fs.writeFileSync(
                     path.join(f.directory, "result.md"),
@@ -858,6 +903,7 @@ describe("workflow step tools", () => {
 
         it("records a submission the session's gates approved as the session's, once", async () => {
             const f = await fixture()
+            originFixture(f.root)
             try {
                 fs.writeFileSync(
                     path.join(f.directory, "result.md"),
@@ -886,6 +932,7 @@ describe("workflow step tools", () => {
         /** A Task whose submit saved the PR intent, and the PR list the repeat call asks for. */
         async function intentSaved() {
             const f = await fixture()
+            originFixture(f.root)
             fs.writeFileSync(path.join(f.directory, "result.md"), "## Overview\n\nDelivered.\n\n## Changes\n\nOne.\n")
             f.finalReview()
             const issue = {

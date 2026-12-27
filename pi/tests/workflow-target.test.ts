@@ -27,7 +27,8 @@ function fixture() {
     const origin = originFixture(root)
     git("switch", "-qc", "work")
     commit("work.txt")
-    const check = (accepted?: string) => checkTarget(root, { branch: "work", target: "main", accepted })
+    const check = (accepted?: string) =>
+        checkTarget(root, { branch: "work", target: "main", accepted, before: "merge" })
     return { root, commit, origin, check, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) }
 }
 
@@ -130,7 +131,7 @@ describe("a delivered branch against its target", () => {
     it("stops when origin has no such branch, and fails when origin can't be reached", () => {
         const f = fixture()
         try {
-            const gone = checkTarget(f.root, { branch: "work", target: "gone" })
+            const gone = checkTarget(f.root, { branch: "work", target: "gone", before: "submission" })
             assert.ok(gone.state === "stop" && gone.reason.includes("gone"))
             f.origin.remove()
             assert.throws(() => f.check(), /ls-remote/)

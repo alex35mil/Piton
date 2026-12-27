@@ -16,6 +16,7 @@ import {
 } from "../__lib/entity.js"
 import { assertWorkerArtifactsLinked } from "../__lib/project-config.js"
 import type { Read, ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
+import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
 import { activityWrites, missingLabelFacts } from "../integrations/activity.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
 import { beginPullRequestCreation, pendingPullRequestCreation } from "../integrations/creation.js"
@@ -28,9 +29,11 @@ import { resolveResourceIdsContext, type ProviderEvidence } from "../integration
 
 // `submit_task`: open the delivery's PR in one step. It saves the PR intent (after the checks the separate tools run:
 // a finished final review, no intent already, the forge), renders the body from the completion artifact, and returns
-// the push, the create with its record, and In Review with Phase cleared. Committing stays with the agent and the
-// commit skill, before this call. Called again with the intent saved and no PR recorded, it asks for the PRs on the
-// intent's head and target and returns the same create (none), the found PR's record (one that matches), or a stop.
+// the push, the create with its record, and In Review with Phase cleared. Nothing is saved while the target has commits
+// the branch lacks and nobody accepted (`../__lib/target.ts`), so they're taken in before the only push. Committing
+// stays with the agent and the commit skill, before this call. Called again with the intent saved and no PR recorded,
+// it asks for the PRs on the intent's head and target and returns the same create (none), the found PR's record (one
+// that matches), or a stop.
 
 export const SubmitTaskSchema = Type.Object(
     {
@@ -43,6 +46,7 @@ export const SubmitTaskSchema = Type.Object(
                 description: "A part's PR title: what this part does",
             }),
         ),
+        acceptedTarget: Type.Optional(AcceptedTargetSchema),
         labels: Type.Optional(Type.Unknown({ description: "Linear: { catalog, applied }, the issue's label facts" })),
     },
     { additionalProperties: false },
@@ -59,7 +63,7 @@ const ReadsValidator = compile(
 )
 
 /** `issue` titles a new PR; `pullRequests` holds every page of the PRs on a saved intent's head and target. */
-export type SubmitTask = ReadRequired<"issue" | "pullRequests"> | Stop | Ready
+export type SubmitTask = ReadRequired<"issue" | "pullRequests"> | TargetMoved | Stop | Ready
 
 /** What follows a submission: the ship gate decides whether shipping waits for "ship it". */
 const AFTER_SUBMIT =
@@ -113,6 +117,21 @@ export async function submitTask(
     ]
     if (reads.length || also.length) return { state: "readRequired", reads, ...(also.length ? { also } : {}) }
 
+    // Before the board writes, which report In Review to piton's daemon, and before the intent.
+    const target = checkTarget(root, {
+        branch: delivery.branch,
+        target: delivery.target,
+        accepted: input.acceptedTarget,
+        before: "submission",
+    })
+    switch (target.state) {
+        case "targetMoved":
+        case "stop":
+            return target
+        case "settled":
+            break
+    }
+
     const board = await activityWrites(cwd, input.entityDir, "inReview", null, input.labels, tools)
     switch (board.state) {
         case "ready":
@@ -145,7 +164,7 @@ export async function submitTask(
     return {
         state: "ready",
         next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, begun.mutation, body), ...board.next],
-        then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}${submittedBy(by)}. ${AFTER_SUBMIT}`,
+        then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}${submittedBy(by)}. ${AFTER_SUBMIT}${input.acceptedTarget ? ` Pass ship_task the same acceptedTarget, ${input.acceptedTarget}.` : ""}`,
     }
 }
 
