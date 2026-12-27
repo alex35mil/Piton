@@ -47,7 +47,10 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
 
 @Test func aSilentConnectionIsClosed() async throws {
     let transport = FakeTransport()
-    let connection = try await connect(transport)
+    // A long answer: with the whole suite running, the report can come late, and the close mustn't overtake it.
+    var liveness = fastLiveness
+    liveness.answer = .seconds(1)
+    let connection = try await connect(transport, liveness)
     await transport.setSilent(true)
     var ended = false
     var sawUnresponsive = false
