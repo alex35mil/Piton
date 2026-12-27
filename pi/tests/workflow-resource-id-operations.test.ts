@@ -44,6 +44,7 @@ import {
 } from "../workflows/extensions/integrations/resource-ids/operations.ts"
 
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
+import { originFixture, writes } from "./origin-fixture.ts"
 
 const mcpTools = workflowMcpCatalog("github", "linear")
 
@@ -524,6 +525,7 @@ describe("resource ID operations", () => {
             f.git(["add", "."])
             f.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Fixture"])
             f.git(["branch", prScope.head])
+            originFixture(f.root)
             const sha = f.git(["rev-parse", prScope.head])
             const actual = { ...pr, head: { ...pr.head, sha }, merged: false }
             const read = { ...evidence, response: actual }
@@ -953,16 +955,31 @@ describe("resource ID operations", () => {
                     head: { ref: branch, sha, repo: { full_name: "alex/example" } },
                 },
             }
-            const context = await buildIntegrationContext(
-                { cwd: f.root } as never,
-                { operation: "shippingMerge", entityDir: epicDir, evidence: read },
-                mcpTools,
-            )
-            if (context.state !== "enabled") assert.fail("enabled shipping expected")
-            assert.deepEqual(context.shipping, {
+            const origin = originFixture(f.root)
+            const shipping = async (acceptedTarget?: string) => {
+                const context = await buildIntegrationContext(
+                    { cwd: f.root } as never,
+                    {
+                        operation: "shippingMerge",
+                        entityDir: epicDir,
+                        evidence: read,
+                        ...(acceptedTarget ? { acceptedTarget } : {}),
+                    },
+                    mcpTools,
+                )
+                if (context.state !== "enabled") assert.fail("enabled shipping expected")
+                return context.shipping
+            }
+            const merge = {
                 state: "merge-needed",
                 arguments: { ...repo, pullNumber: 12, merge_method: "squash", expectedHeadSha: sha },
-            })
+            }
+            assert.deepEqual(await shipping(), merge)
+            // The base gained a commit the umbrella branch lacks: no merge until it's taken in or accepted.
+            const commit = origin.moveMain("rename a type", writes("type.txt"))
+            const moved = await shipping()
+            assert.ok(moved.state === "targetMoved" && moved.commit === commit, JSON.stringify(moved))
+            assert.deepEqual(await shipping(commit), merge)
             // The intent must run from the umbrella branch to the base.
             await writeRawStatus(epicDir, {
                 ...(await readEntityStatus(epicDir)),

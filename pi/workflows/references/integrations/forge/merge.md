@@ -6,7 +6,7 @@ Deliverables and incoming PRs share one merge policy: **squash merge, pinned to 
 
 Use the configured `pull_request_read` `get` evidence for the PR. Confirm the expected base and head repository and ref, and the full expected head SHA. Each workflow adds its own checks:
 
-- **Deliverable shipping:** the recorded PR, the immutable branch contract, and the local head.
+- **Deliverable shipping:** the recorded PR, the immutable branch contract, the local head, and the target: while it has commits the branch lacks, the reply is `targetMoved` and no merge.
 - **Incoming shipping:** the selected PR or fork and the final reviewed and published revision, with no entity. Call `plan_incoming_pr_merge` with `reference`, the actual `reviewedEvidence`, and fresh `evidence`.
 
 Before merging, complete required verification and reviews and get the shipping approval.

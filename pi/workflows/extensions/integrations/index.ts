@@ -66,6 +66,8 @@ import { type McpToolResolver, planLifecycleMutation, planPriorityMutation, trac
 import { decideGate, type GateOutcome, labelMark } from "./gate.js"
 import { goOn, type UserWait, waitForUser } from "../__lib/user-wait.js"
 import { DeliveryGateSchema } from "../__lib/domain.js"
+import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
+import type { Stop } from "../__lib/steps.js"
 import { sessionGates } from "../../../extensions/__lib/agent.js"
 import {
     LinearIssueRetirementSchema,
@@ -228,6 +230,7 @@ export const IntegrationContextSchema = Type.Union([
             operation: Type.Literal("shippingMerge"),
             entityDir: Type.String({ minLength: 1 }),
             evidence: EvidenceSchema,
+            acceptedTarget: Type.Optional(AcceptedTargetSchema),
         },
         { additionalProperties: false },
     ),
@@ -736,7 +739,7 @@ export default function (pi: ExtensionAPI): void {
             "prepare_integration_merge",
             "shippingMerge",
             shippingMerge,
-            "Check a fresh PR read against the recorded PR and the local branch: returns `shipping`, which is merge-needed with the squash-merge arguments pinned to the head, merged with the proof, or blocked with the reason.",
+            "Check a fresh PR read against the recorded PR and the local branch: returns `shipping`, which is merge-needed with the squash-merge arguments pinned to the head, merged with the proof, targetMoved with the target's commits the branch must take in first, stop for the user, or blocked with the reason.",
         ],
         [
             "prepare_label_mutation",
@@ -972,6 +975,33 @@ function operationRole(operation: WorkflowContextInput["operation"]): "tracker" 
     }
 }
 
+/** What `prepare_integration_merge` answers: the merge decision, held back while the target must be settled first. */
+type ShippingMerge = GitHubMergeDecision | TargetMoved | Stop
+
+function shippingMergeOnto(
+    decision: GitHubMergeDecision,
+    root: string,
+    branch: string,
+    target: string,
+    accepted: string | undefined,
+): ShippingMerge {
+    switch (decision.state) {
+        case "blocked":
+        case "merged":
+            return decision
+        case "merge-needed": {
+            const check = checkTarget(root, { branch, target, accepted })
+            switch (check.state) {
+                case "settled":
+                    return decision
+                case "targetMoved":
+                case "stop":
+                    return check
+            }
+        }
+    }
+}
+
 async function readProjectIntegrationContext(cwd: string, input: WorkflowContextInput, tools: McpToolCatalog) {
     const operation = input.operation
     const entityDir = "entityDir" in input ? input.entityDir : undefined
@@ -998,13 +1028,13 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
     if (entity && configuredForge && role !== "tracker") assertEntityForge(entity.status, configuredForge)
     if ((operation === "shippingRead" || operation === "shippingMerge") && entity)
         requireDelivery(entity.status, "Shipping")
-    let shipping: GitHubMergeDecision | undefined
+    let shipping: ShippingMerge | undefined
     if (input.operation === "shippingMerge") {
         const delivery = requireDelivery(entity!.status, "Shipping")
         const context = await resolveResourceIdsContext(cwd, input.entityDir, "github-pull-request")
         if (context.scope.kind !== "github-pull-request") throw new Error("shipping requires PR addressing")
         const saved = await readCachedResourceIds(context.directory, context.scope)
-        shipping =
+        const decision: GitHubMergeDecision =
             saved && isResourceIdsKind(saved, "github-pull-request")
                 ? shippingReadDecision(
                       context.scope,
@@ -1017,6 +1047,13 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
                       state: "blocked",
                       reason: "shipping requires locally recorded PR resource IDs; investigate and record the exact PR first",
                   }
+        shipping = shippingMergeOnto(
+            decision,
+            project.resolveRootDir(cwd),
+            delivery.branch,
+            delivery.target,
+            input.acceptedTarget,
+        )
     }
     // Compact roles: only where the agent's own provider calls go, never the value maps the prepare tools resolve.
     const trackerCalls = () =>

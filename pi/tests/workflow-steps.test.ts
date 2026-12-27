@@ -27,6 +27,7 @@ import { publishPlan } from "../workflows/extensions/integrations/publication/pu
 import { trackerPublication } from "../workflows/extensions/integrations/publication/tracker-publication.ts"
 import { recordResourceIds } from "../workflows/extensions/integrations/resource-ids/resource-ids.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
+import { originFixture, writes } from "./origin-fixture.ts"
 import { acceptTaskList, kindLabels, linearKindGroup, linearPhases, phaseValues } from "./workflow-phase-fixtures.ts"
 
 /** A plan gate label group: a Task carrying `Gate: Plan` waits for approval of its plan. */
@@ -1030,6 +1031,7 @@ describe("workflow step tools", () => {
         /** A submitted Task with PR #7 recorded; with `part`, a Task in parts whose first part holds the intent. */
         async function submitted(options: { part?: boolean; tracker?: "github" | "linear" } = {}) {
             const f = await fixture(options.tracker)
+            const origin = originFixture(f.root)
             const sha = f.git("rev-parse", "23-example")
             const status = await readEntityStatus(f.directory)
             const forge = { provider: "github", repository, head: "23-example", target: "main" }
@@ -1076,7 +1078,7 @@ describe("workflow step tools", () => {
                     ...extra,
                 },
             })
-            return { f, sha, pr }
+            return { f, sha, pr, origin }
         }
 
         it("asks for the PR read and the commit title together, then returns the merge and the read after it", async () => {
@@ -1105,6 +1107,33 @@ describe("workflow step tools", () => {
                 f.cleanup()
             }
         })
+
+        for (const part of [false, true])
+            it(`returns no merge while the target has commits ${part ? "a part's" : "the Task's"} branch lacks, until they're accepted or taken in`, async () => {
+                const { f, pr, origin } = await submitted({ part })
+                try {
+                    const commit = origin.moveMain("rename a type", writes("type.txt"))
+                    const input = { entityDir: f.entityDir, reads: { pullRequest: pr({}) } }
+                    // The target comes before the title: a title is no use while nothing can merge.
+                    const moved = await shipTask(f.root, input, tools)
+                    assert.ok(moved.state === "targetMoved" && moved.commit === commit, JSON.stringify(moved))
+                    const ready = { ...input, commitTitle: "refactor: example (#7)" }
+                    assert.equal((await shipTask(f.root, ready, tools)).state, "targetMoved")
+                    const accepted = await shipTask(f.root, { ...ready, acceptedTarget: commit }, tools)
+                    assert.ok(accepted.state === "ready", JSON.stringify(accepted))
+                    assert.equal(accepted.next[0].tool, "mcp__github__merge_pull_request")
+
+                    f.git("switch", "-q", "23-example")
+                    origin.takeInMain()
+                    const sha = f.git("rev-parse", "23-example")
+                    const head = { ref: "23-example", sha, repo: { full_name: "alex/example" } }
+                    const taken = await shipTask(f.root, { ...ready, reads: { pullRequest: pr({ head }) } }, tools)
+                    assert.ok(taken.state === "ready", JSON.stringify(taken))
+                    assert.equal(taken.next[0].arguments.expectedHeadSha, sha)
+                } finally {
+                    f.cleanup()
+                }
+            })
 
         it("on Linear, names the label facts finishing needs before it's asked to finish", async () => {
             const { f, pr } = await submitted({ tracker: "linear" })
@@ -1152,8 +1181,10 @@ describe("workflow step tools", () => {
         })
 
         it("finishes a merged PR: Done with Phase cleared, the unblocked report, cleanup, and session analysis", async () => {
-            const { f, pr } = await submitted()
+            const { f, pr, origin } = await submitted()
             try {
+                // A merged PR has nothing left to check against its target: finishing never reaches origin.
+                origin.remove()
                 const merged = pr({ merged: true, state: "closed", merged_at: "2026-12-04T10:00:00Z" })
                 const result = await shipTask(f.root, { entityDir: f.entityDir, reads: { pullRequest: merged } }, tools)
                 assert.ok(result.state === "ready", JSON.stringify(result))
