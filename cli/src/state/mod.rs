@@ -15,6 +15,7 @@
 //! - [`unread`]: the sessions where something happened the user hasn't seen.
 //! - [`flags`]: the sessions the user flagged.
 //! - [`previews`]: what sessions' agents showed the user.
+//! - [`preview_comments`]: the user's comments on it.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
@@ -23,7 +24,7 @@
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`, and
 //! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
-//! (`crate::processes`), and `previews` and `preview_revisions` (`crate::previews`).
+//! (`crate::processes`), and `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`).
 
 mod chats;
 mod db;
@@ -31,6 +32,7 @@ mod devices;
 mod failed_starts;
 mod flags;
 mod messages;
+mod preview_comments;
 mod previews;
 mod processes;
 mod relations;
@@ -46,6 +48,7 @@ pub use self::{
     chats::Hit,
     db::{Decision, FILE, State, TrustRecord},
     devices::NotifiedDevice,
+    preview_comments::Added,
     sessions::check_draft,
     transfer::{check, export, import, read_trust, read_workers},
 };

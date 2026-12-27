@@ -458,7 +458,10 @@ defaults:
   `select_previous_mockup` (⌃⌘] and ⌃⌘[), the size it's shown at with `show_panel_size`, `show_wide_size` (1440 × 900),
   `show_tablet_size` (820 × 1180), and `show_mobile_size` (390 × 844) (⌃⌘1 to ⌃⌘4), `toggle_focus` (⌃⌘↩: the keyboard into
   the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⇧⌘↩), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
-  points). `close` (Esc, and ⌘W) works while the panel covers the window: back beside the conversation, or closed where it
+  points). `comment` (⌃⌘C) turns comment mode on or off, where the arrows choose a part of the mockup, ↩ writes about it, and Esc
+  goes back a step; `send_comments` (⌃⌘S) sends every unsent comment on the mockup, `select_next_comment` and
+  `select_previous_comment` (⌃⌘. and ⌃⌘,) go through them, and `toggle_comments` (⌃⌘L) folds their list. When the agent asks for a
+  variant, `pick_variant` (⌃⌘P) picks the shown one and `skip_pick` (no key) picks none. `close` (Esc, and ⌘W) works while the panel covers the window: back beside the conversation, or closed where it
   doesn't fit there. While the mockup has the focus, Esc and what's typed are its own.
 - In a diagram, an open file, and changes, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
   it's the Edit menu's, not a binding, so bind `copy` to another key to add one.

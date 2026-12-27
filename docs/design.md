@@ -1585,6 +1585,9 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
 - **Attached clients (pi.nvim)** get the queue as pi's `queue_update` records, made by the daemon whenever it changes
   and kept in the replay; pi's own `queue_update`s are dropped. Their `clear_queue` is answered by the daemon with
   what it held.
+- **A message that leaves without having gone to pi** (removed, cleared, edited to nothing, or left as pi ends) is told to the
+  daemon by the `message_id`s it held (`Hooks::messages_dropped`): comments on a preview it carried are drafts again
+  ("Previews").
 - The queue lives in the session's task: it survives a client's reconnect, not a restart of pi or the daemon, as pi's
   own doesn't. An extension's queued custom messages (`sendMessage` with `deliverAs`) still go through pi's queue.
 - **Other agents' messages** wait in the state database, not here, and go at a boundary where the user's queue has
@@ -1684,8 +1687,11 @@ arrive out of request order.
 | `conversation.locate {session, role, at}` | `{item}`: the item that shows a result's message, null when the conversation doesn't have it |
 | `session.tool_output {session, call_id}` | pi's full tool result, images as references |
 | `session.image {session, image}` | `{mime_type, data}`: one image's base64 data, by the id in its reference |
-| `previews.list {session}` | `{previews: [{id, title, seen, revisions: [{number, at, variants: [{name, content: {kind: "page"}}]}]}]}`: what the session's agent showed, running or not, previews and revisions oldest first; `seen` is the newest revision opened on any device, 0 for none. See "Previews" |
+| `previews.list {session}` | `{previews: [{id, title, seen, revisions: [{number, at, variants: [{name, content: {kind: "page"}}]}], comments}]}`: what the session's agent showed, running or not, previews and revisions oldest first; `seen` is the newest revision opened on any device, 0 for none; `comments` are the user's, by number: `[{number, revision, variant, size: {name, width, height}, target, text, at, state}]`, `state` one of `{kind: "draft"}`, `{kind: "sent", at}`, and `{kind: "answered", at, revision, text}`, and `target` one of `{kind: "element", tag, role?, name?, test_id?, text?, selector, bounds}` and `{kind: "position", x, y}`. See "Previews" |
 | `preview.page {preview, revision, variant}` | `{data}`: a variant's HTML in base64, by its place in the revision; the revision is seen from then on. Refused when it isn't kept |
+| `comment.add {preview, revision, variant, key, size, target, text, picture}` | `{number}`: a new draft; `key` is the client's id for it, so one sent twice is one comment; `picture` is the part it's about, a PNG in base64 |
+| `comment.edit {preview, number, text}`, `comment.delete {preview, number}` | `{}`; refused for a comment that isn't a draft |
+| `comments.send {preview}` | `{}` once the session took every draft on the preview, as one message from the user; refused, the drafts kept, when it isn't running or there are none |
 | `session.file_review {session, question}` | `{files: [{path, language?, diff}]}`: the diffs of the files a question would change, in its subject's order, highlighted. `diff` is `{kind: "files", blocks, old, new}` (a diff) or `{kind: "hunks", hunks: [{removed, added}]}`, each side highlighted code. Refused when the question isn't open or isn't about a change. See "Code highlighting" |
 | `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as one of `session.file_review`'s files: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
 | `session.files {session}` | `{root, files, truncated}`: the files of the session's checkout, from its top folder `root`: tracked and untracked, never ignored, at most 50,000. Refused outside a Git checkout, as the next three are |
@@ -2869,7 +2875,7 @@ open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and 
   agent's later edits to its file change nothing. It's deleted with its session, and moves with a chat that goes on in a new one, as a
   flag does. pi's process reads the agent's files, in the session's sandbox, and sends their text (`preview_show`): the
   daemon opens no path an agent names.
-- **Noticed, never opened by itself:** a session's entry has `previews {newest: {preview, revision}, unseen}`. The
+- **Noticed, never opened by itself:** a session's entry has `previews {newest: {preview, revision}, unseen, changes}`. The
   conversation has a card for it under the tool calls' block (`ToolRun.previews`, calls a `codemode` script made too), and the
   session's heading a button, with a dot until every preview's newest revision was opened on some device. An open panel stays on the
   revision it shows and offers the newer one.
@@ -2883,6 +2889,32 @@ open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and 
   Inspector: none of its keys, its question's included, does anything. In the mockup (a click, or ⌃⌘↩) what's typed and Esc are
   the page's.
 
+**Comments** (`previews/comments.rs`, `daemon/preview_comments.rs`). The user points at a part of a mockup and writes about it;
+the agent gets the comments together.
+
+- **A comment** is on one revision's variant, at the size it was looked at in, about a **target** (`target.rs`): an element, by what
+  names it and a selector, or a position. The target is its own concept: an agent's action and a walkthrough's step are to use the
+  same. Its number in the preview never changes: its pin, the message, and the agent's answer all use it.
+- **Drafts are the daemon's** (`preview_comments`, each with a picture beside its revision's pages), saved a moment after the last key,
+  so they outlive the panel and the app. A session's `previews.changes` counts every change, so each device reads them again.
+- **Sent,** they're one message from the user (`SentBy::Comments`), with their pictures in order. It takes the prompt box's path but not
+  its place: the box's draft, and a queued message open in it, stay. Its id comes from the preview's count of changes, so a send
+  repeated after a lost reply arrives once. What's being typed is saved first, and nothing is sent when it can't be.
+- **A message the agent never gets gives them back** as drafts ("The queue").
+- **Answered:** `show_mockup`'s `addressed` says what the agent did about each, shown beside it from then on. A number that isn't a sent
+  comment's refuses the whole call, before anything is kept.
+- **A pick** (`pick_variant`, `agent/preview_picks.rs`): the agent needs one variant chosen. It's an input question (`Ask::Pick`) whose
+  subject is the preview's newest revision, answered on its card or in the panel, with the drafts going along. It approves nothing.
+- **In the panel** (`PreviewCommenting`): comment mode puts a view over the page that takes the pointer (`PagePointerView`), so the page
+  gets no clicks but still scrolls. Choosing and writing have the keys as the focused mockup does. The row being written stays one row
+  while its comment gets its number, or it would lose the caret.
+
+**Reading a contained page** (`PageReader`). What's at a point, the next element for the keys, where the pins go, and a picture come from
+a script world of Piton's own (`WKContentWorld`). The page sees neither it nor its globals, and changing the DOM's functions changes only
+the page's own copies (`PageReading`, in its tests). The app calls in and gets JSON back; there's still no message handler, so the page can't call
+the app. Pins follow by a call that returns once something moved. What comes back is the page's word: the app decodes it into a few types,
+and the daemon cuts each to one short quoted line before an agent reads it.
+
 **A mockup's page is contained** (`PageIsolation`). It's an agent's code running in the user's app, outside that agent's sandbox:
 a page with a network would be a way out of it. Each limit covers what the others don't, as tried in a real web view
 (`PageIsolationTests`):
@@ -2894,7 +2926,7 @@ a page with a network would be a way out of it. Each limit covers what the other
 - Lockdown Mode for the page: no WebRTC, which the policy and the rules don't cover, and no WebGL or WebAssembly;
 - a proxy that isn't there: WebKit connects to a clicked link's host before it asks whether to go there, from outside the page.
   Only this device's own addresses are never proxied: such a connection opens and closes without a byte;
-- a data store in memory for each page, no script or message handler, and no to what it asks the user for.
+- a data store in memory for each page, no message handler, and no to what it asks the user for.
 
 Without its content rules a page isn't loaded, and the panel says why.
 
@@ -3509,8 +3541,9 @@ widget and the session list follow), and `workers` (each worker
 the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (migration 20:
 the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
 where something happened the user hasn't seen, with when), `session_flags` (migration 26: the sessions the user flagged, each
-with its kind's key and its note), and `previews` and `preview_revisions` (migration 27: what sessions' agents showed the user, the
-pages files in the state folder's `previews/`, which an export leaves out). Rows
+with its kind's key and its note), `previews` and `preview_revisions` (migration 27: what sessions' agents showed the user, the
+pages files in the state folder's `previews/`, which an export leaves out), and `preview_comments` (migration 28: the user's comments
+on them, their pictures beside the pages). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
@@ -3942,6 +3975,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `message_send` | pi | no | — |
 | `process_stop` | pi | no | — |
 | `preview_show` | pi | no (the user opens it, or doesn't) | — |
+| `preview_pick` | pi | yes, and it approves nothing | — |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
 | `mcp_servers` | pi | no | — |
@@ -4078,14 +4112,14 @@ approval, such as what project setup saves. The daemon writes them all or none.
 
 **Questions** (`session/questions.rs`, #416). Everything a session asks the user is one value of one sum type (`Ask`):
 a protected write, delete, or rename, a save of several files, a command (the agent's rerun, Piton's own, or a run from pi's process), a blocked
-process, a connection, a worker operation, a session start, the source's update after shipping, a lift, anything else code in pi's process asks to approve, a form, or a dialog of pi's own. The session holds the one
+process, a connection, a worker operation, a session start, the source's update after shipping, a lift, anything else code in pi's process asks to approve, a form, a pick of a mockup's variant, or a dialog of pi's own. The session holds the one
 showing and the rest in one queue, with one path to show, answer, settle, and expire; nothing is refused because another
 question is open.
 
 - **Classes** (`question::Class`) decide the order and the timeout:
   - **Approvals** (everything of the daemon's but a blocked process) pause an action. They end after
     `approvals.timeout`, counted from when they first show; the action doesn't happen and the asker is told.
-  - **Input questions** (forms and pi's dialogs) wait for what the user says. A form has no timeout, a dialog of pi's only
+  - **Input questions** (forms, picks, and pi's dialogs) wait for what the user says. A form and a pick have no timeout, a dialog of pi's only
     the one pi gave it.
   - **Notices** (a blocked process): nothing waits on them, so they never time out.
 - **The order:** approvals, then input questions, then notices, each in the order they were asked. A question takes the
@@ -4110,7 +4144,7 @@ client shows, so a client decides nothing.
 
 - **What it holds:** `id` (the same for as long as it asks the same: one that comes back asking something else has a new one, so an
   answer is always to what the user saw), `class`, `title` (one line), `asker {kind: agent|piton|extension,
-  reason?}`, `subject?` (`command`, `changes`, `host`, `tool_call`, or `text`), `notes [{text, tone:
+  reason?}`, `subject?` (`command`, `changes`, `host`, `tool_call`, `preview`, or `text`), `notes [{text, tone:
   plain|warning|loss}]`, `details [{title, lines, role: context|approved}]` (folded, except what a yes approves, which every client shows whole), `link?`, `fields`, `answers`, `deadline?` (Unix ms), and
   `waiting`, how many are behind it. Empty lists are left out.
 - **Fields** `{id, label, kind}`: a `choice` (options, `chosen`, `own` when the user can type an answer), `choices` (any

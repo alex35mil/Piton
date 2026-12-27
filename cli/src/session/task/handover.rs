@@ -221,6 +221,11 @@ impl SessionTask {
 
     /// The queue changed: the view state shows it, and attached clients (pi.nvim) get it as pi's `queue_update`.
     pub(super) fn queue_changed(&mut self) {
+        let dropped = self.view.queue_mut().take_dropped();
+        if !dropped.is_empty() {
+            let key = lock(&self.shared).key;
+            (self.hooks.messages_dropped)(key, dropped);
+        }
         let record = self.view.queue_mut().pi_record();
         if self.queue_sent.as_ref() != Some(&record) {
             self.queue_sent = Some(record.clone());

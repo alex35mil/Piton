@@ -131,11 +131,20 @@ impl SessionTask {
                     None => {}
                 }
                 match from {
-                    crate::session::SentBy::User => self.run_by_user(),
+                    crate::session::SentBy::User | crate::session::SentBy::Comments => self.run_by_user(),
                     crate::session::SentBy::Agent => {}
                 }
                 // The box held a queued message: it's saved as edited, in its place and lane, whichever key sent it.
-                if let Some(mut data) = self.send_edited(&text, &images) {
+                let edited = match from {
+                    crate::session::SentBy::User | crate::session::SentBy::Agent => self.send_edited(&text, &images),
+                    // Not the box's: a message open there stays open. A send all the same, it resumes what an abort kept.
+                    crate::session::SentBy::Comments => {
+                        self.view.queue_mut().resume();
+                        self.queue_changed();
+                        None
+                    }
+                };
+                if let Some(mut data) = edited {
                     // The state with the edit is published: the reply's point has it.
                     with_point(&mut data, self.view.point());
                     self.remember_sent(message, Sent::Accepted(data.clone()));

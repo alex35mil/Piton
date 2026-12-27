@@ -17,6 +17,10 @@ struct PageView {
     /// Whether the page has the keyboard focus: set when it takes or loses it, and to give it or take it back.
     @Binding var focused: Bool
     let failed: @MainActor (String) -> Void
+    /// Reads the page once it's loaded; nil as it goes.
+    var loaded: @MainActor (PageReader?) -> Void = { _ in }
+    /// Takes the pointer from the page, while the user chooses a part of it.
+    var pointing: (@MainActor (PagePointing) -> Void)?
 
     @MainActor fileprivate func update(_ host: PageHost) {
         host.focusChanged = { [$focused] now in
@@ -24,8 +28,10 @@ struct PageView {
             Task { @MainActor in if $focused.wrappedValue != now { $focused.wrappedValue = now } }
         }
         host.failed = failed
+        host.loaded = loaded
         host.show(page, html: html)
         host.fit = fit
+        host.point(pointing)
         host.focus(focused)
     }
 }
@@ -166,6 +172,14 @@ extension PageHost {
         shown.show(page, html: html) { [weak self] web in self?.added(web) }
     }
 
+    fileprivate var loaded: @MainActor (PageReader?) -> Void {
+        get { shown.loaded }
+        set { shown.loaded = newValue }
+    }
+
+    /// Lays the pointer's view over the page, or takes it off.
+    fileprivate func point(_ pointing: (@MainActor (PagePointing) -> Void)?) { shown.point(pointing, in: self) }
+
     fileprivate func close() { shown.close() }
 }
 
@@ -175,6 +189,9 @@ private final class ShownPage {
     private(set) var web: PageWebView?
     var focusChanged: @MainActor (Bool) -> Void = { _ in }
     var failed: @MainActor (String) -> Void = { _ in }
+    var loaded: @MainActor (PageReader?) -> Void = { _ in }
+    private var pointing: (@MainActor (PagePointing) -> Void)?
+    private var pointer: PagePointerView?
     private var page: PreviewPageRef?
     /// The web view holds it weakly.
     private var guardian: PageGuardian?
@@ -187,6 +204,11 @@ private final class ShownPage {
         let guardian = PageGuardian(html: html)
         self.guardian = guardian
         guardian.failed = { [weak self] why in self?.failed(why) }
+        guardian.finished = { [weak self] in
+            guard let self, let web = self.web else { return }
+            // Off the update that may have made it: it changes what's shown.
+            self.loaded(PageReader(web, scale: { [weak web] in web.map(Self.scale) ?? 1 }))
+        }
         making = Task { [weak self] in
             do {
                 let configuration = try await PageIsolation.configuration(serving: guardian)
@@ -196,6 +218,7 @@ private final class ShownPage {
                 web.uiDelegate = guardian
                 self.web = web
                 added(web)
+                self.placePointer()
                 web.load(URLRequest(url: PageIsolation.address))
             } catch {
                 guard !Task.isCancelled else { return }
@@ -204,7 +227,39 @@ private final class ShownPage {
         }
     }
 
+    /// What a CSS pixel of the page is on screen.
+    private static func scale(_ web: WKWebView) -> Double {
+        #if os(macOS)
+            Double(web.pageZoom)
+        #else
+            Double(web.transform.a)
+        #endif
+    }
+
+    func point(_ pointing: (@MainActor (PagePointing) -> Void)?, in host: PageHost) {
+        self.pointing = pointing
+        placePointer()
+    }
+
+    private func placePointer() {
+        switch (pointing != nil, pointer) {
+        case (true, nil):
+            guard let web, let host = web.superview else { return }
+            let view = PagePointerView(over: web) { [weak self] in self?.pointing?($0) }
+            view.frame = host.bounds
+            host.addSubview(view)
+            pointer = view
+        case (false, let view?):
+            view.removeFromSuperview()
+            pointer = nil
+        case (true, .some), (false, nil): break
+        }
+    }
+
     func close() {
+        if web != nil { loaded(nil) }
+        pointer?.removeFromSuperview()
+        pointer = nil
         making?.cancel()
         making = nil
         page = nil

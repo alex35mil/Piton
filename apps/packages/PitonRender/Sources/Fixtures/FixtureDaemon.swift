@@ -64,6 +64,7 @@ actor FixtureDaemon: Transport {
     }
 
     private func answer(_ type: String, _ request: JSON) -> JSON? {
+        if type.hasPrefix("comment") { return comment(type, request) }
         if let reply = data.replies[type] { return reply }
         switch type {
         case "sessions.subscribe", "session.watch", "session.unwatch", "presence", "session.send", "session.abort",
@@ -91,6 +92,43 @@ actor FixtureDaemon: Transport {
             return ["state": data.daemon["state"] ?? .null]
         default: return nil
         }
+    }
+
+    /// Keeps what the user does to the comments of the preview a request names, as `previews.list` lists them.
+    private func comment(_ type: String, _ request: JSON) -> JSON? {
+        guard let previews = data.replies["previews.list"]?["previews"]?.array else { return nil }
+        var answer: JSON = [:]
+        let changed = previews.map { preview -> JSON in
+            guard preview["id"] == request["preview"], case .object(var fields) = preview else { return preview }
+            var comments = preview["comments"]?.array ?? []
+            switch type {
+            case "comment.add":
+                let number = (comments.compactMap { $0["number"]?.uint64 }.max() ?? 0) + 1
+                answer = ["number": .integer(Int64(number))]
+                comments.append([
+                    "number": .integer(Int64(number)), "revision": request["revision"] ?? .null,
+                    "variant": request["variant"] ?? .null, "size": request["size"] ?? .null,
+                    "target": request["target"] ?? .null, "text": request["text"] ?? .null, "at": 1,
+                    "state": ["kind": "draft"],
+                ])
+            case "comment.delete": comments.removeAll { $0["number"] == request["number"] }
+            default:
+                comments = comments.map { comment in
+                    guard case .object(var changed) = comment else { return comment }
+                    if type == "comment.edit", comment["number"] == request["number"] {
+                        changed["text"] = request["text"]
+                    }
+                    if type == "comments.send", comment["state"]?["kind"] == .string("draft") {
+                        changed["state"] = ["kind": "sent", "at": 1]
+                    }
+                    return .object(changed)
+                }
+            }
+            fields["comments"] = .array(comments)
+            return .object(fields)
+        }
+        data.replies["previews.list"] = ["previews": .array(changed)]
+        return answer
     }
 
     /// The messages of the conversation a request is about, as its watch sends them.

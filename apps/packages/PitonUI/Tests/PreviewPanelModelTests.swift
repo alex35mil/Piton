@@ -25,11 +25,15 @@ struct PreviewPanelModelTests {
 
     private func model(_ host: Host) -> PreviewPanelModel {
         PreviewPanelModel(
-            session: 7, .newest, list: { try host.previews.get() },
-            html: { page in
-                host.asked.append(page)
-                return Data("\(page.revision.revision).\(page.variant)".utf8)
-            })
+            session: 7, .newest,
+            host: PreviewPanelModel.Host(
+                list: { try host.previews.get() },
+                html: { page in
+                    host.asked.append(page)
+                    return Data("\(page.revision.revision).\(page.variant)".utf8)
+                },
+                comments: PreviewCommenting.Host(add: { _ in 1 }, edit: { _, _ in }, delete: { _ in }),
+                send: { _ in }, question: { nil }, answer: { _, _ in }))
     }
 
     private func settled(_ model: PreviewPanelModel, _ done: (PreviewPanelModel) -> Bool) async throws {
@@ -88,6 +92,7 @@ struct PreviewPanelModelTests {
                 [
                     "previews": .object([
                         "newest": .object(["preview": .integer(1), "revision": .integer(1)]), "unseen": .bool(true),
+                        "changes": .integer(0),
                     ])
                 ])
         ]

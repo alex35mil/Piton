@@ -129,6 +129,12 @@ pub enum Subject {
         server: Option<String>,
         arguments: BTreeMap<String, String>,
     },
+    /// A revision of a preview the agent showed (`crate::previews`), to open.
+    Preview {
+        preview: crate::previews::PreviewId,
+        revision: crate::previews::RevisionNumber,
+        title: String,
+    },
     /// Anything else: a path, a worker, a tracker item.
     Text {
         text: String,
@@ -186,6 +192,7 @@ impl Subject {
                     .collect::<Vec<_>>()
                     .join("\n")
             }
+            Subject::Preview { title, revision, .. } => format!("{title} (revision {revision})"),
             Subject::Text { text } => text.clone(),
         }
     }

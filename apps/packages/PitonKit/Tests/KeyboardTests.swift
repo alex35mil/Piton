@@ -212,6 +212,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
     // reached through its overview (⇧⌘M). Workstream Chat has no key: the Assistant binds one when asked.
     // Clear Flag is the × over the prompt box, and in the flag's panel. Mark as Unread is in a card's menu and swipe. Restart Session and Compact Context are in the session's menu.
+    // Skipping a pick is a button beside it, and an answer on the question's card.
     #expect(
         bound
             == Set(AppAction.builtIn).subtracting([
@@ -222,6 +223,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
                 .copyAbsolutePath, .copyHomeRelativePath,
                 .copyFolderName,
                 .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
+                .reviewPanel(.skipPick),
             ]))
 }
 

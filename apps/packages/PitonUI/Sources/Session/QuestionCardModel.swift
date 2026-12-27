@@ -217,10 +217,14 @@ final class QuestionCardModel {
 
     private func send(_ answer: QuestionAnswer) {
         isSending = true
-        let id = open.question.id
+        let question = open.question
         Task {
             do {
-                try await store.answer(place.session, question: id, with: answer)
+                if let actions {
+                    try await actions.answer(question, with: answer, in: place.session)
+                } else {
+                    try await store.answer(place.session, question: question.id, with: answer)
+                }
             } catch {
                 isSending = false
                 actions?.reportFailure("Answer wasn't sent", error)

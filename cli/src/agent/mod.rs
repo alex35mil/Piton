@@ -29,6 +29,8 @@
 //! - [`messages`]: a message an agent sends to its parent or a child, or its answer to a question it got.
 //! - [`user_request`]: why the session's agent or workflow stops for the user.
 //! - [`form`]: a form the agent or other code in pi's process asks the user to fill in, and its typed answer.
+//! - [`previews`]: what the agent shows the user, for them to open.
+//! - [`preview_picks`]: the agent needs one of its variants picked.
 //! - [`config`]: configuration keys an agent or a process pi started asks to change: planned by the daemon, approved
 //!   by the user as a protected write.
 
@@ -49,6 +51,7 @@ mod git;
 pub mod lift;
 mod messages;
 pub mod open;
+pub mod preview_picks;
 mod previews;
 mod processes;
 mod protected;

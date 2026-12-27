@@ -134,7 +134,10 @@ pub enum WatchFrom {
 /// Whose message a send is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SentBy {
+    /// The user, from the session's prompt box.
     User,
+    /// The user, as comments on what the agent showed (`previews::comments`): what the prompt box holds stays there.
+    Comments,
     /// An agent's first prompt for a session or a parent's chat it started.
     Agent,
 }
@@ -414,6 +417,10 @@ pub enum SessionCmd {
     Form {
         asked: crate::agent::form::Asked,
         owner: question::Owner,
+    },
+    /// The agent needs a preview's variant picked (agent.sock): it waits its turn in the session's questions.
+    Pick {
+        asked: crate::agent::preview_picks::Asked,
     },
     /// Updating the source's branch after shipping changes protected files (agent.sock): it waits its turn in the
     /// session's questions.
@@ -702,6 +709,9 @@ pub struct Hooks {
     pub status: Box<dyn Fn(SessionKey, SessionStatus) + Send + Sync>,
     /// What the user may want to hear about: a dialog shows, a run settled.
     pub attention: Box<dyn Fn(SessionKey, crate::daemon::Attention) + Send + Sync>,
+    /// Queued messages of these sends (`session.send`'s `message_id`) are gone without having reached pi: removed, cleared,
+    /// edited to nothing, or left when pi ended.
+    pub messages_dropped: Box<dyn Fn(SessionKey, Vec<String>) + Send + Sync>,
     /// Messages between agents: the batch to hand pi now, arrivals, and the user's sends.
     pub messages: Box<dyn Fn(SessionKey, MessagesHook) -> Option<crate::messages::Batch> + Send + Sync>,
 }

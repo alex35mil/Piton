@@ -107,7 +107,11 @@ impl Question {
             (Class::Input, Kind::Yes) => match &self.subject {
                 Some(Subject::Changes { .. }) => false,
                 Some(
-                    Subject::Command { .. } | Subject::Host { .. } | Subject::ToolCall { .. } | Subject::Text { .. },
+                    Subject::Command { .. }
+                    | Subject::Host { .. }
+                    | Subject::ToolCall { .. }
+                    | Subject::Preview { .. }
+                    | Subject::Text { .. },
                 )
                 | None => true,
             },

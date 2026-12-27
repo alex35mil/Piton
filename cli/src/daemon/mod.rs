@@ -21,6 +21,7 @@ mod limits;
 mod messages;
 mod models;
 mod notifications;
+mod preview_comments;
 mod previews;
 mod processes;
 mod projects;
@@ -151,6 +152,8 @@ pub struct Daemon {
     attachments: crate::session::attachments::Store,
     /// Previews' pages, as files in the state folder (`previews`).
     preview_files: crate::previews::Files,
+    /// Held while a preview's drafts go to an agent (`preview_comments`).
+    comment_sends: tokio::sync::Mutex<()>,
     /// The credential refresh (`credentials`): waiting for its sessions, restarting them, or how the last one ended.
     refresh: Mutex<credentials::Refresh>,
     /// The newest rate limits per account, and each live session's accounts (`limits`).
@@ -298,6 +301,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         models: crate::pi::models::Cache::default(),
         attachments,
         preview_files,
+        comment_sends: tokio::sync::Mutex::default(),
         refresh: Mutex::new(credentials::Refresh::default()),
         limits: Mutex::new(limits::Store::default()),
         context_reads: Mutex::new(context::Reads::default()),
@@ -860,6 +864,14 @@ impl Daemon {
                     if let Some(daemon) = daemon.upgrade() {
                         // Off the session's task: it reads the state database and the records.
                         tokio::spawn(async move { daemon.attention(key, attention) });
+                    }
+                })
+            },
+            messages_dropped: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key, ids| {
+                    if let Some(daemon) = daemon.upgrade() {
+                        daemon.messages_dropped(key, ids);
                     }
                 })
             },
