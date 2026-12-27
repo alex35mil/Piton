@@ -441,6 +441,17 @@ enum Fixtures {
         > The old gray was too light on the raised surface.
         """
 
+    /// An agent's answer with a diagram.
+    static let diagram = """
+        A session moves between its states:
+
+        ```mermaid
+        graph LR
+            Idle -->|prompt| Working
+            Working -->|answer| Idle
+        ```
+        """
+
     // MARK: Questions
 
     enum Questions {

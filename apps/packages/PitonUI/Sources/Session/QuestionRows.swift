@@ -54,7 +54,7 @@ struct QuestionRow: View {
             } label: {
                 HStack(spacing: theme.space.s) {
                     key
-                    mark
+                    checkbox
                     label
                     Spacer(minLength: theme.space.s)
                     trailing
@@ -144,14 +144,12 @@ struct QuestionRow: View {
             .accessibilityHidden(true)
     }
 
-    /// Whether it's chosen, for what can be.
-    @ViewBuilder private var mark: some View {
+    /// The box of what's turned on and off; a choice's chosen option has its checkmark at the trailing edge, as in a menu.
+    @ViewBuilder private var checkbox: some View {
         switch row.control {
         case .check(let on):
             Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? theme.accent.fg : theme.dim)
-        case .option(let chosen, _):
-            if chosen { Image(systemName: "checkmark").foregroundStyle(theme.accent.fg) }
-        case .action, .options, .value, .text, .link: EmptyView()
+        case .action, .options, .value, .option, .text, .link: EmptyView()
         }
     }
 
@@ -198,7 +196,13 @@ struct QuestionRow: View {
                 PitonActionKeycap(action: .refuseQuestion, path: actions.path)
             }
             if model.open.opens(row.id) { chevron }
-        case .options, .check, .option, .text, .link: EmptyView()
+        case .option(let chosen, _):
+            if chosen {
+                Image(systemName: "checkmark")
+                    .font(.system(size: typography.points(.footnote), weight: .semibold))
+                    .foregroundStyle(theme.accent.fg)
+            }
+        case .options, .check, .text, .link: EmptyView()
         }
     }
 

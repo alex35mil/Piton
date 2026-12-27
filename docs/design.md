@@ -1722,10 +1722,11 @@ device; Settings > Workspace > Session List):
   pi reports it, so a restart or a stop doesn't change it. A session with no message yet shows none.
 - **Compact:** one line: the state's dot, the title, and the draft mark.
 
-There are no separate worker headers. Every block of the conversation's history reads by its fill, and its marker when it
-has one, without an outline: messages, tool calls with their output and diff boxes, summaries, notices and errors, other
-agents' messages, code blocks, and diagrams. Only a queued message, which has no fill, keeps its dashed outline. A
-question's card keeps its own, which says whether it has the keys.
+There are no separate worker headers. A block of the conversation's history reads by its fill, and its marker when it has
+one, without an outline: messages, tool calls with their output and diff boxes, summaries, notices and errors, and other
+agents' messages. A message's code blocks, and diagrams, which share their panel, have an outline (`color.border`) around
+their fill. A queued message, which has no fill, keeps its dashed outline, and a question's card its own, which says
+whether it has the keys.
 
 **Chats in the list.** The Assistant is the list's first row, above every project. Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or
@@ -2070,7 +2071,7 @@ the conversation and the prompt box, the same for every kind:
   from, its answers numbered: ↩, a click, or the number chooses one. The first field or answer is selected as it opens, or
   the chosen or recommended option. So ↩ alone gives an approval's first answer, also one that loses work, which is red.
 - **Fields:** a choice of two or three short options is a switch; any other is a row with its value, whose options open in a step
-  inside the card. Always allow opens a step with what it saves; a denial that takes a reason is two
+  inside the card, the chosen one with a checkmark at its trailing edge, as in a menu. Always allow opens a step with what it saves; a denial that takes a reason is two
   answers, each saying what it does: Deny, which stops the run, and Deny with a reason, whose step's text the agent goes on with.
   A page to open (a sign-in) is the first row: ↩ or Space opens it, every time, and goes on to the next field; ⌘C copies its address. With no fields the page and the answers are a list.
 - **Keys** (the Mac, an iPad with a keyboard): Space ticks a box, flips a switch, or opens a row's list, and never answers; →
