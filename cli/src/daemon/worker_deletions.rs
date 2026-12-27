@@ -28,7 +28,9 @@ use crate::{
         Leftovers, WorkerInfo, WorkerRefusal,
         deletion::{self, DeletionEvent, DeletionState, WorkerDeletion, WorkerSessions},
     },
-    session::{self, ListedState, Placement, SessionKey, SessionStatus, StopReason, WorkerPlacement, lock},
+    session::{
+        self, ListedState, Placement, SessionKey, SessionStatus, StopReason, WorkerPlacement, flag::ShownFlag, lock,
+    },
 };
 
 /// A deleted worker: the sessions that were running in it and got stopped.
@@ -117,8 +119,8 @@ impl Deletions {
 /// How a worker deletion was agreed to.
 #[derive(Debug, Clone)]
 pub enum DeleteConsent {
-    /// The control socket and an agent's `delete_worker`: leftovers refuse unless `force`, and a parent's worker with
-    /// children's workers refuses unless `with_children` (the caller asked about them).
+    /// The control socket and an agent's `delete_worker`: leftovers and flagged sessions refuse together unless `force`,
+    /// and a parent's worker with children's workers refuses unless `with_children` (the caller asked about them).
     Leftovers { force: bool, with_children: bool },
     /// The apps: the user saw `seen` (from [`Daemon::worker_delete_check`]) and confirmed it, with whether to delete the
     /// worker's sessions too.
@@ -199,6 +201,8 @@ pub struct DeleteCheckChat {
     pub chat: crate::chat::ChatId,
     pub name: String,
     pub now: SessionNow,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flag: Option<ShownFlag>,
     #[serde(skip)]
     pub session: Option<SessionKey>,
 }
@@ -211,6 +215,9 @@ pub struct DeleteCheckSession {
     pub title: Option<String>,
     pub now: SessionNow,
     pub fate: SessionFate,
+    /// The user meant to come back to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flag: Option<ShownFlag>,
 }
 
 /// What a session in the worker is doing. Whatever runs is stopped first.
@@ -303,6 +310,17 @@ impl SeenContents {
 }
 
 type Result<T> = std::result::Result<T, WorkerRefusal>;
+
+/// [`crate::project::refuse_leftovers`] for `deletions`, those of `asked` and the workers that go with it.
+async fn refuse_leftovers(
+    asked: &Path,
+    deletions: impl Iterator<Item = &WorkerDeletion>,
+    flagged: Vec<String>,
+) -> Result<()> {
+    let asked = asked.to_path_buf();
+    let workers: Vec<_> = deletions.map(|d| (d.name.clone(), d.worker.clone())).collect();
+    blocking(move || crate::project::refuse_leftovers(&asked, &workers, flagged)).await
+}
 
 impl Daemon {
     /// Reads the deletions that weren't over when the daemon stopped. Before the sessions: one whose worker is being
@@ -440,15 +458,20 @@ impl Daemon {
         let targets = children
             .into_iter()
             .map(|child| (child.worker, DeleteRole::Child))
-            .chain(std::iter::once((worker, DeleteRole::Parent)));
+            .chain(std::iter::once((worker, DeleteRole::Parent)))
+            .collect::<Vec<_>>();
         let now = session::now_ms();
         let mut accepted = Vec::new();
-        for (position, (target, role)) in targets.enumerate() {
+        let mut flagged = Vec::new();
+        for (position, (target, role)) in targets.into_iter().enumerate() {
             let name = worker_name(&target)?;
             if let DeleteConsent::Confirmed { seen, .. } = &consent {
                 self.check_seen(&target, &name, role, seen).await?;
             }
-            let target = blocking(move || crate::project::check_removable(&target, force).map(|()| target)).await?;
+            let target = blocking(move || crate::project::check_removable(&target).map(|()| target)).await?;
+            if !force {
+                flagged.extend(self.flagged_in(&target, &name));
+            }
             let aside = deletion::aside_of(&target.path, now).ok_or_else(|| WorkerRefusal::NotAWorker {
                 path: target.path.clone(),
             })?;
@@ -464,6 +487,9 @@ impl Daemon {
                 sessions,
                 state: DeletionState::Deleting,
             });
+        }
+        if !force {
+            refuse_leftovers(&asked, accepted.iter(), flagged).await?;
         }
         // mise, for the workers' trust, enabled but not installed refuses the deletion.
         self.worker_mise()?;
@@ -653,12 +679,10 @@ impl Daemon {
         stopped += self.stop_sessions_in(&targets).await;
         // Work a session left behind while it stopped refuses, as before it was accepted: nothing is touched yet.
         // One moved already, before a restart, has nothing to check.
-        for target in targets.iter().filter(|t| t.worker.is_dir()) {
-            let (path, force) = (target.worker.clone(), target.force);
-            if let Err(refusal) = blocking(move || crate::project::refuse_leftovers(&path, force)).await {
-                self.end_deletion(asked, None);
-                return Err(refusal);
-            }
+        let unforced = targets.iter().filter(|t| t.worker.is_dir() && !t.force);
+        if let Err(refusal) = refuse_leftovers(asked, unforced, Vec::new()).await {
+            self.end_deletion(asked, None);
+            return Err(refusal);
         }
         let mise = match self.worker_mise() {
             Ok(mise) => mise.map(Arc::new),
@@ -954,6 +978,7 @@ impl Daemon {
                 chat: chat.id,
                 name: crate::daemon::chats::chat_name(&chat.scope),
                 now: chat.session.map_or(SessionNow::Stopped, |key| self.session_now(key)),
+                flag: chat.session.and_then(|key| self.shown_flags().remove(&key)),
                 session: chat.session,
             })
     }
@@ -961,6 +986,7 @@ impl Daemon {
     /// The user's sessions in `worker`, with what its deletion does to each. A chat's own session is the chat's: it goes
     /// to History with it, never deleted with the worker's.
     fn delete_check_sessions(&self, worker: &WorkerInfo, name: &str) -> Vec<DeleteCheckSession> {
+        let mut flags = self.shown_flags();
         self.records
             .in_worker(&worker.source, name)
             .into_iter()
@@ -977,9 +1003,22 @@ impl Daemon {
                     Some(_) => SessionFate::Archived,
                     None => SessionFate::Removed,
                 },
+                flag: flags.remove(&record.key),
                 key: record.key,
                 title: record.title,
             })
+            .collect()
+    }
+
+    /// The flagged sessions in `worker`, and its parent's chat when it's flagged, a line each: `Fix login: On Hold: waiting
+    /// for the review`.
+    fn flagged_in(&self, worker: &WorkerInfo, name: &str) -> Vec<String> {
+        let chat = self.delete_check_chat(worker);
+        self.delete_check_sessions(worker, name)
+            .into_iter()
+            .map(|s| (s.title.unwrap_or_else(|| format!("Session {}", s.key)), s.flag))
+            .chain(chat.map(|chat| (chat.name, chat.flag)))
+            .filter_map(|(title, flag)| Some(format!("{title}: {}", flag?)))
             .collect()
     }
 

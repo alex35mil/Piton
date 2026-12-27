@@ -63,6 +63,12 @@ private struct WindowOverlays: ViewModifier {
                     SessionActionPicker(handler: actions, target: target)
                 }
             }
+            .overlay {
+                // The flag panel (⌃F): it joins the modal stack itself, under the id its keys are asked by.
+                if isFront, let panel = actions.flagging {
+                    FlagPanel(model: panel).id(panel.modal)
+                }
+            }
             // A select's menu (the prompt box's model, thinking, where it runs), over everything.
             .windowMenu(isFront ? actions.menu : nil) { actions.menu = nil }
             // A tooltip, over everything but never in the way of a click.

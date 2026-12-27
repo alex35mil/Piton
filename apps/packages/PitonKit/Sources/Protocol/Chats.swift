@@ -179,6 +179,8 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
 
     /// Whether something happened in it the user hasn't seen.
     public var unread: Bool { session?.unread == true }
+    /// The user's flag on it, until they clear it.
+    public var flag: SessionFlag? { session?.flag }
 }
 
 /// How a chat's agent writes to its memory (`[chats.*] memory.write_mode`).

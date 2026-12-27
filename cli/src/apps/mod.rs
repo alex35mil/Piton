@@ -503,6 +503,21 @@ fn handle(
             .map(|()| json!({}))
             .map_err(|e| e.to_string())
             .into(),
+        ViewRequest::SessionFlag { session, kind, note } => daemon
+            .flag_session(session, &kind, &note)
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::SessionClearFlag { session } => daemon
+            .clear_flag(session)
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::SessionReplaceFlag { kind, with } => daemon
+            .replace_flag(&kind, with.as_ref())
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
         ViewRequest::ModelsList(ModelsFor::Session { session }) => {
             let daemon = daemon.clone();
             Handled::Later(

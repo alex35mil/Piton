@@ -95,6 +95,10 @@ public final class ActionHandler {
     }
     /// The dialog over the whole window, while one is open (`.modalDialog` draws it).
     var dialog: ModalDialog?
+    /// The flag panel, while it's open.
+    var flagging: FlagPanelModel?
+    /// The flag's note being edited over the prompt box.
+    var editingNote: FlagNoteEdit?
     /// A select's open menu, over the whole window (`.windowMenu` draws it).
     var menu: WindowMenu?
     /// The tooltip shown, over the whole window (`.windowTooltip` draws it).
@@ -155,6 +159,7 @@ public final class ActionHandler {
             let around: [KeymapContext] = answering.place.modal == nil ? [.app] : [.app, .floatingPanel]
             return around + [.conversation, .question] + (answering.open.isTyping ? [] : [.questionRows])
         }
+        if typedNote != nil { return floatingModal == nil ? [.app] : [.app, .floatingPanel] }
         // The floating panel in front: its context under whatever has focus inside it (its conversation, its box).
         if floatingModal != nil, screenUncovered, modals.topID == floatingModal {
             return [.app, .floatingPanel] + focused.path.filter { $0 != .app }
@@ -165,10 +170,24 @@ public final class ActionHandler {
     /// The question on the screen in front.
     private var questionInFront: QuestionCardModel? { questions.last { isFront($0.place.modal) } }
 
+    /// The flag's note being typed over the prompt box in front: what's typed is its text, so neither a question nor the
+    /// prompt box has the keys.
+    private var typedNote: FlagNoteEdit? {
+        guard let editingNote, editingNote.focused, screenUncovered, editingNote.session == sessionInFront?.key else {
+            return nil
+        }
+        return editingNote
+    }
+
+    /// Whether the prompt box in front may have the focus: no question has the keys, and no flag's note is being typed.
+    var promptHasKeys: Bool { answering == nil && typedNote == nil }
+
     /// The question that has the keys: the one in front, once it took them or the user moved them there. The prompt box
-    /// has none then.
+    /// has none then. While a flag's note is typed it hasn't either: a digit would answer it.
     var answering: QuestionCardModel? {
-        guard let question = questionInFront, questionFocus.contains(question.place) else { return nil }
+        guard typedNote == nil, let question = questionInFront, questionFocus.contains(question.place) else {
+            return nil
+        }
         return question
     }
 
@@ -414,6 +433,10 @@ public final class ActionHandler {
             return store.link == .connected && shownProject != nil
         case .renameSession: return store.link == .connected && standaloneSessionInFront != nil
         case .markSessionUnread: return store.link == .connected && sessionInFront?.unread == false
+        case .flagSession, .flagSessionAs:
+            return store.link == .connected && dialog == nil && flagging == nil && sessionInFront != nil
+                && !store.flagKinds.isEmpty
+        case .clearSessionFlag: return store.link == .connected && sessionInFront?.flag != nil
         case .stopSession: return liveInFront != nil
         case .restartSession: return store.link == .connected && liveInFront != nil
         // pi's compaction would abort a running turn: the host refuses it then.
@@ -538,6 +561,9 @@ public final class ActionHandler {
             activePicker?.model.run(action)
         case .renameSession: if let session = standaloneSessionInFront { rename(session) }
         case .markSessionUnread: if let session = sessionInFront { markUnread(session.key) }
+        case .flagSession: if let session = sessionInFront { flag(session) }
+        case .flagSessionAs(let kind): if let session = sessionInFront { flag(session, as: kind) }
+        case .clearSessionFlag: if let session = sessionInFront { clearFlag(session.key) }
         case .stopSession: if let front = liveInFront { confirmStop(front.session) }
         case .restartSession: if let front = liveInFront { restart(front.session) }
         case .compactContext: if let front = liveInFront { compact(front.session.key) }
@@ -772,8 +798,14 @@ public final class ActionHandler {
 
     /// The window's dialog showing `content`, closed by its cancel, Esc, ⌘W, or a click outside.
     private func showDialog<Content: View>(_ content: (_ close: @escaping () -> Void) -> Content) {
-        let close: () -> Void = { [weak self] in self?.dialog = nil }
-        dialog = ModalDialog(content(close), cancel: close)
+        // Only this dialog: one that closes itself once the host answered may be gone by then, and another open.
+        var own: UUID?
+        let close: () -> Void = { [weak self] in
+            if self?.dialog?.id == own { self?.dialog = nil }
+        }
+        let shown = ModalDialog(content(close), cancel: close)
+        own = shown.id
+        dialog = shown
     }
 
     /// Asks before stopping a session (the active one, or a list row's): it stops for every client attached to it,
@@ -847,6 +879,79 @@ public final class ActionHandler {
         run("Session wasn't marked unread") { try await store.markUnread(session) }
     }
 
+    /// Asks what a session (a chat's too) is flagged with, or edits its flag, in the flag panel; `kind`: the one that's
+    /// chosen as it opens. The flag stays until it's cleared, whatever happens in the session.
+    func flag(_ session: SessionEntry, as kind: String? = nil) {
+        let store = store
+        // The note being edited over the prompt box goes on in the panel.
+        let typed = editingNote.flatMap { $0.session == session.key ? $0.note : nil }
+        endNoteEdit(of: session.key)
+        let panel = FlagPanelModel(
+            name: store.chat(running: session.key)?.name ?? session.displayTitle, current: session.flag,
+            kinds: store.flagKinds, kind: kind,
+            save: { kind, note in try await store.flag(session.key, kind: kind, note: note) },
+            clear: { [weak self] in self?.clearFlag(session.key) },
+            close: { [weak self] in self?.flagging = nil })
+        if let typed { panel.note = typed }
+        flagging = panel
+    }
+
+    /// Edits a flagged session's note in place, over its prompt box.
+    func editNote(of session: SessionEntry) {
+        guard let flag = session.flag else { return }
+        // One whose note was refused is still there, with what was typed.
+        if let editingNote, editingNote.session == session.key {
+            editingNote.focused = true
+            return
+        }
+        let store = store
+        var own: FlagNoteEdit?
+        let edit = FlagNoteEdit(
+            session: session.key, flag: flag,
+            save: { note in
+                try await store.flag(session.key, kind: flag.key, note: note)
+                // The field stays until the list has the note, a moment later: the old one would show in between.
+                for _ in 0..<50 where store.entry(session.key)?.flag == flag {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+            },
+            // Only this edit: another may have started while the host answered.
+            close: { [weak self] in if self?.editingNote === own { self?.editingNote = nil } })
+        own = edit
+        editingNote = edit
+    }
+
+    /// Asks what the sessions with a flag that's being removed get instead, then removes it with `remove` (whether it
+    /// took) and gives it to them.
+    func removeFlag(_ key: String, name: String, sessions: Int, remove: @escaping @MainActor () async -> Bool) {
+        let store = store
+        showDialog { close in
+            RemoveFlagDialog(
+                name: name, sessions: sessions, others: store.flagKinds.filter { $0.key != key }, close: close
+            ) { [weak self] instead in
+                close()
+                self?.run("Flags weren't changed") {
+                    guard await remove() else { return }
+                    switch instead {
+                    case .note: break
+                    case .nothing: try await store.replaceFlag(key, with: nil)
+                    case .flag(let other): try await store.replaceFlag(key, with: other)
+                    }
+                }
+            }
+        }
+    }
+
+    private func endNoteEdit(of session: SessionKey) {
+        if let editingNote, editingNote.session == session { editingNote.end() }
+    }
+
+    func clearFlag(_ session: SessionKey) {
+        let store = store
+        endNoteEdit(of: session)
+        run("Flag wasn't cleared") { try await store.clearFlag(session) }
+    }
+
     /// Asks before deleting a session for good: its record and pi's conversation file.
     func confirmDelete(_ session: SessionEntry) {
         let store = store
@@ -911,9 +1016,12 @@ public final class ActionHandler {
     /// The own keys of the open menu or the explorer, while it's the topmost modal: one underneath another never takes
     /// them.
     var activeOverlayKeys: (any OverlayKeys)? {
-        guard let top = modals.topID, !ShortcutRecording.shared.isRecording else { return nil }
+        guard !ShortcutRecording.shared.isRecording else { return nil }
+        if let typedNote { return typedNote }
+        guard let top = modals.topID else { return nil }
         if let menu, top == menu.id { return menu.keys }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
+        if let flagging, top == flagging.modal { return flagging }
         return nil
     }
 
@@ -972,6 +1080,12 @@ public final class ActionHandler {
     /// every plain key is its own (↩ commits, the arrows pick), so an unfinished reason is never sent.
     func leavesToComposition(_ chord: KeyChord) -> Bool {
         chord == KeyChord(.escape) || (answering != nil && !chord.hasCommandModifier)
+    }
+
+    /// Esc before it closes the topmost modal: the keys of what's open over the window, or of a flag's note being typed in
+    /// the floating panel, then a step back in the panel's question. Whether something took it.
+    func escapeBeforeModal() -> Bool {
+        activeOverlayKeys?.press(KeyChord(.escape)) == true || escapeInFloatingQuestion()
     }
 
     /// Esc in a step of a question in the floating panel: back a step, before it closes the panel.
@@ -1053,7 +1167,7 @@ public final class ActionHandler {
         let app = store.appChat.map { [SessionScreen.chat($0.chat)] } ?? []
         return app
             + store.projects.flatMap { project in
-                // The project's chat, then its threads the list shows (a stopped one is in History once it's read).
+                // The project's chat, then its threads the list shows (`showsUnderChat`).
                 let chat = project.chatLines(\.showsUnderChat).compactMap(\.listRow)
                 let drafts = project.drafts.compactMap { draft in NewPrompt(draft: draft).map(SessionScreen.newSession)
                 }
@@ -1062,11 +1176,11 @@ public final class ActionHandler {
             }
     }
 
-    /// A project's rows the list shows, top to bottom: its stopped sessions only while it's unfolded, in a group too;
-    /// a group with none of its sessions shown is left out.
+    /// A project's rows the list shows, top to bottom: its stopped sessions only while it's unfolded, in a group too, but
+    /// the flagged ones always; a group with none of its sessions shown is left out.
     func shownRows(in project: ProjectGroup) -> [ProjectRow] {
         let unfolded = unfoldedProjects.contains(project.path)
-        let shown = { (session: SessionEntry) in !session.isStopped || unfolded }
+        let shown = { (session: SessionEntry) in !session.folds || unfolded }
         return project.rows.compactMap { row -> ProjectRow? in
             switch row {
             case .session(let session):
@@ -1334,7 +1448,7 @@ private struct ModalKeys: ViewModifier {
         #if os(iOS)
             content.background {
                 if let handler {
-                    ModalKeyButtons(modals: handler.modals) { handler.escapeInFloatingQuestion() }
+                    ModalKeyButtons(modals: handler.modals) { handler.escapeBeforeModal() }
                 }
             }
         #else

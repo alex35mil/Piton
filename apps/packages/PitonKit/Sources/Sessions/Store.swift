@@ -1528,6 +1528,30 @@ public final class Store {
         try await require().markUnread(session)
     }
 
+    /// The kinds of flags a session can have, in the order they're offered; none until the host's state is here.
+    public var flagKinds: [SessionFlagKind] { daemon?.sessionFlags ?? [] }
+
+    /// Flags a session with the kind of that key, or changes its flag: it stays until it's cleared. An empty note is none.
+    public func flag(_ session: SessionKey, kind: String, note: String) async throws {
+        try await require().flag(session, kind: kind, note: note)
+    }
+
+    public func clearFlag(_ session: SessionKey) async throws {
+        try await require().clearFlag(session)
+    }
+
+    /// Every session with this kind of flag gets another one, or none.
+    public func replaceFlag(_ kind: String, with: String?) async throws {
+        try await require().replaceFlag(kind, with: with)
+    }
+
+    /// How many listed sessions and chats have this kind of flag.
+    public func flagged(_ kind: String) -> Int {
+        let own = sessions.filter { $0.flag?.key == kind }.map(\.key)
+        let chats = chats.filter { $0.flag?.key == kind }.compactMap { $0.session?.key }
+        return Set(own + chats).count
+    }
+
     /// The models a session can use, and what it starts with. Throws when the host can't list them.
     public func models(for target: ModelsFor) async throws -> ModelList {
         let list = try await read { try await $0.models(for: target) }
@@ -1922,12 +1946,12 @@ public final class Store {
         (a.createdAt, a.key) > (b.createdAt, b.key)
     }
 
-    /// The session picker's rows (⌘T): the unread sessions and chats first, then the rest. Both in the same order: the
-    /// live sessions and chats needing input, the drafts of sessions not created yet, then the working and the idle
-    /// ones, then the chats that aren't running, then those never used; within each group, the latest activity first (a
-    /// live session's last status change, a draft's last edit, a chat's last message). Sessions on their way out
-    /// (stopping) or not running (creating, failed, stopped) aren't offered: the sidebar has them. Every chat is: it's
-    /// always there.
+    /// The session picker's rows (⌘T): the unread sessions and chats first, then those with a flag of high priority,
+    /// then the rest, then those with one of low priority (`FlagPriority`). All in the same order: the live sessions and chats needing input, the drafts of sessions not created yet, then the working
+    /// and the idle ones, then the chats and flagged sessions that aren't running, then the chats never used; within each
+    /// group, the latest activity first (a live session's last status change, a draft's last edit, a chat's or a session's
+    /// last message). Sessions on their way out (stopping) or not running (creating, failed, stopped) aren't offered
+    /// unless they're flagged: the sidebar has them. Every chat is: it's always there.
     public var switchable: [Switchable] {
         Self.switchable(sessions, drafts: drafts, chats: chats)
     }
@@ -1936,10 +1960,11 @@ public final class Store {
         _ sessions: [SessionEntry], drafts: [Draft], chats: [ChatEntry] = []
     ) -> [Switchable] {
         let live = sessions.compactMap { session -> Switchable? in
-            guard let live = session.live else { return nil }
+            let flagged = session.flag == nil ? nil : Switchable.flagged(session)
+            guard let live = session.live else { return flagged }
             switch live.status {
             case .needsInput, .working, .idle: return .session(session, live)
-            case .stopping: return nil
+            case .stopping: return flagged
             }
         }
         let drafted = drafts.compactMap { draft -> Switchable? in
@@ -1950,7 +1975,7 @@ public final class Store {
         }
         let chatted = chats.map(Switchable.chat)
         return (live + drafted + chatted).sorted { a, b in
-            if a.unread != b.unread { return a.unread }
+            if a.marked != b.marked { return a.marked < b.marked }
             return a.group != b.group ? a.group < b.group : (a.activeAt, a.id) > (b.activeAt, b.id)
         }
     }
@@ -1983,8 +2008,8 @@ public final class Store {
         }
         let chatsByID = Dictionary(uniqueKeysWithValues: chats.map { ($0.chat, $0) })
         let favorites = projectChats.filter { $0.value.favorite }.keys
-        // An unread chat shows its project, so what the app's icon counts can be found.
-        let unread = chats.filter(\.unread).compactMap(\.scope.project)
+        // An unread chat shows its project, so what the app's icon counts can be found; so does a flagged one.
+        let marked = chats.filter { $0.unread || $0.flag != nil }.compactMap(\.scope.project)
         // A parent's chat's session isn't among `sessions`: an Epic started where nothing else runs lists its project.
         let parents = chats.compactMap { chat -> String? in
             switch chat.scope {
@@ -1992,7 +2017,7 @@ public final class Store {
             case .app, .project: nil
             }
         }
-        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(unread).union(parents)
+        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(marked).union(parents)
         let groups = paths.map { path in
             let all = (byProject[path] ?? []).sorted(by: order)
             let threads = all.filter { $0.kind == .thread }
@@ -2042,15 +2067,18 @@ struct KeptSessions: Sendable, Equatable {
     }
 }
 
-/// A row of the session picker (⌘T): a live session, a draft of a session not created yet, or a chat.
+/// A row of the session picker (⌘T): a live session, a flagged one that isn't, a draft of a session not created yet, or a
+/// chat.
 public enum Switchable: Sendable, Hashable, Identifiable {
     case session(SessionEntry, LiveSession)
+    /// A flagged session that isn't running: the user meant to come back to it.
+    case flagged(SessionEntry)
     case draft(Draft, project: String)
     case chat(ChatEntry)
 
     public var id: String {
         switch self {
-        case .session(let session, _): "session:\(session.key)"
+        case .session(let session, _), .flagged(let session): "session:\(session.key)"
         case .draft(let draft, _): "draft:\(draft.key)"
         case .chat(let chat): "chat:\(chat.chat)"
         }
@@ -2059,23 +2087,43 @@ public enum Switchable: Sendable, Hashable, Identifiable {
     /// Its project's source checkout; nil for the Assistant.
     public var project: String? {
         switch self {
-        case .session(let session, _): session.project
+        case .session(let session, _), .flagged(let session): session.project
         case .draft(_, let project): project
         case .chat(let chat): chat.scope.project
         }
     }
 
     /// Whether something happened in it the user hasn't seen: listed before everything seen. A draft is the user's own.
-    var unread: Bool {
+    public var unread: Bool {
         switch self {
-        case .session(let session, _): session.unread
+        case .session(let session, _), .flagged(let session): session.unread
         case .draft: false
         case .chat(let chat): chat.unread
         }
     }
 
-    /// Its group in the picker, among the unread or the rest: needing input, drafts (waiting on the user to send them),
-    /// working, idle, then chats that aren't running, then chats never used.
+    /// The user's flag on it. A draft has none.
+    public var flag: SessionFlag? {
+        switch self {
+        case .session(let session, _), .flagged(let session): session.flag
+        case .draft: nil
+        case .chat(let chat): chat.flag
+        }
+    }
+
+    /// Where the user's marks put it: the unread first, whatever their flag, then by the flag's priority. One without a
+    /// flag, or whose flag's kind is gone, is as one of normal priority.
+    var marked: Int {
+        if unread { return 0 }
+        return switch flag?.kind?.priority ?? .normal {
+        case .high: 1
+        case .normal: 2
+        case .low: 3
+        }
+    }
+
+    /// Its group in the picker, among those marked as it is: needing input, drafts (waiting on the user to
+    /// send them), working, idle, then chats and flagged sessions that aren't running, then chats never used.
     var group: Int {
         func of(_ status: SessionStatus) -> Int {
             switch status {
@@ -2087,6 +2135,7 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
         switch self {
         case .session(_, let live): return of(live.status)
+        case .flagged: return 5
         case .draft: return 1
         case .chat(let chat):
             if let live = chat.live { return of(live.status) }
@@ -2095,10 +2144,11 @@ public enum Switchable: Sendable, Hashable, Identifiable {
     }
 
     /// Its last activity, in Unix milliseconds: a live session's last status change, a draft's last edit, a chat's
-    /// running session's, else its last message.
+    /// running session's, else its last message, as one that isn't running.
     var activeAt: UInt64 {
         switch self {
         case .session(_, let live): live.activeAt
+        case .flagged(let session): session.messageAt ?? session.updatedAt
         case .draft(let draft, _): draft.updatedAt
         case .chat(let chat): chat.live?.activeAt ?? chat.messageAt ?? 0
         }

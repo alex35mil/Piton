@@ -677,7 +677,16 @@ mod tests {
         let lost = |lines: Vec<String>| {
             let (reply, _answer) = tokio::sync::oneshot::channel();
             let path = "/p/r.workers/x".into();
-            asked(crate::agent::workers::Asked::Leftovers { path, lines, reply }.question())
+            let flagged = Vec::new();
+            asked(
+                crate::agent::workers::Asked::Leftovers {
+                    path,
+                    lines,
+                    flagged,
+                    reply,
+                }
+                .question(),
+            )
         };
         let short = lost(vec!["M a.rs".into()]);
         assert_eq!(

@@ -71,10 +71,12 @@ pub enum Asked {
         files: ScopeFiles,
         reply: oneshot::Sender<WorkerAnswer>,
     },
-    /// The worker has uncommitted changes or unpushed commits.
+    /// The worker has uncommitted changes or unpushed commits (`lines`), or sessions the user flagged to come back to.
+    /// The agent never learns which: only the user sees the question.
     Leftovers {
         path: PathBuf,
         lines: Vec<String>,
+        flagged: Vec<String>,
         reply: oneshot::Sender<Approval>,
     },
     /// The worker is a parent's: its children's workers (`children`, one line each) are deleted with it.
@@ -119,15 +121,35 @@ impl Asked {
                     ],
                 )
             },
-            Asked::Leftovers { path, lines, .. } => Question {
-                notes: vec![Note::loss("It has work that isn't pushed.")],
-                details: vec![Detail::approved("What would be lost", lines.clone())],
-                ..ask(
-                    "Delete this worker and lose its work?",
-                    path.display().to_string(),
-                    vec![once("Delete anyway", true), deny("Keep the worker")],
-                )
-            },
+            Asked::Leftovers {
+                path, lines, flagged, ..
+            } => {
+                let mut notes = Vec::new();
+                let mut details = Vec::new();
+                let loses = !lines.is_empty();
+                if loses {
+                    notes.push(Note::loss("It has work that isn't pushed."));
+                    details.push(Detail::approved("What would be lost", lines.clone()));
+                }
+                if !flagged.is_empty() {
+                    notes.push(Note::plain(
+                        "You flagged sessions in it. They leave the list, archived.",
+                    ));
+                    details.push(Detail::approved("Flagged sessions", flagged.clone()));
+                }
+                Question {
+                    notes,
+                    details,
+                    ..ask(
+                        match loses {
+                            true => "Delete this worker and lose its work?",
+                            false => "Delete this worker with flagged sessions?",
+                        },
+                        path.display().to_string(),
+                        vec![once("Delete anyway", loses), deny("Keep the worker")],
+                    )
+                }
+            }
             Asked::Children { path, children, .. } => Question {
                 notes: vec![Note::loss(
                     "It's a parent's worker. Its children's workers are deleted with it, their sessions stopped and \
@@ -196,12 +218,25 @@ impl Asked {
                     Err(Box::new((asked, unfit)))
                 }
             },
-            Asked::Leftovers { path, lines, reply } => match read_approval(answer) {
+            Asked::Leftovers {
+                path,
+                lines,
+                flagged,
+                reply,
+            } => match read_approval(answer) {
                 Ok(answer) => {
                     let _ = reply.send(answer);
                     Ok(Answered::Done)
                 }
-                Err(unfit) => Err(Box::new((Asked::Leftovers { path, lines, reply }, unfit))),
+                Err(unfit) => {
+                    let asked = Asked::Leftovers {
+                        path,
+                        lines,
+                        flagged,
+                        reply,
+                    };
+                    Err(Box::new((asked, unfit)))
+                }
             },
             Asked::Children { path, children, reply } => match read_approval(answer) {
                 Ok(answer) => {
@@ -430,7 +465,8 @@ async fn ask<T>(
     answer.await.map_err(|_| not_done(super::answer::UNANSWERED))
 }
 
-/// Deletes the worker, asking about a parent's children's workers and leftovers ("Delete anyway", once).
+/// Deletes the worker, asking about a parent's children's workers, then about leftovers and flagged sessions ("Delete
+/// anyway", once).
 async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: PathBuf, path: PathBuf) -> WorkerResponse {
     let mut force = false;
     let mut with_children = false;
@@ -471,9 +507,19 @@ async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: Pat
                     Err(response) => return response,
                 }
             }
-            Err(WorkerRefusal::Leftovers { path: at, lines }) if !force => {
+            Err(WorkerRefusal::Leftovers {
+                path: at,
+                lines,
+                flagged,
+            }) if !force => {
                 let (reply, answer) = oneshot::channel();
-                match ask(&daemon, session, Asked::Leftovers { path: at, lines, reply }, answer).await {
+                let asked = Asked::Leftovers {
+                    path: at,
+                    lines,
+                    flagged,
+                    reply,
+                };
+                match ask(&daemon, session, asked, answer).await {
                     Ok(Approval::Approved) => force = true,
                     Ok(Approval::Denied(reason)) => {
                         return not_done(denied("the user kept the worker", reason.as_deref()));
@@ -560,10 +606,24 @@ mod tests {
         let asked = Asked::Leftovers {
             path: "/p/r.workers/x".into(),
             lines: vec!["Unpushed commits:".into()],
+            flagged: vec!["Fix login: On Hold: waiting for the review".into()],
             reply,
         };
         let question = asked.question();
         assert_eq!(question.details[0].lines, ["Unpushed commits:"]);
+        assert_eq!(
+            question.details[1].lines,
+            ["Fix login: On Hold: waiting for the review"]
+        );
+        // Flagged sessions alone: nothing is lost.
+        let flagged = Asked::Leftovers {
+            path: "/p/r.workers/x".into(),
+            lines: Vec::new(),
+            flagged: vec!["Fix login: Flagged".into()],
+            reply: oneshot::channel().0,
+        };
+        assert_eq!(flagged.question().title, "Delete this worker with flagged sessions?");
+        assert_eq!(flagged.question().details.len(), 1);
         assert_eq!(
             question.offers(Kind::Once).unwrap().answer,
             question::Offer::Once { loses_work: true }
@@ -582,6 +642,7 @@ mod tests {
             Asked::Leftovers {
                 path: path(),
                 lines: lines.clone(),
+                flagged: Vec::new(),
                 reply: oneshot::channel().0,
             },
             Asked::Children {

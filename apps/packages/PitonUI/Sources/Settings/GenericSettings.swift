@@ -21,7 +21,9 @@ struct GenericSettings<Content: View>: View {
     /// The keys a section's own views draw, left out of its generic rows.
     static func drawn(_ section: SettingsSection) -> Set<String> {
         switch section {
-        case .general, .connection, .appearance, .workspace, .keyboard, .sessions, .chats, .workflows, .sandbox,
+        // The flags' editor has their order.
+        case .sessions: [FlagEntries.orderKey]
+        case .general, .connection, .appearance, .workspace, .keyboard, .projects, .chats, .workflows, .sandbox,
             .workers, .integrations,
             .pi,
             .logging:
@@ -120,7 +122,7 @@ struct GenericSettingRow: View {
         case .models:
             let control = SettingModelControl(setting, store: store, save: save(_:))
             PitonSettingRow(setting, store: store, trailing: .wide(control, value: .text(control.summary)))
-        case .textList, .choiceList, .map, .modelProfiles, .textPairs, .sessionWidgets:
+        case .textList, .choiceList, .map, .modelProfiles, .textPairs, .sessionWidgets, .flags:
             SettingEditor(store: store, setting: setting)
         // A theme customization has a control of its own elsewhere: its value.
         case .token:

@@ -128,6 +128,11 @@ pub enum RouteError {
     /// An image wasn't attached, or isn't there.
     #[error(transparent)]
     Image(#[from] crate::session::attachments::AttachError),
+    /// Flagging with a kind there isn't (any more).
+    #[error("there's no flag {key}")]
+    NoFlag { key: crate::session::flag::FlagKey },
+    #[error(transparent)]
+    Note(#[from] crate::session::flag::NoteTooLong),
 }
 
 impl From<crate::state::StateError> for RouteError {
@@ -610,6 +615,7 @@ impl Daemon {
             .collect();
         let current = self.current_tracker_items();
         let unread = self.unread_sessions();
+        let mut flags = self.shown_flags();
         let drafts = self.drafts.all();
         let draft_of = |key: SessionKey| {
             drafts
@@ -634,6 +640,7 @@ impl Daemon {
                 let waiting = self.messages_waiting(recipient);
                 entry.messages_waiting = waiting.total;
                 entry.unread = unread.contains(&r.key);
+                entry.flag = flags.remove(&r.key);
                 match self.session_deletion(r) {
                     Some(DeletionState::Deleting | DeletionState::Clearing) => {
                         entry.state = session::ListedState::Deleting

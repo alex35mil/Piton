@@ -120,6 +120,8 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
     var symbol: PitonSymbol?
     /// The symbol's color: quiet, unless it says how something stands (`symbolRole(_:)`).
     private var symbolColor = Role.quiet
+    /// The symbol's own color in place of its role's: a flag's (`symbolColor(_:)`).
+    private var ownSymbolColor: Color?
     var notes: [SettingNote]
     var elsewhere: [(symbol: PitonSymbol, value: String)]
     let trailing: SettingTrailing<Control>
@@ -150,6 +152,13 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
     func symbolRole(_ role: Role) -> Self {
         var row = self
         row.symbolColor = role
+        return row
+    }
+
+    /// This row with its symbol in a color of its own, when there's one.
+    func symbolColor(_ color: Color?) -> Self {
+        var row = self
+        row.ownSymbolColor = color
         return row
     }
 
@@ -350,7 +359,7 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
     @ViewBuilder private var symbolView: some View {
         if let symbol {
             symbol.view(size: theme.typography.points(.settings(.text)))
-                .foregroundStyle(symbolColor.colors(theme).fg)
+                .foregroundStyle(ownSymbolColor ?? symbolColor.colors(theme).fg)
                 .frame(width: theme.settingSymbolWidth)
         }
     }

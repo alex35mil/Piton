@@ -337,9 +337,9 @@ fn raw_text(raw: Option<&RawString>) -> String {
 
 const BINDING_INDENT: &str = "    ";
 
-fn key_action_value(action: KeyAction) -> Value {
+fn key_action_value(action: &KeyAction) -> Value {
     match action {
-        KeyAction::Action(action) => Value::from(action.as_str()),
+        KeyAction::Action(action) => Value::from(action.to_string()),
         KeyAction::Off => Value::from(false),
     }
 }
@@ -347,11 +347,11 @@ fn key_action_value(action: KeyAction) -> Value {
 /// A binding as TOML: a name, `false`, or a one-line table of row kinds.
 fn binding_value(binding: &Binding) -> Value {
     match binding {
-        Binding::Every(action) => key_action_value(*action),
+        Binding::Every(action) => key_action_value(action),
         Binding::PerKind(kinds) => {
             let mut table = InlineTable::new();
             for (kind, action) in kinds {
-                table.insert(kind.as_str(), key_action_value(*action));
+                table.insert(kind.as_str(), key_action_value(action));
             }
             table.fmt();
             Value::InlineTable(table)

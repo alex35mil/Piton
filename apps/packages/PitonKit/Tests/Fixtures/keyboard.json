@@ -35,6 +35,8 @@
     "app.start_session_from_tracker_in_current_project",
     "app.rename_session",
     "app.mark_session_unread",
+    "app.flag_session",
+    "app.clear_session_flag",
     "app.stop_session",
     "app.restart_session",
     "app.compact_context",
@@ -171,6 +173,14 @@
     "app.mark_session_unread": {
       "context": "app",
       "description": "Marks the session or chat in front unread (in the floating panel, else the selected one), to keep it for later, and closes it."
+    },
+    "app.flag_session": {
+      "context": "app",
+      "description": "Flags the session or chat in front (in the floating panel, else the selected one) to come back to, with a note, or edits its flag."
+    },
+    "app.clear_session_flag": {
+      "context": "app",
+      "description": "Clears the flag of the session or chat in front (in the floating panel, else the selected one)."
     },
     "app.stop_session": {
       "context": "app",

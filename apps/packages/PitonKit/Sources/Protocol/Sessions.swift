@@ -103,6 +103,8 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// Something happened here the user hasn't seen: it finished, asks something, or failed. Opening it on any device, or
     /// answering it, reads it.
     public let unread: Bool
+    /// The user's flag, until they clear it.
+    public let flag: SessionFlag?
 
     public var id: SessionKey { key }
 
@@ -115,7 +117,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     }
 
     private enum Keys: String, CodingKey {
-        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates, unread
+        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates, unread, flag
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case messageAt = "message_at"
@@ -142,6 +144,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         messageAt = try c.decodeIfPresent(UInt64.self, forKey: .messageAt)
         messagesWaiting = try c.decodeIfPresent(Int.self, forKey: .messagesWaiting) ?? 0
         unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+        flag = try c.decodeIfPresent(SessionFlag.self, forKey: .flag)
         state = try SessionState(from: decoder)
     }
 }

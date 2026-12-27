@@ -39,7 +39,17 @@
       "updated_at": 2,
       "message_at": 1700000000500,
       "messages_waiting": 2,
-      "unread": true
+      "unread": true,
+      "flag": {
+        "key": "on_hold",
+        "kind": {
+          "name": "On Hold",
+          "short": "Hold",
+          "color": "yellow",
+          "priority": "low"
+        },
+        "note": "waiting for the review\nthen merge"
+      }
     },
     {
       "key": 8,

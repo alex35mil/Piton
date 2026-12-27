@@ -101,7 +101,8 @@ struct KeyboardSettings: View {
                 PitonSection(group.context.title) {
                     ForEach(group.actions) { action in
                         KeyboardRow(
-                            action: action, shortcuts: shortcuts, recording: recording, alternate: alternate,
+                            action: action, flags: store.flagKinds, shortcuts: shortcuts, recording: recording,
+                            alternate: alternate,
                             problem: problem.flatMap { $0.action == action ? $0.message : nil }, intent: handle,
                             recorder: { AnyView(recorder) })
                     }
@@ -137,10 +138,16 @@ struct KeyboardSettings: View {
         }
     }
 
+    /// Every action on this device, one per kind of flag included.
+    private var listed: [AppAction] {
+        AppAction.all(flags: store.flagKinds, bound: store.keymap.boundFlags)
+            .filter { $0.devices.contains(store.device) }
+    }
+
     // MARK: Head
 
     private func head(_ shortcuts: KeymapShortcuts) -> some View {
-        let all = AppAction.allCases.filter { $0.devices.contains(store.device) }
+        let all = listed
         let conflicts = shortcuts.conflicts.count
         let changed = all.filter { shortcuts.shortcuts(for: $0).contains(where: \.isChanged) }.count
         // The search across the page; under it, what's shown (the filters) at the start and where edits go (the
@@ -195,9 +202,10 @@ struct KeyboardSettings: View {
 
     /// The contexts and their actions the search and filter leave.
     private func groups(_ shortcuts: KeymapShortcuts, _ search: KeymapSearch) -> [Group] {
-        KeymapContext.allCases.compactMap { context in
-            let actions = AppAction.allCases.filter { action in
-                guard action.context == context, action.devices.contains(store.device) else { return false }
+        let listed = listed
+        return KeymapContext.allCases.compactMap { context in
+            let actions = listed.filter { action in
+                guard action.context == context else { return false }
                 let list = shortcuts.shortcuts(for: action)
                 switch filter {
                 case .all: break
@@ -209,7 +217,7 @@ struct KeyboardSettings: View {
                     guard list.contains(where: \.isChanged) else { return false }
                 }
                 let sequences = list.filter { $0.binding != nil }.map(\.sequence)
-                return search.isEmpty || search.matches(title: action.title, sequences: sequences)
+                return search.isEmpty || search.matches(title: action.title(store.flagKinds), sequences: sequences)
             }
             return actions.isEmpty ? nil : Group(context: context, actions: actions)
         }
@@ -281,7 +289,7 @@ struct KeyboardSettings: View {
         do {
             edits = try plan()
         } catch let error as KeymapEditError {
-            problem = (action, Self.describe(error))
+            problem = (action, describe(error))
             return
         } catch {
             problem = (action, String(describing: error))
@@ -395,7 +403,7 @@ struct KeyboardSettings: View {
         case .ok:
             // Shadowing says so, as the field will once it's set; nothing to resolve.
             let shadow = editor.shadows(sequence, for: action, in: pending.context, replacing: pending.replacing).first
-            let note = shadow.map { KeyboardRow.describe($0, for: action) }
+            let note = shadow.map { KeyboardRow.describe($0, for: action, flags: store.flagKinds) }
             return Verdict(kind: .ready(note: note), sequence: sequence, places: [])
         case .systemKey(let device):
             return Verdict(
@@ -404,10 +412,10 @@ struct KeyboardSettings: View {
             return Verdict(kind: .refused(Self.describe(use)), sequence: sequence, places: [])
         case .outsideContext:
             return Verdict(
-                kind: .refused("\(action.title) doesn't work in \(pending.context.title)"), sequence: sequence,
+                kind: .refused("\(title(action)) doesn't work in \(pending.context.title)"), sequence: sequence,
                 places: [])
         case .conflicts(let places, let device):
-            let names = places.map { $0.action.title }.joined(separator: ", ")
+            let names = places.map { title($0.action) }.joined(separator: ", ")
             // One short line; the buttons say what each choice does. A device is named only when the key is taken on
             // one device and not this one.
             var question = "Used by \(names)"
@@ -434,7 +442,7 @@ struct KeyboardSettings: View {
                 recording?.recorder.mode = on ? .literal : .commands
             })
         let bubble = PitonShortcutRecorder(
-            title: current.action.title, context: current.context.title, chords: current.chords, verdict: verdict.kind,
+            title: title(current.action), context: current.context.title, chords: current.chords, verdict: verdict.kind,
             literal: literal,
             close: { closeRecording() },
             swap: { closeRecording(.swap) },
@@ -461,9 +469,9 @@ struct KeyboardSettings: View {
     ) {
         let keys = KeyEquivalents.display(sequence)
         let names = places.map { place in
-            place.context == action.context ? place.action.title : "\(place.action.title) (\(place.context.title))"
+            place.context == action.context ? title(place.action) : "\(title(place.action)) (\(place.context.title))"
         }
-        let title = places.count == 1 ? "\(keys) is \(places[0].action.title)'s" : "\(keys) is taken"
+        let question = places.count == 1 ? "\(keys) is \(title(places[0].action))'s" : "\(keys) is taken"
         var message = "\(keys) runs \(names.joined(separator: ", "))"
         // With All Devices, say which device it was found on: it may be one device's binding.
         switch keymapScope {
@@ -473,7 +481,7 @@ struct KeyboardSettings: View {
         message += ". "
         if let old, places.count == 1 {
             message +=
-                "Swap gives \(places[0].action.title) \(KeyEquivalents.display(old)); Replace takes the key from it."
+                "Swap gives \(title(places[0].action)) \(KeyEquivalents.display(old)); Replace takes the key from it."
         } else {
             message += places.count == 1 ? "Replace takes the key from it." : "Replace takes the key from them."
         }
@@ -492,11 +500,13 @@ struct KeyboardSettings: View {
                 replace()
             })
         actions.dialog = ModalDialog(
-            PitonDialog(title: title, message: message, actions: buttons, content: EmptyView(), cancel: close),
+            PitonDialog(title: question, message: message, actions: buttons, content: EmptyView(), cancel: close),
             cancel: close)
     }
 
     // MARK: Words
+
+    private func title(_ action: AppAction) -> String { action.title(store.flagKinds) }
 
     /// Why a key can't be a shortcut where a text field takes it: one plain sentence, whatever the key would do in the
     /// field (type, edit, move the cursor, close).
@@ -518,14 +528,14 @@ struct KeyboardSettings: View {
         }
     }
 
-    static func describe(_ error: KeymapEditError) -> String {
+    private func describe(_ error: KeymapEditError) -> String {
         switch error {
         case .notHeld(let sequence, let context, let device):
-            "Couldn't change \(KeyEquivalents.display(sequence)) in \(context.title) on \(name(device)): a shortcut you wrote in config.client.toml overrides it."
+            "Couldn't change \(KeyEquivalents.display(sequence)) in \(context.title) on \(Self.name(device)): a shortcut you wrote in config.client.toml overrides it."
         case .conflictRemains(let device):
-            "Couldn't fix this on \(name(device)): a shortcut you wrote in config.client.toml uses the same key."
+            "Couldn't fix this on \(Self.name(device)): a shortcut you wrote in config.client.toml uses the same key."
         case .swapConflicts(let action, let device):
-            "Swap would leave \(action.title) with a key that's already used on \(name(device)). Use Replace instead."
+            "Swap would leave \(title(action)) with a key that's already used on \(Self.name(device)). Use Replace instead."
         }
     }
 

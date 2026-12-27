@@ -3776,6 +3776,16 @@ mod tests {
             launch::SessionRuntime,
             session::{LiveInfo, SessionStatus},
         };
+        // A default the user changed, with a note of two lines.
+        let kinds = crate::session::flag::FlagKinds::new(
+            toml::from_str("on_hold = { name = \"On Hold\", short = \"Hold\", color = \"yellow\" }").unwrap(),
+        );
+        let on_hold = || {
+            Some(kinds.shown(crate::session::flag::KeptFlag {
+                kind: "on_hold".to_string().try_into().unwrap(),
+                note: crate::session::flag::Note::of("waiting for the review\nthen merge").unwrap(),
+            }))
+        };
         // A fixed view id and clock, so the fixtures don't change with the time.
         let mut view = View::with_id(7, ViewId::new(1_700_000_000_000_000));
         view.clock = || 1_700_000_000_000;
@@ -3958,6 +3968,7 @@ mod tests {
             if let Some(live) = live.as_mut() {
                 live.messages_waiting = 2;
                 live.unread = true;
+                live.flag = on_hold();
             }
             let mut drafted = record(8, pending(PendingWorkerStatus::Creating { step: Step::Title }));
             drafted.title = None;
@@ -4560,12 +4571,14 @@ mod tests {
                             title: Some("Fix login".into()),
                             checkout: crate::session::ListedCheckout::Worker { name: "fix-login".into() },
                             updated_at: 5,
+                            flag: None,
                         },
                         crate::daemon::ProjectHistoryEntry::Archived {
                             key: 14,
                             title: Some("Old work".into()),
                             worker: "old-work".into(),
                             updated_at: 4,
+                            flag: on_hold(),
                         },
                         crate::daemon::ProjectHistoryEntry::File {
                             file: "/Users/me/.config/pi/agent/sessions/--app--/old.jsonl".into(),
@@ -4578,6 +4591,7 @@ mod tests {
                             name: "Endless chats".into(),
                             parent: Some(crate::relations::ParentKind::Epic),
                             updated_at: 2,
+                            flag: None,
                         },
                     ],
                     has_more: true,
@@ -4598,24 +4612,28 @@ mod tests {
                             title: Some("Fix login".into()),
                             now: crate::daemon::SessionNow::Working,
                             fate: crate::daemon::SessionFate::Archived,
+                            flag: on_hold(),
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 11,
                             title: None,
                             now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Archived,
+                            flag: None,
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 15,
                             title: None,
                             now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Removed,
+                            flag: None,
                         },
                     ],
                     chat: Some(crate::daemon::DeleteCheckChat {
                         chat: 4,
                         name: "Fix login".into(),
                         now: crate::daemon::SessionNow::Idle,
+                        flag: None,
                         session: None,
                     }),
                     leftovers: crate::project::Leftovers {
@@ -4656,6 +4674,7 @@ mod tests {
                             title: Some("OAuth".into()),
                             now: crate::daemon::SessionNow::NeedsInput,
                             fate: crate::daemon::SessionFate::Archived,
+                            flag: None,
                         }],
                         chat: None,
                         leftovers: crate::project::Leftovers {
@@ -4751,7 +4770,7 @@ mod tests {
                             location: SettingLocation::File { placement },
                             value_type,
                             applies,
-                            place: SettingPlace { section: SettingsSection::Sessions, subsection: "Projects", advanced: false, widget: None },
+                            place: SettingPlace { section: SettingsSection::Projects, subsection: "Projects", advanced: false, widget: None },
                             title: "Folders",
                             description: None,
                             warning: None,
@@ -4971,6 +4990,31 @@ mod tests {
                                 )
                             },
                             SettingInfo {
+                                location: SettingLocation::Entries {
+                                    entries: vec![SettingEntryInfo {
+                                        entry: "on_hold".into(),
+                                        value: json!({ "name": "On Hold", "short": "Hold", "color": "yellow" }),
+                                        placement: Sharing::Shared,
+                                        overridden: SettingOverridden::No,
+                                        options: Vec::new(),
+                                    }],
+                                },
+                                place: SettingPlace { section: SettingsSection::Sessions, subsection: "Flags", advanced: false, widget: None },
+                                title: "Flags",
+                                ..setting(
+                                    Scope::Host,
+                                    "sessions.flags",
+                                    json!({ "on_hold": { "name": "On Hold", "short": "Hold", "color": "yellow" } }),
+                                    None,
+                                    ValueType::Flags {
+                                        colors: &crate::session::flag::FlagColor::CHOICES,
+                                        priorities: &crate::session::flag::FlagPriority::CHOICES,
+                                        defaults: &crate::session::flag::DEFAULTS,
+                                    },
+                                    AppliesInfo::Live,
+                                )
+                            },
+                            SettingInfo {
                                 warning: Some("tailscale is enabled ([integrations.tailscale] enabled = true) but \"tailscale\" isn't installed".into()),
                                 place: SettingPlace { section: SettingsSection::Connection, subsection: "Tailscale", advanced: false, widget: None },
                                 title: "Tailscale",
@@ -4987,11 +5031,12 @@ mod tests {
                         settings
                     },
                     settings_sections: crate::apps::settings_sections(crate::config::Device::Mac),
+                    session_flags: kinds.offered(),
                     // Every block field, a sequence written in another spelling (read back canonically), and `false`.
                     keyboard_shortcuts: toml::from_str::<crate::config::model_client_file_for_tests::ClientFile>(
                         "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\
                          [[keyboard.shortcuts]]\ncontext = [\"session_list\"]\ndevice = \"ipad\"\n\
-                         bindings = { j = \"app.select_next_session\", \"Command+J x\" = \"app.stop_session\" }\n\n\
+                         bindings = { j = \"app.select_next_session\", \"Command+J x\" = \"app.stop_session\", h = \"app.flag_session_as.on_hold\" }\n\n\
                          [[keyboard.shortcuts]]\ncontext = [\"picker\", \"project_picker\"]\n\
                          bindings = { return = { project = \"project_picker.choose_project\", folder = false } }\n",
                     )

@@ -103,19 +103,20 @@ struct ProjectHistoryView: View {
             Text(session.title ?? "Untitled").lineLimit(1)
             HStack(spacing: 8) {
                 switch session {
-                case .session(_, _, let checkout, _):
+                case .session(_, _, let checkout, _, _):
                     Text(checkout.label)
-                case .archived(_, _, let worker, _):
+                case .archived(_, _, let worker, _, _):
                     Text("archived · \(worker)")
                 case .file(_, _, let checkout, _):
                     Text(checkout.label)
                     Text("pi session")
-                case .chat(_, _, let parent, _):
+                case .chat(_, _, let parent, _, _):
                     Text("\(parent?.label ?? "Parent") chat · worker deleted")
                 }
             }
             .font(typography.data(.caption))
             .foregroundStyle(theme.secondary)
+            if let flag = session.flag { FlagLine(flag: flag) }
         }
     }
 
@@ -138,12 +139,12 @@ struct ProjectHistoryView: View {
     private func resume(_ session: ProjectHistoryEntry) async {
         await request {
             switch session {
-            case .session(let key, _, _, _):
+            case .session(let key, _, _, _, _):
                 try await store.resume(key)
                 done(.session(key))
             case .file(let file, _, _, _):
                 done(.session(try await store.resume(project: project, file: file)))
-            case .chat(let chat, _, _, _):
+            case .chat(let chat, _, _, _, _):
                 try await store.restoreChat(chat)
                 done(.chat(chat))
             case .archived:
@@ -155,9 +156,9 @@ struct ProjectHistoryView: View {
     private func delete(_ session: ProjectHistoryEntry) async {
         await request {
             switch session {
-            case .session(let key, _, _, _), .archived(let key, _, _, _): try await store.deleteSession(key)
+            case .session(let key, _, _, _, _), .archived(let key, _, _, _, _): try await store.deleteSession(key)
             case .file(let file, _, _, _): try await store.deleteSessionFile(project: project, file: file)
-            case .chat(let chat, _, _, _): try await store.deleteChat(chat)
+            case .chat(let chat, _, _, _, _): try await store.deleteChat(chat)
             }
             sessions.removeAll { $0.id == session.id }
         }

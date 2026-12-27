@@ -131,19 +131,23 @@ struct DeleteWorkerDialog: View {
             }
         }
         if !check.sessions.isEmpty {
-            PitonDialogBlock("Sessions") {
+            // The flagged ones leave the list, though the user meant to come back to them.
+            PitonDialogBlock("Sessions", role: check.sessions.contains { $0.flag != nil } ? .warning : .quiet) {
                 // The one on screen first.
                 ForEach(check.sessions.filter { $0.key == current } + check.sessions.filter { $0.key != current }) {
                     let becomes = $0.becomes(deleting: flow.deleteSessions)
                     PitonDialogRow(
                         title: .name($0.name), note: becomes.text, role: becomes.role,
-                        details: $0.key == current ? [PitonDialogRow.Detail(text: "This session")] : [])
+                        details: ($0.key == current ? [PitonDialogRow.Detail(text: "This session")] : [])
+                            + ($0.flag?.details ?? []))
                 }
             }
         }
         if let chat = check.chat {
-            PitonDialogBlock("Chat") {
-                PitonDialogRow(title: .name(chat.name), note: chat.becomes.text, role: chat.becomes.role)
+            PitonDialogBlock("Chat", role: chat.flag == nil ? .quiet : .warning) {
+                PitonDialogRow(
+                    title: .name(chat.name), note: chat.becomes.text, role: chat.becomes.role,
+                    details: chat.flag?.details ?? [])
             }
         }
     }
@@ -276,12 +280,20 @@ struct Becomes: Equatable {
     let role: Role
 }
 
+extension SessionFlag {
+    /// Its line in the confirmation: what the user meant to come back for.
+    fileprivate var details: [PitonDialogRow.Detail] {
+        [PitonDialogRow.Detail(text: text, role: .warning)]
+    }
+}
+
 extension WorkerDeleteCheck {
-    /// Whether the deletion loses or interrupts something: work that would be lost or can't be read, a busy session or
-    /// chat, or a child's worker whose item isn't done. Finished ones don't count, however many go.
+    /// Whether the deletion loses or interrupts something, or takes something the user flagged off the list: work that
+    /// would be lost or can't be read, a busy or flagged session or chat, or a child's worker whose item isn't done.
+    /// Finished ones don't count, however many go.
     var needsAttention: Bool {
-        !LostWork(self).isEmpty || children.contains(where: \.needsAttention) || sessions.contains { $0.now.isBusy }
-            || chat?.now.isBusy == true
+        !LostWork(self).isEmpty || children.contains(where: \.needsAttention)
+            || sessions.contains(where: \.needsAttention) || chat?.needsAttention == true
     }
 
     /// Whether there are sessions to delete with the worker.
@@ -295,18 +307,25 @@ extension WorkerDeleteCheck.Worker {
 extension WorkerDeleteCheck.Child {
     var title: String { [reference, worker.title].compactMap(\.self).joined(separator: " ") }
 
-    var needsAttention: Bool { unfinished || sessions.contains { $0.now.isBusy } || chat?.now.isBusy == true }
+    var needsAttention: Bool {
+        unfinished || sessions.contains(where: \.needsAttention) || chat?.needsAttention == true
+    }
 
     /// What happens to its sessions and its chat.
     func details(deleting: Bool) -> [PitonDialogRow.Detail] {
         let ends =
-            sessions.map { ($0.name, $0.becomes(deleting: deleting)) } + (chat.map { [("Its chat", $0.becomes)] } ?? [])
-        return ends.map { name, becomes in .init(text: "\(name): \(becomes.text)", role: becomes.role) }
+            sessions.map { ($0.name, $0.becomes(deleting: deleting), $0.flag) }
+            + (chat.map { [("Its chat", $0.becomes, $0.flag)] } ?? [])
+        return ends.flatMap { name, becomes, flag in
+            [.init(text: "\(name): \(becomes.text)", role: becomes.role)] + (flag?.details ?? [])
+        }
     }
 }
 
 extension WorkerDeleteCheck.Session {
     var name: String { title ?? "Session \(key)" }
+
+    var needsAttention: Bool { now.isBusy || flag != nil }
 
     func becomes(deleting: Bool) -> Becomes {
         switch (fate, deleting) {
@@ -320,6 +339,8 @@ extension WorkerDeleteCheck.Session {
 }
 
 extension WorkerDeleteCheck.Chat {
+    var needsAttention: Bool { now.isBusy || flag != nil }
+
     /// Its conversation is the chat's: never deleted with the worker's sessions.
     var becomes: Becomes {
         Becomes(text: "\(now.isBusy ? now.text : "open") → archived", role: now.isBusy ? .warning : .quiet)

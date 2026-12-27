@@ -15,6 +15,7 @@ mod defaults;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod failed_starts;
+mod flags;
 mod limits;
 mod messages;
 mod models;
@@ -450,6 +451,7 @@ impl Daemon {
             settings: app_settings.info(device),
             settings_sections: crate::apps::settings_sections(device),
             keyboard_shortcuts: app_settings.keyboard_shortcuts.clone(),
+            session_flags: self.config().flags.offered(),
             theme: app_settings.theme(device),
             settings_error: app_settings.error.clone(),
             credential_refresh: self.credential_refresh(),

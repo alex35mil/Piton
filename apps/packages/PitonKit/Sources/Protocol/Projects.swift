@@ -116,53 +116,65 @@ public enum ProjectHistoryEntry: Sendable, Hashable, Identifiable, Decodable {
     /// When it last changed: the next page asks for older ones than the last page's oldest.
     public var updatedAt: UInt64 {
         switch self {
-        case .session(_, _, _, let at), .archived(_, _, _, let at), .file(_, _, _, let at), .chat(_, _, _, let at): at
+        case .session(_, _, _, let at, _), .archived(_, _, _, let at, _), .file(_, _, _, let at),
+            .chat(_, _, _, let at, _):
+            at
+        }
+    }
+
+    /// The user's flag on it.
+    public var flag: SessionFlag? {
+        switch self {
+        case .session(_, _, _, _, let flag), .archived(_, _, _, _, let flag), .chat(_, _, _, _, let flag): flag
+        case .file: nil
         }
     }
 
     /// A stopped session, resumed by key.
-    case session(key: SessionKey, title: String?, checkout: Checkout, updatedAt: UInt64)
+    case session(key: SessionKey, title: String?, checkout: Checkout, updatedAt: UInt64, flag: SessionFlag? = nil)
     /// A session whose worker was deleted: kept, not resumable.
-    case archived(key: SessionKey, title: String?, worker: String, updatedAt: UInt64)
+    case archived(key: SessionKey, title: String?, worker: String, updatedAt: UInt64, flag: SessionFlag? = nil)
     /// A pi session file no record has, resumed by its file.
     case file(file: String, title: String?, checkout: Checkout, updatedAt: UInt64)
     /// A parent's chat whose worker was deleted, with its whole conversation: restored to the list (`chat.restore`) or
     /// deleted. `updatedAt`: when it moved here.
-    case chat(chat: ChatID, name: String, parent: SessionGroup.Kind?, updatedAt: UInt64)
+    case chat(
+        chat: ChatID, name: String, parent: SessionGroup.Kind?, updatedAt: UInt64, flag: SessionFlag? = nil)
 
     public var id: String {
         switch self {
-        case .session(let key, _, _, _), .archived(let key, _, _, _): "session:\(key)"
+        case .session(let key, _, _, _, _), .archived(let key, _, _, _, _): "session:\(key)"
         case .file(let file, _, _, _): "file:\(file)"
-        case .chat(let chat, _, _, _): "chat:\(chat)"
+        case .chat(let chat, _, _, _, _): "chat:\(chat)"
         }
     }
 
     public var title: String? {
         switch self {
-        case .session(_, let title, _, _), .archived(_, let title, _, _), .file(_, let title, _, _): title
-        case .chat(_, let name, _, _): name
+        case .session(_, let title, _, _, _), .archived(_, let title, _, _, _), .file(_, let title, _, _): title
+        case .chat(_, let name, _, _, _): name
         }
     }
 
     private enum Keys: String, CodingKey {
-        case kind, key, file, title, checkout, worker, chat, name, parent
+        case kind, key, file, title, checkout, worker, chat, name, parent, flag
         case updatedAt = "updated_at"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         let title = try c.decodeIfPresent(String.self, forKey: .title)
+        let flag = try c.decodeIfPresent(SessionFlag.self, forKey: .flag)
         let updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
         switch try c.decode(String.self, forKey: .kind) {
         case "session":
             self = .session(
                 key: try c.decode(SessionKey.self, forKey: .key), title: title,
-                checkout: try c.decode(Checkout.self, forKey: .checkout), updatedAt: updatedAt)
+                checkout: try c.decode(Checkout.self, forKey: .checkout), updatedAt: updatedAt, flag: flag)
         case "archived":
             self = .archived(
                 key: try c.decode(SessionKey.self, forKey: .key), title: title,
-                worker: try c.decode(String.self, forKey: .worker), updatedAt: updatedAt)
+                worker: try c.decode(String.self, forKey: .worker), updatedAt: updatedAt, flag: flag)
         case "file":
             self = .file(
                 file: try c.decode(String.self, forKey: .file), title: title,
@@ -170,7 +182,8 @@ public enum ProjectHistoryEntry: Sendable, Hashable, Identifiable, Decodable {
         case "chat":
             self = .chat(
                 chat: try c.decode(ChatID.self, forKey: .chat), name: try c.decode(String.self, forKey: .name),
-                parent: try c.decodeIfPresent(SessionGroup.Kind.self, forKey: .parent), updatedAt: updatedAt)
+                parent: try c.decodeIfPresent(SessionGroup.Kind.self, forKey: .parent), updatedAt: updatedAt,
+                flag: flag)
         case let kind: throw UnknownVariant(kind: "history entry", value: kind)
         }
     }
@@ -190,6 +203,8 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
         public let title: String?
         public let now: Now
         public let fate: Fate
+        /// The user meant to come back to it.
+        public let flag: SessionFlag?
         public var id: SessionKey { key }
     }
 
@@ -216,6 +231,7 @@ public struct WorkerDeleteCheck: Decodable, Sendable, Hashable {
         public let name: String
         /// What its session is doing.
         public let now: Now
+        public let flag: SessionFlag?
     }
 
     /// The work a worker holds that nothing else has.

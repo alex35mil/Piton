@@ -90,7 +90,7 @@ pub enum ControlRequest {
     },
     WorkerDelete {
         path: PathBuf,
-        /// Delete despite uncommitted changes or unpushed commits.
+        /// Delete despite uncommitted changes, unpushed commits, or flagged sessions.
         #[serde(default)]
         force: bool,
         /// Delete a parent's worker with its children's workers (refused with their names without it).

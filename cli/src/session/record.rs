@@ -236,6 +236,9 @@ pub struct SessionEntry {
     /// Something happened here the user hasn't seen (`crate::notifications`): the list marks it. Absent when not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// The user's flag, until they clear it. Absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag: Option<super::flag::ShownFlag>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -332,9 +335,10 @@ impl SessionEntry {
             created_at: record.created_at,
             updated_at: record.updated_at,
             message_at: record.message_at,
-            // The daemon's to know: `daemon/route.rs` fills both.
+            // The daemon's to know: `daemon/route.rs` fills them.
             messages_waiting: 0,
             unread: false,
+            flag: None,
         })
     }
 }
