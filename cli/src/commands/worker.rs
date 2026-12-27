@@ -107,7 +107,7 @@ fn print(response: ControlResponse, json: bool) -> ExitCode {
             println!("{}", worker.path.display());
             eprintln!("piton: base {}", worker.base.describe());
         }
-        ControlResponse::Workers { workers } => {
+        ControlResponse::Workers { workers, not_removed } => {
             for w in workers {
                 println!(
                     "{}  {}  sessions={}",
@@ -115,6 +115,11 @@ fn print(response: ControlResponse, json: bool) -> ExitCode {
                     w.worker.label,
                     w.sessions.len()
                 );
+            }
+            for left in not_removed {
+                let path = left.path.display();
+                println!("{path}  deleted, but not all of its files: {}", left.message);
+                eprintln!("piton: `piton worker delete {path}` removes what's left");
             }
         }
         ControlResponse::WorkerDeleted { stopped } => {

@@ -511,6 +511,11 @@ public actor Connection {
         try await send(.workerKeep(path: path))
     }
 
+    /// Tries again to remove what's left of a deleted worker's files: answered once it began.
+    public func clearWorker(_ path: String) async throws {
+        try await send(.workerClear(path: path))
+    }
+
     /// Deletes a worker the user confirmed from `check`: answered once the host accepted it.
     public func deleteWorker(_ check: WorkerDeleteCheck, deleteSessions: Bool) async throws -> WorkerDeleteOutcome {
         let reply = try await send(
@@ -737,6 +742,7 @@ public actor Connection {
             settle(id)
             waiting.removeValue(forKey: id)?.resume(throwing: RequestError.refused(error))
         case .sessions(let list):
+            diagnostics.record("list.received \(Diagnostics.summary(list))")
             continuation.yield(.sessions(list))
         case .daemon(let state):
             continuation.yield(.daemon(state))

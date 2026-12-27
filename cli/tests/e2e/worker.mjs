@@ -4,7 +4,7 @@
 // The sandboxed launch is checked here through `piton sandbox show|why`, the daemon's own resolver. Launching it, and
 // what runs in the source's sandbox, need the host: worker-host.mjs.
 import { execFileSync } from "node:child_process";
-import { chmodSync, writeFileSync, readFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
+import { chmodSync, writeFileSync, readFileSync, readdirSync, renameSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -393,6 +393,159 @@ await runTests({
         c.close();
     },
 
+    // A deletion is over once the clone's files are gone (#962): until then its sessions are listed as deleting, and what
+    // can't be removed is said, kept over a restart, and tried again.
+    async "a deleted worker's sessions are listed until its files are gone"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const socket = join(ctx.dir, "state/piton.sock");
+        const container = join(ctx.dir, "repo.workers");
+        const deleted = join(container, ".deleted");
+        let c = viewClient(socket);
+        const create = async (name) => {
+            const made = await cli(ctx, ["worker", "create", name, "--json"]);
+            assert.equal(made.code, 0, made.err);
+            return made.json.worker.path;
+        };
+        const worker = async (name) => {
+            const path = await create(name);
+            return { path, key: (await piSession(c, ctx.source, { worker: name })).key };
+        };
+        // A folder whose files can't be removed.
+        const stick = (root) => {
+            const stuck = join(root, "apps/.build/stuck");
+            mkdirSync(stuck, { recursive: true });
+            writeFileSync(join(stuck, "file"), "x");
+            chmodSync(stuck, 0o555);
+        };
+        const unstick = (name) => {
+            const aside = readdirSync(deleted).find((d) => d.startsWith(`${name}-`));
+            chmodSync(join(deleted, aside, "apps/.build/stuck"), 0o755);
+        };
+        const entry = async (key) => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+        const until = async (check, what) => {
+            for (let i = 0; i < 200; i++) {
+                if (await check()) return;
+                await sleep(50);
+            }
+            assert.fail(what);
+        };
+        const remove = async (path) => {
+            const check = await c.req("worker.delete_check", { path });
+            assert.equal(check.state, "ready", JSON.stringify(check));
+            assert.deepEqual(await c.req("worker.delete", { path, seen: check.seen }), { state: "deleting" });
+        };
+        const archived = async (key) =>
+            (await c.req("project.sessions", { project: ctx.source })).sessions.some((s) => s.key === key && s.kind === "archived");
+
+        // Every list an app is sent: live, then deleting, then gone, and it goes only once the files have.
+        const one = await worker("one");
+        for (let d = 0; d < 20; d++) {
+            const folder = join(one.path, `apps/.build/d${d}`);
+            mkdirSync(folder, { recursive: true });
+            for (let f = 0; f < 200; f++) writeFileSync(join(folder, `f${f}`), "x");
+        }
+        const app = viewClient(socket);
+        const states = [];
+        let filesAtTheEnd;
+        const push = app.lines.push.bind(app.lines);
+        app.lines.push = (line) => {
+            if (line.type === "sessions") {
+                const state = line.sessions.find((s) => s.key === one.key)?.state ?? "gone";
+                if (state === "gone" && filesAtTheEnd === undefined) filesAtTheEnd = existsSync(deleted) && readdirSync(deleted).length > 0 && existsSync(join(deleted, readdirSync(deleted)[0]));
+                if (states.at(-1) !== state) states.push(state);
+            }
+            return push(line);
+        };
+        await app.req("sessions.subscribe");
+        await until(() => states.length > 0, "no list");
+        await remove(one.path);
+        await until(() => states.at(-1) === "gone", `not gone: ${states}`);
+        assert.deepEqual(states, ["live", "deleting", "gone"]);
+        assert.equal(filesAtTheEnd, false, "it left the list while its files were there");
+        assert.ok(await archived(one.key));
+        app.close();
+
+        // What can't be removed: said in its session, with nothing to run there, and its name taken.
+        const two = await worker("two");
+        stick(two.path);
+        await remove(two.path);
+        await until(async () => (await entry(two.key)).state === "clear_failed", "no failure");
+        const failed = await entry(two.key);
+        assert.match(failed.message, /\.deleted\/two-\d+: Permission denied/);
+        assert.equal(failed.unread, true, "told like a failed deletion");
+        assert.deepEqual(await c.req("worker.delete_check", { path: two.path }), { state: "deleting" });
+        assert.ok(!existsSync(two.path));
+        assert.equal((await c.reqRaw("session.resume", { session: two.key })).ok, false);
+        await c.req("worker.keep", { path: two.path });
+        assert.equal((await entry(two.key)).state, "clear_failed", "there's no worker to keep");
+        const again = await cli(ctx, ["worker", "create", "two", "--json"]);
+        assert.equal(again.json.refusal.kind, "not_cleared", again.out);
+        // The next start tries it again, and still can't: its session stays.
+        c.close();
+        await ctx.restart();
+        c = viewClient(socket);
+        await until(async () => (await entry(two.key))?.state === "clear_failed", "lost over the restart");
+        unstick("two");
+        assert.deepEqual(await c.req("worker.clear", { path: two.path }), {});
+        await until(async () => (await entry(two.key)) === undefined, "the retry didn't remove them");
+        assert.ok(await archived(two.key));
+
+        // A worker nobody opened: the terminal says it, and deletes what's left.
+        const three = await create("three");
+        stick(three);
+        assert.equal((await cli(ctx, ["worker", "delete", three, "--force"])).code, 0);
+        const listed = async () => (await cli(ctx, ["worker", "ls", "--json"])).json.not_removed;
+        await until(async () => (await listed()).length === 1, "not in the list");
+        const [left] = await listed();
+        assert.equal(left.path, three);
+        assert.match(left.message, /Permission denied/);
+        assert.match((await cli(ctx, ["worker", "ls"])).out, /three  deleted, but not all of its files: /);
+        const still = await cli(ctx, ["worker", "delete", three, "--json"]);
+        assert.equal(still.json.refusal?.kind, "not_cleared", still.out);
+        unstick("three");
+        assert.equal((await cli(ctx, ["worker", "delete", three])).code, 0);
+        assert.deepEqual(await listed(), []);
+        await create("three");
+
+        // The daemon stopped while files were being removed: its session is still the deletion's, and goes with it.
+        const four = await worker("four");
+        stick(four.path);
+        const aside = join(deleted, "four-1");
+        const going = {
+            worker: four.path,
+            source: ctx.source,
+            name: "four",
+            item: null,
+            aside,
+            asked: four.path,
+            position: 0,
+            force: true,
+            sessions: "archive",
+            state: { state: "clearing" },
+        };
+        c.close();
+        await ctx.restart(() => {
+            mkdirSync(deleted, { recursive: true });
+            renameSync(four.path, aside);
+            execFileSync("sqlite3", [
+                join(ctx.dir, "state/piton.db"),
+                `INSERT INTO worker_deletions VALUES ('${aside}', '${JSON.stringify(going)}')`,
+            ]);
+        });
+        c = viewClient(socket);
+        await until(async () => (await entry(four.key))?.state === "clear_failed", "its session was archived at the start");
+        unstick("four");
+        c.close();
+        // Tried again by the start alone.
+        await ctx.restart();
+        c = viewClient(socket);
+        await until(async () => (await entry(four.key)) === undefined, "the start didn't remove them");
+        assert.ok(await archived(four.key));
+        assert.ok(!existsSync(aside));
+        c.close();
+    },
+
     // The workflow tools record relations over the channel, from pi's process; each answer is what's stored.
     async "a session records and reads work relations"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
@@ -498,7 +651,7 @@ await runTests({
     async "a parent's deletion that fails at a child's worker names it and keeps both"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
         await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
-        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        let c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { token, relay } = await piSession(c, ctx.source);
         const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
         const child = { id: "github:o/r#11", reference: "#11", title: "Task 11" };
@@ -537,9 +690,40 @@ await runTests({
         assert.deepEqual(await states(), ["stopped", "delete_failed"]);
         assert.equal((await chatSession()).unread, true, "told in the parent's chat");
         assert.ok(existsSync(task.path) && existsSync(parent.path));
+        // Deleted again, the Epic's files can't all be removed: the child leaves with its own, the chat stays and says so.
+        const stuck = join(parent.path, "apps/.build/stuck");
+        mkdirSync(stuck, { recursive: true });
+        writeFileSync(join(stuck, "file"), "x");
+        chmodSync(stuck, 0o555);
         const deleted = await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--json"]);
         assert.equal(deleted.code, 0, deleted.err);
-        assert.deepEqual(await states(), [undefined, undefined]);
+        const settled = async (expected) => {
+            for (let i = 0; i < 200 && JSON.stringify(await states()) !== JSON.stringify(expected); i++) await sleep(50);
+            assert.deepEqual(await states(), expected);
+        };
+        await settled([undefined, "clear_failed"]);
+        assert.equal((await c.reqRaw("chat.send", { chat, message_id: "m2", text: "hi" })).ok, false);
+        const aside = join(container, ".deleted");
+        chmodSync(join(aside, readdirSync(aside).find((d) => d.startsWith("epic-")), "apps/.build/stuck"), 0o755);
+        await c.req("worker.clear", { path: parent.path });
+        await settled([undefined, undefined]);
+        const inHistory = async () =>
+            (await c.req("project.sessions", { project: ctx.source })).sessions.some((s) => s.kind === "chat" && s.chat === chat);
+        assert.ok(await inHistory(), "the chat is in History");
+
+        // Listed again, its session gone since (as a discarded first run's is): it still goes with its worker.
+        await c.req("chat.restore", { chat });
+        const again = await create("epic", epic);
+        c.close();
+        const db = join(ctx.dir, "state/piton.db");
+        await ctx.restart(() =>
+            execFileSync("sqlite3", [db, `DELETE FROM sessions WHERE key = (SELECT session FROM chats WHERE id = ${chat})`]),
+        );
+        c = viewClient(join(ctx.dir, "state/piton.sock"));
+        assert.equal(await inHistory(), false);
+        assert.equal((await cli(ctx, ["worker", "delete", again, "--with-children"])).code, 0);
+        for (let i = 0; i < 200 && !(await inHistory()); i++) await sleep(50);
+        assert.ok(await inHistory(), "a chat with no session left stays listed");
         c.close();
     },
 

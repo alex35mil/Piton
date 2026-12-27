@@ -40,11 +40,12 @@ impl Daemon {
         result
     }
 
-    /// The name of a new worker of `source` for `naming`: its slug, made unique among `source`'s workers.
+    /// The name of a new worker of `source` for `naming`: its slug, made unique among `source`'s workers, those whose
+    /// files are still being removed included.
     pub fn new_worker_name(&self, source: &Path, naming: &Naming<'_>) -> Result<Slug, NameError> {
         let slug = naming.slug()?;
         Ok(match crate::project::workers_dir(source) {
-            Some(dir) => name::unique_in(&dir, &slug),
+            Some(dir) => name::unique_in(&dir, &slug, |name| self.name_in_deletion(source, name).is_some()),
             None => slug,
         })
     }

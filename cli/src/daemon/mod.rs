@@ -66,7 +66,7 @@ pub use self::{
     route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
-    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted},
+    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted, NotCleared},
 };
 #[cfg(test)]
 pub use self::{

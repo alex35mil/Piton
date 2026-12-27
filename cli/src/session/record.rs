@@ -139,10 +139,12 @@ pub enum ListedState {
     },
     /// Resumes any time.
     Stopped,
-    /// Its worker is being deleted, and it with it.
+    /// Its worker is being deleted, and it with it: until the worker's files are gone.
     Deleting,
     /// Its worker's deletion failed: the worker is as it was, and the session stopped.
     DeleteFailed { message: String },
+    /// Its worker was deleted, but some of its files couldn't be removed. It can't resume; it goes once they're gone.
+    ClearFailed { message: String },
 }
 
 /// The step a creating session runs, with what it says about itself.

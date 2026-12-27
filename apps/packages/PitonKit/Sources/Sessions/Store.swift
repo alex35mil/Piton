@@ -1581,6 +1581,11 @@ public final class Store {
         try await require().keepWorker(path)
     }
 
+    /// Tries again to remove what's left of a deleted worker's files: the session list shows how it goes on.
+    public func clearWorker(_ path: String) async throws {
+        try await require().clearWorker(path)
+    }
+
     /// Favorites and recent projects. Throws when the daemon refuses or isn't connected.
     public func projectsList() async throws -> Projects {
         try await read { try await $0.projects() }
@@ -1878,6 +1883,7 @@ public final class Store {
             for key in Array(watched) + kept.sessions where !live.contains(key) {
                 forget(key)
             }
+            diagnostics.record("list.applied \(Diagnostics.summary(list))")
         case .session(let model):
             guard watchers[model.session] != nil else { return }
             if models[model.session] == nil {
@@ -2383,7 +2389,7 @@ extension SessionEntry {
             case .needsInput: .needsInput
             case .idle, .working, .stopping: nil
             }
-        case .failed, .deleteFailed: .failed
+        case .failed, .deleteFailed, .clearFailed: .failed
         case .creating, .stopped, .deleting: nil
         }
     }

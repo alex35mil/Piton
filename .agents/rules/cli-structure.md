@@ -23,7 +23,8 @@ every new file.
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
   from the repository root for model lists, main selections and titles. Keep caching and launches in Rust.
 - **Entry points** expose those domains to one kind of caller and hold no model of their own: `daemon` (the running
-  daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol), `agent` (a sandboxed
+  daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol; `apps/pushed.rs` the list and
+  state a connection is sent as they change), `agent` (a sandboxed
   session's channel), `commands` (the CLI), `mcp` (`piton mcp`: configuration and docs over MCP for any client).
 - **Configuration's meaning** is its types' doc comments: every key of `config/model` says what it means in user
   terms, generated into the JSON Schema `piton mcp` serves (`config/model/schema.rs`); a key without one fails a test.

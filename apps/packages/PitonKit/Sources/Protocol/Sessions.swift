@@ -110,7 +110,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public var live: LiveSession? {
         switch state {
         case .live(let live): live
-        case .creating, .failed, .stopped, .deleting, .deleteFailed: nil
+        case .creating, .failed, .stopped, .deleting, .deleteFailed, .clearFailed: nil
         }
     }
 
@@ -323,10 +323,12 @@ public enum SessionState: Sendable, Hashable, Decodable {
     case failed(run: SessionRun, step: SessionStep, error: StepError, message: String)
     /// Its pi ended: it resumes (`session.resume`) any time.
     case stopped
-    /// Its worker is being deleted, and it with it.
+    /// Its worker is being deleted, and it with it: until the worker's files are gone.
     case deleting
     /// Its worker's deletion failed: the worker is as it was, and the session stopped.
     case deleteFailed(message: String)
+    /// Its worker was deleted, but some of its files couldn't be removed. It can't resume, and goes once they're gone.
+    case clearFailed(message: String)
 
     private enum Keys: String, CodingKey { case state, run, step, error, message }
 
@@ -344,6 +346,7 @@ public enum SessionState: Sendable, Hashable, Decodable {
         case "stopped": self = .stopped
         case "deleting": self = .deleting
         case "delete_failed": self = .deleteFailed(message: try c.decode(String.self, forKey: .message))
+        case "clear_failed": self = .clearFailed(message: try c.decode(String.self, forKey: .message))
         case let state: throw UnknownVariant(kind: "session state", value: state)
         }
     }

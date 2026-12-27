@@ -75,6 +75,7 @@ impl Held {
             | Trigger::StartFailed { .. }
             | Trigger::Exited
             | Trigger::DeleteFailed { .. }
+            | Trigger::ClearFailed { .. }
             | Trigger::ProcessLeft { .. }) => held.news = Some(News { id, happened, trigger }),
         }
         id
