@@ -968,7 +968,7 @@ impl Commands {
     /// The command as the daemon runs it: where `runtime` says, the shell and prefix from pi's settings (or a program
     /// with no shell), and the environment the runtime gets.
     fn approved(&self, request: &RunRequest, runtime: Runtime) -> Approved {
-        use crate::agent::run::{Origin, Program, Spawn};
+        use crate::agent::run::{Origin, Program, Spawn, TimeLimit};
         let env = match (&runtime, &request.origin) {
             // The session's own sandbox: the extension's (pi's shell environment). It reaches only the command, inside
             // its sandbox (`launch::handoff::for_helper`), never the helper that applies it.
@@ -999,7 +999,7 @@ impl Commands {
             timeout: request
                 .timeout
                 .filter(|t| t.is_finite() && *t > 0.0)
-                .map(Duration::from_secs_f64),
+                .map(|seconds| TimeLimit::new(Duration::from_secs_f64(seconds))),
         }
     }
 
@@ -1662,7 +1662,7 @@ mod tests {
         );
         let granted = run(c.decide(&mut calls, &request(&dir, "1", "git push", false)));
         assert_eq!(shell_command(&granted), "set -e\ngit push", "pi's prefix");
-        assert_eq!(granted.timeout, Some(Duration::from_secs(5)));
+        assert_eq!(granted.timeout.as_ref().unwrap().after, Duration::from_secs(5));
         assert_eq!(sandbox(&granted).tag, "7-ab-1");
         assert!(matches!(granted.runtime, Runtime::Widened { by: Why::Grant(_), .. }));
         assert_eq!(

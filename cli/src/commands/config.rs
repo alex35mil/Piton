@@ -466,6 +466,11 @@ mod tests {
         assert_eq!(json["runtime"], "sandbox");
         // Each part is `{ok}` or `{error: {message}}`.
         assert_eq!(json["tools"]["ok"]["permissions"]["merged"]["allow"][0], "read");
+        // The default is filled in: the pi package has none of its own.
+        assert_eq!(
+            json["tools"]["ok"]["bash"]["timeout"],
+            serde_json::json!({"kind": "after", "seconds": 600.0, "text": "10m"})
+        );
         assert!(json.get("permissions").is_none());
         assert_eq!(
             resolved.part("tools").unwrap().unwrap()["permissions"]["merged"]["allow"][0],

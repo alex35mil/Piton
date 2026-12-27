@@ -1,6 +1,6 @@
 /**
  * The bash tool in a session piton's daemon launched. It takes a `reason`, which the user reads when they're asked about
- * the command; in a host session that's all that's added to pi's own.
+ * the command, and has a default time limit (`time-limit.ts`); in a host session that's all that's added to pi's own.
  *
  * In a sandboxed session, a sandboxed process can't start one with another sandbox, so
  * the daemon, outside any, runs every bash call and `!` command, each in its own sandbox tagged with the call: the
@@ -20,6 +20,7 @@ import * as path from "node:path"
 
 import {
     createBashToolDefinition,
+    createLocalBashOperations,
     getAgentDir,
     SettingsManager,
     type BashOperations,
@@ -41,6 +42,7 @@ import {
     type SessionRuntime,
     type SessionChannel,
 } from "../__lib/agent.js"
+import { callLimit, TimeoutSchema, withLimit } from "./time-limit.js"
 
 /** What the daemon said about a failed run's blocks, for the tool's result. */
 export interface BlockReport {
@@ -235,16 +237,25 @@ export function unprefixed(resolved: string, prefix: string | undefined): string
     return prefix && resolved.startsWith(`${prefix}\n`) ? resolved.slice(prefix.length + 1) : resolved
 }
 
-/** pi's own bash with a `reason`, which only the permission prompt reads. */
+/** pi's own bash with a `reason`, which only the permission prompt reads, and the default time limit. */
 function registerHostBash(pi: ExtensionAPI): void {
     const base = createBashToolDefinition(process.cwd())
     pi.registerTool({
         ...base,
         promptGuidelines: [...(base.promptGuidelines ?? []), REASON_GUIDELINE],
-        parameters: Type.Object({ ...base.parameters.properties, reason: Type.Optional(ReasonSchema) }),
-        async execute(toolCallId, { command, timeout }, signal, onUpdate, ctx) {
-            const tool = createBashToolDefinition(ctx.cwd, piShellSettings(ctx.cwd))
-            return tool.execute(toolCallId, { command, timeout }, signal, onUpdate, ctx)
+        parameters: Type.Object({
+            ...base.parameters.properties,
+            timeout: Type.Optional(TimeoutSchema),
+            reason: Type.Optional(ReasonSchema),
+        }),
+        async execute(toolCallId, params, signal, onUpdate, ctx) {
+            const { command } = params
+            const { shellPath, commandPrefix } = piShellSettings(ctx.cwd)
+            const limit = await callLimit(ctx.cwd, params.timeout)
+            return withLimit(limit, createLocalBashOperations({ shellPath }), (timeout, operations) => {
+                const tool = createBashToolDefinition(ctx.cwd, { operations, commandPrefix })
+                return tool.execute(toolCallId, { command, timeout }, signal, onUpdate, ctx)
+            })
         },
     })
 }
@@ -274,17 +285,18 @@ export async function registerBash(
         promptGuidelines: [...(base.promptGuidelines ?? []), REASON_GUIDELINE, SANDBOX_GUIDELINE],
         parameters: Type.Object({
             ...base.parameters.properties,
+            timeout: Type.Optional(TimeoutSchema),
             rerun: Type.Optional(RerunSchema),
             reason: Type.Optional(ReasonSchema),
         }),
         async execute(toolCallId, params, signal, onUpdate, ctx) {
-            const { command, timeout, reason } = params
+            const { command, reason } = params
             // pi validated it against `RerunSchema`, whose runtime `StringEnum` types as `unknown`.
             const rerun = params.rerun as Rerun | undefined
             const { commandPrefix } = piShellSettings(ctx.cwd)
             let ran: Ran | undefined
             const report: BlockReport = { blocks: [], asked: false }
-            const operations: BashOperations = {
+            const daemon: BashOperations = {
                 async exec(_resolved, cwd, options) {
                     // The agent's command: the daemon applies pi's prefix and shell itself, from pi's settings files.
                     const request: RunRequest = {
@@ -296,7 +308,7 @@ export async function registerBash(
                             rerun,
                         },
                         cwd,
-                        timeout,
+                        timeout: options.timeout,
                         reason,
                     }
                     return requestRun(
@@ -311,8 +323,11 @@ export async function registerBash(
                     )
                 },
             }
-            const tool = createBashToolDefinition(ctx.cwd, { operations, commandPrefix })
-            const result = await tool.execute(toolCallId, { command, timeout }, signal, onUpdate, ctx)
+            const limit = await callLimit(ctx.cwd, params.timeout)
+            const result = await withLimit(limit, daemon, (timeout, operations) => {
+                const tool = createBashToolDefinition(ctx.cwd, { operations, commandPrefix })
+                return tool.execute(toolCallId, { command, timeout }, signal, onUpdate, ctx)
+            })
             const lines = blockLines(report)
             if (ran) lines.push(ranLine(ran))
             if (lines.length === 0) return result

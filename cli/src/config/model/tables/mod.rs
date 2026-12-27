@@ -4,6 +4,7 @@
 //! Values are optional so a nearer file can leave a key to a farther one; defaults belong to the code that uses a
 //! value. Every table is strict: unknown keys are refused.
 
+pub mod bash;
 pub mod branches;
 pub mod chats;
 pub mod forge;

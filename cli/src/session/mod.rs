@@ -64,6 +64,7 @@ pub use self::{
         first as first_step, following as following_step,
     },
     live::{LiveInfo, LiveState, SessionStatus},
+    network::Holds,
     record::{
         CheckoutOf, ListedCheckout, ListedDraft, ListedState, Owner, Record, RunningStep, SessionEntry, SessionKind,
         checkout_of, now_ms,

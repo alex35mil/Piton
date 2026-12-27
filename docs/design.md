@@ -3215,11 +3215,11 @@ Three families of files, each read by its own consumer:
   committed": this machine's values, secrets, or anything you don't want in a diff (`/.piton/*.local.*` keeps it out
   of Git).
 - **`config.host.toml` / `config.host.local.toml`, global only:** read by the daemon. Tables: `[projects]`, `[daemon]`,
-  `[logging]`, `[approvals]`, `[pi]`, `[sessions]` (the user's flags), `[workspace]` (what the daemon decides about a session's view), `[integrations]`
+  `[logging]`, `[approvals]`, `[pi]`, `[tools]` (the bash tool's memory limit), `[sessions]` (the user's flags), `[workspace]` (what the daemon decides about a session's view), `[integrations]`
   (above, with Tailscale's tailnet settings), `[mcp_server]`, and `[development]` (switches for a development install in
   [development.md](development.md), which the pi package reads through `piton config resolve --global` on whichever
   machine pi runs). Durations are strings: a whole number and
-  one unit (`"500ms"`, `"10s"`, `"10m"`, `"1h"`); `approvals.timeout` also takes `"never"`.
+  one unit (`"500ms"`, `"10s"`, `"10m"`, `"1h"`); `approvals.timeout`, and `tools.bash.timeout` in `config.toml`, also take `"never"`.
 - **`config.client.toml`, global only:** the apps' preferences, grouped (`[appearance]`: the theme, light or dark,
   palettes, and token overrides, fonts included; `[[keyboard.shortcuts]]`, the keymap's blocks). Theme files are in
   `themes/` beside it. Each is one value for every device or a table of device sections (`default`, `mac`,
@@ -3300,6 +3300,8 @@ file or placement rules involved.
     them with the base policy and the profile's entries into each launch's rules ("Agent access").
   - `[tools.permissions]`, then the runtime's `[tools.permissions.host]` or `[tools.permissions.sandbox]`, per file:
     rules union, deny and ask beat allow; `default_mode` and `skill_grants` from the nearest table that sets them.
+  - `[tools.bash]`: the nearer `timeout`. It resolves with its default filled in, in seconds, so the pi package has no default
+    of its own. It grants nothing, so trust doesn't gate it.
   - `mcp.json`: the nearer entry replaces the whole entry of the same server. A server's `auth`, which sends one of the
     user's pi provider logins to its `url`, is accepted only in the global tier's `mcp.json` and `mcp.local.json`, as
     pi accepts it only in its user-level file; elsewhere resolution fails with `GlobalOnly`.
@@ -3371,8 +3373,8 @@ file or placement rules involved.
   and whether it applies live or after a restart. `settings.set {scope, key, value,
   local?, section?}` writes it (`section` for a client setting). The daemon edits with `toml_edit`, keeping
   comments and order, writes through a dotfiles symlink, and rereads before writing so a hand edit isn't lost. The
-  apps edit the host file's keys (not `development.socket`, a test override), the client file, and the global `[chats]`, `[sandbox]`, and
-  `[workers]`, `[sessions]`, `[models]`, and `[workflows]` keys Settings lists; `pi.package`, `[development]`, `[tools.permissions]`, `[tools.web_search]`, `[workflows.tracker]`, and `[workflows.forge]` are edited
+  apps edit the host file's keys (not `development.socket`, a test override), the client file, and the global `[chats]`, `[sandbox]`,
+  `[tools.bash]`, `[workers]`, `[sessions]`, `[models]`, and `[workflows]` keys Settings lists; `pi.package`, `[development]`, `[tools.permissions]`, `[tools.web_search]`, `[workflows.tracker]`, and `[workflows.forge]` are edited
   in the file. The apps never write repository or parent-folder files. A change is checked against the schema before
   it's written. The daemon watches the global folder (and a symlink's target folder): edits apply at once; `logging.file`,
   `daemon.login_shell`, and `[integrations]` wait for a restart and show as pending; a file that can't be used keeps its last good
@@ -4205,7 +4207,13 @@ with no helper and no policy, and only a saved `runtime = "host"` entry or the u
   touched.
   - **The agent's stop (the connection closes) and the timeout** end the whole tree with SIGKILL, looking again until
     nothing is left or 2 s pass.
-  - **The memory limit** (`[pi.commands] memory_percent`, 50% of the Mac's memory): over it, a running command ends with
+  - **The time limit** is the bash tool's `timeout`: the agent's, else the resolved `[tools.bash] timeout` (10 minutes), which
+    the permissions extension passes with the call (`permissions/time-limit.ts`), in a host session to pi's own bash. The
+    daemon's timer starts with the command, so no question before it counts, and stops while the gate holds one of the
+    command's connections for the user (`session::Holds`, one count per proxy user). A `!` command has none.
+    Limit: the gate doesn't notice a client that gave up while its connection was held, so the timer stays stopped until
+    the question ends.
+  - **The memory limit** (`[tools.bash] memory_percent`, 50% of the Mac's memory; `!` commands have it too): over it, a running command ends with
     exit code 137 and a line saying what used how much (`over_memory`); what a finished command left behind is stopped with
     a warning in the conversation.
   - **What a finished command leaves running** is named in its result (`note`) and ends with the session's pi: SIGTERM,

@@ -226,8 +226,8 @@
           "caption": "config.host.toml › [pi.stop]"
         },
         {
-          "title": "Commands",
-          "caption": "config.host.toml › [pi.commands]"
+          "title": "Bash Tool",
+          "caption": "config.toml, config.host.toml › [tools.bash]"
         }
       ]
     },
@@ -484,8 +484,8 @@
           "caption": "config.host.toml › [pi.stop]"
         },
         {
-          "title": "Commands",
-          "caption": "config.host.toml › [pi.commands]"
+          "title": "Bash Tool",
+          "caption": "config.toml, config.host.toml › [tools.bash]"
         }
       ]
     },
@@ -749,8 +749,8 @@
           "caption": "config.host.toml › [pi.stop]"
         },
         {
-          "title": "Commands",
-          "caption": "config.host.toml › [pi.commands]"
+          "title": "Bash Tool",
+          "caption": "config.toml, config.host.toml › [tools.bash]"
         }
       ]
     },

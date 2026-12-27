@@ -229,7 +229,8 @@ impl SessionTask {
     }
 
     /// A command run in a sandbox with a filtered network gets the gate as its own proxy user, named by its tag, so the
-    /// gate decides its connections under its policy and the question names its command. Forgotten when its call ends.
+    /// gate decides its connections under its policy and the question names its command, and its time limit stops while
+    /// one of them waits for the user. Forgotten when its call ends.
     pub(super) fn with_gate_user(&mut self, decision: crate::agent::RunDecision) -> crate::agent::RunDecision {
         use crate::agent::{RunDecision, Runtime};
         let Some(network) = &mut self.network else {
@@ -240,7 +241,10 @@ impl SessionTask {
                 match &mut approved.runtime {
                     Runtime::Session(policy) | Runtime::Widened { policy, .. } => {
                         let user = policy.tag.clone();
-                        network.issue(&user, policy);
+                        let holds = network.issue(&user, policy);
+                        if let Some(limit) = &mut approved.timeout {
+                            limit.holds = holds;
+                        }
                     }
                     Runtime::Host { .. } => {}
                 }
