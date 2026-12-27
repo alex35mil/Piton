@@ -19,7 +19,8 @@ import PitonKit
 final class SystemAppearance {
     static let shared = SystemAppearance()
 
-    private(set) var appearance: PitonKit.Appearance
+    /// Set only here, and by `piton-render`, which draws each screen in both.
+    var appearance: PitonKit.Appearance
 
     #if os(macOS)
         @ObservationIgnored private var observer: NSObjectProtocol?

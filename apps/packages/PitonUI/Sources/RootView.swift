@@ -221,17 +221,16 @@ public struct RootView: View {
         // The selection is the source of truth for which session is watched: it changes only when the user navigates
         // (on iPhone, going back clears it). View appear/disappear events aren't reliable for this on iPhone. It stays
         // watched while the iPad shows the settings, so switching back finds it current. Only a live session has a view
-        // to watch: a draft is watched once it goes live, and a session that stops is let go.
+        // to watch: a draft is watched once it goes live, and a session that stops is let go. The first call has the same
+        // session as both: a window opened on one that's loaded already, with nothing to let go.
         .onChange(of: watched, initial: true) { old, new in
-            guard old != new else { return }
-            if let old { store.unwatch(old) }
+            if let old, old != new { store.unwatch(old) }
             if let new { store.watch(new) }
         }
         // The floating panel's session, while it shows a live one: watched beside the selection (the store counts
         // screens, so the same session on both is one watch).
         .onChange(of: floatingWatched, initial: true) { old, new in
-            guard old != new else { return }
-            if let old { store.unwatch(old) }
+            if let old, old != new { store.unwatch(old) }
             if let new { store.watch(new) }
         }
         .onChange(of: actions.floatingListing) { old, new in actions.floatingListingChanged(from: old, to: new) }

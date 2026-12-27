@@ -1,0 +1,420 @@
+import Foundation
+
+@testable import PitonBenchFixture
+@testable import PitonKit
+
+/// The data screens are drawn from: a project with a few sessions, as the daemon sends them. The lines whose shape the daemon
+/// decides alone (its settings, a session's context, questions) are PitonKit's protocol fixtures, which the daemon's own
+/// tests write; the rest is written here, and a line the app can't read fails the picture.
+enum Fixtures {
+    static let project = "/Users/me/Projects/app"
+    private static let now = Int64(Date().timeIntervalSince1970 * 1000)
+    private static func ago(minutes: Int64) -> JSON { .integer(now - minutes * 60_000) }
+
+    /// One of PitonKit's protocol fixtures.
+    static func file(_ name: String) -> JSON {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../PitonKit/Tests/Fixtures/\(name)")
+        do {
+            return try JSONDecoder().decode(JSON.self, from: Data(contentsOf: url))
+        } catch {
+            preconditionFailure("the protocol fixture \(name) can't be read: \(error)")
+        }
+    }
+
+    // MARK: The app
+
+    /// The sessions of `app()`, by what they're for.
+    enum Session {
+        static let idle: SessionKey = 21
+        static let working: SessionKey = 22
+        static let asking: SessionKey = 23
+        static let empty: SessionKey = 24
+        static let stopped: SessionKey = 25
+        static let failed: SessionKey = 26
+        static let creating: SessionKey = 27
+    }
+
+    /// Everything a window shows: every session of `Session`, two chats, and answers for what the pickers and the explorer
+    /// ask. `question` is the one the asking session waits with.
+    static func app(question: JSON = Questions.command) -> FixtureData {
+        FixtureData(
+            daemon: daemon, sessions: sessions,
+            watched: [
+                Session.idle: [snapshot(Session.idle, "Keep the reading spot", .idle, Conversation.finished), context],
+                Session.working: [
+                    snapshot(
+                        Session.working, "Paint titles by state", .working, Conversation.running,
+                        state: [
+                            "run": ["verb": "Cooking spaghetti", "doing": ["type": "tool", "name": "bash"]],
+                            "queue": [
+                                "messages": [
+                                    [
+                                        "id": 1, "lane": "follow_up", "text": "Then check the light theme too.",
+                                        "images": [], "state": "waiting", "sendable": true,
+                                    ]
+                                ]
+                            ],
+                        ])
+                ],
+                Session.asking: [
+                    snapshot(
+                        Session.asking, "Run the host suites", .needsInput, Conversation.finished,
+                        state: ["question": question, "run": ["verb": "Cooking spaghetti", "doing": .null]])
+                ],
+                Session.empty: [snapshot(Session.empty, "New thread", .idle, [])],
+            ],
+            replies: replies)
+    }
+
+    /// A Piton nothing was started in.
+    static var nothing: FixtureData {
+        FixtureData(
+            daemon: daemon, sessions: ["type": "sessions", "sessions": [], "drafts": [], "groups": []],
+            replies: replies)
+    }
+
+    /// The daemon's own state, with Piton's default shortcuts.
+    static let daemon: JSON = {
+        guard case .object(var line) = file("daemon.json"), case .object(var state)? = line["state"] else {
+            preconditionFailure("daemon.json isn't a daemon line")
+        }
+        state["keyboard_shortcuts"] = []
+        state["settings"] = .array(settings(state["settings"]?.array ?? []))
+        line["state"] = .object(state)
+        return .object(line)
+    }()
+
+    /// The fixture's settings where Settings shows them: it has most under one section with one title, as its tests only
+    /// read their values. Integrations has none of its own there, so mise's switch is made from Tailscale's.
+    private static func settings(_ fixture: [JSON]) -> [JSON] {
+        let places: [String: (SettingsSection, subsection: String, title: String)] = [
+            "logging.default_level": (.logging, "Host", "Default Level"),
+            "logging.file": (.logging, "Host", "File"),
+            "approvals.timeout": (.sessions, "Approvals", "Timeout"),
+            "pi.stop.kill_after": (.pi, "Stop", "Kill After"),
+            "chats.assistant.context_budget": (.chats, "Assistant", "Context Budget"),
+            "workers.clone.skipped_paths": (.workers, "Worker Clone", "Skipped Paths"),
+            "sandbox.presets": (.sandbox, "Profile", "Presets"),
+            "sandbox.filesystem": (.sandbox, "Filesystem", "Paths"),
+            "integrations.mise.enabled": (.integrations, "mise", "mise"),
+            #"appearance.tokens."font.body.family""#: (.appearance, "Fonts", "Text"),
+            #"appearance.tokens."font.mono.family""#: (.appearance, "Fonts", "Code"),
+            "appearance.dark_palette": (.appearance, "Theme", "Dark Palette"),
+        ]
+        let mise = fixture.first { $0["key"] == "integrations.tailscale.enabled" }.map { tailscale -> JSON in
+            guard case .object(var setting) = tailscale else { return tailscale }
+            setting["key"] = "integrations.mise.enabled"
+            setting["warning"] = nil
+            setting["description"] = "Run sessions through mise"
+            return .object(setting)
+        }
+        return (fixture + [mise].compactMap(\.self)).map { setting in
+            guard case .object(var placed) = setting, let key = setting["key"]?.string, let place = places[key] else {
+                return setting
+            }
+            placed["place"] = [
+                "section": .string(place.0.rawValue), "subsection": .string(place.subsection), "advanced": false,
+            ]
+            placed["title"] = .string(place.title)
+            return .object(placed)
+        }
+    }
+
+    /// The idle session's context: every widget with something in it.
+    private static var context: JSON {
+        guard case .object(var line)? = file("context.json")[0] else {
+            preconditionFailure("context.json has no context")
+        }
+        line["session"] = .integer(Int64(Session.idle))
+        return .object(line)
+    }
+
+    // MARK: The session list
+
+    private static func session(_ key: SessionKey, _ title: String, minutes: Int64, _ fields: [String: JSON]) -> JSON {
+        .object(
+            [
+                "key": .integer(Int64(key)), "kind": "session", "project": .string(project),
+                "workspace": .string("\(project).workers/\(key)"),
+                "checkout": ["kind": "worker", "name": .string("\(key)")], "runtime": "sandbox",
+                "reviewer": ["kind": "follow"], "gates": ["plan": false, "submit": true, "ship": true],
+                "started_by": ["kind": "user"], "title": .string(title), "created_at": ago(minutes: 600 - Int64(key)),
+                "updated_at": ago(minutes: minutes), "message_at": ago(minutes: minutes),
+            ].merging(fields) { $1 })
+    }
+
+    private static func live(_ status: SessionStatus, clients: Int64 = 1, _ fields: [String: JSON] = [:]) -> [String:
+        JSON]
+    {
+        [
+            "state": "live", "status": .string(status.rawValue), "active_at": ago(minutes: 3),
+            "clients": .integer(clients),
+        ]
+        .merging(fields) { $1 }
+    }
+
+    private static let sessions: JSON = [
+        "type": "sessions",
+        "sessions": [
+            session(
+                Session.idle, "Keep the reading spot", minutes: 4,
+                live(
+                    .idle, clients: 2,
+                    ["item": ["id": "github:me/app#624", "reference": "#624", "title": "Reading spot"]])),
+            session(Session.working, "Paint titles by state", minutes: 1, live(.working)),
+            session(Session.asking, "Run the host suites", minutes: 12, live(.needsInput, ["unread": true])),
+            session(
+                Session.empty, "New thread", minutes: 30,
+                live(.idle, ["workspace": .string(project), "checkout": ["kind": "source"], "runtime": "host"])),
+            session(Session.stopped, "Move the settings into sections", minutes: 2_000, ["state": "stopped"]),
+            session(
+                Session.failed, "Fix login", minutes: 50,
+                [
+                    "state": "failed", "run": "first", "step": "launch",
+                    "message": "the launch step didn't finish within 60s",
+                    "error": ["kind": "timed_out", "step": "launch", "after_secs": 60],
+                    "draft": ["key": "first-26", "text": "/task #12 Fix login", "updated_at": 4],
+                ]),
+            session(
+                Session.creating, "Draw the diff in two columns", minutes: 0,
+                [
+                    "state": "creating", "run": "first", "step": "launch",
+                    "draft": ["key": "first-27", "text": "Draw the diff in two columns.", "updated_at": 4],
+                ]),
+        ],
+        "drafts": [], "groups": [],
+        "chats": [
+            [
+                "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false,
+                "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+            ],
+            [
+                "chat": 2, "scope": ["kind": "project", "source": .string(project)], "name": "app's agent",
+                "favorite": true, "message_at": ago(minutes: 90),
+                "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+            ],
+        ],
+    ]
+
+    private static func snapshot(
+        _ session: SessionKey, _ title: String, _ status: SessionStatus, _ items: [JSON], state: [String: JSON] = [:]
+    ) -> JSON {
+        let line = LongConversation.snapshot(
+            session: session, seq: 0, items: items, hasMore: false, title: title, status: status)
+        guard case .object(var fields) = line, case .object(let shown)? = fields["state"] else { return line }
+        fields["state"] = .object(shown.merging(state) { $1 })
+        return .object(fields)
+    }
+
+    // MARK: Answers
+
+    private static let replies: [String: JSON] = [
+        "models.list": [
+            "providers": ["anthropic", "openai"],
+            "models": [
+                [
+                    "provider": "anthropic", "id": "claude-opus", "name": "Claude Opus",
+                    "thinking": ["off", "low", "medium", "high"], "default_thinking": "high",
+                ],
+                [
+                    "provider": "anthropic", "id": "claude-sonnet", "name": "Claude Sonnet",
+                    "thinking": ["off", "low", "medium", "high"], "default_thinking": "medium",
+                ],
+                ["provider": "openai", "id": "gpt-mini", "name": "GPT Mini", "thinking": ["off"]],
+            ],
+            "default": ["model": ["provider": "anthropic", "id": "claude-opus"], "thinking": "high"],
+        ],
+        "projects.list": [
+            "favorites": [["path": .string(project), "name": "app", "state": "available"]],
+            "recent": [
+                ["path": "/Users/me/Projects/site", "name": "site", "state": "available"],
+                [
+                    "path": "/Users/me/old", "name": "old", "state": "unavailable",
+                    "reason": "/Users/me/old isn't in a configured project folder",
+                ],
+            ],
+        ],
+        "workspaces.tree": [
+            "roots": [
+                [
+                    "kind": "group", "name": "Projects", "path": "/Users/me/Projects",
+                    "children": [
+                        ["kind": "workspace", "name": "app", "path": .string(project)],
+                        ["kind": "workspace", "name": "site", "path": "/Users/me/Projects/site"],
+                    ],
+                ]
+            ],
+            "truncated": false,
+        ],
+        "project.open": file("project-open.json")[0] ?? .null,
+        "project.workers": file("project-workers.json"),
+        "project.sessions": file("project-sessions.json"),
+        "session.files": [
+            "root": .string(project),
+            "files": [
+                "README.md", "Sources/App/Main.swift", "Sources/App/Session/Row.swift",
+                "Sources/App/Session/List.swift",
+                "Tests/RowTests.swift",
+            ],
+            "truncated": false,
+        ],
+        "session.file": [
+            "content": ["kind": "text", "shown": ["language": "swift", "text": .string(Code.new)], "more": 0]
+        ],
+        "session.changes": [
+            "root": .string(project),
+            "unstaged": [["path": "Sources/App/Session/Row.swift", "status": "modified"]],
+            "staged": [["path": "Tests/RowTests.swift", "status": "added"]], "truncated": false,
+        ],
+        "session.change_diff": ["content": ["kind": "text", "shown": Code.diff, "more": 0]],
+        "session.tool_diff": [
+            "path": "Sources/App/Session/Row.swift", "language": "swift", "diff": Code.fileDiff,
+        ],
+        "session.file_review": [
+            "files": [
+                [
+                    "path": "/w/.piton/config.toml", "language": "toml",
+                    "diff": Code.fileDiff,
+                ]
+            ]
+        ],
+        "chat.memory": [
+            "entries": [], "size": 0, "budget": 4_000, "write_mode": "auto",
+        ],
+    ]
+
+    /// A file before and after a change.
+    private enum Code {
+        /// `diff` as a file's own.
+        static let fileDiff: JSON = {
+            guard case .object(var file) = diff else { return .null }
+            file["kind"] = "files"
+            return .object(file)
+        }()
+
+        static let new = """
+            struct Row {
+                let title: String
+                let state: State
+
+                var color: Color {
+                    switch state {
+                    case .working: .blue
+                    case .idle: .gray
+                    }
+                }
+            }
+
+            """
+
+        /// `color` following the state, instead of one gray: `old` has only the removed lines, as the daemon sends it.
+        static let diff: JSON = [
+            "blocks": [
+                ["kind": "same", "old": 1, "new": 1, "lines": 4],
+                ["kind": "changed", "old": 5, "removed": 1, "new": 5, "added": 6],
+                ["kind": "same", "old": 6, "new": 11, "lines": 1],
+            ],
+            "old": [
+                "code": [
+                    "language": "swift",
+                    "text": "    var color: Color { .gray }\n",
+                ]
+            ],
+            "new": ["code": ["language": "swift", "text": .string(new)]],
+        ]
+    }
+
+    // MARK: Conversations
+
+    enum Conversation {
+        /// A turn that ran a few tools and answered.
+        static let finished: [JSON] = {
+            let read = tool(
+                "read-1", "read", ["path": "Sources/App/Session/Row.swift"], "struct Row {\n    let title: String\n}")
+            let test = tool(
+                "bash-1", "bash", ["command": "swift test --filter RowTests"],
+                "Test run with 4 tests passed after 0.2 seconds.")
+            let broken = tool(
+                "bash-2", "bash", ["command": "swift build"], "error: missing return in 'color'", failed: true)
+            return [
+                LongConversation.user(id: 1, text: "Make the row's title follow the session's **state**, and test it."),
+                LongConversation.assistant(
+                    id: 2, text: "I'll read the row first, then build and test it.", calls: [read, broken, test],
+                    streaming: false),
+                read.item(id: 3, message: 2, status: .finished), broken.item(id: 4, message: 2, status: .finished),
+                test.item(id: 5, message: 2, status: .finished),
+                LongConversation.assistant(id: 6, text: Fixtures.answer, calls: [], streaming: false),
+            ]
+        }()
+
+        /// The same, with a new turn running a command.
+        static let running: [JSON] = {
+            let test = tool("bash-3", "bash", ["command": "mise run test"], "")
+            return finished + [
+                LongConversation.user(id: 7, text: "Now run every test."),
+                LongConversation.assistant(id: 8, text: "Running them all.", calls: [test], streaming: true),
+                test.item(
+                    id: 9, message: 8,
+                    status: .running(preview: "Building for debugging...\n[12/40] Compiling Row.swift")),
+            ]
+        }()
+
+        private static func tool(
+            _ id: String, _ name: String, _ args: JSON, _ output: String, failed: Bool = false
+        ) -> LongConversation.ToolCall {
+            LongConversation.ToolCall(id: id, name: name, args: args, output: output, failed: failed, truncated: false)
+        }
+    }
+
+    /// An agent's answer with every kind of Markdown a message has.
+    static let answer = """
+        The title follows the state now, and the tests pass. What changed:
+
+        - `Row.color` switches over **every** state, so a new one doesn't compile until it has a color.
+        - The [list](https://example.com/list) reads it instead of its own copy.
+
+        ```swift
+        var color: Color {
+            switch state {
+            case .working: .blue
+            case .idle: .gray
+            }
+        }
+        ```
+
+        | State | Color |
+        | --- | --- |
+        | working | blue |
+        | idle | gray |
+
+        ## Left to do
+
+        1. Check the light theme.
+        2. Rename `State` to `SessionState`.
+
+        > The old gray was too light on the raised surface.
+        """
+
+    // MARK: Questions
+
+    enum Questions {
+        /// Running a command outside the sandbox, with a rule to save, and some time left to answer.
+        static let command: JSON = {
+            guard case .object(var question)? = file("snapshot.json")["state"]?["question"] else {
+                preconditionFailure("snapshot.json has no question")
+            }
+            question["deadline"] = ago(minutes: -9)
+            return .object(question)
+        }()
+        private static func numbered(_ index: Int) -> JSON { file("questions.json")[index] ?? .null }
+        static let choice = numbered(0)
+        static let yesNo = numbered(1)
+        /// A page to open, and a text to paste back.
+        static let text = numbered(2)
+        /// A file's change to approve.
+        static let changes = numbered(3)
+        /// Every kind of field.
+        static let form = numbered(4)
+    }
+}
