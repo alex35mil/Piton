@@ -2911,7 +2911,7 @@ the agent gets the comments together.
 
 **Reading a contained page** (`PageReader`). What's at a point, the next element for the keys, where the pins go, and a picture come from
 a script world of Piton's own (`WKContentWorld`). The page sees neither it nor its globals, and changing the DOM's functions changes only
-the page's own copies (`PageReaderTests`). The app calls in and gets JSON back; there's still no message handler, so the page can't call
+the page's own copies (`PageReading`, in its tests). The app calls in and gets JSON back; there's still no message handler, so the page can't call
 the app. Pins follow by a call that returns once something moved. What comes back is the page's word: the app decodes it into a few types,
 and the daemon cuts each to one short quoted line before an agent reads it.
 
