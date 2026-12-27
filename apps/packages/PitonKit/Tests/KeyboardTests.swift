@@ -167,22 +167,13 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 }
 
 /// Every default runs in its context, isn't the system's or a plain key where text is typed, and clashes with nothing,
-/// on every device; only Open Gates' ⇧⌘G and Files' ⌘E take a standard command's key over (Find Previous and Use
-/// Selection for Find: Piton has no Find). Every action is bound by default but Refresh Credentials, which clears secrets and restarts sessions and has
+/// on every device; none takes a standard command's key over. Every action is bound by default but Refresh Credentials, which clears secrets and restarts sessions and has
 /// no key unless the user binds one.
 @Test func theDefaultsAreValid() throws {
-    let takenOver: Set<KeySequence> = [try seq("shift+command+g"), try seq("command+e")]
     for device in ClientDevice.allCases {
         let keymap = Keymap(file: [], device: device)
         for path in KeymapContext.allCases.map(\.path) {
-            let unclean = keymap.resolved(on: path).filter { entry in
-                entry.issues.contains { issue in
-                    switch issue {
-                    case .takesStandard: !takenOver.contains(entry.binding.sequence)
-                    case .outsideContext, .systemKey, .fieldKey, .prefixClash: true
-                    }
-                }
-            }
+            let unclean = keymap.resolved(on: path).filter { !$0.issues.isEmpty }
             #expect(unclean.isEmpty, "\(device) \(path): \(unclean.map { "\($0.binding) \($0.issues)" })")
         }
     }
@@ -512,9 +503,9 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         others(keymap.check(try seq("command+p"), for: .startSession, in: .app, on: ClientDevice.allCases))
             == [.openCommandPalette])
-    // ⌘F is a standard command's on the Mac only: a binding may take it over there too. No chord is the system's on
+    // ⌘M is a standard command's on the Mac only: a binding may take it over there too. No chord is the system's on
     // the Mac (a key that reaches the recorder is free); ⌘Space and ⌃↓ are still the system's on iPhone and iPad.
-    #expect(keymap.check(try seq("command+f"), for: .startSession, in: .app, on: ClientDevice.allCases) == .ok)
+    #expect(keymap.check(try seq("command+m"), for: .startSession, in: .app, on: ClientDevice.allCases) == .ok)
     #expect(
         keymap.check(try seq("command+space"), for: .startSession, in: .app, on: [.mac]) == .ok)
     #expect(keymap.check(try seq("control+down"), for: .startSession, in: .app, on: [.mac]) == .ok)
@@ -581,6 +572,25 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     }
 }
 
+/// Find in the conversation, and in every session; ↩ and ⇧↩ in the bar go up and down. In the prompt box ⇧⌘G stays the
+/// gates'.
+@Test func theSearchKeys() throws {
+    let bar: [KeymapContext] = KeymapContext.findBar.path
+    for device in ClientDevice.allCases {
+        let keymap = Keymap(file: [], device: device)
+        for path in [window, bar, KeymapContext.prompt.path] {
+            #expect(keymap.resolve(try seq("command+f"), on: path) == .action(.findInSession))
+            #expect(keymap.resolve(try seq("shift+command+f"), on: path) == .action(.searchSessions))
+            #expect(keymap.resolve(try seq("command+g"), on: path) == .action(.findNext))
+        }
+        #expect(keymap.resolve(try seq("shift+command+g"), on: bar) == .action(.findPrevious))
+        #expect(keymap.resolve(try seq("shift+command+g"), on: KeymapContext.prompt.path) == .action(.openGates))
+        #expect(keymap.resolve(try seq("return"), on: bar) == .action(.findPrevious))
+        #expect(keymap.resolve(try seq("shift+return"), on: bar) == .action(.findNext))
+        #expect(keymap.resolve(try seq("escape"), on: bar) == .action(.closeFind))
+    }
+}
+
 /// The four new-session triggers: ⌘ an empty prompt, ⌃ the tracker, ⇧ in the project on screen.
 @Test func theNewSessionTriggersKeys() throws {
     for device in ClientDevice.allCases {
@@ -600,7 +610,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .stopSession,
             .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
-            .openFiles, .openChanges, .openCommandPalette, .switchSession, .showSessionActions, .selectNextSession,
+            .openFiles, .openChanges, .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext,
+            .findPrevious, .showSessionActions, .selectNextSession,
             .selectPreviousSession,
             .scrollSidebarUp,
             .scrollSidebarDown,
@@ -742,7 +753,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.check(try seq("up"), for: .changeModel, in: .prompt, on: ClientDevice.allCases) == .fieldKey(.moves))
     #expect(
         AppAction.allCases.filter(\.passesThroughWhenUnavailable) == [
-            .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab, .editLastQueued,
+            .closeFind, .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab,
+            .editLastQueued,
             .cancelEdit, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
             .scrollQuestionUp, .scrollQuestionDown,
         ])

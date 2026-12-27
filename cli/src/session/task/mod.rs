@@ -673,6 +673,9 @@ impl SessionTask {
             SessionCmd::ConversationHistory { before, limit, reply } => {
                 let _ = reply.send(Ok(self.view.conversation_history(before, limit)));
             }
+            SessionCmd::Said { reply } => {
+                let _ = reply.send(self.view.messages());
+            }
             SessionCmd::NumberNextFrom { base } => self.view.number_next_from(base),
             SessionCmd::Earlier(earlier) => {
                 // A rotation's new conversation is rebuilt (and sent) before the chain says the old one is earlier

@@ -42,14 +42,16 @@ enum SessionMenu {
     static func entries(for target: SessionMenuTarget, actions: ActionHandler) -> [MenuEntry] {
         switch target {
         case .session(let key):
-            guard let session = actions.store.entry(key), !inDeletion(session) else { return [] }
+            // A conversation the list doesn't have is only read.
+            guard let session = actions.store.entry(key) else { return group(.views, find(key, actions)) }
+            guard !inDeletion(session) else { return [] }
             let rename = MenuEntry(id: "rename", title: "Rename\u{2026}", systemImage: "pencil") {
                 actions.rename(session)
             }
             let stop = MenuEntry(id: "stop", title: "Stop Session\u{2026}", systemImage: "stop.fill") {
                 actions.confirmStop(session)
             }
-            return group(.views, context(session, actions) + explorer(session, actions))
+            return group(.views, context(session, actions) + find(key, actions) + explorer(session, actions))
                 + group(.identity, [rename] + unread(session, actions))
                 + group(.lifecycle, run(session, actions, stop: stop) + delete(session, actions))
                 + worker(session, actions)
@@ -62,7 +64,7 @@ enum SessionMenu {
             let stop = MenuEntry(id: "stop", title: "Stop Session", systemImage: "stop.fill") {
                 actions.run("Chat didn't stop") { try await store.stopChat(id) }
             }
-            return group(.views, context(session, actions) + explorer(session, actions))
+            return group(.views, context(session, actions) + find(session.key, actions) + explorer(session, actions))
                 + group(.identity, own + unread(session, actions))
                 + group(.lifecycle, clear(chat, actions) + run(session, actions, stop: stop))
                 + worker(session, actions)
@@ -85,6 +87,22 @@ enum SessionMenu {
             return [
                 MenuEntry(id: "context", title: "Context", systemImage: "sidebar.right") {
                     withAnimation(.easeOut(duration: 0.2)) { actions.contextShown = true }
+                }
+            ]
+        }
+    }
+
+    /// On touch, the find bar over the conversation on screen: the way in without a keyboard. The Mac has it in its Edit
+    /// menu.
+    private static func find(_ session: SessionKey, _ actions: ActionHandler) -> [MenuEntry] {
+        switch actions.store.device {
+        case .mac: return []
+        case .iphone, .ipad:
+            let shown = actions.floating == nil ? actions.watched : actions.floatingWatched
+            guard shown?.session == session else { return [] }
+            return [
+                MenuEntry(id: "find", title: "Find\u{2026}", systemImage: "magnifyingglass") {
+                    actions.finder(session).open()
                 }
             ]
         }

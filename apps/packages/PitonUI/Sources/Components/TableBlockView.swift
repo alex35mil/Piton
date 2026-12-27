@@ -17,6 +17,7 @@ final class TableBlockView: PlatformView, EmbeddedBlockView {
     private let state = TextState<TableText>()
     /// The rows' size: as wide as the table, as tall as its rows and their outline's room.
     private var fitted = CGSize.zero
+    var markedText: TextKitView? { text }
 
     init(_ table: TableText) {
         super.init(frame: .zero)

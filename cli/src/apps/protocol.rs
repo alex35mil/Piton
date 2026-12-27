@@ -243,8 +243,23 @@ pub enum ViewRequest {
     /// pi summarizes the conversation now: `{}` once pi has it. Refused while the session works or asks something.
     #[serde(rename = "session.compact")]
     SessionCompact { session: u64 },
+    /// The newest messages of any session, running or not, with every word of `query` (`daemon::SearchResults`).
+    #[serde(rename = "sessions.search")]
+    SessionsSearch { query: String },
+    /// Where `text` is in a session's whole conversation, oldest first: `{matches: [{item, count}]}`.
+    #[serde(rename = "conversation.find")]
+    ConversationFind { session: u64, text: String },
+    /// The item that shows a message (a search result's `role` and `at`) in a session's conversation: `{item}`, null when
+    /// the conversation doesn't have it.
+    #[serde(rename = "conversation.locate")]
+    ConversationLocate {
+        session: u64,
+        #[serde(flatten)]
+        message: crate::search::MessageRef,
+    },
     /// Watch one session: a snapshot (or, with `from`, a catch-up from the client's copy), then every change. One watch
-    /// per session per connection; watching again replaces it.
+    /// per session per connection; watching again replaces it. One no pi runs is read from its file: its snapshot has no
+    /// state, and nothing follows it.
     #[serde(rename = "session.watch")]
     SessionWatch {
         session: u64,
@@ -688,6 +703,32 @@ mod tests {
             "id": "r5", "type": "session.set_thinking", "session": 3, "level": "extreme"
         }));
         assert!(unknown.is_err(), "a level pi doesn't have is refused at the boundary");
+    }
+
+    #[test]
+    fn search_requests_parse() {
+        use crate::search::{MessageRef, Role};
+        let request = parse(serde_json::json!({"id": 1, "type": "sessions.search", "query": "firewall signing"}));
+        assert!(
+            matches!(&request, ViewRequest::SessionsSearch { query } if query == "firewall signing"),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 2, "type": "conversation.find", "session": 4, "text": "sign"}));
+        assert!(
+            matches!(&request, ViewRequest::ConversationFind { session: 4, text } if text == "sign"),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({
+            "id": 3, "type": "conversation.locate", "session": 4, "role": "agent", "at": 17
+        }));
+        let message = MessageRef {
+            role: Role::Agent,
+            at: 17,
+        };
+        assert!(
+            matches!(&request, ViewRequest::ConversationLocate { session: 4, message: m } if *m == message),
+            "{request:?}"
+        );
     }
 
     #[test]

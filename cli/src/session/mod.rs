@@ -69,16 +69,23 @@ pub use self::{
     },
     started_by::{StartedBy, Starter},
     task::spawn,
-    view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Image, ImageId, Item, ItemId, ViewId, chat_base},
+    view::{
+        CHAT_SESSION_IDS, CatchUp, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Image, ImageId, Item, ItemId, Message, View,
+        ViewId, chat_base,
+    },
 };
 
-/// A pi file's conversation as the view's items, numbered from `first_id`, for a file no pi runs (a chat's earlier
-/// session).
+/// The items of a chat's earlier file, numbered from `first_id`.
 pub fn file_items(key: SessionKey, file: &std::path::Path, first_id: ItemId) -> Value {
     View::file_items(key, file, first_id)
 }
 
-/// An image of a pi file no pi runs (a chat's earlier session), by the id `file_items` gave it.
+/// The searched messages of a chat's earlier file, by the ids `file_items` gives their items.
+pub fn file_messages(key: SessionKey, file: &std::path::Path, first_id: ItemId) -> Vec<Message> {
+    View::file_messages(key, file, first_id)
+}
+
+/// An image of a chat's earlier file, by the id `file_items` gave it.
 pub fn file_image(key: SessionKey, file: &std::path::Path, first_id: ItemId, image: ImageId) -> Option<Image> {
     View::file_image(key, file, first_id, image)
 }
@@ -90,7 +97,7 @@ use self::{
         Unanswered,
     },
     replay::Replay,
-    view::{CatchUp, Change, StateInput, View},
+    view::{Change, StateInput},
 };
 use crate::{
     config::DaemonConfig,
@@ -335,6 +342,10 @@ pub enum SessionCmd {
         before: view::ItemId,
         limit: usize,
         reply: ViewReply,
+    },
+    /// What the user and the agent said in the conversation, for searching it (`View::messages`).
+    Said {
+        reply: oneshot::Sender<Vec<Message>>,
     },
     /// A chat's next conversation (its rotation, about to be asked of pi) numbers its items from `base`.
     NumberNextFrom {

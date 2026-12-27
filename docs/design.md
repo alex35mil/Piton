@@ -1102,7 +1102,7 @@ row is its chat, heading its threads; a parent's group is headed by its chat (se
 its symbol, a parent's kind tag before the title, its name, its session's status dot until it's stopped (starting and
 failed too), a parent's reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
 its row's: "Session menus" below) (`ChatView`). Once the chat has a
-session, that session's screen in any state (its conversation, its progress, Resume); before its first message, the
+session, that session's screen in any state (its conversation, read-only with Resume under it while it's stopped, or its progress); before its first message, the
 chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
 `/project-setup`) when the project's workflows are `not_set_up`; that box's message goes through `chat.send`, asking
 the project's trust question first when it needs one. ⌘T lists chats with the sessions. Choosing a project Piton has
@@ -1618,9 +1618,12 @@ arrive out of request order.
 | `session.stop {session}` | `{forced}` |
 | `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
 | `session.compact {session}` | `{}` once pi has its `compact`; the state's `compaction`, then the summary or a notice, say how it goes. Refused while the session works or asks something: pi would abort the run |
-| `session.watch {session, from?, limit?}` | `{}`; then a `snapshot` (or, with `from: {view, seq}`, a `catch_up` when it can) and every change, and for a live session its `context` lines |
+| `session.watch {session, from?, limit?}` | `{}`; then a `snapshot` (or, with `from: {view, seq}`, a `catch_up` when it can) and every change, and for a live session its `context` lines. A session no pi runs (stopped, archived, a result's file) is read from its file: its snapshot's `state` is null and nothing follows it; `conversation.*`, `session.image`, `session.tool_output`, and `session.tool_diff` answer for it while it's watched |
 | `session.unwatch {session}` | `{}` |
 | `conversation.history {session, before, limit?}` | `{items, has_more}`: items before item id `before` |
+| `sessions.search {query}` | `{results: [{session, place, title?, project?, role, at, text}], words, more, reading}`: the newest 100 messages of any session with every word of `query` ("Search"). `session` is what `session.watch` takes, running or not; `place` is `{kind: "session"}`, `{kind: "chat", chat}`, `{kind: "archived"}` (its worker was deleted), or `{kind: "file", file, resumable}` (no record has it); `text` is the message around the match, on one line; `words` are what the apps mark; `more`: there are older ones; `reading`: the index still has files to read |
+| `conversation.find {session, text}` | `{matches: [{item, count}]}`: the messages of the whole conversation that have `text`, in any case, oldest first, and how many times |
+| `conversation.locate {session, role, at}` | `{item}`: the item that shows a result's message, null when the conversation doesn't have it |
 | `session.tool_output {session, call_id}` | pi's full tool result, images as references |
 | `session.image {session, image}` | `{mime_type, data}`: one image's base64 data, by the id in its reference |
 | `session.file_review {session, question}` | `{files: [{path, language?, diff}]}`: the diffs of the files a question would change, in its subject's order, highlighted. `diff` is `{kind: "files", blocks, old, new}` (a diff) or `{kind: "hunks", hunks: [{removed, added}]}`, each side highlighted code. Refused when the question isn't open or isn't about a change. See "Code highlighting" |
@@ -1714,6 +1717,46 @@ draft's first line, a chat's name) over its project and, when it's for a tracker
 last the red bell when it's unread, on the right; a search matches each of its words in the title, the project, the
 checkout, or the reference. ↩ shows the session or chat, or opens the draft. The list is taken as the picker opens, so
 rows don't move while choosing.
+
+#### Search
+
+**What's searched** is what the user and the agents said, as it reads on screen: a message's Markdown without its marks,
+link addresses, and diagrams' sources, a chat's time stamps, or pi's notes about images (`cli/src/search/`). Tool calls,
+their output, thinking, and summaries aren't: they'd bury the messages.
+
+**Search Sessions** (⇧⌘F, `app.search_sessions`; a button over the session list on touch) is a picker of its own
+(`SearchPicker`), not part of Switch Session: that one lists what's open, from what the app has, and this one asks the
+host, and its rows are messages. Each is the message's text around the match over its session's title and project, with
+who wrote it and when, newest first. A message matches when it has every word, in any order, each the start of a word.
+↩ shows it in its session, a third down the screen, its words marked, and starts no agent. A session the list doesn't
+have (its worker was deleted, or no record has its file) opens as a conversation of its own (`Selected.past`), only to
+be read; a file whose checkout is still there offers Resume.
+
+- **Covered:** the sessions Piton keeps in any state, archived ones included, every file of the chats' chains, and the pi
+  files of a project's checkouts no record has: a conversation a session left with a new one, or a session run outside
+  Piton. pi names a checkout's folder after its path, so those of deleted workers are found by the project's `.workers`
+  prefix (`pi::sessions::checkout_files`).
+- **The index** is `search.db` in the state folder (FTS5, words cut at anything but letters and digits, without accents).
+  All of it comes from pi's files, so it isn't part of the state database: never migrated, exported, or backed up, and
+  another version's is deleted and built again. One thread writes it (`daemon/search.rs`), a file at a time, the last
+  changed first. It compares every file's size and time as the daemon starts and when a search asks (at most every 10
+  seconds), and reads a session's own file two seconds after a message arrives there. Only lines added since are read
+  when they carry the indexed branch on; otherwise the file is read again along its active branch. A search reads through
+  a connection of its own and waits 0.4 seconds at most, then answers with what's there and `reading`; the picker says
+  older sessions are still being read, and asks again each second.
+- **A message is named by its role and time,** never by an item id, which is one view's: `conversation.locate` finds the
+  item in the view the app has.
+
+**Find in Session** (⌘F, `app.find_in_session`; Find in the session's menu on touch) opens a bar over the conversation in
+front, a stopped session's too (`FindBar`, its state `ConversationFind`): the text, "3 of 12", and the buttons around the
+current match. The host counts the matches over the whole conversation, a chat's earlier sessions included
+(`conversation.find`), so what isn't loaded counts; going to one loads the pages back to it first. It takes the text as
+typed, in any case. It starts at the newest match, since a conversation opens at its end, so ↩ goes up and ⇧↩ down; ⌘G and
+⇧⌘G are Find Next and Find Previous. Messages that arrive are looked in too, and the current match stays.
+
+The list marks matches over its texts (`RowMatches`, `MatchMarks`), inside code blocks and wide tables too, so no row
+changes height. Where a match is in its message comes from the row's own layout, without a view, so one deep in a tall
+message scrolls into view.
 
 Four triggers start a new session, each with one flow, so a project row always says what ↩ does there (where a
 project's own setup would lead is only known after opening it): New Session (⌘N, `app.start_session`) picks a project, then
@@ -1964,7 +2007,7 @@ conversation's area starts under the toolbar:
 - **Mac:** docked to the column's right edge, `layout.panel.width` wide; the column stays centered on the window and
   the panel hangs off its right. When the window can't hold both, the column moves left as far as it must, then
   narrows; when it would get narrower than `layout.column.min.width`, the panel isn't shown. It's shown only beside a
-  conversation: a live session. A centered screen (a new session, a session being created, failed, or stopped) or no
+  conversation: a live session. A stopped one, a centered screen (a new session, a session being created or failed), or no
   selection has none, on touch too.
 - **Touch (iPhone, iPad):** the column is centered alone, and the panel slides in over it from the right edge, at
   most 85% of the width, over the scrim: a leftward swipe starting anywhere over the conversation pulls it in
@@ -2136,7 +2179,8 @@ from the box retries. A failure that asks something first (approving the protect
 writes, deciding the project's trust) asks it in a dialog (`PitonDialog`) over everything, its primary button focused,
 and the retry runs after the answer. A failed resume has no box: its error comes with Retry and Cancel,
 or, when the project needs the user's trust, a card that says so, not as an error, with Review (which asks) and Cancel. A stopped
-session shows Resume there. The trust question is that dialog wherever it's asked: choosing a project in the
+session shows its conversation, read from its file, with that it's stopped and Resume in the box's place (`StoppedBar`): reading it, a
+search's result in it, or Find starts no agent. The trust question is that dialog wherever it's asked: choosing a project in the
 new-session flow, a new session's submit, and a failed run's retry. Every prompt box (a new session's, a live one's, a failed run's) saves its draft after a pause in
 typing. Text typed in a box and not saved yet (a save in flight, a failed one) is never replaced by the host's copy: the
 box follows the host's copy (another device's text, the draft sent or deleted) only while it shows what was last saved,
@@ -2858,7 +2902,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘U open its
   model control and file picker as a click does, and Change Model and Change Thinking Level, unbound, open the model
   control in Main's lists; Select Images ⇧⌘I focuses its images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
-  Change Runtime ⇧⌘R). `question`, also under `conversation`, is the question's while it has the keys, and `question_rows` inside
+  Change Runtime ⇧⌘R). `find_bar`, also under `conversation`, is the find bar's field. `question`, under `conversation`, is the question's while it has the keys, and `question_rows` inside
   it while none of its text fields is typed in, so its keys can be letters and digits. Other
   contexts are the Inspector's, one for each kind it shows (`diagram`, `explorer` for a file, and `changes` for a question's: its own name is
   internal, so no key or label says it), active while it shows whatever focus says. Each kind has its own form of the shared
@@ -2866,7 +2910,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   ⌘C copies what it shows unless text is selected (then the Edit menu copies the selection), both before the window and
   Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
-  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); and `floating_chat`, while the floating chat is the screen in
+  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K), `search_picker` (⇧⌘F); and `floating_chat`, while the floating chat is the screen in
   front, which the window puts under what has focus inside it (`[app, floating_chat, conversation, prompt]`), so its
   keys win over the window's. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
@@ -2898,7 +2942,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the active session: the
-  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Session Actions ⌘K (as ⌘K in a picker lists the selected
+  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Search Sessions ⇧⌘F, Find in Session ⌘F, Find Next ⌘G, Find Previous ⇧⌘G (in a prompt box that's Gates; in `find_bar`, ↩ goes up, ⇧↩ down, and Esc closes), Session Actions ⌘K (as ⌘K in a picker lists the selected
   row's), Open Floating Chat ⌘J,
   Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, and Workstream Chat have no key:
   the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks); in
@@ -2955,10 +2999,9 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   app holds (⌘Tab, Spotlight, screenshots, Mission Control, a launcher's hotkey) never reaches the app, so the
   recorder can't catch it; a key that reaches the recorder is free, whatever macOS's defaults are, and is saved. The
   standard app-menu and text-editing ones (⌘Q, ⌘H, ⌘W, ⌘M, ⌘,,
-  the Find menu's ⌘F, ⌘G, ⇧⌘G, ⌘E, and ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) are the user's to take: the Mac's key monitor
+  and ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) are the user's to take: the Mac's key monitor
   sees every key first, so a binding takes the key over, bound with a warning naming the command it replaces, and
-  removing it gives the key back. Two defaults do, since Piton has no Find: Open Gates' ⇧⌘G takes Find
-  Previous, and Files' ⌘E Use Selection for Find. The window's
+  removing it gives the key back. No default does: the Find commands' keys are Piton's own Find's. The window's
   own keys (a modal's Esc and ⌘W, the Inspector's ⌘W and ⌘C) are answered before the keymap whatever it binds. On
   iOS, where the window's shortcuts are registered with the system, ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and text
   editing's keys stay the system's, so a binding on one isn't bound. System Settings' shortcuts aren't read.
@@ -3062,12 +3105,13 @@ is an app connected to a host (the Mac app, the iPhone and iPad apps). A Mac can
 or both; the Mac app asks on first launch and installs the daemon and the sleep helper only on a host. Each host has
 a generated `host_id`, sent in `daemon.state` (pushed to every subscribed client).
 
-Four stores, each with one job; every value has exactly one home.
+Four stores, each with one job, and an index of pi's files; every value has exactly one home.
 
 | Store | Where | Owns | Written by |
 | --- | --- | --- | --- |
 | Config files | `.piton/` and `.agents/` in the repository and its parent folders; the global tier `$XDG_CONFIG_HOME/piton/` | what you decide, preferences included; travels through dotfiles and repositories | the user; the daemon for app edits to the global files and for approved protected writes |
 | State database | `~/.local/state/piton/piton.db` | facts about this host and what happened on it: `host_id`, the user's trust decision per repository, sessions and their drafts, recent projects. No preferences | the daemon |
+| Search index | `~/.local/state/piton/search.db` | nothing: the messages of pi's files, read into it to be searched ("Search") | the daemon |
 | Client storage | each app's container | hosts it connects to, cached host values for offline start, imported fonts, log capture, unsent work | that app |
 | Memory | the daemon | live pis, session views, temporary switches, pending protected writes | the daemon |
 

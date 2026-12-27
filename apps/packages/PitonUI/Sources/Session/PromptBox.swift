@@ -264,8 +264,8 @@ struct PromptBox<Leading: View>: View {
             // The Inspector takes the window: the box gives up focus, so typing never reaches it hidden, and takes it
             // back when the Inspector closes.
             .onChange(of: actions.inspector == nil) { takeFocus() }
-            // The question over the box takes the keys (⇥), and gives them back.
-            .onChange(of: actions.answering == nil) { takeFocus() }
+            // The question over the box takes the keys (⇥), and gives them back; so does the find bar.
+            .onChange(of: actions.answering == nil && !actions.finding) { takeFocus() }
             // Back in the window (from another app or window): whatever took the first responder while it was away (the
             // window itself, the hosting view), the box takes focus again. Not over an open menu, and not from another
             // field being edited (a question's pattern), which keeps its focus.
@@ -291,7 +291,7 @@ struct PromptBox<Leading: View>: View {
                 case .app, .conversation, .prompt, .newSessionPrompt, .question, .questionRows, .picker, .diagram,
                     .explorer, .changes, .sessionPicker,
                     .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker,
-                    .floatingChat:
+                    .searchPicker, .findBar, .floatingChat:
                     break
                 }
             }
@@ -501,9 +501,9 @@ struct PromptBox<Leading: View>: View {
         }
 
         /// Whether the focus is the box's to have: its screen is in front (no modal over the one it's in), no Inspector is
-        /// open, and the question over it hasn't got the keys.
+        /// open, and neither the question over it nor an open find bar has the keys.
         private var mayFocus: Bool {
-            actions.isFront(inModal) && actions.inspector == nil && actions.answering == nil
+            actions.isFront(inModal) && actions.inspector == nil && actions.answering == nil && !actions.finding
         }
 
         /// The caret in the text, where it was, for keys pressed elsewhere: true once the field has it.

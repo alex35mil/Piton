@@ -1,7 +1,7 @@
 import PitonKit
 import SwiftUI
 
-/// A session that isn't live: its project, checkout, and state centered where the conversation will be (`CreationProgress`,
+/// A session that's neither live nor stopped: its project, checkout, and state centered where the conversation will be (`CreationProgress`,
 /// `SessionHeader` above its status), and a first run's prompt box at the bottom. While a first run's steps run, its prompt stays in
 /// the box, disabled; when they fail, it's enabled again with the text, and sending it retries, answering the failure's
 /// question (approving a new worker's protected files, trusting the project) in a dialog first. Once the session is live,

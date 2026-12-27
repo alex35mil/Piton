@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What a session that isn't live shows where its conversation will be, centered: its project, checkout, and item
 /// (`SessionHeader`) above a run's progress (the bar sweeping, and what the running step does), its failure (the error,
-/// Discard or Cancel, and Retry for a resume, which has no prompt box), a stopped session's Resume, or its worker's
+/// Discard or Cancel, and Retry for a resume, which has no prompt box), or its worker's
 /// deletion going on or failed (the error, Keep Worker, and Retry, which confirms again). A project that
 /// needs the user's trust isn't an error: it says so, and the button that asks is Review.
 struct CreationProgress: View {
@@ -31,14 +31,8 @@ struct CreationProgress: View {
                     .frame(maxWidth: 280)
             case .failed(let run, _, let error, let message):
                 failure(run: run, error: error, message: message)
-            case .stopped:
-                Text("Stopped. Resuming starts the agent again on this conversation.")
-                    .font(theme.typography.content())
-                    .foregroundStyle(theme.secondary)
-                    .multilineTextAlignment(.center)
-                Button("Resume") { request { try await store.resume(session.key) } }
-                    .buttonStyle(PitonButton(.filled))
-            case .live:
+            // Its conversation shows instead (`SessionView`).
+            case .live, .stopped:
                 PitonProgressBar(active: true).frame(maxWidth: 280)
             case .deleting:
                 Text("Deleting its worker\u{2026}")

@@ -32,6 +32,7 @@ final class DiagramBlockView: PlatformView, EmbeddedBlockView {
     private var diagram: MarkdownDiagram
     private var page: MarkdownDiagram.Page
     private let actions: Actions
+    var markedText: TextKitView? { nil }
 
     init(
         diagram: MarkdownDiagram, drawn: MermaidDiagram, page: MarkdownDiagram.Page, look: CodeBlockLook,

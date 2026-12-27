@@ -155,6 +155,8 @@ public final class Store {
     /// one (unwatch) for the same session, so a set would drop the newer screen's watch.
     private var watchers: [SessionKey: Int] = [:]
     private var watched: Dictionary<SessionKey, Int>.Keys { watchers.keys }
+    /// The watched sessions no pi runs: read from their files, whatever the session list says of them, until they're live.
+    private var stopped: Set<SessionKey> = []
     private var runner: Task<Void, Never>?
     private let diagnostics = Diagnostics()
     private var pathMonitor: NWPathMonitor?
@@ -448,11 +450,21 @@ public final class Store {
         }
     }
 
+    /// What a screen shows of a session: a live one's view as it changes, or a stopped one's conversation, read from its
+    /// file (one the session list doesn't have too: archived, or a pi file no session has).
+    public enum WatchKind: Sendable, Hashable {
+        case live, stopped
+    }
+
     /// A screen starts showing `session`. Balanced by `unwatch` when it goes away. A kept session shows its model at once
     /// and is caught up from it.
-    public func watch(_ session: SessionKey) {
+    public func watch(_ session: SessionKey, as kind: WatchKind = .live) {
         let count = watchers[session, default: 0]
         watchers[session] = count + 1
+        switch kind {
+        case .live: stopped.remove(session)
+        case .stopped: stopped.insert(session)
+        }
         let wasKept = kept.take(session)
         diagnostics.record(
             "watch.requested session=\(session) watchers=\(count + 1) kept=\(wasKept) connected=\(connection != nil)")
@@ -484,7 +496,8 @@ public final class Store {
         watchers[session] = nil
         contexts[session] = nil
         watchFailures[session] = nil
-        if models[session]?.resumePoint != nil {
+        // A stopped one's isn't kept: the next session list would say it isn't live.
+        if stopped.remove(session) == nil, models[session]?.resumePoint != nil {
             if let dropped = kept.keep(session) { models[dropped] = nil }
         } else {
             models[session] = nil
@@ -499,6 +512,7 @@ public final class Store {
     /// Forgets a session that ended or that the daemon refused, whoever was watching it.
     private func forget(_ session: SessionKey) {
         watchers[session] = nil
+        stopped.remove(session)
         models[session] = nil
         _ = kept.take(session)
         contexts[session] = nil
@@ -1636,6 +1650,35 @@ public final class Store {
         }
     }
 
+    /// The newest messages of any session, running or not, with every word of `query`.
+    public func searchSessions(_ query: String) async throws -> SearchResults {
+        try await read { try await $0.searchSessions(query) }
+    }
+
+    /// Where `text` is in the whole conversation of a watched session, oldest first.
+    public func find(_ session: SessionKey, text: String) async throws -> [FindMatch] {
+        try await read { try await $0.find(session, text: text) }
+    }
+
+    /// The item that shows `message` in a watched session's conversation; nil when it doesn't have it.
+    public func locate(_ session: SessionKey, _ message: MessageRef) async throws -> ItemID? {
+        try await read { try await $0.locate(session, message) }
+    }
+
+    /// Loads a watched session's conversation back to `item`, and returns once its model here has it; false when the
+    /// conversation doesn't go back to it, or no screen shows the session any more.
+    public func load(_ session: SessionKey, through item: ItemID) async throws -> Bool {
+        let has = { self.models[session]?.items.contains { $0.id == item } ?? false }
+        if has() { return true }
+        guard try await read({ try await $0.load(session, through: item) }) else { return false }
+        // The model with the pages comes after the reply, as every change does.
+        for _ in 0..<200 where watchers[session] != nil {
+            if has() { return true }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return has()
+    }
+
     /// A tool call's full output; throws when it can't be read.
     public func toolOutput(_ session: SessionKey, callID: String) async throws -> JSON {
         try await read { try await $0.toolOutput(session, callID: callID) }
@@ -1875,7 +1918,8 @@ public final class Store {
             // A chat's session is live through its chat's entry.
             let live = Set(
                 (list.sessions + list.chats.compactMap(\.session)).filter { $0.live != nil }.map(\.key))
-            for key in Array(watched) + kept.sessions where !live.contains(key) {
+            // One read from its file is let go the other way round: as it goes live.
+            for key in Array(watched) + kept.sessions where live.contains(key) == stopped.contains(key) {
                 forget(key)
             }
         case .session(let model):

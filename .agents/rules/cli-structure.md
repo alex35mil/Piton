@@ -11,7 +11,8 @@ every new file.
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
-  files, rotation, archive turns, models, and memory), `messages` (messages between agents: recipients, delivery state, batches,
+  files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
+  and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
   starts with, in `cli/seeds/`), `processes` (what a command or a pi started: its tree of processes, their memory, stopping
   them, and the ones that wouldn't end; `daemon/processes.rs` follows them and tells the user, `agent/processes.rs` is the
@@ -37,6 +38,9 @@ every new file.
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
   `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`. A thread (a session at the source)
   is a `session::SessionKind` derived from the record; its chat-side operations (memory, state) are the chats'.
+  Where one session's conversation is read from, its running pi or its file, is `daemon/conversation.rs`; `chats/history.rs`
+  goes on from it into a chat's earlier files. Searching: `search/`, `daemon/search.rs` (the files there are and whose, the
+  indexing thread, a result's place), `apps/search.rs`.
   Sessions an agent (a chat or a standalone session, `session::Starter`) starts: `session/started_by.rs` (who started a
   session), `config/model/tables/sessions.rs` (`max_working` and its pool, `WorkingCap`), `daemon/session_starts.rs`
   (resolving, counting working sessions against the cap, per-starter answers, creating),

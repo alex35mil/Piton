@@ -10,6 +10,7 @@ mod awake;
 mod chats;
 mod context;
 mod control;
+mod conversation;
 mod credentials;
 mod defaults;
 pub(crate) use defaults::SessionDefaults;
@@ -27,6 +28,7 @@ mod relations;
 mod restart;
 mod route;
 mod rpc;
+mod search;
 mod session_starts;
 mod socket;
 mod source_updates;
@@ -52,6 +54,7 @@ use tokio::{
 
 pub use self::{
     chats::{ChatEntry, ChatRequestError, ChatState},
+    conversation::Conversation,
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
     failed_starts::RetryRefusal,
@@ -70,6 +73,7 @@ pub use self::{
 };
 #[cfg(test)]
 pub use self::{
+    conversation::Match,
     credentials::{
         Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
         Listing as CredentialListing, Outcome as CredentialOutcome, Reply as CredentialReply,
@@ -79,6 +83,7 @@ pub use self::{
         Projects, TrackerState, WorkflowsState,
     },
     restart::Restarted,
+    search::{ResultPlace, SearchResult, SearchResults},
     worker_deletions::{
         DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
         SeenContents, SeenWorker, SessionFate, SessionNow,
@@ -158,6 +163,10 @@ pub struct Daemon {
     relay: reqwest::Client,
     /// What every session's pi and commands started (`processes`).
     processes: Arc<crate::processes::Registry>,
+    /// Searching every session (`search`): the files there are, and the thread that indexes them.
+    search: search::Search,
+    /// The chat Find last looked in: its earlier files' messages (`chats/history.rs`).
+    earlier_messages: chats::EarlierMessages,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -291,6 +300,8 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         notifier: Mutex::new(notifications::Notifier::default()),
         relay: crate::notifications::relay::client(),
         processes: Arc::default(),
+        search: search::Search::default(),
+        earlier_messages: chats::EarlierMessages::default(),
     });
     daemon.follow_processes();
     daemon.load_deletions()?;
@@ -301,6 +312,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.ensure_listed_chats();
     daemon.failed_starts_at_start(interrupted);
     daemon.continue_deletions();
+    daemon.start_indexing();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(logging_expiry(daemon.clone()));

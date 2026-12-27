@@ -18,13 +18,15 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     app belongs to (`Instance`: the installed one or Piton Dev, with its socket and the app's own folders).
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
     `Changes`, `Incoming`, `Questions`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Files`, `Chats`,
-    `Notifications`). They mirror the daemon's
+    `Notifications`, `SessionSearch`). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`,
     `Explorer/` (a session's checkout as trees, and its state): each feature's models.
     A question as the user answers it (its rows, steps, and highlighted row) is `Sessions/OpenQuestion`,
     over what's filled in, `Sessions/QuestionForm`; PitonUI's `Session/QuestionCard` draws every question, with
     `QuestionCardModel` (its keys, timing, and sending), `QuestionContent`, and `QuestionRows`.
+  - `Search/`: Find in a conversation (`ConversationFind`: its text, matches, and the current one) and where a search's
+    matches are in a text (`TextMatcher`).
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
     (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,
     registering, the system's notification center). What only an app delegate hears is each app target's
@@ -40,6 +42,9 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     view, `InspectorFrame` every kind shares, and each kind's content), `Explorer/` (the panel, its keys, and its menu entries), `Chats/` (a chat's sidebar row and its
     parent group, the chat's screen and its history's dividers, the memory editor, the floating chat): the feature folders, matching PitonKit's where both packages have the feature.
     A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own.
+  - `Search/`: the find bar over a conversation (`FindBar`, with `FindBarModel`: asking the host, and what the list marks)
+    and the picker over every session's messages (`SearchPicker`). Marking a text view's matches is the text component's
+    (`Components/MatchMarks`).
   - `Session/ConversationList/`: the conversation history, drawn in AppKit and UIKit (below). At its root, what both
     platforms share, one concept per file: `ConversationList` (the SwiftUI view `SessionView` hosts),
     `ConversationListController` (the list's rows, heights, and place, over either platform's view through
@@ -47,7 +52,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     of one kind, by part), `RowContext` (the rows' own state), `RowNode` (a row as a tree of
     parts), `RowBuilder` (the dispatch from a row to its tree, and parts several kinds share) with one extension file
     per kind of row (`MessageRows`, `ToolRows`, `HistoryRows`, `TailRows`), `RowPlacer` (placing a tree at a width),
-    `TextMeasurer`, `RowLayout`, `RowStyle` (the theme's fonts and colors for rows), `RowSurface` and `RowMeasures`
+    `TextMeasurer`, `RowLayout`, `RowMatches` (what a search marks in the rows), `RowStyle` (the theme's fonts and colors for rows), `RowSurface` and `RowMeasures`
     (the theme's shapes and the badges', banners', image strips', and buttons' measurements), and `Symbols`. `macOS/`
     holds the AppKit list and row views (`ConversationTable`, `MessageRowView`, `RowTextView`, `RowLineView`,
     `RowControls`); `iOS/` the UIKit ones (`ConversationCollection` with its `RowStackLayout`, and the same row views by

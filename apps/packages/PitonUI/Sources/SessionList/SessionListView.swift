@@ -108,6 +108,10 @@ struct SessionListView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: theme.space.xs) {
+                        Button("Search Sessions", systemImage: "magnifyingglass") {
+                            actions.perform(.searchSessions, on: Self.path)
+                        }
+                        .disabled(!actions.canRun(.searchSessions, on: Self.path))
                         // The palette without a keyboard.
                         Button("Command Palette", systemImage: "command") {
                             actions.perform(.openCommandPalette, on: Self.path)
@@ -165,7 +169,7 @@ struct SessionListView: View {
                     case .session(let key)?: .session(key)
                     case .chat(let chat)?: .chat(chat)
                     case .newSession(let prompt)?: .draft(prompt.id)
-                    case nil: nil
+                    case .past?, nil: nil
                     }
                 },
                 set: { key in

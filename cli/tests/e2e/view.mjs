@@ -1853,6 +1853,176 @@ const tests = {
         c.close();
     },
 
+    async "search: every session's messages; a stopped session is read, and its result opened, without starting it"(ctx) {
+        const c = viewClient(ctx, "phone");
+        const key = await settled(c, ctx.ws, { prompt: "How do we get signing past the firewall?", title: "Signing" });
+        for (const text of ["Firewall **sign**ing again", "something else"]) {
+            await c.req("session.send", { session: key, message_id: text, text });
+            await c.wait(() => c.model(key).state?.status === "idle" && c.model(key).items.some((i) => i.type === "user" && JSON.stringify(i.content).includes(text)), 20000);
+        }
+        // The user's messages alone: the faux model may repeat them.
+        const search = async (client, query, count) => {
+            let found;
+            for (let i = 0; i < 200; i++) {
+                found = await client.req("sessions.search", { query });
+                const results = found.results.filter((r) => r.role === "user");
+                if (results.length === count) return { ...found, results };
+                await sleep(100);
+            }
+            assert.fail(`${query}: expected ${count} results: ${JSON.stringify(found)}`);
+        };
+        // Every word, in any order, each a word's start, the newest first; Markdown's marks aren't in the way.
+        const { results, words } = await search(c, "signing fire", 2);
+        assert.deepEqual(words, ["signing", "fire"]);
+        assert.deepEqual(results.map((r) => r.text), ["Firewall signing again", "How do we get signing past the firewall?"]);
+        for (const result of results) {
+            assert.deepEqual([result.session, result.place, result.title, result.project], [key, { kind: "session" }, "Signing", ctx.ws]);
+        }
+        // Find takes the text as typed, in the running session's whole conversation.
+        const live = await c.req("conversation.find", { session: key, text: "FIREWALL SIGNING" });
+        const liveItems = c.model(key).items.filter((i) => live.matches.some((m) => m.item === i.id && m.count === 1));
+        assert.ok(liveItems.some((i) => i.type === "user"), JSON.stringify(live));
+        assert.deepEqual((await c.req("conversation.find", { session: key, text: "no such text" })).matches, []);
+
+        await c.req("session.stop", { session: key });
+        const state = async (client) => (await client.req("sessions.list")).sessions.find((s) => s.key === key)?.state;
+        for (let i = 0; i < 200 && (await state(c)) !== "stopped"; i++) await sleep(50);
+        c.close();
+
+        // Stopped: watched from its file, a page at a time, with nothing to follow.
+        const d = viewClient(ctx, "mac");
+        const [, oldest] = (await search(d, "signing firewall", 2)).results;
+        await d.req("session.watch", { session: key, limit: 1 });
+        const snap = await d.wait((m) => m.type === "snapshot" && m.session === key);
+        assert.equal(snap.state, null);
+        assert.equal(snap.has_more, true);
+        const { item } = await d.req("conversation.locate", { session: key, role: oldest.role, at: oldest.at });
+        const page = await d.req("conversation.history", { session: key, before: snap.items[0].id, limit: 50 });
+        assert.match(JSON.stringify(page.items.find((i) => i.id === item).content), /signing past the firewall/);
+        const stopped = await d.req("conversation.find", { session: key, text: "past the fire" });
+        assert.ok(stopped.matches.some((m) => m.item === item && m.count === 1), JSON.stringify(stopped));
+        assert.equal((await d.req("conversation.locate", { session: key, role: "user", at: 1 })).item, null);
+        // Watched again with its copy: nothing changed.
+        await d.req("session.watch", { session: key, from: { view: snap.view, seq: snap.seq } });
+        assert.deepEqual((await d.wait((m) => m.type === "catch_up" && m.session === key)).items, []);
+        assert.equal(await state(d), "stopped", "looking at it starts nothing");
+
+        // A pi file no record has, in the folder of a worker deleted since.
+        const gone = join(ctx.root, "ws.workers", "fix-login");
+        const folder = join(ctx.dir, "agent", "sessions", `--${gone.slice(1).replaceAll("/", "-")}--`);
+        mkdirSync(folder, { recursive: true });
+        const file = join(folder, "old.jsonl");
+        const lines = [
+            { type: "session", version: 3, id: "old", cwd: gone },
+            { type: "message", id: "1", parentId: null, message: { role: "user", timestamp: 1700000000000, content: "The zeppelin decision" } },
+        ];
+        writeFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
+        // Every file is compared again some seconds after the last time.
+        const [left] = (await search(d, "zeppelin", 1)).results;
+        assert.deepEqual([left.place, left.title, left.project], [{ kind: "file", file, resumable: false }, "The zeppelin decision", ctx.ws]);
+        await d.req("session.watch", { session: left.session });
+        const read = await d.wait((m) => m.type === "snapshot" && m.session === left.session);
+        assert.equal(read.items[0].content, "The zeppelin decision");
+
+        // Deleted: gone from the results at once.
+        await d.req("session.delete", { session: key });
+        assert.deepEqual((await d.req("sessions.search", { query: "signing" })).results, []);
+        d.close();
+    },
+
+    async "search in a chat: its earlier files' messages are found and paged to, stopped and running"(ctx) {
+        mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
+        writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[sessions.defaults]\nruntime = "host"\n');
+        // An Epic's chat: it runs on the host by the project's default, in a worker cut from the origin.
+        const git = (...args) => execFileSync("git", args, { stdio: "pipe" });
+        const origin = join(ctx.dir, "origin.git");
+        git("init", "-q", "--bare", "-b", "main", origin);
+        git("-C", ctx.ws, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+        git("-C", ctx.ws, "remote", "add", "origin", origin);
+        git("-C", ctx.ws, "push", "-q", "-u", "origin", "main");
+        git("-C", ctx.ws, "remote", "set-head", "origin", "main");
+        let c = viewClient(ctx, "mac");
+        const recorder = await settled(c, ctx.ws, { prompt: "env" });
+        const call = c.model(recorder).items.find((i) => i.type === "tool");
+        const { token, relay } = JSON.parse((await c.req("session.tool_output", { session: recorder, call_id: call.call_id })).content[0].text);
+        const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
+        const recorded = await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            directory: join(ctx.ws, ".piton/.local/epics/40-e"),
+            owner: { kind: "tracked", item },
+            shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+            workflow: { kind: "epic" },
+        });
+        assert.equal(recorded.type, "relations", JSON.stringify(recorded));
+        const scope = { kind: "parent", source: ctx.ws, item };
+        const { chat } = await c.req("chat.open", { scope });
+        const session = async (state) => {
+            for (let i = 0; i < 400; i++) {
+                const { session } = await c.req("chat.open", { scope });
+                if (session?.state === state && (state !== "live" || session.status === "idle")) return session.key;
+                await sleep(50);
+            }
+            assert.fail(`the chat isn't ${state}`);
+        };
+        await c.req("chat.send", { chat, message_id: "a", text: "The zeppelin after" });
+        const key = await session("live");
+        await c.req("chat.stop", { chat });
+        await session("stopped");
+        c.close();
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+
+        // An earlier file of the chat's, put in while the daemon is away: only sandboxed chats rotate.
+        const folder = join(ctx.dir, "agent", "sessions", `--${ctx.ws.slice(1).replaceAll("/", "-")}--`);
+        mkdirSync(folder, { recursive: true });
+        const file = join(folder, "earlier.jsonl");
+        const lines = [
+            { type: "session", version: 3, id: "earlier", cwd: ctx.ws },
+            { type: "message", id: "1", parentId: null, message: { role: "user", timestamp: 1700000000000, content: "The zeppelin before" } },
+        ];
+        writeFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
+        execFileSync("sqlite3", [
+            join(ctx.state, "piton.db"),
+            `UPDATE chat_links SET position = position + 1, reason = 'pi' WHERE chat = ${chat};
+             INSERT INTO chat_links (chat, position, file, started_at, last_message_at, ended_at, indexed)
+             VALUES (${chat}, 0, '${file}', 1700000000000, 1700000000000, 1700000000000, 1);`,
+        ]);
+        ctx.daemon = await startDaemon(ctx);
+        c = viewClient(ctx, "mac");
+
+        // Both files are the one chat's: each result is an item its pages have.
+        const check = async (when) => {
+            let found = [];
+            for (let i = 0; i < 200 && found.length !== 2; i++) {
+                found = (await c.req("sessions.search", { query: "zeppelin" })).results.filter((r) => r.role === "user");
+                await sleep(50);
+            }
+            assert.deepEqual(found.map((r) => r.text), ["The zeppelin after", "The zeppelin before"], when);
+            assert.deepEqual(found.map((r) => r.session), [key, key], when);
+            const from = c.lines.length;
+            await c.req("session.watch", { session: key });
+            let page = await c.wait((m) => m.type === "snapshot" && m.session === key && c.lines.indexOf(m) >= from);
+            const items = [...page.items];
+            while (page.has_more) {
+                page = await c.req("conversation.history", { session: key, before: items[0].id, limit: 50 });
+                items.unshift(...page.items);
+            }
+            const { matches } = await c.req("conversation.find", { session: key, text: "the zeppelin" });
+            for (const result of found) {
+                const { item } = await c.req("conversation.locate", { session: key, role: result.role, at: result.at });
+                assert.ok(matches.some((m) => m.item === item), `${when}: ${JSON.stringify([result, item, matches])}`);
+                assert.ok(JSON.stringify(items.find((i) => i.id === item)?.content)?.includes(result.text), when);
+            }
+            await c.req("session.unwatch", { session: key });
+        };
+        await check("stopped");
+        assert.equal(await session("stopped"), key, "reading it starts nothing");
+        await c.req("chat.send", { chat, message_id: "b", text: "again" });
+        await session("live");
+        await check("running");
+        c.close();
+    },
+
     async "keep-awake: held while sessions live (idle too), toggled from the view"(ctx) {
         const c = viewClient(ctx, "mac");
         await c.req("sessions.subscribe");

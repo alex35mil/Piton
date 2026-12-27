@@ -19,7 +19,7 @@ public struct AppCommands: Commands {
         .startSessionFromTrackerInCurrentProject,
         .renameSession, .markSessionUnread, .compactContext, .restartSession, .stopSession,
         .showSessionActions, .openFiles, .openChanges, .openCommandPalette, .switchSession,
-        .selectNextSession, .selectPreviousSession,
+        .selectNextSession, .selectPreviousSession, .searchSessions, .findInSession, .findNext, .findPrevious,
     ]
 
     public var body: some Commands {
@@ -35,6 +35,11 @@ public struct AppCommands: Commands {
             item(.stopSession)
             item(.showSessionActions)
         }
+        CommandGroup(after: .textEditing) {
+            item(.findInSession)
+            item(.findNext)
+            item(.findPrevious)
+        }
         CommandGroup(after: .toolbar) {
             item(.openFiles)
             item(.openChanges)
@@ -42,6 +47,7 @@ public struct AppCommands: Commands {
         }
         CommandMenu("Go") {
             item(.switchSession)
+            item(.searchSessions)
             item(.selectNextSession)
             item(.selectPreviousSession)
         }

@@ -376,7 +376,7 @@ public enum KeymapIssue: Sendable, Hashable {
     case outsideContext
     /// Its first chord is the system's on this device: the app never sees it. Not bound.
     case systemKey
-    /// Its first chord is a standard command's (`name`: Find Previous, Copy), which this binding takes over; removing
+    /// Its first chord is a standard command's (`name`: Minimize, Copy), which this binding takes over; removing
     /// it gives the key back. Bound.
     case takesStandard(String)
     /// Its first chord has no ⌘, ⌃, or ⌥ in a context that holds text, and the field uses it (`FieldUse`). Not bound.
@@ -513,12 +513,16 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.delete, [.shift, .command])), .action(.stopSession)),
             (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
+            // Find is this conversation's; with ⇧, every session's. In the prompt box ⇧⌘G is its gates.
+            (KeySequence(KeyChord(.f, [.command])), .action(.findInSession)),
+            (KeySequence(KeyChord(.f, [.shift, .command])), .action(.searchSessions)),
+            (KeySequence(KeyChord(.g, [.command])), .action(.findNext)),
+            (KeySequence(KeyChord(.g, [.shift, .command])), .action(.findPrevious)),
             // As ⌘K in a picker lists the selected row's actions.
             (KeySequence(KeyChord(.k, [.command])), .action(.showSessionActions)),
             (KeySequence(KeyChord(.j, [.command])), .action(.openFloatingChat)),
             (KeySequence(KeyChord(.a, [.shift, .command])), .action(.openAssistant)),
-            // The explorer, on the checkout's files or its changes. ⌘E is also macOS's Use Selection for Find, which has no
-            // use without a find bar.
+            // The explorer, on the checkout's files or its changes.
             (KeySequence(KeyChord(.e, [.command])), .action(.openFiles)),
             (KeySequence(KeyChord(.d, [.command])), .action(.openChanges)),
             // Workstream Chat has no key: the Assistant binds one for the user when asked.
@@ -551,6 +555,14 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.b, [.option, .command])), .action(.scrollToBottom)),
                 // Only while the session asks something: otherwise ⇥ is the box's.
                 (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
+            ]),
+        // A conversation opens at its end, so ↩ goes up from there, as a terminal's find does.
+        KeymapBlock(
+            context: [.conversation, .findBar],
+            values: [
+                (KeySequence(KeyChord(.return)), .action(.findPrevious)),
+                (KeySequence(KeyChord(.return, [.shift])), .action(.findNext)),
+                (KeySequence(KeyChord(.escape)), .action(.closeFind)),
             ]),
         // The question's, while it has the keys. The ones that type (digits, R, D) only while none of its fields is typed
         // in; there, ↩ and ⇧↩ are the prompt box's below, so a text is sent and broken the same way in both.
@@ -672,6 +684,9 @@ public struct Keymap: Sendable, Hashable {
         KeymapBlock(
             context: [.picker, .sessionActionPicker],
             values: [(KeySequence(KeyChord(.return)), .every(.action(.runSessionAction)))]),
+        KeymapBlock(
+            context: [.picker, .searchPicker],
+            values: [(KeySequence(KeyChord(.return)), .every(.action(.openSearchResult)))]),
         // What takes the whole window, a context for each kind (`SessionInspector.Actions`): Esc goes back to the session, ⇥
         // toggles its view. ⌘W closes it and ⌘C copies what it shows too, in the window's key handling before the keymap
         // (they're the window and Edit menus').

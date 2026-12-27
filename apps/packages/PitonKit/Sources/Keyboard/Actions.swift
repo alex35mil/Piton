@@ -14,6 +14,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case prompt
     /// Only while composing a session that doesn't exist yet. A failed first run already has a session.
     case newSessionPrompt = "new_session_prompt"
+    /// The find bar over a conversation, while its field has the focus.
+    case findBar = "find_bar"
     /// The question a session asks, while it has the keys instead of the prompt box (`ActionHandler.answering`).
     case question
     /// The question's rows, while no text field in it is being typed in: keys that type run here.
@@ -37,6 +39,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case commandPalette = "command_palette"
     /// The session action picker (⌘K): what can be done to the session or chat in front.
     case sessionActionPicker = "session_action_picker"
+    /// The search picker (⇧⌘F): the messages of every session.
+    case searchPicker = "search_picker"
     /// The floating chat, while it's the screen in front: inside it, the conversation and the box take their own keys
     /// too (the window puts it under them on the focus path).
     case floatingChat = "floating_chat"
@@ -56,9 +60,11 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
         case .newSessionPrompt: .prompt
+        case .findBar: .conversation
         case .question: .conversation
         case .questionRows: .question
-        case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker:
+        case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker,
+            .searchPicker:
             .picker
         }
     }
@@ -79,8 +85,9 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .app, .sessionList, .conversation, .prompt, .newSessionPrompt, .floatingChat: .prompt
         // A reason, a pattern.
         case .question: .here
+        case .findBar: .here
         case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
-            .sessionActionPicker:
+            .sessionActionPicker, .searchPicker:
             .here
         // Its letters and digits are answers.
         case .questionRows: .nowhere
@@ -109,7 +116,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .conversation: true
         // Its search field has focus.
         case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
-            .sessionActionPicker:
+            .sessionActionPicker, .searchPicker, .findBar:
             true
         // The box's text.
         case .prompt, .newSessionPrompt: true
@@ -148,6 +155,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .picker: "Pickers"
         case .prompt: "Prompt box"
         case .newSessionPrompt: "New session prompt"
+        case .findBar: "Find bar"
         case .question: "Question"
         case .questionRows: "Question rows"
         case .diagram: "Diagram"
@@ -159,6 +167,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .workerPicker: "Worker picker"
         case .commandPalette: "Command palette"
         case .sessionActionPicker: "Session action picker"
+        case .searchPicker: "Search picker"
         case .floatingChat: "Floating chat"
         }
     }
@@ -268,6 +277,15 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case openCommandPalette = "app.open_command_palette"
     /// The session picker: the chats, live sessions, and drafts, the unread ones first (`Store.switchable`).
     case switchSession = "app.switch_session"
+    /// The search picker: the messages of every session and chat, running or not, in every project.
+    case searchSessions = "app.search_sessions"
+    /// The find bar over the conversation in front, its text selected when it's open already.
+    case findInSession = "app.find_in_session"
+    /// The match after the current one, or before it, wrapping.
+    case findNext = "app.find_next"
+    case findPrevious = "app.find_previous"
+    /// Closes the find bar.
+    case closeFind = "find_bar.close"
     /// The session action picker: what can be done to the session or chat in front (the floating chat's, else the
     /// selected one), as its menu lists it.
     case showSessionActions = "app.show_session_actions"
@@ -338,6 +356,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     case runCommand = "command_palette.run_command"
     /// The session action picker's row: runs its action.
     case runSessionAction = "session_action_picker.run_action"
+    /// The search picker's row: shows its message in its session.
+    case openSearchResult = "search_picker.open_result"
     /// The prompt box's model control, opened on its overview (each agent's model and level, the profiles).
     case openModels = "prompt.open_models"
     /// The prompt box's gates control, opened: a switch per workflow gate.
@@ -472,6 +492,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .openChanges: "Changes"
         case .openCommandPalette: "Command Palette"
         case .switchSession: "Switch Session…"
+        case .searchSessions: "Search Sessions…"
+        case .findInSession: "Find in Session…"
+        case .findNext: "Find Next"
+        case .findPrevious: "Find Previous"
+        case .closeFind: "Close Find"
         case .showSessionActions: "Session Actions…"
         case .selectNextSession: "Next Session"
         case .selectPreviousSession: "Previous Session"
@@ -507,6 +532,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .openPromptInWorker: "Empty Prompt Here"
         case .runCommand: "Run Command"
         case .runSessionAction: "Run Action"
+        case .openSearchResult: "Open Result"
         case .openGates: "Gates…"
         case .openModels: "Models…"
         case .changeModel: "Change Model…"
@@ -592,7 +618,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openAssistant,
             .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
-            .openCommandPalette, .switchSession, .selectNextSession,
+            .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
+            .openSearchResult, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
             .showSession, .chooseProject,
             .openPromptInNewWorker,
@@ -643,7 +670,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openAssistant,
             .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
-            .openCommandPalette, .switchSession, .selectNextSession,
+            .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
+            .openSearchResult, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
             .showSession, .openTrackerPromptInNewWorker,
             .selectNextTab,
@@ -684,7 +712,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .copyFolderName, .startItemSession,
             .editItemPrompt, .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink,
             .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker, .openPromptInWorker, .runCommand,
-            .runSessionAction:
+            .runSessionAction, .openSearchResult:
             .entry
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
@@ -694,7 +722,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openProjectChat,
             .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow, .refreshCredentials,
             .openCommandPalette,
-            .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
+            .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
+            .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
             .selectImages,
             .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
@@ -722,7 +751,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         switch self {
         case .editLastQueued, .cancelEdit, .openFolder, .closeFolder, .selectParentFolder, .selectNextTab,
             .selectPreviousTab, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
-            .scrollQuestionUp, .scrollQuestionDown:
+            .scrollQuestionUp, .scrollQuestionDown, .closeFind:
             true
         case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
@@ -732,7 +761,8 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openAssistant,
             .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
             .refreshCredentials,
-            .openCommandPalette, .switchSession, .selectNextSession,
+            .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious,
+            .openSearchResult, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
             .showSession, .chooseProject,
             .openPromptInNewWorker,
@@ -768,7 +798,7 @@ public enum ChordOwner: Sendable, Hashable {
     /// Never on the Mac: a shortcut macOS or another app holds never reaches the recorder, and one that reaches it is
     /// free, whatever macOS's defaults are.
     case system
-    /// A standard command the app's menus or text editing give it (⇧⌘G Find Previous, ⌘C Copy). On the Mac the
+    /// A standard command the app's menus or text editing give it (⌘M Minimize, ⌘C Copy). On the Mac the
     /// app's key handler sees every key first, so a binding takes the key over; without one, the command has it again.
     case standard(String)
 }
@@ -806,9 +836,7 @@ private struct ChordTables: Sendable {
         macMenus = [
             KeyChord(.q, cmd): "Quit", KeyChord(.h, cmd): "Hide", KeyChord(.h, [.option, .command]): "Hide Others",
             KeyChord(.comma, cmd): "Settings", KeyChord(.w, cmd): "Close", KeyChord(.m, cmd): "Minimize",
-            KeyChord(.f, [.control, .command]): "Full Screen", KeyChord(.f, cmd): "Find",
-            KeyChord(.g, cmd): "Find Next", KeyChord(.g, shiftCmd): "Find Previous",
-            KeyChord(.e, cmd): "Use Selection for Find",
+            KeyChord(.f, [.control, .command]): "Full Screen",
         ]
         mobileSystem = [
             KeyChord(.h, cmd), KeyChord(.space, cmd), KeyChord(.tab, cmd), KeyChord(.digit3, shiftCmd),

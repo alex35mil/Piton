@@ -21,6 +21,8 @@ final class ConversationListController: GlidingScroll {
     private var layouts: RowLayouts?
     /// The column: where the rows' content starts across the list, and how wide it is.
     private var column = ConversationColumn.unbounded
+    /// The matches its rows mark.
+    private var matches: RowMatches?
     /// The room the prompt box covers at the bottom, once it's measured: a new view's box is measured after the list may
     /// have its frame (iOS's return), and its first height isn't the box growing.
     private var boxRoom: CGFloat?
@@ -176,6 +178,32 @@ final class ConversationListController: GlidingScroll {
         noteHeights([row])
         reload([row])
         restore(kept)
+    }
+
+    /// Marks `new` in the rows, and goes to its current match when it's asked for again (`visits`).
+    func mark(_ new: RowMatches?) {
+        guard new != matches else { return }
+        let old = matches
+        matches = new
+        let drawn = IndexSet(visibleRows(margin: view.visible.height).filter(view.isDrawn))
+        if !drawn.isEmpty { reload(drawn) }
+        if let new, new.visits != old?.visits { showCurrent(new) }
+    }
+
+    /// Scrolls to the current match: a third down the visible height, unless it shows already, clear of the find bar.
+    private func showCurrent(_ matches: RowMatches) {
+        guard let place = matches.current, let row = index[.entry(place.item)] else { return }
+        var offset: CGFloat = 0
+        if case .framed = framing {
+            let kept = keeping()
+            measure(around: row)
+            noteHeights([row])
+            restore(kept)
+            offset = layouts?.top(of: place.index, matches.matcher, in: rows[row], width: width) ?? 0
+            let shown = view.top(of: row) + offset - view.visible.minY
+            guard shown < FindBar.room(style.theme) || shown > visibleHeight - style.space.xl * 2 else { return }
+        }
+        handle(.move(.place(ReadingSpot(entry: place.item, offset: offset - visibleHeight / 3))))
     }
 
     /// The column moved or changed width, or the prompt box's room changed (nil: not measured yet).
@@ -411,7 +439,7 @@ final class ConversationListController: GlidingScroll {
         }
         return RowDrawing(
             row: item, parts: layout.parts, leading: column.leading + style.space.l, style: style,
-            context: layouts.context)
+            marks: matches?.marks(in: item, style: style), context: layouts.context)
     }
 
     // MARK: Heights
@@ -618,6 +646,8 @@ struct RowDrawing {
     let parts: [PlacedPart]
     let leading: CGFloat
     let style: RowStyle
+    /// What a search found in its texts.
+    let marks: MatchMarks?
     let context: RowContext
 }
 

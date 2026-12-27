@@ -230,6 +230,74 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
     #expect(actions.floating == nil, "it closes")
 }
 
+private func result(_ place: SearchResult.Place) -> SearchResult {
+    SearchResult(
+        session: 7, place: place, title: "Test builds", project: "/p/app",
+        message: MessageRef(role: .user, at: 5), text: "signing past the firewall")
+}
+
+/// A search's result opens where its session is, read from its file when no agent runs it: nothing starts. One the list
+/// doesn't have opens as itself.
+@MainActor
+@Test func aSearchResultOpensItsSession() throws {
+    let actions = handler()
+    actions.store.sessions = [try stoppedSession()]
+    actions.floating = 9
+    actions.open(result(.session), words: ["sign"])
+    #expect(actions.selected == .session(7))
+    #expect(actions.floating == nil)
+    #expect(actions.watched == WatchedConversation(session: 7, kind: .stopped))
+    actions.store.sessions = [try liveSession(.idle)]
+    #expect(actions.watched == WatchedConversation(session: 7, kind: .live))
+    actions.store.sessions = []
+    #expect(actions.watched == nil)
+    actions.open(result(.chat(3)), words: [])
+    #expect(actions.selected == .chat(3))
+    actions.open(result(.archived), words: [])
+    guard case .past(let past)? = actions.selected else {
+        Issue.record("expected a past conversation, got \(String(describing: actions.selected))")
+        return
+    }
+    #expect(past.stopped == .archived && past.title == "Test builds")
+    #expect(actions.watched == WatchedConversation(session: 7, kind: .stopped))
+    #expect(actions.selectedSession == nil && actions.shownProject == "/p/app")
+    #expect(SessionMenu.entries(for: .session(7), actions: actions).isEmpty, "it can only be read")
+    actions.open(result(.file("/s/a.jsonl", resumable: true)), words: [])
+    #expect(actions.selected != .past(past))
+}
+
+/// Find is the conversation's in front: a stopped session's too, not a screen's without one. Its bar goes with its
+/// conversation, and the keys for its matches need some.
+@MainActor
+@Test func findIsTheConversationsInFront() throws {
+    let actions = handler()
+    #expect(!actions.canRun(.findInSession), "nothing selected")
+    actions.store.sessions = [try stoppedSession()]
+    actions.select(7)
+    #expect(actions.press(KeyChord(.f, [.command])) == .run(.findInSession))
+    let finder = actions.finder(7)
+    #expect(finder.isOpen && actions.finding)
+    #expect(!actions.canRun(.findNext) && !actions.canRun(.findPrevious), "no matches yet")
+    let focus = finder.focusRequests
+    actions.perform(.findInSession)
+    #expect(finder.focusRequests == focus + 1, "again: the field takes the keys back")
+    actions.inspect(diagram)
+    #expect(!actions.canRun(.findInSession), "covered")
+    actions.inspector = nil
+    actions.focused = .findBar
+    #expect(actions.press(KeyChord(.escape)) == .run(.closeFind))
+    #expect(!finder.isOpen)
+    actions.perform(.findInSession)
+    actions.selected = nil
+    #expect(!finder.isOpen, "left with its conversation")
+    #expect(actions.finder(7) !== finder)
+    actions.store.chats = [
+        ChatEntry(chat: 3, scope: .project(source: "/p/app"), name: "app", session: try stoppedSession())
+    ]
+    actions.floating = 3
+    #expect(actions.canRun(.findInSession, on: [.app]), "the floating chat's")
+}
+
 /// The session action picker opens on what's in front: the floating chat, else the selected session or chat; a new
 /// session's prompt and no selection have none. ↩ closes it and runs the row's action.
 @MainActor

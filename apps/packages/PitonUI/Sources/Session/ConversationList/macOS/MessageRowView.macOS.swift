@@ -52,7 +52,9 @@
             cards = []
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            draw(parts, in: self, offset: CGPoint(x: leading, y: 0), style: style, context: context)
+            draw(
+                parts, in: self, offset: CGPoint(x: leading, y: 0), style: style, marks: drawing.marks,
+                context: context)
             CATransaction.commit()
             surfaces.end { $0.show(nil, corner: .l, style: style, fill: .clear, border: nil) }
             texts.end { $0.isHidden = true }
@@ -67,7 +69,8 @@
         }
 
         private func draw(
-            _ parts: [PlacedPart], in parent: NSView, offset: CGPoint, style: RowStyle, context: RowContext
+            _ parts: [PlacedPart], in parent: NSView, offset: CGPoint, style: RowStyle, marks: MatchMarks?,
+            context: RowContext
         ) {
             let at = { (rect: CGRect) in rect.offsetBy(dx: offset.x, dy: offset.y) }
             for part in parts {
@@ -129,7 +132,7 @@
                         parent.addSubview($0)
                     }
                     view.isHidden = false
-                    view.show(text, frame: at(rect), linkColor: style.accent)
+                    view.show(text, frame: at(rect), linkColor: style.accent, marks: marks)
                 case .line(let id, let items, let rect, let tap, let tooltip):
                     let view = lines.take(id) {
                         RowLineView()
@@ -150,7 +153,7 @@
                     view.isHidden = false
                     view.frame = at(rect)
                     view.document.frame = CGRect(x: 0, y: 0, width: rect.width, height: content)
-                    draw(inner, in: view.document, offset: .zero, style: style, context: context)
+                    draw(inner, in: view.document, offset: .zero, style: style, marks: marks, context: context)
                 case .images(let id, let sources, let rect):
                     let view = images.take(id) {
                         RowImagesView()

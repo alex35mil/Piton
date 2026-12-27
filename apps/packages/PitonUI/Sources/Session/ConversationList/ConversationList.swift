@@ -17,6 +17,8 @@ struct ConversationList: View {
     let bottomInset: CGFloat?
     /// The ↓ button and the keyboard's moves: each new value is handled once.
     let command: ConversationListCommand?
+    /// What a search marks in it.
+    let matches: RowMatches?
     /// The queue's and pending messages' actions, as the prompt box keeps them.
     let queue: QueueRowActions
     let report: (ConversationListReport) -> Void
@@ -34,7 +36,7 @@ struct ConversationList: View {
                 store: store, session: session, images: images, rows: rows,
                 view: store.models[session]?.resumePoint?.view, hasMore: store.models[session]?.hasMore,
                 style: RowStyle.cached(theme: theme, typography: typography), column: column,
-                bottomInset: bottomInset, command: command, cache: cache ?? ConversationRowCache(),
+                bottomInset: bottomInset, command: command, matches: matches, cache: cache ?? ConversationRowCache(),
                 actions: actions, viewer: viewer, openInspector: openInspector, queue: queue, report: report))
     }
 
@@ -82,6 +84,7 @@ private struct ListInputs {
     let column: ConversationColumn
     let bottomInset: CGFloat?
     let command: ConversationListCommand?
+    let matches: RowMatches?
     let cache: ConversationRowCache
     let actions: ActionHandler
     let viewer: ImageViewerModel?
@@ -212,6 +215,8 @@ private final class ListCoordinator {
             self.command = command.count
             list.handle(command.event)
         }
+        // After its rows and a session's start: a result opens at its message.
+        list.mark(inputs.matches)
     }
 
     /// The window's and the session's actions, as they are now.

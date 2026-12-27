@@ -18,6 +18,7 @@ public final class ActionHandler {
             questionFocus = questionFocus.filter { $0.modal != nil }
             if let explorer, explorer.model.session != selection { self.explorer = nil }
             if let inspector, !inspector.belongs(to: selection) { self.inspector = nil }
+            pruneFinders()
         }
     }
     /// The Inspector over the whole window, while one is open: one part of the selected session, looked into on its own
@@ -83,7 +84,9 @@ public final class ActionHandler {
     /// The chat whose memory editor is open.
     var editingMemory: ChatEntry?
     /// The floating chat over the window, while it's open: the chat it shows.
-    var floating: ChatID?
+    var floating: ChatID? {
+        didSet { if floating != oldValue { pruneFinders() } }
+    }
     /// The dialog over the whole window, while one is open (`.modalDialog` draws it).
     var dialog: ModalDialog?
     /// A select's open menu, over the whole window (`.windowMenu` draws it).
@@ -111,6 +114,10 @@ public final class ActionHandler {
     var palette: [KeymapContext]?
     /// The session picker (⌘T) is open.
     var switchingSession = false
+    /// The search picker (⇧⌘F) is open.
+    var searchingSessions = false
+    /// Find in each conversation on screen, made when one is first asked for: gone once its conversation is.
+    @ObservationIgnored private var finders: [SessionKey: FindBarModel] = [:]
     /// The session action picker (⌘K), while it's open: the session or chat it acts on.
     var choosingSessionAction: SessionMenuTarget?
     /// The innermost context keyboard focus is in (`app` when it's in none).
@@ -216,7 +223,72 @@ public final class ActionHandler {
         switch selected {
         case .session(let key): key
         case .chat(let chat): store.chat(chat)?.session?.key
+        case .past(let past): past.session
         case .newSession, nil: nil
+        }
+    }
+
+    /// What the window watches: the selected session's conversation, while it has one to show.
+    var watched: WatchedConversation? {
+        if case .past(let past) = selected { return WatchedConversation(session: past.session, kind: .stopped) }
+        return WatchedConversation(selectedSession)
+    }
+
+    /// What the floating chat watches.
+    var floatingWatched: WatchedConversation? {
+        WatchedConversation(floating.flatMap { store.chat($0)?.session })
+    }
+
+    /// The session whose conversation is in front: the floating chat's while it's open, else the window's, unless the
+    /// Inspector covers it.
+    private var conversationInFront: SessionKey? {
+        if floating != nil { return floatingWatched?.session }
+        return inspector == nil ? watched?.session : nil
+    }
+
+    /// Find in `session`'s conversation.
+    func finder(_ session: SessionKey) -> FindBarModel {
+        if let kept = finders[session] { return kept }
+        let made = FindBarModel(store: store, session: session)
+        finders[session] = made
+        return made
+    }
+
+    /// Find in the conversation in front, while its bar is open.
+    private var openFinder: FindBarModel? {
+        conversationInFront.map(finder).flatMap { $0.isOpen ? $0 : nil }
+    }
+
+    /// Whether the conversation in front has its find bar open: the prompt box leaves it the focus.
+    var finding: Bool { openFinder != nil }
+
+    private func pruneFinders() {
+        let shown = Set([selection, floating.flatMap { store.chat($0)?.session?.key }].compactMap { $0 })
+        for (session, finder) in finders where !shown.contains(session) {
+            finder.close()
+            finders[session] = nil
+        }
+    }
+
+    /// Shows a search's result: its message in its session, the search's words marked. No agent starts.
+    func open(_ result: SearchResult, words: [String]) {
+        floating = nil
+        inspector = nil
+        // Its message, not where the session was left.
+        store.readingSpots[result.session] = nil
+        let past = { (stopped: StoppedConversation) in
+            PastConversation(
+                session: result.session, title: result.title ?? "Untitled", project: result.project, stopped: stopped)
+        }
+        switch result.place {
+        case .session: selected = .session(result.session)
+        case .chat(let chat): selected = .chat(chat)
+        case .archived: selected = .past(past(.archived))
+        case .file(let file, let resumable):
+            selected = .past(past(.file(file, project: result.project ?? "", resumable: resumable)))
+        }
+        finder(result.session).show(result.message, words: words) { [weak self] why in
+            self?.reportFailure("Message wasn't found", message: why)
         }
     }
 
@@ -237,6 +309,7 @@ public final class ActionHandler {
         switch selected {
         case .session(let key): return .session(key)
         case .chat(let chat): return .chat(chat)
+        case .past(let past): return .session(past.session)
         case .newSession, nil: return nil
         }
     }
@@ -251,7 +324,7 @@ public final class ActionHandler {
     var selectedStandaloneSession: SessionEntry? {
         switch selected {
         case .session: selectedSession
-        case .chat, .newSession, nil: nil
+        case .chat, .past, .newSession, nil: nil
         }
     }
 
@@ -259,7 +332,7 @@ public final class ActionHandler {
     var selectedChat: ChatEntry? {
         switch selected {
         case .chat(let chat): store.chat(chat)
-        case .session, .newSession, nil: nil
+        case .session, .past, .newSession, nil: nil
         }
     }
 
@@ -268,6 +341,7 @@ public final class ActionHandler {
         switch selected {
         case .session: selectedSession?.project
         case .chat: selectedChat?.scope.project
+        case .past(let past): past.project
         case .newSession(let prompt): prompt.session.project
         case nil: nil
         }
@@ -290,6 +364,7 @@ public final class ActionHandler {
         switch selected {
         case .chat(let chat): .chat(chat)
         case .session(let key): .session(key)
+        case .past(let past): past.project.map(Store.FloatingFocus.project) ?? .nothing
         case .newSession(let prompt): .project(prompt.session.project)
         case nil: .nothing
         }
@@ -376,6 +451,11 @@ public final class ActionHandler {
                 && (inspector == nil || inspector?.file != nil)
         case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
+        case .searchSessions: return store.link == .connected && !searchingSessions
+        // The conversation in front, with nothing over it.
+        case .findInSession: return screenUncovered && conversationInFront != nil
+        case .findNext, .findPrevious: return screenUncovered && openFinder?.find.matches != nil
+        case .closeFind: return screenUncovered && openFinder != nil
         case .showSessionActions:
             guard choosingSessionAction == nil, let target = sessionMenuTarget else { return false }
             return !SessionMenu.entries(for: target, actions: self).isEmpty
@@ -392,7 +472,7 @@ public final class ActionHandler {
             .startItemSession, .editItemPrompt,
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
-            .runCommand, .runSessionAction:
+            .runCommand, .runSessionAction, .openSearchResult:
             return activePicker?.model.canRun(action) ?? false
         // The box on the focus path: its selects and its file picker, unless a menu or a modal is open.
         // (The floating chat's box counts: it's the screen in front.)
@@ -407,10 +487,10 @@ public final class ActionHandler {
         case .editLastQueued: return screenUncovered && menu == nil && promptBox.editable
         // The box on the focus path holds a queued message.
         case .cancelEdit: return screenUncovered && menu == nil && promptBox.editing
-        // The conversation on screen: a live session's, with no modal over it.
+        // The conversation on screen, with no modal over it.
         case .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse:
-            return modals.isEmpty && activeSession != nil
+            return modals.isEmpty && watched != nil
         // An Inspector is open, with no modal over it.
         case .closeDiagram, .toggleDiagramView, .closeFile, .toggleFileView, .closeChanges:
             return modals.isEmpty && inspects(action)
@@ -472,7 +552,7 @@ public final class ActionHandler {
             .startItemSession, .editItemPrompt,
             .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink, .openItemBoardPage,
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
-            .runCommand, .runSessionAction:
+            .runCommand, .runSessionAction, .openSearchResult:
             activePicker?.model.run(action)
         case .renameSession: if let session = selectedStandaloneSession { rename(session) }
         case .markSessionUnread: if let session = sessionInFront { markUnread(session.key) }
@@ -492,6 +572,11 @@ public final class ActionHandler {
         case .openChanges: explore(.changes)
         case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true
+        case .searchSessions: searchingSessions = true
+        case .findInSession: if let conversationInFront { finder(conversationInFront).open() }
+        case .findNext: openFinder?.step(forward: true)
+        case .findPrevious: openFinder?.step(forward: false)
+        case .closeFind: openFinder?.close()
         case .showSessionActions: choosingSessionAction = sessionMenuTarget
         case .selectNextSession: moveSelection(by: 1)
         case .selectPreviousSession: moveSelection(by: -1)
@@ -1057,7 +1142,8 @@ enum SessionListRow {
         case (.chat(let chat), .chat(let shown)?): chat == shown
         case (.draft(let prompt), .newSession(let shown)?): prompt.id == shown.id
         case (.session, .chat?), (.session, .newSession?), (.session, nil), (.chat, .session?),
-            (.chat, .newSession?), (.chat, nil), (.draft, .session?), (.draft, .chat?), (.draft, nil):
+            (.chat, .newSession?), (.chat, nil), (.draft, .session?), (.draft, .chat?), (.draft, nil),
+            (_, .past?):
             false
         }
     }
@@ -1103,6 +1189,28 @@ enum Selected: Hashable {
     case chat(ChatID)
     /// A session not created yet: its prompt, saved as a draft once it has text.
     case newSession(NewPrompt)
+    /// A conversation the session list doesn't have, opened from a search: only to be read.
+    case past(PastConversation)
+}
+
+/// A conversation on screen the store watches: a live session's view, or a stopped one's file.
+struct WatchedConversation: Hashable {
+    let session: SessionKey
+    let kind: Store.WatchKind
+
+    init(session: SessionKey, kind: Store.WatchKind) {
+        self.session = session
+        self.kind = kind
+    }
+
+    /// `entry`'s, while its screen shows its conversation; nil for its other states, which show a screen of their own.
+    init?(_ entry: SessionEntry?) {
+        switch entry?.state {
+        case .live?: self.init(session: entry!.key, kind: .live)
+        case .stopped?: self.init(session: entry!.key, kind: .stopped)
+        case .creating?, .failed?, .deleting?, .deleteFailed?, nil: return nil
+        }
+    }
 }
 
 /// A new session's prompt box: its draft key (the box's own id, or a saved draft's), its choices, and the text it

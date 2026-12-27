@@ -1592,6 +1592,9 @@ impl Daemon {
             }
         }
         if let Some(at) = identity.message_at {
+            if let Some(file) = self.records.get(key).and_then(|r| r.placement.file().cloned()) {
+                self.search.changed(file);
+            }
             // It follows the conversation on screen: after `switch_session` to an older file, its newest message is
             // older, and that's the conversation's last activity now.
             let saved = self.update(key, |record| {

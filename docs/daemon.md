@@ -335,8 +335,8 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
-`tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_chat` (while the floating chat is in front;
+inside that, `find_bar` beside `prompt` (while the find bar's field has the focus), and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+`tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K), and `search_picker` (⇧⌘F), and `floating_chat` (while the floating chat is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
 
@@ -351,7 +351,7 @@ default you replaced does go on to them, so it needs no `false`.
 On the Mac you may bind any key. A shortcut macOS or another app holds (⌘Tab, Spotlight, Mission Control, a
 launcher's hotkey) never reaches the app, so Settings can't record it and a binding on it doesn't fire; turn it off in
 System Settings › Keyboard › Keyboard Shortcuts (or the other app) to free the key. A key a standard command has (⌘C
-Copy, ⌘W Close, ⇧⌘G Find Previous, …) is yours to take: Settings warns which command it takes over, and removing your
+Copy, ⌘W Close, ⌘M Minimize, …) is yours to take: Settings warns which command it takes over, and removing your
 binding gives the key back. On iPhone and iPad ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and the text-editing keys (⌘Z,
 ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) stay the system's.
 
@@ -368,7 +368,9 @@ defaults:
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_files` (⌘E: the explorer on
   the shown session's checkout), `open_changes` (⌘D: the same on its unstaged and staged changes),
   `open_command_palette` (⌘P),
-  `switch_session` (⌘T), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
+  `switch_session` (⌘T), `search_sessions` (⇧⌘F: the messages of every session and chat, running or not, in every
+  project), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
+  (⇧⌘G, but in a prompt box, where it opens the gates), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
   them), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓).
 - **`floating_chat.`:** `switch_chat` (⌘T: a picker of the chats, nearest first) and `open_in_window` (⇧⌘↩).
@@ -387,6 +389,9 @@ defaults:
 - **`worker_picker.`:** `open_prompt` (↩).
 - **`command_palette.`:** `run_command` (↩).
 - **`session_action_picker.`:** `run_action` (↩).
+- **`search_picker.`:** `open_result` (↩: the message in its session; a stopped session's agent doesn't start).
+- **`find_bar.`:** `close` (Esc). ↩ there is `app.find_previous` and ⇧↩ `app.find_next`: a conversation opens at its
+  end, so ↩ goes up.
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), and `answer_question` (⇥: moves
@@ -1726,6 +1731,10 @@ Piton made), and your chats: their chains of pi sessions and the full-text archi
 memory is a file next to it (`chats/<id>/memory.md`). It holds no
 preferences. Deleting it resets this host's state; configuration is unaffected. A database newer than the binary
 refuses to start; an older one is migrated after a `.v<N>.bak` copy.
+
+`search.db` beside it is the index Search Sessions reads: the text of your and the agents' messages in every session,
+read from pi's own files. It's built in the background when the daemon starts without one, kept current as messages
+arrive, and never exported. Delete it any time while the daemon is stopped: it's built again.
 
 - `piton state export <file>` writes a copy (safe while the daemon runs).
 - `piton state import <file> [--force]` replaces the database on a replacement Mac, keeping `host_id` so clients

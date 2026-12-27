@@ -152,6 +152,20 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     #expect(!SessionMenu.entries(for: .session(session.key), actions: stopped).contains { $0.id == "files" })
 }
 
+/// Without a keyboard, Find is in the menu of the conversation on screen, a stopped session's too; the Mac has \u{2318}F.
+@MainActor
+@Test func findIsInTheMenuOnTouch() throws {
+    let find = { (device: ClientDevice, selected: Bool) in
+        let actions = handler(device: device)
+        actions.store.sessions = [try stoppedSession()]
+        if selected { actions.select(7) }
+        return SessionMenu.entries(for: .session(7), actions: actions).contains { $0.id == "find" }
+    }
+    #expect(try find(.iphone, true) && find(.ipad, true))
+    #expect(try !find(.iphone, false), "not on screen")
+    #expect(try !find(.mac, true))
+}
+
 /// Related entries are a section each: what to look at, the session or chat itself, its run, and its worker. The session
 /// action picker, which tells sections apart by title, lists the untitled ones as one.
 @MainActor

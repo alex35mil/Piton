@@ -163,6 +163,7 @@ pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
     ("picker", None),
     ("prompt", Some("conversation")),
     ("new_session_prompt", Some("prompt")),
+    ("find_bar", Some("conversation")),
     ("question", Some("conversation")),
     ("question_rows", Some("question")),
     ("diagram", None),
@@ -174,6 +175,7 @@ pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
     ("worker_picker", Some("picker")),
     ("command_palette", Some("picker")),
     ("session_action_picker", Some("picker")),
+    ("search_picker", Some("picker")),
     ("floating_chat", None),
 ];
 
@@ -184,6 +186,7 @@ pub const CONTEXTS: &[&str] = &[
     "picker",
     "prompt",
     "new_session_prompt",
+    "find_bar",
     "question",
     "question_rows",
     "diagram",
@@ -195,6 +198,7 @@ pub const CONTEXTS: &[&str] = &[
     "worker_picker",
     "command_palette",
     "session_action_picker",
+    "search_picker",
     "floating_chat",
 ];
 
@@ -286,6 +290,17 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "app.switch_session",
         "Opens the session picker: chats, sessions, and drafts.",
     ),
+    (
+        "app.search_sessions",
+        "Searches the messages of every session and chat, running or not, in every project.",
+    ),
+    (
+        "app.find_in_session",
+        "Finds text in the conversation in front (the floating chat's, else the selected one's), all of it.",
+    ),
+    ("app.find_next", "Goes to the match after the current one."),
+    ("app.find_previous", "Goes to the match before the current one."),
+    ("find_bar.close", "Closes the find bar."),
     (
         "app.show_session_actions",
         "Lists what can be done to the session or chat in front (the floating chat, else the selected one): the same actions as its menu.",
@@ -393,6 +408,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     (
         "session_action_picker.run_action",
         "Runs the selected action on the session or chat.",
+    ),
+    (
+        "search_picker.open_result",
+        "Shows the selected message in its session; a stopped session's agent doesn't start.",
     ),
     (
         "prompt.open_models",

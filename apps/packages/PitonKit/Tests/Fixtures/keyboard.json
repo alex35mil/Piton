@@ -5,6 +5,7 @@
     "picker",
     "prompt",
     "new_session_prompt",
+    "find_bar",
     "question",
     "question_rows",
     "diagram",
@@ -16,6 +17,7 @@
     "worker_picker",
     "command_palette",
     "session_action_picker",
+    "search_picker",
     "floating_chat"
   ],
   "row_kinds": {
@@ -49,6 +51,11 @@
     "app.open_changes",
     "app.open_command_palette",
     "app.switch_session",
+    "app.search_sessions",
+    "app.find_in_session",
+    "app.find_next",
+    "app.find_previous",
+    "find_bar.close",
     "app.show_session_actions",
     "app.select_next_session",
     "app.select_previous_session",
@@ -85,6 +92,7 @@
     "worker_picker.open_prompt",
     "command_palette.run_command",
     "session_action_picker.run_action",
+    "search_picker.open_result",
     "prompt.open_models",
     "prompt.open_gates",
     "prompt.change_model",
@@ -227,6 +235,26 @@
     "app.switch_session": {
       "context": "app",
       "description": "Opens the session picker: chats, sessions, and drafts."
+    },
+    "app.search_sessions": {
+      "context": "app",
+      "description": "Searches the messages of every session and chat, running or not, in every project."
+    },
+    "app.find_in_session": {
+      "context": "app",
+      "description": "Finds text in the conversation in front (the floating chat's, else the selected one's), all of it."
+    },
+    "app.find_next": {
+      "context": "app",
+      "description": "Goes to the match after the current one."
+    },
+    "app.find_previous": {
+      "context": "app",
+      "description": "Goes to the match before the current one."
+    },
+    "find_bar.close": {
+      "context": "find_bar",
+      "description": "Closes the find bar."
     },
     "app.show_session_actions": {
       "context": "app",
@@ -371,6 +399,10 @@
     "session_action_picker.run_action": {
       "context": "session_action_picker",
       "description": "Runs the selected action on the session or chat."
+    },
+    "search_picker.open_result": {
+      "context": "search_picker",
+      "description": "Shows the selected message in its session; a stopped session's agent doesn't start."
     },
     "prompt.open_models": {
       "context": "prompt",

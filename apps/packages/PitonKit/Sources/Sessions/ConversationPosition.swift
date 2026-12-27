@@ -278,8 +278,12 @@ public struct ConversationPosition: Sendable, Equatable {
 
     private mutating func moved(_ move: ConversationMove) -> Action? {
         switch mode {
-        // A search moves nothing until it's done.
-        case .opening: return nil
+        // A search moves nothing until it's done, unless a place is asked for: it takes over.
+        case .opening:
+            switch move {
+            case .place: break
+            case .by, .reveal, .bottom: return nil
+            }
         case .following, .scrolling, .gliding, .reading: break
         }
         switch move {
@@ -290,6 +294,9 @@ public struct ConversationPosition: Sendable, Equatable {
             return .by(points: points)
         case .reveal(let entry):
             return .toPlace(ReadingSpot(entry: entry, offset: 0))
+        case .place(let spot):
+            mode = .reading(place: spot)
+            return .toPlace(spot)
         }
     }
 
@@ -338,6 +345,8 @@ public enum ConversationMove: Sendable, Equatable {
     case by(points: CGFloat)
     /// An entry's top to the visible top, as far as the conversation scrolls.
     case reveal(ItemID)
+    /// To a place in an entry (a search's match), as far as the conversation scrolls.
+    case place(ReadingSpot)
     /// To the end, following again.
     case bottom
 }
