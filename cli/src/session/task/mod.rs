@@ -584,6 +584,10 @@ impl SessionTask {
             );
         }
         self.tell_closed(self.questions.open());
+        let unsent = self.view.queue_mut().abandon();
+        if !unsent.is_empty() {
+            (self.hooks.messages_dropped)(key, unsent);
+        }
         (self.hooks.ended)(key, pi_end);
         self.hooks.status_changed.notify_one();
     }
@@ -732,6 +736,7 @@ impl SessionTask {
                 let _ = reply.send(self.calls.told(&call));
             }
             SessionCmd::Form { asked, owner } => self.ask_form(asked, owner),
+            SessionCmd::Pick { asked } => self.enqueue(Ask::Pick(asked)),
             SessionCmd::Settle => self.settle(),
             SessionCmd::RunCommand { request, reply } => self.run_command(request, reply),
             SessionCmd::RunFailed { request, last, reply } => self.run_failed(request, last, reply),

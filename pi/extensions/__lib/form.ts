@@ -12,11 +12,14 @@ export const ASK_TOOL = "ask"
 /** The workflows' tool that asks project setup's forms and approvals. */
 export const PROJECT_SETUP_TOOL = "run_project_setup"
 
+/** The tool the agent has one of a mockup's variants picked with. */
+export const PICK_VARIANT_TOOL = "pick_variant"
+
 /**
  * The tools that only ask the user, and do nothing the user didn't answer or approve there. Here so the permissions
  * extension can leave them alone without importing them.
  */
-export const ASKING_TOOLS: readonly string[] = [ASK_TOOL, PROJECT_SETUP_TOOL]
+export const ASKING_TOOLS: readonly string[] = [ASK_TOOL, PROJECT_SETUP_TOOL, PICK_VARIANT_TOOL]
 
 /** A choice's value: an option by its id, or the user's own answer. */
 export type Picked = { option: string } | { own: string }

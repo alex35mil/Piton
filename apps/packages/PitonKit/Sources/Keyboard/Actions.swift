@@ -1054,6 +1054,17 @@ public enum ReviewPanelAction: String, CaseIterable, Sendable, Hashable {
     case showWideSize = "show_wide_size"
     case showTabletSize = "show_tablet_size"
     case showMobileSize = "show_mobile_size"
+    /// Comment mode: the next click or ↩ chooses a part of the mockup to write about.
+    case comment
+    /// Every draft on the shown mockup, to the agent.
+    case sendComments = "send_comments"
+    case selectNextComment = "select_next_comment"
+    case selectPreviousComment = "select_previous_comment"
+    /// Folds the list of comments, or unfolds it.
+    case toggleComments = "toggle_comments"
+    /// The shown variant, where the agent waits for one to be picked.
+    case pickVariant = "pick_variant"
+    case skipPick = "skip_pick"
     /// Its width beside the conversation, by `PreviewPanelWidth.step`.
     case widen
     case narrow
@@ -1073,6 +1084,13 @@ public enum ReviewPanelAction: String, CaseIterable, Sendable, Hashable {
         case .showWideSize: "Wide Screen Size"
         case .showTabletSize: "Tablet Size"
         case .showMobileSize: "Mobile Size"
+        case .comment: "Comment on Mockup"
+        case .sendComments: "Send Comments"
+        case .selectNextComment: "Next Comment"
+        case .selectPreviousComment: "Previous Comment"
+        case .toggleComments: "Toggle Comments"
+        case .pickVariant: "Pick Shown Variant"
+        case .skipPick: "Skip Pick"
         case .widen: "Widen Review Panel"
         case .narrow: "Narrow Review Panel"
         }
@@ -1083,7 +1101,8 @@ public enum ReviewPanelAction: String, CaseIterable, Sendable, Hashable {
         switch self {
         case .close, .toggleFocus, .selectNextVariant, .selectPreviousVariant, .selectNewerRevision,
             .selectOlderRevision, .selectNextMockup, .selectPreviousMockup, .showPanelSize, .showWideSize,
-            .showTabletSize, .showMobileSize:
+            .showTabletSize, .showMobileSize, .comment, .sendComments, .selectNextComment, .selectPreviousComment,
+            .toggleComments, .pickVariant, .skipPick:
             Set(ClientDevice.allCases)
         case .toggleFullWindow, .widen, .narrow: [.mac, .ipad]
         }

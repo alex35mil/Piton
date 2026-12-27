@@ -37,8 +37,9 @@ enum Fixtures {
         static let past: SessionKey = 28
     }
 
-    /// `app()`, whose idle session's agent showed two mockups, one in two revisions. `unseen`: the newest wasn't opened yet.
-    static func mockups(unseen: Bool = true) -> FixtureData {
+    /// `app()`, whose idle session's agent showed two mockups, one in two revisions. `unseen`: the newest wasn't opened yet;
+    /// `comments`: the user's on the settings page; `pick`: the agent waits for one of its variants.
+    static func mockups(unseen: Bool = true, comments: JSON = [], pick: Bool = false) -> FixtureData {
         var data = app()
         if case .object(var list) = data.sessions, case .array(let sessions)? = list["sessions"] {
             list["sessions"] = .array(
@@ -46,15 +47,22 @@ enum Fixtures {
                     guard case .object(var fields) = session, session["key"] == .integer(Int64(Session.idle)) else {
                         return session
                     }
-                    fields["previews"] = ["newest": ["preview": 1, "revision": 2], "unseen": .bool(unseen)]
+                    fields["previews"] = [
+                        "newest": ["preview": 1, "revision": 2], "unseen": .bool(unseen), "changes": 0,
+                    ]
                     return .object(fields)
                 })
             data.sessions = .object(list)
         }
         data.watched[Session.idle] = [
-            snapshot(Session.idle, "Keep the reading spot", .idle, Conversation.mockup), context,
+            pick
+                ? snapshot(
+                    Session.idle, "Keep the reading spot", .needsInput, Conversation.mockup,
+                    state: ["question": Mockups.pick, "run": ["verb": "Cooking spaghetti", "doing": .null]])
+                : snapshot(Session.idle, "Keep the reading spot", .idle, Conversation.mockup),
+            context,
         ]
-        data.replies["previews.list"] = ["previews": Mockups.previews]
+        data.replies["previews.list"] = ["previews": Mockups.previews(comments)]
         data.pages = Mockups.pages
         return data
     }
@@ -393,10 +401,66 @@ enum Fixtures {
     }
 
     /// The mockups `mockups()` has: three variants of a settings page.
-    private enum Mockups {
+    enum Mockups {
         static let names = ["Cards", "List", "Compact"]
 
-        static let previews: JSON = {
+        /// Which variant the agent is to build.
+        static let pick: JSON = [
+            "id": "pick-1", "class": "input", "title": "Which layout should I build?", "asker": ["kind": "agent"],
+            "waiting": 0, "subject": ["kind": "preview", "preview": 1, "revision": 2, "title": "Settings page"],
+            "fields": [
+                [
+                    "id": "variant", "label": "", "kind": "choice", "own": true,
+                    "options": .array(
+                        names.map { ["id": .string($0), "label": .string($0), "recommended": false] }),
+                ]
+            ],
+            "answers": [["answer": "send", "label": "Send"], ["answer": "dismiss", "label": "Skip"]],
+        ]
+
+        private static func comment(
+            _ number: Int64, on revision: Int64, _ text: String, _ target: JSON, _ state: JSON, variant: Int64 = 0
+        ) -> JSON {
+            [
+                "number": .integer(number), "revision": .integer(revision), "variant": .integer(variant),
+                "size": ["name": "panel", "width": 640, "height": 700], "target": target, "text": .string(text),
+                "at": ago(minutes: 2), "state": state,
+            ]
+        }
+
+        private static func element(_ tag: String, _ role: String, _ name: String, _ selector: String) -> JSON {
+            [
+                "kind": "element", "tag": .string(tag), "role": .string(role), "name": .string(name),
+                "selector": .string(selector), "bounds": ["x": 0, "y": 0, "width": 10, "height": 10],
+            ]
+        }
+
+        private static let edit = element("button", "button", "Edit", "main > section:nth-of-type(1) > button")
+        private static let search = element(
+            "input", "textbox", "Search themes", "main > section:nth-of-type(2) > input")
+        private static let heading = element("header", "banner", "Settings", "header")
+
+        /// Two drafts on the newest revision.
+        static let drafts: JSON = [
+            comment(1, on: 2, "Make this the filled button, it's what people come for.", edit, ["kind": "draft"]),
+            comment(
+                2, on: 2, "Does this need to be here? The sidebar has a search already.", search, ["kind": "draft"]),
+        ]
+
+        /// Sent on the first revision, answered with the second, and a new draft.
+        static let answered: JSON = [
+            comment(
+                1, on: 1, "Too much room around the title.", heading,
+                [
+                    "kind": "answered", "at": ago(minutes: 30), "revision": 2,
+                    "text": "Halved the padding, on every size.",
+                ]),
+            comment(
+                2, on: 1, "Which themes does it find?", search, ["kind": "sent", "at": ago(minutes: 30)], variant: 1),
+            comment(3, on: 2, "Make this the filled button.", edit, ["kind": "draft"]),
+        ]
+
+        static func previews(_ comments: JSON) -> JSON {
             let variants = { (names: ArraySlice<String>) -> JSON in
                 .array(names.map { ["name": .string($0), "content": ["kind": "page"]] })
             }
@@ -404,6 +468,7 @@ enum Fixtures {
                 [
                     "id": 2, "title": "Empty state", "seen": 1,
                     "revisions": [["number": 1, "at": ago(minutes: 90), "variants": variants(names[..<1])]],
+                    "comments": [],
                 ],
                 [
                     "id": 1, "title": "Settings page", "seen": 1,
@@ -411,9 +476,10 @@ enum Fixtures {
                         ["number": 1, "at": ago(minutes: 40), "variants": variants(names[..<2])],
                         ["number": 2, "at": ago(minutes: 3), "variants": variants(names[...])],
                     ],
+                    "comments": comments,
                 ],
             ]
-        }()
+        }
 
         /// It says how wide it's laid out, and has two columns only on a wide screen.
         static let pages: [String] = names.map { name in

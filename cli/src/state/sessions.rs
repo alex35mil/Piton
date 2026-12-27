@@ -105,6 +105,12 @@ impl State {
             .and_then(|_| conn.execute("DELETE FROM session_flags WHERE session = ?1", params![key as i64]))
             .and_then(|_| {
                 conn.execute(
+                    "DELETE FROM preview_comments WHERE preview IN (SELECT id FROM previews WHERE session = ?1)",
+                    params![key as i64],
+                )
+            })
+            .and_then(|_| {
+                conn.execute(
                     "DELETE FROM preview_revisions WHERE preview IN (SELECT id FROM previews WHERE session = ?1)",
                     params![key as i64],
                 )

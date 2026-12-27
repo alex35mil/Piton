@@ -16,6 +16,7 @@ When the user requests or approves a kind change, record it with `set_task_kind`
 When the requested output is a UI mockup, layout, or visual concept:
 
 - Create and iterate on a self-contained HTML file under `designs/`. Inline CSS and JS; require no build, server, network, or CDN; make it openable directly from disk.
-- Show it with `show_mockup`: alternatives as variants of one mockup, and every changed version under the same title. Then say what to look at, ask for review, and resolve feedback before final review.
+- Show it with `show_mockup`: alternatives as variants of one mockup, and every changed version under the same title. Then say what to look at, ask for review, and resolve feedback before final review. When the user sent comments, say in `addressed` what you did about each.
+- When you can't go on until the user picks one of the variants, ask with `pick_variant`, which waits. Their answer decides the design only, never a gate or an approval.
 - Without that tool, print each file's repository-relative path alone on its own line, so Neovim `gx` can open it.
 - Designs stay local with the entity. When the user wants one in the repository, they choose where it belongs outside `.piton/`, as a normal approved change.

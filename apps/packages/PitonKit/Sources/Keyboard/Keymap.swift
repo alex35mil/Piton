@@ -741,6 +741,12 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.digit4, [.control, .command])), .action(.reviewPanel(.showMobileSize))),
                 (KeySequence(KeyChord(.equal, [.control, .command])), .action(.reviewPanel(.widen))),
                 (KeySequence(KeyChord(.minus, [.control, .command])), .action(.reviewPanel(.narrow))),
+                (KeySequence(KeyChord(.c, [.control, .command])), .action(.reviewPanel(.comment))),
+                (KeySequence(KeyChord(.s, [.control, .command])), .action(.reviewPanel(.sendComments))),
+                (KeySequence(KeyChord(.period, [.control, .command])), .action(.reviewPanel(.selectNextComment))),
+                (KeySequence(KeyChord(.comma, [.control, .command])), .action(.reviewPanel(.selectPreviousComment))),
+                (KeySequence(KeyChord(.l, [.control, .command])), .action(.reviewPanel(.toggleComments))),
+                (KeySequence(KeyChord(.p, [.control, .command])), .action(.reviewPanel(.pickVariant))),
             ]),
         // The search view, and in it the conversation's own keys. The results are the sidebar there, so its scrolling keys
         // are the window's; ↑ and ↓ select them as in every picker, and Esc closes the view as any modal.

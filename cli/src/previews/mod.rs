@@ -1,6 +1,6 @@
 //! Previews: what a session's agent shows the user in the apps' Review Panel. A preview has a title and revisions, each
 //! with named variants; a changed version of the same thing is a revision, not another preview. It belongs to its session
-//! and is deleted with it.
+//! and is deleted with it, and so are the user's comments on it ([`comments`]).
 //!
 //! The daemon keeps its own copy of every revision ([`files`]), so what the user looks at never changes under them, and
 //! every device gets the same. What a variant shows is a sum type ([`Content`]), a page its only kind today. A page is
@@ -8,6 +8,7 @@
 //!
 //! "Review Panel" is the name the user sees; in code these are previews, since a review here is one of code.
 
+pub mod comments;
 mod files;
 
 use std::collections::BTreeSet;
@@ -29,7 +30,7 @@ pub type PreviewId = u64;
 pub type RevisionNumber = u32;
 
 /// A preview as the apps list it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Preview {
     pub id: PreviewId,
     pub title: String,
@@ -37,6 +38,8 @@ pub struct Preview {
     pub seen: RevisionNumber,
     /// Oldest first; never empty.
     pub revisions: Vec<Revision>,
+    /// The user's, by number.
+    pub comments: Vec<comments::Comment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -76,6 +79,8 @@ pub struct PreviewsMark {
     pub newest: RevisionRef,
     /// Some preview's newest revision wasn't opened on any device yet.
     pub unseen: bool,
+    /// How often their comments changed: another count, and an app reads them again.
+    pub changes: u64,
 }
 
 /// What an agent shows, as it asks for it.
@@ -84,6 +89,9 @@ pub struct PreviewsMark {
 pub struct Shown {
     pub title: String,
     pub variants: Vec<ShownVariant>,
+    /// What the agent did about comments on the earlier revisions.
+    #[serde(default)]
+    pub addressed: Vec<comments::Addressed>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -97,6 +105,14 @@ pub struct ShownVariant {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ShownContent {
     Page { html: String },
+}
+
+/// What the user is asked to pick from: the newest revision of a preview, and its variants' names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickedFrom {
+    pub on: RevisionRef,
+    pub title: String,
+    pub variants: Vec<String>,
 }
 
 /// Why a preview wasn't shown, or can't be read.
@@ -118,6 +134,12 @@ pub enum PreviewError {
     SessionEnded,
     #[error("this mockup isn't kept any more")]
     Gone,
+    #[error("this session showed no mockup titled {title:?}")]
+    NoSuchTitle { title: String },
+    #[error("{title:?} has one variant: there's nothing to pick")]
+    NothingToPick { title: String },
+    #[error(transparent)]
+    Comment(#[from] comments::CommentError),
     #[error("can't keep or read the mockup's pages: {0}")]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -179,7 +201,7 @@ impl Shown {
 }
 
 /// A title or a variant's name on one line, trimmed.
-fn name(text: &str, what: &'static str) -> Result<String, PreviewError> {
+pub fn name(text: &str, what: &'static str) -> Result<String, PreviewError> {
     let name = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.is_empty() {
         return Err(PreviewError::Unnamed { what });
@@ -204,6 +226,7 @@ mod tests {
                     content: ShownContent::Page { html: (*html).into() },
                 })
                 .collect(),
+            addressed: Vec::new(),
         }
     }
 

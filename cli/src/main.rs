@@ -21,6 +21,7 @@ mod search;
 mod session;
 mod setup;
 mod state;
+mod target;
 mod tracker;
 mod trust;
 

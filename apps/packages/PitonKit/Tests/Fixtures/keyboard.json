@@ -171,6 +171,13 @@
     "review_panel.show_wide_size",
     "review_panel.show_tablet_size",
     "review_panel.show_mobile_size",
+    "review_panel.comment",
+    "review_panel.send_comments",
+    "review_panel.select_next_comment",
+    "review_panel.select_previous_comment",
+    "review_panel.toggle_comments",
+    "review_panel.pick_variant",
+    "review_panel.skip_pick",
     "review_panel.widen",
     "review_panel.narrow",
     "floating_panel.open_in_window"
@@ -727,6 +734,34 @@
     "review_panel.show_mobile_size": {
       "context": "review_panel",
       "description": "Shows the mockup at a phone's size (390 by 844)."
+    },
+    "review_panel.comment": {
+      "context": "review_panel",
+      "description": "Turns comment mode on or off: a click, or the arrows and Return, chooses a part of the open mockup to write about."
+    },
+    "review_panel.send_comments": {
+      "context": "review_panel",
+      "description": "Sends every unsent comment on the open mockup to the agent."
+    },
+    "review_panel.select_next_comment": {
+      "context": "review_panel",
+      "description": "Goes to the open mockup's next comment, and opens it when it isn't sent."
+    },
+    "review_panel.select_previous_comment": {
+      "context": "review_panel",
+      "description": "Goes to the open mockup's previous comment, and opens it when it isn't sent."
+    },
+    "review_panel.toggle_comments": {
+      "context": "review_panel",
+      "description": "Folds the list of the open mockup's comments, or unfolds it."
+    },
+    "review_panel.pick_variant": {
+      "context": "review_panel",
+      "description": "Picks the shown variant, when the agent asked for one to be picked. Unsent comments go with it."
+    },
+    "review_panel.skip_pick": {
+      "context": "review_panel",
+      "description": "Answers the agent's request to pick a variant without picking one."
     },
     "review_panel.widen": {
       "context": "review_panel",

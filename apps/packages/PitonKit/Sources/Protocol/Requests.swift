@@ -109,6 +109,14 @@ public enum Request: Sendable, Hashable {
     case previewsList(SessionKey)
     /// One variant's page, which the user opens: its revision is seen from now on.
     case previewPage(PreviewPageRef)
+    /// Begins a comment on a preview, as a draft.
+    case commentAdd(NewPreviewComment)
+    /// A draft's text.
+    case commentEdit(PreviewCommentRef, text: String)
+    /// Deletes a draft.
+    case commentDelete(PreviewCommentRef)
+    /// Sends a preview's drafts to its session's agent.
+    case commentsSend(PreviewID)
     /// The diff of the change a question is about, highlighted, by the question's id.
     case sessionFileReview(SessionKey, question: String)
     /// An `edit` or `write` call's diff, highlighted, by its call id.
@@ -189,7 +197,8 @@ public enum Request: Sendable, Hashable {
             .sessionWatch,
             .sessionUnwatch,
             .conversationHistory, .sessionsSearch, .conversationFind, .conversationLocate,
-            .sessionToolOutput, .previewsList, .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight,
+            .sessionToolOutput, .previewsList, .commentAdd, .commentEdit, .commentDelete, .commentsSend,
+            .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight,
             .sessionSend,
             .sessionAbort,
             .queue,
@@ -205,6 +214,10 @@ public enum Request: Sendable, Hashable {
     public func json(id: String) -> JSON {
         var fields: [String: JSON] = ["id": .string(id)]
         func session(_ key: SessionKey) { fields["session"] = .integer(Int64(key)) }
+        func comment(_ of: PreviewCommentRef) {
+            fields["preview"] = .integer(Int64(of.preview))
+            fields["number"] = .integer(Int64(of.number))
+        }
         switch self {
         case .sessionsList:
             fields["type"] = .string("sessions.list")
@@ -479,6 +492,26 @@ public enum Request: Sendable, Hashable {
             fields["preview"] = .integer(Int64(page.revision.preview))
             fields["revision"] = .integer(Int64(page.revision.revision))
             fields["variant"] = .integer(Int64(page.variant))
+        case .commentAdd(let comment):
+            fields["type"] = .string("comment.add")
+            fields["preview"] = .integer(Int64(comment.on.revision.preview))
+            fields["revision"] = .integer(Int64(comment.on.revision.revision))
+            fields["variant"] = .integer(Int64(comment.on.variant))
+            fields["key"] = .string(comment.key)
+            fields["size"] = comment.size.json
+            fields["target"] = comment.target.json
+            fields["text"] = .string(comment.text)
+            fields["picture"] = .string(comment.picture.base64EncodedString())
+        case .commentEdit(let of, let text):
+            fields["type"] = .string("comment.edit")
+            comment(of)
+            fields["text"] = .string(text)
+        case .commentDelete(let of):
+            fields["type"] = .string("comment.delete")
+            comment(of)
+        case .commentsSend(let preview):
+            fields["type"] = .string("comments.send")
+            fields["preview"] = .integer(Int64(preview))
         case .sessionFileReview(let key, let question):
             fields["type"] = .string("session.file_review")
             session(key)

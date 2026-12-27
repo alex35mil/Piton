@@ -57,13 +57,15 @@ every new file.
   `session/flag.rs` (the kinds, a kept flag, and a shown one), `daemon/flags.rs` (setting, clearing, and showing them), `state/flags.rs`
   (the table); nothing under `agent/` answers an agent with one. What an agent shows the user: `previews/` (a preview, its
   limits, and `files.rs` its pages), `daemon/previews.rs` (keeping, listing, and reading them), `state/previews.rs` (the
-  tables), `agent/previews.rs` (`preview_show`), `apps/previews.rs`.
+  tables), `agent/previews.rs` (`preview_show`), `apps/previews.rs`. The user's comments on it: `previews/comments.rs` (their states and
+  limits, and the message an agent gets), `daemon/preview_comments.rs` (keeping, sending, and taking them back), `state/preview_comments.rs`
+  (the table); what a comment points at is `target.rs`, a concept of its own.
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`
   (`command_question.rs`, `block.rs`, `write.rs`, `lift.rs`, `workers.rs`, `session_starts.rs`, `source_updates.rs`, and what code in pi's
   process asks: `approval.rs`, an approval such as a permission prompt, `save.rs`, several files written with one
-  approval, and `form.rs`, a form); showing and answering
+  approval, `form.rs`, a form, and `preview_picks.rs`, a pick of a preview's variant); showing and answering
   them is `session/task/asking.rs`. A new kind is a variant of `Ask` with a `Question`, never a dialog of its own.
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),

@@ -65,6 +65,7 @@ impl State {
                     .and_then(Iterator::collect)
             })
             .map_err(|source| sqlite(self.path(), source))?;
+        let mut comments = self.comments(session)?;
         let mut previews: Vec<Preview> = Vec::new();
         for (id, title, seen, number, at, variants) in rows {
             let revision = Revision {
@@ -80,6 +81,7 @@ impl State {
                     title,
                     seen,
                     revisions: vec![revision],
+                    comments: comments.remove(&(id as PreviewId)).unwrap_or_default(),
                 }),
             }
         }
@@ -113,10 +115,10 @@ impl State {
     /// What the list says of every session that has previews.
     pub fn preview_marks(&self) -> Result<BTreeMap<SessionKey, PreviewsMark>, StateError> {
         // Each preview's newest revision, the one shown last at the end.
-        let rows: Vec<(i64, i64, RevisionNumber, bool)> = self
+        let rows: Vec<(i64, i64, RevisionNumber, bool, i64)> = self
             .conn()
             .prepare(
-                "SELECT p.session, p.id, r.number, r.number > p.seen FROM previews p \
+                "SELECT p.session, p.id, r.number, r.number > p.seen, p.changes FROM previews p \
                  JOIN preview_revisions r ON r.preview = p.id \
                  WHERE r.number = (SELECT MAX(number) FROM preview_revisions WHERE preview = p.id) \
                  ORDER BY r.at, r.rowid",
@@ -124,7 +126,7 @@ impl State {
             .and_then(|mut s| s.query_map([], |row| row.try_into()).and_then(Iterator::collect))
             .map_err(|source| sqlite(self.path(), source))?;
         let mut marks: BTreeMap<SessionKey, PreviewsMark> = BTreeMap::new();
-        for (session, preview, revision, unseen) in rows {
+        for (session, preview, revision, unseen, changes) in rows {
             let newest = RevisionRef {
                 preview: preview as PreviewId,
                 revision,
@@ -134,8 +136,13 @@ impl State {
                 .and_modify(|mark| {
                     mark.newest = newest;
                     mark.unseen |= unseen;
+                    mark.changes += changes as u64;
                 })
-                .or_insert(PreviewsMark { newest, unseen });
+                .or_insert(PreviewsMark {
+                    newest,
+                    unseen,
+                    changes: changes as u64,
+                });
         }
         Ok(marks)
     }
@@ -174,7 +181,7 @@ impl State {
         Ok(names.into_iter().filter_map(Folder::kept).collect())
     }
 
-    fn preview_error(&self, reason: String) -> StateError {
+    pub(super) fn preview_error(&self, reason: String) -> StateError {
         StateError::Encoding {
             path: self.path().to_path_buf(),
             reason,
@@ -258,7 +265,16 @@ mod tests {
         };
         assert!(state.preview_marks().unwrap().is_empty());
         let (settings, login) = (add("Settings", 1), add("Login", 2));
-        let mark = |newest, unseen| BTreeMap::from([(7, PreviewsMark { newest, unseen })]);
+        let mark = |newest, unseen| {
+            BTreeMap::from([(
+                7,
+                PreviewsMark {
+                    newest,
+                    unseen,
+                    changes: 0,
+                },
+            )])
+        };
         assert_eq!(state.preview_marks().unwrap(), mark(login, true));
         assert!(state.see_preview(login).unwrap());
         assert!(!state.see_preview(login).unwrap());

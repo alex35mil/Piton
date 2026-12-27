@@ -78,6 +78,8 @@ public struct Question: Decodable, Sendable, Hashable, Identifiable {
         case changes([ChangedFile])
         case host(String)
         case toolCall(tool: String, server: String?, arguments: [String: String])
+        /// A revision of a preview the agent showed, to open in the Review Panel.
+        case preview(PreviewRevisionRef, title: String)
         /// Anything else: a path, a worker, a tracker item.
         case text(String)
     }
@@ -294,11 +296,11 @@ public struct QuestionAnswer: Sendable, Hashable {
 
 extension Question.Subject: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case kind, command, files, host, tool, server, arguments, text
+        case kind, command, files, host, tool, server, arguments, text, title
     }
 
     private enum Kind: String, Decodable {
-        case command, changes, host, text
+        case command, changes, host, text, preview
         case toolCall = "tool_call"
     }
 
@@ -314,6 +316,8 @@ extension Question.Subject: Decodable {
                     tool: try c.decode(String.self, forKey: .tool),
                     server: try c.decodeIfPresent(String.self, forKey: .server),
                     arguments: try c.decode([String: String].self, forKey: .arguments))
+            case .preview:
+                .preview(try PreviewRevisionRef(from: decoder), title: try c.decode(String.self, forKey: .title))
             case .text: .text(try c.decode(String.self, forKey: .text))
             }
     }

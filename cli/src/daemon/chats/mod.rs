@@ -531,39 +531,10 @@ impl Daemon {
         first: Option<crate::pi::models::ModelChoice>,
         by: session::StartedBy,
     ) -> Result<Value> {
-        let chat = self.in_use(self.chat(id)?)?;
-        let record = chat.session.and_then(|key| self.records.get(key));
-        let key = match record {
-            // A session it can run: live, or stopped, which resumes (with the chat's models, `resumed_models`).
-            Some(record) if record.workspace().is_some() => {
-                self.enter_session_worker(record.key)?;
-                match record.placement.lifecycle() {
-                    Some(Lifecycle::Stopped { .. }) => {
-                        self.resume_session(
-                            record.key,
-                            Caller::Chat {
-                                chat: id,
-                                started_by: by,
-                            },
-                        )
-                        .await?
-                    }
-                    Some(Lifecycle::Live { .. } | Lifecycle::Creating { .. } | Lifecycle::Failed { .. }) | None => {}
-                }
-                record.key
-            }
-            // None yet, or its worker was deleted: a new one.
-            Some(_) | None => {
-                return self.start_chat_session(&chat, text, draft, first, by).await;
-            }
+        let Some((key, handle)) = self.chat_session_ready(id, by, mode).await? else {
+            let chat = self.in_use(self.chat(id)?)?;
+            return self.start_chat_session(&chat, text, draft, first, by).await;
         };
-        let handle = self.await_live(key).await.map_err(|e| RouteError::WrongState {
-            state: "chat",
-            message: e.to_string(),
-        })?;
-        if matches!(handle.snapshot().status, SessionStatus::Idle) && matches!(mode, session::SendMode::Prompt) {
-            self.rotate_before_prompt(&chat, &handle).await?;
-        }
         let images = match draft.as_ref().map(|key| self.images_for_pi(key)).transpose() {
             Ok(images) => images.unwrap_or_default(),
             Err(e) => return Err(e.into()),
@@ -590,6 +561,45 @@ impl Daemon {
             .map_err(|message| ChatError::Failed { message })?;
         self.message_sent(key);
         Ok(json!({"session": key, "sent": sent}))
+    }
+
+    /// The chat's session, ready for a message of `by`'s sent as `mode`: live, resumed when it was stopped (with the
+    /// chat's models, `resumed_models`), and rotated when it's time. None when it has none it can run: none yet, or its
+    /// worker was deleted.
+    pub(in crate::daemon) async fn chat_session_ready(
+        self: &Arc<Self>,
+        id: ChatId,
+        by: session::StartedBy,
+        mode: session::SendMode,
+    ) -> Result<Option<(SessionKey, session::SessionHandle)>> {
+        let chat = self.in_use(self.chat(id)?)?;
+        let record = chat.session.and_then(|key| self.records.get(key));
+        let Some(record) = record.filter(|record| record.workspace().is_some()) else {
+            return Ok(None);
+        };
+        let key = record.key;
+        self.enter_session_worker(key)?;
+        match record.placement.lifecycle() {
+            Some(Lifecycle::Stopped { .. }) => {
+                self.resume_session(
+                    key,
+                    Caller::Chat {
+                        chat: id,
+                        started_by: by,
+                    },
+                )
+                .await?
+            }
+            Some(Lifecycle::Live { .. } | Lifecycle::Creating { .. } | Lifecycle::Failed { .. }) | None => {}
+        }
+        let handle = self.await_live(key).await.map_err(|e| RouteError::WrongState {
+            state: "chat",
+            message: e.to_string(),
+        })?;
+        if matches!(handle.snapshot().status, SessionStatus::Idle) && matches!(mode, session::SendMode::Prompt) {
+            self.rotate_before_prompt(&chat, &handle).await?;
+        }
+        Ok(Some((key, handle)))
     }
 
     /// Before a prompt starts a run in the chat's idle session (the user's message, or other agents' messages that wake

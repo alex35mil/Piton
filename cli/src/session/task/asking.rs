@@ -214,6 +214,10 @@ impl SessionTask {
                 let question = asked.question();
                 (Ask::Form(asked), question)
             }
+            Ask::Pick(asked) => {
+                let question = asked.question();
+                (Ask::Pick(asked), question)
+            }
             Ask::Extension(pi) => {
                 let question: Question = pi.dialog.question();
                 changes = pi.dialog.review().cloned().map_or(Changes::None, Changes::Review);
@@ -300,6 +304,7 @@ impl SessionTask {
                     | Ask::Lift(_)
                     | Ask::Save(_)
                     | Ask::Form(_)
+                    | Ask::Pick(_)
                     | Ask::Extension(_) => {}
                 }
                 if stops {
@@ -405,6 +410,13 @@ impl SessionTask {
                     Ok(())
                 }
                 Err(unfit) => Err((Ask::Form(asked), unfit)),
+            },
+            Ask::Pick(asked) => match crate::agent::preview_picks::read_answer(answer) {
+                Ok(answer) => {
+                    asked.answer(answer);
+                    Ok(())
+                }
+                Err(unfit) => Err((Ask::Pick(asked), unfit)),
             },
             Ask::Extension(pi) => match pi.dialog.response(answer) {
                 Ok(response) => {

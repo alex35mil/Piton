@@ -1,7 +1,7 @@
 import Foundation
 
 /// The size a preview is looked at in.
-public enum PreviewSize: String, Sendable, Hashable, CaseIterable {
+public enum PreviewSize: String, Codable, Sendable, Hashable, CaseIterable {
     /// The room there is.
     case panel
     case wide

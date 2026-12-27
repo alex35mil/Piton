@@ -3036,14 +3036,14 @@ const tests = {
         const { preview } = item.view;
         assert.deepEqual(item.view, { type: "preview", preview, revision: 1, title: "Settings page", variants: ["Cards"] });
         assert.deepEqual(item.actions, [{ type: "showed", title: "Settings page" }]);
-        assert.deepEqual(await mark(), { newest: { preview, revision: 1 }, unseen: true });
+        assert.deepEqual(await mark(), { newest: { preview, revision: 1 }, unseen: true, changes: 0 });
 
         // The file changes: what's kept doesn't, until it's shown again.
         writeFileSync(file, "<p>second");
         assert.equal(await page(c, { preview, revision: 1, variant: 0 }), "<p>first");
-        assert.deepEqual(await mark(), { newest: { preview, revision: 1 }, unseen: false });
+        assert.deepEqual(await mark(), { newest: { preview, revision: 1 }, unseen: false, changes: 0 });
         await show("show-2", [{ name: "Cards", file }, { name: "List", file: list }]);
-        assert.deepEqual(await mark(), { newest: { preview, revision: 2 }, unseen: true });
+        assert.deepEqual(await mark(), { newest: { preview, revision: 2 }, unseen: true, changes: 0 });
 
         // Another device, after the daemon restarted.
         c.close();
@@ -3071,6 +3071,134 @@ const tests = {
         assert.deepEqual(readdirSync(pages), []);
         assert.match((await c.reqRaw("preview.page", { preview, revision: 1, variant: 0 })).error, /isn't kept/);
         c.close();
+    },
+
+    "comments: a mockup's drafts go to its agent together, come back when their message is removed, and go with a pick": {
+        setup: { queue: true },
+        async run(ctx) {
+            let c = viewClient(ctx, "mac");
+            const key = await settled(c, ctx.ws);
+            const state = () => c.model(key).state;
+            const queue = () => state()?.queue?.messages ?? [];
+            const idle = () => c.wait(() => state()?.status === "idle", 20000);
+            const file = join(ctx.dir, "cards.html");
+            writeFileSync(file, "<button id=save>Save</button>");
+            const call = async (id, tool, args) => {
+                await c.req("session.send", { session: key, message_id: id, text: `call ${tool} ${JSON.stringify(args)}` });
+            };
+            const calls = (name) => c.model(key).items.filter((i) => i.type === "tool" && i.name === name && i.status !== "running");
+            const variants = [{ name: "Cards", file }, { name: "List", file }];
+            await call("c-show", "show_mockup", { title: "Settings page", variants });
+            await c.wait(() => calls("show_mockup").length === 1, 20000);
+            await idle();
+            const { preview } = calls("show_mockup")[0].view;
+
+            const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]).toString("base64");
+            const target = {
+                kind: "element", tag: "button", role: "button", name: "Save", selector: "#save",
+                bounds: { x: 1, y: 2, width: 30, height: 20 },
+            };
+            const comment = (key, text, more = {}) => ({
+                preview, revision: 1, variant: 0, key, size: { name: "mobile", width: 390, height: 844 }, target, text, picture: png, ...more,
+            });
+            const comments = async () => (await c.req("previews.list", { session: key })).previews[0].comments;
+            const states = async () => (await comments()).map((m) => [m.number, m.state.kind]);
+            const changes = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key).previews.changes;
+
+            assert.match((await c.reqRaw("comments.send", { preview })).error, /no comment/);
+            assert.deepEqual(await c.req("comment.add", comment("k1", "Bigger")), { number: 1 });
+            // Its reply lost, it's sent again.
+            assert.deepEqual(await c.req("comment.add", comment("k1", "Bigger")), { number: 1 });
+            assert.deepEqual(await c.req("comment.add", comment("k2", "Why?", { variant: 1, target: { kind: "position", x: 5, y: 6 } })), { number: 2 });
+            await c.req("comment.edit", { preview, number: 1, text: "Much bigger" });
+            assert.match((await c.reqRaw("comment.add", comment("k3", "x", { variant: 2 }))).error, /isn't kept/);
+            assert.match((await c.reqRaw("comment.add", comment("k3", "x", { picture: "cG5n" }))).error, /PNG/);
+            assert.deepEqual(await states(), [[1, "draft"], [2, "draft"]]);
+
+            // The prompt box has text, which isn't theirs to take.
+            await c.req("draft.save", { draft: "box-c", target: { kind: "session", session: key }, text: "half-written", at: Date.now() });
+            const draft = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key).draft;
+            await c.req("session.send", { session: key, message_id: "c-run", text: "slow 400" });
+            await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
+            await c.req("draft.save", { draft: "box-c", target: { kind: "session", session: key }, text: "half-written", at: Date.now() });
+            const before = await changes();
+            await c.req("comments.send", { preview });
+            await c.wait(() => queue().length === 1);
+            assert.ok((await changes()) > before);
+            assert.deepEqual(await states(), [[1, "sent"], [2, "sent"]]);
+            assert.match((await c.reqRaw("comment.edit", { preview, number: 1, text: "late" })).error, /already sent/);
+            assert.ok(await draft(), "the prompt box keeps its text");
+            const [waiting] = queue();
+            assert.match(waiting.text, /Comment 1.*button "Save".*#save[^]*Much bigger[^]*Comment 2.*5, 6[^]*Why\?/);
+            assert.equal(waiting.images.length, 2);
+
+            // Removed from the queue, the agent never gets them: they're drafts again, also after an edit was cancelled.
+            await c.req("queue.edit", { session: key, message: waiting.id, draft: "box-c" });
+            // More of them sent meanwhile are a message of their own: the one open in the box stays open there.
+            assert.deepEqual(await c.req("comment.add", comment("k5", "One more")), { number: 3 });
+            await c.req("comments.send", { preview });
+            await c.wait(() => queue().length === 2);
+            assert.deepEqual(queue().map((m) => m.state), ["editing", "waiting"]);
+            assert.equal(queue()[0].text, waiting.text);
+            await c.req("queue.remove", { session: key, message: queue()[1].id });
+            assert.deepEqual(await states(), [[1, "sent"], [2, "sent"], [3, "draft"]]);
+            await c.req("comment.delete", { preview, number: 3 });
+            await c.req("queue.cancel_edit", { session: key, draft: "box-c" });
+            await c.req("queue.remove", { session: key, message: waiting.id });
+            assert.deepEqual(await states(), [[1, "draft"], [2, "draft"]]);
+
+            // Left in the queue by a session that ends.
+            await c.req("comments.send", { preview });
+            await c.wait(() => queue().length === 1);
+            assert.deepEqual(await states(), [[1, "sent"], [2, "sent"]]);
+            await c.req("session.restart", { session: key, interrupt: true });
+            await waitLive(c, key);
+            assert.deepEqual(await states(), [[1, "draft"], [2, "draft"]]);
+            await c.req("comment.delete", { preview, number: 2 });
+
+            // Sent to an idle agent, it's a message from the user, with its picture.
+            await c.req("session.watch", { session: key });
+            await idle();
+            await c.req("comments.send", { preview });
+            const sent = () => c.model(key).items.findLast((i) => i.type === "user" && JSON.stringify(i.content).includes("Comment 1"));
+            await c.wait(() => sent(), 20000);
+            await idle();
+            assert.deepEqual(await states(), [[1, "sent"]]);
+
+            // The agent says what it did, and only about comments it has.
+            await call("c-bad", "show_mockup", { title: "Settings page", variants, addressed: [{ comment: 9, did: "x" }] });
+            await c.wait(() => calls("show_mockup").length === 2, 20000);
+            await idle();
+            assert.equal(calls("show_mockup")[1].status, "error");
+            await call("c-next", "show_mockup", { title: "Settings page", variants, addressed: [{ comment: 1, did: "Made it wider" }] });
+            await c.wait(() => calls("show_mockup").length === 3, 20000);
+            await idle();
+            assert.equal(calls("show_mockup")[2].view.revision, 2, "the refused one kept nothing");
+            const { at: _, ...answered } = (await comments())[0].state;
+            assert.deepEqual(answered, { kind: "answered", revision: 2, text: "Made it wider" });
+
+            // A pick waits, and a draft goes with the answer.
+            assert.deepEqual(await c.req("comment.add", comment("k4", "Less shadow", { revision: 2 })), { number: 2 });
+            await call("c-pick", "pick_variant", { title: "Settings page", question: "Which one?" });
+            await c.wait(() => state()?.question?.title === "Which one?", 20000);
+            const { question } = state();
+            assert.deepEqual(question.subject, { kind: "preview", preview, revision: 2, title: "Settings page" });
+            await c.req("session.answer", { session: key, question: question.id, answer: { answer: "send", fields: { variant: { option: "List" } } } });
+            await c.wait(() => calls("pick_variant").length === 1, 20000);
+            const out = await c.req("session.tool_output", { session: key, call_id: calls("pick_variant")[0].call_id });
+            assert.match(JSON.stringify(out.content), /List.*Less shadow/);
+            assert.deepEqual(await states(), [[1, "answered"], [2, "sent"]]);
+            await idle();
+
+            // Kept over a restart of the daemon, and gone with the session.
+            c.close();
+            ctx.daemon.kill("SIGTERM");
+            await ctx.daemon.exited;
+            ctx.daemon = await startDaemon(ctx);
+            c = viewClient(ctx, "phone", "iphone");
+            assert.deepEqual(await states(), [[1, "answered"], [2, "sent"]]);
+            c.close();
+        },
     },
 
     "workspaces: without roots, the apps can't browse or start sessions": {

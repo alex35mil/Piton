@@ -11,6 +11,7 @@ struct PreviewPanelView: View {
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
     @Environment(ActionHandler.self) private var actions
+    @State private var height: CGFloat = 0
 
     private var panel: PreviewPanel { model.panel }
 
@@ -21,6 +22,12 @@ struct PreviewPanelView: View {
             PitonDivider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PreviewCommentsView(model: model, room: height * 0.34)
+        }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            height = $0
         }
         .background(theme.base)
         .overlay(alignment: .leading) {
@@ -47,6 +54,14 @@ struct PreviewPanelView: View {
             title
             revision
             Spacer(minLength: 0)
+            if panel.shown != nil {
+                let on = model.commenting.isActive
+                button(
+                    on ? "Stop Commenting" : "Comment on Mockup", on ? "plus.bubble.fill" : "plus.bubble",
+                    .reviewPanel(.comment), role: on ? .accent : .quiet
+                )
+                .disabled(!actions.canRun(.reviewPanel(.comment)))
+            }
             if actions.reviewPanelBeside != nil {
                 button(
                     covers ? "Beside Conversation" : "Whole Window",
@@ -164,9 +179,9 @@ struct PreviewPanelView: View {
         .fixedSize()
     }
 
-    private func button(_ title: String, _ symbol: String, _ action: AppAction) -> some View {
+    private func button(_ title: String, _ symbol: String, _ action: AppAction, role: Role = .quiet) -> some View {
         Button(title, systemImage: symbol) { actions.perform(action) }
-            .buttonStyle(PitonButton(.glyph, role: .quiet))
+            .buttonStyle(PitonButton(.glyph, role: role))
             .pitonTooltip(help(title, action), tap: .containerTaps)
     }
 
@@ -212,9 +227,13 @@ struct PreviewPanelView: View {
             let fit = panel.size.fit(in: room)
             PageView(
                 page: page, html: html, fit: fit,
-                focused: Binding(get: { model.focused }, set: { model.focused = $0 }), failed: model.pageFailed
+                focused: Binding(get: { model.focused }, set: { model.focused = $0 }), failed: model.pageFailed,
+                loaded: model.pageLoaded, pointing: model.commenting.isActive ? model.commenting.point : nil
             )
             .frame(width: fit.drawn.width, height: fit.drawn.height)
+            .overlay { CommentPins(model: model).clipped() }
+            .task(id: model.followed) { await model.follow(model.followed) }
+            .onChange(of: fit.layout, initial: true) { _, layout in model.layout = layout }
             // The keys are the mockup's: its edge says so.
             .overlay {
                 Rectangle()

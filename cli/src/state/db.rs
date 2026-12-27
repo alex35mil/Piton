@@ -150,6 +150,16 @@ pub(super) const MIGRATIONS: &[&str] = &[
      seen INTEGER NOT NULL DEFAULT 0, UNIQUE (session, title)); \
      CREATE TABLE preview_revisions (preview INTEGER NOT NULL, number INTEGER NOT NULL, at INTEGER NOT NULL, \
      variants TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (preview, number));",
+    // 28: the user's comments on previews (`state/preview_comments.rs`, `crate::previews::comments`), each with the app's
+    // key for it, its place (revision, variant, size and target as JSON), its text, when it was made and sent (Unix ms;
+    // NULL: a draft), the message it went with, and the agent's answer with the revision it came with; and how often each
+    // preview's changed.
+    "CREATE TABLE preview_comments (preview INTEGER NOT NULL, number INTEGER NOT NULL, key TEXT NOT NULL, \
+     revision INTEGER NOT NULL, variant INTEGER NOT NULL, size TEXT NOT NULL, target TEXT NOT NULL, \
+     text TEXT NOT NULL, at INTEGER NOT NULL, sent_at INTEGER, sent_with TEXT, answered_in INTEGER, answer TEXT, \
+     PRIMARY KEY (preview, number), UNIQUE (preview, key)); \
+     CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with); \
+     ALTER TABLE previews ADD COLUMN changes INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
