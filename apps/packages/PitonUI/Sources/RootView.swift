@@ -230,12 +230,9 @@ public struct RootView: View {
         // (on iPhone, going back clears it). View appear/disappear events aren't reliable for this on iPhone. It stays
         // watched while the iPad shows the settings, so switching back finds it current. A live session's view is watched,
         // or a stopped one's file: a draft is watched once it goes live, and one that stops or resumes is watched anew.
-        .onChange(of: actions.watched, initial: true) { old, new in watch(new, after: old) }
-        // The floating panel's session: watched beside the selection (the store counts screens, so the same session on
-        // both is one watch).
-        .onChange(of: actions.floatingWatched, initial: true) { old, new in watch(new, after: old) }
-        // The search view's, beside both.
-        .onChange(of: actions.searchWatched, initial: true) { old, new in watch(new, after: old) }
+        // The floating panel's session and the search view's are watched beside the selection (the store counts screens, so
+        // the same session on two is one watch).
+        .onChange(of: actions.watchedConversations, initial: true) { old, new in actions.watch(new, after: old) }
         .onChange(of: actions.floatingListing) { old, new in actions.floatingListingChanged(from: old, to: new) }
         .onChange(of: onScreen, initial: true) { _, session in store.presence.shows = session }
         // A closed window, or a tab in front of this one, shows none.
@@ -277,13 +274,6 @@ public struct RootView: View {
         case .session(let key): actions.select(key)
         case .chat(let chat, _): actions.select(chat: chat)
         }
-    }
-
-    /// A screen shows `new` in place of `old`.
-    private func watch(_ new: WatchedConversation?, after old: WatchedConversation?) {
-        guard old != new else { return }
-        if let old { store.unwatch(old.session) }
-        if let new { store.watch(new.session, as: new.kind) }
     }
 
     #if os(macOS)

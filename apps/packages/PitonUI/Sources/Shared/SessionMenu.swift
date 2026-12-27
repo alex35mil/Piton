@@ -1,10 +1,12 @@
 import PitonKit
 import SwiftUI
 
-/// What a session menu is for: a standalone session or a thread, or a chat (whose session is reached only through it).
+/// What a session menu is for: a standalone session or a thread, a chat (whose session is reached only through it), or a
+/// conversation the session list doesn't have, which is only read.
 enum SessionMenuTarget: Hashable {
     case session(SessionKey)
     case chat(ChatID)
+    case past(PastConversation)
 }
 
 /// What can be done to a session or a chat: one list, wherever it's shown (a sidebar row's context menu, the "…" menu
@@ -42,8 +44,7 @@ enum SessionMenu {
     static func entries(for target: SessionMenuTarget, actions: ActionHandler) -> [MenuEntry] {
         switch target {
         case .session(let key):
-            // A conversation the list doesn't have is only read.
-            guard let session = actions.store.entry(key) else { return group(.views, find(key, actions)) }
+            guard let session = actions.store.entry(key) else { return [] }
             if let deletion = deletion(session, actions) { return group(.lifecycle, deletion) }
             let rename = MenuEntry(id: "rename", title: "Rename\u{2026}", systemImage: "pencil") {
                 actions.rename(session)
@@ -71,6 +72,23 @@ enum SessionMenu {
                 + group(.identity, own + unread(session, actions) + flag(session, actions))
                 + group(.lifecycle, clear(chat, actions) + run(session, actions, stop: stop))
                 + worker(session, actions)
+        case .past(let past):
+            return group(.views, find(past.session, actions)) + group(.lifecycle, resume(past, actions))
+        }
+    }
+
+    /// A pi file's conversation becomes a session, while its checkout is there.
+    private static func resume(_ past: PastConversation, _ actions: ActionHandler) -> [MenuEntry] {
+        switch past.stopped {
+        case .file(let file, let project, resumable: true):
+            return [
+                MenuEntry(id: "resume", title: "Resume", systemImage: "play") {
+                    actions.run("Session didn't resume") {
+                        try await actions.resume(file: file, of: project, from: past.session)
+                    }
+                }
+            ]
+        case .file(_, _, resumable: false), .archived, .session: return []
         }
     }
 

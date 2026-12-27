@@ -155,7 +155,7 @@ struct FloatingPanel: View {
         case .past(let past):
             return Title(
                 project: past.project.map(SessionHeading.projectName), text: past.title,
-                target: .session(past.session))
+                target: .past(past))
         }
     }
 

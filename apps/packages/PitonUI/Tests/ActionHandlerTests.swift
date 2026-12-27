@@ -259,9 +259,15 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     #expect(past.stopped == .archived && past.title == "Test builds")
     #expect(actions.watched == WatchedConversation(session: 7, kind: .stopped))
     #expect(actions.selectedSession == nil && actions.shownProject == "/p/app")
-    #expect(SessionMenu.entries(for: .session(7), actions: actions).isEmpty, "it can only be read")
+    #expect(!actions.canRun(.showSessionActions), "it can only be read")
+    actions.open(result(.file("/s/a.jsonl", resumable: false)), words: [])
+    #expect(!actions.canRun(.showSessionActions), "its checkout is gone")
+    // A file whose checkout is there resumes by the keyboard too.
     actions.open(result(.file("/s/a.jsonl", resumable: true)), words: [])
     #expect(actions.selected != .past(past))
+    let target = try #require(actions.sessionMenuTarget)
+    #expect(SessionMenu.entries(for: target, actions: actions).map(\.id) == ["resume"])
+    #expect(actions.canRun(.showSessionActions))
 }
 
 /// Find is the conversation's in front: a stopped session's too, not a screen's without one. Its bar goes with its

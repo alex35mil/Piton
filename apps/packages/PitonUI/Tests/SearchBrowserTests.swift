@@ -61,6 +61,23 @@ private actor SearchHost: Transport {
         ])
     }
 
+    /// Lists session 7 in `state`.
+    func list(_ state: String) throws {
+        try push([
+            "type": .string("sessions"), "drafts": .array([]), "groups": .array([]),
+            "sessions": .array([
+                .object([
+                    "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"),
+                    "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
+                    "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
+                    "created_at": .integer(7), "updated_at": .integer(7), "workspace": .string("/p/app"),
+                    "checkout": .object(["kind": .string("source")]), "state": .string(state),
+                    "status": .string("idle"), "active_at": .integer(7), "clients": .integer(0),
+                ])
+            ]),
+        ])
+    }
+
     private func push(_ line: [String: JSON]) throws {
         continuation.yield(try JSONEncoder().encode(JSON.object(line)))
     }
@@ -190,6 +207,30 @@ struct SearchBrowserTests {
             #expect(search.list.glideOffset > 0)
         }
     #endif
+
+    /// The window and the search view show one session as it stops: each watches it anew, and one leaving it doesn't take it
+    /// from the other.
+    @Test func aSessionThatStopsStaysOnBothScreens() async throws {
+        let store = actions.store
+        store.start()
+        defer { store.stop() }
+        try await until { store.link == .connected }
+        try await host.list("live")
+        try await until { store.entry(7)?.live != nil }
+        let live = WatchedConversation(session: 7, kind: .live)
+        actions.watch([live, nil, live], after: [nil, nil, nil])
+        try await until { store.models[7]?.items.count == 2 }
+        try await host.list("stopped")
+        try await until { store.entry(7)?.live == nil }
+        #expect(store.models[7] == nil, "its view went with its pi")
+        let stopped = WatchedConversation(session: 7, kind: .stopped)
+        actions.watch([stopped, nil, stopped], after: [live, nil, live])
+        try await until { store.models[7]?.items.count == 2 }
+        actions.watch([stopped, nil, nil], after: [stopped, nil, stopped])
+        #expect(store.models[7] != nil, "still in the window")
+        actions.watch([nil, nil, nil], after: [stopped, nil, nil])
+        #expect(store.models[7] == nil)
+    }
 
     /// Closed and opened again, it's as it was; ↩ shows the result in the window.
     @Test func itComesBackAsItWasLeft() async throws {

@@ -330,6 +330,17 @@ public final class ActionHandler {
 
     func closeSearch() { searchingSessions = false }
 
+    /// What each screen watches: the window, the floating panel, and the search view. Two may show one session.
+    var watchedConversations: [WatchedConversation?] { [watched, floatingWatched, searchWatched] }
+
+    /// The screens show `new` in place of `old`. Every screen that changed lets go before any watches anew: a session that
+    /// stops is let go by the store for all of them at once, so one screen's letting go would take another's new watch.
+    func watch(_ new: [WatchedConversation?], after old: [WatchedConversation?]) {
+        let changed = zip(old, new).filter { $0 != $1 }
+        for case (let old?, _) in changed { store.unwatch(old.session) }
+        for case (_, let new?) in changed { store.watch(new.session, as: new.kind) }
+    }
+
     /// The conversation the search view reads: the store watches it beside the window's and the panel's.
     var searchWatched: WatchedConversation? {
         guard searchingSessions, let reading = searchBrowser.reading else { return nil }
@@ -390,7 +401,7 @@ public final class ActionHandler {
         switch inFront {
         case .session(let key): return .session(key)
         case .chat(let chat): return .chat(chat)
-        case .past(let past): return .session(past.session)
+        case .past(let past): return .past(past)
         case .newSession, nil: return nil
         }
     }
@@ -473,6 +484,11 @@ public final class ActionHandler {
     /// panel meanwhile, or shows something else in it.
     func floatCreated(_ created: SessionScreen, from prompt: NewPrompt) {
         if SessionScreen.newSession(prompt).isSame(as: floating) { float(created) }
+    }
+
+    /// Resumes the pi file whose conversation is read as `past`: the agent starts on it, and its session is shown there.
+    func resume(file: String, of project: String, from past: SessionKey) async throws {
+        showResumed(try await store.resume(project: project, file: file), from: past)
     }
 
     /// The session a pi file's conversation was resumed as takes its place where it's shown, the window or the floating

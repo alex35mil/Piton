@@ -86,7 +86,7 @@ struct PastConversationView: View {
     @ViewBuilder private var headed: some View {
         let project = past.project.map(SessionHeading.projectName)
         #if os(macOS)
-            conversation.sessionHeading(.session(past.session), project: project, title: past.title)
+            conversation.sessionHeading(.past(past), project: project, title: past.title)
         #else
             conversation.barTitle(past.title, phone: .inline)
                 .navigationSubtitle(project ?? "")

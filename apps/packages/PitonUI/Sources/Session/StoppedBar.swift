@@ -70,7 +70,7 @@ struct StoppedBar: View {
         switch stopped {
         case .session: { try await store.resume(session) }
         case .file(let file, let project, true):
-            { actions.showResumed(try await store.resume(project: project, file: file), from: session) }
+            { try await actions.resume(file: file, of: project, from: session) }
         case .archived, .file(_, _, false): nil
         }
     }

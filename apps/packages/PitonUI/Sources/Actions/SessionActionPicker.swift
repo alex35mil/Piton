@@ -54,6 +54,7 @@ struct SessionActionPicker: View {
         switch target {
         case .session(let key): store.entry(key)?.displayTitle ?? "Session"
         case .chat(let chat): store.chat(chat)?.name ?? "Chat"
+        case .past(let past): past.title
         }
     }
 }
