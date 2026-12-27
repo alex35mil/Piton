@@ -313,7 +313,7 @@ diff_layout = { default = "auto", ipad = "inline" }  # how a diff opens: auto (s
                                                      # side_by_side, inline; unset: auto; on iPhone always inline
 
 [workspace.widgets.shown] # the session's widgets, in order: a name, or a table with its name and options;
-                          # unset: all five, none extended
+                          # unset: all six, none extended
 default = [{ name = "work", extended = true }, "diff", "context", "limits", "environment"]
 mac     = [{ name = "work", extended = true }, { name = "diff", extended = true }, "context", "limits", "environment"]
 iphone  = ["work", "limits"]
@@ -346,9 +346,9 @@ bindings = {
 }
 ```
 
-`[workspace.widgets] shown` lists the session's widgets (`work`, `diff`, `context`, `limits`, `environment`) in display order.
+`[workspace.widgets] shown` lists the session's widgets (`work`, `app_runs`, `diff`, `context`, `limits`, `environment`) in display order.
 Each entry is a widget's name, or a table with its `name` and options: `extended = true` starts it extended (every
-widget but `limits`, which has one form). Per device only at the setting level: a device's list says which widgets it
+widget but `limits` and `app_runs`, which have one form). Per device only at the setting level: a device's list says which widgets it
 shows, in what order, and each one's options. An unknown or repeated name, or an option the widget doesn't take, fails
 the file. Settings > Workspace writes the whole list of the section in effect there, a widget with no option set as
 its name.
@@ -979,6 +979,66 @@ Agents talk in three ways, each only through Piton's daemon:
   to=agent`): the project's chat, a thread, a session, or an Epic's chat. `list_agents` names them with their
   addresses (`project`, `chat:4`, `session:87`). A thread and the project's chat talk this way.
 - **Across projects:** not yet; the addresses are already global, so it can come later with its own safeguards.
+
+### App runs
+
+An agent can run your project's app from its own checkout, with a seed it wrote for the change, so you can try the change
+without setting anything up. The project's configuration says how, once for each app:
+
+```toml
+# .piton/config.toml
+[app_runs.web]
+prepare = "pnpm install"                    # once, before the first seed
+seed = 'pnpm db:seed "$PITON_SEED"'         # before every start
+start = 'pnpm dev --port "$PORT"'           # the only key a run can't go without
+ports = ["PORT"]                            # variables that each get a free port
+url = "http://localhost:$PORT"              # on this Mac: localhost, *.localhost, 127.0.0.1, [::1]
+reload = "touch src/main.ts"                # for an app that doesn't take changed code by itself
+stop = "pnpm db:drop"                       # what's left to do; Piton ends the processes itself
+
+[app_runs.desktop]
+start = "make run"                          # finishes once it launched the app
+stop = "make quit"                          # needed then: Piton can't end what macOS launched
+app = "build/Desktop.app"                   # what Open opens while the run is on the host
+needs_host = true                           # it can't work in the sandbox: a start asks you
+once_per = "mac"                            # one at a time on this Mac; unset: one per checkout
+timeout = "20m"                             # for each step; unset: 10m
+```
+
+- **`ready`** says how Piton tells that the app is ready: `"url"` (its `url` answers; the default when there is one),
+  `"exit"` (`start` finished, and what it launched keeps running; the default otherwise, and it needs `stop`), or
+  `{ output = "Listening" }` (`start` printed the text).
+- **`reset`** puts the running app back to its seed. Without it, Piton stops the app, seeds, and starts it again.
+- **Every command** runs at the checkout's top folder in the shell pi uses, with the session's environment and:
+  - `PITON_SEED`: the seed file's path, when the agent gave one. It's a file of the checkout or of the project's
+    `.piton/.local/`.
+  - `PITON_APP_RUN`: a name unique to the run, such as `web_3fa9c1d2`, for a database of its own.
+  - the variables of `ports`.
+- **Levels** merge per key, so your `config.local.toml` can change one key of a committed run. It's read from the project's
+  own checkout, never from a worker's copy: an agent changes it only with your approval, and a branch that changes it is
+  tried once it's merged.
+
+**What you do.** Ask an agent to run the app. The session's App Runs widget shows each run with its state and address, and
+Open, Reset to Seed, and Stop; the same actions are in the session's menu and ⌘K. Open is only on the Mac that runs Piton,
+where the app is. A run that failed shows why.
+
+**The sandbox and the host.** A run is in its session's sandbox. A dev server listens on TCP, which the `standard` profile
+allows (`allow_tcp_listening`). A run that needs the host, or that the agent asks to run there, asks you first:
+
+- **Allow once**, **Always allow**, or **Deny**. Always is kept for this project, this run, and exactly the settings you
+  were shown: when one changes, you're asked again. `piton trust reset` forgets it. No configuration file can allow it.
+- **It's trust in the project's agents.** The run's commands are protected, but what they call (your scripts, the app
+  itself) is code in the agent's checkout, which it can change. Always allow lets it run that on the host without asking.
+- In a session on the host, its runs are on the host too, and `[tools.permissions]` rules decide whether the agent may
+  start one (`start_app_run`), as for any tool.
+
+**One at a time.** A checkout has one run of each name, and a `once_per = "mac"` run exists once for the whole project.
+An agent whose start finds it taken is told who holds it, and taking another session's place asks you.
+
+**When they end.** With their session, before its worker is deleted, and when Piton quits or restarts: `stop` gets up to
+20 seconds, then the processes end. After a crash, Piton ends what was left as it starts again.
+
+A run's output stays in memory, for its session's agent only.
 
 ### Credential proxy (fnox, experimental)
 
@@ -1774,7 +1834,7 @@ piton trust allow [<path>]             # trust the grants as they are now
 piton trust deny [<path>]              # restrictions only, and pi loads nothing of the project's
                                        # --grants '<json list>': for the grants you were shown (status --json);
                                        # refused, exit 4, when they changed since
-piton trust reset [<path>]             # forget it: the next launch asks
+piton trust reset [<path>]             # forget it, and the app runs you always allow on the host: the next launch asks
 ```
 
 `piton config check` says whether the repository is trusted and lists the grants left out; `piton sandbox show` lists
@@ -1868,7 +1928,7 @@ them on demand: nothing goes into a system prompt.
   waits as long as `approvals.timeout` allows. If the call ends first, the review closes and nothing is written.
 - **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets
   `[mcp_server] allow_configuration_changes = true`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
-  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[tools.bash]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`,
+  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[tools.bash]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[app_runs]`,
   `[workflows.tracker]`, `[workflows.forge]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
   session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
 

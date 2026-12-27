@@ -172,6 +172,13 @@ pub enum ViewRequest {
         server: String,
         action: crate::session::mcp_servers::Action,
     },
+    /// What the user does to one of a live session's app runs. Open opens it on this Mac.
+    #[serde(rename = "session.app_run")]
+    SessionAppRun {
+        session: u64,
+        name: String,
+        action: crate::daemon::AppRunAction,
+    },
     #[serde(rename = "session.set_model")]
     SessionSetModel {
         session: u64,

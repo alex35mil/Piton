@@ -685,7 +685,7 @@ impl Daemon {
     }
 
     /// The project's configuration under the user's trust.
-    fn project_config(&self, project: &Path) -> Result<crate::config::Resolved, String> {
+    pub(super) fn project_config(&self, project: &Path) -> Result<crate::config::Resolved, String> {
         let workspace = crate::launch::resolve_workspace(project).map_err(|e| e.to_string())?;
         let trust = self.trust_state(&workspace).map_err(|e| e.to_string())?;
         crate::config::resolve(

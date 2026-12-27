@@ -144,8 +144,8 @@ fn project(generator: &mut schemars::SchemaGenerator) -> Value {
 
 fn table_schema(table: super::tables::Table, generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     use super::tables::{
-        BranchesTable, ChatsTable, ForgeTable, ModelsTable, RulesTable, SandboxTable, SessionsTable, Table, ToolsTable,
-        TrackerTable, TrustTable, WebSearchTable, WorkersTable, WorkflowsTable,
+        AppRunsTable, BranchesTable, ChatsTable, ForgeTable, ModelsTable, RulesTable, SandboxTable, SessionsTable,
+        Table, ToolsTable, TrackerTable, TrustTable, WebSearchTable, WorkersTable, WorkflowsTable,
     };
     match table {
         Table::Sandbox => generator.subschema_for::<SandboxTable>(),
@@ -161,6 +161,7 @@ fn table_schema(table: super::tables::Table, generator: &mut schemars::SchemaGen
         Table::Models => generator.subschema_for::<ModelsTable>(),
         Table::Sessions => generator.subschema_for::<SessionsTable>(),
         Table::Chats => generator.subschema_for::<ChatsTable>(),
+        Table::AppRuns => generator.subschema_for::<AppRunsTable>(),
     }
 }
 

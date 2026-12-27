@@ -103,6 +103,7 @@ const PARTS = [
     "instructions",
     "rules",
     "workflows",
+    "app_runs",
 ] as const satisfies readonly (keyof ResolvedSettings)[]
 
 /** Every part whose files can't be used, with the resolver's message. */
@@ -177,6 +178,8 @@ export interface ResolvedSettings {
     rules: Section<Record<string, boolean>>
     /** `[workflows]`: whether the workspace uses workflows, and which file turned them off. */
     workflows: Section<ResolvedWorkflows>
+    /** `[app_runs]`: the project's app runs by name, each as its files set it. */
+    app_runs: Section<Record<string, Record<string, unknown>>>
     files: { path: string; level: LevelKind }[]
     watch: string[]
 }

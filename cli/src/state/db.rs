@@ -143,6 +143,12 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 26: the sessions the user flagged (`state/flags.rs`), each with its kind's key (`session::flag::FlagKey`), its
     // note, and when it was flagged or last edited (Unix ms).
     "CREATE TABLE session_flags (session INTEGER PRIMARY KEY, kind TEXT NOT NULL, note TEXT, at INTEGER NOT NULL);",
+    // 27: the app runs (`state/app_runs.rs`): the live ones, each with what it was started with (JSON `app_runs::Spec`)
+    // and its processes (JSON, each by its pid and when it started, Unix microseconds); and the runs the user always
+    // allows on the host, each with exactly the definition they saw (JSON `AppRunDefinition`).
+    "CREATE TABLE app_runs (id TEXT PRIMARY KEY, spec TEXT NOT NULL, processes TEXT NOT NULL); \
+     CREATE TABLE app_run_host_answers (source TEXT NOT NULL, name TEXT NOT NULL, definition TEXT NOT NULL, \
+     PRIMARY KEY (source, name));",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

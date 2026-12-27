@@ -91,7 +91,7 @@ public final class Store {
     /// a view reading it doesn't redraw for every streamed change.
     public var shown: Set<SessionKey> { Set(watchers.keys).union(kept.sessions) }
     /// What watched live sessions' widgets show, by key: the daemon's latest.
-    public private(set) var contexts: [SessionKey: SessionContext] = [:]
+    public internal(set) var contexts: [SessionKey: SessionContext] = [:]
     /// The widgets switched in each session, kept while the app runs; a session's switches outlive its watch.
     public var widgetModes = SessionWidgetModes()
     /// Where the user left each conversation reading, while the app runs: it opens there again. A conversation left
@@ -1494,6 +1494,11 @@ public final class Store {
     /// Reconnects, signs in to, or turns off or on one of a session's MCP servers. Throws when pi didn't take it.
     public func mcpServer(_ session: SessionKey, _ server: String, _ action: McpServerAction) async throws {
         try await require().mcpServer(session, server, action)
+    }
+
+    /// Opens, resets, or stops one of a session's app runs. Throws when the daemon refused or couldn't.
+    public func appRun(_ session: SessionKey, _ name: String, _ action: AppRunAction) async throws {
+        try await require().appRun(session, name, action)
     }
 
     /// Lists a chat in History again; throws when it failed.

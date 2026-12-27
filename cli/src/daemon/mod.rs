@@ -6,6 +6,7 @@
 //! - [`protocol`]: the local socket's messages, shared with the CLI.
 //! - [`awake`], [`watch`]: keep-awake, and reloading on file changes.
 
+mod app_runs;
 mod awake;
 mod chats;
 mod context;
@@ -53,7 +54,27 @@ use tokio::{
     sync::Notify,
 };
 
+#[cfg(test)]
 pub use self::{
+    app_runs::Holder,
+    conversation::Match,
+    credentials::{
+        Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
+        Listing as CredentialListing, Outcome as CredentialOutcome, Reply as CredentialReply,
+    },
+    projects::{
+        OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
+        Projects, TrackerState, WorkflowsState,
+    },
+    restart::Restarted,
+    search::{ResultPlace, SearchResult, SearchResults},
+    worker_deletions::{
+        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
+        SeenContents, SeenWorker, SessionFate, SessionNow,
+    },
+};
+pub use self::{
+    app_runs::{AppRunAction, AppRunPlan, AppRunRefusal, AppRunStart, Asks},
     chats::{ChatEntry, ChatRequestError, ChatState},
     conversation::Conversation,
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
@@ -71,24 +92,6 @@ pub use self::{
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
     worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted, NotCleared},
-};
-#[cfg(test)]
-pub use self::{
-    conversation::Match,
-    credentials::{
-        Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
-        Listing as CredentialListing, Outcome as CredentialOutcome, Reply as CredentialReply,
-    },
-    projects::{
-        OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
-        Projects, TrackerState, WorkflowsState,
-    },
-    restart::Restarted,
-    search::{ResultPlace, SearchResult, SearchResults},
-    worker_deletions::{
-        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
-        SeenContents, SeenWorker, SessionFate, SessionNow,
-    },
 };
 use crate::{
     config::DaemonConfig,
@@ -164,6 +167,8 @@ pub struct Daemon {
     relay: reqwest::Client,
     /// What every session's pi and commands started (`processes`).
     processes: Arc<crate::processes::Registry>,
+    /// The projects' apps the sessions run (`app_runs`).
+    app_runs: crate::app_runs::AppRuns,
     /// Searching every session (`search`): the files there are, and the thread that indexes them.
     search: search::Search,
     /// The chat Find last looked in: its earlier files' messages (`chats/history.rs`).
@@ -301,12 +306,14 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         notifier: Mutex::new(notifications::Notifier::default()),
         relay: crate::notifications::relay::client(),
         processes: Arc::default(),
+        app_runs: crate::app_runs::AppRuns::default(),
         search: search::Search::default(),
         earlier_messages: chats::EarlierMessages::default(),
     });
     daemon.follow_processes();
     daemon.load_deletions()?;
     let interrupted = daemon.load_sessions()?;
+    daemon.end_left_app_runs().await;
     daemon.resume_restored();
     daemon.archive_missed();
     daemon.messages_at_start();
@@ -778,6 +785,17 @@ impl Daemon {
         };
         let weak = Arc::downgrade(self);
         let hooks = Hooks {
+            ending: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key| {
+                    let daemon = daemon.clone();
+                    Box::pin(async move {
+                        if let Some(daemon) = daemon.upgrade() {
+                            daemon.end_app_runs(key).await;
+                        }
+                    })
+                })
+            },
             ended: Box::new(move |key, reason| {
                 if let Some(folder) = &sockets {
                     launch::claude_sockets::remove(folder);
@@ -1136,6 +1154,16 @@ impl Daemon {
             .map_err(|e| TrustError::Decide(e.into()))?
         {
             crate::log!("trust: {} reset", inputs.source.display());
+        }
+        // What the user always allows this project's agents on the host goes with it.
+        if state
+            .forget_app_run_host(&inputs.source)
+            .map_err(|e| TrustError::Decide(e.into()))?
+        {
+            crate::log!(
+                "app runs: {} is allowed nothing on the host any more",
+                inputs.source.display()
+            );
         }
         Ok(crate::trust::TrustState::decide(&inputs, None))
     }

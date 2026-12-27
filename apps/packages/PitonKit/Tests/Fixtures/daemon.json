@@ -916,6 +916,11 @@
               "extends": true
             },
             {
+              "name": "app_runs",
+              "description": "The project's apps the session runs",
+              "extends": false
+            },
+            {
               "name": "diff",
               "description": "What the checkout changes against its base",
               "extends": true

@@ -420,6 +420,18 @@ pub enum SessionCmd {
     SourceUpdateQuestion {
         asked: crate::agent::source_updates::Asked,
     },
+    /// Starting an app run needs the user (agent.sock): it waits its turn in the session's questions.
+    AppRunQuestion {
+        asked: Box<crate::agent::app_runs::Asked>,
+    },
+    /// An app run starts for this session: where its commands run. `host`: the user allowed it, or the session is there.
+    AppRunPlace {
+        host: bool,
+        logs: Arc<crate::app_runs::Logs>,
+        reply: oneshot::Sender<crate::app_runs::Place>,
+    },
+    /// The session's app runs changed: the task sends watchers the context.
+    AppRuns(Vec<crate::app_runs::ShownAppRun>),
     /// Someone who asked a question stopped waiting (or got its answer): the session's questions drop or end it.
     Settle,
     /// A bash call the agent asks the daemon to run (agent.sock): with a per-command grant, or after the user approves.
@@ -680,6 +692,8 @@ pub struct Identity {
 
 /// Called by a session task when it ends, and when its status changes.
 pub struct Hooks {
+    /// pi ended, and what the daemon runs for the session ends now: its app runs. The session's end waits for it.
+    pub ending: Box<dyn Fn(SessionKey) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>,
     /// pi ended, and how: the daemon's shutdown leaves a kept session to resume at the next start.
     pub ended: Box<dyn Fn(SessionKey, PiEnd) + Send + Sync>,
     /// pi's session file or name changed (a kept session saves them).

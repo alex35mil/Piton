@@ -268,7 +268,8 @@ fn resolved_table(table: Table, part: serde_json::Value) -> serde_json::Value {
         | Table::Workflows
         | Table::Models
         | Table::Sessions
-        | Table::Chats => part,
+        | Table::Chats
+        | Table::AppRuns => part,
     }
 }
 
@@ -292,7 +293,7 @@ fn merge_rule(table: Table) -> &'static str {
         }
         Table::Workflows => "the nearest enabled wins; unset everywhere is on",
         Table::Rules => "each rule's switch from the nearest level that sets it",
-        Table::Branches | Table::WebSearch | Table::Trust | Table::Chats => {
+        Table::Branches | Table::WebSearch | Table::Trust | Table::Chats | Table::AppRuns => {
             "per key: the nearest level that sets it wins"
         }
     }

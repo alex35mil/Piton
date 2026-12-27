@@ -4,6 +4,7 @@
 //! Values are optional so a nearer file can leave a key to a farther one; defaults belong to the code that uses a
 //! value. Every table is strict: unknown keys are refused.
 
+pub mod app_runs;
 pub mod bash;
 pub mod branches;
 pub mod chats;
@@ -25,6 +26,7 @@ pub mod workflows;
 use toml::{Spanned, de::DeValue};
 
 pub use self::{
+    app_runs::AppRunsTable,
     branches::{BranchFormat, BranchesTable},
     chats::ChatsTable,
     forge::ForgeTable,
@@ -65,10 +67,11 @@ pub enum Table {
     Models,
     Sessions,
     Chats,
+    AppRuns,
 }
 
 impl Table {
-    pub const ALL: [Table; 13] = [
+    pub const ALL: [Table; 14] = [
         Table::Sandbox,
         Table::Workers,
         Table::Tools,
@@ -82,6 +85,7 @@ impl Table {
         Table::Models,
         Table::Sessions,
         Table::Chats,
+        Table::AppRuns,
     ];
 
     /// The table's name in the file, dotted when it's inside another (`workflows.tracker`).
@@ -100,6 +104,7 @@ impl Table {
             Table::Models => "models",
             Table::Sessions => "sessions",
             Table::Chats => "chats",
+            Table::AppRuns => "app_runs",
         }
     }
 
@@ -145,7 +150,8 @@ impl Table {
             | Table::Workflows
             | Table::Models
             | Table::Sessions
-            | Table::Chats => None,
+            | Table::Chats
+            | Table::AppRuns => None,
         }
     }
 
@@ -154,8 +160,8 @@ impl Table {
     pub fn reach(self) -> Reach {
         match self {
             // What the sandbox opens, which tools run unasked, what the daemon does for workers without asking, how
-            // a repository's grants are re-checked, where and with which models sessions run, and which MCP servers
-            // workflows call.
+            // a repository's grants are re-checked, where and with which models sessions run, which MCP servers
+            // workflows call, and the commands an app run runs.
             Table::Sandbox
             | Table::Workers
             | Table::Tools
@@ -163,7 +169,8 @@ impl Table {
             | Table::Sessions
             | Table::Models
             | Table::Tracker
-            | Table::Forge => Reach::Agent,
+            | Table::Forge
+            | Table::AppRuns => Reach::Agent,
             Table::Branches | Table::WebSearch | Table::Rules | Table::Workflows | Table::Chats => Reach::Neutral,
         }
     }
