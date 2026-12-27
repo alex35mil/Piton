@@ -103,10 +103,10 @@ impl Daemon {
         }
     }
 
-    /// The memory one command's processes may use together: `[pi.commands] memory_percent` of the Mac's.
+    /// The memory one command's processes may use together: `[tools.bash] memory_percent` of the Mac's.
     fn command_memory(&self) -> u64 {
         match table::memory() {
-            Some(memory) => memory / 100 * u64::from(self.config().command_memory_percent),
+            Some(memory) => memory / 100 * u64::from(self.config().bash_memory_percent),
             None => u64::MAX,
         }
     }

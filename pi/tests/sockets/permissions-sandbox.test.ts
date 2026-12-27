@@ -388,6 +388,25 @@ describe("bash in a sandboxed session under piton", () => {
         }
     })
 
+    it("gives a call the default time limit, says when that ended it, and gives `!` commands none", async () => {
+        const daemon = await fakeDaemon(() => [out("partial\n"), { type: "timed_out" }])
+        try {
+            const { bash, userBash } = await register(daemon.socket)
+            await assert.rejects(
+                bash!.execute("c", { command: "sleep 999" }, undefined, undefined, context(daemon.dir)),
+                /partial[\s\S]*timed out after 600 seconds[\s\S]*default time limit \(10m/,
+            )
+            assert.equal(daemon.requests[0]!.timeout, 600)
+            const { operations } = userBash!({ type: "user_bash", command: "x", cwd: daemon.dir }) as {
+                operations: BashOperations
+            }
+            await assert.rejects(operations.exec("x", daemon.dir, { onData: () => {} }))
+            assert.equal(daemon.requests[1]!.timeout, undefined)
+        } finally {
+            await daemon.close()
+        }
+    })
+
     it("says what a run left running, what wouldn't end, and why it was stopped", async () => {
         const ends: RunLine[][] = [
             [out("up\n"), { type: "note", text: "Still running: node (pid 7)." }, { type: "exit", code: 0 }],

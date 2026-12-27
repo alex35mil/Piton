@@ -90,6 +90,22 @@ update_protected_files = "ask"   # ask, allow, or deny: a new worker's .pi/ diff
 Each key can go in any level's `config.toml` or `config.local.toml`; the nearest that sets it wins. A repository's
 committed `"allow"` counts only once you trust the repository.
 
+**Time limit for the agent's commands.** A bash command of the agent's that runs for 10 minutes is stopped with everything it
+started, so one that never ends can't hold its session. Set another limit for every project in the global `config.toml` (or in
+Settings › Pi › Bash Tool), or for one project in its `.piton/config.toml`; the nearest wins:
+
+```toml
+[tools.bash]
+timeout = "10m"                  # or "never"
+```
+
+- The agent can give a command its own limit, longer or shorter, and that one counts. When the default limit stops a
+  command, the agent is told which limit it was and how to run a longer one.
+- It holds for commands run from codemode scripts too, and not for your own `!` commands, which you stop yourself.
+- Time a command waits for your approval doesn't count: before it starts, before it runs again after a sandbox block, or
+  while Piton holds its connection and asks you about the host.
+- It holds in sessions Piton runs. A pi you start yourself keeps pi's own bash, with no default limit.
+
 Creating a worker copies your checkout as it is, on any branch and with uncommitted work, and never changes it. In the
 copy, Piton fetches the worker's base branch, checks it out at the remote's commit, deletes the other local branches,
 and runs `git clean -fd`; ignored files such as build caches stay. The base is the branch the work starts from: for a
@@ -202,9 +218,9 @@ args = []                 # added only for sessions, after `--mode rpc`
 terminate_after = "15s"   # after closing stdin, before SIGTERM
 kill_after = "3s"         # after SIGTERM, before SIGKILL
 
-[pi.commands]
-memory_percent = 50       # how much of the Mac's memory one command and everything it starts may use together;
-                          # over it, the command is stopped and the agent told
+[tools.bash]
+memory_percent = 50       # how much of the Mac's memory one command (the agent's or your own `!` command) and everything
+                          # it starts may use together; over it, the command is stopped and its result says so
 
 [sessions]
 flag_order = ["needs_decision", "needs_review", "monitoring", "on_hold"]  # the order you're offered your flags in
@@ -266,7 +282,7 @@ With no pairs at all (`built_in = false` and none of your own), a run is "Workin
 conversation opened after pi or the daemon restarted has none for its earlier runs.
 
 Durations are a whole number and one unit: `ms`, `s`, `m`, or `h` (`"500ms"`, `"10s"`, `"10m"`, `"1h"`). Only
-`approvals.timeout` also takes `"never"`; zero isn't a duration.
+`approvals.timeout` also takes `"never"`, as `tools.bash.timeout` in `config.toml` does; zero isn't a duration.
 
 `config.client.toml`:
 
@@ -1840,7 +1856,7 @@ them on demand: nothing goes into a system prompt.
   waits as long as `approvals.timeout` allows. If the call ends first, the review closes and nothing is written.
 - **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets
   `[mcp_server] allow_configuration_changes = true`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
-  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`,
+  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[tools.bash]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`,
   `[workflows.tracker]`, `[workflows.forge]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
   session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
 

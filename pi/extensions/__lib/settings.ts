@@ -74,6 +74,9 @@ export interface ResolvedPermissionSource {
     settings: ResolvedPermissions
 }
 
+/** `[tools.bash] timeout`, piton's default filled in: seconds, and the text the file would have (`"10m"`). */
+export type ResolvedTimeLimit = { kind: "after"; seconds: number; text: string } | { kind: "never" }
+
 /**
  * One part of the configuration: its merged value, or why its files can't be used.
  * Each consumer fails only on the parts it reads, so a broken `[workflows.tracker]` never stops permission checks.
@@ -142,8 +145,14 @@ export interface ResolvedSettings {
     /** The user's home folder (from the user database), for `~` in path values. */
     home: string
     runtime: SessionRuntime
-    /** `[tools]`: the merged permission rules, and each permission table of the runtime that sets something, in merge order. */
-    tools: Section<{ permissions: { merged: ResolvedPermissions; sources: ResolvedPermissionSource[] } }>
+    /**
+     * `[tools]`: the merged permission rules, and each permission table of the runtime that sets something, in merge
+     * order; and the bash tool's settings.
+     */
+    tools: Section<{
+        permissions: { merged: ResolvedPermissions; sources: ResolvedPermissionSource[] }
+        bash: { timeout: ResolvedTimeLimit }
+    }>
     /** Every level's servers. */
     mcp: Section<ResolvedMcp>
     /** The global tier's servers alone: what pi loads in a project it doesn't trust. */
