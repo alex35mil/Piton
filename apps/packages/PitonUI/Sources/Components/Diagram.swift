@@ -54,12 +54,13 @@ final class DiagramLook {
         self.theme = theme
         self.typography = typography
         mermaid = DiagramTheme(
-            background: theme.platformColor("color.surface.base"),
+            // Its ground, which edge labels cover their line with: the code block's panel, and the Inspector's.
+            background: theme.platformColor("color.surface.raised"),
             foreground: theme.platformColor("color.text.primary"),
             line: theme.platformColor("color.text.tertiary"),
             accent: theme.platformColor("color.accent.fg"),
             muted: theme.platformColor("color.text.secondary"),
-            surface: theme.platformColor("color.surface.raised"),
+            surface: theme.platformColor("color.surface.overlay"),
             border: theme.platformColor("color.border"),
             fonts: DiagramFonts(
                 text: typography.codeFace, mono: typography.codeFace,

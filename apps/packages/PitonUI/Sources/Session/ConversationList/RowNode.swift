@@ -143,7 +143,7 @@ struct LineTap {
 /// A card's look (`PitonCard`): its surface, outline, marker, and what it does beyond showing its content.
 struct CardLook {
     var fill: PlatformColor?
-    /// Its outline: the hairline when nil, and `.clear` for a card that reads by its fill, which then reaches its edge.
+    /// Its outline: none when nil, as for every card that reads by its fill (only a queued message, without one, has it).
     var border: PlatformColor?
     /// A dashed outline (a queued message's).
     var dashed = false
@@ -167,6 +167,8 @@ indirect enum RowNode {
     case line(String, [LineItem], tap: LineTap? = nil, tooltip: String? = nil)
     case stack([RowNode], spacing: CGFloat)
     case inset(RowNode, top: CGFloat = 0, leading: CGFloat = 0, bottom: CGFloat = 0, trailing: CGFloat = 0)
+    /// Its content over `share` of the width (0 to 1), against the trailing edge.
+    case trailing(RowNode, share: CGFloat)
     /// Its content in a card, `padding` inside.
     case card(String, CardLook, padding: CGFloat, RowNode)
     /// Its content on the base surface, square and without an outline (a tool's output, a diff), `padding` inside.

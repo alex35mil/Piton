@@ -179,8 +179,17 @@ struct PromptBox<Leading: View>: View {
             if focused, actions.promptBox.editable != edits { actions.promptBox.editable = edits }
         }
         .onChange(of: focused) { _, now in
-            // A click in the box takes the keys back from the question.
-            if now { actions.returnToPrompt() }
+            #if os(macOS)
+                // The question has the keys, and only a press in the box takes them back (`PressMonitor`): a focus nobody
+                // asked for (the window gives its field one as it becomes key again) is given up.
+                if now, actions.answering != nil {
+                    focused = false
+                    return
+                }
+            #else
+                // A tap in the box takes the keys back from the question.
+                if now { actions.returnToPrompt() }
+            #endif
             let edits = now && upEdits
             if actions.promptBox.editable != edits { actions.promptBox.editable = edits }
             let editing = now && holdsQueued
@@ -213,7 +222,13 @@ struct PromptBox<Leading: View>: View {
                 ImageKeyMonitor(
                     active: imageSelection != nil && state == .enabled && actions.isFront(inModal)
                         && actions.menu == nil && focused
-                ) { key in pressImages(key) })
+                ) { key in pressImages(key) }
+            )
+            // A press in the box takes the keys back from the question, before the text sees it and takes the focus.
+            .background(
+                PressMonitor {
+                    if state == .enabled, actions.isFront(inModal), actions.menu == nil { actions.returnToPrompt() }
+                })
         #endif
         // A menu or a modal over the box, or focus leaving it, ends the selection: its keys are someone else's then.
         .onChange(of: actions.isFront(inModal)) { _, front in if !front { endImageSelection("modal") } }
@@ -580,6 +595,47 @@ struct PromptBox<Leading: View>: View {
         }
     }
 }
+
+#if os(macOS)
+    /// Runs `press` as the mouse goes down over the view it's behind, before any view sees the event, which goes on.
+    private struct PressMonitor: NSViewRepresentable {
+        let press: () -> Void
+
+        func makeNSView(context: Context) -> MonitorView {
+            let view = MonitorView()
+            view.press = press
+            return view
+        }
+
+        func updateNSView(_ view: MonitorView, context: Context) { view.press = press }
+
+        final class MonitorView: NSView {
+            var press: () -> Void = {}
+            private var monitor: Any?
+
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+                guard let window else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+                    [weak self, weak window] event in
+                    guard let self, event.window === window else { return event }
+                    MainActor.assumeIsolated {
+                        if self.bounds.contains(self.convert(event.locationInWindow, from: nil)) { self.press() }
+                    }
+                    return event
+                }
+            }
+
+            override func removeFromSuperview() {
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+                super.removeFromSuperview()
+            }
+        }
+    }
+#endif
 
 /// Steer, with Follow up in its menu: one solid button with two sides, the symbol on the left (steers now) and a caret on
 /// the right (the menu: Steer now, Follow up after), a rule between them. What Send is while the agent works.

@@ -1719,9 +1719,10 @@ device; Settings > Workspace > Session List):
   pi reports it, so a restart or a stop doesn't change it. A session with no message yet shows none.
 - **Compact:** one line: the state's dot, the title, and the draft mark.
 
-There are no separate worker headers. The conversation's own cards (errors, dialogs, questions) keep their role
-outlines (`PitonCard`); a user message and a tool call read by their fill and marker, without an outline, as does a tool
-call's output or diff box by its own fill.
+There are no separate worker headers. Every block of the conversation's history reads by its fill, and its marker when it
+has one, without an outline: messages, tool calls with their output and diff boxes, summaries, notices and errors, other
+agents' messages, code blocks, and diagrams. Only a queued message, which has no fill, keeps its dashed outline. A
+question's card keeps its own, which says whether it has the keys.
 
 **Chats in the list.** The Assistant is the list's first row, above every project. Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or
@@ -2025,7 +2026,8 @@ the conversation and the prompt box, the same for every kind:
   answer and the refusal are large buttons, and while the on-screen keyboard is up the rest fold into More Answers.
 - **It takes the keys as it appears, unless the box holds text or images,** so it never interrupts writing; then ⇥ or a click
   moves them there. The box gives up its focus, as under the Inspector, and gets it back with a click or the last answer
-  (`ActionHandler.answering`). No key goes back to it: while a question waits there's nothing to send that answering it
+  (`ActionHandler.answering`). On the Mac only a press in the box counts as that click (`PressMonitor`), never a focus the
+  box gets otherwise: the window gives its field one as it becomes key again, and the question lost its keys to it. No key goes back to it: while a question waits there's nothing to send that answering it
   doesn't come before. For its first 0.4 s a question takes no answer, by key or touch, and a held ↩ never gives one: what's
   pressed as it appears was meant for what came before.
 - **A question that an approval pushed aside** comes back as the user left it: the store keeps each open one by its session and
@@ -2269,6 +2271,7 @@ title bar (`.windowStyle(.hiddenTitleBar)`): each column draws its own top row a
 drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds New Session
 and the sidebar's toggle; the detail's is a session's or chat's heading (another screen's is empty); while the sidebar is
 hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row.
+In the main window both rows keep what's under them `space.s` apart, so the first message isn't against the title.
 
 Delete Worker… opens a confirmation from
 `worker.delete_check` (`DeleteWorkerDialog`, its steps in `DeleteWorkerFlow`): the worker's name and folder under a
@@ -2735,7 +2738,7 @@ selection changes all reach it. Code blocks and tables too wide for the message 
 sideways: a selection that crosses one takes it whole, and its copy has the block's code or rows. Code blocks are
 highlighted by the core once they're complete (code still streaming stays plain), each with its language and a copy
 button. A complete `mermaid` fence is drawn as a diagram (flowchart, state, sequence, class, ER, and XY chart) in the
-code block's panel, in the theme's colors, type, and line width (node labels at the footnote size), laid out once per source and theme by the vendored renderer
+code block's panel (raised, as the Inspector's ground under one is), in the theme's colors, type, and line width (node labels at the footnote size), laid out once per source and theme by the vendored renderer
 (`apps/packages/Mermaid`, beautiful-mermaid-swift over ELK); it scrolls sideways when wider than the message, its copy
 button and a selection's copy give its source, its header's toggle icon shows its source in place (as code, kept
 while the message's view lives), and its expand button, or a click (a tap) on the drawing, opens it in the Inspector. A fence still streaming shows as code; one the renderer can't draw (an unsupported type, a
@@ -2790,14 +2793,15 @@ open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and 
 Blocks sit apart, more around lists, quotes, tables, code, and headings than between paragraphs. Copy Response
 appears only on the run footer ("⧉ Cooked in 1m 3s") and copies the final agent reply (`SessionModel.turnCopies`).
 A steer does not end a run. Interim messages never get their own copy button, even in rebuilt history without
-delivery tags. A user message's card has a copy of its text as typed in its top-right corner. The app parses a message when its
+delivery tags. A user message's card, sent, pending, or queued, takes 85% of the column's width against its trailing
+edge (`RowBuilder.userSide`); everything else takes the whole width. A sent one has a copy of its text as typed in its top-right corner. The app parses a message when its
 text changes, one top-level segment at a time, so a streaming delta parses only the last segment. A user message
 renders as Markdown too, each newline a line break (CommonMark's hard break), where the agent's single newline is a
 space; so does a queued message, dimmed while it waits. The agent's header is pi.nvim's robot (Material Design Icons' `robot`, Apache 2.0, its notice shipped beside it),
 "Agent", and the time; nothing in it animates. The run's line at the conversation's end carries the one live
 indicator: its spinner, the verb, and "· thinking", muted, while the model thinks ("Cooking spaghetti… · thinking");
 text being written and a tool running show right above it, so it doesn't repeat them. Notices and an agent message's error are rows by level (`PitonBanner`'s `.row`): the level's icon, the
-message in readable text, the level's tint and a full-height marker. Consecutive tool calls form one block: agent text
+message in readable text, the level's tint and a full-height marker, the icon on the message's first line. Consecutive tool calls form one block: agent text
 (or an agent error) between calls starts a new block, and an agent message that only calls tools adds no break. It
 takes two lines: its header (the number of calls as a badge, and the number that failed as a red badge when any did),
 then where it stands (`ToolRunProgress`). A click or tap anywhere on the collapsed block expands it, and one on the
@@ -2813,7 +2817,8 @@ the calls' times added up (`ToolRunSummary.duration`, as precise as a row's): fa
 call's time in its row. A
 run stopped mid-call reads "Stopped · …" in the warning color. Expanded, in a container that scrolls past 60% of
 the conversation's visible height, each call is a row: a status dot, the tool, what it works on, and its `summary`
-and time, finer under 10 seconds ("exit 101 · 9.2s", "42 lines · 52ms", "+1 −1"); a row opens to the call's full view by kind, as pi.nvim does: `read`
+and time, finer under 10 seconds ("exit 101 · 9.2s", "42 lines · 52ms", "+1 −1"), with a hairline between two calls
+when either is open; a row opens to the call's full view by kind, as pi.nvim does: `read`
 its path; `bash` and other tools their input and output, collapsed to the first input line and the last output line
 when longer; `codemode` its script (10 lines), its nested calls (status, name, arguments, duration, error, and under a
 call the view it declared: a review's signoff, counts, and findings, as below, without a card), and its output (5
