@@ -4,16 +4,16 @@ import SwiftUI
 /// Every session grouped by project (its workers under it), in an order that never follows state (`Store.projects`), with
 /// a button to start one. Each project's header counts its sessions waiting on the user, per reason. Cards are normal or
 /// compact as `[workspace.session_list] cards` says for this device. A project's stopped sessions fold
-/// under one row; its history (every stopped conversation, pi's own files included) is in the project's menu.
+/// under one row, but the flagged ones, which the user means to come back to; its history (every stopped conversation, pi's own files included) is in the project's menu.
 struct SessionListView: View {
     @Bindable var store: Store
-    @Binding var selected: Selected?
+    @Binding var selected: SessionScreen?
     @Environment(ActionHandler.self) private var actions
     @Environment(\.theme) private var theme
     /// The project whose history is open.
     @State private var history: ProjectGroup?
 
-    init(store: Store, selected: Binding<Selected?>) {
+    init(store: Store, selected: Binding<SessionScreen?>) {
         self.store = store
         self._selected = selected
     }
@@ -49,10 +49,11 @@ struct SessionListView: View {
                     ProjectHeader(project: project) { anchor in projectMenu(project, anchor) }
                         .listRowStyle()
                         .selectionDisabled()
-                    // The project's chat, its threads under it (a stopped one is in History once it's read).
+                    // The project's chat, its threads under it (a stopped one is in History once it's read, unless it's
+                    // flagged).
                     ForEach(project.chatLines(\.showsUnderChat)) { line in groupLine(line) }
                     ForEach(project.drafts) { draft in draftRow(draft) }
-                    let stopped = project.sessions.filter(\.isStopped)
+                    let stopped = project.sessions.filter(\.folds)
                     ForEach(actions.shownRows(in: project)) { projectRow in
                         switch projectRow {
                         case .session(let session): row(session)
@@ -480,12 +481,16 @@ extension SessionEntry {
     var isStopped: Bool {
         switch state {
         case .stopped: true
-        case .creating, .live, .failed, .deleting, .deleteFailed: false
+        case .creating, .live, .failed, .deleting, .deleteFailed, .clearFailed: false
         }
     }
 
-    /// Whether a thread is listed under its project's chat: a stopped one only while it's unread, then it's in History.
-    var showsUnderChat: Bool { !isStopped || unread }
+    /// Whether it's behind its project's fold of stopped sessions: not while it's flagged, to come back to.
+    var folds: Bool { isStopped && flag == nil }
+
+    /// Whether a thread is listed under its project's chat: a stopped one only while it's unread or flagged, then it's in
+    /// History.
+    var showsUnderChat: Bool { !isStopped || unread || flag != nil }
 
     /// The title, else its prompt's first line, else "New session".
     var displayTitle: String {

@@ -96,7 +96,7 @@ struct Theme: Equatable {
         switch state {
         case .live(let live): status(live.status)
         case .creating: accent.fg
-        case .failed, .deleting, .deleteFailed: danger.fg
+        case .failed, .deleting, .deleteFailed, .clearFailed: danger.fg
         case .stopped: dim
         }
     }
@@ -327,6 +327,7 @@ extension SessionState {
         case .stopped: "Stopped"
         case .deleting: "Deleting"
         case .deleteFailed: "Delete failed"
+        case .clearFailed: "Files not removed"
         }
     }
 }
@@ -339,7 +340,7 @@ extension SessionState {
         case .creating(.first, _), .failed(.first, _, _, _): "first"
         case .creating(.resume, _), .failed(.resume, _, _, _): "resume"
         case .stopped: "stopped"
-        case .deleting, .deleteFailed: "deletion"
+        case .deleting, .deleteFailed, .clearFailed: "deletion"
         case .live: "live"
         }
     }

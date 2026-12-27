@@ -9,15 +9,16 @@ import SwiftUI
 @Observable
 public final class ActionHandler {
     let store: Store
-    /// What the detail shows: a session (the one Stop Session stops), or a new session's prompt. Changing it closes the
-    /// touch side panel of widgets, the Inspector, and the explorer: they were the old session's.
-    var selected: Selected? {
+    /// What the window's detail shows. Changing it closes the touch side panel of widgets, the Inspector, and the
+    /// explorer: they were the old session's. The floating panel closes when the window comes to show what it has.
+    var selected: SessionScreen? {
         didSet {
             guard selected != oldValue else { return }
             contextShown = false
             questionFocus = questionFocus.filter { $0.modal != nil }
             if let explorer, explorer.model.session != selection { self.explorer = nil }
             if let inspector, !inspector.belongs(to: selection) { self.inspector = nil }
+            if let floating, floating.isSame(as: selected) { self.floating = nil }
         }
     }
     /// The Inspector over the whole window, while one is open: one part of the selected session, looked into on its own
@@ -78,14 +79,26 @@ public final class ActionHandler {
     }
     /// On touch, the side panel of the session's widgets is slid in over the conversation (`SessionLayout`). The Mac's is always shown.
     var contextShown = false
-    /// The new-session flow's picker, while it's shown: the project it starts on.
-    var picking: PickerStart?
+    /// The new-session flow's picker, while it's shown: the project it starts on. The floating panel closes: the flow and
+    /// its prompt are the window's, under it.
+    var picking: PickerStart? {
+        didSet { if picking != nil { floating = nil } }
+    }
     /// The chat whose memory editor is open.
     var editingMemory: ChatEntry?
-    /// The floating chat over the window, while it's open: the chat it shows.
-    var floating: ChatID?
+    /// What the floating panel over the window shows, while it's open: never what the window does (`float`).
+    private(set) var floating: SessionScreen? {
+        didSet {
+            guard floating != oldValue else { return }
+            questionFocus = questionFocus.filter { $0.modal == nil }
+        }
+    }
     /// The dialog over the whole window, while one is open (`.modalDialog` draws it).
     var dialog: ModalDialog?
+    /// The flag panel, while it's open.
+    var flagging: FlagPanelModel?
+    /// The flag's note being edited over the prompt box.
+    var editingNote: FlagNoteEdit?
     /// A select's open menu, over the whole window (`.windowMenu` draws it).
     var menu: WindowMenu?
     /// The tooltip shown, over the whole window (`.windowTooltip` draws it).
@@ -97,7 +110,7 @@ public final class ActionHandler {
     var promptBox = PromptBoxState()
     /// The conversation's keys: the last move asked for, which the conversation on screen makes.
     private(set) var scrollRequest: ScrollRequest?
-    /// The questions on screen: the window's, and the floating chat's over it.
+    /// The questions on screen: the window's, and the floating panel's over it.
     private var questions: [QuestionCardModel] = []
     /// Where the questions have the keys rather than the prompt box: they stay there as one question follows another.
     private(set) var questionFocus: Set<QuestionPlace> = []
@@ -121,17 +134,17 @@ public final class ActionHandler {
     private(set) var matcher = SequenceMatcher()
     /// The window's open modals: Esc and ⌘W close the topmost.
     let modals = ModalStack()
-    /// The floating chat's modal id while it's open: its content is a screen of its own (a conversation, a prompt box),
+    /// The floating panel's modal id while it's open: its content is a screen of its own (a conversation, a prompt box),
     /// which takes focus and the keymap's keys while it's the topmost modal, as the window's content does with none.
     var floatingModal: UUID?
 
-    /// Whether the screen that takes the keys is uncovered: no modal is open, or the topmost is the floating chat (its
+    /// Whether the screen that takes the keys is uncovered: no modal is open, or the topmost is the floating panel (its
     /// screen is the one in front then).
     var screenUncovered: Bool { modals.isClear(above: floatingModal) }
 
     /// Whether the screen a view is in (`inModal`: the modal it's inside, nil for the window's own) is in front: nothing
-    /// is open over it. The window's own screen isn't while the floating chat is open.
-    func isFront(_ inModal: UUID?) -> Bool { modals.isClear(above: inModal) }
+    /// is open over it. The window's own screen isn't while the floating panel or the Inspector is open.
+    func isFront(_ inModal: UUID?) -> Bool { modals.isClear(above: inModal) && (inModal != nil || inspector == nil) }
 
     init(store: Store) {
         self.store = store
@@ -143,12 +156,13 @@ public final class ActionHandler {
     /// says (it has nothing to focus, and the hidden session's views mustn't take its keys).
     var path: [KeymapContext] {
         if let answering {
-            let around: [KeymapContext] = answering.place.modal == nil ? [.app] : [.app, .floatingChat]
+            let around: [KeymapContext] = answering.place.modal == nil ? [.app] : [.app, .floatingPanel]
             return around + [.conversation, .question] + (answering.open.isTyping ? [] : [.questionRows])
         }
-        // The floating chat in front: its context under whatever has focus inside it (its conversation, its box).
+        if typedNote != nil { return floatingModal == nil ? [.app] : [.app, .floatingPanel] }
+        // The floating panel in front: its context under whatever has focus inside it (its conversation, its box).
         if floatingModal != nil, screenUncovered, modals.topID == floatingModal {
-            return [.app, .floatingChat] + focused.path.filter { $0 != .app }
+            return [.app, .floatingPanel] + focused.path.filter { $0 != .app }
         }
         return (inspector?.actions.context ?? focused).path
     }
@@ -156,12 +170,24 @@ public final class ActionHandler {
     /// The question on the screen in front.
     private var questionInFront: QuestionCardModel? { questions.last { isFront($0.place.modal) } }
 
+    /// The flag's note being typed over the prompt box in front: what's typed is its text, so neither a question nor the
+    /// prompt box has the keys.
+    private var typedNote: FlagNoteEdit? {
+        guard let editingNote, editingNote.focused, screenUncovered, editingNote.session == sessionInFront?.key else {
+            return nil
+        }
+        return editingNote
+    }
+
+    /// Whether the prompt box in front may have the focus: no question has the keys, and no flag's note is being typed.
+    var promptHasKeys: Bool { answering == nil && typedNote == nil }
+
     /// The question that has the keys: the one in front, once it took them or the user moved them there. The prompt box
-    /// has none then.
+    /// has none then. While a flag's note is typed it hasn't either: a digit would answer it.
     var answering: QuestionCardModel? {
-        guard let question = questionInFront, questionFocus.contains(question.place),
-            inspector == nil || question.place.modal != nil
-        else { return nil }
+        guard typedNote == nil, let question = questionInFront, questionFocus.contains(question.place) else {
+            return nil
+        }
         return question
     }
 
@@ -211,47 +237,59 @@ public final class ActionHandler {
         }
     }
 
-    /// The selected session's key, when a session is selected: a chat's while it has one.
-    var selection: SessionKey? {
-        switch selected {
+    /// The session a screen shows: a chat's while it has one.
+    func session(of screen: SessionScreen?) -> SessionKey? {
+        switch screen {
         case .session(let key): key
         case .chat(let chat): store.chat(chat)?.session?.key
         case .newSession, nil: nil
         }
     }
 
+    /// The selected session's key, when a session is selected: a chat's while it has one.
+    var selection: SessionKey? { session(of: selected) }
+
     /// The selected session, in any state: a chat's too (what's watched, scrolled, and stopped).
     var selectedSession: SessionEntry? {
         selection.flatMap { store.entry($0) }
     }
 
-    /// The session the user is looking at: the floating chat's while it's open, even when that chat has none yet, else
-    /// the selected one.
+    /// What the user is looking at: the floating panel's screen while it's open, else the window's.
+    private var inFront: SessionScreen? { floating ?? selected }
+
+    /// The session the user is looking at: none in a chat that has none yet, or a new session's prompt.
     var sessionInFront: SessionEntry? {
-        if let floating { store.chat(floating)?.session } else { selectedSession }
+        session(of: inFront).flatMap { store.entry($0) }
     }
 
-    /// What the session action picker opens for: the floating chat while it's open, else the selected session or chat.
+    /// What the session action picker opens for: the session or chat in front.
     var sessionMenuTarget: SessionMenuTarget? {
-        if let floating { return .chat(floating) }
-        switch selected {
+        switch inFront {
         case .session(let key): return .session(key)
         case .chat(let chat): return .chat(chat)
         case .newSession, nil: return nil
         }
     }
 
-    /// The session in front, while it's live: what Restart Session and Compact Context act on.
+    /// The session in front, while it's live: what Stop Session, Restart Session, Compact Context, and scrolling act on.
     private var liveInFront: (session: SessionEntry, live: LiveSession)? {
         sessionInFront.flatMap { session in session.live.map { (session, $0) } }
     }
 
-    /// The selected standalone session: what the session-only actions act on (Rename). A chat's session is reached
+    /// The standalone session in front: what the session-only actions act on (Rename). A chat's session is reached
     /// only through its chat, which the daemon names.
-    var selectedStandaloneSession: SessionEntry? {
-        switch selected {
-        case .session: selectedSession
+    private var standaloneSessionInFront: SessionEntry? {
+        switch inFront {
+        case .session: sessionInFront
         case .chat, .newSession, nil: nil
+        }
+    }
+
+    /// The chat in front, when it's a chat: what Clear Context and Chat Memory act on.
+    private var chatInFront: ChatEntry? {
+        switch inFront {
+        case .chat(let chat): store.chat(chat)
+        case .session, .newSession, nil: nil
         }
     }
 
@@ -273,20 +311,70 @@ public final class ActionHandler {
         }
     }
 
-    /// Shows `key`: its chat, when it's a chat's session.
-    func select(_ key: SessionKey) {
-        if let chat = store.chat(running: key) {
-            selected = .chat(chat.chat)
-        } else {
-            selected = .session(key)
+    /// The screen `key` shows on: its chat's, when it's a chat's session.
+    func screen(of key: SessionKey) -> SessionScreen {
+        store.chat(running: key).map { .chat($0.chat) } ?? .session(key)
+    }
+
+    /// Shows `key` in the window: its chat, when it's a chat's session.
+    func select(_ key: SessionKey) { selected = screen(of: key) }
+
+    /// Shows `chat` in the window.
+    func select(chat: ChatID) { selected = .chat(chat) }
+
+    /// Shows `screen` where the user is: in the floating panel while it's open, else in the window.
+    func show(_ screen: SessionScreen) {
+        if floating == nil { selected = screen } else { float(screen) }
+    }
+
+    /// Shows `screen` in the floating panel, over what the window shows. What the window shows itself is never there
+    /// twice: the panel closes instead, and it's in front.
+    func float(_ screen: SessionScreen) {
+        floating = screen.isSame(as: selected) ? nil : screen
+    }
+
+    func closeFloating() { floating = nil }
+
+    /// Whether a chat's action opens it: connected, and it isn't in front already.
+    private func canFloat(_ chat: ChatID?) -> Bool {
+        guard store.link == .connected, let chat else { return false }
+        return !SessionScreen.chat(chat).isSame(as: inFront)
+    }
+
+    /// Whether `screen` is on screen, in the window or in the floating panel.
+    func isShown(_ screen: SessionScreen) -> Bool { screen.isSame(as: selected) || screen.isSame(as: floating) }
+
+    /// The session or chat a new session's prompt in the floating panel became, in its place: unless the user closed the
+    /// panel meanwhile, or shows something else in it.
+    func floatCreated(_ created: SessionScreen, from prompt: NewPrompt) {
+        if SessionScreen.newSession(prompt).isSame(as: floating) { float(created) }
+    }
+
+    /// What the floating panel shows, and whether the host lists it.
+    struct FloatingListing: Equatable {
+        let screen: SessionScreen
+        let listed: Bool
+    }
+
+    var floatingListing: FloatingListing? {
+        floating.map { screen in
+            let listed =
+                switch screen {
+                case .session(let key): store.entry(key) != nil
+                case .chat(let chat): store.chat(chat) != nil
+                case .newSession: true
+                }
+            return FloatingListing(screen: screen, listed: listed)
         }
     }
 
-    /// Shows `chat`.
-    func select(chat: ChatID) { selected = .chat(chat) }
+    /// The floating panel closes once what it shows is gone (deleted, discarded). One not listed yet, just created, waits.
+    func floatingListingChanged(from old: FloatingListing?, to new: FloatingListing?) {
+        if let old, let new, old.screen == new.screen, old.listed, !new.listed { floating = nil }
+    }
 
-    /// What the floating chat opens for: the chat on screen, else the session or new prompt on screen.
-    private var floatingFocus: Store.FloatingFocus {
+    /// What the chats' actions go by: what the window shows, whatever is in the floating panel.
+    private var chatFocus: Store.ChatFocus {
         switch selected {
         case .chat(let chat): .chat(chat)
         case .session(let key): .session(key)
@@ -295,32 +383,30 @@ public final class ActionHandler {
         }
     }
 
-    /// The floating chat's target menu: the chats around what's on screen, then the others.
-    var floatingTargets: (around: [ChatEntry], others: [ChatEntry]) {
-        store.floatingTargets(for: floatingFocus)
-    }
-
-    /// The floating chat's chat picker is open.
-    var switchingFloatingChat = false
-
-    /// Opens the floating chat on the chat of the project on screen, saved first when it's the project's first.
+    /// Opens the chat of the project on screen in the floating panel, saved first when it's the project's first.
     private func openProjectChat() {
-        guard let source = store.projectChatSource(for: floatingFocus) else { return }
+        guard let source = store.projectChatSource(for: chatFocus) else { return }
         if let chat = store.chats.first(where: { $0.scope == .project(source: source) }) {
-            floating = chat.chat
+            float(.chat(chat.chat))
             return
         }
         run("Chat didn't open") { [weak self] in
             guard let self else { return }
-            floating = try await store.openChat(.project(source: source))
+            float(.chat(try await store.openChat(.project(source: source))))
         }
     }
 
-    /// The floating chat's chat, shown in the window instead.
+    /// What the floating panel shows, in the window instead. A draft goes as the host has it now: its text and choices may
+    /// have changed since it was opened.
     func openFloatingInWindow() {
         guard let shown = floating else { return }
         floating = nil
-        select(chat: shown)
+        switch shown {
+        case .session, .chat: selected = shown
+        case .newSession(let prompt):
+            let saved = store.drafts.first { $0.key == prompt.id }.flatMap(NewPrompt.init(draft:))
+            selected = .newSession(saved ?? prompt)
+        }
     }
 
     /// Opens the chat of `scope` (found, or saved now) and shows it; a failure shows in the window's dialog.
@@ -345,30 +431,29 @@ public final class ActionHandler {
         // The project on screen's: none, nothing to start in.
         case .startSessionInCurrentProject, .startSessionFromTrackerInCurrentProject:
             return store.link == .connected && shownProject != nil
-        case .renameSession: return store.link == .connected && selectedStandaloneSession != nil
+        case .renameSession: return store.link == .connected && standaloneSessionInFront != nil
         case .markSessionUnread: return store.link == .connected && sessionInFront?.unread == false
-        case .stopSession: return activeSession != nil
+        case .flagSession, .flagSessionAs:
+            return store.link == .connected && dialog == nil && flagging == nil && sessionInFront != nil
+                && !store.flagKinds.isEmpty
+        case .clearSessionFlag: return store.link == .connected && sessionInFront?.flag != nil
+        case .stopSession: return liveInFront != nil
         case .restartSession: return store.link == .connected && liveInFront != nil
         // pi's compaction would abort a running turn: the host refuses it then.
         case .compactContext: return store.link == .connected && liveInFront?.live.status == .idle
         // The Assistant's or a project's chat that ran: a parent's keeps one session, and a chat that never ran has nothing to clear.
         case .clearContext:
-            return modals.isEmpty && selectedChat.map { $0.scope.rotates && $0.session != nil } ?? false
-        case .editChatMemory: return store.link == .connected && modals.isEmpty && selectedChat != nil
-        case .openAssistant: return store.link == .connected && store.appChat != nil && floating != store.appChat?.chat
-        case .openFloatingChat:
-            return store.link == .connected && floating == nil && store.floatingChat(for: floatingFocus) != nil
+            return screenUncovered && chatInFront.map { $0.scope.rotates && $0.session != nil } ?? false
+        case .editChatMemory: return store.link == .connected && screenUncovered && chatInFront != nil
+        case .openAssistant: return canFloat(store.appChat?.chat)
+        case .openFloatingChat: return canFloat(store.floatingChat(for: chatFocus))
         case .openProjectChat:
-            guard store.link == .connected, let source = store.projectChatSource(for: floatingFocus) else {
-                return false
-            }
-            return floating.flatMap { store.chat($0)?.scope } != .project(source: source)
-        case .openWorkstreamChat:
-            guard store.link == .connected, let parent = store.parentChat(for: floatingFocus) else { return false }
-            return floating != parent
-        // The floating chat's, while it's in front.
-        case .switchFloatingChat: return floating != nil && screenUncovered && !switchingFloatingChat
-        case .openFloatingChatInWindow: return floating != nil && screenUncovered
+            guard store.link == .connected, let source = store.projectChatSource(for: chatFocus) else { return false }
+            // The project's first is saved as it opens.
+            return store.chats.first { $0.scope == .project(source: source) }.map { canFloat($0.chat) } ?? true
+        case .openWorkstreamChat: return canFloat(store.parentChat(for: chatFocus))
+        // The floating panel's, while it's in front.
+        case .openFloatingInWindow: return floating != nil && screenUncovered
         case .refreshCredentials: return store.link == .connected
         // A live session on screen: its conversation, or a file of its checkout in the Inspector.
         case .openFiles, .openChanges:
@@ -384,7 +469,7 @@ public final class ActionHandler {
         case .scrollSidebarUp, .scrollSidebarDown: return modals.isEmpty && inspector == nil && sidebar.canScroll
         // The open picker's, while it's the topmost modal: its own moves (menus, folders, tabs), or the selected row's
         // or the page menu's entry for it (a row without one does nothing).
-        case .changeProject, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
+        case .changeProject, .showPickerActions, .showPickerMenu, .showSession, .openFloating, .chooseProject,
             .openPromptInNewWorker,
             .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
             .selectParentFolder,
@@ -395,22 +480,22 @@ public final class ActionHandler {
             .runCommand, .runSessionAction:
             return activePicker?.model.canRun(action) ?? false
         // The box on the focus path: its selects and its file picker, unless a menu or a modal is open.
-        // (The floating chat's box counts: it's the screen in front.)
+        // (The floating panel's box counts: it's the screen in front.)
         case .openGates, .openModels, .changeModel, .changeThinking, .attachImages, .selectImages:
             return screenUncovered
         case .changeCheckout, .changeRuntime:
-            guard case .newSession = selected else { return false }
-            return modals.isEmpty
+            guard case .newSession = inFront else { return false }
+            return screenUncovered
         // The box on the focus path sends, unless a menu or a modal is open.
         case .sendOrSteer, .sendOrFollowUp, .insertNewline: return screenUncovered && menu == nil
         // The box on the focus path is empty, and its session has a queued message to open.
         case .editLastQueued: return screenUncovered && menu == nil && promptBox.editable
         // The box on the focus path holds a queued message.
         case .cancelEdit: return screenUncovered && menu == nil && promptBox.editing
-        // The conversation on screen: a live session's, with no modal over it.
+        // The conversation in front: a live session's, with no modal over it.
         case .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse:
-            return modals.isEmpty && activeSession != nil
+            return screenUncovered && liveInFront != nil
         // An Inspector is open, with no modal over it.
         case .closeDiagram, .toggleDiagramView, .closeFile, .toggleFileView, .closeChanges:
             return modals.isEmpty && inspects(action)
@@ -424,7 +509,7 @@ public final class ActionHandler {
         case .scrollFileUp, .scrollFileDown, .scrollChangesUp, .scrollChangesDown:
             return modals.isEmpty && inspects(action) && inspectorScroller.canScroll
         // The question in front, while the prompt box has the keys; then the question's own.
-        case .answerQuestion: return menu == nil && inspector == nil && questionInFront != nil && answering == nil
+        case .answerQuestion: return menu == nil && questionInFront != nil && answering == nil
         case .selectNextQuestionRow: return canPress(.move(1))
         case .selectPreviousQuestionRow: return canPress(.move(-1))
         case .selectNextQuestionField: return canPress(.field(1))
@@ -464,7 +549,7 @@ public final class ActionHandler {
         case .startSessionFromTrackerInCurrentProject:
             guard let project = shownProject else { return }
             picking = PickerStart(goal: .tracker, start: .currentProject(project))
-        case .changeProject, .showPickerActions, .showPickerMenu, .showSession, .chooseProject,
+        case .changeProject, .showPickerActions, .showPickerMenu, .showSession, .openFloating, .chooseProject,
             .openPromptInNewWorker,
             .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
             .selectParentFolder,
@@ -474,19 +559,21 @@ public final class ActionHandler {
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
             .runCommand, .runSessionAction:
             activePicker?.model.run(action)
-        case .renameSession: if let session = selectedStandaloneSession { rename(session) }
+        case .renameSession: if let session = standaloneSessionInFront { rename(session) }
         case .markSessionUnread: if let session = sessionInFront { markUnread(session.key) }
-        case .stopSession: if let session = activeSession { confirmStop(session) }
+        case .flagSession: if let session = sessionInFront { flag(session) }
+        case .flagSessionAs(let kind): if let session = sessionInFront { flag(session, as: kind) }
+        case .clearSessionFlag: if let session = sessionInFront { clearFlag(session.key) }
+        case .stopSession: if let front = liveInFront { confirmStop(front.session) }
         case .restartSession: if let front = liveInFront { restart(front.session) }
         case .compactContext: if let front = liveInFront { compact(front.session.key) }
-        case .clearContext: if let chat = selectedChat { confirmClear(chat) }
-        case .editChatMemory: editingMemory = selectedChat
-        case .openFloatingChat: floating = store.floatingChat(for: floatingFocus)
-        case .openAssistant: floating = store.appChat?.chat
+        case .clearContext: if let chat = chatInFront { confirmClear(chat) }
+        case .editChatMemory: editingMemory = chatInFront
+        case .openFloatingChat: if let chat = store.floatingChat(for: chatFocus) { float(.chat(chat)) }
+        case .openAssistant: if let chat = store.appChat { float(.chat(chat.chat)) }
         case .openProjectChat: openProjectChat()
-        case .openWorkstreamChat: floating = store.parentChat(for: floatingFocus)
-        case .switchFloatingChat: switchingFloatingChat = true
-        case .openFloatingChatInWindow: openFloatingInWindow()
+        case .openWorkstreamChat: if let chat = store.parentChat(for: chatFocus) { float(.chat(chat)) }
+        case .openFloatingInWindow: openFloatingInWindow()
         case .refreshCredentials: refreshCredentials()
         case .openFiles: explore(.files)
         case .openChanges: explore(.changes)
@@ -612,13 +699,13 @@ public final class ActionHandler {
         if inspector == nil { explorer = nil } else { explorer?.place = .behind }
     }
 
-    /// Opens `subject` of the selected session in the Inspector.
+    /// Opens `subject` of the session in front in the Inspector.
     func inspect(_ subject: SessionInspector.Subject) {
-        guard let selection else { return }
-        inspector = SessionInspector(session: selection, subject: subject)
+        guard let session = session(of: inFront) else { return }
+        inspect(subject, of: session)
     }
 
-    /// Opens `subject` of `session` in the Inspector. From the floating chat, its chat takes the window first: the
+    /// Opens `subject` of `session` in the Inspector. From the floating panel, its session takes the window first: the
     /// Inspector is the window's.
     func inspect(_ subject: SessionInspector.Subject, of session: SessionKey) {
         if selection != session || floating != nil {
@@ -646,7 +733,9 @@ public final class ActionHandler {
     private(set) var copiedInspected = 0
 
     private func scroll(_ move: ScrollRequest.Move) {
-        scrollRequest = ScrollRequest(move: move, count: (scrollRequest?.count ?? 0) + 1)
+        guard let front = liveInFront else { return }
+        scrollRequest = ScrollRequest(
+            session: front.session.key, move: move, count: (scrollRequest?.count ?? 0) + 1)
     }
 
     /// Runs `action` from a button or menu in the focused path.
@@ -709,8 +798,14 @@ public final class ActionHandler {
 
     /// The window's dialog showing `content`, closed by its cancel, Esc, ⌘W, or a click outside.
     private func showDialog<Content: View>(_ content: (_ close: @escaping () -> Void) -> Content) {
-        let close: () -> Void = { [weak self] in self?.dialog = nil }
-        dialog = ModalDialog(content(close), cancel: close)
+        // Only this dialog: one that closes itself once the host answered may be gone by then, and another open.
+        var own: UUID?
+        let close: () -> Void = { [weak self] in
+            if self?.dialog?.id == own { self?.dialog = nil }
+        }
+        let shown = ModalDialog(content(close), cancel: close)
+        own = shown.id
+        dialog = shown
     }
 
     /// Asks before stopping a session (the active one, or a list row's): it stops for every client attached to it,
@@ -778,10 +873,83 @@ public final class ActionHandler {
     /// Marks a session unread, to keep it for later. Closed where it's on screen: left there, coming back to the app would
     /// read it again.
     func markUnread(_ session: SessionKey) {
-        if let shown = floating, store.chat(shown)?.session?.key == session { floating = nil }
+        if self.session(of: floating) == session { floating = nil }
         if selection == session { selected = nil }
         let store = store
         run("Session wasn't marked unread") { try await store.markUnread(session) }
+    }
+
+    /// Asks what a session (a chat's too) is flagged with, or edits its flag, in the flag panel; `kind`: the one that's
+    /// chosen as it opens. The flag stays until it's cleared, whatever happens in the session.
+    func flag(_ session: SessionEntry, as kind: String? = nil) {
+        let store = store
+        // The note being edited over the prompt box goes on in the panel.
+        let typed = editingNote.flatMap { $0.session == session.key ? $0.note : nil }
+        endNoteEdit(of: session.key)
+        let panel = FlagPanelModel(
+            name: store.chat(running: session.key)?.name ?? session.displayTitle, current: session.flag,
+            kinds: store.flagKinds, kind: kind,
+            save: { kind, note in try await store.flag(session.key, kind: kind, note: note) },
+            clear: { [weak self] in self?.clearFlag(session.key) },
+            close: { [weak self] in self?.flagging = nil })
+        if let typed { panel.note = typed }
+        flagging = panel
+    }
+
+    /// Edits a flagged session's note in place, over its prompt box.
+    func editNote(of session: SessionEntry) {
+        guard let flag = session.flag else { return }
+        // One whose note was refused is still there, with what was typed.
+        if let editingNote, editingNote.session == session.key {
+            editingNote.focused = true
+            return
+        }
+        let store = store
+        var own: FlagNoteEdit?
+        let edit = FlagNoteEdit(
+            session: session.key, flag: flag,
+            save: { note in
+                try await store.flag(session.key, kind: flag.key, note: note)
+                // The field stays until the list has the note, a moment later: the old one would show in between.
+                for _ in 0..<50 where store.entry(session.key)?.flag == flag {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+            },
+            // Only this edit: another may have started while the host answered.
+            close: { [weak self] in if self?.editingNote === own { self?.editingNote = nil } })
+        own = edit
+        editingNote = edit
+    }
+
+    /// Asks what the sessions with a flag that's being removed get instead, then removes it with `remove` (whether it
+    /// took) and gives it to them.
+    func removeFlag(_ key: String, name: String, sessions: Int, remove: @escaping @MainActor () async -> Bool) {
+        let store = store
+        showDialog { close in
+            RemoveFlagDialog(
+                name: name, sessions: sessions, others: store.flagKinds.filter { $0.key != key }, close: close
+            ) { [weak self] instead in
+                close()
+                self?.run("Flags weren't changed") {
+                    guard await remove() else { return }
+                    switch instead {
+                    case .note: break
+                    case .nothing: try await store.replaceFlag(key, with: nil)
+                    case .flag(let other): try await store.replaceFlag(key, with: other)
+                    }
+                }
+            }
+        }
+    }
+
+    private func endNoteEdit(of session: SessionKey) {
+        if let editingNote, editingNote.session == session { editingNote.end() }
+    }
+
+    func clearFlag(_ session: SessionKey) {
+        let store = store
+        endNoteEdit(of: session)
+        run("Flag wasn't cleared") { try await store.clearFlag(session) }
     }
 
     /// Asks before deleting a session for good: its record and pi's conversation file.
@@ -819,6 +987,13 @@ public final class ActionHandler {
         run("Worker's failed deletion wasn't dismissed") { try await store.keepWorker(workspace) }
     }
 
+    /// Tries again to remove what's left of a deleted worker's files.
+    func clearWorker(of session: SessionEntry) {
+        guard let workspace = session.workspace else { return }
+        let store = store
+        run("Worker's files weren't tried again") { try await store.clearWorker(workspace) }
+    }
+
     /// Opens Refresh Credentials.
     func refreshCredentials() {
         showDialog { [store] close in CredentialRefreshDialog(store: store, done: close) }
@@ -829,9 +1004,8 @@ public final class ActionHandler {
         picking = PickerStart(goal: .defaults, start: .projects(selected: project))
     }
 
-    /// Opens a new session's prompt in `worker`. The floating chat closes: the flow and its prompt are under it.
+    /// Opens a new session's prompt in `worker`.
     func newPrompt(in worker: String, project: String) {
-        floating = nil
         picking = PickerStart(goal: .prompt(.worker(worker)), start: .currentProject(project))
     }
 
@@ -842,9 +1016,12 @@ public final class ActionHandler {
     /// The own keys of the open menu or the explorer, while it's the topmost modal: one underneath another never takes
     /// them.
     var activeOverlayKeys: (any OverlayKeys)? {
-        guard let top = modals.topID, !ShortcutRecording.shared.isRecording else { return nil }
+        guard !ShortcutRecording.shared.isRecording else { return nil }
+        if let typedNote { return typedNote }
+        guard let top = modals.topID else { return nil }
         if let menu, top == menu.id { return menu.keys }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
+        if let flagging, top == flagging.modal { return flagging }
         return nil
     }
 
@@ -896,7 +1073,7 @@ public final class ActionHandler {
     }
 
     /// Whether the window's keys go to the keymap: not while Settings records a shortcut or a modal is open (but the
-    /// floating chat, whose screen takes them while it's in front).
+    /// floating panel, whose screen takes them while it's in front).
     var dispatching: Bool { !ShortcutRecording.shared.isRecording && screenUncovered }
 
     /// Whether `chord` is an input method's while it composes: Esc cancels the composition, and in a question's text field
@@ -905,7 +1082,13 @@ public final class ActionHandler {
         chord == KeyChord(.escape) || (answering != nil && !chord.hasCommandModifier)
     }
 
-    /// Esc in a step of a question in the floating chat: back a step, before it closes the chat.
+    /// Esc before it closes the topmost modal: the keys of what's open over the window, or of a flag's note being typed in
+    /// the floating panel, then a step back in the panel's question. Whether something took it.
+    func escapeBeforeModal() -> Bool {
+        activeOverlayKeys?.press(KeyChord(.escape)) == true || escapeInFloatingQuestion()
+    }
+
+    /// Esc in a step of a question in the floating panel: back a step, before it closes the panel.
     func escapeInFloatingQuestion() -> Bool {
         guard let answering, answering.place.modal != nil, answering.open.step != nil else { return false }
         switch press(KeyChord(.escape)) {
@@ -980,23 +1163,24 @@ public final class ActionHandler {
 
     /// The rows the session list shows, in its order: the Assistant, then in each project its chat, its drafts, then
     /// its rows (a group's chat before its sessions), its stopped ones only while it's unfolded.
-    private var sessionOrder: [SessionListRow] {
-        let app = store.appChat.map { [SessionListRow.chat($0.chat)] } ?? []
+    private var sessionOrder: [SessionScreen] {
+        let app = store.appChat.map { [SessionScreen.chat($0.chat)] } ?? []
         return app
             + store.projects.flatMap { project in
-                // The project's chat, then its threads the list shows (a stopped one is in History once it's read).
+                // The project's chat, then its threads the list shows (`showsUnderChat`).
                 let chat = project.chatLines(\.showsUnderChat).compactMap(\.listRow)
-                let drafts = project.drafts.compactMap { draft in NewPrompt(draft: draft).map(SessionListRow.draft) }
+                let drafts = project.drafts.compactMap { draft in NewPrompt(draft: draft).map(SessionScreen.newSession)
+                }
                 let rows = shownRows(in: project).flatMap(\.listRows)
                 return chat + drafts + rows
             }
     }
 
-    /// A project's rows the list shows, top to bottom: its stopped sessions only while it's unfolded, in a group too;
-    /// a group with none of its sessions shown is left out.
+    /// A project's rows the list shows, top to bottom: its stopped sessions only while it's unfolded, in a group too, but
+    /// the flagged ones always; a group with none of its sessions shown is left out.
     func shownRows(in project: ProjectGroup) -> [ProjectRow] {
         let unfolded = unfoldedProjects.contains(project.path)
-        let shown = { (session: SessionEntry) in !session.isStopped || unfolded }
+        let shown = { (session: SessionEntry) in !session.folds || unfolded }
         return project.rows.compactMap { row -> ProjectRow? in
             switch row {
             case .session(let session):
@@ -1020,16 +1204,10 @@ public final class ActionHandler {
     private func moveSelection(by offset: Int) {
         let rows = sessionOrder
         guard !rows.isEmpty else { return }
-        let index = rows.firstIndex { $0.matches(selected) }
-        let next = index.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0
-        switch rows[next] {
-        case .session(let key): selected = .session(key)
-        case .chat(let chat): selected = .chat(chat)
-        case .draft(let prompt):
-            // The open draft keeps its unsaved state.
-            guard !rows[next].matches(selected) else { return }
-            selected = .newSession(prompt)
-        }
+        let index = rows.firstIndex { $0.isSame(as: selected) }
+        let next = rows[index.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0]
+        // The open draft keeps its unsaved state.
+        if !next.isSame(as: selected) { selected = next }
     }
 }
 
@@ -1044,28 +1222,9 @@ struct OpenExplorer {
     var place: Place
 }
 
-/// A row the session list shows: a session, a chat, or a draft (a session not created yet).
-enum SessionListRow {
-    case session(SessionKey)
-    case chat(ChatID)
-    case draft(NewPrompt)
-
-    /// Whether it's what the detail shows.
-    func matches(_ selected: Selected?) -> Bool {
-        switch (self, selected) {
-        case (.session(let key), .session(let shown)?): key == shown
-        case (.chat(let chat), .chat(let shown)?): chat == shown
-        case (.draft(let prompt), .newSession(let shown)?): prompt.id == shown.id
-        case (.session, .chat?), (.session, .newSession?), (.session, nil), (.chat, .session?),
-            (.chat, .newSession?), (.chat, nil), (.draft, .session?), (.draft, .chat?), (.draft, nil):
-            false
-        }
-    }
-}
-
 extension ProjectRow {
     /// The list rows it shows, top to bottom: a session; a group's chat, then its sessions and nested groups.
-    var listRows: [SessionListRow] {
+    var listRows: [SessionScreen] {
         switch self {
         case .session(let session): [.session(session.key)]
         case .group(let group): group.listRows
@@ -1075,7 +1234,7 @@ extension ProjectRow {
 
 extension GroupLine {
     /// The row it selects; none for a parent's header, which selects nothing.
-    var listRow: SessionListRow? {
+    var listRow: SessionScreen? {
         switch item {
         case .projectChat(let chat), .chat(let chat, _): .chat(chat.chat)
         case .session(let session): .session(session.key)
@@ -1085,9 +1244,9 @@ extension GroupLine {
 }
 
 extension GroupedSessions {
-    var listRows: [SessionListRow] {
-        (chat.map { [SessionListRow.chat($0.chat)] } ?? [])
-            + children.flatMap { child -> [SessionListRow] in
+    var listRows: [SessionScreen] {
+        (chat.map { [SessionScreen.chat($0.chat)] } ?? [])
+            + children.flatMap { child -> [SessionScreen] in
                 switch child {
                 case .session(let session): [.session(session.key)]
                 case .group(let group): group.listRows
@@ -1096,13 +1255,26 @@ extension GroupedSessions {
     }
 }
 
-/// What the detail shows.
-enum Selected: Hashable {
+/// A session's, a chat's, or a draft's screen: what the window's detail and the floating panel show, and what a row of the
+/// session list opens.
+enum SessionScreen: Hashable {
     case session(SessionKey)
     /// A chat: its session's conversation once it has one, else its empty state.
     case chat(ChatID)
     /// A session not created yet: its prompt, saved as a draft once it has text.
     case newSession(NewPrompt)
+
+    /// Whether `other` is the same session, chat, or draft, whatever a draft's text and choices are.
+    func isSame(as other: SessionScreen?) -> Bool {
+        switch (self, other) {
+        case (.session(let key), .session(let shown)?): key == shown
+        case (.chat(let chat), .chat(let shown)?): chat == shown
+        case (.newSession(let prompt), .newSession(let shown)?): prompt.id == shown.id
+        case (.session, .chat?), (.session, .newSession?), (.session, nil), (.chat, .session?),
+            (.chat, .newSession?), (.chat, nil), (.newSession, .session?), (.newSession, .chat?), (.newSession, nil):
+            false
+        }
+    }
 }
 
 /// A new session's prompt box: its draft key (the box's own id, or a saved draft's), its choices, and the text it
@@ -1149,7 +1321,7 @@ struct NewPrompt: Hashable, Identifiable {
     }
 }
 
-/// A move the keys asked of the conversation on screen. `count` tells a repeat of the same move from the last one.
+/// A move the keys asked of `session`'s conversation. `count` tells a repeat of the same move from the last one.
 struct ScrollRequest: Equatable {
     /// What the conversation works out into a `ConversationMove`: a line is its body text's.
     enum Move: Equatable {
@@ -1160,6 +1332,7 @@ struct ScrollRequest: Equatable {
         case lastResponse
     }
 
+    let session: SessionKey
     let move: Move
     let count: Int
 }
@@ -1275,7 +1448,7 @@ private struct ModalKeys: ViewModifier {
         #if os(iOS)
             content.background {
                 if let handler {
-                    ModalKeyButtons(modals: handler.modals)
+                    ModalKeyButtons(modals: handler.modals) { handler.escapeBeforeModal() }
                 }
             }
         #else
@@ -1311,7 +1484,7 @@ public final class ShortcutRecording {
 }
 
 extension EnvironmentValues {
-    /// The modal a view is inside (the floating chat's id), or nil for the window's own screen: `ActionHandler.isFront`
+    /// The modal a view is inside (the floating panel's id), or nil for the window's own screen: `ActionHandler.isFront`
     /// tells whether that screen is in front.
     @Entry var inModal: UUID?
 }
@@ -1343,7 +1516,7 @@ extension View {
     }
 
     /// Runs `perform` with the request's new value each time a key asks for it (`request` changes), if the screen this
-    /// view is in is in front then: the window's own box is still there under the floating chat. Only the request
+    /// view is in is in front then: the window's own box is still there under the floating panel. Only the request
     /// changing runs it: a modal opening or closing over the box doesn't.
     func onPromptRequest<Request: Equatable>(
         _ request: KeyPath<PromptRequests, Request>, perform: @escaping (Request) -> Void

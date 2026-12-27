@@ -19,11 +19,13 @@ every new file.
   looking at which session, what's held until it's clear whether they saw it, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the
   default models and the profiles in `models.rs`, over the config type that owns the text
-  (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`.
+  (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`; the
+  user's flags, whose keys are made from their names, in `flags.rs`.
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
   from the repository root for model lists, main selections and titles. Keep caching and launches in Rust.
 - **Entry points** expose those domains to one kind of caller and hold no model of their own: `daemon` (the running
-  daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol), `agent` (a sandboxed
+  daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol; `apps/pushed.rs` the list and
+  state a connection is sent as they change), `agent` (a sandboxed
   session's channel), `commands` (the CLI), `mcp` (`piton mcp`: configuration and docs over MCP for any client).
 - **Configuration's meaning** is its types' doc comments: every key of `config/model` says what it means in user
   terms, generated into the JSON Schema `piton mcp` serves (`config/model/schema.rs`); a key without one fails a test.
@@ -47,7 +49,9 @@ every new file.
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
   (the table). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
   `session/task/attention.rs` (what a session reports), `session/user_request.rs` and `agent/user_request.rs` (why a run
-  needs the user), `state/devices.rs` and `state/unread.rs` (the tables).
+  needs the user), `state/devices.rs` and `state/unread.rs` (the tables). The user's flags on sessions:
+  `session/flag.rs` (the kinds, a kept flag, and a shown one), `daemon/flags.rs` (setting, clearing, and showing them), `state/flags.rs`
+  (the table); nothing under `agent/` answers an agent with one.
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`

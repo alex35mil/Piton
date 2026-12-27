@@ -39,7 +39,17 @@
       "updated_at": 2,
       "message_at": 1700000000500,
       "messages_waiting": 2,
-      "unread": true
+      "unread": true,
+      "flag": {
+        "key": "on_hold",
+        "kind": {
+          "name": "On Hold",
+          "short": "Hold",
+          "color": "yellow",
+          "priority": "low"
+        },
+        "note": "waiting for the review\nthen merge"
+      }
     },
     {
       "key": 8,
@@ -275,6 +285,33 @@
       "title": "Fix login",
       "state": "delete_failed",
       "message": "can't move /Users/me/Projects/app.workers/kept aside: Permission denied",
+      "created_at": 1,
+      "updated_at": 2
+    },
+    {
+      "key": 16,
+      "kind": "session",
+      "project": "/Users/me/Projects/app",
+      "checkout": {
+        "kind": "worker",
+        "name": "left"
+      },
+      "workspace": "/Users/me/Projects/app.workers/left",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
+      "gates": {
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
+      },
+      "title": "Fix login",
+      "state": "clear_failed",
+      "message": "what's left is in /Users/me/Projects/app.workers/.deleted/left-1: Permission denied",
       "created_at": 1,
       "updated_at": 2
     }

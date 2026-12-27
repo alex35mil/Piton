@@ -4,6 +4,7 @@ import { mcpResponsePayload, type McpToolCatalog } from "../../../extensions/__l
 import type { LocalParent, ParentIssueReference } from "../__lib/entity.js"
 import { listsParentTasks } from "../__lib/parent.js"
 import type { TrackerConfig } from "./config.js"
+import { createdTrackerItem } from "./created-item.js"
 import { requireProviderCall } from "./provider-evidence.js"
 import { publishedPlanLookups, restorePublishedPlan } from "./publication/published-plan.js"
 import { type ParentTaskItem, type TaskTrackerParent, type TrackerObject, trackerRecordFromObject } from "./records.js"
@@ -46,7 +47,21 @@ export const IssueReadsSchema = Type.Object(
     },
     { additionalProperties: false },
 )
-export type IssueReads = Static<typeof IssueReadsSchema>
+
+/** The reads of an issue that's starting: a just-created one takes its create instead of `hierarchy`. */
+export const StartReadsSchema = Type.Object(
+    {
+        ...IssueReadsSchema.properties,
+        created: Type.Optional(
+            Type.Union([EvidenceSchema], {
+                description:
+                    "GitHub, new work only: the issue_write create that made this issue. It names the parent, so hierarchy isn't needed",
+            }),
+        ),
+    },
+    { additionalProperties: false },
+)
+export type IssueReads = Static<typeof StartReadsSchema>
 
 /** A provider read the caller still has to run. */
 export interface ReadRequest {
@@ -173,13 +188,18 @@ async function githubParent(
         labels: labelNames(issue.labels),
     }
 
-    if (!reads.hierarchy) return { state: "readRequired", facts, read: request("get_parent", number), as: "hierarchy" }
-    const hierarchy = read(reads.hierarchy, "get_parent", number, "hierarchy")
-    const parent = hierarchy.parent
-    if (parent === null) return { state: "resolved", facts, parent: { kind: "none" } }
-    const parentNumber = typeof parent === "object" && parent ? (parent as { number?: unknown }).number : undefined
-    if (typeof parentNumber !== "number")
-        throw new Error("hierarchy read has no parent: expected null or the parent issue")
+    let parentNumber: number | null
+    if (reads.hierarchy) parentNumber = hierarchyParent(read(reads.hierarchy, "get_parent", number, "hierarchy"))
+    else if (reads.created) {
+        createdTrackerItem(
+            tracker.mcpServer,
+            reads.created,
+            { provider: "github", tracker, issueNumber: number },
+            tools,
+        )
+        parentNumber = createdParent(reads.created)
+    } else return { state: "readRequired", facts, read: request("get_parent", number), as: "hierarchy" }
+    if (parentNumber === null) return { state: "resolved", facts, parent: { kind: "none" } }
     const epic = { kind: "epic" as const, epic: { provider: "github" as const, issueNumber: parentNumber } }
     const task: TaskTrackerParent = { kind: "task", task: { provider: "github", issueNumber: parentNumber } }
     const resolved = (found: TaskTrackerParent): IssueParentResult => ({ state: "resolved", facts, parent: found })
@@ -216,6 +236,23 @@ async function githubParent(
     if (typeof subtasks === "object") return { state: "readRequired", facts, read: subtasks, as: "parentPlan" }
     // Acceptance never lets a subtask list subtasks, so a parent Task's issue here is an Epic's Task or standalone.
     return resolved(subtasks ? task : { kind: "none" })
+}
+
+/** The parent issue's number in a `get_parent` response, or null when it has none. */
+function hierarchyParent(hierarchy: Record<string, unknown>): number | null {
+    const parent = hierarchy.parent
+    if (parent === null) return null
+    const number = typeof parent === "object" && parent ? (parent as { number?: unknown }).number : undefined
+    if (typeof number !== "number") throw new Error("hierarchy read has no parent: expected null or the parent issue")
+    return number
+}
+
+/** The parent a verified `issue_write` create gave its issue, or null when it named none. */
+function createdParent(created: ProviderEvidence): number | null {
+    const number = created.arguments.parent_issue_number
+    if (number === undefined) return null
+    if (typeof number !== "number") throw new Error("the create evidence has an invalid parent_issue_number")
+    return number
 }
 
 async function linearParent(

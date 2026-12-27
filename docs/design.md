@@ -375,7 +375,8 @@ says "worker".
   a word boundary to 48 characters; nothing left refuses (`invalid_name`). The creation route derives a name from a
   session's title, or from a tracker item's reference and title (`#208 Sessions: one creation route` →
   `208-sessions-one-creation-route`), and takes the first free of `<name>`, `<name>-2`, … in `<repo>.workers`; a name
-  given explicitly that's taken is refused (`exists`).
+  given explicitly that's taken is refused (`exists`). A deleted worker's name stays taken until its files are gone,
+  since its sessions are still listed in it: `being_deleted`, or `not_cleared` with why some couldn't be removed.
 - **`piton worker create <name> [--source <checkout>] [--label] [--item-id <id>] [--approve-protected-files <sha>]`:**
   clones the source's working tree as it is, whatever branch it's on and whatever it has uncommitted, so creating a
   worker never waits on the source and never changes it (no fetch, stash, or fast-forward there). It clones everything
@@ -398,7 +399,8 @@ says "worker".
   descriptor: pi.nvim's global spec attaches through Piton, and a workspace descriptor would override that and bypass
   Piton (no phone access, no keep-awake). The worker's sandbox comes from Piton at launch (see "Session runtime").
 - **`piton worker ls`:** the source's workers with their live sessions: the folders in `<repo>.workers` that resolve
-  to it.
+  to it. Then the deleted ones whose files couldn't all be removed (`not_removed`, each with its path and why): the
+  only place that names one with no session, since the apps show it on its sessions.
 - **`piton worker info [<path>]`:** the worker containing a path (the worker itself or a folder inside it), or
   `not_a_worker`. Read by the CLI itself with the daemon's own resolver and the worker's row from the state database,
   opened read-only, so it works without the daemon. The Neovim plugin asks it instead of checking the layout itself.
@@ -421,8 +423,11 @@ says "worker".
   items are the relations' children of its item, and each child's worker is the one made for its item. Without
   `--with-children` it refuses with `has_children`, naming each (`#13 oauth`, with `(not done)` when its item isn't Done
   or Canceled); the Neovim plugin asks once and sends it again. Children still in progress don't refuse. It refuses with
-  the uncommitted changes and unpushed commits unless forced, before changing anything, for every worker it deletes;
-  then deletes the worker as below and waits until it's gone.
+  the uncommitted changes and unpushed commits (`lines`) and the sessions the user flagged (`flagged`, "Flags") unless
+  forced, before changing anything, for every worker it deletes. Both are in one `leftovers` refusal, so forcing it
+  answers for nothing that wasn't shown. Then it deletes the worker as below and waits until its clone is
+  moved aside. For one whose files couldn't all be removed, it tries again, waits for that, and refuses with
+  `not_cleared` when some are still left.
 - **Deleting a worker** (`daemon/worker_deletions.rs`, over `project/deletion.rs`) is one operation in the background
   for every caller. It uses no network and leaves the source as it is.
   1. **Accepted** after local checks only: the worker exists, nothing differs from what the user confirmed, nothing
@@ -432,15 +437,22 @@ says "worker".
      Their pis stop at once, then their sessions' locks are taken, so a step going on ends first. Work that a session
      left behind meanwhile refuses an unforced deletion.
   3. **Moved aside:** the clone is renamed to `<repo>.workers/.deleted/<name>-<time>`, in one step, so a failure leaves
-     the whole worker. mise's trust in it is dropped just before, and given back when the rename fails. The worker is
-     gone now: its row goes, its sessions are archived or deleted, and a parent's chat moves to History.
-  4. **Cleared:** its files are removed in the background, `.piton/.local` first, as a link. What can't be removed is
-     logged and tried again at the next start.
+     the whole worker. mise's trust in it is dropped just before, and given back when the rename fails. Its row goes,
+     and whoever waits (the CLI, an agent) gets their answer. Its sessions stay listed as deleting, and its name taken.
+  4. **Cleared:** its files are removed, `.piton/.local` first, as a link; the clones of one deletion at the same time,
+     which is faster than one by one. Then its sessions are archived or deleted, and a parent's chat moves to History
+     (unless it went on in another worker meanwhile). Each worker leaves the list when its own files are gone.
 
   A parent's children go first, deepest first; the first failure ends it, and the workers not reached yet stay. A failed
   deletion is kept on the worker that was asked for, until the user keeps the worker (`worker.keep`, or by resuming or
   starting a session there) or deletes it again. A daemon restart goes on where it was, without resuming the workers'
   sessions. Asking again while it goes on joins it. Each step is logged with how long it took.
+
+  **Files that can't be removed.** While a folder's files are being deleted, macOS's listing of it can skip a run of
+  them (seen in 3 of 16 clones of about 100,000 files; not reproduced since), and `remove_dir_all` then fails on a
+  folder that isn't empty. So a clone is gone over again while that's the error, up to 50 times. Any other error, or
+  the last of those, leaves the deletion as `NotCleared` with why. There's no worker to keep any more, only what's left
+  to try again: `worker.clear` in the apps, `piton worker delete <path>`, or the next daemon start.
 - **The source's branch after shipping** (`daemon/source_updates.rs`). A merged pull request leaves the branch it went
   into behind in the user's own checkout, which a worker's session can't write. Once the merge is confirmed, the
   workflow's `update_source_branch` asks the daemon (`source_update {branch}` on the channel) to bring it to the
@@ -512,7 +524,7 @@ says "worker".
   reads, as case-insensitive Git pathspecs that match at any depth. Incoming-PR review keeps those files at a
   trusted revision on disk.
 - **`--json`:** every `piton worker` command prints its response, the daemon's (`info` builds the same shape itself);
-  refusals are typed (`kind`: `exists`,
+  refusals are typed (`kind`: `exists`, `being_deleted`, `not_cleared`,
   `bad_workers_dir`, `unknown_default`, `invalid_name`, `not_a_repository`, `not_a_worker`, `leftovers`,
   `outside_project`, `invalid_configuration`, `fetch`, `protected_files_update`, `update_denied`,
   `integration_unavailable`, `failed`) with what a caller needs to explain or answer them, and exit 4.
@@ -529,7 +541,8 @@ says "worker".
   - The source is the session's own (its workspace's source); a delete of a checkout that isn't one of that
     source's workers is refused (`not_a_worker`, `outside_project`).
   - Follow-up questions come after the first answer and before anything changes: a parent's children's workers, and
-    uncommitted or unpushed work, which offers "Delete anyway" every time, whatever the settings say.
+    uncommitted or unpushed work or flagged sessions, which offer "Delete anyway" every time, whatever the settings
+    say. The agent hears only that the user kept the worker, never of a flag.
   - The questions wait their turn in the session's questions ("Questions" under "The channel to the daemon"); a
     delete the user allowed for this session while its question waited is answered without showing it.
   - Only the wait for the first answer is tied to the agent's connection: closing it withdraws the question. Once
@@ -792,8 +805,9 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   resumes, or by a resume's launch): its pis and steps end first, then each of its sessions takes `checkout_deleted`.
   One with a conversation (stopped, live, resuming, or a first run pi saved) is `archived`; one without (a first run
   pi never saved) is removed. A pending worker isn't created yet and is untouched. A source session can't
-  take the event. While the deletion goes on, the list shows its sessions as `deleting`, whatever their own state, and
-  after one that failed as `delete_failed {message}` (stopped under it); neither is in the record. With "delete all
+  take the event. Until the worker's files are gone, the list shows its sessions as `deleting`, whatever their own
+  state; after a deletion that failed as `delete_failed {message}` (stopped under it), and after one that left files as
+  `clear_failed {message}` (they can't resume); none of these is in the record. With "delete all
   worker sessions", every one is deleted instead, with its file
   (`archive_worker_sessions`, `daemon/route.rs`).
 - **Discarding** (`session.discard`): a failed first run is removed (a first run pi saved stops on its file
@@ -1021,7 +1035,7 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
 - **An Epic already in progress:** its chat is listed at once (⌘T, and as its group's head), with no pi; its first
   message starts pi in the Epic's existing worker. Its earlier standalone sessions stay ordinary children of its group.
 - **Done: the worker is deleted.** A parent's chat runs in the worker made for its item, so deleting that worker
-  means its work is done: the chat moves to the project's History (`chat::Place::InHistory`, migration 11's
+  means its work is done: once its files are gone, the chat moves to the project's History (`chat::Place::InHistory`, migration 11's
   `chats.retired_at`), out of the list and ⌘T, and the daemon doesn't list it again for its record. Its session is
   archived with the worker's, even with "Delete Sessions Too" (the conversation is the chat's), and
   `worker.delete_check` names the chat (`chat: {chat, name, now}`). From History, `chat.restore` lists it again (its next
@@ -1094,8 +1108,8 @@ chat extension registers there:
   `to=agent` when the user asks ("Messages between agents").
 - **The list:** in no parent's group; the apps list a project's threads under its chat's row, newest first by
   creation (`ProjectGroup.threads`, `chatLines`), drawn with a parent group's rails; a stopped thread isn't shown
-  unless it's unread (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
-  title, the draft and host marks, its status dot, and when it last moved (`SessionCard`). ⌘T tags it `Thread`.
+  unless it's unread or flagged (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
+  title, the draft and host marks, its status dot, and when it last moved (`SessionCard`), with its flag's line under it. ⌘T tags it `Thread`.
 
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the Assistant; each project's first
 row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
@@ -1117,7 +1131,7 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
 - **Clear Context** (`app.clear_context`, the chat's menu, the palette): asks first in the window's dialog (the agent
   starts fresh with the last exchanges carried over; the conversation stays), then `chat.clear`; a refusal (the agent
   is working) shows in the same dialog.
-- **Memory** (`app.edit_chat_memory`, the chat's menu): a panel over the window like the floating chat's (a sheet on
+- **Memory** (`app.edit_chat_memory`, the chat's menu): a panel over the window like the floating panel (a sheet on
   the iPhone, with Done), closed with its close button, Esc, ⌘W, or a click outside (`MemoryEditorView`). Titled
   "Memory" with the chat's name under it. The entries fill the body, each with its source ("You", or "From
   conversation" with a source link that unfolds the exchange through `chat.memory_source`) and edit and remove (on
@@ -1125,21 +1139,45 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
   empty state says what memory is for. Docked at the bottom: the size against the budget (the bar in the warning's
   color past it, the daemon's warning above the list), the add field (↩ adds), and one read-only sentence on the write
   mode. Every change is the user's (`chat.memory_change`), saved as it's made.
-- **Floating chat** (`app.open_floating_chat`, ⌘J, or the chat's menu; `app.open_assistant`, ⇧⌘A, for the app's): a
-  panel centered over the window, which dims, the sidebar too. It opens on the chat one level up from what's on screen:
-  for a session, the parent chat of the nearest group holding it, else its project's, else the app's; for a chat, the
-  chat above it (a parent Task's Epic's, an Epic's project's, a project's the app's), never the chat itself, and none
-  over the Assistant (`Store.floatingTargets`). Its header's menu lists those first, then every other chat but the one
-  on screen, and a chat's menu has no Open Floating for the chat on screen; Switch Chat (⌘T inside it) opens the same
-  list as a picker (`FloatingChatPicker`). Project's Chat (`app.open_project_chat`, ⇧⌘P) opens it on the project chat
-  of what's on screen (an Epic's worker included; saved first when new), and Workstream Chat (`app.open_workstream_chat`, no
-  key) on the chat of the Epic or parent Task holding it (`Store.projectChatSource`, `Store.parentChat`). Open in
-  Window (`floating_chat.open_in_window`, ⇧⌘↩) shows its chat in the window; Esc, ⌘W, or a click outside closes it. It watches its chat's
-  session beside the selection's. It shows `ChatContent`, the chat's screen without the window's heading. On the
-  iPhone the same content is a half-height sheet (`PanelPresentation`).
-- **Panels** (`PitonPanel`, the floating chat's and the memory editor's): one surface over the window, with the theme's
-  corners, a hairline edge, and a shadow. A chat's is on the main area's canvas (its base color and grid), so it reads
-  as the chat does in the window; the memory editor, a dialog, is on the overlay's surface (`PanelSurface`). Each has
+- **Floating panel** (`FloatingPanel`): a session, a chat, or a draft in a panel centered over the window, which dims, the
+  sidebar too, so the user answers a question or writes a reply and is back where they were with Esc. It opens on
+  anything from Switch Session (⌘↩ on a row) or a session's or chat's menu (Open Floating), and on a chat from the
+  chats' own actions:
+    - **Floating Chat** (`app.open_floating_chat`, ⌘J): the chat one level up from what the window shows: for a session,
+      the parent chat of the nearest group holding it, else its project's, else the app's; for a chat, the chat above it
+      (a parent Task's Epic's, an Epic's project's, a project's the app's), never the chat itself, and none over the
+      Assistant (`Store.chatsAround`).
+    - **Assistant** (`app.open_assistant`, ⇧⌘A), **Project's Chat** (`app.open_project_chat`, ⇧⌘P: the project chat of
+      what the window shows, an Epic's worker included; saved first when new), and **Workstream Chat**
+      (`app.open_workstream_chat`, no key: the chat of the Epic or parent Task holding it) (`Store.projectChatSource`,
+      `Store.parentChat`). They go by what the window shows, whatever the panel has.
+
+  What it shows is the window's own screen for it (`SessionScreen`, the type both show) without the heading: a live
+  session's conversation with its questions and prompt box; a session being created, failed, or stopped with its
+  progress, Retry, or Resume; a chat, before its first message too; a draft's prompt box, which becomes its session's
+  screen in the panel once sent (unless the panel closed or shows something else by then). It has neither the session's
+  widgets nor the explorer. A diagram, a file, or a question's whole diff opens over the window, in the Inspector, so
+  the session takes the window first.
+
+  Its header has the project over the title, as the window's heading; a click on it opens Switch Session, and so does
+  ⌘T, which lists what it lists in the window and switches what the panel shows, the window staying as it is. A
+  message's sender link opens in the panel too. Then the session's or chat's menu, Open in Window
+  (`floating_panel.open_in_window`, ⇧⌘↩: a draft goes as the host has it by then), and Close, as Esc, ⌘W, or a click
+  outside; the session keeps running. The keys act on what's in front, the panel's session, never the one behind it
+  (`ActionHandler.inFront`): its actions (⌘K), Rename, Stop, Restart, Compact, Mark as Unread, Clear Context, Chat
+  Memory, and scrolling.
+
+  **Nothing is on screen twice** (`ActionHandler.float`): what the window shows is never in the panel. Choosing it there
+  closes the panel, and so does the window coming to show what the panel has (⌥↓, Open in Window). The panel closes too
+  once its session is deleted or discarded, and as the new-session flow opens, which is the window's. Its session is
+  watched beside the selection's, and counts as the one the user is looking at.
+
+  On the iPhone the same content is a half-height sheet that pulls up (`PanelPresentation`). A sheet covers what the
+  window draws, so while it's up, what the window's actions open (menus, dialogs, tooltips, the pickers, the memory
+  editor, the image viewer) opens over the sheet (`WindowOverlays`).
+- **Panels** (`PitonPanel`, the floating panel's and the memory editor's): one surface over the window, with the theme's
+  corners, a hairline edge, and a shadow. The floating panel is on the main area's canvas (its base color and grid), so
+  a session reads as it does in the window; the memory editor, a dialog, is on the overlay's surface (`PanelSurface`). Each has
   a header row with a hairline under it across the panel (`PitonPanelHeader`), and `panel.padding` (20 pt by default)
   from the panel's edges to the header, the conversation, and the box.
 
@@ -1575,6 +1613,12 @@ show, see "Session widgets"), `notification {notification}` (to a Mac app that s
 body, payload}` while push isn't in use, `payload` as a push carries it, or `{kind: "handled", host, session, at}` when a
 question it was told of closed; see "Notifications").
 
+**The session list** (`apps/pushed.rs`): a connection gets the newest list and daemon state, never a queue of old ones.
+They're built off the connection's loop, one at a time, and sent when they differ from the last; whatever changes
+meanwhile makes one more after it. Built for every change inside the loop, as they once were, a deletion of 8 workers
+held every line back for 18 s. A notification goes after a list built since it happened. A build over 250 ms is logged,
+and the apps log each list they receive and apply, with how many sessions are deleting.
+
 Requests are taken in the order they arrive: what one does to a session (a message queued for pi, a watch) happens
 before the next is read, so a client's messages reach pi in the order it sent them. Replies come when each request's
 outcome is known, so a slow one (a stop waiting for pi to exit) doesn't hold up the others; replies can therefore
@@ -1586,7 +1630,7 @@ arrive out of request order.
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
 | `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.clone.skipped_paths`, `models.profiles`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it; a profile's is its model choice), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `command_line` (a command as one line, as typed in a terminal; the daemon splits it, quotes and backslashes only, into the file's list of arguments), `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `integer_or_word` with an `integer`'s fields, `start` (the number a change from the word starts with), `number_title`, and `word` (a choice), `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `models` (its value is `{kind: "profile", name, choice}`, `{kind: "own", choice}`, or null), `model_profiles`, `text_pairs` with `placeholders` (an example of each half), `session_widgets` with `widgets` (each `name`, `description`, and `extends`), `token` with `token_type`; a choice or a value is `{name, title?, description?}`), `applies` (`live`, or `restart` with `pending`), `place` (`section`, `subsection`, `advanced`, and `widget?`: the session widget a subsection is about, on whose own page a phone shows it), `title`, `description?`, `warning?`, `sorted?`: for a list shown by name (`projects.folders`, `projects.favorites`), each shown item's place in `value`, which keeps the file's order), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length` or `number` with `min`, `max?`, `step`, and `unit?`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error` |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section. A customization's key (`appearance.tokens."<token>"`, `appearance.overrides.<theme>.tokens."<token>"`, `appearance.overrides.<theme>.palettes.<palette>."<token>"`) is a client setting too, checked against the token catalog (the token exists, fits there: colors only in a palette, and the value parses for its type) |
-| `settings.entry {scope, key, entry, file, change}` | `{state}`; one entry of a setting whose location is `entries`, in the global file `file` (`shared` or `local`) names and nowhere else: `change` is `{kind: "set", value}` (a map key's value, a profile's model choice, or the list item: its name, or a table with its name and options; a new entry is added), `{kind: "rename", to}` (a map key, a profile, or a text item), `{kind: "remove"}`, or `{kind: "move"}` (to the other file, refused when that file has the entry). Renaming or removing a profile is refused while a global file's defaults name it and no other global file has it. `settings.set` refuses a value for such a setting; `null` clears both files |
+| `settings.entry {scope, key, entry, file, change}` | `{state}`; one entry of a setting whose location is `entries`, in the global file `file` (`shared` or `local`) names and nowhere else: `change` is `{kind: "set", value}` (a map key's value, a profile's model choice, a flag's `{name, color}`, or the list item: its name, or a table with its name and options; a new entry is added), `{kind: "add", value}` (a new flag, `entry` being its name: the daemon makes its key, one neither file has), `{kind: "rename", to}` (a map key, a profile, or a text item), `{kind: "remove"}`, or `{kind: "move"}` (to the other file, refused when that file has the entry). Renaming or removing a profile is refused while a global file's defaults name it and no other global file has it. `settings.set` refuses a value for such a setting; `null` clears both files |
 | `daemon.logging {policy}` | `{state}`; until it expires or the daemon restarts |
 | `workspaces.tree` | `{roots, truncated}`; see "Workspace roots" |
 | `tracker.issues {workspace, list: "priority" \| "recent"}` | `{state: "workflows_off", path}`, `{state: "no_tracker", reason: "absent" \| "disabled", path?}`, or `{state: "ready", provider?, items, problems?}`, items (`id`, `reference?`, `title`, `url`, `kind` (`epic`, `task`, `pull_request`, `unclassified`), `status` (`{state: "set", name, lifecycle?}` or `{state: "unset"}`), `priority?`, `created_at`, `prompt`); see "Tracker issues" and "Projects". `workspace` is checked as for `session.create` |
@@ -1603,6 +1647,9 @@ arrive out of request order.
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
 | `session.rename {session, title}` | `{}`; any state |
 | `session.mark_unread {session}` | `{}`; any state, a chat's session too; no push |
+| `session.flag {session, kind, note?}` | `{}`; any state, a chat's session too: flags it, or changes its flag. `kind` is a key of `DaemonState.session_flags`; one that isn't is refused, unless the session has it already. `note` keeps its lines, trimmed, and is refused over 500 characters. See "Flags" |
+| `session.clear_flag {session}` | `{}`; its flag cleared, if it has one |
+| `session.replace_flag {kind, with?}` | `{}`; every session flagged with `kind`, archived ones too, gets `with` and keeps its note, or is cleared without `with`: the user removes the kind |
 | `models.list {session}`, `{chat}`, `{target}`, or `{settings: "models"}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"); for `settings`, what the Assistant can use, with the global profiles. The first list in a project takes seconds |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
@@ -1611,8 +1658,9 @@ arrive out of request order.
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
-| `worker.delete_check {path}` | `{state: "deleting"}` (it's being deleted already), `{state: "gone"}`, or `{state: "ready", worker: {name, path, label?}, sessions: [{key, title?, now, fate}], chat?: {chat, name, now}, leftovers: {review?, changes, commits}, children: [{worker, reference?, unfinished, sessions, chat?, leftovers}], seen}`: every session in the worker with what it's doing (`starting`, `idle`, `working`, `needs_input`, `stopping`, `stopped`) and what deleting does to it (`archived`, `removed`), the parent's chat that moves to History with it, the work it would lose (`changes` and `commits` are each `{state: "listed", first, total}`, at most 200 listed, or `{state: "unreadable", message}` when Git fails; `review` is an incoming PR's unpublished work), and for a parent's worker each child's worker deleted with it (`unfinished`: its item isn't Done or Canceled) |
+| `worker.delete_check {path}` | `{state: "deleting"}` (it's being deleted already), `{state: "gone"}`, or `{state: "ready", worker: {name, path, label?}, sessions: [{key, title?, now, fate, flag?}], chat?: {chat, name, now, flag?}, leftovers: {review?, changes, commits}, children: [{worker, reference?, unfinished, sessions, chat?, leftovers}], seen}`: every session in the worker with what it's doing (`starting`, `idle`, `working`, `needs_input`, `stopping`, `stopped`) and what deleting does to it (`archived`, `removed`), the parent's chat that moves to History with it, the work it would lose (`changes` and `commits` are each `{state: "listed", first, total}`, at most 200 listed, or `{state: "unreadable", message}` when Git fails; `review` is an incoming PR's unpublished work), and for a parent's worker each child's worker deleted with it (`unfinished`: its item isn't Done or Canceled) |
 | `worker.keep {path}` | `{}`; a worker whose deletion failed stays, its sessions stopped |
+| `worker.clear {path}` | `{}`; tries again to remove what's left of a deleted worker's files. The session list shows how it goes on |
 | `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's sessions or leftovers differ from `seen`, a session is busy that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
 | `trust.decide {workspace, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the `grants` the user was shown; refused when the repository's grants changed since |
 | `session.stop {session}` | `{forced}` |
@@ -1646,7 +1694,7 @@ sandbox (the worker's `agent.source` git config, accepted only for the `<repo>.w
 apps list projects by name. Each project shows its chat and threads, then its drafts (sessions not created yet),
 then its other sessions, with its parents' groups among them. Threads appear newest first by creation, and so do the
 other sessions and the groups, in one order (a session's `created_at`, and a group's own: "Nesting" below). Neither
-state nor checkout affects that order, so creating a worker moves neither the session nor its parent group. Stopped sessions fold under one row. Since the order doesn't show what needs the
+state nor checkout affects that order, so creating a worker moves neither the session nor its parent group. Stopped sessions fold under one row, but the flagged ones ("Flags"). Since the order doesn't show what needs the
 user, each project's header has a red bell with how many of its sessions and chats are unread, then one pill per reason, each in its status dot's color and shown only above zero: the
 sessions needing input (warning) and the failed ones (danger); then its session count and its menu (New Session,
 History) under a `…`. An icon-only control (`PitonButton`'s `.glyph`) has the same hit room on all four sides of its
@@ -1671,8 +1719,10 @@ device; Settings > Workspace > Session List):
   pi reports it, so a restart or a stop doesn't change it. A session with no message yet shows none.
 - **Compact:** one line: the state's dot, the title, and the draft mark.
 
-There are no separate worker headers. The conversation's own cards (errors, dialogs, questions, tool calls) keep their
-role outlines (`PitonCard`).
+There are no separate worker headers. Every block of the conversation's history reads by its fill, and its marker when it
+has one, without an outline: messages, tool calls with their output and diff boxes, summaries, notices and errors, other
+agents' messages, code blocks, and diagrams. Only a queued message, which has no fill, keeps its dashed outline. A
+question's card keeps its own, which says whether it has the keys.
 
 **Chats in the list.** The Assistant is the list's first row, above every project. Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or
@@ -1705,15 +1755,51 @@ the order drawn.
 
 Switch Session (⌘T, `app.switch_session`, also in the Go menu and the palette) opens one picker over the chats, the live
 sessions, and the drafts of sessions not created yet, where the order does follow state: the unread ones first
-("Notifications"), then the rest, both ordered needing input first, then drafts, then working, then idle, then the
-chats that aren't running, then those never used; within each, the latest activity first (a live session's `active_at`,
-a draft's last edit, a chat's last message) (`Store.switchable`). A chat takes its session's
-status. Stopping, creating, failed, and stopped sessions aren't offered; every chat is. Each row is the title (a
+("Notifications"), then those with a flag of high priority, then the rest, then those with one of low priority ("Flags"), all ordered needing input first, then drafts, then
+working, then idle, then the chats and flagged sessions that aren't running, then the chats never used; within each, the
+latest activity first (a live session's `active_at`, a draft's last edit, a chat's last message) (`Store.switchable`). A
+chat takes its session's status. Stopping, creating, failed, and stopped sessions are offered only when they're flagged;
+every chat is. Each row is the title (a
 draft's first line, a chat's name) over its project and, when it's for a tracker item, the item's reference
 (`app · #12`), with its kind tag (App, Project, Epic, Task, Session, Draft), its status in the status's color, and
-last the red bell when it's unread, on the right; a search matches each of its words in the title, the project, the
-checkout, or the reference. ↩ shows the session or chat, or opens the draft. The list is taken as the picker opens, so
-rows don't move while choosing.
+last its flag's badge and the red bell when it's unread, on the right; a flagged row's subtitle goes on with the first
+line of its note. A search matches each of its words in the title, the project, the checkout, the reference, or the flag's name
+and note. ↩ shows the session or chat, or opens the draft, in the window, and ⌘↩
+(`session_picker.open_floating`) in the floating panel, over what the window shows. With the floating panel open, both
+switch what it shows ("Floating panel", above). The list is taken as the picker opens, so rows don't move while choosing.
+
+**Flags** (`session/flag.rs`). The user flags a session or chat to come back to it, with an optional note saying why. Unlike
+unread, which means there's something new to read, a flag is the user's alone: only they set, edit, or clear it, and nothing
+that happens in the session changes it. No reply, tool result, or message an agent gets carries one.
+
+- **Kept** in the state database by the session's key (`session_flags`), with its kind's key, so it's the same on every
+  device. A chat's is on the session that runs it and moves to the chat's next one (`State::move_flag`).
+- **Kinds:** four defaults (`DEFAULTS`: Needs Decision, Needs Review, Monitoring, On Hold), with `[sessions.flags]` of the host file, the
+  file for preferences that are the same on every device, over them: an entry adds a kind or changes the one of its key, and
+  `false` removes it. So adding one keeps the defaults, and none is special. A kind has a `name`, a `color`, a
+  `priority`, and, for lists, an optional `short` name. The daemon resolves a flag's kind each time it sends it (`FlagKinds::shown`), so a new name or color
+  shows at once; one whose kind is gone is sent without it, and shows as a gray outline with its note. The key on the
+  session stays, so a kind that comes back (a checkout of other dotfiles, a slip in the file) finds its sessions. Settings
+  adds a kind by its name and the daemon makes the key; renaming never changes it. Removing one there asks what its sessions
+  get instead (`session.replace_flag`).
+- **Order** is the user's too: `flag_order` names the kinds that come first (`FlagKinds::ordered`), and the rest follow, the
+  defaults first. It's a key of its own because a default no file sets has no place in one. Dragging a row in Settings writes
+  all of them.
+- **Priority** (`FlagPriority`: high, normal, low) is where ⌘T lists a flag's sessions; nothing else is ordered by it, so a card
+  doesn't move as it's flagged. An entry that changes a default without giving one keeps the default's.
+- **Colors** are names, never values: each is a theme token (`flag.red.color` to `flag.gray.color`) that follows a color the
+  palette already keeps readable, checked for contrast on what a flag is drawn on.
+- **Shown** by the daemon's `SessionEntry.flag`: its name as a badge in its color (`FlagBadge`), its note as text. A normal
+  card has both on its last line, in the clients' place, so it's no taller than another; a compact one has the badge after
+  the title and the note under it; a chat's row and a thread have both on a line of their own (`FlagLine`). Lists show the
+  note's first line, with all of it in the tooltip; the strip over the prompt box (`FlagStrip`) has all of it, and scrolls. ⌘T
+  and the project's History show it too.
+- **Set** in the flag panel (`FlagPanel`, ⌃F), made for keys and the mouse alike: a row per kind and
+  Clear Flag, each with its key, and the note's field under them, which keeps the focus. The field isn't on top, where a
+  picker's search is. The arrows go through the rows and the note's lines as one column.
+  The strip's note is edited in place (`FlagNoteEdit`); while it is, no key reaches a question or the prompt box.
+- **It doesn't disappear unnoticed.** A stopped session that's flagged stays out of the fold, and a thread in the list.
+  Before a worker goes with one in it, the user is told which and what they say, whoever deletes it ("Workers").
 
 Four triggers start a new session, each with one flow, so a project row always says what ↩ does there (where a
 project's own setup would lead is only known after opening it): New Session (⌘N, `app.start_session`) picks a project, then
@@ -1940,7 +2026,8 @@ the conversation and the prompt box, the same for every kind:
   answer and the refusal are large buttons, and while the on-screen keyboard is up the rest fold into More Answers.
 - **It takes the keys as it appears, unless the box holds text or images,** so it never interrupts writing; then ⇥ or a click
   moves them there. The box gives up its focus, as under the Inspector, and gets it back with a click or the last answer
-  (`ActionHandler.answering`). No key goes back to it: while a question waits there's nothing to send that answering it
+  (`ActionHandler.answering`). On the Mac only a press in the box counts as that click (`PressMonitor`), never a focus the
+  box gets otherwise: the window gives its field one as it becomes key again, and the question lost its keys to it. No key goes back to it: while a question waits there's nothing to send that answering it
   doesn't come before. For its first 0.4 s a question takes no answer, by key or touch, and a held ↩ never gives one: what's
   pressed as it appears was meant for what came before.
 - **A question that an approval pushed aside** comes back as the user left it: the store keeps each open one by its session and
@@ -2154,27 +2241,29 @@ context menu, its heading's "…" menu (on the Mac `SessionHeading`: the project
 column, with the menu at the column's trailing edge; on iOS the navigation bar's), and the session action picker (⌘K).
 Each of them holds only which session or chat it's for (`SessionMenuTarget`) and reads the entries from the store when it
 shows them, so none goes stale. Related entries are a section, a rule between one and the next: what to look at (Context,
-Files, Changes), the session or chat itself (Rename… to Mark as Unread), its run (Clear Context… to Delete Session…), and
+Files, Changes), the session or chat itself (Rename… to Flag…), its run (Clear Context… to Delete Session…), and
 its worker. In order, each while it applies:
 
 - on touch, Context (the side panel), for the live session or chat on screen;
-- Files and Changes (the explorer), for the live session or chat on screen, with no chat floating over it;
-- a session's Rename…; a chat's Edit Memory… and Open Floating (not for the chat on screen or floating already);
+- Files and Changes (the explorer), for the live session or chat on screen, with no floating panel over it;
+- a session's Rename…; a chat's Edit Memory…; then Open Floating (not for what's on screen, in the window or in the
+  floating panel);
 - Mark as Unread, when it's read;
+- Flag…, or Edit or Clear Flag… when it has one: one entry, so the longest menu still fits the smallest window;
 - Clear Context…, for the Assistant's or a project's chat that has a session;
 - by state: Compact Context (idle), Restart Session (`session.restart`), which asks only when it would lose something,
   and Stop Session while it runs; Resume when it's stopped; Discard after a failed first run; Cancel Resume after a
   failed resume. A session's stop asks first; a chat's (`chat.stop`) doesn't, since its next message resumes it;
 - a stopped or failed session's Delete Session…. A chat has no rename or delete: the daemon names it, and it's always
   there;
-- in a worker, under a "Worker ‹name›" title, New Session Here (it closes the floating chat, which would cover the new
+- in a worker, under a "Worker ‹name›" title, New Session Here (the floating panel closes, which would cover the new
   prompt) and Delete Worker…, a chat's too.
 
 The row's context menu is the system's (the session list, above), and so is iOS's "…", an item of the system's navigation
 bar; the Mac's "…" opens Piton's menu (`PitonMenuList`) with every entry in view (`MenuHeight.whole`: it scrolls only when
 the window has no room), has no tooltip, and closes it on a second click: a click anywhere outside a window's menu closes
 it, the top row included. **Session Actions** (⌘K, `app.show_session_actions`, also in the
-File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the worker's section titled, for the floating chat while it's
+File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the worker's section titled, for what the floating panel shows while it's
 open, else the selected session or chat: ↩ closes it and runs the entry. Its rows are taken as it opens.
 
 A chat has the same heading on the Mac, with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
@@ -2182,6 +2271,7 @@ title bar (`.windowStyle(.hiddenTitleBar)`): each column draws its own top row a
 drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds New Session
 and the sidebar's toggle; the detail's is a session's or chat's heading (another screen's is empty); while the sidebar is
 hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row.
+In the main window both rows keep what's under them `space.s` apart, so the first message isn't against the title.
 
 Delete Worker… opens a confirmation from
 `worker.delete_check` (`DeleteWorkerDialog`, its steps in `DeleteWorkerFlow`): the worker's name and folder under a
@@ -2193,8 +2283,11 @@ button reads Delete Anyway instead of Delete when a session or chat isn't idle o
 checked, or a child's item isn't done, in any of the workers; finished ones that go too don't change it. A "Delete
 Sessions Too" switch deletes the conversations instead of archiving them. A check that fails, a refusal, and an answer that never came each have their own title, reason, and way to try again; a
 worker that changed since is shown again as it is now. The dialog closes once the host accepts the deletion. Its sessions, and a
-parent's chat, show "Deleting" with nothing to do to them until they leave the list, with no message. When it fails they
-show "Delete failed", and their screen the error with Keep Worker and Retry…, which opens the confirmation again. The project's History resumes and deletes its entries; archived ones show
+parent's chat, show "Deleting" with nothing to do to them until the worker's files are gone; then they leave the list,
+with no message. When it fails they
+show "Delete failed", and their screen the error with Keep Worker and Retry…, which opens the confirmation again. When
+some files couldn't be removed they show "Files not removed", and their screen the error with Retry, which asks
+nothing: the worker isn't whole any more, so there's nothing to keep. The project's History resumes and deletes its entries; archived ones show
 as `archived · <worker>`, and a parent's chat as `<kind> chat · worker deleted`, with Restore.
 
 #### Lost replies
@@ -2390,7 +2483,7 @@ Every connection starts with a hello declaring its protocol:
 - **`view`:** Piton's control and view protocol (the full list is in "The `view` protocol"):
   - `sessions.list` (every session in any state), `sessions.subscribe` (list changes);
   - `projects.list`, `project.favorite`, `project.open`, `project.workers`, `project.sessions`; `draft.save`, `draft.retarget`;
-    `session.create`, `session.retry`, `session.resume`, `session.discard`, `session.rename`, `session.mark_unread`, `session.stop {id}`;
+    `session.create`, `session.retry`, `session.resume`, `session.discard`, `session.rename`, `session.mark_unread`, `session.flag`, `session.clear_flag`, `session.replace_flag`, `session.stop {id}`;
   - `session.watch {id, from?}` → snapshot (or a catch-up) + changes, `session.unwatch`, `conversation.history {id, before, limit}`;
   - `session.send {id, message_id, text, images?, mode: prompt|steer|follow_up}`, `session.abort {id}`,
     `session.answer {id, question, answer}`;
@@ -2418,6 +2511,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 | A session couldn't start ("Failed starts" under "Sessions") | "Couldn't start: " and why | when it's the user's to handle: at once, or 5 minutes later when the agent that started it hasn't retried it |
 | pi exited by itself | "pi exited" | always |
 | A worker's deletion failed | "Worker wasn't deleted" and why, in a parent's chat when it runs there, else its most recently active session | always |
+| A deleted worker's files couldn't all be removed | "Worker's files weren't all removed" and why, in the same session | always |
 | A process a command started wouldn't end (`processes/`, "Asking when the sandbox blocks") | the session's warning: which process, which command, and how to stop it | always |
 
 - **A reply** is its text without Markdown marks, up to 1,000 characters. The title is the session's; the subtitle the
@@ -2549,7 +2643,7 @@ capitalizing its name doesn't make one (`save-explicit`); `daemon.state` sends t
 with each setting, and the ordered section list with each section's group and its subsections, each captioned with
 where its settings live (`config.host.toml › [integrations.tailscale]`) (`settings_sections`, bundled with PitonKit for
 a phone with no host yet). The groups
-and sections are **App:** General, Connection, Appearance, Workspace, Keyboard; **Agents:** Sessions, Chats, Workers, Workflows,
+and sections are **App:** General, Connection, Appearance, Workspace, Keyboard; **Agents:** Projects, Sessions, Chats, Workers, Workflows,
 Sandbox; **System:** Pi, Integrations, Logging. Every section shows on every device but Keyboard, which the iPhone
 leaves out (shortcuts are recorded on a hardware keyboard; the daemon lists each device's sections, and PitonKit
 bundles each device's list for before a host answers), and any client can change the
@@ -2593,14 +2687,14 @@ page is open.
 
 Lists and maps are edited as rows (`PitonListEditor`, `PitonMapEditor`): a header row with the setting's title and Add
 at its trailing end, then the entries on a panel of their own under it, each with its remove button. A list whose
-order matters (the session's widgets) has a handle on each entry to drag it by (`RowReorder`): the others make room, and
+order matters (the session's widgets, the flags) has a handle on each entry to drag it by (`RowReorder`): the others make room, and
 letting go saves the new order once; VoiceOver has Move Up and Move Down on the handle. A list of pairs (a run's verbs)
 has two fields per entry, saved together. Add, Remove, and Keyboard's Reset are one row action (`PitonRowAction`: a dim filled square symbol that fills its square, no hover
 effect; Add `plus.square.fill`, Remove `xmark.square.fill`, Reset `arrow.counterclockwise.square.fill`, a draft's
 Confirm `checkmark.square.fill`). A map row edits its key in place and chooses its value from a select whose
 options say what each does; a new rule is drafted whole (its key and its value) and saved only when committed, so
 nothing is written with a value the user didn't choose. A select opens on the side of its control with more room. A value the global `config.toml` and `config.local.toml` merge entry by entry (the
-`[sandbox]` maps, `presets`, `workers.clone.skipped_paths`, the model profiles) has a row per entry and file, each with its own Shared or Local scope, and
+`[sandbox]` maps, `presets`, `workers.clone.skipped_paths`, the model profiles, the flags) has a row per entry and file, each with its own Shared or Local scope, and
 every change writes only that entry, in the file that holds it (`settings.entry`), so one file's entries are never
 copied into the other and a removed entry doesn't stay in effect from the other file. A key in both files is two rows,
 together: the local one in effect, the shared one muted as overridden. A preset in both files is one preset whose
@@ -2644,7 +2738,7 @@ selection changes all reach it. Code blocks and tables too wide for the message 
 sideways: a selection that crosses one takes it whole, and its copy has the block's code or rows. Code blocks are
 highlighted by the core once they're complete (code still streaming stays plain), each with its language and a copy
 button. A complete `mermaid` fence is drawn as a diagram (flowchart, state, sequence, class, ER, and XY chart) in the
-code block's panel, in the theme's colors, type, and line width (node labels at the footnote size), laid out once per source and theme by the vendored renderer
+code block's panel (raised, as the Inspector's ground under one is), in the theme's colors, type, and line width (node labels at the footnote size), laid out once per source and theme by the vendored renderer
 (`apps/packages/Mermaid`, beautiful-mermaid-swift over ELK); it scrolls sideways when wider than the message, its copy
 button and a selection's copy give its source, its header's toggle icon shows its source in place (as code, kept
 while the message's view lives), and its expand button, or a click (a tap) on the drawing, opens it in the Inspector. A fence still streaming shows as code; one the renderer can't draw (an unsupported type, a
@@ -2699,19 +2793,22 @@ open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and 
 Blocks sit apart, more around lists, quotes, tables, code, and headings than between paragraphs. Copy Response
 appears only on the run footer ("⧉ Cooked in 1m 3s") and copies the final agent reply (`SessionModel.turnCopies`).
 A steer does not end a run. Interim messages never get their own copy button, even in rebuilt history without
-delivery tags. A user message's card has a copy of its text as typed in its top-right corner. The app parses a message when its
+delivery tags. A user message's card, sent, pending, or queued, takes 85% of the column's width against its trailing
+edge (`RowBuilder.userSide`); everything else takes the whole width. A sent one has a copy of its text as typed in its top-right corner. The app parses a message when its
 text changes, one top-level segment at a time, so a streaming delta parses only the last segment. A user message
 renders as Markdown too, each newline a line break (CommonMark's hard break), where the agent's single newline is a
 space; so does a queued message, dimmed while it waits. The agent's header is pi.nvim's robot (Material Design Icons' `robot`, Apache 2.0, its notice shipped beside it),
 "Agent", and the time; nothing in it animates. The run's line at the conversation's end carries the one live
 indicator: its spinner, the verb, and "· thinking", muted, while the model thinks ("Cooking spaghetti… · thinking");
 text being written and a tool running show right above it, so it doesn't repeat them. Notices and an agent message's error are rows by level (`PitonBanner`'s `.row`): the level's icon, the
-message in readable text, the level's tint and a full-height marker. Consecutive tool calls form one block: agent text
+message in readable text, the level's tint and a full-height marker, the icon on the message's first line. Consecutive tool calls form one block: agent text
 (or an agent error) between calls starts a new block, and an agent message that only calls tools adds no break. It
 takes two lines: its header (the number of calls as a badge, and the number that failed as a red badge when any did),
-then where it stands (`ToolRunProgress`). While a call runs, its tool and what it works on (a command, a path; for
+then where it stands (`ToolRunProgress`). A click or tap anywhere on the collapsed block expands it, and one on the
+header collapses it again; a header that folds its card takes the card's padding around it too (`LineTap`). While a call runs, its tool and what it works on (a command, a path; for
 `codemode`, its newest nested call) with its time ticking, and a light sweeping along the block's bottom edge
-and up its corners, in the theme's corner style (`EdgeLightView`, Core Animation, as the spinner), the marker in the accent. Once every call ended, what its calls
+to the right, then back along its top to the left, and into its corners, in the theme's corner style (`EdgeLightView`,
+Core Animation, as the spinner; with Reduce Motion it rests in the middle of the bottom), the marker in the accent. Once every call ended, what its calls
 did (`ToolRunSummary`, from their `actions`): a clause per kind of action in the order each first shows, edits and
 other tools named (three, then "+N more"), reads, commands, searches, fetches, and each MCP server's calls counted, a
 review by its signoff ("Read 4 files · Ran 3 commands · Called GitHub 5 times · Edited view.rs, runs.rs · Used
@@ -2720,7 +2817,8 @@ the calls' times added up (`ToolRunSummary.duration`, as precise as a row's): fa
 call's time in its row. A
 run stopped mid-call reads "Stopped · …" in the warning color. Expanded, in a container that scrolls past 60% of
 the conversation's visible height, each call is a row: a status dot, the tool, what it works on, and its `summary`
-and time, finer under 10 seconds ("exit 101 · 9.2s", "42 lines · 52ms", "+1 −1"); a row opens to the call's full view by kind, as pi.nvim does: `read`
+and time, finer under 10 seconds ("exit 101 · 9.2s", "42 lines · 52ms", "+1 −1"), with a hairline between two calls
+when either is open; a row opens to the call's full view by kind, as pi.nvim does: `read`
 its path; `bash` and other tools their input and output, collapsed to the first input line and the last output line
 when longer; `codemode` its script (10 lines), its nested calls (status, name, arguments, duration, error, and under a
 call the view it declared: a review's signoff, counts, and findings, as below, without a card), and its output (5
@@ -2866,8 +2964,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   ⌘C copies what it shows unless text is selected (then the Edit menu copies the selection), both before the window and
   Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
-  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); and `floating_chat`, while the floating chat is the screen in
-  front, which the window puts under what has focus inside it (`[app, floating_chat, conversation, prompt]`), so its
+  `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); and `floating_panel`, while the floating panel is the screen in
+  front, which the window puts under what has focus inside it (`[app, floating_panel, conversation, prompt]`), so its
   keys win over the window's. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
   context or any context inside it (Stop Session on `x` in the list).
@@ -2897,12 +2995,15 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   specific device (`ipad` over `mobile` over none), then the later block (the file's after the defaults).
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
-  current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Stop Session ⇧⌘⌫ (the active session: the
-  one selected and shown, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Session Actions ⌘K (as ⌘K in a picker lists the selected
+  current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Flag Session ⌃F (F for flag; it takes macOS's Emacs-style "move right" from text fields, as → does the same), Stop Session ⇧⌘⌫ (the live session in front:
+  the floating panel's, else the one selected, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Session Actions ⌘K (as ⌘K in a picker lists the selected
   row's), Open Floating Chat ⌘J,
   Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, and Workstream Chat have no key:
-  the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks); in
-  `floating_chat`, Switch Chat ⌘T and Open in Window ⇧⌘↩; Change Project ⌘O in the
+  the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks). Each
+  kind of flag has an action too, `app.flag_session_as.<key>`, with no key: the only action name with a part of the user's
+  (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone opens the panel as
+  Flag Session does. In
+  `floating_panel`, Open in Window ⇧⌘↩; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus, and the list never takes it), through the rows the list shows: drafts and
@@ -2920,7 +3021,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page
   Down); in `question_rows`, Send or Choose ↩, Toggle or Open Space, Open and Leave List → and ←, and the answers by
   number, 1 to 9.
-  In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, and Change Project ⌘O; ↩ in `session_picker`. In `project_picker`, a project's
+  In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, and Change Project ⌘O. In `session_picker`, Show ↩ and Open
+  Floating ⌘↩. In `project_picker`, a project's
   Choose Project ↩, Empty Prompt in New Worker ⌘↩, in Source ⌥↩, Pick Tracker Issue ⌃↩, Empty Prompt in
   Existing Worker ⌥⌘↩, and Select Parent Folder ←; a folder's Open or Close ↩, Open →, Close ←. In `tracker_picker`, a new
   item's Start Session ↩ and Edit Prompt ⌘↩, a started item's Switch to Its Session ↩ and Empty Prompt in Its Worker
@@ -2947,8 +3049,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   level, at least one the user's (the later block wins), or a sequence that starts another in the same context (the
   later one is kept). Settings resolves them with Swap or Replace, and the result is written out, so a block needs no marker. A
   binding in a context over another action's outside it, on the same sequence or one that starts the other (⇧⌘K in the
-  pickers and `⇧⌘K A` in the window), is shadowing: the deeper one runs there, the outer one everywhere else, which is what contexts are for (the
-  floating chat's ⌘T over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
+  pickers and `⇧⌘K A` in the window), is shadowing: the deeper one runs there, the outer one everywhere else, which is what contexts are for (a
+  picker's ⌘K over the window's): no issue, a neutral info mark on both actions' shortcut fields in Settings, the note in its tooltip. A user binding over a
   default in that default's own context is a change: the default shows turned off. No two defaults conflict (a test
   checks every path and kind).
 - **Who owns a chord** (`ClientDevice.owner(of:)`): on the Mac no chord is the system's. A shortcut macOS or another
@@ -3113,7 +3215,7 @@ Three families of files, each read by its own consumer:
   committed": this machine's values, secrets, or anything you don't want in a diff (`/.piton/*.local.*` keeps it out
   of Git).
 - **`config.host.toml` / `config.host.local.toml`, global only:** read by the daemon. Tables: `[projects]`, `[daemon]`,
-  `[logging]`, `[approvals]`, `[pi]`, `[workspace]` (what the daemon decides about a session's view), `[integrations]`
+  `[logging]`, `[approvals]`, `[pi]`, `[sessions]` (the user's flags), `[workspace]` (what the daemon decides about a session's view), `[integrations]`
   (above, with Tailscale's tailnet settings), `[mcp_server]`, and `[development]` (switches for a development install in
   [development.md](development.md), which the pi package reads through `piton config resolve --global` on whichever
   machine pi runs). Durations are strings: a whole number and
@@ -3294,7 +3396,8 @@ with its source and time), `session_tracker_items` (the tracker items each sessi
 widget and the session list follow), and `workers` (each worker
 the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (migration 20:
 the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
-where something happened the user hasn't seen, with when). Rows
+where something happened the user hasn't seen, with when), and `session_flags` (migration 26: the sessions the user flagged, each
+with its kind's key and its note). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a

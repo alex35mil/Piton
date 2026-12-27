@@ -4,13 +4,13 @@ import SwiftUI
 /// One session: a live one's conversation; otherwise its state (`SessionStateView`): its progress, a failure, or
 /// Resume. A standalone session has its title and its menu: on the Mac a heading in the conversation column
 /// (`SessionHeading`, its project over its title), on iOS the navigation bar. A chat's session shows the chat's own
-/// (`ChatView`), so it leaves them out (`chrome: .none`).
+/// (`ChatView`), and the floating panel has a header (`FloatingPanel`), so there it leaves them out (`chrome: .none`).
 public struct SessionView: View {
     /// What the session shows of itself over its screen.
     enum Chrome {
         /// Its title and its menu (`SessionMenu`).
         case session
-        /// Nothing: the screen around it has its own (a chat's).
+        /// Nothing: the screen around it has its own (a chat's, the floating panel's).
         case none
     }
 
@@ -148,9 +148,9 @@ struct ConversationView: View {
                 draft.follow(session: host)
             }
             .onChange(of: hostDraft?.images) { _, images in attachments.follow(images) }
-            // The keys' moves, from anywhere in the window while this conversation is on screen.
+            // The keys' moves, from anywhere in the window while this conversation is in front.
             .onChange(of: actions.scrollRequest) { _, request in
-                if let request { move(request.move) }
+                if let request, request.session == session { move(request.move) }
             }
         // Watching is driven by the selection in RootView, not by this view's lifecycle: on iPhone the split view
         // reports the detail as gone right after showing it (onDisappear, task cancellation), while it stays visible.
@@ -279,26 +279,29 @@ struct ConversationView: View {
             }
             // Its own view, its inputs the session and its draft: this view redraws as the conversation scrolls (the
             // scroll state is its), and the box's text field was laid out again each time (`piton-bench --draft`).
-            LiveBox(store: store, session: session, draft: draft, attachments: attachments)
-                .onGeometryChange(for: CGFloat.self) {
-                    $0.size.height
-                } action: {
-                    promptHeight = $0
+            VStack(spacing: theme.space.s) {
+                FlagStrip(store: store, session: session)
+                LiveBox(store: store, session: session, draft: draft, attachments: attachments)
+            }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                promptHeight = $0
+            }
+            // Above the box and its flag, as far above it as the send button is inside it (`prompt.padding`): shown while the user
+            // reads away from the end. On the box's own surface and outline, quieter than the conversation's buttons. An
+            // overlay of the box, so it takes no room.
+            .overlay(alignment: bottomButton.alignment) {
+                if offersBottom {
+                    let pad = theme.length("prompt.padding")
+                    Button("Scroll to Bottom", systemImage: "arrow.down") { followAgain() }
+                        .buttonStyle(PitonButton(prompt: .floatingIcon))
+                        .pitonTooltip("Scroll to the bottom", tap: .containerTaps)
+                        .offset(x: bottomButton.inset(pad), y: -(theme.length("prompt.control.height") + pad))
+                        .transition(.opacity)
                 }
-                // Above the box, as far above it as the send button is inside it (`prompt.padding`): shown while the user
-                // reads away from the end. On the box's own surface and outline, quieter than the conversation's buttons. An
-                // overlay of the box, so it takes no room.
-                .overlay(alignment: bottomButton.alignment) {
-                    if offersBottom {
-                        let pad = theme.length("prompt.padding")
-                        Button("Scroll to Bottom", systemImage: "arrow.down") { followAgain() }
-                            .buttonStyle(PitonButton(prompt: .floatingIcon))
-                            .pitonTooltip("Scroll to the bottom", tap: .containerTaps)
-                            .offset(x: bottomButton.inset(pad), y: -(theme.length("prompt.control.height") + pad))
-                            .transition(.opacity)
-                    }
-                }
-                .animation(.easeInOut(duration: 0.15), value: offersBottom)
+            }
+            .animation(.easeInOut(duration: 0.15), value: offersBottom)
         }
         // The last question answered: its keys go back to the box.
         .onChange(of: model?.state?.question == nil) { _, none in

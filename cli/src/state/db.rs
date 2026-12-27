@@ -140,6 +140,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 25: the worker deletions that aren't over (`state/worker_deletions.rs`), each by where its clone is moved (JSON
     // `project::deletion::WorkerDeletion`).
     "CREATE TABLE worker_deletions (aside TEXT PRIMARY KEY, deletion TEXT NOT NULL);",
+    // 26: the sessions the user flagged (`state/flags.rs`), each with its kind's key (`session::flag::FlagKey`), its
+    // note, and when it was flagged or last edited (Unix ms).
+    "CREATE TABLE session_flags (session INTEGER PRIMARY KEY, kind TEXT NOT NULL, note TEXT, at INTEGER NOT NULL);",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

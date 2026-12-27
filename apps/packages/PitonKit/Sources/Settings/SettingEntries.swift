@@ -15,6 +15,8 @@ public struct SettingEntries: Equatable, Sendable {
         case choices([SettingListChoice])
         /// The model profiles' rows: a name, and its models.
         case profiles
+        /// The user's flags' rows, by key: `FlagEntries` says what they are and changes them.
+        case flags
     }
 
     /// One entry of one file.
@@ -61,6 +63,7 @@ public struct SettingEntries: Equatable, Sendable {
         case .textList: kind = .text
         case .choiceList(let choices): kind = .choices(choices)
         case .modelProfiles: kind = .profiles
+        case .flags: kind = .flags
         case .bool, .text, .commandLine, .integer, .integerOrWord, .duration, .choice, .models, .textPairs,
             .sessionWidgets, .token:
             return nil
@@ -71,7 +74,7 @@ public struct SettingEntries: Equatable, Sendable {
         let choices: [SettingListChoice] =
             switch kind {
             case .choices(let choices): choices
-            case .map, .text, .profiles: []
+            case .map, .text, .profiles, .flags: []
             }
         rows = entries.map { entry in
             Row(
@@ -84,7 +87,7 @@ public struct SettingEntries: Equatable, Sendable {
     public var available: [SettingListChoice] {
         switch kind {
         case .choices(let choices): choices.filter { choice in !rows.contains { $0.entry == choice.name } }
-        case .map, .text, .profiles: []
+        case .map, .text, .profiles, .flags: []
         }
     }
 
@@ -102,13 +105,14 @@ public struct SettingEntries: Equatable, Sendable {
         public let change: SettingEntryChange
     }
 
-    /// A new entry, in the shared file: a map key with its value, a text item, a choice by its name, or a profile that
-    /// sets nothing yet (pi's defaults).
+    /// A new entry, in the shared file: a map key with its value, a text item, a choice by its name, or a profile
+    /// that sets nothing yet (pi's defaults).
     public func add(_ entry: String, value: String? = nil) -> Change? {
         let entry = entry.trimmingCharacters(in: .whitespaces)
         guard !entry.isEmpty, !contains(entry, in: .shared) else { return nil }
         let json: JSON
         switch kind {
+        case .flags: return nil
         case .map(let values, _):
             guard let value = value ?? values.first?.name else { return nil }
             json = .string(value)
@@ -135,7 +139,7 @@ public struct SettingEntries: Equatable, Sendable {
     public func rename(_ row: Row, to name: String) -> Change? {
         let name = name.trimmingCharacters(in: .whitespaces)
         switch kind {
-        case .choices: return nil
+        case .choices, .flags: return nil
         case .map, .text, .profiles: break
         }
         guard !name.isEmpty, name != row.entry, !contains(name, in: row.placement) else { return nil }

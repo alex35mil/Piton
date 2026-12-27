@@ -4,7 +4,7 @@ import SwiftUI
 /// A chat in the session list: one compact single-line tile with the name the daemon gives it ("Assistant", "kiddo's
 /// agent", a parent's title), the app's or a project's symbol in front of it, a parent's kind tag in front of the title and its reference after, its session's
 /// status dot until it's stopped (starting and failed too, as a thread's), and when it last moved. A chat that never ran
-/// shows neither. Only the title gives way when the row is narrow. Selection is the tile's own (`PitonTile`'s `.selected`: square leading corners and the full-height accent
+/// shows neither. A flagged one has its flag's line under it (`FlagLine`). Only the title gives way when the row is narrow. Selection is the tile's own (`PitonTile`'s `.selected`: square leading corners and the full-height accent
 /// bar).
 struct ChatRow: View {
     let chat: ChatEntry
@@ -13,6 +13,20 @@ struct ChatRow: View {
     @Environment(\.typography) private var typography
 
     var body: some View {
+        VStack(alignment: .leading, spacing: theme.space.xs + 2) {
+            line
+            if let flag = chat.flag { FlagLine(flag: flag) }
+        }
+        .padding(.vertical, padding)
+        .padding(.leading, theme.space.m + 2)
+        .padding(.trailing, theme.space.m)
+        .pitonTile(selected ? .selected : .plain, clickable: true)
+        .unreadBell(chat.unread)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var line: some View {
         HStack(spacing: theme.space.s + 2) {
             ChatSymbol(scope: chat.scope)
             if let kind = chat.parentKind {
@@ -38,13 +52,6 @@ struct ChatRow: View {
             }
             if let at = chat.messageAt { ChatAge(at: at) }
         }
-        .padding(.vertical, padding)
-        .padding(.leading, theme.space.m + 2)
-        .padding(.trailing, theme.space.m)
-        .pitonTile(selected ? .selected : .plain, clickable: true)
-        .unreadBell(chat.unread)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// The Assistant stands out a little: it heads the whole list.

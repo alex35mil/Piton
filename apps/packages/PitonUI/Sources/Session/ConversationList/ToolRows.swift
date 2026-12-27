@@ -65,20 +65,26 @@ extension RowBuilder {
         if run.failed > 0 { header.append(.badge("\(run.failed)", role: .danger)) }
         header.append(.spacer(min: 0))
         header.append(.chevron(.block, expanded: expanded, size: style.typography.points(.label)))
-        let toggle: @MainActor () -> Void = { [context] in context.toggle(key, row: row) }
+        let (padding, spacing) = (style.space.m, style.space.s)
         let body: RowNode
         if expanded {
             body = .scroll(
                 "calls", max: context.visibleRoom(0.6, row: row),
-                .stack(run.calls.map { callRow($0, row: row) }, spacing: style.space.xs))
+                callRows(run.calls, row: row))
         } else {
-            body = .line("status", statusLine(run), tap: { [context] in context.expand(key, row: row) })
+            // With the header's, the whole collapsed block opens it.
+            body = .line(
+                "status", statusLine(run),
+                tap: LineTap(leading: padding, bottom: padding, trailing: padding) { [context] in
+                    context.expand(key, row: row)
+                })
         }
         let look = CardLook(
-            fill: style.raised, border: marker.withAlphaComponent(0.4), marker: marker, light: run.running)
+            fill: style.raised, marker: marker, light: run.running)
+        let toggle = LineTap.header(padding: padding, below: spacing) { [context] in context.toggle(key, row: row) }
         return .card(
-            "tools", look, padding: style.space.m,
-            .stack([.line("tools.header", header, tap: toggle), body], spacing: style.space.s))
+            "tools", look, padding: padding,
+            .stack([.line("tools.header", header, tap: toggle), body], spacing: spacing))
     }
 
     /// The collapsed block's second line: the call running with its time, or how it ended.
@@ -120,9 +126,35 @@ extension RowBuilder {
         return items
     }
 
+    /// An expanded block's calls: closed ones close together, and a hairline between two when either is open.
+    private func callRows(_ calls: [ToolDisplay], row: RowID) -> RowNode {
+        var parts: [RowNode] = []
+        var previousOpen: Bool?
+        for call in calls {
+            let open = context.isExpanded(Self.callKey(call))
+            if let previousOpen {
+                if open || previousOpen {
+                    // The same room on both sides: an open call's card ends with its own padding.
+                    parts.append(
+                        .inset(
+                            .rule("divider.\(call.id)", color: style.hairline, center: nil, tooltip: nil),
+                            top: previousOpen ? 0 : style.space.m, bottom: style.space.m))
+                } else {
+                    parts.append(.gap(style.space.xs))
+                }
+            }
+            parts.append(callRow(call, row: row))
+            previousOpen = open
+        }
+        return .stack(parts, spacing: 0)
+    }
+
+    /// The fold of one call in an expanded block.
+    private static func callKey(_ call: ToolDisplay) -> String { "call.\(call.id)" }
+
     /// One call in an expanded block: its dot, tool, what it works on, its result and time; open, its full view.
     private func callRow(_ call: ToolDisplay, row: RowID) -> RowNode {
-        let key = "call.\(call.id)"
+        let key = Self.callKey(call)
         let open = context.isExpanded(key)
         let item = call.item
         var line: [LineItem] = [.dot(toolMarker(item.status), side: style.space.xs * 1.5)]
@@ -141,7 +173,7 @@ extension RowBuilder {
                 line.append(.label(style.line(words, font: style.caption, color: color)))
             }
         }
-        let header = RowNode.line(key, line, tap: { [context] in context.toggle(key, row: row) })
+        let header = RowNode.line(key, line, tap: LineTap { [context] in context.toggle(key, row: row) })
         guard open else { return header }
         return .stack([header, callView(call, row: row)], spacing: style.space.xs)
     }
@@ -167,7 +199,7 @@ extension RowBuilder {
     private func callCard(_ id: String, status: ToolStatus, _ content: RowNode) -> RowNode {
         let color = toolMarker(status)
         return .card(
-            id, CardLook(fill: style.raised, border: color.withAlphaComponent(0.4), marker: color),
+            id, CardLook(fill: style.raised, marker: color),
             padding: style.space.m, content)
     }
 
@@ -217,8 +249,10 @@ extension RowBuilder {
         header.append(.spacer(min: 0))
         if long { header.append(.chevron(.block, expanded: expanded, size: style.typography.points(.callout) * 2 / 3)) }
         let context = context
-        let toggle: (@MainActor @Sendable () -> Void)? =
-            long ? { @MainActor @Sendable in context.toggle(id, row: row) } : nil
+        let spacing: CGFloat = 8
+        // A long block always has a section under its header.
+        let toggle: LineTap? =
+            long ? .header(padding: style.space.m, below: spacing) { context.toggle(id, row: row) } : nil
         var parts: [RowNode] = [.line("\(id).header", header, tap: toggle)]
         if !inputLines.isEmpty {
             parts.append(
@@ -244,7 +278,7 @@ extension RowBuilder {
                 parts.append(.button("\(id).full", title: "Show full output", role: .accent, action: load))
             }
         }
-        return callCard(id, status: tool.status, .stack(parts, spacing: 8))
+        return callCard(id, status: tool.status, .stack(parts, spacing: spacing))
     }
 
     /// Lines in the code voice on the base surface, scrolling sideways, with a note of the lines left out.
@@ -384,7 +418,7 @@ extension RowBuilder {
         let role: Role = signoff == .approved ? .success : .danger
         let color = style.color(role)
         return .card(
-            id, CardLook(fill: style.raised, border: color.withAlphaComponent(0.4), marker: color),
+            id, CardLook(fill: style.raised, marker: color),
             padding: style.space.m,
             .stack(
                 [
@@ -429,7 +463,7 @@ extension RowBuilder {
                         style.line(finding.title, font: style.callout, color: style.text), truncates: true, lines: 3),
                     .spacer(min: 0),
                     .chevron(.block, expanded: open, size: style.typography.points(.callout) * 2 / 3),
-                ], tap: { [context] in context.toggle(findingKey, row: row) })
+                ], tap: LineTap { [context] in context.toggle(findingKey, row: row) })
             guard open else {
                 parts.append(header)
                 continue

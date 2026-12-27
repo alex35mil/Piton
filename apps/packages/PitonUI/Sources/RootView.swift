@@ -165,24 +165,15 @@ public struct RootView: View {
                 .id(start.id)
             }
         }
-        // The memory editor on the iPhone: a sheet (elsewhere a panel over the window, after the floating chat's).
-        .sheet(
-            item: Binding(
-                get: { PanelPresentation.current == .sheet ? actions.editingMemory : nil },
-                set: { if $0 == nil { actions.editingMemory = nil } })
-        ) { chat in
-            MemoryEditorView(store: store, chat: chat, presentation: .sheet) { actions.editingMemory = nil }
-                .modalKeys()
-        }
-        .modalDismissal(isPresented: actions.editingMemory != nil) { actions.editingMemory = nil }
-        // The floating chat on the iPhone: a half-height sheet (elsewhere it floats over the main area).
+        // The floating panel on the iPhone: a half-height sheet (elsewhere it floats over the main area).
         .sheet(
             isPresented: Binding(
-                get: { actions.floating != nil && PanelPresentation.current == .sheet },
-                set: { if !$0 { actions.floating = nil } })
+                get: { floatingSheet != nil },
+                set: { if !$0 { actions.closeFloating() } })
         ) {
-            if let chat = actions.floating {
-                FloatingChat(store: store, chat: chat, presentation: .sheet)
+            if let screen = floatingSheet {
+                FloatingPanel(store: store, screen: screen, presentation: .sheet)
+                    .windowOverlays(store: store, isFront: true)
                     .presentationDetents([.medium, .large])
                     .modalKeys()
             }
@@ -207,68 +198,15 @@ public struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: actions.explorerShown?.modal)
-        // The floating chat (Mac, iPad), over the whole window: its backdrop dims the sidebar too.
+        // The floating panel (Mac, iPad), over the whole window: its backdrop dims the sidebar too.
         .overlay {
-            if let chat = actions.floating, PanelPresentation.current == .floating {
-                FloatingChat(store: store, chat: chat, presentation: .floating)
+            if let screen = actions.floating, PanelPresentation.current == .floating {
+                FloatingPanel(store: store, screen: screen, presentation: .floating)
                     .transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.15), value: actions.floating)
-        // The memory editor (Mac, iPad): the same kind of panel, over the floating chat when both are open.
-        .overlay {
-            if let chat = actions.editingMemory, PanelPresentation.current == .floating {
-                PitonPanel(surface: .overlay, size: MemoryEditorView.size(in:), close: { actions.editingMemory = nil })
-                {
-                    _ in
-                    MemoryEditorView(store: store, chat: chat, presentation: .floating) { actions.editingMemory = nil }
-                }
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: actions.editingMemory?.chat)
-        .overlay {
-            // It joins the modal stack itself (`PitonPicker`), under the id its key handling checks.
-            if let path = actions.palette {
-                CommandPalette(handler: actions, path: path)
-            }
-        }
-        .overlay {
-            // The session picker (⌘T), a picker like the palette: it joins the modal stack itself.
-            if actions.switchingSession {
-                SessionPicker(handler: actions)
-            }
-        }
-        .overlay {
-            // The session action picker (⌘K), over the floating chat when it acts on it.
-            if let target = actions.choosingSessionAction {
-                SessionActionPicker(handler: actions, target: target)
-            }
-        }
-        .overlay {
-            // The floating chat's chat picker (⌘T inside it), over the floating chat.
-            if actions.switchingFloatingChat, actions.floating != nil {
-                FloatingChatPicker(handler: actions)
-            }
-        }
-        // A select's menu (the prompt box's model, thinking, where it runs), over everything.
-        .windowMenu(actions.menu) { actions.menu = nil }
-        // A tooltip, over everything but never in the way of a click.
-        .windowTooltip(actions.tooltip)
-        // A question over everything (the trust question, a new worker's protected files): over the sidebar and any
-        // picker too.
-        .modalDialog(actions.dialog)
-        #if os(iOS)
-            // Over the whole app, without a sheet: the conversation shows through as a swipe down fades the backdrop.
-            .overlay {
-                if let gallery = viewer.gallery {
-                    ImageViewer(gallery: gallery) { viewer.close() }
-                    .transition(.opacity)
-                }
-            }
-            .animation(.easeInOut(duration: 0.2), value: viewer.gallery == nil)
-            .modalDismissal(isPresented: viewer.gallery != nil) { viewer.close() }
-        #endif
+        .windowOverlays(store: store, isFront: floatingSheet == nil)
         .environment(viewer)
         .environment(\.imageLibraries, images)
         .environment(\.conversationRows, conversationRows)
@@ -289,12 +227,13 @@ public struct RootView: View {
             if let old, old != new { store.unwatch(old) }
             if let new { store.watch(new) }
         }
-        // The floating chat's session, while it shows a live one: watched beside the selection (the store counts
+        // The floating panel's session, while it shows a live one: watched beside the selection (the store counts
         // screens, so the same session on both is one watch).
         .onChange(of: floatingWatched, initial: true) { old, new in
             if let old, old != new { store.unwatch(old) }
             if let new { store.watch(new) }
         }
+        .onChange(of: actions.floatingListing) { old, new in actions.floatingListingChanged(from: old, to: new) }
         .onChange(of: onScreen, initial: true) { _, session in store.presence.shows = session }
         // A closed window, or a tab in front of this one, shows none.
         .onAppear { store.presence.shows = onScreen }
@@ -306,11 +245,19 @@ public struct RootView: View {
         }
     }
 
-    /// The session on screen, in any state: the floating chat's over the selection. The host sends no notification for it
+    /// What the iPhone's sheet shows, while the floating panel is one.
+    private var floatingSheet: SessionScreen? {
+        switch PanelPresentation.current {
+        case .floating: nil
+        case .sheet: actions.floating
+        }
+    }
+
+    /// The session on screen, in any state: the floating panel's over the selection. The host sends no notification for it
     /// while the app is in use (`Presence`).
     private var onScreen: SessionKey? {
         switch mode {
-        case .sessions: actions.floating.flatMap { store.chat($0)?.session?.key } ?? selection
+        case .sessions: actions.session(of: actions.floating) ?? selection
         case .settings: nil
         }
     }
@@ -318,19 +265,19 @@ public struct RootView: View {
     /// Shows the session a tapped notification is about.
     private func show(_ requested: NotificationReply.ShownSession) {
         mode = .sessions
-        actions.floating = nil
+        actions.closeFloating()
         switch requested {
         case .session(let key): actions.select(key)
         case .chat(let chat, _): actions.select(chat: chat)
         }
     }
 
-    /// The floating chat's session while it's live.
+    /// The floating panel's session while it's live.
     private var floatingWatched: SessionKey? {
-        guard let chat = actions.floating, let session = store.chat(chat)?.session, session.live != nil else {
+        guard let session = actions.session(of: actions.floating), store.entry(session)?.live != nil else {
             return nil
         }
-        return session.key
+        return session
     }
 
     /// The selected session while it's live: a chat's too.
@@ -342,7 +289,7 @@ public struct RootView: View {
     #if os(macOS)
         /// The sidebar's top row: the traffic lights' room, then the sidebar's toggle and New Session at its trailing end.
         private var sidebarHeader: some View {
-            WindowHeader(trafficLights: true) {
+            WindowHeader(trafficLights: true, roomBelow: true) {
                 Spacer(minLength: 0)
                 Button("New Session", systemImage: "plus") { actions.perform(.startSession, on: Self.listPath) }
                     .buttonStyle(PitonButton(.glyph, role: .quiet))
@@ -368,7 +315,7 @@ public struct RootView: View {
         private static let listPath = KeymapContext.sessionList.path
     #endif
 
-    private var selectedBinding: Binding<Selected?> {
+    private var selectedBinding: Binding<SessionScreen?> {
         Binding(get: { actions.selected }, set: { actions.selected = $0 })
     }
 
@@ -430,6 +377,7 @@ public struct RootView: View {
                 }
             }
             .id(prompt.id)
+            .barTitle("New Session", phone: .large)
             .canvasBars()
             #if os(iOS)
                 .toolbar(.hidden, for: .tabBar)

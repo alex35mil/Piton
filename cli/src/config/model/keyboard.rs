@@ -18,7 +18,9 @@
 //!
 //! A sequence is chords separated by spaces; a chord is modifiers and one key joined by `+` (modifiers in any order,
 //! written control, option, shift, command), the key named by its position on a US layout. A binding is an action's
-//! name or `false` (the key does nothing). In a picker context whose rows come in kinds (`ROW_KINDS`), it may instead be a table from
+//! name or `false` (the key does nothing). One action names a flag of the user's by its key after a dot
+//! (`app.flag_session_as.on_hold`): the flags are in the host file, so one that isn't there is no error here. In a picker
+//! context whose rows come in kinds (`ROW_KINDS`), it may instead be a table from
 //! kind to a name or `false`, so one key runs each kind's own action:
 //!
 //! ```toml
@@ -35,6 +37,8 @@ use std::{fmt, str::FromStr};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::session::flag::FlagKey;
 
 /// The devices a block applies to, when it names them: a device section other than `default`, which is a block
 /// without `device`.
@@ -174,7 +178,7 @@ pub const CONTEXT_TREE: &[(&str, Option<&str>)] = &[
     ("worker_picker", Some("picker")),
     ("command_palette", Some("picker")),
     ("session_action_picker", Some("picker")),
-    ("floating_chat", None),
+    ("floating_panel", None),
 ];
 
 /// The contexts' names, in order.
@@ -195,7 +199,7 @@ pub const CONTEXTS: &[&str] = &[
     "worker_picker",
     "command_palette",
     "session_action_picker",
-    "floating_chat",
+    "floating_panel",
 ];
 
 /// The window: what an action's context is when it runs anywhere, and an action's name prefix.
@@ -231,31 +235,42 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "app.start_session_from_tracker_in_current_project",
         "Lists the tracker issues of the project on screen.",
     ),
-    ("app.rename_session", "Renames the selected session."),
+    (
+        "app.rename_session",
+        "Renames the session in front (in the floating panel, else the selected one).",
+    ),
     (
         "app.mark_session_unread",
-        "Marks the session or chat in front unread (the floating chat, else the selected one), to keep it for later, and closes it.",
+        "Marks the session or chat in front unread (in the floating panel, else the selected one), to keep it for later, and closes it.",
+    ),
+    (
+        "app.flag_session",
+        "Flags the session or chat in front (in the floating panel, else the selected one) to come back to, with a note, or edits its flag.",
+    ),
+    (
+        "app.clear_session_flag",
+        "Clears the flag of the session or chat in front (in the floating panel, else the selected one).",
     ),
     (
         "app.stop_session",
-        "Stops the selected session (or chat's session), after asking.",
+        "Stops the session or chat in front (in the floating panel, else the selected one), after asking.",
     ),
     (
         "app.restart_session",
-        "Restarts the live session or chat in front (the floating chat, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something.",
+        "Restarts the live session or chat in front (in the floating panel, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something.",
     ),
     (
         "app.compact_context",
-        "Has the live session or chat in front (the floating chat, else the selected one) summarize its conversation now, to free its context. Only between runs.",
+        "Has the live session or chat in front (in the floating panel, else the selected one) summarize its conversation now, to free its context. Only between runs.",
     ),
     (
         "app.clear_context",
-        "Starts the selected chat (the Assistant's or a project's) on a new session, the last exchanges carried over.",
+        "Starts the chat in front (the Assistant's or a project's) on a new session, the last exchanges carried over.",
     ),
-    ("app.edit_chat_memory", "Opens the selected chat's memory editor."),
+    ("app.edit_chat_memory", "Opens the memory editor of the chat in front."),
     (
         "app.open_floating_chat",
-        "Opens a chat over the window without leaving what's open.",
+        "Opens the chat nearest to what's in the window in the floating panel, without leaving what's open.",
     ),
     (
         "app.open_assistant",
@@ -284,11 +299,11 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ("app.open_command_palette", "Opens the command palette."),
     (
         "app.switch_session",
-        "Opens the session picker: chats, sessions, and drafts.",
+        "Opens the session picker: chats, sessions, and drafts. With the floating panel open, it switches what the panel shows.",
     ),
     (
         "app.show_session_actions",
-        "Lists what can be done to the session or chat in front (the floating chat, else the selected one): the same actions as its menu.",
+        "Lists what can be done to the session or chat in front (in the floating panel, else the selected one): the same actions as its menu.",
     ),
     ("app.select_next_session", "Selects the next row in the sidebar."),
     (
@@ -305,7 +320,11 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ),
     (
         "session_picker.show_session",
-        "Shows the selected chat or session, or opens the selected draft.",
+        "Shows the selected chat or session, or opens the selected draft: in the window, or in the floating panel while it's open.",
+    ),
+    (
+        "session_picker.open_floating",
+        "Shows the selected chat, session, or draft in the floating panel, over what's in the window.",
     ),
     (
         "project_picker.choose_project",
@@ -556,16 +575,18 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ("changes.scroll_lines_down", "Scrolls the open changes down 15 lines."),
     ("changes.copy", "Copies the open changes."),
     (
-        "floating_chat.switch_chat",
-        "In the floating chat: picks another chat to show, nearest first.",
-    ),
-    (
-        "floating_chat.open_in_window",
-        "In the floating chat: shows its chat in the window instead.",
+        "floating_panel.open_in_window",
+        "In the floating panel: shows what it has in the window instead.",
     ),
 ];
 
-/// The actions' names, in order.
+/// What the action that flags with one kind of flag starts with; the kind's key follows
+/// (`app.flag_session_as.on_hold`).
+pub const FLAG_SESSION_AS: &str = "app.flag_session_as.";
+
+const FLAG_SESSION_AS_DESCRIPTION: &str = "Flags the session or chat in front with the flag of this key: a default one (`needs_decision`, `needs_review`, `monitoring`, `on_hold`), or one of `[sessions.flags]` in the host file. You type its note.";
+
+/// The names in [`ACTION_TABLE`], in order.
 pub const ACTIONS: &[&str] = &{
     let mut names = [""; ACTION_TABLE.len()];
     let mut i = 0;
@@ -732,8 +753,39 @@ macro_rules! named {
 }
 
 named!(ContextName, CONTEXTS, "context");
-named!(ActionName, ACTIONS, "action");
+named!(TableAction, ACTIONS, "action");
 named!(RowKind, ROW_KIND_NAMES, "row kind");
+
+/// An action's name: one of [`ACTION_TABLE`]'s, or [`FLAG_SESSION_AS`] with a flag's key.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ActionName {
+    Table(TableAction),
+    FlagSessionAs(FlagKey),
+}
+
+impl ActionName {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match text.strip_prefix(FLAG_SESSION_AS) {
+            Some(key) => FlagKey::try_from(key.to_string()).map(ActionName::FlagSessionAs),
+            None => TableAction::parse(text).map(ActionName::Table),
+        }
+    }
+}
+
+impl fmt::Display for ActionName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ActionName::Table(name) => f.write_str(name.as_str()),
+            ActionName::FlagSessionAs(key) => write!(f, "{FLAG_SESSION_AS}{key}"),
+        }
+    }
+}
+
+impl Serialize for ActionName {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
 
 /// A name from a fixed list: its schema lists them.
 macro_rules! named_schema {
@@ -756,10 +808,15 @@ named_schema!(
 );
 /// Each action as its own schema entry, with what it does: `<context>.<verb>_<object>`.
 fn action_schemas() -> Vec<serde_json::Value> {
-    ACTIONS
+    let flag = serde_json::json!({
+        "type": "string",
+        "pattern": format!("^{}{}$", FLAG_SESSION_AS.replace('.', "\\."), FlagKey::PATTERN),
+        "description": FLAG_SESSION_AS_DESCRIPTION
+    });
+    ACTION_TABLE
         .iter()
-        .map(|name| ActionName(name))
-        .map(|action| serde_json::json!({ "const": action.as_str(), "description": action.description() }))
+        .map(|(name, description)| serde_json::json!({ "const": name, "description": description }))
+        .chain([flag])
         .collect()
 }
 
@@ -800,21 +857,28 @@ impl schemars::JsonSchema for Binding {
 
 impl ActionName {
     /// The context it runs in: its name's prefix (`app`, the window, or a context).
-    pub fn context(self) -> &'static str {
-        self.0.split_once('.').map_or(WINDOW, |(context, _)| context)
+    pub fn context(&self) -> &'static str {
+        match self {
+            ActionName::Table(name) => name.as_str().split_once('.').map_or(WINDOW, |(context, _)| context),
+            ActionName::FlagSessionAs(_) => WINDOW,
+        }
     }
 
     /// What it does, in a line.
-    pub fn description(self) -> &'static str {
-        ACTION_TABLE
-            .iter()
-            .find(|(name, _)| *name == self.0)
-            .map_or("", |(_, description)| description)
+    #[cfg(test)]
+    pub fn description(&self) -> &'static str {
+        match self {
+            ActionName::Table(name) => ACTION_TABLE
+                .iter()
+                .find(|(listed, _)| *listed == name.as_str())
+                .map_or("", |(_, description)| description),
+            ActionName::FlagSessionAs(_) => FLAG_SESSION_AS_DESCRIPTION,
+        }
     }
 
     /// Whether a block whose innermost context is `innermost` (none: the window) may bind it: the block's context is
     /// the action's or inside it. A binding outside its action's context would never run.
-    pub fn runs_in(self, innermost: Option<&str>) -> bool {
+    pub fn runs_in(&self, innermost: Option<&str>) -> bool {
         let target = self.context();
         if target == WINDOW {
             return true;
@@ -844,7 +908,7 @@ impl ContextName {
 }
 
 /// What a key does for the rows it applies to: run an action, or nothing (`false`: the key goes nowhere else either).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyAction {
     Action(ActionName),
     Off,
@@ -993,21 +1057,20 @@ impl TryFrom<RawBlock> for KeymapBlock {
             let sequence: KeySequence = key.parse().map_err(|e: ChordError| format!("{key:?}: {e}"))?;
             let canonical = sequence.to_string();
             // Every action it names must run where the block applies.
-            let actions: Vec<ActionName> = match &binding {
-                Binding::Every(KeyAction::Action(action)) => vec![*action],
+            let actions: Vec<&ActionName> = match &binding {
+                Binding::Every(KeyAction::Action(action)) => vec![action],
                 Binding::Every(KeyAction::Off) => Vec::new(),
                 Binding::PerKind(per_kind) => per_kind
                     .values()
                     .filter_map(|action| match action {
-                        KeyAction::Action(action) => Some(*action),
+                        KeyAction::Action(action) => Some(action),
                         KeyAction::Off => None,
                     })
                     .collect(),
             };
             if let Some(outside) = actions.iter().find(|action| !action.runs_in(innermost)) {
                 return Err(format!(
-                    "{canonical:?}: {} runs only in {}, and this block applies in {}",
-                    outside.as_str(),
+                    "{canonical:?}: {outside} runs only in {}, and this block applies in {}",
                     outside.context(),
                     innermost.unwrap_or("the whole window (no context)")
                 ));
@@ -1173,7 +1236,7 @@ mod tests {
         let Some(Binding::PerKind(kinds)) = block.bindings.get("return") else {
             panic!("{block:?}");
         };
-        let names: Vec<(&str, KeyAction)> = kinds.iter().map(|(k, a)| (k.as_str(), *a)).collect();
+        let names: Vec<(&str, KeyAction)> = kinds.iter().map(|(k, a)| (k.as_str(), a.clone())).collect();
         assert_eq!(
             names,
             [
@@ -1191,6 +1254,28 @@ mod tests {
             json["bindings"]["return"],
             serde_json::json!({"project": "project_picker.choose_project", "folder": false})
         );
+    }
+
+    /// A key flags with one of the user's kinds, whichever the host file has; the name comes back as written.
+    #[test]
+    fn a_key_names_a_flag_by_its_key() {
+        let bind = |action: &str| {
+            parse(&format!(
+                "[[keyboard.shortcuts]]\nbindings = {{ \"command+1\" = \"{action}\" }}\n"
+            ))
+        };
+        let file = bind("app.flag_session_as.on_hold").unwrap();
+        assert_eq!(
+            serde_json::to_value(&file.keyboard.shortcuts[0]).unwrap()["bindings"]["command+1"],
+            "app.flag_session_as.on_hold"
+        );
+        for bad in [
+            "app.flag_session_as.",
+            "app.flag_session_as",
+            "app.flag_session_as.On Hold",
+        ] {
+            assert!(bind(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

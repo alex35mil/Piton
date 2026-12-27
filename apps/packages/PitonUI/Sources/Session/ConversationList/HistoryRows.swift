@@ -31,7 +31,12 @@ extension RowBuilder {
                 }
             header.append(.label(style.line(text, font: style.label, color: style.dim)))
         }
-        let fold = RowNode.line("summary.header", header, tap: { [context] in context.toggle(key, row: row) })
+        let spacing: CGFloat = 8
+        let fold = RowNode.line(
+            "summary.header", header,
+            tap: .header(padding: style.space.m, below: open ? spacing : style.space.m) { [context] in
+                context.toggle(key, row: row)
+            })
         let body: RowNode? =
             open
             ? .text(
@@ -41,8 +46,8 @@ extension RowBuilder {
             )
             : nil
         return .card(
-            "summary", CardLook(fill: style.raised.withAlphaComponent(0.6), border: nil), padding: style.space.m,
-            .column([fold, body], spacing: 8))
+            "summary", CardLook(fill: style.raised.withAlphaComponent(0.6)), padding: style.space.m,
+            .column([fold, body], spacing: spacing))
     }
 
     /// Where a chat went on in a new session: the day and time between hairlines, why in a word, a sentence on hover.
@@ -106,7 +111,10 @@ extension RowBuilder {
             [
                 .chevron(.disclosure, expanded: open, size: style.typography.points(.label) * 0.9),
                 .label(style.sectionLabel(Self.carriedTitle(carried))),
-            ], tap: { [context] in context.toggle(key, row: row) })
+            ],
+            tap: .header(padding: style.space.m, below: open ? style.space.s : style.space.m) { [context] in
+                context.toggle(key, row: row)
+            })
         var parts: [RowNode] = [fold]
         if open {
             for (index, exchange) in carried.exchanges.enumerated() {
@@ -133,7 +141,7 @@ extension RowBuilder {
             }
         }
         return .card(
-            "carried", CardLook(fill: style.raised.withAlphaComponent(0.6), border: nil), padding: style.space.m,
+            "carried", CardLook(fill: style.raised.withAlphaComponent(0.6)), padding: style.space.m,
             .stack(parts, spacing: style.space.s))
     }
 
@@ -169,7 +177,7 @@ extension RowBuilder {
                             style.sectionLabel(message.from.name, color: style.accent),
                             tooltip: "Open \(message.from.name)"
                         ) {
-                            actions?.select(chat: chat)
+                            actions?.show(.chat(chat))
                         })
                 } else if let session = message.from.session {
                     line.append(
@@ -177,7 +185,7 @@ extension RowBuilder {
                             style.sectionLabel(message.from.name, color: style.accent),
                             tooltip: "Open \(message.from.name)"
                         ) {
-                            actions?.select(session)
+                            if let actions { actions.show(actions.screen(of: session)) }
                         })
                 } else {
                     line.append(.label(style.sectionLabel(message.from.name), truncates: true))
@@ -203,7 +211,7 @@ extension RowBuilder {
                     }
                 }
                 return RowNode.card(
-                    id, CardLook(fill: style.raised.withAlphaComponent(0.6), border: nil), padding: style.space.m,
+                    id, CardLook(fill: style.raised.withAlphaComponent(0.6)), padding: style.space.m,
                     .stack(
                         [
                             .line("\(id).header", line),

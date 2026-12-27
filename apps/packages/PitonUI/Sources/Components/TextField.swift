@@ -10,7 +10,8 @@ import SwiftUI
 /// grows with its text (`lines` bounds it), then scrolls (`scrollsOverflow`). Monospaced with `mono`, for patterns and
 /// commands, which are taken exactly as typed (`typedExactly`). With `focusOnAppear`, it takes keyboard focus when it appears (a dialog's only field).
 /// `focus` is for a view that moves the focus itself: the field takes it or gives it up as that says, and tells it when
-/// a click does.
+/// a click does. `inPlace`: text edited where it's shown, at that size, with no surface of its own, so nothing moves as
+/// it becomes a field; what's around it says it's being edited.
 struct PitonTextField: View {
     let placeholder: String
     @Binding var text: String
@@ -19,14 +20,16 @@ struct PitonTextField: View {
     var mono = false
     var focusOnAppear = false
     var focus: Binding<Bool>?
+    var inPlace: TextSize?
     @FocusState private var focused: Bool
     @Environment(\.theme) private var theme
 
     init(
         _ placeholder: String, text: Binding<String>, axis: Axis = .horizontal, lines: ClosedRange<Int> = 1...1,
-        mono: Bool = false, focusOnAppear: Bool = false, focus: Binding<Bool>? = nil
+        mono: Bool = false, focusOnAppear: Bool = false, focus: Binding<Bool>? = nil, inPlace: TextSize? = nil
     ) {
         self.focus = focus
+        self.inPlace = inPlace
         self.placeholder = placeholder
         _text = text
         self.axis = axis
@@ -43,9 +46,9 @@ struct PitonTextField: View {
             .focused($focused)
             .typedExactly(mono)
             .drawnPlaceholder(placeholder, shown: text.isEmpty, lines: lines.upperBound)
-            .font(mono ? theme.typography.data(.callout) : theme.typography.content())
+            .font(font)
             .scrollsOverflow(axis == .vertical)
-            .fieldSurface(focused: focused)
+            .modifier(FieldLook(focused: focused, inPlace: inPlace != nil))
             .task {
                 guard focusOnAppear else { return }
                 // The field joins the window a moment after it appears.
@@ -64,6 +67,23 @@ struct PitonTextField: View {
                     if wanted { await TextEditing.caretToEnd() }
                 }
             }
+    }
+}
+
+extension PitonTextField {
+    fileprivate var font: Font {
+        if let inPlace { return theme.typography.content(inPlace) }
+        return mono ? theme.typography.data(.callout) : theme.typography.content()
+    }
+}
+
+/// A field on its surface, or in place of the text it edits.
+private struct FieldLook: ViewModifier {
+    let focused: Bool
+    let inPlace: Bool
+
+    func body(content: Content) -> some View {
+        if inPlace { content } else { content.fieldSurface(focused: focused) }
     }
 }
 
@@ -121,7 +141,7 @@ enum TextEditing {
     static func caretLeaves(_ text: String, down: Bool) -> Bool {
         guard text.contains("\n") else { return true }
         #if os(macOS)
-            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return true }
+            guard let editor else { return true }
             let range = editor.selectedRange()
             let all = editor.string as NSString
             let rest =

@@ -2,12 +2,15 @@ import PitonKit
 import SwiftUI
 
 /// The session picker (⌘T): one list of the chats, live sessions, and drafts (`Store.switchable`): the unread ones first,
-/// with the session list's bell, then the rest. Within both, what needs the user comes first (needing input, then
+/// with the session list's bell, then those with a flag of high priority, then the rest, then those with one of low
+/// priority. Within each, what needs the user comes first (needing input, then
 /// drafts), then working, then idle, then the chats that aren't running, the latest activity first within each. A row is
 /// its title (a draft's first line, a chat's name) over its project and, when it's for one, its tracker item's reference
 /// (`app · #12`), with its kind tag, status, and bell on the right; a search matches each of its words in the title, the
-/// project, the checkout, or the reference (`FuzzyMatch`). ↩ shows the session or chat, or opens the draft. The list is
-/// taken as the picker opens, so rows don't move under the user while they choose.
+/// project, the checkout, or the reference (`FuzzyMatch`). The flagged ones are listed running or not, with
+/// the flag before the bell and its note after the project; a search matches the flag's name and note too. ↩ shows
+/// it in the screen in front: the window, or the floating panel while that's open. ⌘↩ shows it in the floating panel.
+/// The list is taken as the picker opens, so rows don't move under the user while they choose.
 struct SessionPicker: View {
     let handler: ActionHandler
     @State private var model: PickerModel
@@ -22,7 +25,7 @@ struct SessionPicker: View {
     }
 
     @MainActor
-    private static func page(handler: ActionHandler) -> PickerPage {
+    static func page(handler: ActionHandler) -> PickerPage {
         let items = handler.store.switchable.map { row in item(row, handler: handler) }
         return PickerPage(
             context: .sessionPicker, title: "Switch", placeholder: "Search chats and sessions",
@@ -37,29 +40,15 @@ struct SessionPicker: View {
             let reference: String? = if case .parent(_, let item) = chat.scope { item.reference } else { nil }
             let status: [PickerAccessory] = chat.live.map { [.badge($0.status.label, tone($0.status))] } ?? []
             return PickerItem(
-                id: row.id, title: chat.name, subtitle: subtitle(project ?? "app", reference),
-                accessories: [.badge(kind(chat), .quiet)] + status + unread(chat.unread),
-                keywords: [project, reference].compactMap { $0 },
-                actions: [
-                    PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
-                        handler?.switchingSession = false
-                        handler?.select(chat: chat.chat)
-                    }
-                ])
+                id: row.id, title: chat.name, subtitle: subtitle(project ?? "app", reference, row.flag),
+                subtitleIsProse: row.flag?.summary != nil,
+                accessories: [.badge(kind(chat), .quiet)] + status + marks(row),
+                keywords: [project, reference].compactMap { $0 } + words(row.flag),
+                actions: actions(.chat(chat.chat), show: "Show", handler: handler))
         case .session(let session, let live):
-            let reference = session.item?.reference
-            return PickerItem(
-                id: row.id, title: session.displayTitle, subtitle: subtitle(project ?? "", reference),
-                accessories: [
-                    .badge(kind(session), .quiet), .badge(live.status.label, tone(live.status)),
-                ] + unread(session.unread),
-                keywords: [project, session.checkout.label, reference].compactMap { $0 },
-                actions: [
-                    PickerAction(.showSession, title: "Show", systemImage: "arrow.right") { [weak handler] in
-                        handler?.switchingSession = false
-                        handler?.select(session.key)
-                    }
-                ])
+            return item(row, session, project, .badge(live.status.label, tone(live.status)), handler: handler)
+        case .flagged(let session):
+            return item(row, session, project, .badge(session.state.label, .quiet), handler: handler)
         case .draft(let draft, _):
             let prompt = NewPrompt(draft: draft)
             let reference = prompt?.session.item?.reference
@@ -67,18 +56,49 @@ struct SessionPicker: View {
                 id: row.id, title: draft.text.split(separator: "\n").first.map(String.init) ?? "New session",
                 subtitle: subtitle(project ?? "", reference), accessories: [.badge("Draft", .quiet)],
                 keywords: [project, prompt?.session.checkout.label, reference].compactMap { $0 },
-                actions: [
-                    PickerAction(.showSession, title: "Open", systemImage: "arrow.right") { [weak handler] in
-                        handler?.switchingSession = false
-                        if let prompt { handler?.selected = .newSession(prompt) }
-                    }
-                ])
+                actions: prompt.map { actions(.newSession($0), show: "Open", handler: handler) } ?? [])
         }
     }
 
-    /// An unread row's bell, after its tags: they vary in width, so only at the end do the bells line up.
-    private static func unread(_ unread: Bool) -> [PickerAccessory] {
-        unread ? [.unread] : []
+    /// What a row does with its screen: ↩ shows it in the screen in front (the window, or the floating panel while it's
+    /// open), ⌘↩ in the floating panel.
+    @MainActor
+    private static func actions(_ screen: SessionScreen, show: String, handler: ActionHandler) -> [PickerAction] {
+        [
+            PickerAction(.showSession, title: show, systemImage: "arrow.right") { [weak handler] in
+                handler?.switchingSession = false
+                handler?.show(screen)
+            },
+            PickerAction(.openFloating, systemImage: "rectangle.stack") { [weak handler] in
+                handler?.switchingSession = false
+                handler?.float(screen)
+            },
+        ]
+    }
+
+    /// A session's row, with `status` after its kind.
+    @MainActor
+    private static func item(
+        _ row: Switchable, _ session: SessionEntry, _ project: String?, _ status: PickerAccessory,
+        handler: ActionHandler
+    ) -> PickerItem {
+        let reference = session.item?.reference
+        return PickerItem(
+            id: row.id, title: session.displayTitle, subtitle: subtitle(project ?? "", reference, session.flag),
+            subtitleIsProse: session.flag?.summary != nil,
+            accessories: [.badge(kind(session), .quiet), status] + marks(row),
+            keywords: [project, session.checkout.label, reference].compactMap { $0 } + words(session.flag),
+            actions: actions(.session(session.key), show: "Show", handler: handler))
+    }
+
+    /// A row's flag, then its bell, after its tags: they vary in width, so only at the end do the marks line up.
+    private static func marks(_ row: Switchable) -> [PickerAccessory] {
+        (row.flag.map { [.flag($0)] } ?? []) + (row.unread ? [.unread] : [])
+    }
+
+    /// What a search finds a flagged row by.
+    private static func words(_ flag: SessionFlag?) -> [String] {
+        [flag?.kind?.name, flag?.kind?.short, flag?.note].compactMap { $0 }
     }
 
     /// A session's kind tag: Thread at the project's source, else Session.
@@ -98,9 +118,9 @@ struct SessionPicker: View {
         }
     }
 
-    /// The project, and the tracker item's reference when there's one: `app · #12`.
-    private static func subtitle(_ project: String, _ reference: String?) -> String {
-        [project, reference].compactMap { $0 }.joined(separator: " \u{00b7} ")
+    /// The project, the tracker item's reference when there's one, and its flag's note: `app · #12`.
+    private static func subtitle(_ project: String, _ reference: String?, _ flag: SessionFlag? = nil) -> String {
+        [project, reference, flag?.summary].compactMap { $0 }.joined(separator: " \u{00b7} ")
     }
 
     /// A status's color, as the sidebar's cards show it: needing input in the warning color, working in the accent,

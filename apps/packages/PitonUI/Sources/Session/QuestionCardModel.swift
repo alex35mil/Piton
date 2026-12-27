@@ -2,7 +2,7 @@ import Observation
 import PitonKit
 import SwiftUI
 
-/// Where a question shows: its session's screen, in the window or in a modal (the floating chat's).
+/// Where a question shows: its session's screen, in the window or in a modal (the floating panel's).
 struct QuestionPlace: Hashable {
     let session: SessionKey
     let modal: UUID?

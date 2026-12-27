@@ -510,6 +510,8 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.n, [.shift, .command])), .action(.startSessionInCurrentProject)),
             (KeySequence(KeyChord(.n, [.control, .shift])), .action(.startSessionFromTrackerInCurrentProject)),
             (KeySequence(KeyChord(.r, [.control, .command])), .action(.renameSession)),
+            // F for flag, beside ⌘F for find. It takes macOS's Emacs-style "move right" from text fields: → does the same.
+            (KeySequence(KeyChord(.f, [.control])), .action(.flagSession)),
             (KeySequence(KeyChord(.delete, [.shift, .command])), .action(.stopSession)),
             (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
@@ -530,13 +532,9 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.up, [.control, .option, .command])), .action(.scrollSidebarUp)),
             (KeySequence(KeyChord(.down, [.control, .option, .command])), .action(.scrollSidebarDown)),
         ]),
-        // The floating chat's, over the window's: ⌘T switches the chat it shows rather than the window's session.
         KeymapBlock(
-            context: [.floatingChat],
-            values: [
-                (KeySequence(KeyChord(.t, [.command])), .action(.switchFloatingChat)),
-                (KeySequence(KeyChord(.return, [.shift, .command])), .action(.openFloatingChatInWindow)),
-            ]),
+            context: [.floatingPanel],
+            values: [(KeySequence(KeyChord(.return, [.shift, .command])), .action(.openFloatingInWindow))]),
         // The conversation's, so they work from its prompt box too. ⌥⌘ and the arrows: ⌘↑ and ⌘↓ are the box's own
         // (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
         KeymapBlock(
@@ -623,10 +621,13 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.k, [.shift, .command])), .every(.action(.showPickerMenu))),
                 (KeySequence(KeyChord(.o, [.command])), .every(.action(.changeProject))),
             ]),
-        // The session picker's row: shows the chat or session, or opens the draft.
+        // The session picker's row: the chat, session, or draft, in the screen in front or in the floating panel.
         KeymapBlock(
             context: [.picker, .sessionPicker],
-            values: [(KeySequence(KeyChord(.return)), .every(.action(.showSession)))]),
+            values: [
+                (KeySequence(KeyChord(.return)), .every(.action(.showSession))),
+                (KeySequence(KeyChord(.return, [.command])), .every(.action(.openFloating))),
+            ]),
         // A row action's place sets its default key: first ↩, then ⌘↩, ⌥↩, ⌃↩. Folders and tabs move on → and ←,
         // giving the keys back to the field's caret while a query is typed.
         KeymapBlock(
@@ -747,6 +748,15 @@ public struct Keymap: Sendable, Hashable {
         -> [ActiveBinding]
     {
         active(on: path, kind: kind ?? action.rowKinds.first).filter { $0.binding == .action(action) }
+    }
+
+    /// The kinds of flags the file's bindings name, by key, in name order: one may be gone from the host's.
+    public var boundFlags: [String] {
+        let keys = layers.flatMap(\.0.bindings).compactMap { binding -> String? in
+            guard case .action(.flagSessionAs(let key)) = binding.action else { return nil }
+            return key
+        }
+        return Set(keys).sorted()
     }
 
     /// The first single-chord sequence that runs `action` on `path`: what a menu item shows.

@@ -128,6 +128,11 @@ pub enum RouteError {
     /// An image wasn't attached, or isn't there.
     #[error(transparent)]
     Image(#[from] crate::session::attachments::AttachError),
+    /// Flagging with a kind there isn't (any more).
+    #[error("there's no flag {key}")]
+    NoFlag { key: crate::session::flag::FlagKey },
+    #[error(transparent)]
+    Note(#[from] crate::session::flag::NoteTooLong),
 }
 
 impl From<crate::state::StateError> for RouteError {
@@ -392,13 +397,16 @@ impl Daemon {
         let state = lock(&self.state);
         let mut records = lock(&self.records.records);
         for record in state.sessions()? {
-            let worker = match (
-                record.workspace().is_some_and(|w| w.is_dir()),
-                self.session_deletion(&record),
-            ) {
-                (false, _) => CheckoutAtStart::Gone,
-                (true, Some(_)) => CheckoutAtStart::InDeletion,
-                (true, None) => CheckoutAtStart::There,
+            let there = record.workspace().is_some_and(|w| w.is_dir());
+            let worker = match (self.session_deletion(&record), there) {
+                // Its folder may be moved aside already: its session goes when the deletion is over.
+                (
+                    Some(DeletionState::Deleting | DeletionState::Clearing | DeletionState::NotCleared { .. }),
+                    true | false,
+                )
+                | (Some(DeletionState::Failed { .. }), true) => CheckoutAtStart::InDeletion,
+                (Some(DeletionState::Failed { .. }) | None, false) => CheckoutAtStart::Gone,
+                (None, true) => CheckoutAtStart::There,
             };
             let key = record.key;
             match at_start(&record.placement, worker) {
@@ -599,13 +607,15 @@ impl Daemon {
         self.entries_of(self.records.all())
     }
 
-    fn entries_of(&self, records: Vec<Record>) -> Vec<SessionEntry> {
+    /// The records' entries. What the list needs of every session is read once, so several are cheaper together.
+    pub(super) fn entries_of(&self, records: Vec<Record>) -> Vec<SessionEntry> {
         let live: BTreeMap<SessionKey, session::LiveInfo> = lock(&self.sessions)
             .iter()
             .map(|(key, handle)| (*key, handle.snapshot().info()))
             .collect();
         let current = self.current_tracker_items();
         let unread = self.unread_sessions();
+        let mut flags = self.shown_flags();
         let drafts = self.drafts.all();
         let draft_of = |key: SessionKey| {
             drafts
@@ -630,12 +640,18 @@ impl Daemon {
                 let waiting = self.messages_waiting(recipient);
                 entry.messages_waiting = waiting.total;
                 entry.unread = unread.contains(&r.key);
+                entry.flag = flags.remove(&r.key);
                 match self.session_deletion(r) {
-                    Some(DeletionState::Deleting) => entry.state = session::ListedState::Deleting,
+                    Some(DeletionState::Deleting | DeletionState::Clearing) => {
+                        entry.state = session::ListedState::Deleting
+                    }
                     Some(DeletionState::Failed { message }) => {
                         entry.state = session::ListedState::DeleteFailed { message }
                     }
-                    Some(DeletionState::Clearing) | None => {}
+                    Some(DeletionState::NotCleared { message }) => {
+                        entry.state = session::ListedState::ClearFailed { message }
+                    }
+                    None => {}
                 }
                 match &mut entry.state {
                     session::ListedState::Live { live } => live.status = waiting.listed_status(live.status),
@@ -650,7 +666,8 @@ impl Daemon {
                     | session::ListedState::Failed { .. }
                     | session::ListedState::Stopped
                     | session::ListedState::Deleting
-                    | session::ListedState::DeleteFailed { .. } => {}
+                    | session::ListedState::DeleteFailed { .. }
+                    | session::ListedState::ClearFailed { .. } => {}
                 }
                 Some(entry)
             })
@@ -1487,8 +1504,9 @@ impl Daemon {
     }
 
     /// Waits for the route lock of every session in `project`'s worker `name`, in key order: a step running there ends
-    /// first, and no step starts until the guards drop. A worker deletion holds them from before it stops the pis until
-    /// `archive_worker_sessions` has run, so no launch slips in between.
+    /// first, and no step starts until the guards drop. A worker deletion holds them while it stops the pis and moves the
+    /// folder aside, and again for `archive_worker_sessions` once its files are gone; in between, nothing launches in a
+    /// worker in deletion (`enter_worker`, the launch step).
     pub(super) async fn hold_worker_sessions(&self, project: &Path, name: &str) -> HeldSessions {
         let mut keys: Vec<SessionKey> = self.records.in_worker(project, name).iter().map(|r| r.key).collect();
         keys.sort_unstable();
@@ -1949,15 +1967,18 @@ impl Daemon {
         let Some(Lifecycle::Creating { run, .. }) = record.placement.lifecycle() else {
             return Err(StepError::launch("the session isn't launching"));
         };
+        // Its deletion may have been accepted since the run began: the user ended it, so no one is told it failed. Before
+        // its folder is looked at: it may be moved aside already, and the deletion decides what becomes of the session.
+        match self.session_deletion(record) {
+            Some(DeletionState::Deleting | DeletionState::Clearing | DeletionState::NotCleared { .. }) => {
+                return Err(StepError::Stopped);
+            }
+            Some(DeletionState::Failed { .. }) | None => {}
+        }
         let workspace = match record.workspace() {
             Some(workspace) if workspace.is_dir() => workspace,
             Some(_) | None => return Ok(Done::CheckoutGone),
         };
-        // Its deletion may have been accepted since the run began: the user ended it, so no one is told it failed.
-        match self.session_deletion(record) {
-            Some(DeletionState::Deleting) => return Err(StepError::Stopped),
-            Some(DeletionState::Failed { .. } | DeletionState::Clearing) | None => {}
-        }
         let handle = match self.session(record.key) {
             Some(handle) => handle,
             None => {
@@ -2100,7 +2121,7 @@ impl Daemon {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckoutAtStart {
     There,
-    /// Its worker is being deleted, or that failed and waits for the user.
+    /// Its worker is being deleted (its folder may be moved aside already), or that failed and waits for the user.
     InDeletion,
     Gone,
 }
@@ -2135,6 +2156,13 @@ fn at_start(placement: &Placement, checkout: CheckoutAtStart) -> Option<Placemen
 
 /// The route locks of a worker's sessions, held for a deletion (`hold_worker_sessions`).
 pub(super) struct HeldSessions(Vec<(SessionKey, tokio::sync::OwnedMutexGuard<()>)>);
+
+impl HeldSessions {
+    /// Whether session `key` is one of the worker's.
+    pub(super) fn has(&self, key: SessionKey) -> bool {
+        self.0.iter().any(|(held, _)| *held == key)
+    }
+}
 
 /// What a step that succeeded comes to.
 enum Done {

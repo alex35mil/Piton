@@ -2,14 +2,15 @@
 //! transport, the Unix socket or the tailnet WebSocket ([`websocket`], admitting only the owner's devices through
 //! [`tailnet`]); browsing the workspace roots ([`workspaces`]); and the Settings list ([`settings`]).
 //!
-//! This file is one connection. Requests carry an `id` and get one `reply`; session lists and session views are
-//! pushed. Requests are taken in order: whatever a request does to a session (queue a message for pi, watch, unwatch) happens
+//! This file is one connection. Requests carry an `id` and get one `reply`; session lists ([`pushed`]) and session views
+//! are pushed. Requests are taken in order: whatever a request does to a session (queue a message for pi, watch, unwatch) happens
 //! before the next request is read, so a client's messages reach pi in the order it sent them. Waiting for the outcome
 //! (pi's response, a launch, a stop) happens off the connection's loop, so a slow request never holds up the others or
 //! the pushed session list.
 
 mod chats;
 mod protocol;
+mod pushed;
 mod settings;
 mod tailnet;
 mod websocket;
@@ -63,9 +64,10 @@ pub async fn serve(
 ) {
     let watcher: ClientId = daemon.next_client_id();
     let mut watching: BTreeMap<u64, SessionHandle> = BTreeMap::new();
-    let mut subscribed = false;
-    let mut last_list: Option<String> = None;
-    let mut last_state: Option<String> = None;
+    let mut pushed = {
+        let daemon = daemon.clone();
+        pushed::Pushed::new(move || pushed_lines(&daemon, device))
+    };
     // The app's own id for its device, once it registered for notifications.
     let mut notified: Option<String> = None;
     let changed = daemon.status_changed_broadcast();
@@ -76,7 +78,6 @@ pub async fn serve(
         crate::config::Device::Iphone | crate::config::Device::Ipad => None,
     };
     loop {
-        let mut notification = None;
         tokio::select! {
             line = lines.recv() => {
                 let Some(line) = line else { break };
@@ -102,31 +103,24 @@ pub async fn serve(
                         });
                     }
                 }
-                if subscribes {
-                    subscribed = true;
-                    last_list = None;
-                    last_state = None;
+                match subscribes {
+                    true => pushed.subscribe(),
+                    false => pushed.changed(),
                 }
             }
-            _ = changed.recv() => {}
+            _ = changed.recv() => pushed.changed(),
             // None on a phone, and when some were missed: their sessions are unread all the same.
-            shown = next_notification(&mut notifications) => notification = shown,
-        }
-        if subscribed {
-            let list = sessions_line(&daemon);
-            if last_list.as_deref() != Some(list.as_str()) {
-                let _ = out.send(list.clone().into());
-                last_list = Some(list);
-            }
-            let state = json!({"type": "daemon", "state": daemon.state(device)}).to_string();
-            if last_state.as_deref() != Some(state.as_str()) {
-                let _ = out.send(state.clone().into());
-                last_state = Some(state);
-            }
-            // After the list that marks its session unread: the app drops the notifications of sessions that aren't.
-            if let Some(notification) = notification {
-                let line = json!({"type": "notification", "notification": *notification});
-                let _ = out.send(line.to_string().into());
+            shown = next_notification(&mut notifications) => match shown {
+                Some(notification) => {
+                    let line = json!({"type": "notification", "notification": *notification});
+                    pushed.notify(line.to_string().into());
+                }
+                None => pushed.changed(),
+            },
+            lines = pushed.next() => {
+                for line in lines {
+                    let _ = out.send(line);
+                }
             }
         }
     }
@@ -509,6 +503,21 @@ fn handle(
             .map(|()| json!({}))
             .map_err(|e| e.to_string())
             .into(),
+        ViewRequest::SessionFlag { session, kind, note } => daemon
+            .flag_session(session, &kind, &note)
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::SessionClearFlag { session } => daemon
+            .clear_flag(session)
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::SessionReplaceFlag { kind, with } => daemon
+            .replace_flag(&kind, with.as_ref())
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
         ViewRequest::ModelsList(ModelsFor::Session { session }) => {
             let daemon = daemon.clone();
             Handled::Later(
@@ -619,7 +628,9 @@ fn handle(
                     let consent = crate::daemon::DeleteConsent::Confirmed { seen, sessions };
                     match daemon.accept_deletion(path, consent).await {
                         // The session list shows how it goes on.
-                        Ok(crate::daemon::DeletionAccepted::Deleting(_)) => Ok(json!({"state": "deleting"})),
+                        Ok(
+                            crate::daemon::DeletionAccepted::Deleting(_) | crate::daemon::DeletionAccepted::Clearing,
+                        ) => Ok(json!({"state": "deleting"})),
                         Ok(crate::daemon::DeletionAccepted::Gone) => Ok(json!({"state": "gone"})),
                         // `changed`: the client asks and sends again.
                         Err(refusal) => Ok(json!({"refused": refusal, "message": refusal.to_string()})),
@@ -630,6 +641,12 @@ fn handle(
         }
         ViewRequest::WorkerKeep { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
             daemon.keep_worker(&path);
+            json!({})
+        })),
+        // The session list shows how it goes on.
+        ViewRequest::WorkerClear { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
+            crate::log!("view client {watcher}: remove what's left of worker {}", path.display());
+            drop(daemon.clear_worker(&path));
             json!({})
         })),
         ViewRequest::SessionStop { session } => {
@@ -1135,12 +1152,25 @@ fn sessions_value(daemon: &Daemon) -> Value {
     json!({"sessions": sessions, "drafts": daemon.new_session_drafts(), "groups": groups, "chats": chats})
 }
 
-fn sessions_line(daemon: &Daemon) -> String {
-    let mut value = sessions_value(daemon);
-    if let Value::Object(map) = &mut value {
+/// A build this slow is logged: the apps show what changed that much later.
+const SLOW_LIST: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The session list and the daemon's state, as an app on `device` is sent them.
+fn pushed_lines(daemon: &Daemon, device: crate::config::Device) -> pushed::Built {
+    let began = std::time::Instant::now();
+    let mut list = sessions_value(daemon);
+    if let Value::Object(map) = &mut list {
         map.insert("type".into(), json!("sessions"));
     }
-    value.to_string()
+    let built = pushed::Built {
+        list: list.to_string(),
+        state: json!({"type": "daemon", "state": daemon.state(device)}).to_string(),
+    };
+    let took = began.elapsed();
+    if took >= SLOW_LIST {
+        crate::log!("the session list took {}ms to build", took.as_millis());
+    }
+    built
 }
 
 fn reply(id: &Value, result: Result<Value, String>) -> Arc<str> {

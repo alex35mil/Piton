@@ -94,6 +94,8 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   (`sample`); it ends everything the run started and exits 124. It reads the lines each runner prints when a test starts
   and shows only failures and summaries. A new kind of runner needs its lines in `LINES` there; a new e2e suite prints
   `run  <name>` before each test.
+- **A Swift test that ends its process fails the run** (#979), also with exit code 0, which `swift test` takes for a pass:
+  the script sees that the process's run never finished, and prints the tests that were running.
 - For some of the Swift tests, `mise run apps:test:unit --filter <pattern>` (and `apps:test:e2e --filter <pattern>`), never
   a bare `swift test`: it has no limit, and shows nothing of a hung run when its output is piped.
 - The aggregates (`test`, `cli:test`, `apps:test`, `pi:test`) run every group whose need is met, skip the rest, and

@@ -124,9 +124,26 @@ enum LineItem {
     }
 }
 
+/// What a click or tap on a line runs, and how far past the line it takes them: a fold's header in a card takes the
+/// card's padding around it too. The reach moves nothing: the line draws where it would without it.
+struct LineTap {
+    var top: CGFloat = 0
+    var leading: CGFloat = 0
+    var bottom: CGFloat = 0
+    var trailing: CGFloat = 0
+    let action: @MainActor () -> Void
+
+    /// The tap of a card's header: the card's `padding` above and beside it, and `below` it the room to what follows, or
+    /// the padding when nothing does.
+    static func header(padding: CGFloat, below: CGFloat, action: @escaping @MainActor () -> Void) -> LineTap {
+        LineTap(top: padding, leading: padding, bottom: below, trailing: padding, action: action)
+    }
+}
+
 /// A card's look (`PitonCard`): its surface, outline, marker, and what it does beyond showing its content.
 struct CardLook {
     var fill: PlatformColor?
+    /// Its outline: none when nil, as for every card that reads by its fill (only a queued message, without one, has it).
     var border: PlatformColor?
     /// A dashed outline (a queued message's).
     var dashed = false
@@ -134,7 +151,7 @@ struct CardLook {
     var squareLeading = false
     /// The bar at its leading edge, centered on its heading (its first line).
     var marker: PlatformColor?
-    /// A light sweeping along its bottom edge while it works.
+    /// A light sweeping along its bottom edge and back along its top while it works.
     var light = false
     /// Its right-click menu, when it has one.
     var menu: (@MainActor () -> [MenuEntry])?
@@ -147,12 +164,14 @@ struct CardLook {
 indirect enum RowNode {
     case text(String, RowTextSource)
     /// One line of items; `tap` makes the whole line a button (a fold's header, a call's row).
-    case line(String, [LineItem], tap: (@MainActor () -> Void)? = nil, tooltip: String? = nil)
+    case line(String, [LineItem], tap: LineTap? = nil, tooltip: String? = nil)
     case stack([RowNode], spacing: CGFloat)
     case inset(RowNode, top: CGFloat = 0, leading: CGFloat = 0, bottom: CGFloat = 0, trailing: CGFloat = 0)
+    /// Its content over `share` of the width (0 to 1), against the trailing edge.
+    case trailing(RowNode, share: CGFloat)
     /// Its content in a card, `padding` inside.
     case card(String, CardLook, padding: CGFloat, RowNode)
-    /// Its content on the base surface in a square hairline (a tool's output, a diff), `padding` inside.
+    /// Its content on the base surface, square and without an outline (a tool's output, a diff), `padding` inside.
     case box(String, padding: CGFloat, RowNode)
     /// Its content scrolling inside when it's taller than `max` (an expanded tool block).
     case scroll(String, max: CGFloat, RowNode)
@@ -171,10 +190,16 @@ indirect enum RowNode {
     }
 }
 
+/// A placed line's tap: what it runs, and where it takes clicks and taps, in the row's space.
+struct PlacedTap {
+    let frame: CGRect
+    let action: @MainActor () -> Void
+}
+
 /// A placed part: what a row view draws, and where, in the row's space.
 enum PlacedPart {
     case text(String, RowTextSource, CGRect)
-    case line(String, [(item: LineItem, frame: CGRect)], CGRect, tap: (@MainActor () -> Void)?, tooltip: String?)
+    case line(String, [(item: LineItem, frame: CGRect)], CGRect, tap: PlacedTap?, tooltip: String?)
     case card(String, CardLook, CGRect, marker: CGRect?)
     case box(String, CGRect)
     /// A scroll box: its frame, its content's height, and its content's parts in the content's space.

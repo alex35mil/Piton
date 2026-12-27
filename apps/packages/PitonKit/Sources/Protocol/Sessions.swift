@@ -103,6 +103,8 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// Something happened here the user hasn't seen: it finished, asks something, or failed. Opening it on any device, or
     /// answering it, reads it.
     public let unread: Bool
+    /// The user's flag, until they clear it.
+    public let flag: SessionFlag?
 
     public var id: SessionKey { key }
 
@@ -110,12 +112,12 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public var live: LiveSession? {
         switch state {
         case .live(let live): live
-        case .creating, .failed, .stopped, .deleting, .deleteFailed: nil
+        case .creating, .failed, .stopped, .deleting, .deleteFailed, .clearFailed: nil
         }
     }
 
     private enum Keys: String, CodingKey {
-        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates, unread
+        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates, unread, flag
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case messageAt = "message_at"
@@ -142,6 +144,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         messageAt = try c.decodeIfPresent(UInt64.self, forKey: .messageAt)
         messagesWaiting = try c.decodeIfPresent(Int.self, forKey: .messagesWaiting) ?? 0
         unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+        flag = try c.decodeIfPresent(SessionFlag.self, forKey: .flag)
         state = try SessionState(from: decoder)
     }
 }
@@ -323,10 +326,12 @@ public enum SessionState: Sendable, Hashable, Decodable {
     case failed(run: SessionRun, step: SessionStep, error: StepError, message: String)
     /// Its pi ended: it resumes (`session.resume`) any time.
     case stopped
-    /// Its worker is being deleted, and it with it.
+    /// Its worker is being deleted, and it with it: until the worker's files are gone.
     case deleting
     /// Its worker's deletion failed: the worker is as it was, and the session stopped.
     case deleteFailed(message: String)
+    /// Its worker was deleted, but some of its files couldn't be removed. It can't resume, and goes once they're gone.
+    case clearFailed(message: String)
 
     private enum Keys: String, CodingKey { case state, run, step, error, message }
 
@@ -344,6 +349,7 @@ public enum SessionState: Sendable, Hashable, Decodable {
         case "stopped": self = .stopped
         case "deleting": self = .deleting
         case "delete_failed": self = .deleteFailed(message: try c.decode(String.self, forKey: .message))
+        case "clear_failed": self = .clearFailed(message: try c.decode(String.self, forKey: .message))
         case let state: throw UnknownVariant(kind: "session state", value: state)
         }
     }

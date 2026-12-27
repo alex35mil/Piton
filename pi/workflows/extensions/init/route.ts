@@ -17,7 +17,13 @@ import {
 import { findParent, type Parent, parentStart, plannedChild, type PlannedChild } from "../__lib/parent.js"
 import { assertArtifactPersistencePrepared } from "../__lib/project-config.js"
 import { lifecycleFromStatus, loadIntegrationRoles, type TrackerConfig } from "../integrations/config.js"
-import { type IssueFacts, issueParent, IssueReadsSchema, type ReadRequest } from "../integrations/issue-parent.js"
+import {
+    type IssueFacts,
+    issueParent,
+    type IssueReads,
+    IssueReadsSchema,
+    type ReadRequest,
+} from "../integrations/issue-parent.js"
 import {
     describeTaskParent,
     type EpicTrackerItem,
@@ -165,8 +171,6 @@ async function decide(cwd: string, input: RouteTaskInput, tools: McpToolCatalog)
     throw new Error("unreachable: every Task target routes")
 }
 
-type IssueTarget = Extract<RouteTaskInput["target"], { kind: "issue" }>
-
 /**
  * How a Task issue starts, from its reads and its native Status name: the configured Project's Status on GitHub, the
  * issue's status on Linear. `route_task` and `start_task` both decide through it.
@@ -174,13 +178,10 @@ type IssueTarget = Extract<RouteTaskInput["target"], { kind: "issue" }>
 export async function routeIssue(
     root: string,
     tracker: TrackerConfig,
-    target: Pick<IssueTarget, "issue" | "hierarchy" | "parent" | "parentPlan" | "status">,
+    target: IssueReads & { status: string },
     tools: McpToolCatalog,
 ): Promise<TaskRoute> {
-    const { issue, hierarchy, parent, parentPlan } = target
-    const result = await issueParent(tracker, { issue, hierarchy, parent, parentPlan }, tools, (reference) =>
-        localParent(root, reference),
-    )
+    const result = await issueParent(tracker, target, tools, (reference) => localParent(root, reference))
     const label = result.facts.label
     const started = await startedTask(root, label)
     if (started) return { route: "resume", entityDir: started }

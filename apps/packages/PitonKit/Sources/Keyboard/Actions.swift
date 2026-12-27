@@ -37,9 +37,9 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case commandPalette = "command_palette"
     /// The session action picker (⌘K): what can be done to the session or chat in front.
     case sessionActionPicker = "session_action_picker"
-    /// The floating chat, while it's the screen in front: inside it, the conversation and the box take their own keys
+    /// The floating panel, while it's the screen in front: inside it, the conversation and the box take their own keys
     /// too (the window puts it under them on the focus path).
-    case floatingChat = "floating_chat"
+    case floatingPanel = "floating_panel"
 
     public static func forPrompt(_ target: DraftTarget) -> KeymapContext {
         switch target {
@@ -51,7 +51,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var parent: KeymapContext? {
         switch self {
         case .app: nil
-        case .sessionList, .conversation, .picker, .diagram, .explorer, .changes, .floatingChat: .app
+        case .sessionList, .conversation, .picker, .diagram, .explorer, .changes, .floatingPanel: .app
         // A live session's box is in its conversation; a new session's box has no conversation around it, and the
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
@@ -76,7 +76,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var typing: Typing {
         switch self {
         // Nothing in the window has the focus, or something with no context of its own (a widget's text).
-        case .app, .sessionList, .conversation, .prompt, .newSessionPrompt, .floatingChat: .prompt
+        case .app, .sessionList, .conversation, .prompt, .newSessionPrompt, .floatingPanel: .prompt
         // A reason, a pattern.
         case .question: .here
         case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
@@ -119,7 +119,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // Nothing to type in.
         case .diagram, .explorer, .changes: false
         // Its prompt box.
-        case .floatingChat: true
+        case .floatingPanel: true
         }
     }
 
@@ -159,7 +159,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .workerPicker: "Worker picker"
         case .commandPalette: "Command palette"
         case .sessionActionPicker: "Session action picker"
-        case .floatingChat: "Floating chat"
+        case .floatingPanel: "Floating panel"
         }
     }
 }
@@ -225,228 +225,422 @@ public enum PickerMove: Sendable, Hashable {
 
 /// Every action the apps run. Every decision about one is an exhaustive switch, so a new case needs a title, a
 /// context, devices, and a handler before it compiles. Default keys live in `Keymap.defaults`, not here.
-public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
+public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     /// The projects, then an empty prompt in a new worker for the one chosen.
-    case startSession = "app.start_session"
+    case startSession
     /// The projects, then the tracker issues of the one chosen.
-    case startSessionFromTracker = "app.start_session_from_tracker"
+    case startSessionFromTracker
     /// An empty prompt in a new worker for the project on screen, without the projects.
-    case startSessionInCurrentProject = "app.start_session_in_current_project"
+    case startSessionInCurrentProject
     /// The tracker issues of the project on screen, without the projects.
-    case startSessionFromTrackerInCurrentProject = "app.start_session_from_tracker_in_current_project"
-    /// Renames the active session.
-    case renameSession = "app.rename_session"
-    /// Marks the session or chat in front unread (the floating chat's, else the selected one), to keep it for later, and
+    case startSessionFromTrackerInCurrentProject
+    /// Renames the session in front: the floating panel's, else the window's.
+    case renameSession
+    /// Marks the session or chat in front unread (the floating panel's, else the selected one), to keep it for later, and
     /// closes it. No default key.
-    case markSessionUnread = "app.mark_session_unread"
-    /// Stops the active session: the one selected and shown.
-    case stopSession = "app.stop_session"
+    case markSessionUnread
+    /// Flags the session or chat in front (the floating panel's, else the selected one) to come back to, with a note; edits
+    /// its flag when it has one.
+    case flagSession
+    /// Clears the flag of the session or chat in front. No default key: the × over the prompt box does it too.
+    case clearSessionFlag
+    /// Flag Session with one of the host's kinds of flags chosen, by its key (`SessionFlagKind.key`). One per kind, so it's in
+    /// no fixed list (`builtIn`): `all(flags:)` has them.
+    case flagSessionAs(String)
+    /// Stops the live session or chat in front.
+    case stopSession
     /// Restarts the live session or chat in front on its conversation, so its pi reads extensions, settings, and
     /// environment again. No default key.
-    case restartSession = "app.restart_session"
+    case restartSession
     /// Has the live session or chat in front summarize its conversation now, between runs. No default key.
-    case compactContext = "app.compact_context"
-    /// The selected chat starts a new session now, the last exchanges carried over: an app's or a project's chat.
-    case clearContext = "app.clear_context"
-    /// The selected chat's essential memory, in its editor.
-    case editChatMemory = "app.edit_chat_memory"
-    /// A chat over what's open, without leaving it: the chat for what's selected, switchable to any other.
-    case openFloatingChat = "app.open_floating_chat"
+    case compactContext
+    /// The chat in front starts a new session now, the last exchanges carried over: an app's or a project's chat.
+    case clearContext
+    /// The essential memory of the chat in front, in its editor.
+    case editChatMemory
+    /// A chat in the floating panel, over what's open: the nearest one to what's selected.
+    case openFloatingChat
     /// The Assistant over the window: Piton's own helper, from anywhere.
-    case openAssistant = "app.open_assistant"
+    case openAssistant
     /// The chat of the project on screen over the window, from anywhere in it (an Epic's worker included).
-    case openProjectChat = "app.open_project_chat"
+    case openProjectChat
     /// The chat of the Epic or parent Task holding what's on screen, over the window. No default key.
-    case openWorkstreamChat = "app.open_workstream_chat"
+    case openWorkstreamChat
     /// Picks up rotated credentials: the host clears the chosen secrets from its credential proxy's cache and restarts
     /// the sessions that use them, once they're idle.
-    case refreshCredentials = "app.refresh_credentials"
+    case refreshCredentials
     /// The explorer over the window: the files of the shown session's checkout.
-    case openFiles = "app.open_files"
+    case openFiles
     /// The explorer on the checkout's unstaged and staged changes.
-    case openChanges = "app.open_changes"
-    case openCommandPalette = "app.open_command_palette"
-    /// The session picker: the chats, live sessions, and drafts, the unread ones first (`Store.switchable`).
-    case switchSession = "app.switch_session"
-    /// The session action picker: what can be done to the session or chat in front (the floating chat's, else the
+    case openChanges
+    case openCommandPalette
+    /// The session picker: the chats, live sessions, and drafts, the unread ones first (`Store.switchable`). It switches
+    /// the screen in front: the floating panel while it's open, else the window.
+    case switchSession
+    /// The session action picker: what can be done to the session or chat in front (the floating panel's, else the
     /// selected one), as its menu lists it.
-    case showSessionActions = "app.show_session_actions"
-    case selectNextSession = "app.select_next_session"
-    case selectPreviousSession = "app.select_previous_session"
+    case showSessionActions
+    case selectNextSession
+    case selectPreviousSession
     /// The session list, up or down by `AppAction.scrollStep` of the conversation's lines, wherever focus is.
-    case scrollSidebarUp = "app.scroll_sidebar_up"
-    case scrollSidebarDown = "app.scroll_sidebar_down"
+    case scrollSidebarUp
+    case scrollSidebarDown
     /// A picker's selected row: every action, in a menu.
-    case showPickerActions = "picker.show_actions"
+    case showPickerActions
     /// A picker's own menu: what it offers besides the rows (filters, other places), when it has one.
-    case showPickerMenu = "picker.show_menu"
+    case showPickerMenu
     /// In the new-session flow, the projects over the current step: another project, then on with that step.
-    case changeProject = "picker.change_project"
-    /// The session picker's row: shows the session, or opens the draft.
-    case showSession = "session_picker.show_session"
+    case changeProject
+    /// The session picker's row: shows the session, or opens the draft, in the screen in front.
+    case showSession
+    /// The session picker's row, in the floating panel, over what's in the window.
+    case openFloating
     /// A project row: this project, then on with what the trigger asked for (an empty prompt, its tracker issues, the
     /// step Change Project was opened over).
-    case chooseProject = "project_picker.choose_project"
+    case chooseProject
     /// A project row: an empty prompt in a new worker.
-    case openPromptInNewWorker = "project_picker.open_prompt_in_new_worker"
+    case openPromptInNewWorker
     /// A project row: an empty prompt in the source checkout.
-    case openPromptInSource = "project_picker.open_prompt_in_source"
+    case openPromptInSource
     /// A project row: its tracker step, to pick an issue.
-    case pickTrackerIssue = "project_picker.pick_tracker_issue"
+    case pickTrackerIssue
     /// A project row: a prompt in one of its existing workers.
-    case openPromptInExistingWorker = "project_picker.open_prompt_in_existing_worker"
+    case openPromptInExistingWorker
     /// A project row: adds it to the favorites, or removes it.
-    case toggleFavorite = "project_picker.toggle_favorite"
+    case toggleFavorite
     /// A project row in the folder tree: selects the folder it's in.
-    case selectParentFolder = "project_picker.select_parent_folder"
+    case selectParentFolder
     /// A folder row: opens or closes it.
-    case toggleFolder = "project_picker.toggle_folder"
+    case toggleFolder
     /// A folder row: opens it.
-    case openFolder = "project_picker.open_folder"
+    case openFolder
     /// A folder row: closes it.
-    case closeFolder = "project_picker.close_folder"
+    case closeFolder
     /// A project's or folder's path, copied.
-    case copyAbsolutePath = "project_picker.copy_absolute_path"
+    case copyAbsolutePath
     /// The same from the home folder (`~/…`).
-    case copyHomeRelativePath = "project_picker.copy_home_relative_path"
+    case copyHomeRelativePath
     /// Its folder's name, copied.
-    case copyFolderName = "project_picker.copy_folder_name"
+    case copyFolderName
     /// A new tracker item: its session, created at once from its prompt.
-    case startItemSession = "tracker_picker.start_item_session"
+    case startItemSession
     /// A new tracker item: its prompt, opened to edit first.
-    case editItemPrompt = "tracker_picker.edit_item_prompt"
+    case editItemPrompt
     /// A started tracker item: its worker's latest session.
-    case switchToItemSession = "tracker_picker.switch_to_item_session"
+    case switchToItemSession
     /// A started tracker item: a new session in its worker.
-    case openPromptInItemWorker = "tracker_picker.open_prompt_in_item_worker"
+    case openPromptInItemWorker
     /// A tracker item's page (its issue's, pull request's, Linear item's), in the browser.
-    case openItemPage = "tracker_picker.open_item_page"
+    case openItemPage
     /// A tracker item's page link, copied.
-    case copyItemLink = "tracker_picker.copy_item_link"
+    case copyItemLink
     /// A tracker item's GitHub Project board pane, in the browser.
-    case openItemBoardPage = "tracker_picker.open_item_board_page"
+    case openItemBoardPage
     /// A tracker item's board pane link, copied.
-    case copyItemBoardLink = "tracker_picker.copy_item_board_link"
+    case copyItemBoardLink
     /// The tracker step's menu: an empty prompt for the project.
-    case openTrackerPromptInNewWorker = "tracker_picker.open_prompt_in_new_worker"
+    case openTrackerPromptInNewWorker
     /// The tracker step's next or previous tab (Priority, Recent), wrapping.
-    case selectNextTab = "tracker_picker.select_next_tab"
-    case selectPreviousTab = "tracker_picker.select_previous_tab"
+    case selectNextTab
+    case selectPreviousTab
     /// The existing workers' row: a prompt in that worker.
-    case openPromptInWorker = "worker_picker.open_prompt"
+    case openPromptInWorker
     /// The command palette's row: runs its action.
-    case runCommand = "command_palette.run_command"
+    case runCommand
     /// The session action picker's row: runs its action.
-    case runSessionAction = "session_action_picker.run_action"
+    case runSessionAction
     /// The prompt box's model control, opened on its overview (each agent's model and level, the profiles).
-    case openModels = "prompt.open_models"
+    case openModels
     /// The prompt box's gates control, opened: a switch per workflow gate.
-    case openGates = "prompt.open_gates"
+    case openGates
     /// The prompt box's model control, opened in Main's model list.
-    case changeModel = "prompt.change_model"
+    case changeModel
     /// The prompt box's model control, opened in Main's thinking list.
-    case changeThinking = "prompt.change_thinking"
-    case changeCheckout = "new_session_prompt.change_checkout"
-    case changeRuntime = "new_session_prompt.change_runtime"
+    case changeThinking
+    case changeCheckout
+    case changeRuntime
     /// The prompt box's file picker for images.
-    case attachImages = "prompt.attach_images"
+    case attachImages
     /// The prompt box's images, by keyboard: the first one selected, to move over and delete.
-    case selectImages = "prompt.select_images"
+    case selectImages
     /// Sends the prompt box: a steer while the agent works, a message when it's idle.
-    case sendOrSteer = "prompt.send_or_steer"
+    case sendOrSteer
     /// Sends the prompt box as a follow-up while the agent works (after its run), a message when it's idle.
-    case sendOrFollowUp = "prompt.send_or_follow_up"
+    case sendOrFollowUp
     /// A line break in the prompt box. With the two above, what ends a text being written: a question's text fields take
     /// the same keys (`ActionHandler.textKey`).
-    case insertNewline = "prompt.insert_newline"
+    case insertNewline
     /// In an empty prompt box: opens the queued message closest to the box for editing.
-    case editLastQueued = "prompt.edit_last_queued"
+    case editLastQueued
     /// While a queued message is open in the prompt box: leaves it as it was, and the box gets back what it had.
-    case cancelEdit = "prompt.cancel_edit"
+    case cancelEdit
     /// The conversation on screen, up or down by one line (`ConversationMove`).
-    case scrollLineUp = "conversation.scroll_line_up"
-    case scrollLineDown = "conversation.scroll_line_down"
+    case scrollLineUp
+    case scrollLineDown
     /// The conversation on screen, up or down by `AppAction.scrollStep` lines.
-    case scrollLinesUp = "conversation.scroll_lines_up"
-    case scrollLinesDown = "conversation.scroll_lines_down"
+    case scrollLinesUp
+    case scrollLinesDown
     /// The conversation on screen to its end, following it again.
-    case scrollToBottom = "conversation.scroll_to_bottom"
+    case scrollToBottom
     /// The first or last agent response of the latest turn to the top of the conversation on screen.
-    case scrollToFirstResponse = "conversation.scroll_to_first_response"
-    case scrollToLastResponse = "conversation.scroll_to_last_response"
+    case scrollToFirstResponse
+    case scrollToLastResponse
     /// The keys to the question the session asks, from its prompt box.
-    case answerQuestion = "conversation.answer_question"
+    case answerQuestion
     /// The next or previous row; between the lines of a text first.
-    case selectNextQuestionRow = "question.select_next_row"
-    case selectPreviousQuestionRow = "question.select_previous_row"
+    case selectNextQuestionRow
+    case selectPreviousQuestionRow
     /// The next or previous row, out of a text too.
-    case selectNextQuestionField = "question.select_next_field"
-    case selectPreviousQuestionField = "question.select_previous_field"
+    case selectNextQuestionField
+    case selectPreviousQuestionField
     /// The answer that says no: Deny, Skip, Dismiss.
-    case refuseQuestion = "question.refuse"
+    case refuseQuestion
     /// Back a step.
-    case goBackInQuestion = "question.go_back"
+    case goBackInQuestion
     /// The question's one switch (Sandbox or Host), from any row.
-    case flipQuestionSwitch = "question.flip_switch"
+    case flipQuestionSwitch
     /// Unfolds the question's lists, or folds them.
-    case toggleQuestionDetails = "question.toggle_details"
+    case toggleQuestionDetails
     /// What the question says, up or down.
-    case scrollQuestionUp = "question.scroll_up"
-    case scrollQuestionDown = "question.scroll_down"
+    case scrollQuestionUp
+    case scrollQuestionDown
     /// Sends a form, or chooses the selected answer.
-    case chooseQuestionRow = "question_rows.choose"
+    case chooseQuestionRow
     /// Ticks the selected box, flips its switch, or opens its list.
-    case toggleQuestionRow = "question_rows.toggle"
+    case toggleQuestionRow
     /// Into the selected row's list, and back out of it; a switch's options.
-    case stepIntoQuestionRow = "question_rows.step_in"
-    case stepOutOfQuestionRow = "question_rows.step_out"
+    case stepIntoQuestionRow
+    case stepOutOfQuestionRow
     /// The question's answers by number.
-    case chooseQuestionRow1 = "question_rows.choose_1"
-    case chooseQuestionRow2 = "question_rows.choose_2"
-    case chooseQuestionRow3 = "question_rows.choose_3"
-    case chooseQuestionRow4 = "question_rows.choose_4"
-    case chooseQuestionRow5 = "question_rows.choose_5"
-    case chooseQuestionRow6 = "question_rows.choose_6"
-    case chooseQuestionRow7 = "question_rows.choose_7"
-    case chooseQuestionRow8 = "question_rows.choose_8"
-    case chooseQuestionRow9 = "question_rows.choose_9"
+    case chooseQuestionRow1
+    case chooseQuestionRow2
+    case chooseQuestionRow3
+    case chooseQuestionRow4
+    case chooseQuestionRow5
+    case chooseQuestionRow6
+    case chooseQuestionRow7
+    case chooseQuestionRow8
+    case chooseQuestionRow9
     /// Back to the session from an open diagram.
-    case closeDiagram = "diagram.close"
+    case closeDiagram
     /// The diagram's drawing or its source.
-    case toggleDiagramView = "diagram.toggle_view"
+    case toggleDiagramView
     /// Copies the diagram's source.
-    case copyDiagram = "diagram.copy"
+    case copyDiagram
     /// Back to the session from an open file.
-    case closeFile = "explorer.close"
+    case closeFile
     /// The file or its diff.
-    case toggleFileView = "explorer.toggle_view"
+    case toggleFileView
     /// A diff's other layout: inline or side by side. Not on a phone, whose diffs are inline.
-    case toggleDiffLayout = "explorer.toggle_diff_layout"
+    case toggleDiffLayout
     /// `DiffFolding.step` more or fewer unchanged lines around a diff's changes.
-    case showMoreContext = "explorer.show_more_context"
-    case showLessContext = "explorer.show_less_context"
+    case showMoreContext
+    case showLessContext
     /// The file or its diff, up or down by `AppAction.scrollStep` lines.
-    case scrollFileUp = "explorer.scroll_lines_up"
-    case scrollFileDown = "explorer.scroll_lines_down"
+    case scrollFileUp
+    case scrollFileDown
     /// Copies the file's text.
-    case copyFile = "explorer.copy"
+    case copyFile
     /// Back to the question from its open changes.
-    case closeChanges = "changes.close"
+    case closeChanges
     /// The changes, up or down by `AppAction.scrollStep` lines.
-    case scrollChangesUp = "changes.scroll_lines_up"
-    case scrollChangesDown = "changes.scroll_lines_down"
+    case scrollChangesUp
+    case scrollChangesDown
     /// Copies the changes, marked as a diff's are.
-    case copyChanges = "changes.copy"
-    /// Inside the floating chat: a picker of the chats, nearest first, to switch it to another.
-    case switchFloatingChat = "floating_chat.switch_chat"
-    /// Inside the floating chat: the chat it shows, in the window instead.
-    case openFloatingChatInWindow = "floating_chat.open_in_window"
+    case copyChanges
+    /// Inside the floating panel: what it shows, in the window instead.
+    case openFloatingInWindow
 
     /// The lines `scrollLinesUp` and `scrollLinesDown` move, as pi.nvim's history scroll, and the sidebar's actions too.
     public static let scrollStep = 15
 
+    /// Every action but the ones that flag with a kind of the host's, in the order Settings lists them.
+    public static let builtIn: [AppAction] = [
+        .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
+        .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .flagSession, .clearSessionFlag,
+        .stopSession,
+        .restartSession, .compactContext, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+        .openProjectChat, .openWorkstreamChat, .refreshCredentials, .openFiles, .openChanges, .openCommandPalette,
+        .switchSession, .showSessionActions, .selectNextSession, .selectPreviousSession, .scrollSidebarUp,
+        .scrollSidebarDown, .showPickerActions, .showPickerMenu, .changeProject, .showSession, .openFloating,
+        .chooseProject, .openPromptInNewWorker, .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker,
+        .toggleFavorite, .selectParentFolder, .toggleFolder, .openFolder, .closeFolder, .copyAbsolutePath,
+        .copyHomeRelativePath,
+        .copyFolderName, .startItemSession, .editItemPrompt, .switchToItemSession, .openPromptInItemWorker,
+        .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
+        .selectNextTab, .selectPreviousTab, .openPromptInWorker, .runCommand, .runSessionAction, .openModels,
+        .openGates, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
+        .sendOrSteer, .sendOrFollowUp, .insertNewline, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown,
+        .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse,
+        .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .selectNextQuestionField,
+        .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion, .flipQuestionSwitch, .toggleQuestionDetails,
+        .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow, .toggleQuestionRow, .stepIntoQuestionRow,
+        .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2, .chooseQuestionRow3, .chooseQuestionRow4,
+        .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8, .chooseQuestionRow9,
+        .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile, .toggleFileView, .toggleDiffLayout,
+        .showMoreContext, .showLessContext, .scrollFileUp, .scrollFileDown, .copyFile, .closeChanges,
+        .scrollChangesUp, .scrollChangesDown, .copyChanges, .openFloatingInWindow,
+    ]
+
+    /// Every action there is with these kinds of flags: each kind's follows Flag Session. `bound`: kinds that have a shortcut (`Keymap.boundFlags`), listed whether or not
+    /// the host still has them, so the shortcut can be deleted.
+    public static func all(flags: [SessionFlagKind], bound: [String] = []) -> [AppAction] {
+        let offered = flags.map(\.key)
+        let keys = offered + bound.filter { !offered.contains($0) }
+        return builtIn.flatMap { $0 == .flagSession ? [$0] + keys.map(AppAction.flagSessionAs) : [$0] }
+    }
+
+    /// Its name in a binding and on the wire: `<context>.<verb>_<object>`, with the flag's key after it for a kind of
+    /// flag's.
+    public var rawValue: String {
+        switch self {
+        case .startSession: "app.start_session"
+        case .startSessionFromTracker: "app.start_session_from_tracker"
+        case .startSessionInCurrentProject: "app.start_session_in_current_project"
+        case .startSessionFromTrackerInCurrentProject: "app.start_session_from_tracker_in_current_project"
+        case .renameSession: "app.rename_session"
+        case .markSessionUnread: "app.mark_session_unread"
+        case .flagSession: "app.flag_session"
+        case .clearSessionFlag: "app.clear_session_flag"
+        case .stopSession: "app.stop_session"
+        case .restartSession: "app.restart_session"
+        case .compactContext: "app.compact_context"
+        case .clearContext: "app.clear_context"
+        case .editChatMemory: "app.edit_chat_memory"
+        case .openFloatingChat: "app.open_floating_chat"
+        case .openAssistant: "app.open_assistant"
+        case .openProjectChat: "app.open_project_chat"
+        case .openWorkstreamChat: "app.open_workstream_chat"
+        case .refreshCredentials: "app.refresh_credentials"
+        case .openFiles: "app.open_files"
+        case .openChanges: "app.open_changes"
+        case .openCommandPalette: "app.open_command_palette"
+        case .switchSession: "app.switch_session"
+        case .showSessionActions: "app.show_session_actions"
+        case .selectNextSession: "app.select_next_session"
+        case .selectPreviousSession: "app.select_previous_session"
+        case .scrollSidebarUp: "app.scroll_sidebar_up"
+        case .scrollSidebarDown: "app.scroll_sidebar_down"
+        case .showPickerActions: "picker.show_actions"
+        case .showPickerMenu: "picker.show_menu"
+        case .changeProject: "picker.change_project"
+        case .showSession: "session_picker.show_session"
+        case .openFloating: "session_picker.open_floating"
+        case .chooseProject: "project_picker.choose_project"
+        case .openPromptInNewWorker: "project_picker.open_prompt_in_new_worker"
+        case .openPromptInSource: "project_picker.open_prompt_in_source"
+        case .pickTrackerIssue: "project_picker.pick_tracker_issue"
+        case .openPromptInExistingWorker: "project_picker.open_prompt_in_existing_worker"
+        case .toggleFavorite: "project_picker.toggle_favorite"
+        case .selectParentFolder: "project_picker.select_parent_folder"
+        case .toggleFolder: "project_picker.toggle_folder"
+        case .openFolder: "project_picker.open_folder"
+        case .closeFolder: "project_picker.close_folder"
+        case .copyAbsolutePath: "project_picker.copy_absolute_path"
+        case .copyHomeRelativePath: "project_picker.copy_home_relative_path"
+        case .copyFolderName: "project_picker.copy_folder_name"
+        case .startItemSession: "tracker_picker.start_item_session"
+        case .editItemPrompt: "tracker_picker.edit_item_prompt"
+        case .switchToItemSession: "tracker_picker.switch_to_item_session"
+        case .openPromptInItemWorker: "tracker_picker.open_prompt_in_item_worker"
+        case .openItemPage: "tracker_picker.open_item_page"
+        case .copyItemLink: "tracker_picker.copy_item_link"
+        case .openItemBoardPage: "tracker_picker.open_item_board_page"
+        case .copyItemBoardLink: "tracker_picker.copy_item_board_link"
+        case .openTrackerPromptInNewWorker: "tracker_picker.open_prompt_in_new_worker"
+        case .selectNextTab: "tracker_picker.select_next_tab"
+        case .selectPreviousTab: "tracker_picker.select_previous_tab"
+        case .openPromptInWorker: "worker_picker.open_prompt"
+        case .runCommand: "command_palette.run_command"
+        case .runSessionAction: "session_action_picker.run_action"
+        case .openModels: "prompt.open_models"
+        case .openGates: "prompt.open_gates"
+        case .changeModel: "prompt.change_model"
+        case .changeThinking: "prompt.change_thinking"
+        case .changeCheckout: "new_session_prompt.change_checkout"
+        case .changeRuntime: "new_session_prompt.change_runtime"
+        case .attachImages: "prompt.attach_images"
+        case .selectImages: "prompt.select_images"
+        case .sendOrSteer: "prompt.send_or_steer"
+        case .sendOrFollowUp: "prompt.send_or_follow_up"
+        case .insertNewline: "prompt.insert_newline"
+        case .editLastQueued: "prompt.edit_last_queued"
+        case .cancelEdit: "prompt.cancel_edit"
+        case .scrollLineUp: "conversation.scroll_line_up"
+        case .scrollLineDown: "conversation.scroll_line_down"
+        case .scrollLinesUp: "conversation.scroll_lines_up"
+        case .scrollLinesDown: "conversation.scroll_lines_down"
+        case .scrollToBottom: "conversation.scroll_to_bottom"
+        case .scrollToFirstResponse: "conversation.scroll_to_first_response"
+        case .scrollToLastResponse: "conversation.scroll_to_last_response"
+        case .answerQuestion: "conversation.answer_question"
+        case .selectNextQuestionRow: "question.select_next_row"
+        case .selectPreviousQuestionRow: "question.select_previous_row"
+        case .selectNextQuestionField: "question.select_next_field"
+        case .selectPreviousQuestionField: "question.select_previous_field"
+        case .refuseQuestion: "question.refuse"
+        case .goBackInQuestion: "question.go_back"
+        case .flipQuestionSwitch: "question.flip_switch"
+        case .toggleQuestionDetails: "question.toggle_details"
+        case .scrollQuestionUp: "question.scroll_up"
+        case .scrollQuestionDown: "question.scroll_down"
+        case .chooseQuestionRow: "question_rows.choose"
+        case .toggleQuestionRow: "question_rows.toggle"
+        case .stepIntoQuestionRow: "question_rows.step_in"
+        case .stepOutOfQuestionRow: "question_rows.step_out"
+        case .chooseQuestionRow1: "question_rows.choose_1"
+        case .chooseQuestionRow2: "question_rows.choose_2"
+        case .chooseQuestionRow3: "question_rows.choose_3"
+        case .chooseQuestionRow4: "question_rows.choose_4"
+        case .chooseQuestionRow5: "question_rows.choose_5"
+        case .chooseQuestionRow6: "question_rows.choose_6"
+        case .chooseQuestionRow7: "question_rows.choose_7"
+        case .chooseQuestionRow8: "question_rows.choose_8"
+        case .chooseQuestionRow9: "question_rows.choose_9"
+        case .closeDiagram: "diagram.close"
+        case .toggleDiagramView: "diagram.toggle_view"
+        case .copyDiagram: "diagram.copy"
+        case .closeFile: "explorer.close"
+        case .toggleFileView: "explorer.toggle_view"
+        case .toggleDiffLayout: "explorer.toggle_diff_layout"
+        case .showMoreContext: "explorer.show_more_context"
+        case .showLessContext: "explorer.show_less_context"
+        case .scrollFileUp: "explorer.scroll_lines_up"
+        case .scrollFileDown: "explorer.scroll_lines_down"
+        case .copyFile: "explorer.copy"
+        case .closeChanges: "changes.close"
+        case .scrollChangesUp: "changes.scroll_lines_up"
+        case .scrollChangesDown: "changes.scroll_lines_down"
+        case .copyChanges: "changes.copy"
+        case .openFloatingInWindow: "floating_panel.open_in_window"
+        case .flagSessionAs(let key): Self.flagPrefix + key
+        }
+    }
+
+    public init?(rawValue: String) {
+        if rawValue.hasPrefix(Self.flagPrefix), rawValue != Self.flagPrefix {
+            self = .flagSessionAs(String(rawValue.dropFirst(Self.flagPrefix.count)))
+        } else if let action = Self.byName[rawValue] {
+            self = action
+        } else {
+            return nil
+        }
+    }
+
+    private static let flagPrefix = "app.flag_session_as."
+    private static let byName = Dictionary(uniqueKeysWithValues: builtIn.map { ($0.rawValue, $0) })
+
     public var id: Self { self }
 
+    /// Its title, a kind of flag's by the kind's name; one that's gone, by its key.
+    public func title(_ flags: [SessionFlagKind]) -> String {
+        guard case .flagSessionAs(let key) = self, let kind = flags.first(where: { $0.key == key }) else {
+            return title
+        }
+        return "Flag as \(kind.name)\u{2026}"
+    }
+
+    /// Its title where no kind of flag's action can be; elsewhere `title(_:)`.
     public var title: String {
         switch self {
         case .startSession: "New Session"
@@ -456,6 +650,9 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .changeProject: "Change Project…"
         case .renameSession: "Rename Session"
         case .markSessionUnread: "Mark as Unread"
+        case .flagSession: "Flag Session\u{2026}"
+        case .clearSessionFlag: "Clear Flag"
+        case .flagSessionAs(let key): "Flag as \(key)\u{2026}"
         case .stopSession: "Stop Session"
         case .restartSession: "Restart Session"
         case .compactContext: "Compact Context"
@@ -465,8 +662,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .openAssistant: "Assistant"
         case .openProjectChat: "Project's Chat"
         case .openWorkstreamChat: "Workstream Chat"
-        case .switchFloatingChat: "Switch Chat…"
-        case .openFloatingChatInWindow: "Open in Window"
+        case .openFloatingInWindow: "Open in Window"
         case .refreshCredentials: "Refresh Credentials…"
         case .openFiles: "Files"
         case .openChanges: "Changes"
@@ -480,6 +676,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .showPickerActions: "Show Actions"
         case .showPickerMenu: "Show Menu"
         case .showSession: "Show Session"
+        case .openFloating: "Open Floating"
         case .chooseProject: "Choose Project"
         case .openPromptInNewWorker: "Empty Prompt in New Worker"
         case .openPromptInSource: "Empty Prompt in Source"
@@ -584,17 +781,18 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
     /// Where it applies; elsewhere it isn't offered, bound, or shown.
     public var devices: Set<ClientDevice> {
         switch self {
-        case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
+        case .flagSession, .flagSessionAs, .clearSessionFlag, .startSession, .startSessionInCurrentProject,
+            .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
             .renameSession, .markSessionUnread, .stopSession, .restartSession, .compactContext,
             .clearContext, .editChatMemory, .openFloatingChat,
             .openAssistant,
-            .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
+            .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
-            .showSession, .chooseProject,
+            .showSession, .openFloating, .chooseProject,
             .openPromptInNewWorker,
             .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
             .selectParentFolder,
@@ -635,17 +833,18 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .startItemSession, .editItemPrompt: [.new]
         case .switchToItemSession, .openPromptInItemWorker: [.started]
         case .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink: [.new, .started]
-        case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
+        case .flagSession, .flagSessionAs, .clearSessionFlag, .startSession, .startSessionInCurrentProject,
+            .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
             .renameSession, .markSessionUnread, .stopSession, .restartSession, .compactContext,
             .clearContext, .editChatMemory, .openFloatingChat,
             .openAssistant,
-            .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
+            .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
-            .showSession, .openTrackerPromptInNewWorker,
+            .showSession, .openFloating, .openTrackerPromptInNewWorker,
             .selectNextTab,
             .selectPreviousTab, .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel,
             .changeThinking,
@@ -677,7 +876,7 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         case .selectParentFolder: .move(.selectFolder)
         case .selectNextTab: .move(.nextTab)
         case .selectPreviousTab: .move(.previousTab)
-        case .changeProject, .showSession, .chooseProject, .openPromptInNewWorker, .openPromptInSource,
+        case .changeProject, .showSession, .openFloating, .chooseProject, .openPromptInNewWorker, .openPromptInSource,
             .pickTrackerIssue,
             .openPromptInExistingWorker, .toggleFavorite, .toggleFolder, .copyAbsolutePath,
             .copyHomeRelativePath,
@@ -686,13 +885,14 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker, .openPromptInWorker, .runCommand,
             .runSessionAction:
             .entry
-        case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
+        case .flagSession, .flagSessionAs, .clearSessionFlag, .startSession, .startSessionInCurrentProject,
+            .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .renameSession,
             .markSessionUnread, .stopSession, .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant,
             .openProjectChat,
-            .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow, .refreshCredentials,
+            .openWorkstreamChat, .openFloatingInWindow, .refreshCredentials,
             .openCommandPalette,
             .switchSession, .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
@@ -724,17 +924,18 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
             .selectPreviousTab, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
             .scrollQuestionUp, .scrollQuestionDown:
             true
-        case .startSession, .startSessionInCurrentProject, .startSessionFromTracker,
+        case .flagSession, .flagSessionAs, .clearSessionFlag, .startSession, .startSessionInCurrentProject,
+            .startSessionFromTracker,
             .startSessionFromTrackerInCurrentProject,
             .changeProject,
             .renameSession, .markSessionUnread, .stopSession, .restartSession, .compactContext,
             .clearContext, .editChatMemory, .openFloatingChat,
             .openAssistant,
-            .openProjectChat, .openWorkstreamChat, .switchFloatingChat, .openFloatingChatInWindow,
+            .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
             .openCommandPalette, .switchSession, .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
-            .showSession, .chooseProject,
+            .showSession, .openFloating, .chooseProject,
             .openPromptInNewWorker,
             .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker, .toggleFavorite,
             .toggleFolder, .copyAbsolutePath,
@@ -756,9 +957,11 @@ public enum AppAction: String, CaseIterable, Sendable, Hashable, Identifiable {
         }
     }
 
-    /// The actions that can run with `path` as the focus path, on `device`, in list order.
-    public static func available(on path: [KeymapContext], device: ClientDevice) -> [AppAction] {
-        allCases.filter { $0.devices.contains(device) && path.contains($0.context) }
+    /// The actions that can run with `path` as the focus path, on `device`, with these kinds of flags, in list order.
+    public static func available(
+        on path: [KeymapContext], device: ClientDevice, flags: [SessionFlagKind] = []
+    ) -> [AppAction] {
+        all(flags: flags).filter { $0.devices.contains(device) && path.contains($0.context) }
     }
 }
 

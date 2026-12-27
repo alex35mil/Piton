@@ -21,18 +21,11 @@ struct SettingReachMenu: View {
     var body: some View {
         let reach = SettingReach(setting, on: ClientDevice.current)
         if reach.options.isEmpty && reach.elsewhere.isEmpty {
-            icon(reach.current)
-                .accessibilityElement()
-                .accessibilityLabel("Applies to: \(Self.name(reach.current))")
-                .accessibilityHint(Self.nothingSet)
-                // On touch, which has no hover, a tap shows it.
-                .pitonTooltip(Self.nothingSet, tap: .containerClicks)
+            icon(reach.current).nothingSetReach()
         } else {
             button(reach)
         }
     }
-
-    private static let nothingSet = "Default value. Change it to choose where it applies."
 
     private func icon(_ source: SettingReach.Source) -> some View {
         Group {
@@ -52,11 +45,14 @@ struct SettingReachMenu: View {
         .contentShape(Rectangle())
     }
 
+    /// The dot of a value nothing sets, against the other icons.
+    static let unsetScale: CGFloat = 0.35
+
     /// A small dot while nothing sets the value: quiet, and nothing to press.
     private func size(_ source: SettingReach.Source) -> CGFloat {
         let points = theme.typography.points(.settings(.text))
         return switch source {
-        case .unset: points * 0.35
+        case .unset: points * Self.unsetScale
         case .file, .section: points
         }
     }
@@ -240,6 +236,18 @@ struct SettingReachSections: View {
     }
 }
 
+extension View {
+    /// The scope column's mark for a value no file sets: what it says, for VoiceOver and in its tooltip.
+    fileprivate func nothingSetReach() -> some View {
+        let nothingSet = "Default value. Change it to choose where it applies."
+        return accessibilityElement()
+            .accessibilityLabel("Applies to: \(SettingReachMenu.name(.unset))")
+            .accessibilityHint(nothingSet)
+            // On touch, which has no hover, a tap shows it.
+            .pitonTooltip(nothingSet, tap: .containerClicks)
+    }
+}
+
 extension SettingRowScope where Icon == SettingReachMenu {
     /// A setting's scope: its icon's menu on a row, its sections on its page, when a file sets a value to move or
     /// remove.
@@ -279,30 +287,46 @@ private struct EntryReachSections: View {
 }
 
 extension SettingRowScope where Icon == EntryReachMenu {
-    /// An entry's scope: its icon's menu on a row, its choices on its page.
+    /// An entry's scope: its icon's menu on a row, its choices on its page. No `placement`: a default entry no file sets.
     @MainActor init(
-        entry title: String, placement: SettingPlacement, move: @escaping (SettingPlacement) -> (() -> Void)?
+        entry title: String, placement: SettingPlacement?, move: @escaping (SettingPlacement) -> (() -> Void)?
     ) {
         self.init(
             icon: { EntryReachMenu(title: title, placement: placement, move: move) },
-            sections: { AnyView(EntryReachSections(placement: placement, move: move)) })
+            sections: placement.map { placement in
+                { AnyView(EntryReachSections(placement: placement, move: move)) }
+            })
     }
 }
 
 /// One entry's scope at the end of its row, for a setting whose entries each keep their own file: Shared (a filled card)
-/// or Local (an outlined one), and a menu to move the entry to the other file. `move` is nil when it can't move (the
+/// or Local (an outlined one), and a menu to move the entry to the other file; the dot of a default no file sets. `move` is nil when it can't move (the
 /// other file has the same entry).
 struct EntryReachMenu: View {
     let title: String
-    let placement: SettingPlacement
+    let placement: SettingPlacement?
     let move: (SettingPlacement) -> (() -> Void)?
     @State private var frame: CGRect = .zero
     @Environment(\.theme) private var theme
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
+        if let placement {
+            button(placement)
+        } else {
+            SettingReachMenu.symbol(.unset).view(
+                size: theme.typography.points(.settings(.text)) * SettingReachMenu.unsetScale
+            )
+            .foregroundStyle(theme.dim)
+            .frame(width: PitonSettingRow<EmptyView, EmptyView>.scopeWidth, height: 24)
+            .contentShape(Rectangle())
+            .nothingSetReach()
+        }
+    }
+
+    private func button(_ placement: SettingPlacement) -> some View {
         let source = SettingReach.Source.file(placement)
-        Button(action: show) {
+        return Button(action: show) {
             SettingReachMenu.symbol(source).view(size: theme.typography.points(.settings(.text)))
                 .foregroundStyle(placement == .local ? theme.warning.fg : theme.dim)
                 .frame(width: PitonSettingRow<EmptyView, EmptyView>.scopeWidth, height: 24)

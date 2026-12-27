@@ -274,14 +274,11 @@ describe("start_task", () => {
             arguments: { method: "create", ...repository, title: "Issue 4", body: "Request 4." },
             response: text({ id: "1004", url: "https://github.com/example/project/issues/4" }),
         }
-        // A new issue isn't on the board and the create set its assignee: only the hierarchy and comments.
-        const asked = await start(cwd, { reads: { issue, created } })
-        assert.ok(asked.state === "readRequired", JSON.stringify(asked))
-        assert.deepEqual(
-            asked.reads.map((read) => read.as),
-            ["hierarchy", "comments"],
-        )
-        const reads = { issue, created, hierarchy: githubReads({ number: 4 }).hierarchy, comments: comments(4) }
+        // The create says all there is to know about a new issue, its parent included: no read is asked for.
+        const reads = { issue, created }
+        const asked = await start(cwd, { reads })
+        assert.ok(asked.state === "intakeRequired", JSON.stringify(asked))
+        assert.equal(asked.facts.route, "standalone")
         // An unconfigured Priority creates nothing either.
         await assert.rejects(start(cwd, { reads, intake: { ...intake, priority: "Someday" } }), /Someday/)
         assert.equal(fs.existsSync(path.join(cwd, ".piton/.local/tasks")), false)
@@ -304,6 +301,58 @@ describe("start_task", () => {
         // A create for another issue isn't this issue's.
         const other = { ...created, response: text({ url: "https://github.com/example/project/issues/9" }) }
         await assert.rejects(start(cwd, { reads: { issue, created: other } }), /different issue/)
+    })
+
+    it("takes a new GitHub issue's parent from its create", async () => {
+        const cwd = repo()
+        const { issue, parent } = githubReads({
+            number: 5,
+            parent: 9,
+            parentLabels: [],
+            labels: [kindLabelNames.chore],
+        })
+        const created = {
+            tool: "mcp__github__issue_write",
+            arguments: { method: "create", ...repository, title: "Issue 5", parent_issue_number: 9 },
+            response: text({ url: "https://github.com/example/project/issues/5" }),
+        }
+        const asked = await start(cwd, { reads: { issue, created } })
+        assert.ok(asked.state === "readRequired", JSON.stringify(asked))
+        assert.deepEqual(
+            asked.reads.map((read) => [read.as, read.arguments.method, read.arguments.issue_number]),
+            [["parent", "get", 9]],
+        )
+        // The parent's read needs no hierarchy read with it: the create stands in for that.
+        const next = await start(cwd, { reads: { issue, created, parent } })
+        assert.ok(next.state === "readRequired", JSON.stringify(next))
+        assert.deepEqual(
+            next.reads.map((read) => read.as),
+            ["parentPlan"],
+        )
+    })
+
+    it("asks for a Linear issue's parent with its other reads, new or adopted", async () => {
+        const cwd = repo("linear")
+        const issue = linearReads({ identifier: "ENG-5", parentId: "ENG-9" }).issue
+        const created = {
+            tool: "mcp__linear__save_issue",
+            arguments: { team: "Engineering", title: "Issue ENG-5", parentId: "ENG-9" },
+            response: text({ id: "ENG-5", uuid: "eng-5-uuid" }),
+        }
+        const adopted = await start(cwd, { reads: { issue } })
+        assert.ok(adopted.state === "readRequired", JSON.stringify(adopted))
+        assert.deepEqual(
+            adopted.reads.map((read) => read.as),
+            ["parent", "comments"],
+        )
+        assert.equal(adopted.also?.length, 2, "status and the label facts")
+        const fresh = await start(cwd, { reads: { issue, created } })
+        assert.ok(fresh.state === "readRequired", JSON.stringify(fresh))
+        assert.deepEqual(
+            fresh.reads.map((read) => read.as),
+            ["parent"],
+        )
+        assert.equal(fresh.also?.length, 1, "the label facts")
     })
 
     it("routes by the Project's Status, not the issue's own", async () => {
@@ -617,11 +666,7 @@ describe("start_task", () => {
             response: text({ id: "ENG-5", uuid: "eng-5-uuid" }),
         }
         const newWork = await start(cwd, {
-            reads: {
-                issue: fresh,
-                created,
-                comments: [{ ...listing, arguments: { issueId: "eng-5-uuid", limit: 250 } }],
-            },
+            reads: { issue: fresh, created },
             labels: { catalog: catalogLabels, applied: ["planning", "chore"] },
             status: "In Progress",
             intake: { ...intake, kind: "chore", title: "Issue ENG-5", slug: "issue-eng-5" },

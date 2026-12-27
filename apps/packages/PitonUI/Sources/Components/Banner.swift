@@ -47,7 +47,7 @@ struct PitonBanner: View {
                 .padding(.horizontal, theme.space.m)
                 .padding(.vertical, theme.space.s)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .pitonShape(.s, fill: role.tint(theme), border: color.opacity(0.25))
+                .pitonShape(.s, fill: role.tint(theme), border: .clear)
                 .overlay(alignment: .leading) {
                     Rectangle().fill(color).frame(width: theme.markerWidth)
                 }

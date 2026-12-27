@@ -90,6 +90,179 @@
             #expect(layouts.layout(run, width: 600).height == closed)
         }
 
+        /// A tool run's block opens and closes by a click anywhere on its header, the card's padding included: collapsed,
+        /// the header's and the status line's areas cover the whole card without overlapping; expanded, the header's
+        /// covers all that's above the calls.
+        @Test func aToolRunsPaddingIsClickable() throws {
+            let layouts = layouts()
+            let run = try #require(
+                try rows().first { row in
+                    if case .entry(.tools, _) = row { true } else { false }
+                })
+            let closed = layouts.layout(run, width: 600)
+            let card = CGRect(x: 0, y: 0, width: 600, height: closed.height)
+            let areas = tapAreas(closed.parts)
+            try #require(areas.count == 2)
+            #expect(areas[0].minX == card.minX && areas[0].minY == card.minY && areas[0].width == card.width)
+            #expect(areas[1].minX == card.minX && areas[1].minY == areas[0].maxY && areas[1].width == card.width)
+            #expect(areas[1].maxY == card.maxY)
+
+            let toggle = try #require(folds(closed.parts).first)
+            toggle()
+            let opened = layouts.layout(run, width: 600).parts
+            let calls = try #require(
+                opened.lazy.compactMap { part -> CGRect? in
+                    if case .scroll(_, let frame, _, _) = part { frame } else { nil }
+                }.first)
+            #expect(tapAreas(opened) == [CGRect(x: 0, y: 0, width: 600, height: calls.minY)])
+        }
+
+        /// Calls in an expanded block have a hairline between two when either is open, as far from the text above it as
+        /// from the call below; closed ones have none between them.
+        @Test func anOpenCallIsDividedFromItsNeighbors() throws {
+            let layouts = layouts()
+            let run = try #require(
+                try rows().first { row in
+                    if case .entry(.tools(let run), _) = row { run.calls.count >= 3 } else { false }
+                })
+            func calls() throws -> [PlacedPart] {
+                try #require(
+                    layouts.layout(run, width: 600).parts.lazy.compactMap { part -> [PlacedPart]? in
+                        if case .scroll(_, _, _, let inner) = part { inner } else { nil }
+                    }.first)
+            }
+            func dividers(_ parts: [PlacedPart]) -> [CGRect] {
+                parts.compactMap { if case .rule(_, _, let frame) = $0 { frame } else { nil } }
+            }
+            let toggle = try #require(folds(layouts.layout(run, width: 600).parts).first)
+            toggle()
+            let closed = try calls()
+            #expect(dividers(closed).isEmpty)
+
+            // The second call open: one divider above it and one below.
+            folds(closed)[1]()
+            let one = try calls()
+            let around = dividers(one)
+            try #require(around.count == 2)
+            let card = try #require(
+                one.lazy.compactMap { if case .card(_, _, let frame, _) = $0 { frame } else { nil } }.first)
+            let areas = tapAreas(one)
+            #expect(around[0].minY - areas[0].maxY == style.space.m)
+            #expect(areas[1].minY - around[0].maxY == style.space.m)
+            #expect(around[1].minY == card.maxY)
+
+            // The first opened too: still one divider between them.
+            folds(one)[0]()
+            #expect(dividers(try calls()).count == 2)
+        }
+
+        /// The user's messages, sent and pending, are narrower than the column and end at its trailing edge; the agent's
+        /// text takes the whole width.
+        @Test func theUsersMessagesSitAtTheTrailingEdge() throws {
+            let layouts = layouts()
+            func card(_ row: ConversationRow) throws -> CGRect {
+                try #require(
+                    layouts.layout(row, width: 600).parts.lazy.compactMap {
+                        if case .card(_, _, let frame, _) = $0 { frame } else { nil }
+                    }.first)
+            }
+            let sent = try #require(
+                try rows().first { if case .entry(.user, _) = $0 { true } else { false } })
+            let pending = [Store.Outgoing.Place.conversation, .queue].map { place in
+                ConversationRow.tail(
+                    TailContent(pending: [
+                        PendingMessage(
+                            message: Store.Outgoing(
+                                id: "m", session: LongConversation.session, text: "hi", mode: .followUp, draft: nil,
+                                images: [], place: place),
+                            stage: .unsent, markdown: MarkdownDocument("hi", streaming: false))
+                    ]))
+            }
+            for row in [sent] + pending {
+                let frame = try card(row)
+                #expect(frame.minX == 90 && frame.maxX == 600, "\(row.id): \(frame)")
+            }
+            let agent = try #require(
+                try rows().first { if case .entry(.assistant, _) = $0 { true } else { false } })
+            let text = try #require(texts(layouts.layout(agent, width: 600).parts).first)
+            #expect(text.2.minX == 0 && text.2.width == 600)
+        }
+
+        /// A line's items are centered on its first row of text: an icon beside a message that wraps sits where it does
+        /// beside one that doesn't.
+        @Test func anIconStaysWithTheFirstRowOfAWrappingLabel() throws {
+            let icon = LineItem.symbol("exclamationmark.triangle", size: 14, color: style.text)
+            func line(_ text: String) -> (height: CGFloat, items: [(item: LineItem, frame: CGRect)]) {
+                let label = LineItem.label(
+                    style.line(text, font: style.callout, color: style.text), truncates: true, lines: 50)
+                return RowPlacer(style: style).placeLine([icon, label], width: 200)
+            }
+            let short = line("Retrying")
+            let long = line("Retrying: the upstream server said the request failed, and it will be sent again shortly")
+            #expect(long.height > short.height * 1.5)
+            #expect(long.items[0].frame == short.items[0].frame)
+            #expect(long.items[1].frame.minY == short.items[1].frame.minY)
+            #expect(long.items[1].frame.maxY <= long.height)
+        }
+
+        /// No card in the conversation has an outline, but for a queued message, which has no fill.
+        @Test func onlyAQueuedMessageHasAnOutline() throws {
+            let context = RowContext(
+                store: store, session: LongConversation.session, images: ImageLibrary(store: store))
+            let builder = RowBuilder(style: style, context: context)
+            func looks(_ node: RowNode) -> [CardLook] {
+                RowPlacer(style: style).place(node, row: "row", width: 600).parts.compactMap {
+                    if case .card(_, let look, _, _) = $0 { look } else { nil }
+                }
+            }
+            func pending(_ place: Store.Outgoing.Place) -> RowNode {
+                let message = Store.Outgoing(
+                    id: "m", session: LongConversation.session, text: "hi", mode: .followUp, draft: nil, images: [],
+                    place: place)
+                let pending = PendingMessage(
+                    message: message, stage: .unsent, markdown: MarkdownDocument("hi", streaming: false))
+                return builder.node(.tail(TailContent(pending: [pending])))
+            }
+            let summary = SummaryItem(id: 1, kind: .branch, text: "Went another way.")
+            let nodes =
+                try rows().map(builder.node) + [
+                    builder.banner("Retrying", role: .warning, id: "notice"),
+                    builder.node(.entry(.summary(summary), turnCopy: nil)), pending(.conversation),
+                ]
+            let cards = nodes.flatMap(looks)
+            #expect(!cards.isEmpty)
+            for look in cards { #expect(look.border == nil && look.fill != nil) }
+            for look in looks(pending(.queue)) { #expect(look.border != nil && look.fill == nil) }
+        }
+
+        /// A line's view takes clicks over all its tap's area, its items drawn where the line has them.
+        @Test func aLinesViewCoversItsTapsArea() throws {
+            let context = RowContext(
+                store: store, session: LongConversation.session, images: ImageLibrary(store: store))
+            let style = style
+            let symbol = LineItem.symbol("circle", size: 12, color: style.text)
+            func shown(_ tap: LineTap) -> (view: RowLineView, item: CGRect)? {
+                let node = RowNode.card(
+                    "card", CardLook(fill: style.raised), padding: 12, .line("line", [symbol], tap: tap)
+                )
+                let placed = RowPlacer(style: style).place(node, row: "row", width: 200)
+                let row = MessageRowView()
+                row.frame = CGRect(x: 0, y: 0, width: 200, height: placed.height)
+                row.show(
+                    RowDrawing(
+                        row: .end, parts: placed.parts, leading: 0, style: style, context: context))
+                guard let view = row.subviews.lazy.compactMap({ $0 as? RowLineView }).first,
+                    let item = view.subviews.first
+                else { return nil }
+                return (view, view.convert(item.frame, to: row))
+            }
+            let plain = try #require(shown(LineTap {}))
+            let reaching = try #require(shown(.header(padding: 12, below: 12) {}))
+            #expect(reaching.item == plain.item)
+            #expect(plain.view.hitTest(CGPoint(x: 2, y: 2)) == nil)
+            #expect(reaching.view.hitTest(CGPoint(x: 2, y: 2)) === reaching.view)
+        }
+
         /// A pending message's status follows the prompt box and the link: the tail changes when the link drops (so its
         /// row is drawn again, saying Not sent), and its menu offers Edit only while the box is empty when the menu opens,
         /// not when the row was made.
@@ -281,9 +454,19 @@
         private func folds(_ parts: [PlacedPart]) -> [@MainActor () -> Void] {
             parts.flatMap { part -> [@MainActor () -> Void] in
                 switch part {
-                case .line(_, _, _, let tap, _): tap.map { [$0] } ?? []
+                case .line(_, _, _, let tap, _): tap.map { [$0.action] } ?? []
                 case .scroll(_, _, _, let inner): folds(inner)
                 case .text, .card, .box, .images, .rule, .bar, .button, .tooltip: []
+                }
+            }
+        }
+
+        /// Where the row's own lines take clicks, in order; a scroll box's content is in its own space.
+        private func tapAreas(_ parts: [PlacedPart]) -> [CGRect] {
+            parts.compactMap { part in
+                switch part {
+                case .line(_, _, _, let tap, _): tap?.frame
+                case .text, .card, .box, .scroll, .images, .rule, .bar, .button, .tooltip: nil
                 }
             }
         }

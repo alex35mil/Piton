@@ -16,8 +16,8 @@ enum BadgeForm {
     case off
 }
 
-/// A short label in a role's color on its tint: `host`, `sandbox`, a tracker reference, `draft`, a branch. `size` is its
-/// text's size: the label size by default; a badge that is a row's name (a preset in Settings) takes the row's.
+/// A short label in a role's color on its tint: `host`, `sandbox`, a tracker reference, `draft`, a branch.
+/// `color` is its own in place of its role's (a flag's). `size` is its text's size: the label size by default; a badge that is a row's name (a preset in Settings) takes the row's.
 struct PitonBadge: View {
     let text: String
     var role: Role = .quiet
@@ -27,11 +27,12 @@ struct PitonBadge: View {
     var form: BadgeForm = .filled
     /// Its symbol's own color (a warning mark in a quiet badge); none, the text's.
     var symbolTint: Color?
+    var color: Color?
     @Environment(\.theme) private var theme
 
     init(
         _ text: String, role: Role = .quiet, systemImage: String? = nil, lettering: BadgeLettering = .label,
-        size: TextSize = .label, form: BadgeForm = .filled, symbolTint: Color? = nil
+        size: TextSize = .label, form: BadgeForm = .filled, symbolTint: Color? = nil, color: Color? = nil
     ) {
         self.text = text
         self.role = role
@@ -40,6 +41,7 @@ struct PitonBadge: View {
         self.size = size
         self.form = form
         self.symbolTint = symbolTint
+        self.color = color
     }
 
     var body: some View {
@@ -67,14 +69,14 @@ struct PitonBadge: View {
 
     private var textColor: Color {
         switch form {
-        case .filled: role.colors(theme).fg
+        case .filled: color ?? role.colors(theme).fg
         case .off: theme.dim
         }
     }
 
     private var fill: Color {
         switch form {
-        case .filled: role.tint(theme)
+        case .filled: color?.opacity(theme.number("tint.opacity")) ?? role.tint(theme)
         case .off: .clear
         }
     }

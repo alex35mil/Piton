@@ -36,6 +36,8 @@ public struct PickerItem: Identifiable {
     public let id: String
     public let title: String
     public var subtitle: String?
+    /// The subtitle ends with words, whose start matters most: too long, it's cut at its end, not in its middle as a path.
+    public var subtitleIsProse: Bool
     public var systemImage: String?
     public var accessories: [PickerAccessory]
     public var keywords: [String]
@@ -48,7 +50,7 @@ public struct PickerItem: Identifiable {
     public var kind: PickerRowKind?
 
     public init(
-        id: String, title: String, subtitle: String? = nil, systemImage: String? = nil,
+        id: String, title: String, subtitle: String? = nil, subtitleIsProse: Bool = false, systemImage: String? = nil,
         accessories: [PickerAccessory] = [], keywords: [String] = [], kind: PickerRowKind? = nil,
         actions: [PickerAction], tree: PickerTreePlace? = nil, visibility: PickerVisibility = .always
     ) {
@@ -57,6 +59,7 @@ public struct PickerItem: Identifiable {
         self.id = id
         self.title = title
         self.subtitle = subtitle
+        self.subtitleIsProse = subtitleIsProse
         self.systemImage = systemImage
         self.accessories = accessories
         self.keywords = keywords
@@ -102,6 +105,8 @@ public enum PickerAccessory: Hashable, Sendable {
     case keys(KeySequence)
     /// The bell of a session or chat where something happened the user hasn't seen.
     case unread
+    /// The symbol of a session's or chat's flag.
+    case flag(SessionFlag)
 }
 
 /// A badge's color: the theme's roles.

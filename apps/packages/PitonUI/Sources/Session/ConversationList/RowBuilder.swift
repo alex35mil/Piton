@@ -51,6 +51,12 @@ struct RowBuilder {
         stamp.map { .label(style.line(MessageTime.header($0, now: .now), font: style.label, color: style.dim)) }
     }
 
+    /// Where a message of the user's sits, sent, pending, or queued: a little narrower than the column, against its
+    /// trailing edge.
+    func userSide(_ card: RowNode) -> RowNode {
+        .trailing(card, share: 0.85)
+    }
+
     /// The card a user's message is: sent, or pending (dimmed, its status in the header, its menu).
     func userCard(
         header: [LineItem], markdown: MarkdownDocument?, tone: MarkdownStyle.Tone, refusal: String?,
@@ -71,16 +77,15 @@ struct RowBuilder {
                 images.isEmpty ? nil : .images("\(key).images", images),
             ], spacing: 6)
         let look = CardLook(
-            fill: accent.withAlphaComponent(fill), border: accent.withAlphaComponent(0.45), marker: accent,
-            menu: menu, hover: true)
-        return .card(key, look, padding: style.space.m, content)
+            fill: accent.withAlphaComponent(fill), marker: accent, menu: menu, hover: true)
+        return userSide(.card(key, look, padding: style.space.m, content))
     }
 
     /// A message in the conversation as a row (`PitonBanner` `.row`).
     func banner(_ message: String, role: Role, id: String) -> RowNode {
         let color = style.color(role)
         let icon = BannerMeasure.icon(style)
-        var look = CardLook(fill: style.tint(role), border: color.withAlphaComponent(0.25), marker: nil)
+        var look = CardLook(fill: style.tint(role))
         look.squareLeading = true
         return .card(
             id, look, padding: 0,

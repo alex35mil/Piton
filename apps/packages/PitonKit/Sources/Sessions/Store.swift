@@ -58,7 +58,7 @@ public final class Store {
     /// Every session the host keeps, in any state but archived.
     public internal(set) var sessions: [SessionEntry] = []
     /// The drafts of sessions not created yet, newest first.
-    public private(set) var drafts: [Draft] = []
+    public internal(set) var drafts: [Draft] = []
     /// Sessions under their Epic or parent Task, as the daemon groups them.
     public private(set) var sessionGroups: [SessionGroup] = []
     /// The chats: the app's first, then by name, as the daemon lists them.
@@ -81,7 +81,7 @@ public final class Store {
     public var keymap: Keymap { Keymap(file: keymapBlocks, device: device) }
     /// Models of watched sessions, and of the last few shown before them (`kept`), by key. A kept session's model is what
     /// it was when it stopped being watched: watching it again shows it at once and catches it up.
-    public private(set) var models: [SessionKey: SessionModel] = [:]
+    public internal(set) var models: [SessionKey: SessionModel] = [:]
     /// The model names loaded lists have given, while the app runs: what a model select shows before its list loads.
     public private(set) var modelNames = ModelNames()
     /// The sessions no longer watched whose models stay, most recent last.
@@ -1338,8 +1338,8 @@ public final class Store {
         chats.first { $0.session?.key == key }
     }
 
-    /// What's on screen, for the floating chat.
-    public enum FloatingFocus: Sendable, Hashable {
+    /// What the window shows, for the chats around it.
+    public enum ChatFocus: Sendable, Hashable {
         case chat(ChatID)
         case session(SessionKey)
         /// A session not created yet: its project.
@@ -1350,14 +1350,14 @@ public final class Store {
     /// The chats around what's on screen, nearest first, one level up from it: for a session, its parent Task's or Epic's
     /// chat (the nearest group it's in); for a parent Task's chat, its Epic's; then the project's, then the app's. A chat
     /// on screen is never one of them (it's already shown): from a project's chat only the app's is around, from the
-    /// app's none. The others follow, as the list has them.
-    public func floatingTargets(for focus: FloatingFocus) -> (around: [ChatEntry], others: [ChatEntry]) {
-        Self.floatingTargets(for: focus, chats: chats, groups: sessionGroups, project: { self.entry($0)?.project })
+    /// app's none.
+    func chatsAround(_ focus: ChatFocus) -> [ChatEntry] {
+        Self.chatsAround(focus, chats: chats, groups: sessionGroups, project: { self.entry($0)?.project })
     }
 
-    nonisolated static func floatingTargets(
-        for focus: FloatingFocus, chats: [ChatEntry], groups: [SessionGroup], project projectOf: (SessionKey) -> String?
-    ) -> (around: [ChatEntry], others: [ChatEntry]) {
+    nonisolated static func chatsAround(
+        _ focus: ChatFocus, chats: [ChatEntry], groups: [SessionGroup], project projectOf: (SessionKey) -> String?
+    ) -> [ChatEntry] {
         var around: [ChatEntry] = []
         func add(_ chat: ChatEntry?) {
             if let chat, !around.contains(where: { $0.chat == chat.chat }) { around.append(chat) }
@@ -1379,24 +1379,21 @@ public final class Store {
             break
         }
         add(chats.first { $0.scope == .app })
-        let shown: ChatID? =
-            switch focus {
-            case .chat(let id): id
-            case .session, .project, .nothing: nil
-            }
-        around.removeAll { $0.chat == shown }
-        let others = chats.filter { chat in chat.chat != shown && !around.contains { $0.chat == chat.chat } }
-        return (around, others)
+        switch focus {
+        case .chat(let shown): around.removeAll { $0.chat == shown }
+        case .session, .project, .nothing: break
+        }
+        return around
     }
 
     /// The project whose chat Project's Chat opens for what's on screen: a session's, a chat's (an Epic's chat runs in its
     /// project), or a new session's. None over the Assistant or the project's own chat, or with nothing on screen.
-    public func projectChatSource(for focus: FloatingFocus) -> String? {
+    public func projectChatSource(for focus: ChatFocus) -> String? {
         Self.projectChatSource(for: focus, chats: chats, project: { self.entry($0)?.project })
     }
 
     nonisolated static func projectChatSource(
-        for focus: FloatingFocus, chats: [ChatEntry], project projectOf: (SessionKey) -> String?
+        for focus: ChatFocus, chats: [ChatEntry], project projectOf: (SessionKey) -> String?
     ) -> String? {
         switch focus {
         case .chat(let id):
@@ -1413,11 +1410,11 @@ public final class Store {
 
     /// The chat of the Epic or parent Task holding what's on screen: a session's nearest group's, or, for a parent Task's
     /// chat, its Epic's. None when nothing holds it.
-    public func parentChat(for focus: FloatingFocus) -> ChatID? {
+    public func parentChat(for focus: ChatFocus) -> ChatID? {
         Self.parentChat(for: focus, groups: sessionGroups)
     }
 
-    nonisolated static func parentChat(for focus: FloatingFocus, groups: [SessionGroup]) -> ChatID? {
+    nonisolated static func parentChat(for focus: ChatFocus, groups: [SessionGroup]) -> ChatID? {
         switch focus {
         case .chat(let id): groups.lazy.compactMap { $0.headChat(around: id) }.first
         case .session(let key): groups.lazy.compactMap { $0.headChat(holding: key) }.first
@@ -1425,13 +1422,13 @@ public final class Store {
         }
     }
 
-    /// The chat the floating chat opens on: the first chat around what's on screen. Over a chat, none when nothing is
-    /// above it (the app's); elsewhere the list's first when nothing is around.
-    public func floatingChat(for focus: FloatingFocus) -> ChatID? {
-        let (around, others) = floatingTargets(for: focus)
+    /// The chat Floating Chat opens: the first chat around what the window shows. Over a chat, none when nothing is above
+    /// it (the app's); elsewhere the list's first when nothing is around.
+    public func floatingChat(for focus: ChatFocus) -> ChatID? {
+        let nearest = chatsAround(focus).first?.chat
         switch focus {
-        case .chat: return around.first?.chat
-        case .session, .project, .nothing: return around.first?.chat ?? others.first?.chat
+        case .chat: return nearest
+        case .session, .project, .nothing: return nearest ?? chats.first?.chat
         }
     }
 
@@ -1531,6 +1528,30 @@ public final class Store {
         try await require().markUnread(session)
     }
 
+    /// The kinds of flags a session can have, in the order they're offered; none until the host's state is here.
+    public var flagKinds: [SessionFlagKind] { daemon?.sessionFlags ?? [] }
+
+    /// Flags a session with the kind of that key, or changes its flag: it stays until it's cleared. An empty note is none.
+    public func flag(_ session: SessionKey, kind: String, note: String) async throws {
+        try await require().flag(session, kind: kind, note: note)
+    }
+
+    public func clearFlag(_ session: SessionKey) async throws {
+        try await require().clearFlag(session)
+    }
+
+    /// Every session with this kind of flag gets another one, or none.
+    public func replaceFlag(_ kind: String, with: String?) async throws {
+        try await require().replaceFlag(kind, with: with)
+    }
+
+    /// How many listed sessions and chats have this kind of flag.
+    public func flagged(_ kind: String) -> Int {
+        let own = sessions.filter { $0.flag?.key == kind }.map(\.key)
+        let chats = chats.filter { $0.flag?.key == kind }.compactMap { $0.session?.key }
+        return Set(own + chats).count
+    }
+
     /// The models a session can use, and what it starts with. Throws when the host can't list them.
     public func models(for target: ModelsFor) async throws -> ModelList {
         let list = try await read { try await $0.models(for: target) }
@@ -1579,6 +1600,11 @@ public final class Store {
     /// Keeps a worker whose deletion failed: its sessions are as they were, stopped.
     public func keepWorker(_ path: String) async throws {
         try await require().keepWorker(path)
+    }
+
+    /// Tries again to remove what's left of a deleted worker's files: the session list shows how it goes on.
+    public func clearWorker(_ path: String) async throws {
+        try await require().clearWorker(path)
     }
 
     /// Favorites and recent projects. Throws when the daemon refuses or isn't connected.
@@ -1878,6 +1904,7 @@ public final class Store {
             for key in Array(watched) + kept.sessions where !live.contains(key) {
                 forget(key)
             }
+            diagnostics.record("list.applied \(Diagnostics.summary(list))")
         case .session(let model):
             guard watchers[model.session] != nil else { return }
             if models[model.session] == nil {
@@ -1919,12 +1946,12 @@ public final class Store {
         (a.createdAt, a.key) > (b.createdAt, b.key)
     }
 
-    /// The session picker's rows (⌘T): the unread sessions and chats first, then the rest. Both in the same order: the
-    /// live sessions and chats needing input, the drafts of sessions not created yet, then the working and the idle
-    /// ones, then the chats that aren't running, then those never used; within each group, the latest activity first (a
-    /// live session's last status change, a draft's last edit, a chat's last message). Sessions on their way out
-    /// (stopping) or not running (creating, failed, stopped) aren't offered: the sidebar has them. Every chat is: it's
-    /// always there.
+    /// The session picker's rows (⌘T): the unread sessions and chats first, then those with a flag of high priority,
+    /// then the rest, then those with one of low priority (`FlagPriority`). All in the same order: the live sessions and chats needing input, the drafts of sessions not created yet, then the working
+    /// and the idle ones, then the chats and flagged sessions that aren't running, then the chats never used; within each
+    /// group, the latest activity first (a live session's last status change, a draft's last edit, a chat's or a session's
+    /// last message). Sessions on their way out (stopping) or not running (creating, failed, stopped) aren't offered
+    /// unless they're flagged: the sidebar has them. Every chat is: it's always there.
     public var switchable: [Switchable] {
         Self.switchable(sessions, drafts: drafts, chats: chats)
     }
@@ -1933,10 +1960,11 @@ public final class Store {
         _ sessions: [SessionEntry], drafts: [Draft], chats: [ChatEntry] = []
     ) -> [Switchable] {
         let live = sessions.compactMap { session -> Switchable? in
-            guard let live = session.live else { return nil }
+            let flagged = session.flag == nil ? nil : Switchable.flagged(session)
+            guard let live = session.live else { return flagged }
             switch live.status {
             case .needsInput, .working, .idle: return .session(session, live)
-            case .stopping: return nil
+            case .stopping: return flagged
             }
         }
         let drafted = drafts.compactMap { draft -> Switchable? in
@@ -1947,7 +1975,7 @@ public final class Store {
         }
         let chatted = chats.map(Switchable.chat)
         return (live + drafted + chatted).sorted { a, b in
-            if a.unread != b.unread { return a.unread }
+            if a.marked != b.marked { return a.marked < b.marked }
             return a.group != b.group ? a.group < b.group : (a.activeAt, a.id) > (b.activeAt, b.id)
         }
     }
@@ -1980,8 +2008,8 @@ public final class Store {
         }
         let chatsByID = Dictionary(uniqueKeysWithValues: chats.map { ($0.chat, $0) })
         let favorites = projectChats.filter { $0.value.favorite }.keys
-        // An unread chat shows its project, so what the app's icon counts can be found.
-        let unread = chats.filter(\.unread).compactMap(\.scope.project)
+        // An unread chat shows its project, so what the app's icon counts can be found; so does a flagged one.
+        let marked = chats.filter { $0.unread || $0.flag != nil }.compactMap(\.scope.project)
         // A parent's chat's session isn't among `sessions`: an Epic started where nothing else runs lists its project.
         let parents = chats.compactMap { chat -> String? in
             switch chat.scope {
@@ -1989,7 +2017,7 @@ public final class Store {
             case .app, .project: nil
             }
         }
-        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(unread).union(parents)
+        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(marked).union(parents)
         let groups = paths.map { path in
             let all = (byProject[path] ?? []).sorted(by: order)
             let threads = all.filter { $0.kind == .thread }
@@ -2039,15 +2067,18 @@ struct KeptSessions: Sendable, Equatable {
     }
 }
 
-/// A row of the session picker (⌘T): a live session, a draft of a session not created yet, or a chat.
+/// A row of the session picker (⌘T): a live session, a flagged one that isn't, a draft of a session not created yet, or a
+/// chat.
 public enum Switchable: Sendable, Hashable, Identifiable {
     case session(SessionEntry, LiveSession)
+    /// A flagged session that isn't running: the user meant to come back to it.
+    case flagged(SessionEntry)
     case draft(Draft, project: String)
     case chat(ChatEntry)
 
     public var id: String {
         switch self {
-        case .session(let session, _): "session:\(session.key)"
+        case .session(let session, _), .flagged(let session): "session:\(session.key)"
         case .draft(let draft, _): "draft:\(draft.key)"
         case .chat(let chat): "chat:\(chat.chat)"
         }
@@ -2056,23 +2087,43 @@ public enum Switchable: Sendable, Hashable, Identifiable {
     /// Its project's source checkout; nil for the Assistant.
     public var project: String? {
         switch self {
-        case .session(let session, _): session.project
+        case .session(let session, _), .flagged(let session): session.project
         case .draft(_, let project): project
         case .chat(let chat): chat.scope.project
         }
     }
 
     /// Whether something happened in it the user hasn't seen: listed before everything seen. A draft is the user's own.
-    var unread: Bool {
+    public var unread: Bool {
         switch self {
-        case .session(let session, _): session.unread
+        case .session(let session, _), .flagged(let session): session.unread
         case .draft: false
         case .chat(let chat): chat.unread
         }
     }
 
-    /// Its group in the picker, among the unread or the rest: needing input, drafts (waiting on the user to send them),
-    /// working, idle, then chats that aren't running, then chats never used.
+    /// The user's flag on it. A draft has none.
+    public var flag: SessionFlag? {
+        switch self {
+        case .session(let session, _), .flagged(let session): session.flag
+        case .draft: nil
+        case .chat(let chat): chat.flag
+        }
+    }
+
+    /// Where the user's marks put it: the unread first, whatever their flag, then by the flag's priority. One without a
+    /// flag, or whose flag's kind is gone, is as one of normal priority.
+    var marked: Int {
+        if unread { return 0 }
+        return switch flag?.kind?.priority ?? .normal {
+        case .high: 1
+        case .normal: 2
+        case .low: 3
+        }
+    }
+
+    /// Its group in the picker, among those marked as it is: needing input, drafts (waiting on the user to
+    /// send them), working, idle, then chats and flagged sessions that aren't running, then chats never used.
     var group: Int {
         func of(_ status: SessionStatus) -> Int {
             switch status {
@@ -2084,6 +2135,7 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
         switch self {
         case .session(_, let live): return of(live.status)
+        case .flagged: return 5
         case .draft: return 1
         case .chat(let chat):
             if let live = chat.live { return of(live.status) }
@@ -2092,10 +2144,11 @@ public enum Switchable: Sendable, Hashable, Identifiable {
     }
 
     /// Its last activity, in Unix milliseconds: a live session's last status change, a draft's last edit, a chat's
-    /// running session's, else its last message.
+    /// running session's, else its last message, as one that isn't running.
     var activeAt: UInt64 {
         switch self {
         case .session(_, let live): live.activeAt
+        case .flagged(let session): session.messageAt ?? session.updatedAt
         case .draft(let draft, _): draft.updatedAt
         case .chat(let chat): chat.live?.activeAt ?? chat.messageAt ?? 0
         }
@@ -2383,7 +2436,7 @@ extension SessionEntry {
             case .needsInput: .needsInput
             case .idle, .working, .stopping: nil
             }
-        case .failed, .deleteFailed: .failed
+        case .failed, .deleteFailed, .clearFailed: .failed
         case .creating, .stopped, .deleting: nil
         }
     }

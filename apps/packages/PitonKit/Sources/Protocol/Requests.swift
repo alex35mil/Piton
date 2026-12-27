@@ -60,6 +60,11 @@ public enum Request: Sendable, Hashable {
     case sessionRename(SessionKey, title: String)
     /// Marks a session unread, to keep it for later.
     case sessionMarkUnread(SessionKey)
+    /// Flags a session with one of the host's kinds, or changes its flag; an empty note is none.
+    case sessionFlag(SessionKey, kind: String, note: String)
+    case sessionClearFlag(SessionKey)
+    /// Every session with this kind of flag gets another, or none: the user removes the kind.
+    case sessionReplaceFlag(kind: String, with: String?)
     /// The models a session can use, and what it starts with.
     case modelsList(ModelsFor)
     /// A complete model choice: a live session's pi takes it from its next turn; a failed first run's retry launches
@@ -78,6 +83,8 @@ public enum Request: Sendable, Hashable {
     case workerDelete(path: String, seen: JSON, deleteSessions: Bool)
     /// Keep a worker whose deletion failed.
     case workerKeep(path: String)
+    /// Try again to remove what's left of a deleted worker's files.
+    case workerClear(path: String)
     /// The user's answer to a create that came back `trustNeeded`, for the grants they were shown.
     case trustDecide(workspace: String, decision: TrustDecision, grants: [String])
     case sessionStop(SessionKey)
@@ -162,12 +169,14 @@ public enum Request: Sendable, Hashable {
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .sessionMarkUnread,
+            .sessionFlag, .sessionClearFlag, .sessionReplaceFlag,
             .modelsList,
             .sessionChoose, .sessionSetGates, .sessionMcpServer,
             .sessionDelete,
             .sessionDeleteFile,
             .workerDeleteCheck,
-            .workerDelete, .workerKeep, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact, .sessionWatch,
+            .workerDelete, .workerKeep, .workerClear, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact,
+            .sessionWatch,
             .sessionUnwatch,
             .conversationHistory,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight, .sessionSend,
@@ -208,6 +217,7 @@ public enum Request: Sendable, Hashable {
             fields["change"] =
                 switch change {
                 case .set(let value): .object(["kind": .string("set"), "value": value])
+                case .add(let value): .object(["kind": .string("add"), "value": value])
                 case .rename(let to): .object(["kind": .string("rename"), "to": .string(to)])
                 case .remove: .object(["kind": .string("remove")])
                 case .move: .object(["kind": .string("move")])
@@ -341,6 +351,18 @@ public enum Request: Sendable, Hashable {
         case .sessionMarkUnread(let key):
             fields["type"] = .string("session.mark_unread")
             session(key)
+        case .sessionFlag(let key, let kind, let note):
+            fields["type"] = .string("session.flag")
+            session(key)
+            fields["kind"] = .string(kind)
+            fields["note"] = .string(note)
+        case .sessionClearFlag(let key):
+            fields["type"] = .string("session.clear_flag")
+            session(key)
+        case .sessionReplaceFlag(let kind, let with):
+            fields["type"] = .string("session.replace_flag")
+            fields["kind"] = .string(kind)
+            fields["with"] = with.map(JSON.string)
         case .modelsList(let target):
             fields["type"] = .string("models.list")
             switch target {
@@ -381,6 +403,9 @@ public enum Request: Sendable, Hashable {
             fields["delete_sessions"] = .bool(deleteSessions)
         case .workerKeep(let path):
             fields["type"] = .string("worker.keep")
+            fields["path"] = .string(path)
+        case .workerClear(let path):
+            fields["type"] = .string("worker.clear")
             fields["path"] = .string(path)
         case .trustDecide(let workspace, let decision, let grants):
             fields["type"] = .string("trust.decide")

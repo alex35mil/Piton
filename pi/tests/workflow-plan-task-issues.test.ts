@@ -2130,6 +2130,34 @@ describe("process_plan_tasks", () => {
         }
     })
 
+    it("asks for the children's items and the issues to link together", async () => {
+        const { root, directory, write } = await repo("github")
+        try {
+            await write(plan(section("Parser", "#11"), section("CLI", "#12")))
+            const parent = projectItems(10, { status: "In Progress", priority: "High" })
+            const children = [subIssuePage(10, 1, [{ number: 11, title: "Parser" }])]
+            const asked = await processPlanTasks(root, { entityDir: directory, reads: { parent, children } }, tools)
+            assert.ok(asked.state === "readRequired", JSON.stringify(asked))
+            assert.deepEqual(
+                asked.reads.map((read) => [read.as, read.list, read.arguments.query]),
+                [
+                    ["items", true, "repo:example/app is:issue #11"],
+                    ["links", true, "repo:example/app is:issue #12"],
+                ],
+            )
+            const items = [projectItems(11, { status: "Todo", priority: "High" })]
+            const links = [projectItems(12, { status: "Todo" })]
+            const ready = await processPlanTasks(
+                root,
+                { entityDir: directory, reads: { parent, children, items, links } },
+                tools,
+            )
+            assert.ok(ready.state === "ready", JSON.stringify(ready))
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true })
+        }
+    })
+
     it("refuses later reads without the earlier rounds' reads", async () => {
         const { root, directory, write } = await repo("github")
         try {

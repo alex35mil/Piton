@@ -44,6 +44,14 @@ struct SessionHeading: View {
 
     /// A project's name, from its source checkout's path.
     static func projectName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
+
+    /// A chat's project line: a parent's chat's project; none for a project's (its name is the project's) or the app's.
+    static func project(of chat: ChatEntry) -> String? {
+        switch chat.scope {
+        case .parent(let source, _): projectName(source)
+        case .app, .project: nil
+        }
+    }
 }
 
 /// What a screen puts in the detail's heading: its project, its title, and what its menu is for. Never a built menu: the
@@ -99,7 +107,7 @@ extension View {
             VStack(spacing: 0) {
                 // The heading keeps to the conversation column whatever's at the row's leading end: the traffic lights
                 // and the toggle (the sidebar hidden) sit over the row, not before the heading.
-                WindowHeader(toggle: !sidebarShown) {
+                WindowHeader(toggle: !sidebarShown, roomBelow: true) {
                     if let heading {
                         SessionHeading(project: heading.project, title: heading.title, target: heading.target)
                             .environment(\.conversationColumn, column)

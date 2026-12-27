@@ -328,7 +328,8 @@ impl Daemon {
                 session::ListedState::Failed { .. }
                 | session::ListedState::Stopped
                 | session::ListedState::Deleting
-                | session::ListedState::DeleteFailed { .. },
+                | session::ListedState::DeleteFailed { .. }
+                | session::ListedState::ClearFailed { .. },
             )
             | None => AgentState::Stopped,
         };
