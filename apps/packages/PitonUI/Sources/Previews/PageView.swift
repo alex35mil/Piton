@@ -1,0 +1,236 @@
+import PitonKit
+import SwiftUI
+import WebKit
+
+#if os(macOS)
+    import AppKit
+#else
+    import UIKit
+#endif
+
+/// A preview's page in a web view that gives it nothing (`PageIsolation`), laid out at `fit`'s size and scaled to be
+/// drawn. Each page gets a web view of its own; another size keeps it, with what was done in it.
+struct PageView {
+    let page: PreviewPageRef
+    let html: Data
+    let fit: PreviewFit
+    /// Whether the page has the keyboard focus: set when it takes or loses it, and to give it or take it back.
+    @Binding var focused: Bool
+    let failed: @MainActor (String) -> Void
+
+    @MainActor fileprivate func update(_ host: PageHost) {
+        host.focusChanged = { [$focused] now in
+            // Off the responder change that says so: the prompt box follows it by giving up the focus.
+            Task { @MainActor in if $focused.wrappedValue != now { $focused.wrappedValue = now } }
+        }
+        host.failed = failed
+        host.show(page, html: html)
+        host.fit = fit
+        host.focus(focused)
+    }
+}
+
+#if os(macOS)
+    extension PageView: NSViewRepresentable {
+        func makeNSView(context: Context) -> PageHost { PageHost() }
+        func updateNSView(_ host: PageHost, context: Context) { update(host) }
+        static func dismantleNSView(_ host: PageHost, coordinator: ()) { host.close() }
+    }
+
+    /// The view a page's web view is in.
+    final class PageHost: NSView {
+        fileprivate let shown = ShownPage()
+        /// Whether the page is to have the focus: it took it, or was given it.
+        private var wantsFocus = false
+        /// What the panel last said: a redraw before it heard of a click still says the old, which isn't taking it back.
+        private var asked = false
+
+        var fit = PreviewFit(layout: .zero, scale: 1) {
+            didSet { if fit != oldValue { needsLayout = true } }
+        }
+
+        override var isFlipped: Bool { true }
+
+        override func layout() {
+            super.layout()
+            guard let web = shown.web else { return }
+            Self.place(web, fit)
+        }
+
+        /// Zoomed, the page still lays out at its whole size: its width is its frame's over the zoom, cut to whole points. A
+        /// hair less zoom keeps rounding from taking one off, which would put the page under a breakpoint at that width.
+        static func place(_ web: WKWebView, _ fit: PreviewFit) {
+            let zoom = fit.scale == 1 ? 1 : fit.scale * 0.9999
+            if web.pageZoom != zoom, zoom > 0 { web.pageZoom = zoom }
+            web.frame = CGRect(origin: .zero, size: fit.drawn)
+        }
+
+        fileprivate func added(_ web: PageWebView) {
+            web.focusChanged = { [weak self] now in self?.responderChanged(now) }
+            addSubview(web)
+            needsLayout = true
+            // In place of a page that had it, or asked for while this one was being made.
+            if wantsFocus { window?.makeFirstResponder(web) }
+        }
+
+        private func responderChanged(_ has: Bool) {
+            if has {
+                wantsFocus = true
+                shown.focusChanged(true)
+                return
+            }
+            // Once the window has settled on who's next.
+            Task { @MainActor [weak self] in
+                guard let self, wantsFocus, let window, let web = shown.web, !Self.has(web, in: window) else { return }
+                switch window.firstResponder {
+                // Nobody took it: SwiftUI clears the window's focus as the prompt box gives up its own.
+                case let next? where next === window || next === window.contentView: window.makeFirstResponder(web)
+                default:
+                    wantsFocus = false
+                    shown.focusChanged(false)
+                }
+            }
+        }
+
+        private static func has(_ web: WKWebView, in window: NSWindow) -> Bool {
+            (window.firstResponder as? NSView)?.isDescendant(of: web) == true
+        }
+
+        func focus(_ wanted: Bool) {
+            guard wanted != asked else { return }
+            asked = wanted
+            wantsFocus = wanted
+            guard let web = shown.web, let window else { return }
+            let has = Self.has(web, in: window)
+            if wanted, !has { window.makeFirstResponder(web) }
+            // Given back: the prompt box takes it from here.
+            if !wanted, has { window.makeFirstResponder(nil) }
+            if !wanted { shown.focusChanged(false) }
+        }
+    }
+#else
+    extension PageView: UIViewRepresentable {
+        func makeUIView(context: Context) -> PageHost { PageHost() }
+        func updateUIView(_ host: PageHost, context: Context) { update(host) }
+        static func dismantleUIView(_ host: PageHost, coordinator: ()) { host.close() }
+    }
+
+    /// The view a page's web view is in.
+    final class PageHost: UIView {
+        fileprivate let shown = ShownPage()
+        private var wantsFocus = false
+
+        var fit = PreviewFit(layout: .zero, scale: 1) {
+            didSet { if fit != oldValue { setNeedsLayout() } }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let web = shown.web else { return }
+            web.transform = .identity
+            web.bounds = CGRect(origin: .zero, size: fit.layout)
+            web.center = CGPoint(x: fit.drawn.width / 2, y: fit.drawn.height / 2)
+            web.transform = CGAffineTransform(scaleX: fit.scale, y: fit.scale)
+        }
+
+        fileprivate func added(_ web: PageWebView) {
+            web.focusChanged = { [weak self] now in self?.shown.focusChanged(now) }
+            web.allowsLinkPreview = false
+            web.scrollView.contentInsetAdjustmentBehavior = .never
+            addSubview(web)
+            setNeedsLayout()
+            if wantsFocus { web.becomeFirstResponder() }
+        }
+
+        func focus(_ wanted: Bool) {
+            guard wanted != wantsFocus else { return }
+            wantsFocus = wanted
+            if wanted { shown.web?.becomeFirstResponder() } else { shown.web?.endEditing(true) }
+        }
+    }
+#endif
+
+extension PageHost {
+    fileprivate var focusChanged: @MainActor (Bool) -> Void {
+        get { shown.focusChanged }
+        set { shown.focusChanged = newValue }
+    }
+
+    fileprivate var failed: @MainActor (String) -> Void {
+        get { shown.failed }
+        set { shown.failed = newValue }
+    }
+
+    /// Shows `page`, unless it's the one shown.
+    fileprivate func show(_ page: PreviewPageRef, html: Data) {
+        shown.show(page, html: html) { [weak self] web in self?.added(web) }
+    }
+
+    fileprivate func close() { shown.close() }
+}
+
+/// The page a host shows, and its web view once it's made.
+@MainActor
+private final class ShownPage {
+    private(set) var web: PageWebView?
+    var focusChanged: @MainActor (Bool) -> Void = { _ in }
+    var failed: @MainActor (String) -> Void = { _ in }
+    private var page: PreviewPageRef?
+    /// The web view holds it weakly.
+    private var guardian: PageGuardian?
+    private var making: Task<Void, Never>?
+
+    func show(_ page: PreviewPageRef, html: Data, added: @escaping @MainActor (PageWebView) -> Void) {
+        guard page != self.page else { return }
+        close()
+        self.page = page
+        let guardian = PageGuardian(html: html)
+        self.guardian = guardian
+        guardian.failed = { [weak self] why in self?.failed(why) }
+        making = Task { [weak self] in
+            do {
+                let configuration = try await PageIsolation.configuration(serving: guardian)
+                guard !Task.isCancelled, let self else { return }
+                let web = PageWebView(frame: .zero, configuration: configuration)
+                web.navigationDelegate = guardian
+                web.uiDelegate = guardian
+                self.web = web
+                added(web)
+                web.load(URLRequest(url: PageIsolation.address))
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.failed(String(describing: error))
+            }
+        }
+    }
+
+    func close() {
+        making?.cancel()
+        making = nil
+        page = nil
+        if let web {
+            web.focusChanged = { _ in }
+            web.stopLoading()
+            web.removeFromSuperview()
+        }
+        web = nil
+        guardian = nil
+    }
+}
+
+/// A web view that says when it takes or loses the keyboard focus.
+final class PageWebView: WKWebView {
+    var focusChanged: @MainActor (Bool) -> Void = { _ in }
+
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        if took { focusChanged(true) }
+        return took
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let gave = super.resignFirstResponder()
+        if gave { focusChanged(false) }
+        return gave
+    }
+}

@@ -1770,6 +1770,16 @@ public final class Store {
         try await read { try await $0.toolDiff(session, callID: callID) }
     }
 
+    /// What the session's agent showed the user, oldest first.
+    public func previews(_ session: SessionKey) async throws -> [Preview] {
+        try await read { try await $0.previews(session) }
+    }
+
+    /// One variant's HTML, which the user opens: the host marks its revision seen, for every device.
+    public func previewPage(_ page: PreviewPageRef) async throws -> Data {
+        try await read { try await $0.previewPage(page) }
+    }
+
     /// The files of the session's checkout.
     public func files(_ session: SessionKey) async throws -> CheckoutFiles {
         try await read { try await $0.files(session) }

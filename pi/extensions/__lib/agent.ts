@@ -399,6 +399,41 @@ export function appRun(session: SessionChannel, op: AppRunOp, signal?: AbortSign
     )
 }
 
+/** One variant of what the agent shows the user (`cli/src/previews/mod.rs`): its name, and what it shows. */
+export interface ShownVariant {
+    name: string
+    content: { kind: "page"; html: string }
+}
+
+/** What became of showing a preview: its place, or why the daemon wouldn't keep it. */
+export type ShowPreviewOutcome =
+    | { kind: "shown"; preview: number; revision: number }
+    | { kind: "refused"; message: string }
+
+/** Gives the daemon a preview for the user to open: the next revision of this session's one of that title. */
+export function showPreview(
+    session: SessionChannel,
+    shown: { title: string; variants: ShownVariant[] },
+    signal?: AbortSignal,
+): Promise<ShowPreviewOutcome> {
+    return send<
+        { type: "preview_shown"; preview: number; revision: number } | { type: "preview_refused"; message: string },
+        ShowPreviewOutcome
+    >(
+        session,
+        { type: "preview_show", ...shown },
+        (line) => {
+            switch (line.type) {
+                case "preview_shown":
+                    return { done: { kind: "shown", preview: line.preview, revision: line.revision } }
+                case "preview_refused":
+                    return { done: { kind: "refused", message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
 /** What tries a failed MCP server next: Piton on its own, the next prompt, or only the user's `/mcp reconnect`. */
 export type McpServerRetry = "background" | "on_prompt" | "by_hand"
 

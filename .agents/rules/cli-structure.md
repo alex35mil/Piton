@@ -58,7 +58,9 @@ every new file.
   `session/task/attention.rs` (what a session reports), `session/user_request.rs` and `agent/user_request.rs` (why a run
   needs the user), `state/devices.rs` and `state/unread.rs` (the tables). The user's flags on sessions:
   `session/flag.rs` (the kinds, a kept flag, and a shown one), `daemon/flags.rs` (setting, clearing, and showing them), `state/flags.rs`
-  (the table); nothing under `agent/` answers an agent with one.
+  (the table); nothing under `agent/` answers an agent with one. What an agent shows the user: `previews/` (a preview, its
+  limits, and `files.rs` its pages), `daemon/previews.rs` (keeping, listing, and reading them), `state/previews.rs` (the
+  tables), `agent/previews.rs` (`preview_show`), `apps/previews.rs`.
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`

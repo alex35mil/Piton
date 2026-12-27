@@ -316,6 +316,17 @@ pub enum ViewRequest {
     /// One image's data, by the id in its reference block (items and tool outputs never carry image data).
     #[serde(rename = "session.image")]
     SessionImage { session: u64, image: u64 },
+    /// What a session's agent showed the user, oldest first: `{previews}` (`previews::Preview`). Running or not.
+    #[serde(rename = "previews.list")]
+    PreviewsList { session: u64 },
+    /// One variant's page, by its place in its revision: `{data}`, its HTML in base64. The user opens it: the revision
+    /// is seen from now on, on every device.
+    #[serde(rename = "preview.page")]
+    PreviewPage {
+        preview: crate::previews::PreviewId,
+        revision: crate::previews::RevisionNumber,
+        variant: usize,
+    },
     /// The diffs of the file changes a question is about, in its subject's order, highlighted
     /// (`session::file_change::FileDiff`), by the question's id.
     #[serde(rename = "session.file_review")]
@@ -768,6 +779,28 @@ mod tests {
         };
         assert!(
             matches!(&request, ViewRequest::ConversationLocate { session: 4, message: m } if *m == message),
+            "{request:?}"
+        );
+    }
+
+    #[test]
+    fn preview_requests_parse() {
+        let request = parse(serde_json::json!({"id": 1, "type": "previews.list", "session": 4}));
+        assert!(
+            matches!(request, ViewRequest::PreviewsList { session: 4 }),
+            "{request:?}"
+        );
+        let request =
+            parse(serde_json::json!({"id": 2, "type": "preview.page", "preview": 3, "revision": 2, "variant": 1}));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::PreviewPage {
+                    preview: 3,
+                    revision: 2,
+                    variant: 1
+                }
+            ),
             "{request:?}"
         );
     }

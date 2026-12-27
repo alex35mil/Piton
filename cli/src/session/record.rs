@@ -239,6 +239,10 @@ pub struct SessionEntry {
     /// The user's flag, until they clear it. Absent without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flag: Option<super::flag::ShownFlag>,
+    /// What its agent showed the user (`crate::previews`): the newest, and whether there's one they haven't opened.
+    /// Absent without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previews: Option<crate::previews::PreviewsMark>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -339,6 +343,7 @@ impl SessionEntry {
             messages_waiting: 0,
             unread: false,
             flag: None,
+            previews: None,
         })
     }
 }

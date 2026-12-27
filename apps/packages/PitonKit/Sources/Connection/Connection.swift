@@ -646,6 +646,14 @@ public actor Connection {
         try decode(try await send(.sessionImage(session, image: id)), as: ImageData.self)
     }
 
+    public func previews(_ session: SessionKey) async throws -> [Preview] {
+        try decode(try await send(.previewsList(session)), as: PreviewList.self).previews
+    }
+
+    public func previewPage(_ page: PreviewPageRef) async throws -> Data {
+        try decode(try await send(.previewPage(page)), as: PreviewPage.self).data
+    }
+
     public func fileReview(_ session: SessionKey, question: String) async throws -> [FileDiff] {
         try decode(try await send(.sessionFileReview(session, question: question)), as: FileReview.self).files
     }

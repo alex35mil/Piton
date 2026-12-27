@@ -16,6 +16,16 @@ struct SessionHeading: View {
     let target: SessionMenuTarget
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
+    @Environment(ActionHandler.self) private var actions
+
+    /// The session on screen, whose mockups it opens; none for a conversation that's only read.
+    private var session: SessionKey? {
+        switch target {
+        case .session(let key): key
+        case .chat(let chat): actions.store.chat(chat)?.session?.key
+        case .past: nil
+        }
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: theme.space.s) {
@@ -35,7 +45,10 @@ struct SessionHeading: View {
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: theme.space.m)
-            HeadingMenu(target: target)
+            HStack(spacing: 0) {
+                if let session { PreviewsButton(session: session) }
+                HeadingMenu(target: target)
+            }
         }
         // The cards' and the box's inset in the column, so the title and the menu line up with them.
         .padding(.horizontal, theme.space.l)

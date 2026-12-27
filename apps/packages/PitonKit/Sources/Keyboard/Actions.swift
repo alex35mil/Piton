@@ -30,6 +30,9 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     case explorer
     /// The files a question would change, their whole diffs, open over the whole window.
     case changes
+    /// The Review Panel, while it shows. Beside the conversation it's around it, so the conversation's and the prompt box's
+    /// own keys win; over the whole window, or while the mockup has the focus, it's innermost.
+    case reviewPanel = "review_panel"
     /// The search of every session (⇧⌘F), open over the whole window, with the conversation of the result it shows inside
     /// it: active while it shows, wherever keyboard focus is.
     case search
@@ -59,7 +62,9 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     public var parent: KeymapContext? {
         switch self {
         case .app: nil
-        case .sessionList, .conversation, .picker, .diagram, .explorer, .changes, .search, .floatingPanel: .app
+        case .sessionList, .conversation, .picker, .diagram, .explorer, .changes, .reviewPanel, .search,
+            .floatingPanel:
+            .app
         // A live session's box is in its conversation; a new session's box has no conversation around it, and the
         // conversation's bindings apply to any box all the same.
         case .prompt: .conversation
@@ -90,6 +95,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // A reason, a pattern.
         case .question: .here
         case .findBar, .search: .here
+        // A mockup's fields.
+        case .reviewPanel: .here
         case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
             .sessionActionPicker:
             .here
@@ -129,6 +136,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .questionRows: false
         // Nothing to type in.
         case .diagram, .explorer, .changes: false
+        // A mockup's fields.
+        case .reviewPanel: true
         // Its prompt box.
         case .floatingPanel: true
         }
@@ -166,6 +175,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .diagram: "Diagram"
         case .explorer: "Explorer"
         case .changes: "Changes"
+        case .reviewPanel: "Review Panel"
         case .search: "Search"
         case .sessionPicker: "Session picker"
         case .projectPicker: "Project picker"
@@ -475,39 +485,47 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     case copyChanges
     /// Inside the floating panel: what it shows, in the window instead.
     case openFloatingInWindow
+    /// The Review Panel on the newest mockup of the session on screen, or closed.
+    case toggleReviewPanel
+    /// What the open Review Panel does.
+    case reviewPanel(ReviewPanelAction)
 
     /// The lines `scrollLinesUp` and `scrollLinesDown` move, as pi.nvim's history scroll, and the sidebar's actions too.
     public static let scrollStep = 15
 
     /// Every action but the ones that flag with a kind of the host's, in the order Settings lists them.
-    public static let builtIn: [AppAction] = [
-        .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
-        .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .flagSession, .clearSessionFlag,
-        .stopSession,
-        .restartSession, .compactContext, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
-        .openProjectChat, .openWorkstreamChat, .refreshCredentials, .openFiles, .openChanges, .openCommandPalette,
-        .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind, .showSessionActions,
-        .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions,
-        .showPickerMenu, .changeProject, .showSession, .openFloating,
-        .chooseProject, .openPromptInNewWorker, .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker,
-        .toggleFavorite, .selectParentFolder, .toggleFolder, .openFolder, .closeFolder, .copyAbsolutePath,
-        .copyHomeRelativePath,
-        .copyFolderName, .startItemSession, .editItemPrompt, .switchToItemSession, .openPromptInItemWorker,
-        .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
-        .selectNextTab, .selectPreviousTab, .openPromptInWorker, .runCommand, .runSessionAction,
-        .openSearchResult, .openModels,
-        .openGates, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
-        .sendOrSteer, .sendOrFollowUp, .insertNewline, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown,
-        .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse,
-        .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .selectNextQuestionField,
-        .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion, .flipQuestionSwitch, .toggleQuestionDetails,
-        .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow, .toggleQuestionRow, .stepIntoQuestionRow,
-        .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2, .chooseQuestionRow3, .chooseQuestionRow4,
-        .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8, .chooseQuestionRow9,
-        .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile, .toggleFileView, .toggleDiffLayout,
-        .showMoreContext, .showLessContext, .scrollFileUp, .scrollFileDown, .copyFile, .closeChanges,
-        .scrollChangesUp, .scrollChangesDown, .copyChanges, .openFloatingInWindow,
-    ]
+    public static let builtIn: [AppAction] =
+        [
+            .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
+            .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .flagSession,
+            .clearSessionFlag,
+            .stopSession,
+            .restartSession, .compactContext, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
+            .openProjectChat, .openWorkstreamChat, .refreshCredentials, .openFiles, .openChanges, .toggleReviewPanel,
+            .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
+            .showSessionActions,
+            .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions,
+            .showPickerMenu, .changeProject, .showSession, .openFloating,
+            .chooseProject, .openPromptInNewWorker, .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker,
+            .toggleFavorite, .selectParentFolder, .toggleFolder, .openFolder, .closeFolder, .copyAbsolutePath,
+            .copyHomeRelativePath,
+            .copyFolderName, .startItemSession, .editItemPrompt, .switchToItemSession, .openPromptInItemWorker,
+            .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
+            .selectNextTab, .selectPreviousTab, .openPromptInWorker, .runCommand, .runSessionAction,
+            .openSearchResult, .openModels,
+            .openGates, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
+            .sendOrSteer, .sendOrFollowUp, .insertNewline, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown,
+            .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse,
+            .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .selectNextQuestionField,
+            .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion, .flipQuestionSwitch,
+            .toggleQuestionDetails,
+            .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow, .toggleQuestionRow, .stepIntoQuestionRow,
+            .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2, .chooseQuestionRow3, .chooseQuestionRow4,
+            .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8, .chooseQuestionRow9,
+            .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile, .toggleFileView, .toggleDiffLayout,
+            .showMoreContext, .showLessContext, .scrollFileUp, .scrollFileDown, .copyFile, .closeChanges,
+            .scrollChangesUp, .scrollChangesDown, .copyChanges,
+        ] + ReviewPanelAction.allCases.map(AppAction.reviewPanel) + [.openFloatingInWindow]
 
     /// Every action there is with these kinds of flags: each kind's follows Flag Session. `bound`: kinds that have a shortcut (`Keymap.boundFlags`), listed whether or not
     /// the host still has them, so the shortcut can be deleted.
@@ -646,6 +664,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .scrollChangesDown: "changes.scroll_lines_down"
         case .copyChanges: "changes.copy"
         case .openFloatingInWindow: "floating_panel.open_in_window"
+        case .toggleReviewPanel: "app.toggle_review_panel"
+        case .reviewPanel(let action): "\(KeymapContext.reviewPanel.rawValue).\(action.rawValue)"
         case .flagSessionAs(let key): Self.flagPrefix + key
         }
     }
@@ -802,6 +822,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .scrollChangesUp: "Scroll Changes Up \(Self.scrollStep) Lines"
         case .scrollChangesDown: "Scroll Changes Down \(Self.scrollStep) Lines"
         case .copyChanges: "Copy Changes"
+        case .toggleReviewPanel: "Review Panel"
+        case .reviewPanel(let action): action.title
         }
     }
 
@@ -855,9 +877,10 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
-            .openSearchResult:
+            .openSearchResult, .toggleReviewPanel:
             Set(ClientDevice.allCases)
         case .toggleDiffLayout: [.mac, .ipad]
+        case .reviewPanel(let action): action.devices
         }
     }
 
@@ -904,7 +927,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile, .openFiles, .openChanges, .toggleDiffLayout,
             .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
-            .openSearchResult:
+            .openSearchResult, .toggleReviewPanel, .reviewPanel:
             []
         }
     }
@@ -954,7 +977,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
-            .openSearchResult:
+            .openSearchResult, .toggleReviewPanel, .reviewPanel:
             .none
         }
     }
@@ -999,8 +1022,10 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
             .runSessionAction, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,
-            .openSearchResult:
+            .openSearchResult, .toggleReviewPanel:
             false
+        // Beside the conversation, Esc is whatever has the focus's.
+        case .reviewPanel(let action): action == .close
         }
     }
 
@@ -1009,6 +1034,59 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         on path: [KeymapContext], device: ClientDevice, flags: [SessionFlagKind] = []
     ) -> [AppAction] {
         all(flags: flags).filter { $0.devices.contains(device) && path.contains($0.context) }
+    }
+}
+
+/// What the keys do in the open Review Panel, named as after `review_panel.` in a binding.
+public enum ReviewPanelAction: String, CaseIterable, Sendable, Hashable {
+    /// While it covers the window: back beside the conversation where it fits, else closed.
+    case close
+    case toggleFullWindow = "toggle_full_window"
+    /// The keyboard focus into the mockup, or back out.
+    case toggleFocus = "toggle_focus"
+    case selectNextVariant = "select_next_variant"
+    case selectPreviousVariant = "select_previous_variant"
+    case selectNewerRevision = "select_newer_revision"
+    case selectOlderRevision = "select_older_revision"
+    case selectNextMockup = "select_next_mockup"
+    case selectPreviousMockup = "select_previous_mockup"
+    case showPanelSize = "show_panel_size"
+    case showWideSize = "show_wide_size"
+    case showTabletSize = "show_tablet_size"
+    case showMobileSize = "show_mobile_size"
+    /// Its width beside the conversation, by `PreviewPanelWidth.step`.
+    case widen
+    case narrow
+
+    var title: String {
+        switch self {
+        case .close: "Leave Whole Window"
+        case .toggleFullWindow: "Toggle Whole Window"
+        case .toggleFocus: "Focus Mockup"
+        case .selectNextVariant: "Next Variant"
+        case .selectPreviousVariant: "Previous Variant"
+        case .selectNewerRevision: "Newer Revision"
+        case .selectOlderRevision: "Older Revision"
+        case .selectNextMockup: "Next Mockup"
+        case .selectPreviousMockup: "Previous Mockup"
+        case .showPanelSize: "Panel Size"
+        case .showWideSize: "Wide Screen Size"
+        case .showTabletSize: "Tablet Size"
+        case .showMobileSize: "Mobile Size"
+        case .widen: "Widen Review Panel"
+        case .narrow: "Narrow Review Panel"
+        }
+    }
+
+    /// The iPhone's always takes the whole screen.
+    var devices: Set<ClientDevice> {
+        switch self {
+        case .close, .toggleFocus, .selectNextVariant, .selectPreviousVariant, .selectNewerRevision,
+            .selectOlderRevision, .selectNextMockup, .selectPreviousMockup, .showPanelSize, .showWideSize,
+            .showTabletSize, .showMobileSize:
+            Set(ClientDevice.allCases)
+        case .toggleFullWindow, .widen, .narrow: [.mac, .ipad]
+        }
     }
 }
 

@@ -106,6 +106,10 @@ public enum Request: Sendable, Hashable {
     case sessionToolOutput(SessionKey, callID: String)
     /// One image's data, by the id in its reference block.
     case sessionImage(SessionKey, image: ImageID)
+    /// What a session's agent showed the user, running or not.
+    case previewsList(SessionKey)
+    /// One variant's page, which the user opens: its revision is seen from now on.
+    case previewPage(PreviewPageRef)
     /// The diff of the change a question is about, highlighted, by the question's id.
     case sessionFileReview(SessionKey, question: String)
     /// An `edit` or `write` call's diff, highlighted, by its call id.
@@ -170,7 +174,7 @@ public enum Request: Sendable, Hashable {
     /// arrives (`Liveness.largeReply`).
     var hasLargeReply: Bool {
         switch self {
-        case .sessionImage, .draftImage, .sessionFiles, .sessionFile, .sessionChangeDiff: true
+        case .sessionImage, .draftImage, .previewPage, .sessionFiles, .sessionFile, .sessionChangeDiff: true
         case .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry, .keyboardEdit,
             .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
@@ -186,7 +190,8 @@ public enum Request: Sendable, Hashable {
             .sessionWatch,
             .sessionUnwatch,
             .conversationHistory, .sessionsSearch, .conversationFind, .conversationLocate,
-            .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight, .sessionSend,
+            .sessionToolOutput, .previewsList, .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight,
+            .sessionSend,
             .sessionAbort,
             .queue,
             .sessionAnswer, .sessionApprove, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
@@ -472,6 +477,14 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.image")
             session(key)
             fields["image"] = .integer(Int64(image))
+        case .previewsList(let key):
+            fields["type"] = .string("previews.list")
+            session(key)
+        case .previewPage(let page):
+            fields["type"] = .string("preview.page")
+            fields["preview"] = .integer(Int64(page.revision.preview))
+            fields["revision"] = .integer(Int64(page.revision.revision))
+            fields["variant"] = .integer(Int64(page.variant))
         case .sessionFileReview(let key, let question):
             fields["type"] = .string("session.file_review")
             session(key)

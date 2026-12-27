@@ -52,7 +52,10 @@ enum SessionMenu {
             let stop = MenuEntry(id: "stop", title: "Stop Session\u{2026}", systemImage: "stop.fill") {
                 actions.confirmStop(session)
             }
-            return group(.views, context(session, actions) + find(key, actions) + explorer(session, actions))
+            return group(
+                .views,
+                context(session, actions) + find(key, actions) + explorer(session, actions)
+                    + mockups(session, actions))
                 + group(
                     .identity,
                     [rename] + floating(.session(key), actions) + unread(session, actions) + flag(session, actions))
@@ -68,7 +71,10 @@ enum SessionMenu {
             let stop = MenuEntry(id: "stop", title: "Stop Session", systemImage: "stop.fill") {
                 actions.run("Chat didn't stop") { try await store.stopChat(id) }
             }
-            return group(.views, context(session, actions) + find(session.key, actions) + explorer(session, actions))
+            return group(
+                .views,
+                context(session, actions) + find(session.key, actions) + explorer(session, actions)
+                    + mockups(session, actions))
                 + group(.identity, own + unread(session, actions) + flag(session, actions))
                 + group(.lifecycle, clear(chat, actions) + run(session, actions, stop: stop))
                 + appRuns(session, actions) + worker(session, actions)
@@ -141,6 +147,16 @@ enum SessionMenu {
         return [
             MenuEntry(id: "files", title: "Files", systemImage: "folder") { actions.explore(.files) },
             MenuEntry(id: "changes", title: "Changes", systemImage: "plusminus") { actions.explore(.changes) },
+        ]
+    }
+
+    /// What the agent showed, in the Review Panel, for the session on screen.
+    private static func mockups(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        guard session.previews != nil, actions.selection == session.key, actions.floating == nil else { return [] }
+        return [
+            MenuEntry(id: "review-panel", title: "Review Panel", systemImage: "rectangle.on.rectangle") {
+                actions.openReviewPanel(.newest, of: session.key)
+            }
         ]
     }
 

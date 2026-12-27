@@ -14,6 +14,7 @@ import { MEMORY_TOOLS } from "../extensions/chat/memory.ts"
 import { registerStartTools, START_TOOLS } from "../extensions/starts/index.ts"
 import { PROTECTED_TOOLS, registerProtectedTools } from "../extensions/permissions/protected.ts"
 import { WORKER_TOOLS } from "../extensions/__lib/workers.ts"
+import { registerShowMockupTool, SHOW_MOCKUP_TOOL } from "../extensions/previews/index.ts"
 import { registerStopProcessTool, STOP_PROCESS_TOOL } from "../extensions/processes/index.ts"
 import { registerUserRequestTool, USER_REQUEST_TOOL } from "../extensions/user-request/index.ts"
 import { MESSAGE_TOOLS, registerMessageTools } from "../extensions/messages/index.ts"
@@ -47,6 +48,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerProtectedTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerMessageTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerStopProcessTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerShowMockupTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerAppRunTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerAskTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserRequestTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
@@ -109,6 +111,7 @@ describe("every registered tool's schema", () => {
             USER_REQUEST_TOOL,
             ASK_TOOL,
             STOP_PROCESS_TOOL,
+            SHOW_MOCKUP_TOOL,
             ...APP_RUN_TOOLS,
         ])
             assert.ok(names.includes(name), name)

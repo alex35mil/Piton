@@ -12,6 +12,10 @@ struct FixtureData: Sendable {
     var watched: [SessionKey: [JSON]] = [:]
     /// The data a request gets, by its type.
     var replies: [String: JSON] = [:]
+    /// Why a request is refused, by its type: what a screen shows of a failure.
+    var refusals: [String: String] = [:]
+    /// The mockups' HTML, by their variant's place.
+    var pages: [String] = []
 }
 
 /// A daemon on the other end of a `Store`'s connection, in this process, so a screen goes through the app's own store and
@@ -36,6 +40,10 @@ actor FixtureDaemon: Transport {
         // The hello has no id, and gets the daemon's state.
         guard let id = request["id"], let type = request["type"]?.string else {
             push(data.daemon)
+            return
+        }
+        if let refusal = data.refusals[type] {
+            push(["type": "reply", "id": id, "ok": false, "error": .string(refusal)])
             return
         }
         guard let answer = answer(type, request) else {
@@ -73,6 +81,11 @@ actor FixtureDaemon: Transport {
         case "conversation.find": return ["matches": .array(matches(request))]
         case "conversation.locate": return ["item": located(request)]
         case "code.highlight": return ["text": .string((request["code"]?.string ?? "") + "\n")]
+        case "preview.page":
+            guard let variant = request["variant"]?.uint64, data.pages.indices.contains(Int(variant)) else {
+                return nil
+            }
+            return ["data": .string(Data(data.pages[Int(variant)].utf8).base64EncodedString())]
         case "settings.set":
             set(request["key"], to: request["value"] ?? .null)
             return ["state": data.daemon["state"] ?? .null]

@@ -119,6 +119,8 @@ extension View {
                 // where you are.
                 .navigationSubtitle(entry.map { SessionHeading.projectName($0.project) } ?? "")
                 .toolbar {
+                    ToolbarItem(placement: .primaryAction) { PreviewsButton(session: session) }
+                        .sharedBackgroundVisibility(.hidden)
                     ToolbarItem(placement: .primaryAction) {
                         if entry != nil {
                             Menu {

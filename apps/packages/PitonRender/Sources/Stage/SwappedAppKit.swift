@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 
 /// AppKit's own methods replaced for this process, so that nothing a screen does (or AppKit for it: a sheet, a menu, the
 /// color panel) reaches the user's Mac, and nothing the user does reaches the screen:
@@ -7,7 +8,8 @@ import AppKit
 /// - Copy and Paste use a pasteboard of their own;
 /// - a link or a file opened is only noted (`RenderApp.asked`);
 /// - nothing is kept in the preferences, so each screen starts as on a device that kept nothing;
-/// - the modifiers held are the step's (`RenderApp.held`), and the key window is the one drawn;
+/// - the modifiers held are the step's (`RenderApp.held`), and the key window is the one drawn, whose web pages take a click
+///   as a key window's do;
 /// - event monitors are `RenderApp`'s, which runs them itself.
 @MainActor
 enum SwappedAppKit {
@@ -21,6 +23,9 @@ enum SwappedAppKit {
             NSWindow.self, #selector(NSWindow.order(_:relativeTo:)), #selector(NSWindow.renderOrder(_:relativeTo:)))
         swap(NSWindow.self, #selector(getter: NSWindow.isKeyWindow), #selector(NSWindow.renderIsKeyWindow))
         swap(NSWindow.self, #selector(getter: NSWindow.isMainWindow), #selector(NSWindow.renderIsMainWindow))
+        swap(
+            WKWebView.self, #selector(NSView.acceptsFirstMouse(for:)),
+            #selector(WKWebView.renderAcceptsFirstMouse(for:)))
         swap(
             NSWorkspace.self, #selector(NSWorkspace.open(_:) as (NSWorkspace) -> (URL) -> Bool),
             #selector(NSWorkspace.renderOpen(_:)))
@@ -85,6 +90,10 @@ extension NSWindow {
 
     @objc fileprivate func renderIsKeyWindow() -> Bool { NSApp.keyWindow === self }
     @objc fileprivate func renderIsMainWindow() -> Bool { NSApp.keyWindow === self }
+}
+
+extension WKWebView {
+    @objc fileprivate func renderAcceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 extension NSPasteboard {

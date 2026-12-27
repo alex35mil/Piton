@@ -129,7 +129,7 @@ struct RenderTests {
 
     /// The groups of screens.
     private static let groups = [
-        "window", "sessions", "session", "question", "search", "settings", "setup", "widgets", "components",
+        "window", "previews", "sessions", "session", "question", "search", "settings", "setup", "widgets", "components",
     ]
 
     /// Every prepared screen draws, and its data is still what the app reads and asks for. A group at a time, so they run

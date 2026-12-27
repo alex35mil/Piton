@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+import WebKit
+
+@testable import PitonUI
 
 /// The window a screen is drawn in: on the window list, so SwiftUI runs it as a shown one (a view made again appears), but
 /// clear, off every display, and out of the user's pointer's reach.
@@ -77,6 +80,13 @@ final class RenderWindow: NSWindow {
     }
 }
 
+extension NSView {
+    /// Every view of `type` in it.
+    fileprivate func all<Found: NSView>(_ type: Found.Type) -> [Found] {
+        subviews.flatMap { view in ((view as? Found).map { [$0] } ?? []) + view.all(type) }
+    }
+}
+
 extension NSWindow {
     /// How fine a picture is.
     enum PictureScale: Int {
@@ -110,6 +120,28 @@ extension NSWindow {
                     height: window.frame.height))
         }
         return bitmap
+    }
+
+    /// Whether every mockup's page on screen is loaded.
+    var pagesLoaded: Bool {
+        (contentView?.all(PageHost.self) ?? []).allSatisfy { host in
+            host.all(WKWebView.self).first.map { !$0.isLoading } ?? false
+        }
+    }
+
+    /// Puts a picture of each mockup's page over it: another process draws the page, and the window's own picture leaves it
+    /// out. Returns them, to be removed once the window's picture is taken.
+    func showPages() async -> [NSView] {
+        var shown: [NSView] = []
+        for web in contentView?.all(WKWebView.self) ?? [] where web.bounds.width > 0 {
+            guard let page = try? await web.takeSnapshot(configuration: nil) else { continue }
+            let picture = NSImageView(frame: web.bounds)
+            picture.image = page
+            picture.imageScaling = .scaleAxesIndependently
+            web.addSubview(picture)
+            shown.append(picture)
+        }
+        return shown
     }
 
     /// Lays out what's changed.

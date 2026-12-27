@@ -4145,6 +4145,13 @@ mod tests {
                 live.messages_waiting = 2;
                 live.unread = true;
                 live.flag = on_hold();
+                live.previews = Some(crate::previews::PreviewsMark {
+                    newest: crate::previews::RevisionRef {
+                        preview: 3,
+                        revision: 2,
+                    },
+                    unseen: true,
+                });
             }
             let mut drafted = record(8, pending(PendingWorkerStatus::Creating { step: Step::Title }));
             drafted.title = None;
@@ -5357,6 +5364,46 @@ mod tests {
                         .to_vec(),
                 )
                 .to_string(),
+            ),
+            (
+                // A session's previews, one page's data, and what the conversation has of a shown revision.
+                "previews.json",
+                {
+                    use crate::previews::{Content, Preview, Revision, Variant};
+                    let variant = |name: &str| Variant {
+                        name: name.into(),
+                        content: Content::Page,
+                    };
+                    let shown = crate::session::tool_view::ToolView::Preview {
+                        preview: 3,
+                        revision: 2,
+                        title: "Settings page".into(),
+                        variants: vec!["Cards".into(), "List".into()],
+                    };
+                    json!({
+                        "previews": [Preview {
+                            id: 3,
+                            title: "Settings page".into(),
+                            seen: 1,
+                            revisions: vec![
+                                Revision {
+                                    number: 1,
+                                    at: 1_700_000_000_000,
+                                    variants: vec![variant("Cards")],
+                                },
+                                Revision {
+                                    number: 2,
+                                    at: 1_700_000_060_000,
+                                    variants: vec![variant("Cards"), variant("List")],
+                                },
+                            ],
+                        }],
+                        "page": {"data": "PHA+SGk8L3A+"},
+                        "view": shown,
+                        "action": ToolAction::Showed { title: "Settings page".into() },
+                    })
+                    .to_string()
+                },
             ),
             (
                 // A search's results, one for each place a session is found in, and what Find and locating a message answer.

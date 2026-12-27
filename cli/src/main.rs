@@ -14,6 +14,7 @@ mod mcp;
 mod messages;
 mod notifications;
 mod pi;
+mod previews;
 mod processes;
 mod project;
 mod relations;

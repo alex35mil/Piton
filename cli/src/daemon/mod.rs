@@ -22,6 +22,7 @@ mod limits;
 mod messages;
 mod models;
 mod notifications;
+mod previews;
 mod processes;
 mod projects;
 mod protocol;
@@ -151,6 +152,8 @@ pub struct Daemon {
     models: crate::pi::models::Cache,
     /// Drafts' images, as files in the state folder.
     attachments: crate::session::attachments::Store,
+    /// Previews' pages, as files in the state folder (`previews`).
+    preview_files: crate::previews::Files,
     /// The credential refresh (`credentials`): waiting for its sessions, restarting them, or how the last one ended.
     refresh: Mutex<credentials::Refresh>,
     /// The newest rate limits per account, and each live session's accounts (`limits`).
@@ -275,6 +278,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     crate::log!("state: {} (host {host_id})", config.state_db().display());
     let app_settings = crate::apps::SettingsSnapshot::new(&config.paths, &integrations);
     let attachments = crate::session::attachments::Store::new(&config.state_dir());
+    let preview_files = crate::previews::Files::new(&config.state_dir());
     let daemon = Arc::new(Daemon {
         config: std::sync::RwLock::new(Arc::new(config)),
         app_settings: Mutex::new(app_settings),
@@ -298,6 +302,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         providers: crate::pi::providers::Cache::default(),
         models: crate::pi::models::Cache::default(),
         attachments,
+        preview_files,
         refresh: Mutex::new(credentials::Refresh::default()),
         limits: Mutex::new(limits::Store::default()),
         context_reads: Mutex::new(context::Reads::default()),
@@ -313,6 +318,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.follow_processes();
     daemon.load_deletions()?;
     let interrupted = daemon.load_sessions()?;
+    daemon.sweep_previews();
     daemon.end_left_app_runs().await;
     daemon.resume_restored();
     daemon.archive_missed();

@@ -360,7 +360,7 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, `find` beside `prompt` (while the find bar is open or a search result's words are marked, wherever the focus is: its bindings win over the prompt box's) with `find_bar` inside it (while the bar's field has the focus), and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `search` (the search of every session, with its conversation's bindings inside it), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+inside that, `find` beside `prompt` (while the find bar is open or a search result's words are marked, wherever the focus is: its bindings win over the prompt box's) with `find_bar` inside it (while the bar's field has the focus), and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `review_panel` (while the Review Panel shows: beside the conversation, the conversation's and the prompt box's bindings win over its own), `search` (the search of every session, with its conversation's bindings inside it), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
 `tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_panel` (while the floating panel is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
@@ -392,6 +392,7 @@ defaults:
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_files` (⌘E: the explorer on
   the shown session's checkout), `open_changes` (⌘D: the same on its unstaged and staged changes),
+  `toggle_review_panel` (⌘R: the Review Panel on the newest mockup the shown session's agent made, or closed),
   `open_command_palette` (⌘P),
   `switch_session` (⌘T: with the floating panel open, it switches what the panel shows), `search_sessions` (⇧⌘F: the messages of every session and chat, running or not, in every
   project, in a view over the window), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
@@ -452,7 +453,14 @@ defaults:
   selected).
 - **`changes.` (the whole diffs a question opened):** `close` (Esc: back to the question), `scroll_lines_up` and
   `scroll_lines_down` (15 lines, ↑ and ↓, and the explorer's keys), and `copy` (the changes).
-- In all three, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
+- **`review_panel.` (the mockups a session's agent showed):** `select_next_variant` and `select_previous_variant` (⌃⌘→ and
+  ⌃⌘←), `select_newer_revision` and `select_older_revision` (⌃⌘↑ and ⌃⌘↓), `select_next_mockup` and
+  `select_previous_mockup` (⌃⌘] and ⌃⌘[), the size it's shown at with `show_panel_size`, `show_wide_size` (1440 × 900),
+  `show_tablet_size` (820 × 1180), and `show_mobile_size` (390 × 844) (⌃⌘1 to ⌃⌘4), `toggle_focus` (⌃⌘↩: the keyboard into
+  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⇧⌘↩), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
+  points). `close` (Esc, and ⌘W) works while the panel covers the window: back beside the conversation, or closed where it
+  doesn't fit there. While the mockup has the focus, Esc and what's typed are its own.
+- In a diagram, an open file, and changes, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
   it's the Edit menu's, not a binding, so bind `copy` to another key to add one.
 
 In `project_picker` and `tracker_picker`, whose rows come in kinds

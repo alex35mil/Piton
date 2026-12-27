@@ -666,9 +666,10 @@ impl Daemon {
                 // chain stays, so a new session after a deleted worker continues the conversation.
                 let state = lock(&self.state);
                 state.set_chat_session(chat.id, entry.key)?;
-                // The user flagged the chat, not the session that ran it.
+                // The user flagged the chat, not the session that ran it, and its conversation goes on with its mockups.
                 if let Some(earlier) = chat.session {
                     state.move_flag(earlier, entry.key)?;
+                    state.move_previews(earlier, entry.key)?;
                 }
                 drop(state);
                 crate::log!("chat {}: session {} created", chat.id, entry.key);
