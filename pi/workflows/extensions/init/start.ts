@@ -100,7 +100,7 @@ export const StartTaskSchema = Type.Object(
         intake: Type.Optional(
             Type.Unknown({
                 description:
-                    "{ title, request, slug, kind?, labels? }: cleaned title and Request; labels as { group: [value keys] }, never kind",
+                    "{ title, request, slug, kind?, priority?, labels? }: cleaned title and Request; labels as { group: [value keys] }, never kind",
             }),
         ),
     },
