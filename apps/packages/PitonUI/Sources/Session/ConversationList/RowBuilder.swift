@@ -71,7 +71,7 @@ struct RowBuilder {
                 images.isEmpty ? nil : .images("\(key).images", images),
             ], spacing: 6)
         let look = CardLook(
-            fill: accent.withAlphaComponent(fill), border: accent.withAlphaComponent(0.45), marker: accent,
+            fill: accent.withAlphaComponent(fill), border: .clear, marker: accent,
             menu: menu, hover: true)
         return .card(key, look, padding: style.space.m, content)
     }

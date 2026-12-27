@@ -44,7 +44,15 @@ final class RowPlacer {
             let placed = placeLine(items, width: width)
             let frame = CGRect(x: origin.x, y: origin.y, width: width, height: placed.height)
             let shifted = placed.items.map { ($0.item, $0.frame.offsetBy(dx: origin.x, dy: origin.y)) }
-            parts.append(.line(id, shifted, frame, tap: tap, tooltip: tooltip))
+            let placedTap = tap.map { tap in
+                PlacedTap(
+                    frame: CGRect(
+                        x: frame.minX - tap.leading, y: frame.minY - tap.top,
+                        width: frame.width + tap.leading + tap.trailing,
+                        height: frame.height + tap.top + tap.bottom),
+                    action: tap.action)
+            }
+            parts.append(.line(id, shifted, frame, tap: placedTap, tooltip: tooltip))
             return placed.height
         case .stack(let nodes, let spacing):
             var y = origin.y
