@@ -135,7 +135,6 @@
                     put(.fill, fill(color, corner: 0), frame)
                 case .elapsed(let since, let font, let color):
                     let shown = label(style.line("", font: font, color: color), lines: 1)
-                    shown.alignment = .right
                     shown.lineBreakMode = .byClipping
                     put(.label, shown, Self.labelFrame(frame))
                     elapsed.append((shown, since, font, color))
@@ -166,11 +165,10 @@
             for surface in spareSurfaces { surface.remove() }
             if !elapsed.isEmpty {
                 let tick = { @MainActor in
-                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    let now = Date()
                     for (label, since, font, color) in elapsed {
-                        label.attributedStringValue = NSAttributedString(
-                            string: Durations.human(milliseconds: now - since),
-                            attributes: [.font: font, .foregroundColor: color])
+                        label.attributedStringValue = RowStyle.elapsed(
+                            since: since, now: now, font: font, color: color)
                     }
                 }
                 tick()

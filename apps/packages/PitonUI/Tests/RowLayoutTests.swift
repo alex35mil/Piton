@@ -362,6 +362,23 @@
             }
         }
 
+        /// A running call's time ends at its line's right edge, however short it is: its text says so itself, since a label
+        /// draws an attributed text by the text's own paragraph style, whatever the label's alignment.
+        @Test func aRunningTimesTextAlignsRight() throws {
+            let context = RowContext(
+                store: store, session: LongConversation.session, images: ImageLibrary(store: store))
+            let line = RowLineView()
+            let since = Int64(Date().timeIntervalSince1970 * 1000)
+            let placed = RowPlacer(style: style).placeLine(
+                [.spacer(min: 0), .elapsed(since: since, font: style.caption, color: style.dim)], width: 200)
+            #expect(placed.items.last?.frame.maxX == 200)
+            line.show(placed.items, tap: nil, tooltip: nil, style: style, context: context, row: line)
+            let label = try #require(line.subviews.lazy.compactMap { $0 as? NSTextField }.first)
+            let paragraph =
+                label.attributedStringValue.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+            #expect(paragraph?.alignment == .right)
+        }
+
         /// The items of a waiting agent message's header, `width` wide.
         private func header(
             name: String, session: SessionKey?, state: WaitingMessageState, sentAt: UInt64, width: Double
