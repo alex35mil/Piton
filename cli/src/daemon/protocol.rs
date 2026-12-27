@@ -146,6 +146,8 @@ pub enum ControlResponse {
     },
     Workers {
         workers: Vec<WorkerEntry>,
+        /// Deleted workers whose files couldn't all be removed.
+        not_removed: Vec<super::NotCleared>,
     },
     WorkerDeleted {
         /// Sessions that were running in the worker and got stopped.

@@ -211,6 +211,9 @@ pub enum ViewRequest {
     /// Keeps a worker whose deletion failed: its sessions are as they were, stopped. `{}`.
     #[serde(rename = "worker.keep")]
     WorkerKeep { path: PathBuf },
+    /// Tries again to remove what's left of a deleted worker's files. `{}`: the session list shows how it goes on.
+    #[serde(rename = "worker.clear")]
+    WorkerClear { path: PathBuf },
     /// One list of the workspace's tracker's open items that no worker is for yet, for the creation route's tabs:
     /// `priority` or `recent`. Replies `workflows_off`, `no_tracker`, or `ready` with the items.
     #[serde(rename = "tracker.issues")]

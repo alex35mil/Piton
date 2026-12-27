@@ -17,7 +17,7 @@ enum SessionMenuTarget: Hashable {
 /// message resumes it.
 ///
 /// While its worker is being deleted, nothing is done to a session. After a deletion that failed, the worker is kept or
-/// deleted again.
+/// deleted again; after one that left files, they can only be tried again.
 @MainActor
 enum SessionMenu {
     /// The sections without a title, in order.
@@ -42,7 +42,8 @@ enum SessionMenu {
     static func entries(for target: SessionMenuTarget, actions: ActionHandler) -> [MenuEntry] {
         switch target {
         case .session(let key):
-            guard let session = actions.store.entry(key), !inDeletion(session) else { return [] }
+            guard let session = actions.store.entry(key) else { return [] }
+            if let deletion = deletion(session, actions) { return group(.lifecycle, deletion) }
             let rename = MenuEntry(id: "rename", title: "Rename\u{2026}", systemImage: "pencil") {
                 actions.rename(session)
             }
@@ -57,7 +58,8 @@ enum SessionMenu {
             guard let chat = actions.store.chat(id) else { return [] }
             let own = memory(chat, actions) + floating(chat, actions)
             // Before its first message there's nothing else to act on.
-            guard let session = chat.session, !inDeletion(session) else { return group(.identity, own) }
+            guard let session = chat.session else { return group(.identity, own) }
+            if let deletion = deletion(session, actions) { return group(.identity, own) + group(.lifecycle, deletion) }
             let store = actions.store
             let stop = MenuEntry(id: "stop", title: "Stop Session", systemImage: "stop.fill") {
                 actions.run("Chat didn't stop") { try await store.stopChat(id) }
@@ -69,10 +71,17 @@ enum SessionMenu {
         }
     }
 
-    private static func inDeletion(_ session: SessionEntry) -> Bool {
+    /// All there is to do to a session whose worker is being deleted or isn't whole any more; nil for any other.
+    private static func deletion(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry]? {
         switch session.state {
-        case .deleting: true
-        case .creating, .live, .failed, .stopped, .deleteFailed: false
+        case .deleting: []
+        case .clearFailed:
+            [
+                MenuEntry(id: "clear-worker", title: "Retry Removing Files", systemImage: "arrow.clockwise") {
+                    actions.clearWorker(of: session)
+                }
+            ]
+        case .creating, .live, .failed, .stopped, .deleteFailed: nil
         }
     }
 
@@ -112,7 +121,7 @@ enum SessionMenu {
     private static func run(_ session: SessionEntry, _ actions: ActionHandler, stop: MenuEntry) -> [MenuEntry] {
         let store = actions.store
         switch session.state {
-        case .creating, .deleting: return []
+        case .creating, .deleting, .clearFailed: return []
         case .deleteFailed:
             return [
                 MenuEntry(id: "keep-worker", title: "Keep Worker", systemImage: "arrow.uturn.backward") {
@@ -155,7 +164,7 @@ enum SessionMenu {
 
     private static func delete(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
         switch session.state {
-        case .creating, .live, .deleting, .deleteFailed: return []
+        case .creating, .live, .deleting, .deleteFailed, .clearFailed: return []
         case .failed, .stopped:
             return [
                 MenuEntry(id: "delete", title: "Delete Session\u{2026}", systemImage: "trash", role: .danger) {

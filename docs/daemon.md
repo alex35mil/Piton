@@ -37,9 +37,10 @@ Deleting a worker, from any client, archives its sessions: they leave the list, 
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
 file, and can delete a worker with all its sessions.
 
-The apps don't wait for a worker's deletion: its sessions show "Deleting" until they leave the list, and a restart of the
-daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens the
-session, which shows why, with Keep Worker and Retry. See "Sessions" in [design.md](design.md).
+The apps don't wait for a worker's deletion: its sessions show "Deleting" until the clone's files are gone, and a restart
+of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens
+the session, which shows why, with Keep Worker and Retry. When only some files couldn't be removed, the sessions show
+"Files not removed": the worker can't be kept any more, and Retry removes what's left. See "Sessions" in [design.md](design.md).
 
 ## Workers
 
@@ -120,7 +121,9 @@ creating a worker and leaves your checkout as it is after shipping.
 
 Creating workers and updating your checkout run one at a time for each repository, whoever asks: a second one there waits
 for the first. A deletion waits for neither. A deleted worker's folder is moved to `<repo>.workers/.deleted/` first and its
-files removed from there; anything left is removed when the daemon next starts.
+files removed from there, which can take half a minute; `piton worker delete` returns once it's moved. Until the files
+are gone, no new worker gets that name. What can't be removed is listed by `piton worker ls` with why;
+`piton worker delete` on the same path tries again, and so does the daemon when it next starts.
 
 ## pi.nvim
 

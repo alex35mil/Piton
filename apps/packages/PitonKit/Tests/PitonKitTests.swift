@@ -960,15 +960,21 @@ private let decoder = JSONDecoder()
     }
     let sessions = list.sessions
     // Every state: live (with a composer draft), one waiting for its new worker for a tracker item, creating, a failed
-    // new worker with its protected files, a stopped one in a worker, a failed resume, and two whose worker's deletion
-    // goes on or failed.
-    #expect(sessions.map(\.key) == [7, 8, 9, 10, 11, 12, 14, 15])
+    // new worker with its protected files, a stopped one in a worker, a failed resume, and three whose worker's deletion
+    // goes on, failed, or left files.
+    #expect(sessions.map(\.key) == [7, 8, 9, 10, 11, 12, 14, 15, 16])
     #expect(sessions[6].state == .deleting && sessions[6].waitReason == nil)
     guard case .deleteFailed(let why) = sessions[7].state else {
         Issue.record("a failed deletion: \(sessions[7].state)")
         return
     }
     #expect(why.contains("Permission denied") && sessions[7].waitReason == .failed)
+    guard case .clearFailed(let left) = sessions[8].state else {
+        Issue.record("files left: \(sessions[8].state)")
+        return
+    }
+    #expect(left.contains(".deleted/left-1") && sessions[8].waitReason == .failed)
+    #expect(sessions[8].workspace == "/Users/me/Projects/app.workers/left", "what a retry names")
     let live = sessions[0]
     #expect(live.live?.status == .working)
     #expect(live.live?.piFile == "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl")

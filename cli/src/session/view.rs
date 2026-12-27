@@ -4028,7 +4028,7 @@ mod tests {
                 None,
                 None,
             );
-            // Two whose worker's deletion goes on, or failed (the daemon says so over their own state).
+            // Three whose worker's deletion goes on, failed, or left files (the daemon says so over their own state).
             let in_deletion = |key, name: &str, state| {
                 let record = record(key, worker(name, Lifecycle::Stopped { file: file() }));
                 SessionEntry::of(&record, None, None, None).map(|entry| SessionEntry { state, ..entry })
@@ -4039,6 +4039,14 @@ mod tests {
                 "kept",
                 crate::session::ListedState::DeleteFailed {
                     message: "can't move /Users/me/Projects/app.workers/kept aside: Permission denied".into(),
+                },
+            );
+            let clear_failed = in_deletion(
+                16,
+                "left",
+                crate::session::ListedState::ClearFailed {
+                    message: "what's left is in /Users/me/Projects/app.workers/.deleted/left-1: Permission denied"
+                        .into(),
                 },
             );
             // The project chat's session: live in the source, its owner the chat; listed only in the chat's entry.
@@ -4057,6 +4065,7 @@ mod tests {
                     failed_resume,
                     deleting,
                     delete_failed,
+                    clear_failed,
                 ]
                 .into_iter()
                 .map(Option::unwrap)

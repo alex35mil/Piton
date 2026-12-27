@@ -6,7 +6,10 @@
 //! the name the apps show, decided here ("Assistant", "kiddo's agent", a parent's title), its session's entry while it has
 //! one, and when its conversation last moved. Sent with the session list on every change.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::Serialize;
 
@@ -86,42 +89,62 @@ fn message_at(chat: &Chat) -> Option<u64> {
 }
 
 impl Daemon {
-    /// Every chat the apps list, the app's first, then by name. A chat in History isn't listed.
+    /// Every chat the apps list, the app's first, then by name. A chat in History isn't listed. Built with every change of
+    /// the list, so what several chats share (a project's parents and configuration) is read once.
     pub fn chat_entries(&self) -> Vec<ChatEntry> {
-        let chats = match lock(&self.state).chats() {
-            Ok(chats) => chats.into_iter().filter(|chat| match chat.place {
-                crate::chat::Place::Listed => true,
-                crate::chat::Place::InHistory { .. } => false,
-            }),
+        let chats: Vec<Chat> = match lock(&self.state).chats() {
+            Ok(chats) => chats
+                .into_iter()
+                .filter(|chat| match chat.place {
+                    crate::chat::Place::Listed => true,
+                    crate::chat::Place::InHistory { .. } => false,
+                })
+                .collect(),
             Err(e) => {
                 crate::log!("chats: can't read them for the list: {e}");
                 return Vec::new();
             }
         };
         let favorites = self.favorite_sources();
-        let mut parents = std::collections::BTreeMap::new();
+        let mut sessions: BTreeMap<session::SessionKey, SessionEntry> = self
+            .entries_of(
+                chats
+                    .iter()
+                    .filter_map(|chat| self.records.get(chat.session?))
+                    .collect(),
+            )
+            .into_iter()
+            .map(|entry| (entry.key, entry))
+            .collect();
+        let mut parents = BTreeMap::new();
+        let mut defaults = BTreeMap::new();
         let mut entries: Vec<ChatEntry> = chats
             .into_iter()
-            .map(|chat| ChatEntry {
-                name: chat_name(&chat.scope),
-                parent: match &chat.scope {
-                    ChatScope::Parent { source, .. } => parent_kind(
-                        &chat,
-                        parents.entry(source.clone()).or_insert_with(|| self.parents(source)),
-                    ),
-                    ChatScope::App | ChatScope::Project { .. } => None,
-                },
-                session: chat.session.and_then(|key| self.session_entry(key)),
-                message_at: message_at(&chat),
-                gates: self.chat_gates(&chat),
-                models: self.chat_models_view(&chat),
-                favorite: match &chat.scope {
-                    ChatScope::Project { source } => favorites.contains(source),
-                    ChatScope::App | ChatScope::Parent { .. } => false,
-                },
-                chat: chat.id,
-                created_at: chat.created_at,
-                scope: chat.scope,
+            .map(|chat| {
+                let defaults = defaults
+                    .entry(chat.scope.source().map(Path::to_path_buf))
+                    .or_insert_with(|| self.chat_defaults(&chat.scope));
+                ChatEntry {
+                    name: chat_name(&chat.scope),
+                    parent: match &chat.scope {
+                        ChatScope::Parent { source, .. } => parent_kind(
+                            &chat,
+                            parents.entry(source.clone()).or_insert_with(|| self.parents(source)),
+                        ),
+                        ChatScope::App | ChatScope::Project { .. } => None,
+                    },
+                    session: chat.session.and_then(|key| sessions.remove(&key)),
+                    message_at: message_at(&chat),
+                    gates: defaults.gates(&chat),
+                    models: defaults.models(&chat),
+                    favorite: match &chat.scope {
+                        ChatScope::Project { source } => favorites.contains(source),
+                        ChatScope::App | ChatScope::Parent { .. } => false,
+                    },
+                    chat: chat.id,
+                    created_at: chat.created_at,
+                    scope: chat.scope,
+                }
             })
             .collect();
         entries.sort_by(|a, b| {

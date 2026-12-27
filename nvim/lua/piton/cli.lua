@@ -22,6 +22,8 @@
 ---| { kind: "not_a_repository", path: string }
 ---| { kind: "invalid_name", name: string }
 ---| { kind: "exists", path: string }
+---| { kind: "being_deleted", path: string }
+---| { kind: "not_cleared", path: string, message: string }
 ---| { kind: "bad_workers_dir", path: string, what: "not_a_folder" | "symlink" | "checkout" }
 ---| { kind: "unknown_default", checkout: string }
 ---| { kind: "not_a_worker", path: string }
@@ -55,6 +57,8 @@ local REFUSAL_KINDS = {
     not_a_repository = true,
     invalid_name = true,
     exists = true,
+    being_deleted = true,
+    not_cleared = true,
     bad_workers_dir = true,
     unknown_default = true,
     not_a_worker = true,
@@ -235,6 +239,14 @@ function M.describe(refusal_value)
         return "Invalid agent name: " .. r.name
     elseif r.kind == "exists" then
         return "Already exists: " .. r.path
+    elseif r.kind == "being_deleted" then
+        return r.path .. " is still being deleted; try again when its files are gone"
+    elseif r.kind == "not_cleared" then
+        return ("%s was deleted, but not all of its files (%s); `piton worker delete %s` removes what's left"):format(
+            r.path,
+            r.message,
+            r.path
+        )
     elseif r.kind == "bad_workers_dir" then
         local what = ({
             not_a_folder = "isn't a folder",

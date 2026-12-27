@@ -99,10 +99,11 @@ impl Naming<'_> {
     }
 }
 
-/// A derived name that no folder in `workers_dir` has yet: the slug itself, else the first of `<slug>-2`, `<slug>-3`, …
-/// that's free, each kept within [`MAX`] by shortening the slug. A missing `workers_dir` has every name free.
-pub fn unique_in(workers_dir: &Path, slug: &Slug) -> Slug {
-    let taken = |name: &str| workers_dir.join(name).symlink_metadata().is_ok();
+/// A derived name that no folder in `workers_dir` has yet and that isn't `held` (by a worker whose files are still being
+/// removed): the slug itself, else the first of `<slug>-2`, `<slug>-3`, … that's free, each kept within [`MAX`] by
+/// shortening the slug. A missing `workers_dir` has every other name free.
+pub fn unique_in(workers_dir: &Path, slug: &Slug, held: impl Fn(&str) -> bool) -> Slug {
+    let taken = |name: &str| workers_dir.join(name).symlink_metadata().is_ok() || held(name);
     if !taken(slug.as_str()) {
         return slug.clone();
     }
@@ -183,16 +184,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let workers = dir.path().join("repo.workers");
         let name = slug("Fix login").unwrap();
-        // No workers folder yet: every name is free.
-        assert_eq!(unique_in(&workers, &name).as_str(), "fix-login");
+        let none = |_: &str| false;
+        // No workers folder yet: every name is free, but one whose worker's files are still going.
+        assert_eq!(unique_in(&workers, &name, none).as_str(), "fix-login");
+        assert_eq!(
+            unique_in(&workers, &name, |held| held == "fix-login").as_str(),
+            "fix-login-2"
+        );
         std::fs::create_dir_all(workers.join("fix-login")).unwrap();
-        assert_eq!(unique_in(&workers, &name).as_str(), "fix-login-2");
+        assert_eq!(unique_in(&workers, &name, none).as_str(), "fix-login-2");
         std::fs::write(workers.join("fix-login-2"), "").unwrap();
-        assert_eq!(unique_in(&workers, &name).as_str(), "fix-login-3");
+        assert_eq!(unique_in(&workers, &name, none).as_str(), "fix-login-3");
         // A full-length slug is shortened to fit the suffix.
         let full = slug(&"c".repeat(MAX)).unwrap();
         std::fs::create_dir_all(workers.join(full.as_str())).unwrap();
-        let next = unique_in(&workers, &full);
+        let next = unique_in(&workers, &full, none);
         assert_eq!(next.as_str().len(), MAX);
         assert!(next.as_str().ends_with("-2"));
     }

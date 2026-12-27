@@ -819,6 +819,13 @@ public final class ActionHandler {
         run("Worker's failed deletion wasn't dismissed") { try await store.keepWorker(workspace) }
     }
 
+    /// Tries again to remove what's left of a deleted worker's files.
+    func clearWorker(of session: SessionEntry) {
+        guard let workspace = session.workspace else { return }
+        let store = store
+        run("Worker's files weren't tried again") { try await store.clearWorker(workspace) }
+    }
+
     /// Opens Refresh Credentials.
     func refreshCredentials() {
         showDialog { [store] close in CredentialRefreshDialog(store: store, done: close) }

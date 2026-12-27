@@ -1,7 +1,8 @@
 //! Deleting workers, for every caller. A deletion is accepted after quick local checks, kept, and carried out in the
-//! background: its sessions stop, its clone is moved aside (`project/deletion.rs`), and its files are removed once it
-//! left the list. The apps don't wait for it: the session list shows it, and a failure is a notification. The control
-//! socket and a session's agent run the same deletion and wait until the worker is gone.
+//! background: its sessions stop, its clone is moved aside (`project/deletion.rs`), its files are removed, and then its
+//! sessions leave the list. The apps don't wait for it: the session list shows it until its files are gone, and a failure
+//! is a notification. The control socket and a session's agent run the same deletion and wait until the clone is moved
+//! aside.
 //!
 //! Deleting a parent's worker (an Epic's, a parent Task's) deletes its children's workers with it, nested parents'
 //! included: the parent's work is done, so theirs is too.
@@ -14,7 +15,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use super::{
     Attention, Daemon,
@@ -39,11 +40,24 @@ pub struct Deleted {
 /// What a deletion being carried out came to; `None` while it goes on.
 pub type Outcome = Option<Result<Deleted>>;
 
+/// What removing a moved worker's files came to: gone, or why some are left.
+pub type Cleared = std::result::Result<(), String>;
+
+/// A deleted worker whose files couldn't all be removed, for `piton worker ls`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotCleared {
+    /// Where the worker was: deleting it again removes what's left.
+    pub path: PathBuf,
+    pub message: String,
+}
+
 /// What asking for a deletion came to.
 #[derive(Debug)]
 pub enum Accepted {
     /// It's being carried out, now or since an earlier request.
     Deleting(watch::Receiver<Outcome>),
+    /// Its clone is moved aside; its files are being removed, again when some couldn't be.
+    Clearing,
     /// There's no such worker any more.
     Gone,
 }
@@ -73,6 +87,11 @@ impl Deletions {
             .find(|d| d.worker == path && matches!(d.state, DeletionState::Deleting))
             .and_then(|d| self.running.get(&d.asked))
             .cloned()
+    }
+
+    /// The deletion that has the worker at `path`.
+    fn of_worker(&self, path: &Path) -> Option<&WorkerDeletion> {
+        self.known.iter().find(|d| d.worker == path && d.holds_worker())
     }
 
     /// The deletion of the worker at `path` that failed.
@@ -221,7 +240,10 @@ impl SessionNow {
                 SessionStatus::Stopping => SessionNow::Stopping,
             },
             ListedState::Deleting => SessionNow::Stopping,
-            ListedState::Failed { .. } | ListedState::Stopped | ListedState::DeleteFailed { .. } => SessionNow::Stopped,
+            ListedState::Failed { .. }
+            | ListedState::Stopped
+            | ListedState::DeleteFailed { .. }
+            | ListedState::ClearFailed { .. } => SessionNow::Stopped,
         }
     }
 
@@ -291,7 +313,7 @@ impl Daemon {
         Ok(())
     }
 
-    /// Goes on with the deletions the daemon's stop interrupted.
+    /// Goes on with the deletions the daemon's stop interrupted, and tries to remove again what couldn't be.
     pub(super) fn continue_deletions(self: &Arc<Self>) {
         let mut deletions = lock(&self.deletions);
         let mut asked = BTreeSet::new();
@@ -300,7 +322,8 @@ impl Daemon {
                 DeletionState::Deleting => {
                     asked.insert(deletion.asked);
                 }
-                DeletionState::Clearing => self.clear_later(deletion),
+                DeletionState::Clearing => drop(self.start_clearing(deletion)),
+                DeletionState::NotCleared { .. } => drop(self.clear_again(&mut deletions, deletion)),
                 // Removed by hand since: nothing is left to say about it.
                 DeletionState::Failed { .. } if !deletion.worker.is_dir() => {
                     self.forget_deletion(&mut deletions, &deletion.aside);
@@ -314,36 +337,73 @@ impl Daemon {
         }
     }
 
-    /// Deletes a worker and waits until it's gone; its files may still be going.
+    /// Deletes a worker and waits until its clone is moved aside; its files may still be going. For one whose files
+    /// couldn't all be removed, tries again and waits for that.
     pub async fn delete_worker(self: &Arc<Self>, path: PathBuf, consent: DeleteConsent) -> Result<Deleted> {
+        let stopped = || WorkerRefusal::Failed {
+            message: "the daemon stopped before the deletion ended".into(),
+        };
+        if let Some(cleared) = self.clear_worker(&path) {
+            return match cleared.await {
+                Ok(Ok(())) => Ok(Deleted { stopped: 0 }),
+                Ok(Err(message)) => Err(WorkerRefusal::NotCleared { path, message }),
+                Err(_) => Err(stopped()),
+            };
+        }
         let mut outcome = match self.accept_deletion(path, consent).await? {
             Accepted::Deleting(outcome) => outcome,
             // Deleted already, from another client say: what was asked for.
-            Accepted::Gone => return Ok(Deleted { stopped: 0 }),
+            Accepted::Clearing | Accepted::Gone => return Ok(Deleted { stopped: 0 }),
         };
         let done = outcome.wait_for(Option::is_some).await.map(|done| done.clone());
         match done {
             Ok(Some(done)) => done,
-            Ok(None) | Err(_) => Err(WorkerRefusal::Failed {
-                message: "the daemon stopped before the deletion ended".into(),
-            }),
+            Ok(None) | Err(_) => Err(stopped()),
         }
     }
 
+    /// Tries again to remove what's left of the worker that was at `path`; what comes of it. `None` when its deletion
+    /// left nothing to try again.
+    pub fn clear_worker(self: &Arc<Self>, path: &Path) -> Option<oneshot::Receiver<Cleared>> {
+        let mut deletions = lock(&self.deletions);
+        let deletion = deletions.of_worker(&canonical(path))?.clone();
+        match deletion.state {
+            DeletionState::NotCleared { .. } => {}
+            DeletionState::Deleting | DeletionState::Failed { .. } | DeletionState::Clearing => return None,
+        }
+        let cleared = self.clear_again(&mut deletions, deletion);
+        drop(deletions);
+        let _ = self.list_changed.send(());
+        Some(cleared)
+    }
+
     /// Checks a deletion and starts it in the background. It only looks at this Mac's files and records: it never waits
-    /// for the source's lock, a session's running step, or the network. Asking again while it goes on joins it.
+    /// for the source's lock, a session's running step, or the network. Asking again while it goes on joins it, and once
+    /// some files couldn't be removed tries again.
     pub async fn accept_deletion(self: &Arc<Self>, path: PathBuf, consent: DeleteConsent) -> Result<Accepted> {
-        if crate::project::gone_worker_source(&path).is_some() {
-            return Ok(Accepted::Gone);
+        if self.clear_worker(&path).is_some() {
+            return Ok(Accepted::Clearing);
+        }
+        if let Some(moved) = self.moved_aside(&path) {
+            return Ok(moved);
         }
         match self.check_and_start(path.clone(), consent).await {
             Ok(running) => Ok(Accepted::Deleting(running)),
             // The checks may have met an earlier request's deletion on its way: what counts is where that is now.
             Err(refusal) => match self.running_deletion(&canonical(&path)) {
                 Some(running) => Ok(Accepted::Deleting(running)),
-                None if crate::project::gone_worker_source(&path).is_some() => Ok(Accepted::Gone),
-                None => Err(refusal),
+                None => self.moved_aside(&path).ok_or(refusal),
             },
+        }
+    }
+
+    /// What a deletion of `path` comes to when no worker is there any more.
+    fn moved_aside(&self, path: &Path) -> Option<Accepted> {
+        match self.deletion_at(path).map(|d| d.state) {
+            Some(DeletionState::Clearing | DeletionState::NotCleared { .. }) => Some(Accepted::Clearing),
+            Some(DeletionState::Deleting | DeletionState::Failed { .. }) | None => {
+                crate::project::gone_worker_source(path).map(|_| Accepted::Gone)
+            }
         }
     }
 
@@ -456,14 +516,14 @@ impl Daemon {
         let _ = self.list_changed.send(());
     }
 
-    /// The user runs something in `project`'s worker `name`: refused while it's being deleted. After a deletion that
-    /// failed, using the worker keeps it.
+    /// The user runs something in `project`'s worker `name`: refused while it's being deleted, until its files are gone.
+    /// After a deletion that failed before anything was removed, using the worker keeps it.
     pub(super) fn enter_worker(&self, project: &Path, name: &str) -> std::result::Result<(), RouteError> {
         let Some(deletion) = self.worker_deletion(project, name) else {
             return Ok(());
         };
         match deletion.state {
-            DeletionState::Deleting => Err(RouteError::WrongState {
+            DeletionState::Deleting | DeletionState::Clearing => Err(RouteError::WrongState {
                 state: "deleting",
                 message: format!("the worker {name} is being deleted"),
             }),
@@ -471,7 +531,10 @@ impl Daemon {
                 self.keep_worker(&deletion.worker);
                 Ok(())
             }
-            DeletionState::Clearing => Ok(()),
+            DeletionState::NotCleared { message } => Err(RouteError::WrongState {
+                state: "deleted",
+                message: format!("the worker {name} was deleted, but not all of its files: {message}"),
+            }),
         }
     }
 
@@ -490,21 +553,49 @@ impl Daemon {
         }
     }
 
-    /// The deletion of `project`'s worker `name` while the worker is there: going on, or failed. One whose files are
-    /// still being removed isn't it: its name is free, and a new worker may have it.
+    /// The deletion of `project`'s worker `name` that isn't over: going on, or failed.
     fn worker_deletion(&self, project: &Path, name: &str) -> Option<WorkerDeletion> {
         lock(&self.deletions)
             .known
             .iter()
-            .filter(|d| match d.state {
-                DeletionState::Deleting | DeletionState::Failed { .. } => true,
-                DeletionState::Clearing => false,
-            })
-            .find(|d| d.source == project && d.name == name)
+            .find(|d| d.source == project && d.name == name && d.holds_worker())
             .cloned()
     }
 
-    /// The deletion of the worker a session is in, while the worker is there.
+    /// Why a new worker of `source` can't be named `name`: the last one's deletion isn't over. A worker still at its place
+    /// is the creation's to refuse.
+    pub(super) fn name_in_deletion(&self, source: &Path, name: &str) -> Option<WorkerRefusal> {
+        let deletion = self.worker_deletion(source, name)?;
+        let path = deletion.worker;
+        match deletion.state {
+            DeletionState::Clearing => Some(WorkerRefusal::BeingDeleted { path }),
+            DeletionState::NotCleared { message } => Some(WorkerRefusal::NotCleared { path, message }),
+            DeletionState::Deleting | DeletionState::Failed { .. } => None,
+        }
+    }
+
+    /// The deleted workers of `from`'s source whose files couldn't all be removed.
+    pub(super) async fn not_cleared(&self, from: PathBuf) -> Result<Vec<NotCleared>> {
+        let source = blocking(move || crate::project::source_of(&from)).await?;
+        Ok(lock(&self.deletions)
+            .known
+            .iter()
+            .filter(|d| d.source == source)
+            .filter_map(|d| match &d.state {
+                DeletionState::NotCleared { message } => Some(NotCleared {
+                    path: d.worker.clone(),
+                    message: message.clone(),
+                }),
+                DeletionState::Deleting | DeletionState::Failed { .. } | DeletionState::Clearing => None,
+            })
+            .collect())
+    }
+
+    fn deletion_at(&self, path: &Path) -> Option<WorkerDeletion> {
+        lock(&self.deletions).of_worker(&canonical(path)).cloned()
+    }
+
+    /// The deletion of the worker a session is in, until it's over.
     pub(super) fn session_deletion(&self, record: &session::Record) -> Option<DeletionState> {
         match &record.placement {
             Placement::Worker {
@@ -593,52 +684,100 @@ impl Daemon {
                 target.worker.display(),
                 began.elapsed().as_millis()
             );
-            self.worker_gone(target, held);
+            self.worker_moved(target, held);
         }
         Ok(Deleted { stopped })
     }
 
-    /// The worker's folder isn't there any more: its row goes, its sessions are archived or deleted, a parent's chat
-    /// goes to its project's History, and its files are removed. Done again after a restart, it changes nothing.
-    fn worker_gone(self: &Arc<Self>, mut target: WorkerDeletion, held: HeldSessions) {
-        // The parent's work is done: its chat goes with the worker's sessions.
-        let retiring = self.worker_parent_chat(&target.source, target.item.as_deref());
+    /// The worker's folder isn't at its place any more: its row goes, and its files are removed. Its sessions stay as
+    /// they are until that's done. Their locks can go: nothing launches in a worker in deletion.
+    fn worker_moved(self: &Arc<Self>, mut target: WorkerDeletion, held: HeldSessions) {
         self.worker_deleted(&target.worker);
-        self.archive_worker_sessions(&target.name, held, target.sessions);
-        if let Some(chat) = retiring {
-            self.retire_chat(chat);
-        }
-        match target.state.next(DeletionEvent::MovedAside) {
-            Ok(state) => target.state = state,
-            Err(e) => crate::log!("worker {}: {e}", target.worker.display()),
-        }
-        self.save_deletion(&mut lock(&self.deletions), &target);
-        let _ = self.list_changed.send(());
-        self.clear_later(target);
+        self.advance_deletion(&mut lock(&self.deletions), &mut target, DeletionEvent::MovedAside);
+        drop(held);
+        drop(self.start_clearing(target));
     }
 
-    /// Removes a gone worker's files in the background. What can't be removed is tried again at the next start.
-    fn clear_later(self: &Arc<Self>, deletion: WorkerDeletion) {
+    /// Removes again what couldn't be, in the background.
+    fn clear_again(
+        self: &Arc<Self>,
+        deletions: &mut Deletions,
+        mut deletion: WorkerDeletion,
+    ) -> oneshot::Receiver<Cleared> {
+        self.advance_deletion(deletions, &mut deletion, DeletionEvent::Retried);
+        self.start_clearing(deletion)
+    }
+
+    /// Removes a moved worker's files in the background, then ends its deletion. When some can't be removed the deletion
+    /// says so, until they're tried again.
+    fn start_clearing(self: &Arc<Self>, mut deletion: WorkerDeletion) -> oneshot::Receiver<Cleared> {
+        let (done, cleared) = oneshot::channel();
         let daemon = self.clone();
         tokio::spawn(async move {
             let began = Instant::now();
-            let worker = deletion.worker.display();
             let aside = deletion.aside.clone();
-            let cleared = tokio::task::spawn_blocking(move || deletion::clear(&aside).map_err(|e| e.to_string()))
+            let outcome = tokio::task::spawn_blocking(move || deletion::clear(&aside).map_err(|e| e.to_string()))
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
-            if let Err(e) = cleared {
-                let aside = deletion.aside.display();
-                crate::log!("worker {worker}: its files stay in {aside} until the next start: {e}");
-                return;
+            let (worker, took) = (deletion.worker.display().to_string(), began.elapsed().as_millis());
+            match outcome {
+                Ok(()) => {
+                    crate::log!("worker {worker}: files removed ({took}ms)");
+                    daemon.worker_cleared(&deletion).await;
+                    let _ = done.send(Ok(()));
+                    // A creation there may just have made the folder this removes when it's empty.
+                    let _held = daemon.worker_locks.hold(&deletion.source).await;
+                    let _ = tokio::task::spawn_blocking(move || deletion::tidy(&deletion.aside)).await;
+                }
+                Err(e) => {
+                    let message = format!("what's left is in {}: {e}", deletion.aside.display());
+                    crate::log!("worker {worker}: not all of its files were removed ({took}ms): {message}");
+                    let event = DeletionEvent::NotCleared {
+                        message: message.clone(),
+                    };
+                    daemon.advance_deletion(&mut lock(&daemon.deletions), &mut deletion, event);
+                    let _ = daemon.list_changed.send(());
+                    if let Some(key) = daemon.deletion_session(&deletion) {
+                        let trigger = Trigger::ClearFailed {
+                            message: message.clone(),
+                        };
+                        daemon.attention(key, Attention::Happened(trigger));
+                    }
+                    let _ = done.send(Err(message));
+                }
             }
-            crate::log!("worker {worker}: files removed ({}ms)", began.elapsed().as_millis());
-            daemon.forget_deletion(&mut lock(&daemon.deletions), &deletion.aside);
-            // A creation there may just have made the folder this removes when it's empty.
-            let _held = daemon.worker_locks.hold(&deletion.source).await;
-            let aside = deletion.aside.clone();
-            let _ = tokio::task::spawn_blocking(move || deletion::tidy(&aside)).await;
         });
+        cleared
+    }
+
+    /// The worker's files are gone: its sessions are archived or deleted, a parent's chat goes to its project's History,
+    /// and then its deletion is over, so they're never listed as anything but deleting meanwhile. Done again after a
+    /// restart, it changes nothing.
+    async fn worker_cleared(&self, deletion: &WorkerDeletion) {
+        if deletion.holds_worker() {
+            let held = self.hold_worker_sessions(&deletion.source, &deletion.name).await;
+            // The parent's work is done: its chat goes with the worker's sessions. One that went on elsewhere since stays;
+            // one whose session was discarded has none.
+            let elsewhere = |key| self.records.get(key).is_some() && !held.has(key);
+            let retiring = self
+                .worker_parent_chat(&deletion.source, deletion.item.as_deref())
+                .filter(|chat| !chat.session.is_some_and(elsewhere));
+            self.archive_worker_sessions(&deletion.name, held, deletion.sessions);
+            if let Some(chat) = retiring {
+                self.retire_chat(chat);
+            }
+        }
+        self.forget_deletion(&mut lock(&self.deletions), &deletion.aside);
+        let _ = self.list_changed.send(());
+    }
+
+    /// Takes `event` and saves the deletion.
+    fn advance_deletion(&self, deletions: &mut Deletions, deletion: &mut WorkerDeletion, event: DeletionEvent) {
+        match deletion.state.next(event) {
+            Ok(state) => deletion.state = state,
+            Err(e) => crate::log!("worker {}: {e}", deletion.worker.display()),
+        }
+        self.save_deletion(deletions, deletion);
     }
 
     /// The deletion of `asked` failed: its worker says so until the user keeps it or deletes it again, and they're told.
@@ -664,11 +803,7 @@ impl Daemon {
                     let event = DeletionEvent::Failed {
                         message: message.to_string(),
                     };
-                    match deletion.state.next(event) {
-                        Ok(state) => deletion.state = state,
-                        Err(e) => crate::log!("worker {}: {e}", asked.display()),
-                    }
-                    self.save_deletion(&mut deletions, &deletion);
+                    self.advance_deletion(&mut deletions, &mut deletion, event);
                     failed = Some(deletion);
                 }
                 Some(_) | None => self.forget_deletion(&mut deletions, &deletion.aside),
@@ -733,11 +868,14 @@ impl Daemon {
 
     /// What the apps' confirmation shows for the worker at `path`.
     pub async fn worker_delete_reply(self: &Arc<Self>, path: PathBuf) -> Result<DeleteCheckReply> {
+        match self.deletion_at(&path).map(|d| d.state) {
+            Some(DeletionState::Deleting | DeletionState::Clearing | DeletionState::NotCleared { .. }) => {
+                return Ok(DeleteCheckReply::Deleting);
+            }
+            Some(DeletionState::Failed { .. }) | None => {}
+        }
         if crate::project::gone_worker_source(&path).is_some() {
             return Ok(DeleteCheckReply::Gone);
-        }
-        if self.deleting(&path) {
-            return Ok(DeleteCheckReply::Deleting);
         }
         match self.worker_delete_check(path.clone()).await {
             Ok(check) => Ok(DeleteCheckReply::Ready(Box::new(check))),
@@ -918,9 +1056,13 @@ impl Daemon {
     }
 }
 
-/// `path` as the deletions name it.
+/// `path` as the deletions name it, also once nothing is there any more.
 fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    let gone = || Some(std::fs::canonicalize(path.parent()?).ok()?.join(path.file_name()?));
+    std::fs::canonicalize(path)
+        .ok()
+        .or_else(gone)
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// Which worker of a deletion a check is about: the one the user asked to delete, or one of its children's.

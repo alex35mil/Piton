@@ -245,6 +245,7 @@ impl Daemon {
                 | Trigger::StartFailed { .. }
                 | Trigger::Exited
                 | Trigger::DeleteFailed { .. }
+                | Trigger::ClearFailed { .. }
                 | Trigger::ProcessLeft { .. } => {
                     asked.remove(&key);
                 }

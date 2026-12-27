@@ -4,7 +4,8 @@ import SwiftUI
 /// What a session that isn't live shows where its conversation will be, centered: its project, checkout, and item
 /// (`SessionHeader`) above a run's progress (the bar sweeping, and what the running step does), its failure (the error,
 /// Discard or Cancel, and Retry for a resume, which has no prompt box), a stopped session's Resume, or its worker's
-/// deletion going on or failed (the error, Keep Worker, and Retry, which confirms again). A project that
+/// deletion going on, failed (the error, Keep Worker, and Retry, which confirms again), or done but for some files (the
+/// error and Retry). A project that
 /// needs the user's trust isn't an error: it says so, and the button that asks is Review.
 struct CreationProgress: View {
     let store: Store
@@ -46,7 +47,25 @@ struct CreationProgress: View {
                     .foregroundStyle(theme.secondary)
                 PitonProgressBar(active: true).frame(maxWidth: 280)
             case .deleteFailed(let message):
-                deleteFailure(message)
+                deletionCard("The worker wasn't deleted", message)
+                // The worker is whole: the user deletes it again, from a fresh check, or keeps it.
+                HStack(spacing: theme.space.s) {
+                    Button("Keep Worker") {
+                        guard let worker = session.workspace else { return }
+                        request { try await store.keepWorker(worker) }
+                    }
+                    .buttonStyle(PitonButton(.outline, role: .quiet))
+                    Button("Retry\u{2026}") { actions.confirmDeleteWorker(of: session) }
+                        .buttonStyle(PitonButton(.filled, role: .danger))
+                }
+            case .clearFailed(let message):
+                deletionCard("The worker's files weren't all removed", message)
+                // Nothing is left to keep or to confirm.
+                Button("Retry") {
+                    guard let worker = session.workspace else { return }
+                    request { try await store.clearWorker(worker) }
+                }
+                .buttonStyle(PitonButton(.filled))
             }
         }
         .frame(maxWidth: 520)
@@ -54,10 +73,10 @@ struct CreationProgress: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The worker is whole: the user deletes it again, from a fresh check, or keeps it.
-    @ViewBuilder private func deleteFailure(_ message: String) -> some View {
+    /// What went wrong with its worker's deletion.
+    private func deletionCard(_ title: String, _ message: String) -> some View {
         VStack(alignment: .leading, spacing: theme.space.s) {
-            Text("The worker wasn't deleted")
+            Text(title)
                 .font(theme.typography.content(.headline))
                 .foregroundStyle(theme.text)
             Text(message)
@@ -68,15 +87,6 @@ struct CreationProgress: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .pitonCard(border: theme.danger.fg.opacity(0.6))
-        HStack(spacing: theme.space.s) {
-            Button("Keep Worker") {
-                guard let worker = session.workspace else { return }
-                request { try await store.keepWorker(worker) }
-            }
-            .buttonStyle(PitonButton(.outline, role: .quiet))
-            Button("Retry\u{2026}") { actions.confirmDeleteWorker(of: session) }
-                .buttonStyle(PitonButton(.filled, role: .danger))
-        }
     }
 
     private func status(_ run: SessionRun, _ step: RunningStep) -> String {

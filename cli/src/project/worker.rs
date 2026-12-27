@@ -219,6 +219,15 @@ pub enum WorkerRefusal {
     InvalidName { name: String },
     #[error("{path} already exists")]
     Exists { path: PathBuf },
+    /// The last worker of that name was deleted and its files are still being removed.
+    #[error("{} is still being deleted; try again when its files are gone", path.display())]
+    BeingDeleted { path: PathBuf },
+    /// The last worker of that name was deleted, but some of its files couldn't be removed.
+    #[error(
+        "{path} was deleted, but not all of its files ({message}); `piton worker delete {path}` removes what's left",
+        path = path.display()
+    )]
+    NotCleared { path: PathBuf, message: String },
     /// The folder the source's workers go in (`<repo>.workers`) exists but isn't a plain folder Piton can put them in.
     #[error("{} can't hold workers: it's {}; move it aside", path.display(), what.describe())]
     BadWorkersDir { path: PathBuf, what: NotAWorkersDir },

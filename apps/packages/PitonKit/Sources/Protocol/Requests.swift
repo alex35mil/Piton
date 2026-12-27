@@ -78,6 +78,8 @@ public enum Request: Sendable, Hashable {
     case workerDelete(path: String, seen: JSON, deleteSessions: Bool)
     /// Keep a worker whose deletion failed.
     case workerKeep(path: String)
+    /// Try again to remove what's left of a deleted worker's files.
+    case workerClear(path: String)
     /// The user's answer to a create that came back `trustNeeded`, for the grants they were shown.
     case trustDecide(workspace: String, decision: TrustDecision, grants: [String])
     case sessionStop(SessionKey)
@@ -167,7 +169,8 @@ public enum Request: Sendable, Hashable {
             .sessionDelete,
             .sessionDeleteFile,
             .workerDeleteCheck,
-            .workerDelete, .workerKeep, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact, .sessionWatch,
+            .workerDelete, .workerKeep, .workerClear, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact,
+            .sessionWatch,
             .sessionUnwatch,
             .conversationHistory,
             .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight, .sessionSend,
@@ -381,6 +384,9 @@ public enum Request: Sendable, Hashable {
             fields["delete_sessions"] = .bool(deleteSessions)
         case .workerKeep(let path):
             fields["type"] = .string("worker.keep")
+            fields["path"] = .string(path)
+        case .workerClear(let path):
+            fields["type"] = .string("worker.clear")
             fields["path"] = .string(path)
         case .trustDecide(let workspace, let decision, let grants):
             fields["type"] = .string("trust.decide")

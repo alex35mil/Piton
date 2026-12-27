@@ -277,6 +277,33 @@
       "message": "can't move /Users/me/Projects/app.workers/kept aside: Permission denied",
       "created_at": 1,
       "updated_at": 2
+    },
+    {
+      "key": 16,
+      "kind": "session",
+      "project": "/Users/me/Projects/app",
+      "checkout": {
+        "kind": "worker",
+        "name": "left"
+      },
+      "workspace": "/Users/me/Projects/app.workers/left",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
+      "gates": {
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
+      },
+      "title": "Fix login",
+      "state": "clear_failed",
+      "message": "what's left is in /Users/me/Projects/app.workers/.deleted/left-1: Permission denied",
+      "created_at": 1,
+      "updated_at": 2
     }
   ],
   "drafts": [
