@@ -70,7 +70,7 @@ extension RowBuilder {
         if expanded {
             body = .scroll(
                 "calls", max: context.visibleRoom(0.6, row: row),
-                .stack(run.calls.map { callRow($0, row: row) }, spacing: style.space.xs))
+                callRows(run.calls, row: row))
         } else {
             // With the header's, the whole collapsed block opens it.
             body = .line(
@@ -80,7 +80,7 @@ extension RowBuilder {
                 })
         }
         let look = CardLook(
-            fill: style.raised, border: .clear, marker: marker, light: run.running)
+            fill: style.raised, marker: marker, light: run.running)
         let toggle = LineTap.header(padding: padding, below: spacing) { [context] in context.toggle(key, row: row) }
         return .card(
             "tools", look, padding: padding,
@@ -126,9 +126,35 @@ extension RowBuilder {
         return items
     }
 
+    /// An expanded block's calls: closed ones close together, and a hairline between two when either is open.
+    private func callRows(_ calls: [ToolDisplay], row: RowID) -> RowNode {
+        var parts: [RowNode] = []
+        var previousOpen: Bool?
+        for call in calls {
+            let open = context.isExpanded(Self.callKey(call))
+            if let previousOpen {
+                if open || previousOpen {
+                    // The same room on both sides: an open call's card ends with its own padding.
+                    parts.append(
+                        .inset(
+                            .rule("divider.\(call.id)", color: style.hairline, center: nil, tooltip: nil),
+                            top: previousOpen ? 0 : style.space.m, bottom: style.space.m))
+                } else {
+                    parts.append(.gap(style.space.xs))
+                }
+            }
+            parts.append(callRow(call, row: row))
+            previousOpen = open
+        }
+        return .stack(parts, spacing: 0)
+    }
+
+    /// The fold of one call in an expanded block.
+    private static func callKey(_ call: ToolDisplay) -> String { "call.\(call.id)" }
+
     /// One call in an expanded block: its dot, tool, what it works on, its result and time; open, its full view.
     private func callRow(_ call: ToolDisplay, row: RowID) -> RowNode {
-        let key = "call.\(call.id)"
+        let key = Self.callKey(call)
         let open = context.isExpanded(key)
         let item = call.item
         var line: [LineItem] = [.dot(toolMarker(item.status), side: style.space.xs * 1.5)]
@@ -173,7 +199,7 @@ extension RowBuilder {
     private func callCard(_ id: String, status: ToolStatus, _ content: RowNode) -> RowNode {
         let color = toolMarker(status)
         return .card(
-            id, CardLook(fill: style.raised, border: .clear, marker: color),
+            id, CardLook(fill: style.raised, marker: color),
             padding: style.space.m, content)
     }
 
@@ -392,7 +418,7 @@ extension RowBuilder {
         let role: Role = signoff == .approved ? .success : .danger
         let color = style.color(role)
         return .card(
-            id, CardLook(fill: style.raised, border: .clear, marker: color),
+            id, CardLook(fill: style.raised, marker: color),
             padding: style.space.m,
             .stack(
                 [

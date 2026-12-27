@@ -54,6 +54,8 @@ struct DiagramInspector: View {
         switch DiagramLook.cached(theme: theme, typography: typography).diagram(diagram.source) {
         case .drawn(let drawn):
             ZoomingDiagram(shown: ShownDiagram(source: diagram.source, drawn: drawn, inset: theme.space.l))
+                // The ground the diagram is drawn for (`DiagramLook`).
+                .background(theme.raised)
         case .failed(let failure):
             PitonEmptyState(failure.note.capitalizedFirst, systemImage: "exclamationmark.triangle")
         }

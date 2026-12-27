@@ -107,7 +107,7 @@ extension View {
             VStack(spacing: 0) {
                 // The heading keeps to the conversation column whatever's at the row's leading end: the traffic lights
                 // and the toggle (the sidebar hidden) sit over the row, not before the heading.
-                WindowHeader(toggle: !sidebarShown) {
+                WindowHeader(toggle: !sidebarShown, roomBelow: true) {
                     if let heading {
                         SessionHeading(project: heading.project, title: heading.title, target: heading.target)
                             .environment(\.conversationColumn, column)

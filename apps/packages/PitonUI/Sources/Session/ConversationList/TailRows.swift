@@ -207,25 +207,20 @@ extension RowBuilder {
         _ id: String, header: [LineItem], markdown: MarkdownDocument?, refusal: String?, images: [ImageSource],
         row: RowID, menu: (@MainActor () -> [MenuEntry])?, opacity: CGFloat
     ) -> RowNode {
-        .card(
-            id,
-            CardLook(
-                fill: nil, border: style.queuedBorder, dashed: true, menu: menu,
-                opacity: opacity),
-            padding: style.space.m,
-            .column(
-                [
-                    .line("\(id).header", header),
-                    markdown.map { .text("\(id).text", text($0, tone: .pending, row: row)) },
-                    refusal.map {
-                        .text(
-                            "\(id).refusal",
-                            .plain(
-                                PlainText(
-                                    text: style.line($0, font: style.footnote, color: style.color(.danger)), wraps: true
-                                )))
-                    },
-                    images.isEmpty ? nil : .images("\(id).images", images),
-                ], spacing: 6))
+        let content = RowNode.column(
+            [
+                .line("\(id).header", header),
+                markdown.map { .text("\(id).text", text($0, tone: .pending, row: row)) },
+                refusal.map {
+                    .text(
+                        "\(id).refusal",
+                        .plain(
+                            PlainText(
+                                text: style.line($0, font: style.footnote, color: style.color(.danger)), wraps: true)))
+                },
+                images.isEmpty ? nil : .images("\(id).images", images),
+            ], spacing: 6)
+        let look = CardLook(fill: nil, border: style.queuedBorder, dashed: true, menu: menu, opacity: opacity)
+        return userSide(.card(id, look, padding: style.space.m, content))
     }
 }

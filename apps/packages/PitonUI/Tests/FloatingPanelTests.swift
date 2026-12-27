@@ -241,7 +241,7 @@ struct FloatingPanelTests {
                 }
             case .stack(let nodes, _): nodes.flatMap(links)
             case .card(_, _, _, let content): links(in: content)
-            case .text, .inset, .box, .scroll, .images, .rule, .bar, .button, .gap: []
+            case .text, .inset, .trailing, .box, .scroll, .images, .rule, .bar, .button, .gap: []
             }
         }
     #endif
