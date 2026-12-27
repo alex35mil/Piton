@@ -17,6 +17,12 @@ import { parseFrontmatter } from "@earendil-works/pi-coding-agent"
 
 import { type LevelKind, resolveSettings, section } from "./settings.js"
 
+/**
+ * The rules extension's tool that runs the calls it refused for unread rules. Here so the permissions extension can
+ * leave it alone without importing it: each call it runs gets its own decision.
+ */
+export const HELD_CALLS_TOOL = "run_held_calls"
+
 /** The pi package's base rules. */
 export const BASE_RULES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../rules")
 

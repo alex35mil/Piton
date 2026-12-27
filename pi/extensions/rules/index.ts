@@ -3,6 +3,7 @@
  * Reads queue full reminders, including nested reads. Later reads of a queued rule add
  * nothing; reads of a visible rule get a compact reminder. Only a successful model
  * response after context delivery establishes visibility for edit/write gates.
+ * A gate that refuses an edit queues its rules too, and holds the refused calls (held-calls.ts).
  * Visible rule versions follow the session branch; compaction clears them.
  * Glob matching supports *, **, ?, and brace expansion ({a,b}).
  */
@@ -15,11 +16,13 @@ import {
     type ExtensionAPI,
     type ExtensionContext,
     type ContextWithSystemEvent,
+    type ToolCallEvent,
 } from "@earendil-works/pi-coding-agent"
 import type { TextContent, ImageContent } from "@earendil-works/pi-ai"
 
 import {
     describeIssue,
+    HELD_CALLS_TOOL,
     matchesRule,
     normalizePosixPath,
     type RuleFile,
@@ -27,6 +30,7 @@ import {
     scanRules,
 } from "../__lib/rules.js"
 import { resolveSettings, section } from "../__lib/settings.js"
+import { describeCall, HeldCalls, type Refused, registerHeldCallsTool } from "./held-calls.js"
 
 const EXTENSION = "rules"
 
@@ -41,6 +45,8 @@ interface RuntimeState extends RuleInventory {
      * or a script's later calls) would run on code that edit was meant to change, so they're blocked too, reads aside.
      */
     blockedEdit: { tool: string; path: string } | undefined
+    /** The refused calls, until they run or the session leaves this branch. */
+    held: HeldCalls
     /**
      * Edits and writes of rule files in flight, by tool call: the file, and whether the model had seen the version the
      * call changes. A rule file the model wrote, or edited from a version it had seen, is seen in its new version too.
@@ -57,14 +63,30 @@ export default function (pi: ExtensionAPI) {
         deliveryRuleIds: new Set(),
         visibleRuleIds: new Set(),
         blockedEdit: undefined,
+        held: new HeldCalls(),
         ruleFileChanges: new Map(),
     }
+    registerHeldCallsTool(pi, runtime.held)
     const syncState = (ctx: ExtensionContext) => refreshRuntimeState(runtime, ctx)
     const resetState = (ctx: ExtensionContext) => {
         runtime.pendingRuleIds.clear()
         runtime.deliveryRuleIds.clear()
         runtime.blockedEdit = undefined
+        runtime.held.clear()
         syncState(ctx)
+    }
+    /** Queues the rules the model neither has nor is about to get, and returns them. */
+    const queueRules = (rules: RuleFile[]): RuleFile[] => {
+        const queued = rules.filter(
+            (rule) => !runtime.visibleRuleIds.has(rule.id) && !runtime.pendingRuleIds.has(rule.id),
+        )
+        for (const rule of queued) runtime.pendingRuleIds.add(rule.id)
+        if (queued.length > 0) {
+            pi.appendEntry(`${EXTENSION}:load`, {
+                paths: queued.map((rule) => normalizePosixPath(path.relative(runtime.repoRoot, rule.filePath))),
+            })
+        }
+        return queued
     }
 
     const announceStartup = (ctx: ExtensionContext) => {
@@ -145,16 +167,31 @@ export default function (pi: ExtensionAPI) {
         const missing = runtime.rules.filter(
             (rule) => runtime.pendingRuleIds.has(rule.id) && !text.some((part) => part.includes(buildRuleText(rule))),
         )
-        if (missing.length === 0) return
+        const held = runtime.held.takeFromScripts()
+        if (missing.length === 0 && held.length === 0) return
         return {
             entries: [
-                {
-                    type: "custom_message" as const,
-                    customType: "rules-delivery",
-                    display: false,
-                    content: buildFullReminder(missing),
-                    details: { rulesDelivery: { ids: missing.map((rule) => rule.id) } },
-                },
+                ...(missing.length === 0
+                    ? []
+                    : [
+                          {
+                              type: "custom_message" as const,
+                              customType: "rules-delivery",
+                              display: false,
+                              content: buildFullReminder(missing),
+                              details: { rulesDelivery: { ids: missing.map((rule) => rule.id) } },
+                          },
+                      ]),
+                ...(held.length === 0
+                    ? []
+                    : [
+                          {
+                              type: "custom_message" as const,
+                              customType: "rules-held-calls",
+                              display: false,
+                              content: `<system-reminder>These calls of your script were held, not run. Run the ones the rules don't change with ${HELD_CALLS_TOOL}:\n${held.map((call) => `- ${describeCall(call)}`).join("\n")}\n</system-reminder>`,
+                          },
+                      ]),
             ],
         }
     })
@@ -189,24 +226,30 @@ export default function (pi: ExtensionAPI) {
     })
 
     pi.on("tool_call", async (event, ctx) => {
-        // After a blocked edit, the rest of the turn waits for the rule: reading it is the one thing to do.
+        const targetPath = editTarget(event, ctx.cwd)
+        let missingRules: RuleFile[] = []
+        if (targetPath !== undefined) {
+            syncState(ctx)
+            missingRules = getConditionalRulesForTarget(runtime, targetPath).filter(
+                (rule) => !runtime.visibleRuleIds.has(rule.id),
+            )
+            // Also for an edit refused below for an earlier one: its rules come in the same round trip.
+            queueRules(missingRules)
+        }
+
+        // After a blocked edit, the rest of the turn waits for the rules. Reads still run: they change nothing.
         const blocked = runtime.blockedEdit
-        if (blocked && event.toolName !== "read")
+        if (blocked && event.toolName !== "read") {
+            const refused = runtime.held.refuse(event, targetPath, pi.getAllTools())
             return {
                 block: true,
-                reason: `Not run: an earlier ${blocked.tool} of ${blocked.path} in this batch was blocked by the rules extension. Read a matching file, return to the model, then redo that ${blocked.tool} and this call.`,
+                reason: refusal(
+                    refused,
+                    `Not run: an earlier ${blocked.tool} of ${blocked.path} in this batch was blocked by the rules extension.`,
+                ),
             }
-        if (event.toolName !== "edit" && event.toolName !== "write") return
-
-        syncState(ctx)
-
-        const rawPath = (event.input as { path?: string }).path
-        if (typeof rawPath !== "string" || !rawPath.trim()) return
-
-        const targetPath = resolveToolPath(rawPath, ctx.cwd)
-        const missingRules = getConditionalRulesForTarget(runtime, targetPath).filter(
-            (rule) => !runtime.visibleRuleIds.has(rule.id),
-        )
+        }
+        if (targetPath === undefined) return
         if (missingRules.length === 0) {
             if (isRuleFilePath(runtime, targetPath)) {
                 const current = runtime.rules.find((rule) => rule.filePath === targetPath)
@@ -219,13 +262,13 @@ export default function (pi: ExtensionAPI) {
         }
 
         runtime.blockedEdit = { tool: event.toolName, path: targetPath }
+        const refused = runtime.held.refuse(event, targetPath, pi.getAllTools())
         return {
             block: true,
-            reason: [
-                `Blocked by rules extension before ${event.toolName} ${targetPath}.`,
-                "Read a matching file, then return to the model before editing or composing an editing script. Later calls in this batch don't run, except reads. Matching rule files:",
-                ...missingRules.map((rule) => `- ${rule.filePath}`),
-            ].join("\n"),
+            reason: refusal(
+                refused,
+                `Blocked by rules extension before ${event.toolName} ${targetPath}: you hadn't been given its path-scoped rules. They come with this batch's results, so don't read a file for them. Later calls in this batch don't run, except reads.`,
+            ),
         }
     })
 
@@ -263,17 +306,9 @@ export default function (pi: ExtensionAPI) {
 
         // A visible rule reached the model in an earlier response: point back to it. A queued rule's full text came
         // with an earlier read in this batch or an unconfirmed response (or `turn_end` restores it): add nothing.
-        const newRules = matchingRules.filter(
-            (rule) => !runtime.visibleRuleIds.has(rule.id) && !runtime.pendingRuleIds.has(rule.id),
-        )
+        const newRules = queueRules(matchingRules)
         const existingRules = matchingRules.filter((rule) => runtime.visibleRuleIds.has(rule.id))
         if (newRules.length === 0 && existingRules.length === 0) return
-        for (const rule of newRules) runtime.pendingRuleIds.add(rule.id)
-        if (newRules.length > 0) {
-            pi.appendEntry(`${EXTENSION}:load`, {
-                paths: newRules.map((rule) => normalizePosixPath(path.relative(runtime.repoRoot, rule.filePath))),
-            })
-        }
         const parts: string[] = []
         if (newRules.length > 0) parts.push(buildFullReminder(newRules))
         if (existingRules.length > 0) parts.push(buildCompactReminder(existingRules))
@@ -285,6 +320,25 @@ export default function (pi: ExtensionAPI) {
             },
         }
     })
+}
+
+/** The file an `edit` or `write` changes, or `undefined` for any other call and for one without a path. */
+function editTarget(event: ToolCallEvent, cwd: string): string | undefined {
+    if (event.toolName !== "edit" && event.toolName !== "write") return undefined
+    const rawPath = (event.input as { path?: unknown }).path
+    return typeof rawPath === "string" && rawPath.trim() ? resolveToolPath(rawPath, cwd) : undefined
+}
+
+/** A refusal's text. The number comes first: a script's list of failed calls cuts long errors in the middle. */
+function refusal(refused: Refused, why: string): string {
+    switch (refused.kind) {
+        case "held":
+            return `Held as call ${refused.id}. ${why} Once you have the rules, run it unchanged with ${HELD_CALLS_TOOL}, or send a changed call instead.`
+        case "stillHeld":
+            return why
+        case "notHeld":
+            return `${why} Once you have the rules, send this call again.`
+    }
 }
 
 function ruleIds(value: unknown): string[] {
@@ -402,7 +456,7 @@ function buildRulesSystemPrompt(runtime: RuntimeState): string {
     if (conditionalRules.length > 0) {
         lines.push("")
         lines.push(
-            "Some rules are path-scoped. Read relevant files before composing an editing script. A read queues their rules for the next model response; a nested read or a read in the same pre-authored tool batch does not authorize edits. Return from the script to receive new rules before editing that scope. A blocked edit stops the rest of its batch, except reads. Already-visible scopes need no extra rule-loading round trip.",
+            "Some rules are path-scoped. Read relevant files before composing an editing script. A read queues their rules for the next model response; a nested read or a read in the same pre-authored tool batch does not authorize edits. Return from the script to receive new rules before editing that scope. An edit in a scope whose rules you don't have is held with the rest of its batch, except reads, and the rules come with the results: then run the held calls the rules don't change with run_held_calls instead of sending them again. Already-visible scopes need no extra rule-loading round trip.",
         )
     }
 
