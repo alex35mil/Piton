@@ -385,7 +385,8 @@ says "worker".
   `index.lock`), one `clonefile(2)` per entry; links `.piton/.local`; and sets `agent.source` and `agent.label` in its
   Git config. The stable ID of the work item the worker is for (a tracker issue or Project, an incoming pull request)
   and its base branch (see "A worker's base" below) are its `workers` row in the state database, written once the
-  worker exists and removed when it's deleted. Then it brings the clone to
+  worker exists and removed when it's deleted; its item changes only when its session becomes a parent's chat's
+  ("Parents start in their chat"). Then it brings the clone to
   that branch (see "Updating a checkout" below): fetch, check out the base at the remote's commit with its upstream
   set, delete every other local branch (the source's branches stay in the source; in the worker they'd count as
   unpushed work), and `git clean -fd`. Ignored files, such as build caches, stay. The created worker's `base` says
@@ -1024,14 +1025,21 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   while its worker is still being created, and stays when the worker or the launch fails and nothing ever records it.
   Once the relations record the parent, they decide its kind, title, and children; the group is the same one, in the
   same place.
-- **A Task that becomes a parent** keeps the models its session runs with, as its chat's own choice. When a workflow tool records a tracked Task's entity as a parent Task (its accepted
-  plan lists subtasks; `workflow_entity_started` or `_changed`), its newest standalone session for that item becomes
-  the parent's chat's: the session's owner is the chat, and its pi file the chain's first link. It leaves the session
-  list, and the group shows the chat. pi decides whether it's a chat's session at load, so it restarts on its file
+- **A session whose work becomes a parent's** becomes the parent's chat's (`move_into_parent_chat`): it starts an Epic,
+  converts its Task into one, or records its Task as a parent Task (its accepted plan lists subtasks). It's the session
+  whose workflow tool recorded it (`workflow_entity_started` or `_changed`), never another one with the item. The
+  session's owner is the chat, its pi file the chain's first link, and the models it runs with and its gates the chat's
+  own (gates the user already set for the chat stay). Its worker is the parent's from then on, whatever it was made for
+  (its `workers` row's item), so deleting it retires the chat. It leaves the session list, and the group shows the
+  chat. pi decides whether it's a chat's session at load, so it restarts on its file
   (`StopReason::Restart`) once the session is idle, waiting up to 30 minutes for a run to end; a stopped session
   resumes as the chat's. A client attached through `piton attach` loses the session at the restart and can't join it
-  again: a chat's sessions aren't joinable. A Task whose chat was used already (a session or a conversation), or with
-  no standalone session, is left alone; a chat only listed so far takes the session.
+  again: a chat's sessions aren't joinable. A parent whose chat was used already (a session or a conversation) is left
+  alone; a chat only listed so far takes the session.
+- **What doesn't move:** a thread that starts an Epic, since an Epic's chat runs in a worker of its own (the chat makes
+  one at its first message; a thread whose Task becomes a parent Task does move, and goes on at the source); a session
+  that restores a parent it wasn't made for, as a child's session does to start its own work; one that resumes a parent
+  already recorded; and another chat's own session.
 - **An Epic already in progress:** its chat is listed at once (⌘T, and as its group's head), with no pi; its first
   message starts pi in the Epic's existing worker. Its earlier standalone sessions stay ordinary children of its group.
 - **Done: the worker is deleted.** A parent's chat runs in the worker made for its item, so deleting that worker
@@ -1722,10 +1730,11 @@ device; Settings > Workspace > Session List):
   pi reports it, so a restart or a stop doesn't change it. A session with no message yet shows none.
 - **Compact:** one line: the state's dot, the title, and the draft mark.
 
-There are no separate worker headers. Every block of the conversation's history reads by its fill, and its marker when it
-has one, without an outline: messages, tool calls with their output and diff boxes, summaries, notices and errors, other
-agents' messages, code blocks, and diagrams. Only a queued message, which has no fill, keeps its dashed outline. A
-question's card keeps its own, which says whether it has the keys.
+There are no separate worker headers. A block of the conversation's history reads by its fill, and its marker when it has
+one, without an outline: messages, tool calls with their output and diff boxes, summaries, notices and errors, and other
+agents' messages. A message's code blocks, and diagrams, which share their panel, have an outline (`color.border`) around
+their fill. A queued message, which has no fill, keeps its dashed outline, and a question's card its own, which says
+whether it has the keys.
 
 **Chats in the list.** The Assistant is the list's first row, above every project. Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or
@@ -2070,7 +2079,7 @@ the conversation and the prompt box, the same for every kind:
   from, its answers numbered: ↩, a click, or the number chooses one. The first field or answer is selected as it opens, or
   the chosen or recommended option. So ↩ alone gives an approval's first answer, also one that loses work, which is red.
 - **Fields:** a choice of two or three short options is a switch; any other is a row with its value, whose options open in a step
-  inside the card. Always allow opens a step with what it saves; a denial that takes a reason is two
+  inside the card, the chosen one with a checkmark at its trailing edge, as in a menu. Always allow opens a step with what it saves; a denial that takes a reason is two
   answers, each saying what it does: Deny, which stops the run, and Deny with a reason, whose step's text the agent goes on with.
   A page to open (a sign-in) is the first row: ↩ or Space opens it, every time, and goes on to the next field; ⌘C copies its address. With no fields the page and the answers are a list.
 - **Keys** (the Mac, an iPad with a keyboard): Space ticks a box, flips a switch, or opens a row's list, and never answers; →
@@ -3901,9 +3910,11 @@ record the work relations as they make them, and read them back, so the daemon k
 The database is the only store of a workflow entity's record: the tools keep no `metadata.json` or `resource-ids.json`, and
 outside a Piton session they refuse.
 
-- `workflow_entity_started {directory, owner, shape, parent?, workflow, revision?}` records an Epic, Task, or parent
+- `workflow_entity_started {start, directory, owner, shape, parent?, workflow, revision?}` records an Epic, Task, or parent
   Task started in the session's project (a planned child of `parent` becomes started), and the session takes its
-  tracker item up; `workflow_entity_changed` (the same fields, plus `from`) updates a recorded one (its branch, kind, parent, directory, or
+  tracker item up. `start` is `new`, `restored` (rebuilt from the tracker, also by a child's session that needs its
+  parent), or `resumed` (recorded already): it decides whether the session becomes a parent's chat's ("Parents start in
+  their chat"). `workflow_entity_changed` (the same fields without `start`, plus `from`) updates a recorded one (its branch, kind, parent, directory, or
   workflow state). `from` names the entity's current directory for a change that moves it and replaces its item at
   once (a Linear Task converted to an Epic on a new Project); the sessions that took the old item up follow it.
   `workflow_entity_workflow {directory, revision, workflow}` replaces only the workflow state. An entity is one row for its

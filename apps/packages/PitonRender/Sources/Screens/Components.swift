@@ -76,4 +76,9 @@ let componentScreens: [Screen] = [
             document: MarkdownDocument(Fixtures.answer, streaming: false),
             highlighter: CodeHighlighter(stage.store))
     },
+    component("diagram", "A message's Mermaid diagram", .both(760, 320, phone: 320)) { stage in
+        PitonMarkdown(
+            document: MarkdownDocument(Fixtures.diagram, streaming: false),
+            highlighter: CodeHighlighter(stage.store))
+    },
 ]

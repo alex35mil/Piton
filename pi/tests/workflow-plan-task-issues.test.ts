@@ -1531,6 +1531,11 @@ describe("Branch relations and restore", () => {
             // The slug only names the directory; the umbrella branch comes from the published plan, unfetched.
             const restored = await restoreEpic(root, { slug: "renamed", epic, pages }, tools)
             assert.equal(restored.directory, ".piton/.local/epics/10-renamed")
+            // Rebuilt, not started: a Task's session that needs its Epic doesn't become the Epic's chat's.
+            const starts = fakeDaemon
+                .source(root)
+                .requests.flatMap((r) => (r.type === "workflow_entity_started" ? [r.start] : []))
+            assert.equal(starts.at(-1), "restored")
             const status = await readEntityStatus(path.join(root, restored.directory))
             assert.ok(status.entity === "epic")
             assert.deepEqual(status.umbrella, { name: branch })

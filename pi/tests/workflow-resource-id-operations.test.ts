@@ -44,6 +44,7 @@ import {
 } from "../workflows/extensions/integrations/resource-ids/operations.ts"
 
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
+import { originFixture, writes } from "./origin-fixture.ts"
 
 const mcpTools = workflowMcpCatalog("github", "linear")
 
@@ -131,7 +132,7 @@ async function fixture() {
         },
         forge: { provider: "github", repository: repo, head: prScope.head, target: prScope.target },
     }
-    await startEntity(directory, metadata as EntityStatus)
+    await startEntity(directory, metadata as EntityStatus, { kind: "new" })
     /** Replaces the Task's status, as a tool's write would. */
     const write = (status: Record<string, unknown>) => writeEntityStatus(directory, status as EntityStatus)
     // A saved final review round as the review tool leaves it.
@@ -524,6 +525,7 @@ describe("resource ID operations", () => {
             f.git(["add", "."])
             f.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Fixture"])
             f.git(["branch", prScope.head])
+            originFixture(f.root)
             const sha = f.git(["rev-parse", prScope.head])
             const actual = { ...pr, head: { ...pr.head, sha }, merged: false }
             const read = { ...evidence, response: actual }
@@ -594,18 +596,22 @@ describe("resource ID operations", () => {
             )
             const epicDir = path.join(f.root, ".piton/.local/epics/9-rollout")
             fs.mkdirSync(epicDir, { recursive: true })
-            await startEntity(epicDir, {
-                slug: "rollout",
-                title: "Rollout",
-                entity: "epic",
-                base: "main",
-                tracker: {
-                    provider: "github",
-                    repository: repo,
-                    external: { issueNumber: 9 },
-                    planComment: { state: "unpublished" },
+            await startEntity(
+                epicDir,
+                {
+                    slug: "rollout",
+                    title: "Rollout",
+                    entity: "epic",
+                    base: "main",
+                    tracker: {
+                        provider: "github",
+                        repository: repo,
+                        external: { issueNumber: 9 },
+                        planComment: { state: "unpublished" },
+                    },
                 },
-            })
+                { kind: "new" },
+            )
             await assert.rejects(
                 beginPullRequestCreation(f.root, epicDir, {}, mcpTools),
                 /this Epic has no umbrella branch/,
@@ -613,21 +619,25 @@ describe("resource ID operations", () => {
             // A parent Task without an umbrella branch has nothing to deliver either: its subtasks deliver.
             const parentDir = path.join(f.root, ".piton/.local/tasks/8-split")
             fs.mkdirSync(parentDir, { recursive: true })
-            await startEntity(parentDir, {
-                slug: "split",
-                title: "Split",
-                entity: "parentTask",
-                kind: "feature",
-                parent: { kind: "none" },
-                tracker: {
-                    provider: "github",
-                    repository: repo,
-                    external: { issueNumber: 8 },
-                    planComment: { state: "unpublished" },
+            await startEntity(
+                parentDir,
+                {
+                    slug: "split",
+                    title: "Split",
+                    entity: "parentTask",
+                    kind: "feature",
+                    parent: { kind: "none" },
+                    tracker: {
+                        provider: "github",
+                        repository: repo,
+                        external: { issueNumber: 8 },
+                        planComment: { state: "unpublished" },
+                    },
+                    base: "main",
+                    accepted: { relation: "none", tasks: [] },
                 },
-                base: "main",
-                accepted: { relation: "none", tasks: [] },
-            })
+                { kind: "new" },
+            )
             await assert.rejects(
                 beginPullRequestCreation(f.root, parentDir, {}, mcpTools),
                 /this parent Task has no umbrella branch/,
@@ -888,7 +898,7 @@ describe("resource ID operations", () => {
                     planComment: { state: "unpublished" },
                 },
             }
-            await startEntity(epicDir, epic as EntityStatus)
+            await startEntity(epicDir, epic as EntityStatus, { kind: "new" })
             // Like a Task, a new PR needs the parent's finished final review.
             await assert.rejects(
                 beginPullRequestCreation(f.root, epicDir, { evidence: issueRead("Rollout", 9) }, mcpTools),
@@ -945,16 +955,31 @@ describe("resource ID operations", () => {
                     head: { ref: branch, sha, repo: { full_name: "alex/example" } },
                 },
             }
-            const context = await buildIntegrationContext(
-                { cwd: f.root } as never,
-                { operation: "shippingMerge", entityDir: epicDir, evidence: read },
-                mcpTools,
-            )
-            if (context.state !== "enabled") assert.fail("enabled shipping expected")
-            assert.deepEqual(context.shipping, {
+            const origin = originFixture(f.root)
+            const shipping = async (acceptedTarget?: string) => {
+                const context = await buildIntegrationContext(
+                    { cwd: f.root } as never,
+                    {
+                        operation: "shippingMerge",
+                        entityDir: epicDir,
+                        evidence: read,
+                        ...(acceptedTarget ? { acceptedTarget } : {}),
+                    },
+                    mcpTools,
+                )
+                if (context.state !== "enabled") assert.fail("enabled shipping expected")
+                return context.shipping
+            }
+            const merge = {
                 state: "merge-needed",
                 arguments: { ...repo, pullNumber: 12, merge_method: "squash", expectedHeadSha: sha },
-            })
+            }
+            assert.deepEqual(await shipping(), merge)
+            // The base gained a commit the umbrella branch lacks: no merge until it's taken in or accepted.
+            const commit = origin.moveMain("rename a type", writes("type.txt"))
+            const moved = await shipping()
+            assert.ok(moved.state === "targetMoved" && moved.commit === commit, JSON.stringify(moved))
+            assert.deepEqual(await shipping(commit), merge)
             // The intent must run from the umbrella branch to the base.
             await writeRawStatus(epicDir, {
                 ...(await readEntityStatus(epicDir)),

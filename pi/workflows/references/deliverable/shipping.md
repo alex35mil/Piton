@@ -17,10 +17,10 @@ Call `ship_task` and run its `next`; follow the [repository merge contract](../i
 2. Call `ship_task` again with what `then` names. Only a merged read returns the rest: Done with Phase cleared, the unblocked report, `cleanup_delivery_branch`, `update_source_branch`, and `inspect_session_analysis`. When that returns `enabled`, read [session analysis](../session-analysis.md). A part gets `record_task_part` instead of Done and cleanup ([parts](./parts.md)).
 3. A failed unblocked read, cleanup, or source update is reported in one line and doesn't undo the merge or Done.
 
-When GitHub rejects the merge because the PR conflicts with its target, stop and read [conflict resolution](./conflicts.md).
+On `targetMoved`, follow its `then`. When GitHub rejects the merge for conflicts, stop and read [conflict resolution](./conflicts.md).
 
 ## When something blocks
 
-Cleanup checks out the stored target, fast-forwards it to origin, and deletes only the local delivered branch; it refuses on any mismatch. A blocked merge, missing evidence, unavailable origin, ahead or diverged target, head mismatch, or worktree failure stops shipping and keeps the branch: report what completed and the exact blocker. Claim it fully shipped only when the clone is on the synchronized target and the local branch is deleted.
+Cleanup checks out the stored target, fast-forwards it to origin, and deletes only the local delivered branch; it refuses on any mismatch. A blocked merge, missing evidence, unavailable origin, ahead or diverged target, head mismatch, or worktree failure stops shipping and keeps the branch: report what completed and the blocker. Claim it fully shipped only when the clone is on the synchronized target and the local branch is deleted.
 
 Never stash, reset, clean unrelated files, force checkout, push the target to hide divergence, delete remote or umbrella branches, or revert a confirmed `done`. The one allowed reset is the approved `git reset --keep` in [conflict resolution](./conflicts.md#review-the-merge).

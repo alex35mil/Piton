@@ -1,5 +1,6 @@
 import * as fs from "node:fs"
 
+import { fetchBranch } from "./branch.js"
 import { formatBranchName } from "./domain.js"
 import * as Git from "../../../extensions/__lib/git.js"
 import type { ProjectConfig } from "./project-config.js"
@@ -120,13 +121,6 @@ export function pushUmbrellaBranch(root: string, branch: string): UmbrellaPush {
     const url = Git.run(root, ["remote", "get-url", "origin"])
     Git.run(root, ["push", "origin", `refs/heads/${branch}:refs/heads/${branch}`])
     return { branch, remote: { name: "origin", url }, commit }
-}
-
-/** Fetches `branch` from `origin`, updating `origin/<branch>`; its commit, or undefined when `origin` lacks it. */
-function fetchBranch(root: string, branch: string): string | undefined {
-    if (!Git.run(root, ["ls-remote", "--heads", "origin", `refs/heads/${branch}`])) return undefined
-    Git.run(root, ["fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
-    return Git.run(root, ["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`])
 }
 
 type Checkout = { kind: "none" } | { kind: "here" } | { kind: "elsewhere"; worktree: string }

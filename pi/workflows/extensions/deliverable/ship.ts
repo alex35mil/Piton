@@ -7,6 +7,7 @@ import * as project from "../../../extensions/__lib/project.js"
 import { prDelivery, readEntityStatus, requireDelivery, resolveEntityDirectory } from "../__lib/entity.js"
 import { assertArtifactPersistencePrepared, assertWorkerArtifactsLinked } from "../__lib/project-config.js"
 import type { ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
+import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
 import { activityWrites, missingLabelFacts } from "../integrations/activity.js"
 import { reportPullState } from "../integrations/kept-state.js"
 import { entityWorkItem } from "../integrations/blockers/index.js"
@@ -23,7 +24,8 @@ import { sourceUpdateStep } from "./source-update.js"
 
 // `ship_task`: merge the delivery's PR and finish, in one step. It needs only the PR read, so a finish-only "ship it"
 // on submitted work needs no resume reading list (#71). Every check stays: the merge decision checks the recorded PR,
-// head, base, and the local branch's commit; Done follows only a read showing the PR merged; cleanup takes that read.
+// head, base, and the local branch's commit; no merge is returned while the target has commits the branch lacks and
+// nobody accepted (`../__lib/target.ts`); Done follows only a read showing the PR merged; cleanup takes that read.
 
 export const ShipTaskSchema = Type.Object(
     {
@@ -34,6 +36,7 @@ export const ShipTaskSchema = Type.Object(
         commitTitle: Type.Optional(
             Type.String({ minLength: 1, description: "The squash commit title, by the commit skill's message rules" }),
         ),
+        acceptedTarget: Type.Optional(AcceptedTargetSchema),
         labels: Type.Optional(Type.Unknown({ description: "Linear: { catalog, applied }, the issue's label facts" })),
     },
     { additionalProperties: false },
@@ -41,7 +44,7 @@ export const ShipTaskSchema = Type.Object(
 export const ShipTaskValidator = compile(ShipTaskSchema)
 const ReadsValidator = compile(Type.Object({ pullRequest: EvidenceSchema }, { additionalProperties: false }))
 
-export type ShipTask = ReadRequired<"pullRequest"> | Stop | Ready
+export type ShipTask = ReadRequired<"pullRequest"> | TargetMoved | Stop | Ready
 
 export async function shipTask(
     cwd: string,
@@ -98,6 +101,19 @@ export async function shipTask(
         case "blocked":
             return { state: "stop", reason: decision.reason }
         case "merge-needed": {
+            const target = checkTarget(root, {
+                branch: delivery.branch,
+                target: delivery.target,
+                accepted: input.acceptedTarget,
+                before: "merge",
+            })
+            switch (target.state) {
+                case "targetMoved":
+                case "stop":
+                    return target
+                case "settled":
+                    break
+            }
             if (!input.commitTitle) return { state: "readRequired", reads: [], also: [title] }
             const merge: Step = {
                 tool: getMcpToolName(context.scope.mcpServer, "merge_pull_request", tools),

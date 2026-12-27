@@ -1,15 +1,17 @@
 //! Parents start in their chat: a new session for an Epic's or a parent Task's item goes to the parent's chat as its
-//! first message, whoever asks (the apps' Start, `piton start`, an agent), and a Task that becomes a parent (its accepted
-//! plan lists subtasks) moves its session into its new chat. The daemon decides the item's kind here; no client sends
-//! it.
+//! first message, whoever asks (the apps' Start, `piton start`, an agent), and a session whose work becomes a parent's (it
+//! starts an Epic, converts its Task into one, or its accepted plan lists subtasks) becomes that parent's chat's. The
+//! daemon decides the item's kind here; no client sends it.
 
 use std::{path::Path, sync::Arc};
 
 use super::super::{Daemon, RouteError};
 use crate::{
     chat::{ChainLink, Chat, ChatScope, Place, models::ChatModels},
-    relations::{ParentKind, ParentRecord, TrackerItem, TrackerItemId, WorkflowEntityKind},
-    session::{self, Lifecycle, Owner, SessionKey, SessionStatus, StopReason, lock},
+    relations::{ParentKind, ParentRecord, TrackerItem, TrackerItemId, WorkflowEntityKind, WorkflowEntityStart},
+    session::{
+        self, Lifecycle, Owner, Placement, Record, SessionKey, SessionStatus, StopReason, WorkerPlacement, lock,
+    },
     tracker::{ItemKind, Listing},
 };
 
@@ -67,7 +69,53 @@ impl ItemStart {
     }
 }
 
-/// How long the move of a Task's session into its chat waits for the session to be idle before restarting pi.
+/// What a session did that recorded an item as a parent's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::daemon) enum ParentRecorded {
+    /// Started the parent.
+    Started(WorkflowEntityStart),
+    /// Changed its Task into one.
+    Changed,
+}
+
+impl ParentRecorded {
+    /// Whether `session`, which did this, becomes the chat's of the parent `item`.
+    fn moves(self, session: &Record, item: &TrackerItemId, kind: ParentKind) -> bool {
+        match session.owner {
+            Owner::Standalone => {}
+            // Another chat's agent recorded it: that session is its own chat's.
+            Owner::Chat { .. } => return false,
+        }
+        let works_on_it = match self {
+            ParentRecorded::Started(WorkflowEntityStart::New) | ParentRecorded::Changed => true,
+            // A child's session restores its parent to start its own work: only one made for the parent goes on with it.
+            ParentRecorded::Started(WorkflowEntityStart::Restored) => {
+                session.item.as_ref().is_some_and(|own| own.id == *item)
+            }
+            ParentRecorded::Started(WorkflowEntityStart::Resumed) => false,
+        };
+        let runs_there = match (&session.placement, kind) {
+            (
+                Placement::Worker {
+                    worker: WorkerPlacement::Active { .. },
+                },
+                ParentKind::Epic | ParentKind::Task,
+            )
+            | (Placement::Source { .. }, ParentKind::Task) => true,
+            // An Epic's chat runs in a worker of its own: a thread stays one.
+            (Placement::Source { .. }, ParentKind::Epic) => false,
+            (
+                Placement::Worker {
+                    worker: WorkerPlacement::Pending { .. } | WorkerPlacement::Archived { .. },
+                },
+                ParentKind::Epic | ParentKind::Task,
+            ) => false,
+        };
+        works_on_it && runs_there
+    }
+}
+
+/// How long the move of a session into its parent's chat waits for the session to be idle before restarting pi.
 const MOVE_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 impl Daemon {
@@ -160,12 +208,26 @@ impl Daemon {
         Ok(opened)
     }
 
-    /// A Task recorded as a parent in `source` (its plan lists subtasks): its standalone session for `item` becomes its
-    /// chat's (with the models it runs with as the chat's own), its pi file the chain's first link, and pi restarts on
-    /// that file once the session is idle so the chat extension loads. A Task whose chat has been used already (a
-    /// session, or a conversation), or with no standalone session, is left as it is; a chat only listed so far
-    /// (`ensure_listed_chats`) takes the session.
-    pub(in crate::daemon) fn task_became_parent(self: &Arc<Self>, source: &Path, item: &TrackerItem) {
+    /// Session `key` recorded `item` as a parent of `kind` in `source`, when it moves ([`ParentRecorded::moves`]): it
+    /// becomes the parent's chat's, with the models it runs with and its gates as the chat's own, its pi file the chain's
+    /// first link, and its worker the parent's. pi restarts on that file once the session is idle, so the chat extension
+    /// loads. A parent whose chat has been used already (a session, or a conversation) is left as it is; a chat only
+    /// listed so far (`ensure_listed_chats`) takes the session.
+    pub(in crate::daemon) fn move_into_parent_chat(
+        self: &Arc<Self>,
+        source: &Path,
+        item: &TrackerItem,
+        kind: ParentKind,
+        recorded: ParentRecorded,
+        key: SessionKey,
+    ) {
+        let Some(record) = self
+            .records
+            .get(key)
+            .filter(|record| recorded.moves(record, &item.id, kind))
+        else {
+            return;
+        };
         let scope = ChatScope::Parent {
             source: source.to_path_buf(),
             item: item.clone(),
@@ -188,18 +250,6 @@ impl Daemon {
                 return;
             }
         }
-        // The Task's newest standalone session for its item in this project, any state but archived.
-        let Some(record) = self
-            .records
-            .standalone()
-            .into_iter()
-            .filter(|r| r.project == source && r.item.as_ref().is_some_and(|i| i.id == item.id))
-            .filter(|r| r.workspace().is_some())
-            .max_by_key(|r| r.created_at)
-        else {
-            return;
-        };
-        let key = record.key;
         let now = session::now_ms();
         let mut chat = match lock(&self.state).chat_for(&scope, now) {
             Ok(chat) => chat,
@@ -232,6 +282,13 @@ impl Daemon {
             crate::log!("session {key}: can't keep its models for its parent's chat: {e}");
             return;
         }
+        // Its gates too: what waits for the user changes only when they change it. A chat they set gates for keeps them.
+        if chat.gates.is_none()
+            && let Err(e) = lock(&self.state).set_chat_gates(chat.id, record.gates)
+        {
+            crate::log!("session {key}: can't keep its gates for its parent's chat: {e}");
+            return;
+        }
         let moved = self.update(key, |r| {
             r.owner = Owner::Chat { chat: chat.id };
             true
@@ -240,9 +297,33 @@ impl Daemon {
             crate::log!("session {key}: can't move it into chat {}: {e}", chat.id);
             return;
         }
-        crate::log!("session {key}: moved into chat {} (its Task became a parent)", chat.id);
+        crate::log!(
+            "session {key}: moved into chat {} (its work became a parent's)",
+            chat.id
+        );
+        self.worker_became_parent_s(&record, item);
         let daemon = self.clone();
         tokio::spawn(async move { daemon.restart_moved(key).await });
+    }
+
+    /// The worker `session` runs in is the parent `item`'s from now on, whatever it was made for: the parent's chat runs
+    /// there, and goes to History with it. A failed write is logged.
+    fn worker_became_parent_s(&self, session: &Record, item: &TrackerItem) {
+        let worker = match &session.placement {
+            Placement::Worker {
+                worker: WorkerPlacement::Active { .. },
+            } => session.workspace(),
+            Placement::Source { .. }
+            | Placement::Worker {
+                worker: WorkerPlacement::Pending { .. } | WorkerPlacement::Archived { .. },
+            } => None,
+        };
+        let Some(worker) = worker else { return };
+        match lock(&self.state).set_worker_item(&worker, &item.id) {
+            Ok(true) => crate::log!("worker {}: {}'s now", worker.display(), item.id),
+            Ok(false) => crate::log!("worker {}: not recorded, so it isn't {}'s", worker.display(), item.id),
+            Err(e) => crate::log!("worker {}: can't make it {}'s: {e}", worker.display(), item.id),
+        }
     }
 
     /// The listed parent chat that runs in the worker made for `item` in `source` (`chat_placement` picks the worker by
@@ -440,6 +521,71 @@ mod tests {
         );
         assert_eq!(ItemStart::of_found(None, &task), ItemStart::Session);
         assert_eq!(ItemStart::of_found(None, &ItemKind::Epic), EPIC);
+    }
+
+    /// The session that starts a parent, or changes its Task into one, becomes its chat's: an Epic's only from a worker.
+    /// One that restores a parent does only when it was made for it (a child's doesn't), one that resumes it never, and a
+    /// chat's own session never leaves its chat.
+    #[test]
+    fn the_session_whose_work_became_a_parent_s_moves() {
+        use ParentRecorded::{Changed, Started};
+        use WorkflowEntityStart::{New, Restored, Resumed};
+        let item = |n: u64| TrackerItem {
+            id: format!("github:o/r#{n}").parse().unwrap(),
+            reference: None,
+            title: "t".into(),
+            url: None,
+        };
+        let stopped = || Lifecycle::Stopped {
+            file: "/s.jsonl".into(),
+        };
+        let session = |own: Option<u64>, placement| Record {
+            key: 7,
+            owner: Owner::Standalone,
+            project: "/p/app".into(),
+            runtime: crate::launch::SessionRuntime::Sandbox,
+            reviewer: Default::default(),
+            gates: Default::default(),
+            started_by: Default::default(),
+            title: None,
+            item: own.map(item),
+            placement,
+            created_at: 1,
+            updated_at: 1,
+            message_at: None,
+            model: None,
+        };
+        let worker = |own| {
+            session(
+                own,
+                Placement::Worker {
+                    worker: WorkerPlacement::Active {
+                        name: "w".into(),
+                        lifecycle: stopped(),
+                    },
+                },
+            )
+        };
+        let thread = session(None, Placement::Source { lifecycle: stopped() });
+        let parent = item(10).id;
+        for kind in [ParentKind::Epic, ParentKind::Task] {
+            // Made for nothing, for the parent, or for other work (a Linear issue its Project replaced).
+            for own in [None, Some(10), Some(11)] {
+                assert!(Started(New).moves(&worker(own), &parent, kind));
+                assert!(Changed.moves(&worker(own), &parent, kind));
+                assert_eq!(Started(Restored).moves(&worker(own), &parent, kind), own == Some(10));
+                assert!(!Started(Resumed).moves(&worker(own), &parent, kind));
+            }
+            let chats = Record {
+                owner: Owner::Chat { chat: 1 },
+                ..worker(Some(10))
+            };
+            assert!(!Changed.moves(&chats, &parent, kind));
+        }
+        for recorded in [Started(New), Changed] {
+            assert!(!recorded.moves(&thread, &parent, ParentKind::Epic));
+            assert!(recorded.moves(&thread, &parent, ParentKind::Task));
+        }
     }
 
     /// A parent's chat has the kind kept with it until the relations record the parent; then theirs.

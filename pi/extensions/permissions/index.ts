@@ -45,6 +45,7 @@
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent"
 
 import { MCP_TOOL_CATALOG_EVENT, type McpToolCatalog } from "../__lib/mcp.js"
+import { HELD_CALLS_TOOL } from "../__lib/rules.js"
 import { currentRuntime, type SessionRuntime } from "../__lib/runtime.js"
 import { isProtected, protectedHint, type DeniedChange } from "../__lib/protected.js"
 import {
@@ -299,6 +300,8 @@ export default async function (pi: ExtensionAPI) {
         // piton's daemon decides worker operations from `[workers.permissions]` and protected deletes and renames, and
         // asks the user itself: no rule here applies, and the user is never asked twice.
         if (daemonDecides(event.toolName)) return undefined
+        // It only runs calls the rules extension refused earlier, and each comes through here itself.
+        if (event.toolName === HELD_CALLS_TOOL) return undefined
         const settingsResult = loadResolvedPermissionSettings(pi, ctx.cwd)
         updatePermissionSettingsErrorDisplay(settingsResult, ctx)
         if ("error" in settingsResult) {

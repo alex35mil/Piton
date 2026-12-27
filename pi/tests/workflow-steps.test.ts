@@ -27,6 +27,7 @@ import { publishPlan } from "../workflows/extensions/integrations/publication/pu
 import { trackerPublication } from "../workflows/extensions/integrations/publication/tracker-publication.ts"
 import { recordResourceIds } from "../workflows/extensions/integrations/resource-ids/resource-ids.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
+import { originFixture, writes } from "./origin-fixture.ts"
 import { acceptTaskList, kindLabels, linearKindGroup, linearPhases, phaseValues } from "./workflow-phase-fixtures.ts"
 
 /** A plan gate label group: a Task carrying `Gate: Plan` waits for approval of its plan. */
@@ -121,15 +122,19 @@ async function fixture(
         },
         local: { provider: "local", createdAt: "2026-12-01T09:00:00Z" },
     }[tracker]
-    await startEntity(directory, {
-        slug: "example",
-        title: "Example",
-        entity: "task",
-        kind: "refactor",
-        parent: { kind: "none" },
-        branch: { state: "ready", name: "23-example", start: "main", target: "main", source: "generated" },
-        tracker: record,
-    } as EntityStatus)
+    await startEntity(
+        directory,
+        {
+            slug: "example",
+            title: "Example",
+            entity: "task",
+            kind: "refactor",
+            parent: { kind: "none" },
+            branch: { state: "ready", name: "23-example", start: "main", target: "main", source: "generated" },
+            tracker: record,
+        } as EntityStatus,
+        { kind: "new" },
+    )
     const finalReview = () => {
         const round = path.join(directory, "reviews", "final-001")
         fs.mkdirSync(round, { recursive: true })
@@ -259,18 +264,22 @@ describe("workflow step tools", () => {
                 const epicDir = path.join(f.root, ".piton/.local/epics/10-epic")
                 const epicTask = path.join(epicDir, "tasks/23-example")
                 fs.mkdirSync(epicTask, { recursive: true })
-                await startEntity(epicDir, {
-                    slug: "epic",
-                    title: "Epic",
-                    entity: "epic",
-                    base: "main",
-                    tracker: {
-                        provider: "github",
-                        repository,
-                        external: { issueNumber: 10 },
-                        planComment: { state: "unpublished" },
-                    },
-                } as EntityStatus)
+                await startEntity(
+                    epicDir,
+                    {
+                        slug: "epic",
+                        title: "Epic",
+                        entity: "epic",
+                        base: "main",
+                        tracker: {
+                            provider: "github",
+                            repository,
+                            external: { issueNumber: 10 },
+                            planComment: { state: "unpublished" },
+                        },
+                    } as EntityStatus,
+                    { kind: "new" },
+                )
                 await moveEntity(entity, epicTask, {
                     ...entity.status,
                     parent: { kind: "epic", epic: { provider: "github", issueNumber: 10 } },
@@ -755,8 +764,52 @@ describe("workflow step tools", () => {
     })
 
     describe("submit_task", () => {
+        it("returns no push and saves nothing while the target has commits the branch lacks, until they're taken in or accepted", async () => {
+            for (const settle of ["takenIn", "accepted"] as const) {
+                const f = await fixture()
+                try {
+                    const origin = originFixture(f.root)
+                    fs.writeFileSync(
+                        path.join(f.directory, "result.md"),
+                        "## Overview\n\nDone.\n\n## Changes\n\nOne.\n",
+                    )
+                    f.finalReview()
+                    const issue = {
+                        tool: "mcp__github__issue_read",
+                        arguments: { method: "get", ...repository, issue_number: 23 },
+                        response: text({ number: 23, title: "Example", body: "Request." }),
+                    }
+                    const input = { entityDir: f.entityDir, reads: { issue } }
+                    const before = await readEntityStatus(f.directory)
+                    const commit = origin.moveMain("rename a type", writes("type.txt"))
+                    const moved = await submitTask(f.root, input, tools)
+                    assert.ok(moved.state === "targetMoved" && moved.commit === commit, JSON.stringify(moved))
+                    // No PR intent, no passed gate, and no In Review told to the daemon.
+                    assert.deepEqual(await readEntityStatus(f.directory), before)
+                    assert.equal(fakeDaemon.source(f.root).items.get("github:alex/example#23")?.status, undefined)
+
+                    if (settle === "takenIn") {
+                        f.git("switch", "-q", "23-example")
+                        origin.takeInMain()
+                    }
+                    const result = await submitTask(
+                        f.root,
+                        settle === "accepted" ? { ...input, acceptedTarget: commit } : input,
+                        tools,
+                    )
+                    assert.ok(result.state === "ready", JSON.stringify(result))
+                    assert.deepEqual(result.next[0].arguments, { command: "git push origin 23-example" })
+                    // Shipping checks again, so it's told what was accepted.
+                    assert.equal(result.then?.includes(commit), settle === "accepted")
+                } finally {
+                    f.cleanup()
+                }
+            }
+        })
+
         it("asks for the issue read, refuses without a final review, then returns push, create, and In Review", async () => {
             const f = await fixture()
+            originFixture(f.root)
             try {
                 fs.writeFileSync(
                     path.join(f.directory, "result.md"),
@@ -805,6 +858,7 @@ describe("workflow step tools", () => {
 
         it("on Linear, asks for the issue read and the label facts together, then for the PRs with them", async () => {
             const f = await fixture("linear")
+            originFixture(f.root)
             try {
                 fs.writeFileSync(
                     path.join(f.directory, "result.md"),
@@ -849,6 +903,7 @@ describe("workflow step tools", () => {
 
         it("records a submission the session's gates approved as the session's, once", async () => {
             const f = await fixture()
+            originFixture(f.root)
             try {
                 fs.writeFileSync(
                     path.join(f.directory, "result.md"),
@@ -877,6 +932,7 @@ describe("workflow step tools", () => {
         /** A Task whose submit saved the PR intent, and the PR list the repeat call asks for. */
         async function intentSaved() {
             const f = await fixture()
+            originFixture(f.root)
             fs.writeFileSync(path.join(f.directory, "result.md"), "## Overview\n\nDelivered.\n\n## Changes\n\nOne.\n")
             f.finalReview()
             const issue = {
@@ -1022,6 +1078,7 @@ describe("workflow step tools", () => {
         /** A submitted Task with PR #7 recorded; with `part`, a Task in parts whose first part holds the intent. */
         async function submitted(options: { part?: boolean; tracker?: "github" | "linear" } = {}) {
             const f = await fixture(options.tracker)
+            const origin = originFixture(f.root)
             const sha = f.git("rev-parse", "23-example")
             const status = await readEntityStatus(f.directory)
             const forge = { provider: "github", repository, head: "23-example", target: "main" }
@@ -1068,7 +1125,7 @@ describe("workflow step tools", () => {
                     ...extra,
                 },
             })
-            return { f, sha, pr }
+            return { f, sha, pr, origin }
         }
 
         it("asks for the PR read and the commit title together, then returns the merge and the read after it", async () => {
@@ -1097,6 +1154,33 @@ describe("workflow step tools", () => {
                 f.cleanup()
             }
         })
+
+        for (const part of [false, true])
+            it(`returns no merge while the target has commits ${part ? "a part's" : "the Task's"} branch lacks, until they're accepted or taken in`, async () => {
+                const { f, pr, origin } = await submitted({ part })
+                try {
+                    const commit = origin.moveMain("rename a type", writes("type.txt"))
+                    const input = { entityDir: f.entityDir, reads: { pullRequest: pr({}) } }
+                    // The target comes before the title: a title is no use while nothing can merge.
+                    const moved = await shipTask(f.root, input, tools)
+                    assert.ok(moved.state === "targetMoved" && moved.commit === commit, JSON.stringify(moved))
+                    const ready = { ...input, commitTitle: "refactor: example (#7)" }
+                    assert.equal((await shipTask(f.root, ready, tools)).state, "targetMoved")
+                    const accepted = await shipTask(f.root, { ...ready, acceptedTarget: commit }, tools)
+                    assert.ok(accepted.state === "ready", JSON.stringify(accepted))
+                    assert.equal(accepted.next[0].tool, "mcp__github__merge_pull_request")
+
+                    f.git("switch", "-q", "23-example")
+                    origin.takeInMain()
+                    const sha = f.git("rev-parse", "23-example")
+                    const head = { ref: "23-example", sha, repo: { full_name: "alex/example" } }
+                    const taken = await shipTask(f.root, { ...ready, reads: { pullRequest: pr({ head }) } }, tools)
+                    assert.ok(taken.state === "ready", JSON.stringify(taken))
+                    assert.equal(taken.next[0].arguments.expectedHeadSha, sha)
+                } finally {
+                    f.cleanup()
+                }
+            })
 
         it("on Linear, names the label facts finishing needs before it's asked to finish", async () => {
             const { f, pr } = await submitted({ tracker: "linear" })
@@ -1144,8 +1228,10 @@ describe("workflow step tools", () => {
         })
 
         it("finishes a merged PR: Done with Phase cleared, the unblocked report, cleanup, and session analysis", async () => {
-            const { f, pr } = await submitted()
+            const { f, pr, origin } = await submitted()
             try {
+                // A merged PR has nothing left to check against its target: finishing never reaches origin.
+                origin.remove()
                 const merged = pr({ merged: true, state: "closed", merged_at: "2026-12-04T10:00:00Z" })
                 const result = await shipTask(f.root, { entityDir: f.entityDir, reads: { pullRequest: merged } }, tools)
                 assert.ok(result.state === "ready", JSON.stringify(result))

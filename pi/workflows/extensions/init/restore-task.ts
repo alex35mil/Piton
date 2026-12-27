@@ -206,7 +206,7 @@ export async function restoreTask(
         )
         fs.writeFileSync(path.join(directory, LOCAL_PENDING_FILE), "# Pending\n")
         if (plan.state === "found") writeTextAtomically(path.join(directory, "plan.md"), plan.source)
-        await startEntity(directory, status)
+        await startEntity(directory, status, { kind: "restored" })
         await recordPublishedPlan(directory, status.tracker)
         // The local branch tracks the pushed one; nothing is checked out or changed in the working tree.
         Git.run(root, ["branch", "--track", name, `origin/${name}`])
@@ -284,7 +284,7 @@ async function restoreParentTask(
             "# Notes\n\nRestored from the tracker and its published plan. Review rounds and earlier notes stay in the clone that wrote them.\n",
         )
         writeTextAtomically(path.join(directory, "plan.md"), plan.source)
-        await startEntity(directory, status)
+        await startEntity(directory, status, { kind: "restored" })
         await recordPublishedPlan(directory, status.tracker)
         await readEntityStatus(directory)
     } catch (error) {
@@ -408,7 +408,7 @@ async function restoreTaskInParts(
         )
         fs.writeFileSync(path.join(directory, LOCAL_PENDING_FILE), "# Pending\n")
         if (input.plan !== undefined) writeTextAtomically(path.join(directory, "plan.md"), input.plan)
-        await startEntity(directory, status)
+        await startEntity(directory, status, { kind: "restored" })
         await recordPublishedPlan(directory, status.tracker)
         if (current) {
             Git.run(root, ["branch", "--track", current.head, `origin/${current.head}`])

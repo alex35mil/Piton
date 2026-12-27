@@ -3,6 +3,7 @@
 Read this when a branch must take its target's changes:
 
 - GitHub rejects a Task merge because the PR conflicts with its target;
+- submission or shipping answers `targetMoved`: the target has commits the branch lacks;
 - the user asks to bring a Task branch up to date with its target before it's submitted, such as after siblings merged into an umbrella branch;
 - a parent's umbrella branch falls behind its base.
 
@@ -10,7 +11,7 @@ The branch takes one ordinary merge commit of the target. History isn't rewritte
 
 | Branch | Target | Review tool | Before the merge | After the push |
 | --- | --- | --- | --- | --- |
-| a submitted Task's | its stored target | `review_task` | nothing | the PR comment, then In Review |
+| a submitted Task's | its stored target | `review_task` | nothing | the PR comment, then In Review; nothing after a clean merge |
 | an unsubmitted Task's | its stored target | `review_task` | commit the work locally | nothing: submission pushes it |
 | a parent's umbrella branch | the parent's base | the parent's review tool | `sync_umbrella_branch` | nothing; once submitted, as a submitted Task's |
 
@@ -18,7 +19,7 @@ The branch takes one ordinary merge commit of the target. History isn't rewritte
 
 1. **Fetch** the target and check for conflicts without changing the branch: `git merge-tree --write-tree --name-only --messages <branch> origin/<target>`.
 2. **Unsubmitted Task:** commit the work locally first, with the [commit rules](./submission.md#commits). A merge never runs over uncommitted work.
-3. **No conflicts:** merge with Git's default message (`git merge --no-ff origin/<target>`), run the plan and Project Policy verification, and skip to [push and record](#push-and-record). No resolution plan or review is needed.
+3. **No conflicts:** merge with Git's default message (`git merge --no-ff origin/<target>`), run the plan and Project Policy checks that read, build, or run a file the target changed, fix what fails, and skip to [push and record](#push-and-record). No resolution plan or review is needed.
 
 ## Plan the resolution
 
@@ -48,7 +49,9 @@ When the resolution needs a different approach than the approved plan, run `git 
 
 ## Push and record
 
-An unsubmitted Task stops here: the merge stays local, and [submission](./submission.md) pushes it. Return to Execution, or to Self-Review for a final review when the merge changed behavior.
+An unsubmitted Task stops here: the merge stays local, and [submission](./submission.md) pushes it. After a resolution, return to Execution. When the merge changed behavior, set Self-Review for a final review.
+
+**After a clean merge,** only push (step 2). There is no resolution to summarize or record, and the merge left Status and Phase alone. When a correction moved a submitted Task to In Progress, still return it to In Review.
 
 1. **Summarize** the resolution in plain words: it becomes the PR comment. On request, show `git show --remerge-diff <merge>`.
 2. **Push** the branch once, without force, so CI runs once: the stored Task branch with `git push origin <branch>`, or an umbrella branch with `push_umbrella_branch`.

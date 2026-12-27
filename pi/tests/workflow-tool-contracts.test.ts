@@ -16,10 +16,12 @@ import generalReview from "../extensions/review/index.ts"
 
 import { EntityInitializationSchema } from "../workflows/extensions/init/entity.ts"
 import { readEntityStatus } from "../workflows/extensions/__lib/entity.ts"
+import { sourceOf } from "../workflows/extensions/__lib/entity-record.ts"
 import { IntegrationContextSchema } from "../workflows/extensions/integrations/index.ts"
 import { ReviewRequestSchema } from "../workflows/extensions/review/index.ts"
 import { LinearPhaseInputValidator, linearPhaseFacts } from "../workflows/extensions/integrations/phase.ts"
 import { GitHubPhaseInputValidator } from "../workflows/extensions/integrations/tracker/github/phase-evidence.ts"
+import { fakeDaemon } from "./fake-daemon.ts"
 import { claudeCodeSchema } from "./claude-code-schema-fixture.ts"
 import { githubPhaseReads } from "./workflow-phase-fixtures.ts"
 import { githubReads } from "./workflow-issue-reads-fixture.ts"
@@ -520,6 +522,13 @@ describe("workflow model-facing contracts", () => {
                 await h.reopen()
                 await invoke(
                     `text(await tools.resume_integration({entityDir:${JSON.stringify(directory)}})); text(await describeTool("record_review_response"));`,
+                )
+                // The daemon hears the session start the Task, then go on with it at each resume.
+                assert.deepEqual(
+                    fakeDaemon
+                        .source(sourceOf(path.join(h.root, directory)))
+                        .requests.flatMap((r) => (r.type === "workflow_entity_started" ? [r.start] : [])),
+                    ["new", "resumed", "resumed"],
                 )
                 const names = new Set(expectedWorkflowTools)
                 for (const request of h.requests) {
