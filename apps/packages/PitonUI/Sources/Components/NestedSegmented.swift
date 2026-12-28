@@ -8,7 +8,7 @@ struct SegmentLabel {
 }
 
 /// A segmented switch (`PitonSegmented`'s look) with a switch inside one of its options: while that option (`nested`) is
-/// chosen, its raised segment holds the inner switch in place of its label. Each segment is a symbol with a small label.
+/// chosen, its segment holds the inner switch in place of its label. Each segment is a symbol with a small label.
 /// Without a `nested` option, or `innerOptions`, it's a plain switch of symbols.
 struct PitonNestedSegmented<Value: Hashable, Inner: Hashable>: View {
     @Binding var selection: Value
@@ -27,7 +27,7 @@ struct PitonNestedSegmented<Value: Hashable, Inner: Hashable>: View {
                 if chosen, value == nested, !innerOptions.isEmpty {
                     innerSwitch
                         .padding(inset)
-                        .background { raised(depth: 1) }
+                        .background { ChosenSegment(corner: corner(depth: 1)) }
                 } else {
                     segment(label, chosen: chosen, depth: 1) { selection = value }
                 }
@@ -60,25 +60,19 @@ struct PitonNestedSegmented<Value: Hashable, Inner: Hashable>: View {
             HStack(spacing: theme.space.xs) {
                 Image(systemName: label.systemImage)
                     .font(.system(size: theme.typography.points(.footnote)))
-                Text(label.title)
-                    .font(theme.typography.content(.caption))
-                    .lineLimit(1)
+                SegmentTitle(title: label.title, font: theme.typography.content(.caption), chosen: chosen)
             }
             .foregroundStyle(chosen ? theme.color("segmented.selected.text.color") : theme.secondary)
             .padding(.vertical, theme.space.xs)
             .padding(.horizontal, theme.space.s)
             .frame(maxHeight: .infinity)
-            .background { if chosen { raised(depth: depth) } }
+            .background { if chosen { ChosenSegment(corner: corner(depth: depth)) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         // The click is the segment's.
         .pitonTooltip(label.help, tap: .containerTaps)
-    }
-
-    private func raised(depth: Int) -> some View {
-        PitonShape(radius: corner(depth: depth), in: theme).fill(theme.color("segmented.selected.background"))
     }
 
     /// The corners of a shape `depth` insets inside the track, so nested corners stay parallel.

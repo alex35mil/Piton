@@ -138,6 +138,18 @@ pub const PAIRS: &[Pair] = &[
         "a selected row",
     ),
     pair(
+        "segmented.selected.text.color",
+        "segmented.selected.background",
+        TEXT,
+        "a segmented control's chosen title",
+    ),
+    pair(
+        "segmented.selected.border.color",
+        "segmented.background",
+        NON_TEXT,
+        "a segmented control's chosen outline",
+    ),
+    pair(
         "field.focused.border.color",
         "color.surface.base",
         NON_TEXT,
