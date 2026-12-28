@@ -141,17 +141,44 @@ fn has_app_sandbox(entitlements: &str) -> bool {
 /// The processes that run `executable`.
 async fn running(executable: &Path) -> Result<Vec<i32>, Failed> {
     let all = checked(Command::new("ps").args(["-axo", "pid=,comm="])).await?;
-    Ok(all
+    Ok(pids_of(executable, &all))
+}
+
+/// The pids in `processes`, a line each with its program's path, that run `executable`. Xcode may name it through a link
+/// (`/var` is one), and macOS names it by its real path.
+fn pids_of(executable: &Path, processes: &str) -> Vec<i32> {
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let (name, executable) = (executable.file_name(), real(executable));
+    processes
         .lines()
         .filter_map(|line| line.trim_start().split_once(' '))
-        .filter(|(_, path)| Path::new(path.trim()) == executable)
+        .map(|(pid, path)| (pid, Path::new(path.trim())))
+        // Its name first: only then is the disk asked.
+        .filter(|(_, path)| path.file_name() == name && real(path) == executable)
         .filter_map(|(pid, _)| pid.parse().ok())
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_is_found_whichever_way_its_path_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(dir.path()).unwrap();
+        for folder in ["one", "two"] {
+            std::fs::create_dir(real.join(folder)).unwrap();
+            std::fs::write(real.join(folder).join("My App"), "").unwrap();
+        }
+        std::os::unix::fs::symlink(real.join("one"), real.join("link")).unwrap();
+        let processes = format!(
+            "    1 /sbin/launchd\n  425 {0}/one/My App\n77001 {0}/two/My App\n",
+            real.display()
+        );
+        assert_eq!(pids_of(&real.join("link/My App"), &processes), [425]);
+        assert_eq!(pids_of(&real.join("one/My App"), &processes), [425]);
+    }
 
     #[test]
     fn the_front_app_s_pid() {
