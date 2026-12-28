@@ -1998,6 +1998,13 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
   loads; a failed load waits for the user's next scroll.
 - **Expanded tool blocks** take at most part of the visible height above the box (`RowContext.visibleRoom`); the rows
   it sizes are measured again when that height changes.
+- **Long messages** of the user's (sent, pending, queued) fold: over 20 lines of text tall they show 16 and a control,
+  and code of more than 12 lines shows 8 and a footer (`MessageFold`, `CodeFold`). The text view holds the whole text, cut
+  by its frame, so copies, selections, and a search's match numbers are the whole message's. A message is measured with
+  its code folded, so opening a block never folds what's around it. What's open is kept with the session's rows by the
+  message's text, so a message stays open as it goes from pending to queued to sent. Opening keeps what's above in its
+  place, and stops following the end; folding keeps the control where it is (`FoldAnchor`). ⇧⌘D opens the lowest one on
+  screen with its code, or folds it all. Going to a match opens what hides it.
 - **Keyboard:** by a line (a body line and the theme's line spacing) or 15, to the first or last response of the latest
   turn, or to the bottom. A move that ends at the end follows; any other reads. The steps glide (`ScrollGlider`, which
   the sidebar's scroll keys use too): a critically damped spring moves the list a frame at a time, and a press during a
@@ -3239,7 +3246,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   method composes, Esc goes on to the box. These two are the actions whose keys do. Insert New Line is
   ⇧↩ (`insert_newline`), in a question's text too.
   In `conversation` (so from its prompt box too), scrolling the conversation on screen: 15 lines up and down ⌥⌘↑ and
-  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B. ⌘↑ and
+  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B, opening or folding a long message ⇧⌘D. ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
   Answer Question ⇥ there too, only while the session asks something; in `question`, the rows ↑ and ↓ or ⇧⇥ and ⇥,
   Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page

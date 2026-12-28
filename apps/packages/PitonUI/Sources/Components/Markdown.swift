@@ -32,7 +32,7 @@ struct PitonMarkdown: View {
         let shown = $sources
         return MarkdownEmbeds.blocks(
             theme: theme, typography: typography, highlighter: highlighter, openInspector: openInspector,
-            showingSource: sources
+            showingSource: sources, folding: .whole
         ) { source, page in
             switch page {
             case .drawing: shown.wrappedValue.remove(source)
@@ -43,22 +43,49 @@ struct PitonMarkdown: View {
 }
 
 extension MarkdownEmbeds {
+    /// How a message's long code shows.
+    enum CodeFolding {
+        /// All of it: the agent's.
+        case whole
+        /// Its beginning, unless it's among the `open` (by code); `toggle` opens or folds a block.
+        case folding(open: Set<String>, toggle: @MainActor (_ code: String) -> Void)
+
+        /// The fold of `code`; nil when all of it shows for good.
+        func fold(of code: MarkdownCode) -> CodeFold? {
+            switch self {
+            case .whole: nil
+            case .folding(let open, let toggle):
+                CodeFold.isLong(code)
+                    ? CodeFold(isOpen: open.contains(code.code), toggle: { toggle(code.code) }) : nil
+            }
+        }
+
+        var open: Set<String> {
+            switch self {
+            case .whole: []
+            case .folding(let open, _): open
+            }
+        }
+    }
+
     /// A message's code blocks and diagrams, drawn natively in its text: a view made once per block, given the block's
     /// new code as it streams. A diagram is laid out when its block is built (its height is the layout's), once per
     /// source and look, and shows its drawing or, switched in its header, its source (`showingSource`, changed through
-    /// `show`); one that can't be drawn is a code block with the reason after its language. Every view that draws a
+    /// `show`); one that can't be drawn is a code block with the reason after its language. Long code folds as
+    /// `folding` says. Every view that draws a
     /// message's text uses these: `PitonMarkdown` and the conversation's native rows.
     @MainActor
     static func blocks(
         theme: Theme, typography: Typography, highlighter: CodeHighlighter, openInspector: OpenInspector,
-        showingSource: Set<String>, show: @escaping @MainActor (_ source: String, MarkdownDiagram.Page) -> Void
+        showingSource: Set<String>, folding: CodeFolding,
+        show: @escaping @MainActor (_ source: String, MarkdownDiagram.Page) -> Void
     ) -> MarkdownEmbeds {
         let look = CodeBlockLook.cached(theme: theme, typography: typography)
         let diagrams = DiagramLook.cached(theme: theme, typography: typography)
-        return MarkdownEmbeds(id: "markdown", sources: showingSource) { embed in
+        return MarkdownEmbeds(id: "markdown", sources: showingSource, openCode: folding.open) { embed in
             switch embed {
             case .code(let block):
-                return code(block, note: nil, look: look, highlighter: highlighter)
+                return code(block, note: nil, fold: folding.fold(of: block), look: look, highlighter: highlighter)
             case .diagram(let diagram):
                 switch diagrams.diagram(diagram.source) {
                 case .drawn(let drawn):
@@ -76,11 +103,12 @@ extension MarkdownEmbeds {
                             view.show(diagram, drawn: drawn, page: page, look: look)
                             return true
                         })
-                    return (content, DiagramBlockView.height(diagram, drawn: drawn, page: page, look: look))
+                    let height = DiagramBlockView.height(diagram, drawn: drawn, page: page, look: look)
+                    return Block(content: content, height: height, unfolded: height)
                 case .failed(let failure):
                     return code(
                         MarkdownCode(language: "mermaid", code: diagram.source, closed: true), note: failure.note,
-                        look: look, highlighter: highlighter)
+                        fold: nil, look: look, highlighter: highlighter)
                 }
             }
         }
@@ -89,16 +117,16 @@ extension MarkdownEmbeds {
     /// A code block's view and height; `note` follows its language (why a diagram shows as code).
     @MainActor
     private static func code(
-        _ code: MarkdownCode, note: String?, look: CodeBlockLook, highlighter: CodeHighlighter
-    ) -> (content: EmbeddedBlock.Content, height: CGFloat) {
+        _ code: MarkdownCode, note: String?, fold: CodeFold?, look: CodeBlockLook, highlighter: CodeHighlighter
+    ) -> Block {
         let content = EmbeddedBlock.Content(
-            make: { CodeBlockView(code: code, note: note, look: look, highlighter: highlighter) },
+            make: { CodeBlockView(code: code, note: note, fold: fold, look: look, highlighter: highlighter) },
             update: { view in
                 guard let view = view as? CodeBlockView else { return false }
-                view.show(code, note: note, look: look)
+                view.show(code, note: note, fold: fold, look: look)
                 return true
             })
-        return (content, look.height(code))
+        return Block(content: content, height: look.height(code, fold: fold), unfolded: look.height(code))
     }
 }
 

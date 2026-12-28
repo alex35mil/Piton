@@ -108,7 +108,7 @@
                 style: MarkdownStyle(theme: theme, typography: theme.typography, tone: .primary),
                 embeds: .blocks(
                     theme: theme, typography: theme.typography, highlighter: highlighter(), openInspector: .none,
-                    showingSource: [], show: { _, _ in }))
+                    showingSource: [], folding: .whole, show: { _, _ in }))
             let size = try #require(
                 state.size(source, proposal: ProposedViewSize(width: 500, height: nil), view: view))
             view.frame = CGRect(origin: .zero, size: size)

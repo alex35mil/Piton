@@ -135,8 +135,8 @@ public final class ActionHandler {
     /// What the prompt box on screen allows, as it last said: whether ↑ opens a queued message (empty, and something
     /// queued to open). Observed: iOS registers ↑'s shortcut only while it does (`TouchKeyShortcuts`).
     var promptBox = PromptBoxState()
-    /// The conversation's keys: the last move asked for, which the conversation on screen makes.
-    private(set) var scrollRequest: ScrollRequest?
+    /// The conversation's keys: the last thing asked for, which the conversation on screen does.
+    private(set) var conversationRequest: ConversationRequest?
     /// The questions on screen: the window's, and the floating panel's over it.
     private var questions: [QuestionCardModel] = []
     /// Where the questions have the keys rather than the prompt box: they stay there as one question follows another.
@@ -992,7 +992,7 @@ public final class ActionHandler {
         case .cancelEdit: return screenUncovered && menu == nil && promptBox.editing
         // The conversation in front, a stopped one too, with no modal over it.
         case .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse:
+            .scrollToFirstResponse, .scrollToLastResponse, .toggleMessage:
             return (screenUncovered || searchInFront != nil) && conversationInFront != nil
         case .openSearchResult: return searchInFront?.selected != nil
         // An Inspector is open, with no modal over it.
@@ -1113,13 +1113,14 @@ public final class ActionHandler {
             promptRequests.send = PromptRequests.Send(mode: .followUp, count: promptRequests.send.count + 1)
         case .insertNewline: TextEditing.insertNewline()
         case .openSearchResult: searchInFront.map { search in search.selected.map(search.open) }
-        case .scrollLineUp: scroll(.lines(-1))
-        case .scrollLineDown: scroll(.lines(1))
-        case .scrollLinesUp: scroll(.lines(-AppAction.scrollStep))
-        case .scrollLinesDown: scroll(.lines(AppAction.scrollStep))
-        case .scrollToBottom: scroll(.bottom)
-        case .scrollToFirstResponse: scroll(.firstResponse)
-        case .scrollToLastResponse: scroll(.lastResponse)
+        case .scrollLineUp: askConversation(.lines(-1))
+        case .scrollLineDown: askConversation(.lines(1))
+        case .scrollLinesUp: askConversation(.lines(-AppAction.scrollStep))
+        case .scrollLinesDown: askConversation(.lines(AppAction.scrollStep))
+        case .scrollToBottom: askConversation(.bottom)
+        case .scrollToFirstResponse: askConversation(.firstResponse)
+        case .scrollToLastResponse: askConversation(.lastResponse)
+        case .toggleMessage: askConversation(.toggleMessage)
         case .answerQuestion: if let question = questionInFront { answer(at: question.place) }
         case .selectNextQuestionRow: answering?.press(.move(1))
         case .selectPreviousQuestionRow: answering?.press(.move(-1))
@@ -1516,10 +1517,10 @@ public final class ActionHandler {
     /// Bumped by each copy of what the Inspector shows (⌘C): the Inspector's copy button shows its check.
     private(set) var copiedInspected = 0
 
-    private func scroll(_ move: ScrollRequest.Move) {
+    private func askConversation(_ ask: ConversationRequest.Ask) {
         guard let conversationInFront else { return }
-        scrollRequest = ScrollRequest(
-            session: conversationInFront, move: move, count: (scrollRequest?.count ?? 0) + 1)
+        conversationRequest = ConversationRequest(
+            session: conversationInFront, ask: ask, count: (conversationRequest?.count ?? 0) + 1)
     }
 
     /// Runs `action` from a button or menu in the focused path.
@@ -2161,19 +2162,22 @@ struct NewPrompt: Hashable, Identifiable {
     }
 }
 
-/// A move the keys asked of `session`'s conversation. `count` tells a repeat of the same move from the last one.
-struct ScrollRequest: Equatable {
-    /// What the conversation works out into a `ConversationMove`: a line is its body text's.
-    enum Move: Equatable {
+/// What the keys asked of `session`'s conversation. `count` tells a repeat of the same from the last one.
+struct ConversationRequest: Equatable {
+    /// Moves, which the conversation works out into a `ConversationMove` (a line is its body text's), and what it does to
+    /// its messages.
+    enum Ask: Equatable {
         /// Down by this many lines, up when negative.
         case lines(Int)
         case bottom
         case firstResponse
         case lastResponse
+        /// Opens or folds the lowest long message on screen.
+        case toggleMessage
     }
 
     let session: SessionKey
-    let move: Move
+    let ask: Ask
     let count: Int
 }
 

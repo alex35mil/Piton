@@ -221,7 +221,7 @@ struct FocusAreasTests {
         actions.select(7)
         show([.sidebar, .prompt], on: actions)
         #expect(actions.activeOverlayKeys?.press(KeyChord(.up)) == true)
-        #expect(actions.scrollRequest?.move == .lines(-1))
+        #expect(actions.conversationRequest?.ask == .lines(-1))
         #expect(actions.activeOverlayKeys?.press(KeyChord(.escape)) == false)
         _ = actions.press(key(.left))
         #expect(actions.focusedArea(in: nil) == .sidebar)
