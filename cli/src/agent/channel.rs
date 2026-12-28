@@ -433,6 +433,8 @@ pub enum Request {
     /// The session's facts (`facts.rs`): asked by anyone in the session, never approval-gated. A struct variant, so an
     /// unknown field is refused as for every other request.
     Facts {},
+    /// What the session's sandbox closes (`sandbox_limits.rs`).
+    SandboxLimits {},
     /// Write a protected file, after the user approves the diff (`write.rs`).
     Write { path: std::path::PathBuf, content: String },
     /// Delete a protected file or symlink, after the user approves (`write.rs`).
@@ -600,6 +602,7 @@ impl Request {
     pub fn kind(&self) -> &'static str {
         match self {
             Request::Facts {} => "facts",
+            Request::SandboxLimits {} => "sandbox_limits",
             Request::Write { .. } => "write",
             Request::Delete { .. } => "delete",
             Request::Rename { .. } => "rename",
@@ -645,7 +648,7 @@ impl Request {
     /// Whether it asks the user, and the answers it offers, read from its answer type.
     pub fn asks(&self) -> Asks {
         match self {
-            Request::Facts {} => Asks::Never,
+            Request::Facts {} | Request::SandboxLimits {} => Asks::Never,
             // A change to a protected file changes what later sessions may do: once (a write's diff as shown or the user's
             // version), or deny.
             Request::Write { .. } => Asks::Always(super::write::WriteAnswer::OFFERED),
@@ -721,6 +724,9 @@ impl Request {
 #[derive(Debug)]
 pub enum Authorized {
     Facts {
+        session: SessionKey,
+    },
+    SandboxLimits {
         session: SessionKey,
     },
     Protected {
@@ -833,6 +839,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             Ok(Authorized::Facts { session })
         }
         (request @ Request::Facts {}, Caller::Launcher { .. }) => Err(not_allowed(&request)),
+        (Request::SandboxLimits {}, Caller::Pi { session }) => Ok(Authorized::SandboxLimits { session }),
         (Request::Write { path, content }, Caller::Pi { session }) => Ok(Authorized::Protected {
             session,
             request: super::write::ProtectedRequest::Write(super::write::WriteRequest { path, content }),
@@ -1067,6 +1074,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::MessageSend(_)
             | Request::UserRequest { .. }
             | Request::ProcessStop { .. }
+            | Request::SandboxLimits {}
             | Request::PreviewShow(_)
             | Request::PreviewPick(_)
             | Request::AppRun { .. }
@@ -1312,6 +1320,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"session_retry","session":7}}"#,
             r#"{"token":"t","request":{"type":"preview_show","title":"T","variants":[{"name":"A","content":{"kind":"page","html":"<p>"}}]}}"#,
             r#"{"token":"t","request":{"type":"preview_pick","title":"T","question":"Which?"}}"#,
+            r#"{"token":"t","request":{"type":"sandbox_limits"}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
@@ -1377,6 +1386,8 @@ mod tests {
                 // Only pi's process shows a preview: its tool reads the files. It asks for a pick, too.
                 [true, false, false, false],
                 [true, false, false, false],
+                // Only pi's process has apps run outside the sandbox.
+                [true, false, false, false],
             ]
         );
         assert_eq!(
@@ -1387,7 +1398,7 @@ mod tests {
             serde_json::from_str::<Envelope>(lines[31]).unwrap().request.asks(),
             Asks::Form
         );
-        for line in lines[14..27].iter().chain(&lines[29..31]) {
+        for line in lines[14..27].iter().chain(&lines[29..31]).chain(&lines[32..]) {
             assert_eq!(
                 serde_json::from_str::<Envelope>(line).unwrap().request.asks(),
                 Asks::Never,

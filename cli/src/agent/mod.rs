@@ -12,6 +12,7 @@
 //! - [`client`]: the Rust client of the channel, for `piton` running inside a session.
 //! - [`facts`]: the session's view (runtime, kept grants, protected files, global tier, workspace), asked over the
 //!   channel.
+//! - [`sandbox_limits`]: what the session's sandbox closes, for what pi's process has run outside it.
 //! - [`answer`]: the answers every approval-gated request shares.
 //! - [`approval`]: anything else code in pi's process asks the user to approve: a permission prompt, a file review, a
 //!   chat's memory change.
@@ -60,6 +61,7 @@ mod protected;
 pub mod queue;
 mod relations;
 pub mod run;
+mod sandbox_limits;
 pub mod save;
 pub mod session_starts;
 mod socket;

@@ -865,8 +865,9 @@ impl Commands {
                     (true, _) => Treated::Silenced,
                     // The gate already asked the user about this host, or a `silence` entry refused it.
                     (false, GATE_PROCESS) => Treated::Shown("refused by the network gate"),
-                    (false, _) => {
-                        match command_block(&self.policies.session, &self.policies.all, &r.operation, &r.target) {
+                    (false, process) => {
+                        let (session, all) = (&self.policies.session, &self.policies.all);
+                        match command_block(session, all, process, &r.operation, &r.target) {
                             CommandBlock::Liftable => Treated::Asked,
                             CommandBlock::CredentialRead => Treated::Shown("a credential read"),
                             CommandBlock::Floor => Treated::Shown("protected: no approval lifts it"),
@@ -1469,6 +1470,18 @@ mod tests {
         );
         let (blocks, _) = reported(after(&c, &mut calls, &req, true));
         assert_eq!(blocks, ["sysctl-write kern.grade_cputype (incidental)"]);
+        // `simctl`'s own preference: from another program it asks, as above.
+        let req = begin(&c, &mut calls, &dir, "8s", "xcrun simctl boot x");
+        let written = refusal("user-preference-write", "com.apple.coresimulator");
+        calls.note(
+            "8s",
+            CallRefusal {
+                process: "simctl".into(),
+                ..written
+            },
+        );
+        let (blocks, _) = reported(after(&c, &mut calls, &req, true));
+        assert_eq!(blocks, ["user-preference-write com.apple.coresimulator (incidental)"]);
         let req = begin(&c, &mut calls, &dir, "9", "touch ~/w");
         calls.note("9", refusal("sysctl-write", "kern.grade_cputype"));
         calls.note("9", refusal("file-write-create", &home.join("w").display().to_string()));

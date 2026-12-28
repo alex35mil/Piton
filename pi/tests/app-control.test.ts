@@ -8,10 +8,11 @@ import { describe, it } from "node:test"
 
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent"
 
+import type { SandboxLimits } from "../extensions/__lib/agent.ts"
 import { type ControlledApp, OpenApps, type Shown, type ShownElement } from "../extensions/app-control/app.ts"
 import appControl from "../extensions/app-control/index.ts"
 import { scrollDrags, shownOf, SimulatorApp, strokes } from "../extensions/app-control/simulator/app.ts"
-import { limitsOf, profile, type SessionLimits } from "../extensions/app-control/simulator/containment.ts"
+import { profile } from "../extensions/app-control/simulator/containment.ts"
 import {
     chooseModel,
     type Device,
@@ -332,42 +333,20 @@ describe("opening an iOS app", () => {
 })
 
 describe("the apps' sandbox", () => {
+    // Asking the daemon for the limits: tests/sockets/app-control.test.ts.
     it("closes what the session's own closes for reading, and its network unless that's open", () => {
-        const rule = (effect: string, access: string[], kind: string, path?: string) => ({
-            effect,
-            access,
-            target: { kind, ...(path ? { path } : {}) },
-        })
-        const limits = limitsOf({
-            policy: {
-                network: { kind: "filtered", grants: [] },
-                listen: { kind: "closed" },
-                rules: [
-                    rule("deny", ["read", "write"], "subpath", "/opt/secrets"),
-                    rule("deny", ["write"], "subpath", "/opt/shared"),
-                    rule("allow", ["read"], "subpath", "/opt/open"),
-                    rule("deny", ["read"], "git_control"),
-                ],
-            },
-        })
-        assert.deepEqual(limits, {
+        const closed = profile({
             network: "closed",
             listening: "closed",
-            closedToReading: [{ kind: "subpath", path: "/opt/secrets" }],
+            closed_to_reading: [
+                { kind: "subpath", path: "/opt/secrets" },
+                { kind: "prefix", path: "/opt/env-" },
+            ],
         })
-        const direct = (...effects: string[]) =>
-            limitsOf({
-                policy: {
-                    network: { kind: "direct", grants: effects.map((effect) => ({ effect })) },
-                    listen: { kind: "open" },
-                    rules: [],
-                },
-            })
-        assert.deepEqual([direct("allow").network, direct("allow").listening], ["open", "open"])
-        assert.equal(direct("allow", "deny").network, "closed", "one port closed to the session")
-        const closed = profile(limits)
-        assert.ok(closed.includes('(subpath "/opt/secrets")') && closed.includes("(deny network*)"))
-        const open = profile({ network: "open", listening: "open", closedToReading: [] })
+        assert.ok(
+            closed.includes('(subpath "/opt/secrets") (prefix "/opt/env-")') && closed.includes("(deny network*)"),
+        )
+        const open = profile({ network: "open", listening: "open", closed_to_reading: [] })
         assert.ok(!open.includes("(deny network*)") && !open.includes("network-inbound"))
         assert.ok(closed.includes("network-inbound"))
         // The last matching rule decides: the device set opens again after everything closed.
@@ -417,7 +396,11 @@ describe("the session's Simulator", () => {
             },
         }
         let lost = 0
-        const limits = async (): Promise<SessionLimits> => ({ network: "open", listening: "open", closedToReading: [] })
+        const limits = async (): Promise<SandboxLimits> => ({
+            network: "open",
+            listening: "open",
+            closed_to_reading: [],
+        })
         const simulator = new SessionSimulator(limits, () => lost++, tools)
         return { simulator, done, folders, hosts, lost: () => lost }
     }

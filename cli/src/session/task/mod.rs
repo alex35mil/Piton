@@ -133,6 +133,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         tx,
         shared: shared.clone(),
         tag: spec.policy.as_ref().map(|p| p.tag.clone()).filter(|t| !t.is_empty()),
+        limits: spec.policy.as_ref().map(launch::sandbox::Limits::of).map(Arc::new),
         facts: Arc::new(spec.facts.clone()),
         proxy: spec.proxy.clone().map(Arc::new),
     };

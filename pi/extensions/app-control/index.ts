@@ -10,7 +10,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
 import { channel } from "../__lib/agent.js"
 import { OpenApps } from "./app.js"
-import { sessionLimits } from "./simulator/containment.js"
+import { limitsOf } from "./simulator/containment.js"
 import { SessionSimulator } from "./simulator/device.js"
 import { registerOpenIosAppTool } from "./simulator/open.js"
 import { registerAppTools } from "./tools.js"
@@ -19,7 +19,7 @@ export default function appControl(pi: ExtensionAPI, platform: NodeJS.Platform =
     if (platform !== "darwin") return
     const apps = new OpenApps()
     const simulator = new SessionSimulator(
-        () => sessionLimits(channel(), process.cwd()),
+        () => limitsOf(channel()),
         () => apps.clear("the Simulator ended by itself"),
     )
     registerOpenIosAppTool(pi, apps, simulator)

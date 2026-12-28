@@ -636,6 +636,8 @@ pub struct SessionHandle {
     pub shared: Arc<Mutex<Shared>>,
     /// The sandbox's tag, for a sandboxed session: the kernel's refusals carry it.
     pub tag: Option<String>,
+    /// What the sandbox pi started in closes, for a sandboxed session: what `sandbox_limits` answers.
+    pub limits: Option<Arc<launch::sandbox::Limits>>,
     /// The session's view, decided at launch: what `facts` answers.
     pub facts: Arc<crate::agent::facts::Facts>,
     /// The credential proxy pi started behind, when it did: its rules name the secrets pi's requests get.

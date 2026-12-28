@@ -222,6 +222,38 @@ export function sessionFacts(session: SessionChannel): Promise<Omit<Facts, "revi
     return cached
 }
 
+/** What the session's sandbox closes (`launch::sandbox::Limits` in the CLI), as the policy it started with says. */
+export interface SandboxLimits {
+    /** Open only when the session may connect anywhere: one closed port or host closes the whole. */
+    network: "open" | "closed"
+    /** Listening on TCP. */
+    listening: "open" | "closed"
+    closed_to_reading: { kind: "subpath" | "literal" | "prefix"; path: string }[]
+}
+
+type SandboxLimitsLine = ({ type: "sandboxed" } & SandboxLimits) | { type: "not_sandboxed" } | { type: "ended" }
+
+/** Asks the daemon what the session's sandbox closes; undefined for a host session, which has none. */
+export function sandboxLimits(session: SessionChannel, signal?: AbortSignal): Promise<SandboxLimits | undefined> {
+    return send<SandboxLimitsLine, SandboxLimits | undefined>(
+        session,
+        { type: "sandbox_limits" },
+        (line) => {
+            switch (line.type) {
+                case "sandboxed": {
+                    const { type: _, ...limits } = line
+                    return { done: limits }
+                }
+                case "not_sandboxed":
+                    return { done: undefined }
+                case "ended":
+                    throw new Error("the session ended")
+            }
+        },
+        signal,
+    )
+}
+
 let gatesOverride: Gates | undefined
 
 /** Replaces the session's gates with a test's; `undefined` restores the session's own. */
