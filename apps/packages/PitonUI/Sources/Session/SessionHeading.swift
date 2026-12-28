@@ -141,15 +141,26 @@ private struct HeadingFade: ViewModifier {
         let sidebarShown: Bool
         @ViewBuilder var content: () -> Content
         @State private var heading: HeadingContent?
+        @Environment(\.theme) private var theme
+
+        private var headingColumn: ConversationColumn {
+            guard !sidebarShown else { return column }
+            let taken =
+                WindowHeader<EmptyView>.trafficLightsWidth + theme.length("control.icon.size") + theme.space.s
+                // The title is that much into the column.
+                - theme.space.l
+            let moved = max(taken - column.leading, 0)
+            return ConversationColumn(leading: column.leading + moved, width: max(column.width - moved, 0))
+        }
 
         var body: some View {
             VStack(spacing: 0) {
-                // The heading keeps to the conversation column whatever's at the row's leading end: the traffic lights
-                // and the toggle (the sidebar hidden) sit over the row, not before the heading.
+                // The heading keeps to the conversation column: the traffic lights and the toggle (the sidebar hidden) sit over
+                // the row, not before the heading. Only where the column is under them does its title start after them.
                 WindowHeader(toggle: !sidebarShown, roomBelow: true) {
                     if let heading {
                         SessionHeading(project: heading.project, title: heading.title, target: heading.target)
-                            .environment(\.conversationColumn, column)
+                            .environment(\.conversationColumn, headingColumn)
                     } else {
                         Spacer(minLength: 0)
                     }

@@ -207,6 +207,7 @@ private final class ShownPage {
         guardian.failed = { [weak self] why in self?.failed(why) }
         guardian.finished = { [weak self] in
             guard let self, let web = self.web else { return }
+            Self.show(web, true)
             // Off the update that may have made it: it changes what's shown.
             self.loaded(PageReader(web, scale: { [weak web] in web.map(Self.scale) ?? 1 }))
         }
@@ -218,6 +219,8 @@ private final class ShownPage {
                 web.navigationDelegate = guardian
                 web.uiDelegate = guardian
                 self.web = web
+                // White until its page is there: a flash in a dark window, as the panel slides in.
+                Self.show(web, false)
                 added(web)
                 self.placePointer()
                 web.load(URLRequest(url: PageIsolation.address))
@@ -226,6 +229,15 @@ private final class ShownPage {
                 self?.failed(String(describing: error))
             }
         }
+    }
+
+    /// Clear rather than hidden: it can have the focus meanwhile.
+    private static func show(_ web: WKWebView, _ shown: Bool) {
+        #if os(macOS)
+            web.alphaValue = shown ? 1 : 0
+        #else
+            web.alpha = shown ? 1 : 0
+        #endif
     }
 
     /// What a CSS pixel of the page is on screen.

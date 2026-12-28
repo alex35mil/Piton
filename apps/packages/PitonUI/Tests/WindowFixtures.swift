@@ -12,6 +12,11 @@ func handler(device: ClientDevice = .mac) -> ActionHandler {
             unsent: .memory))
 }
 
+extension PreviewPanelSplit {
+    /// Beside each other with room for both: the conversation at 860, the panel at 700.
+    static let roomy = PreviewPanelSplit(in: 1560, own: 860, most: 860, chosen: nil)
+}
+
 /// A stopped session, as the host lists it.
 func stoppedSession(_ fields: [String: JSON] = [:]) throws -> SessionEntry {
     try sessionEntry(fields.merging(["state": .string("stopped")]) { $1 })

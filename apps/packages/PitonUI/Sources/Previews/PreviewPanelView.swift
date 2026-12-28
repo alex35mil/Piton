@@ -1,10 +1,10 @@
 import PitonKit
 import SwiftUI
 
-/// The Review Panel: what the session's agent showed, in all the room the conversation's column leaves, or over the whole
+/// The Review Panel: what the session's agent showed, in all the room the conversation leaves, or over the whole
 /// window (`ActionHandler.reviewPanelCovers`). Its first row is the window's top row, as the conversation's heading is
 /// beside it: the mockup's name, its revision, and the panel's own buttons; the second has the variants and the sizes. Under
-/// them are its two areas, the page and the comments. `SessionLayout` places it.
+/// them are its two areas, the page and the comments. `RootView` places it.
 struct PreviewPanelView: View {
     let model: PreviewPanelModel
     let covers: Bool
@@ -274,7 +274,8 @@ struct PreviewPanelView: View {
     }
 }
 
-/// The panel's leading edge: dragged, it resizes the conversation beside it; double-clicked, that's the standard width again.
+/// The panel's leading edge: dragged, it resizes the conversation beside it; double-clicked, that's as wide as without the
+/// panel again.
 private struct PanelEdge: View {
     @Environment(ActionHandler.self) private var actions
     /// The conversation's width as the drag started.
@@ -290,14 +291,14 @@ private struct PanelEdge: View {
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { drag in
-                        let from = start ?? actions.reviewPanelBeside?.conversation ?? PreviewPanelSplit.standard
+                        guard let from = start ?? actions.reviewPanelBeside?.conversation else { return }
                         start = from
                         actions.resizeBesidePanel(to: from + drag.translation.width)
                     }
                     .onEnded { _ in start = nil }
             )
             .simultaneousGesture(
-                TapGesture(count: 2).onEnded { actions.resizeBesidePanel(to: PreviewPanelSplit.standard) }
+                TapGesture(count: 2).onEnded { actions.resizeBesidePanel(to: nil) }
             )
             .accessibilityHidden(true)
     }

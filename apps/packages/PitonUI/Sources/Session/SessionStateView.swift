@@ -68,7 +68,6 @@ struct SessionStateView: View {
             .padding(.horizontal)
             .inConversationColumn()
             .padding(.vertical, box == nil && session.flag == nil ? 0 : theme.space.s)
-            .focusArea(.prompt, isEnabled: box != nil || actions.writesNote(of: session.key), outlined: false)
         }
         // The host's draft, under whichever device's box made it: the box joins it (`PromptDraft.follow`).
         .onChange(of: session.draft.map { HostDraft(key: $0.key, text: $0.text) }) { _, host in

@@ -11,7 +11,8 @@ enum TileEmphasis: Equatable {
 
 /// A tile: content on a solid surface in the theme's panel shape, without an outline: the session list's cards and the
 /// session's widgets. The selected one gets a stronger fill, square leading corners in every corner style, and a
-/// straight bar the tile's full height at its leading edge, its only accent. Nothing lightens under the pointer: a
+/// straight bar the tile's full height at its leading edge, its only accent. The one the keys are on has a thin accent outline
+/// (`tileFocus`), selected or not. Nothing lightens under the pointer: a
 /// clickable tile turns the Mac's pointer into a hand instead (`clickable`). Tokens: `tile.background`,
 /// `tile.nested.background`, `tile.selected.background`, `tile.selected.indicator.color`, `.width`. Applied as
 /// `.pitonTile(...)`. The conversation's cards, whose outlines carry a role, stay `PitonCard`.
@@ -19,6 +20,7 @@ struct PitonTile: ViewModifier {
     var emphasis: TileEmphasis
     var clickable: Bool
     @Environment(\.theme) private var theme
+    @Environment(\.tileHasFocus) private var hasFocus
 
     func body(content: Content) -> some View {
         let shape = shape
@@ -33,6 +35,13 @@ struct PitonTile: ViewModifier {
                         .frame(width: theme.length("tile.selected.indicator.width"))
                 case .plain, .nested:
                     EmptyView()
+                }
+            }
+            .overlay {
+                if hasFocus {
+                    shape.strokeBorder(theme.accent.fg, lineWidth: theme.borderWidth)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             .contentShape(shape)
@@ -56,7 +65,15 @@ struct PitonTile: ViewModifier {
     }
 }
 
+extension EnvironmentValues {
+    /// Whether the keys are on the tile here.
+    @Entry fileprivate var tileHasFocus = false
+}
+
 extension View {
+    /// Outlines the tile in this while the keys are on it: apart from its being selected.
+    func tileFocus(_ has: Bool) -> some View { environment(\.tileHasFocus, has) }
+
     /// This content as a tile (`PitonTile`); `clickable` turns the Mac's pointer into a hand over it.
     func pitonTile(_ emphasis: TileEmphasis = .plain, clickable: Bool = false) -> some View {
         modifier(PitonTile(emphasis: emphasis, clickable: clickable))

@@ -5,10 +5,11 @@ import CoreGraphics
 public enum FocusArea: CaseIterable, Sendable, Hashable {
     /// The session list.
     case sidebar
-    /// A conversation's history.
-    case conversation
-    /// The prompt box, with what's right over it: a question, the find bar, a flag's note.
+    /// The prompt box, with what's right over it (a question, the find bar, a flag's note) and the conversation it's for, whose
+    /// keys work from there: all of the conversation's column, on a screen without a box too.
     case prompt
+    /// The session's widgets.
+    case widgets
     /// The Review Panel's page.
     case mockup
     /// The Review Panel's comments.

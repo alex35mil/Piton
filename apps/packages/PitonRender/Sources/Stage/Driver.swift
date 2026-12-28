@@ -16,6 +16,7 @@ struct Driver {
         case noElement(String, near: [String])
         case outside(CGPoint, CGSize)
         case nothingScrolls(CGPoint)
+        case noSidebar
 
         var description: String {
             switch self {
@@ -24,6 +25,7 @@ struct Driver {
                 "nothing on screen is labeled \(label.debugDescription)"
                     + (near.isEmpty ? "; `--elements` lists what is" : "; near it: \(near.joined(separator: ", "))")
             case .nothingScrolls(let point): "nothing scrolls at \(Int(point.x)),\(Int(point.y))"
+            case .noSidebar: "the window has no sidebar"
             case .outside(let point, let size):
                 "\(Int(point.x)),\(Int(point.y)) is outside the \(Int(size.width))x\(Int(size.height)) window"
             }
@@ -103,6 +105,38 @@ struct Driver {
                 String(character), code: key.flatMap { KeyEquivalents.keyCodes[$0] } ?? Self.noKey,
                 shifted ? .shift : [])
         }
+    }
+
+    // MARK: The window
+
+    /// Makes the window as large as `size`, a few points at a time, as a drag of its corner does.
+    func resize(to size: CGSize) async throws(Problem) {
+        guard let window = app.keyWindow else { throw .noWindow }
+        let start = window.frame
+        let steps = 12
+        for step in 1...steps {
+            let part = CGFloat(step) / CGFloat(steps)
+            let now = CGSize(
+                width: (start.width + (size.width - start.width) * part).rounded(),
+                height: (start.height + (size.height - start.height) * part).rounded())
+            window.setFrame(CGRect(origin: start.origin, size: now), display: false)
+            window.layOut()
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+    }
+
+    /// Moves the sidebar's edge to `width`, within the sidebar's limits, as a drag of it does.
+    func dragSidebar(to width: Double) async throws(Problem) {
+        guard let window = app.keyWindow else { throw .noWindow }
+        guard let split = window.contentView.flatMap(Self.split(in:)) else { throw .noSidebar }
+        split.setPosition(width, ofDividerAt: 0)
+        window.layOut()
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+
+    private static func split(in view: NSView) -> NSSplitView? {
+        if let split = view as? NSSplitView, split.isVertical, split.arrangedSubviews.count > 1 { return split }
+        return view.subviews.lazy.compactMap(split(in:)).first
     }
 
     // MARK: Keys

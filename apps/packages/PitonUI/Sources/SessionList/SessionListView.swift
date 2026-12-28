@@ -32,11 +32,13 @@ struct SessionListView: View {
     }
 
     public var body: some View {
+        let outlined = actions.outlinedRow
         ScrollViewReader { proxy in
             container {
                 if let app = store.appChat {
                     chatRow(app).listRowStyle()
                         .swipeActions(edge: .leading) { unreadAction(app.session) }
+                        .id(Self.appChatID)
                 }
                 if store.sessions.isEmpty && store.drafts.isEmpty && store.projects.isEmpty {
                     PitonEmptyState(emptyTitle, systemImage: "terminal", hint: emptyDescription)
@@ -91,7 +93,14 @@ struct SessionListView: View {
                     withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(ProjectRow.id(ofSession: key)) }
                 }
             #endif
+            // The one the keys are on comes into view.
+            .onChange(of: outlined.flatMap(rowID)) { _, id in
+                guard let id else { return }
+                actions.sidebar.stop()
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+            }
         }
+        .environment(\.outlinedRow, outlined)
         .sheet(item: $history) { project in
             ProjectHistoryView(store: store, project: project.path, name: project.name) { shown in
                 history = nil
@@ -126,6 +135,33 @@ struct SessionListView: View {
             }
         #endif
     }
+
+    /// What the list scrolls to for a row: its `ForEach`'s id.
+    private func rowID(_ row: SessionScreen) -> String? {
+        switch row {
+        case .session(let key): return ProjectRow.id(ofSession: key)
+        case .newSession(let prompt): return prompt.id
+        case .chat(let chat):
+            if chat == store.appChat?.chat { return Self.appChatID }
+            for project in store.projects {
+                let grouped = project.rows.flatMap { row in
+                    switch row {
+                    case .session: [GroupLine]()
+                    case .group(let group): group.lines
+                    }
+                }
+                let line = (project.chatLines(\.showsUnderChat) + grouped).first { line in
+                    line.listRow.map { $0.isSame(as: row) } ?? false
+                }
+                if let line { return line.id }
+            }
+            return nil
+        case .past: return nil
+        }
+    }
+
+    /// The Assistant's row, which is in no `ForEach`.
+    private static let appChatID = "app-chat"
 
     /// The list's buttons run in its context.
     private static let path = KeymapContext.sessionList.path
@@ -209,6 +245,7 @@ struct SessionListView: View {
                 DraftCard(draft: draft, selected: isSelected, cards: cards).tag(RowKey.draft(draft.key))
             #endif
         }
+        .modifier(RowOutline(row: NewPrompt(draft: draft).map(SessionScreen.newSession)))
         .contextMenu {
             Button("Delete Draft", systemImage: "trash", role: .destructive) {
                 Task {
@@ -298,6 +335,7 @@ struct SessionListView: View {
                 ChatRow(chat: chat, selected: chatSelection == chat.chat).tag(RowKey.chat(chat.chat))
             #endif
         }
+        .modifier(RowOutline(row: .chat(chat.chat)))
         .contextMenu { SessionMenuItems(target: .chat(chat.chat)) }
         .cardMenuPreview(cardShape)
     }
@@ -319,6 +357,7 @@ struct SessionListView: View {
                     .tag(RowKey.session(session.key))
             #endif
         }
+        .modifier(RowOutline(row: .session(session.key)))
         .contextMenu { SessionMenuItems(target: .session(session.key)) }
         .cardMenuPreview(cardShape)
     }
@@ -351,6 +390,21 @@ struct SessionListView: View {
         case .unresponsive: "Piton on \(store.endpoint.label) isn't answering…"
         case .retrying(let error, _, _): error
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// The row the keys are on (`ActionHandler.outlinedRow`).
+    @Entry fileprivate var outlinedRow: SessionScreen?
+}
+
+/// Outlines a row's card while the keys are on it: apart from the open one's look, which it may have too.
+private struct RowOutline: ViewModifier {
+    let row: SessionScreen?
+    @Environment(\.outlinedRow) private var outlined
+
+    func body(content: Content) -> some View {
+        content.tileFocus(outlined.map { $0.isSame(as: row) } ?? false)
     }
 }
 

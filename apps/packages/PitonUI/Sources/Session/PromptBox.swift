@@ -279,8 +279,11 @@ struct PromptBox<Leading: View>: View {
             // and takes it back when that closes.
             .onChange(of: actions.isFront(inModal)) { takeFocus() }
             // The question over the box takes the keys (⇥), as a flag's note being edited and the find bar do, and gives
-            // them back.
-            .onChange(of: actions.promptHasKeys) { takeFocus() }
+            // them back. A message's text just selected brings them back from another area, and keeps its selection: what's typed
+            // comes here all the same (`PromptTyping`).
+            .onChange(of: actions.promptHasKeys) { _, has in
+                if !has || !readsText { takeFocus() }
+            }
             // Back in the window (from another app or window): whatever took the first responder while it was away (the
             // window itself, the hosting view), the box takes focus again. Not over an open menu, and not from another
             // field being edited (a question's pattern), which keeps its focus.
@@ -312,10 +315,17 @@ struct PromptBox<Leading: View>: View {
             }
         #else
             // The same with a hardware keyboard; without one, the question has no keys to take.
-            .onChange(of: actions.promptHasKeys) { _, prompt in
-                guard actions.isFront(inModal) else { return }
+            // Given up as soon as the keys go elsewhere, whatever is over the box by then (the widgets slid in), and taken back
+            // once nothing is.
+            .onChange(of: actions.promptHasKeys) { _, has in
                 switch HardwareKeyboard.shared.state {
-                case .connected: focused = prompt && state == .enabled
+                case .connected: if !has { focused = false }
+                case .absent: break
+                }
+            }
+            .onChange(of: actions.promptMayFocus(in: inModal)) { _, may in
+                switch HardwareKeyboard.shared.state {
+                case .connected: if may { focused = state == .enabled }
                 case .absent: break
                 }
             }
@@ -515,9 +525,18 @@ struct PromptBox<Leading: View>: View {
             return editor.isEditable
         }
 
+        /// Whether text that's only read has the first responder: a message's, being selected.
+        private var readsText: Bool {
+            switch NSApp.keyWindow?.firstResponder {
+            case let text as NSTextView: !text.isEditable
+            case is CodeCanvasView: true
+            default: false
+            }
+        }
+
         /// Whether the focus is the box's to have: its screen is in front (no modal or Inspector over the
         /// one it's in), and neither the question over it, a flag's note, nor an open find bar has the keys.
-        private var mayFocus: Bool { actions.isFront(inModal) && actions.promptHasKeys }
+        private var mayFocus: Bool { actions.promptMayFocus(in: inModal) }
 
         /// The caret in the text, where it was, for keys pressed elsewhere: true once the field has it.
         private func takeCaret(in window: NSWindow) async -> Bool {

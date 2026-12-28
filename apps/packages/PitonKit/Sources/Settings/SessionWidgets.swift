@@ -20,6 +20,18 @@ public enum SessionWidget: String, Sendable, CaseIterable, Identifiable {
         }
     }
 
+    /// Whether it has something to show of this session: without it, it's left out.
+    public func shows(in context: SessionContext) -> Bool {
+        switch self {
+        case .environment: true
+        case .work: context.work != nil
+        case .appRuns: !context.appRuns.isEmpty
+        case .diff: context.diff != nil
+        case .context: context.context != nil
+        case .limits: context.limits != nil
+        }
+    }
+
     /// Whether this session's widget shows more when extended: its mode switch shows only then. Context and Environment
     /// always draw another form; Work and Diff only when their facts hold something the default form leaves out.
     public func extends(in context: SessionContext) -> Bool {

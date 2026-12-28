@@ -118,7 +118,6 @@ private struct ChatStart: View {
             .padding(.horizontal)
             .inConversationColumn()
             .padding(.vertical, theme.space.s)
-            .focusArea(.prompt, outlined: false)
         }
         .task(id: chat.chat) { await readWorkflows() }
     }

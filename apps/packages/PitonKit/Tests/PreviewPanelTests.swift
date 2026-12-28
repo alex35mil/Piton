@@ -82,15 +82,46 @@ private func at(_ preview: PreviewID, _ revision: Int, _ variant: Int) -> Previe
     #expect(panel.state == .loading(.revision(ref(3, 1))))
 }
 
-@Test func thePanelTakesAllTheConversationLeaves() {
-    let split = { PreviewPanelSplit($0, in: $1, column: 380...860) }
-    #expect(split(400, 1500)?.panel == 1100)
-    #expect(split(400, 2000)?.panel == 1600, "a larger window makes the panel larger")
-    #expect(split(600, 1500)?.conversation == 600)
-    #expect(
-        split(100, 1500)?.conversation == 380 && split(1200, 1500)?.conversation == 860, "within the column's limits")
-    #expect(split(600, 800)?.panel == PreviewPanelSplit.minimumPanel, "the panel keeps its least")
-    #expect(split(400, 740)?.conversation == 380 && split(400, 739) == nil, "it doesn't fit beside the conversation")
+/// The conversation's width and the panel's in a room.
+private func shares(
+    _ room: Double, own: Double = 860, most: Double = 860, chosen: PreviewPanelSplit.Chosen? = nil
+) -> [Double]? {
+    PreviewPanelSplit(in: room, own: own, most: most, chosen: chosen).map { [$0.conversation, $0.panel] }
+}
+
+@Test func theConversationKeepsItsWidthAndThePanelGivesWayFirst() {
+    #expect(shares(2000) == [860, 1140] && shares(1460) == [860, 600])
+    #expect(shares(1400) == [800, 600], "then the conversation")
+    #expect(shares(1160) == [560, 600] && shares(1000) == [560, 440], "then the panel again")
+    #expect(shares(920) == [560, 360] && shares(919) == nil)
+    #expect(shares(1460, own: 640) == [640, 820], "one that's narrower stays so")
+    #expect(shares(1460, most: 500) == [500, 960] && shares(860, most: 500) == [500, 360], "the user's maximum wins")
+}
+
+@Test func whatTheUserChoseIsKept() throws {
+    let split = try #require(PreviewPanelSplit(in: 1460, own: 860, most: 1000, chosen: nil))
+    let narrower = split.resized(to: 700)
+    #expect(shares(1460, most: 1000, chosen: narrower) == [700, 760])
+    #expect(shares(2000, most: 1000, chosen: narrower) == [700, 1300], "a larger window makes the panel larger")
+    #expect(shares(1200, most: 1000, chosen: narrower) == [600, 600], "a smaller one takes from the panel first")
+    // A panel the user made smaller than a good one stays so.
+    let wider = split.resized(to: 980)
+    #expect(shares(1460, most: 1000, chosen: wider) == [980, 480])
+    #expect(split.resized(to: 100).conversation == 560 && split.resized(to: 3000).conversation == 1000, "limits")
+    let tight = try #require(PreviewPanelSplit(in: 1000, own: 860, most: 860, chosen: nil))
+    #expect(tight.resized(to: 900).panel == 360)
+}
+
+@Test func whereThePanelIsFollowsTheRoom() {
+    let opened = PreviewPanel.Place(opened: false)
+    #expect(opened == .untilRoom && opened.covers && opened.shows(false))
+    #expect(opened.measured(false) == .untilRoom && opened.measured(true) == .beside)
+    let beside = PreviewPanel.Place(opened: true)
+    #expect(beside == .beside && beside.measured(false) == .beside && !beside.shows(false), "out of sight, and back")
+    for room in [true, false] {
+        #expect(PreviewPanel.Place.wholeWindow.measured(room) == .wholeWindow, "the user's")
+        #expect(PreviewPanel.Place.wholeWindow.shows(room))
+    }
 }
 
 @Test func previewsDecodeAsTheDaemonSendsThem() throws {
