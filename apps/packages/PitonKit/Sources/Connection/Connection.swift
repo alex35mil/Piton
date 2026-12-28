@@ -654,6 +654,19 @@ public actor Connection {
         try decode(try await send(.previewPage(page)), as: PreviewPage.self).data
     }
 
+    /// The number the comment has.
+    public func addComment(_ comment: NewPreviewComment) async throws -> Int {
+        try decode(try await send(.commentAdd(comment)), as: AddedComment.self).number
+    }
+
+    public func editComment(_ of: PreviewCommentRef, text: String) async throws {
+        _ = try await send(.commentEdit(of, text: text))
+    }
+
+    public func deleteComment(_ of: PreviewCommentRef) async throws { _ = try await send(.commentDelete(of)) }
+
+    public func sendComments(_ preview: PreviewID) async throws { _ = try await send(.commentsSend(preview)) }
+
     public func fileReview(_ session: SessionKey, question: String) async throws -> [FileDiff] {
         try decode(try await send(.sessionFileReview(session, question: question)), as: FileReview.self).files
     }

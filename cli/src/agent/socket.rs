@@ -195,6 +195,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
+        Authorized::PreviewPick { session, request } => {
+            // Closing the connection withdraws the question: the agent stopped waiting.
+            tokio::select! {
+                response = super::preview_picks::serve(&daemon, session, request) => {
+                    send(&mut write, &response).await;
+                }
+                _ = closed(&mut lines) => {}
+            }
+        }
         Authorized::Lifts { session } => lifts(&daemon, session, &peer, &mut write, &mut lines).await,
         Authorized::Changed { session, server } => {
             daemon.context_changed(session, server);

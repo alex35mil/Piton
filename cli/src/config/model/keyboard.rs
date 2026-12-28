@@ -660,6 +660,34 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Shows the mockup at a phone's size (390 by 844).",
     ),
     (
+        "review_panel.comment",
+        "Turns comment mode on or off: a click, or the arrows and Return, chooses a part of the open mockup to write about.",
+    ),
+    (
+        "review_panel.send_comments",
+        "Sends every unsent comment on the open mockup to the agent.",
+    ),
+    (
+        "review_panel.select_next_comment",
+        "Goes to the open mockup's next comment, and opens it when it isn't sent.",
+    ),
+    (
+        "review_panel.select_previous_comment",
+        "Goes to the open mockup's previous comment, and opens it when it isn't sent.",
+    ),
+    (
+        "review_panel.toggle_comments",
+        "Folds the list of the open mockup's comments, or unfolds it.",
+    ),
+    (
+        "review_panel.pick_variant",
+        "Picks the shown variant, when the agent asked for one to be picked. Unsent comments go with it.",
+    ),
+    (
+        "review_panel.skip_pick",
+        "Answers the agent's request to pick a variant without picking one.",
+    ),
+    (
         "review_panel.widen",
         "Makes the Review Panel wider beside the conversation.",
     ),

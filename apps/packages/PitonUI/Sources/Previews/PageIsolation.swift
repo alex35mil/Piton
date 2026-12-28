@@ -18,7 +18,8 @@ import WebKit
 ///   device's own addresses are never sent to a proxy: such a connection opens and closes empty.
 /// - **A data store in memory** of its own.
 ///
-/// No script or message handler is added to it, and what it asks the user for (camera, files, motion) is refused. See
+/// No message handler is added to it, and what Piton reads of it for comments runs in a script world the page can't see
+/// (`PageReader`). What it asks the user for (camera, files, motion) is refused. See
 /// "Previews" in docs/design.md; `PageIsolationTests` tries each way out.
 @MainActor
 enum PageIsolation {
@@ -88,6 +89,8 @@ final class PageGuardian: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WK
     private let html: Data
     /// The page's process ended, or it didn't load, and why.
     var failed: @MainActor (String) -> Void = { _ in }
+    /// The page is loaded.
+    var finished: @MainActor () -> Void = {}
     private var loaded = false
 
     init(html: Data) { self.html = html }
@@ -151,6 +154,8 @@ final class PageGuardian: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: any Error) {
         failed(error.localizedDescription)
     }
+
+    func webView(_ webView: WKWebView, didFinish _: WKNavigation!) { finished() }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         failed("It stopped working: it may use too much memory.")

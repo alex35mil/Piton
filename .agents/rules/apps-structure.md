@@ -18,7 +18,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     app belongs to (`Instance`: the installed one or Piton Dev, with its socket and the app's own folders).
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
     `Changes`, `Incoming`, `Questions`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Files`, `Chats`,
-    `Notifications`, `Flags`, `Previews`, `SessionSearch`, `AppRuns`). They mirror the daemon's
+    `Notifications`, `Flags`, `Previews`, `Targets`, `SessionSearch`, `AppRuns`). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`,
     `Explorer/` (a session's checkout as trees, and its state): each feature's models.
@@ -27,8 +27,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     `QuestionCardModel` (its keys, timing, and sending), `QuestionContent`, and `QuestionRows`.
   - `Search/`: Find in a conversation (`ConversationFind`: what's looked for, the matches, and the current one), where a search's
     matches are in a text (`TextMatcher`), and a search's results by session (`SearchGroups`).
-  - `Previews/`: what a session's Review Panel shows and its moves (`PreviewPanel`), and the sizes a page is looked at in
-    (`PreviewSize`).
+  - `Previews/`: what a session's Review Panel shows and its moves (`PreviewPanel`), the sizes a page is looked at in
+    (`PreviewSize`), and which comments are on the shown page, with the pick the agent waits for (`PreviewComments`).
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
     (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,
     registering, the system's notification center). What only an app delegate hears is each app target's
@@ -51,7 +51,9 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     and the view over the window that searches every session (`SearchBrowser`, with its model). Marking a text view's matches is the text component's
     (`Components/MatchMarks`).
   - `Previews/`: the Review Panel (`PreviewPanelView`, with `PreviewPanelModel`: what it reads from the host), a page's web
-    view (`PageView`), and everything that keeps the page contained (`PageIsolation`). Whether the panel is open, where, and its
+    view (`PageView`), and everything that keeps the page contained (`PageIsolation`). Comments: choosing a part and writing about it
+    (`PreviewCommenting`), what's read of the page for that, in a script world of its own (`PageReader`), the view that takes the pointer
+    meanwhile (`PagePointer`), and the pins and the list (`PreviewCommentsView`). Whether the panel is open, where, and its
     keys are the action handler's; `Session/SessionLayout` places it.
   - `Session/ConversationList/`: the conversation history, drawn in AppKit and UIKit (below). At its root, what both
     platforms share, one concept per file: `ConversationList` (the SwiftUI view `SessionView` hosts),

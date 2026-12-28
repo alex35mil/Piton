@@ -590,6 +590,8 @@ pub enum Request {
     ProcessStop { pid: i32 },
     /// The agent shows the user a preview, for them to open (`previews.rs`).
     PreviewShow(crate::previews::Shown),
+    /// The agent needs the user to pick one of a preview's variants (`preview_picks.rs`).
+    PreviewPick(super::preview_picks::PreviewPick),
     /// The session's app runs: what the project describes, a start, its output, and what's done to one (`app_runs.rs`).
     AppRun { op: super::app_runs::AppRunOp },
 }
@@ -635,6 +637,7 @@ impl Request {
             Request::UserRequest { .. } => "user_request",
             Request::ProcessStop { .. } => "process_stop",
             Request::PreviewShow(_) => "preview_show",
+            Request::PreviewPick(_) => "preview_pick",
             Request::AppRun { .. } => "app_run",
         }
     }
@@ -671,7 +674,7 @@ impl Request {
             Request::Lifts {} => Asks::Never,
             Request::Changed { .. } | Request::McpServers { .. } => Asks::Never,
             // Its answers are the asker's own: it approves nothing.
-            Request::Form(_) => Asks::Form,
+            Request::Form(_) | Request::PreviewPick(_) => Asks::Form,
             // The workflow tools report what they did; the tracker and forge stay the truth.
             Request::WorkflowEntityStarted { .. }
             | Request::WorkflowEntityChanged { .. }
@@ -807,6 +810,10 @@ pub enum Authorized {
         session: SessionKey,
         shown: crate::previews::Shown,
     },
+    PreviewPick {
+        session: SessionKey,
+        request: super::preview_picks::PreviewPick,
+    },
     AppRun {
         session: SessionKey,
         op: super::app_runs::AppRunOp,
@@ -895,6 +902,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
         (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
         (Request::PreviewShow(shown), Caller::Pi { session }) => Ok(Authorized::PreviewShow { session, shown }),
+        (Request::PreviewPick(request), Caller::Pi { session }) => Ok(Authorized::PreviewPick { session, request }),
         (Request::AppRun { op }, Caller::Pi { session }) => Ok(Authorized::AppRun { session, op }),
         (
             Request::WorkflowEntityStarted {
@@ -1060,6 +1068,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::UserRequest { .. }
             | Request::ProcessStop { .. }
             | Request::PreviewShow(_)
+            | Request::PreviewPick(_)
             | Request::AppRun { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
@@ -1302,6 +1311,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"save","title":"Save?","asker":{"kind":"extension"},"files":[{"path":"/p","content":""}]}}"#,
             r#"{"token":"t","request":{"type":"session_retry","session":7}}"#,
             r#"{"token":"t","request":{"type":"preview_show","title":"T","variants":[{"name":"A","content":{"kind":"page","html":"<p>"}}]}}"#,
+            r#"{"token":"t","request":{"type":"preview_pick","title":"T","question":"Which?"}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
@@ -1364,7 +1374,8 @@ mod tests {
                 [true, false, false, false],
                 // Only pi's process retries a session.
                 [true, false, false, false],
-                // Only pi's process shows a preview: its tool reads the files.
+                // Only pi's process shows a preview: its tool reads the files. It asks for a pick, too.
+                [true, false, false, false],
                 [true, false, false, false],
             ]
         );
@@ -1372,7 +1383,11 @@ mod tests {
             serde_json::from_str::<Envelope>(lines[27]).unwrap().request.asks(),
             Asks::Form
         );
-        for line in lines[14..27].iter().chain(&lines[29..]) {
+        assert_eq!(
+            serde_json::from_str::<Envelope>(lines[31]).unwrap().request.asks(),
+            Asks::Form
+        );
+        for line in lines[14..27].iter().chain(&lines[29..31]) {
             assert_eq!(
                 serde_json::from_str::<Envelope>(line).unwrap().request.asks(),
                 Asks::Never,

@@ -319,6 +319,8 @@ pub struct MessageQueue {
     /// In the order they were queued; each lane keeps its own order.
     messages: Vec<QueuedMessage>,
     next_id: MessageId,
+    /// The sends of messages that left the queue without going to pi, until they're told (`take_dropped`).
+    dropped: Vec<String>,
 }
 
 impl MessageQueue {
@@ -407,9 +409,31 @@ impl MessageQueue {
         }
     }
 
+    /// The message at `at` leaves without going to pi.
+    fn drop_message(&mut self, at: usize) {
+        let message = self.messages.remove(at);
+        self.dropped.extend(message.message_ids);
+    }
+
+    /// The sends whose messages left the queue without going to pi, since last asked.
+    pub fn take_dropped(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.dropped)
+    }
+
+    /// pi ended: everything it wasn't handed is gone, and these were its sends.
+    pub fn abandon(&mut self) -> Vec<String> {
+        for message in std::mem::take(&mut self.messages) {
+            match message.held {
+                Held::Waiting | Held::Paused | Held::Editing { .. } => self.dropped.extend(message.message_ids),
+                Held::Handed => {}
+            }
+        }
+        self.take_dropped()
+    }
+
     pub fn remove(&mut self, id: MessageId) -> Result<(), QueueError> {
         let at = self.changeable(id)?;
-        self.messages.remove(at);
+        self.drop_message(at);
         self.merge_steers();
         Ok(())
     }
@@ -470,7 +494,7 @@ impl MessageQueue {
             }
         };
         if content.text.trim().is_empty() && content.images.is_empty() {
-            self.messages.remove(at);
+            self.drop_message(at);
             self.merge_steers();
             return Sent::Edited { previous };
         }
@@ -615,8 +639,10 @@ impl MessageQueue {
     pub fn clear(&mut self) -> Value {
         let mut steering = Vec::new();
         let mut follow_up = Vec::new();
+        let dropped = &mut self.dropped;
         self.messages.retain(|m| match m.held {
             Held::Waiting | Held::Paused => {
+                dropped.extend(m.message_ids.iter().cloned());
                 match m.lane {
                     Lane::Steer => steering.push(m.text.clone()),
                     Lane::FollowUp => follow_up.push(m.text.clone()),
@@ -1289,6 +1315,55 @@ mod tests {
             text(q.next(Boundary::TurnEnd, Ended::Normally)).as_deref(),
             Some("s\n\nf")
         );
+    }
+
+    /// Whoever sent a message hears when it goes without having reached pi, whatever was done to it before.
+    #[test]
+    fn sends_that_never_reach_pi_are_told() {
+        let sent = |sends: &[(Lane, &str)]| {
+            let mut q = MessageQueue::default();
+            for (lane, name) in sends {
+                q.add(*lane, name.to_string(), Vec::new(), Some(name.to_string()));
+            }
+            q
+        };
+        // Removed, merged steers with every send they hold.
+        let mut q = sent(&[(Lane::Steer, "a"), (Lane::Steer, "b"), (Lane::FollowUp, "f")]);
+        q.remove(q.messages()[0].id).unwrap();
+        assert_eq!(q.take_dropped(), ["a", "b"]);
+        assert!(q.take_dropped().is_empty(), "told once");
+        // After an edit that was cancelled, and one that was saved.
+        let f = id_of(&q, "f");
+        q.edit(f, BoxContent::default()).unwrap();
+        q.cancel_edit().unwrap();
+        q.edit(f, BoxContent::default()).unwrap();
+        q.send(content("f, edited"), || 1);
+        assert!(q.take_dropped().is_empty());
+        q.remove(f).unwrap();
+        assert_eq!(q.take_dropped(), ["f"]);
+        // Edited to nothing.
+        let mut q = sent(&[(Lane::FollowUp, "f")]);
+        q.edit(id_of(&q, "f"), BoxContent::default()).unwrap();
+        q.send(content(" "), || 1);
+        assert_eq!(q.take_dropped(), ["f"]);
+        // Cleared, and left when pi ends: never what pi was handed.
+        for gone in [
+            |q: &mut MessageQueue| {
+                q.clear();
+                q.take_dropped()
+            },
+            MessageQueue::abandon,
+        ] {
+            let mut q = sent(&[(Lane::Steer, "s"), (Lane::FollowUp, "f")]);
+            q.next(Boundary::TurnEnd, Ended::Normally);
+            assert_eq!(gone(&mut q), ["f"]);
+        }
+        // Delivered, or sent now.
+        let mut q = sent(&[(Lane::Steer, "s"), (Lane::FollowUp, "f")]);
+        q.next(Boundary::TurnEnd, Ended::Normally);
+        q.delivered("s");
+        q.send_now(id_of(&q, "f"), false).unwrap();
+        assert!(q.abandon().is_empty());
     }
 
     #[test]

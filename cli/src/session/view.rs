@@ -4151,6 +4151,7 @@ mod tests {
                         revision: 2,
                     },
                     unseen: true,
+                    changes: 4,
                 });
             }
             let mut drafted = record(8, pending(PendingWorkerStatus::Creating { step: Step::Title }));
@@ -5369,7 +5370,43 @@ mod tests {
                 // A session's previews, one page's data, and what the conversation has of a shown revision.
                 "previews.json",
                 {
-                    use crate::previews::{Content, Preview, Revision, Variant};
+                    use crate::{
+                        previews::{
+                            Content, Preview, Revision, Variant,
+                            comments::{Comment, CommentState, SizeName, ViewSize},
+                        },
+                        target::{Bounds, Element, Target},
+                    };
+                    let comment = |number, target, state| Comment {
+                        number,
+                        revision: 1,
+                        variant: 0,
+                        size: ViewSize {
+                            name: SizeName::Mobile,
+                            width: 390.0,
+                            height: 844.0,
+                        },
+                        target,
+                        text: "Bigger".into(),
+                        at: 1_700_000_010_000,
+                        state,
+                    };
+                    let at = 1_700_000_020_000;
+                    let save = Target::Element(Element {
+                        tag: "button".into(),
+                        role: Some("button".into()),
+                        name: Some("Save".into()),
+                        test_id: Some("save".into()),
+                        text: Some("Save".into()),
+                        selector: "#save".into(),
+                        bounds: Bounds {
+                            x: 8.0,
+                            y: 16.5,
+                            width: 80.0,
+                            height: 32.0,
+                        },
+                    });
+                    let point = Target::Position { x: 12.0, y: 300.0 };
                     let variant = |name: &str| Variant {
                         name: name.into(),
                         content: Content::Page,
@@ -5397,10 +5434,28 @@ mod tests {
                                     variants: vec![variant("Cards"), variant("List")],
                                 },
                             ],
+                            comments: vec![
+                                comment(
+                                    1,
+                                    save,
+                                    CommentState::Answered {
+                                        at,
+                                        revision: 2,
+                                        text: "Made it 20% wider".into(),
+                                    },
+                                ),
+                                comment(2, point.clone(), CommentState::Sent { at }),
+                                comment(3, point, CommentState::Draft),
+                            ],
                         }],
                         "page": {"data": "PHA+SGk8L3A+"},
                         "view": shown,
                         "action": ToolAction::Showed { title: "Settings page".into() },
+                        "subject": crate::session::question::Subject::Preview {
+                            preview: 3,
+                            revision: 2,
+                            title: "Settings page".into(),
+                        },
                     })
                     .to_string()
                 },

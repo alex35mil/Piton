@@ -821,6 +821,35 @@ fn handle(
             revision,
             variant,
         } => previews::page(daemon, crate::previews::RevisionRef { preview, revision }, variant),
+        ViewRequest::CommentAdd {
+            preview,
+            revision,
+            variant,
+            key,
+            size,
+            target,
+            text,
+            picture,
+        } => previews::add_comment(
+            daemon,
+            crate::previews::comments::NewComment {
+                on: crate::previews::RevisionRef { preview, revision },
+                variant,
+                key,
+                size,
+                target: *target,
+                text,
+                picture: Vec::new(),
+            },
+            picture,
+        ),
+        ViewRequest::CommentEdit { preview, number, text } => {
+            previews::edit_comment(daemon, crate::previews::comments::CommentRef { preview, number }, text)
+        }
+        ViewRequest::CommentDelete { preview, number } => {
+            previews::delete_comment(daemon, crate::previews::comments::CommentRef { preview, number })
+        }
+        ViewRequest::CommentsSend { preview } => previews::send_comments(daemon, preview),
         ViewRequest::SessionFileReview { session, question } => {
             let handle = match find(session) {
                 Ok(handle) => handle,

@@ -45,10 +45,40 @@ struct QuestionContent: View {
             let lines = arguments.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
             QuestionCode(([server.map { "\(tool), on \($0)" } ?? tool] + lines).joined(separator: "\n"))
             notes
+        case .preview(let shown, let title):
+            QuestionMockup(title: title, shown: shown, session: model.place.session)
+            notes
         case .text(let text):
             QuestionCode(text)
             notes
         }
+    }
+}
+
+/// The mockup a question is about, with the way to it.
+private struct QuestionMockup: View {
+    let title: String
+    let shown: PreviewRevisionRef
+    let session: SessionKey
+    @Environment(\.theme) private var theme
+    @Environment(\.typography) private var typography
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
+        HStack(spacing: theme.space.s) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(typography.content(.callout)).foregroundStyle(theme.text)
+                Text("Revision \(shown.revision)").font(typography.content(.caption)).foregroundStyle(theme.dim)
+            }
+            Spacer(minLength: theme.space.s)
+            Button("Open Mockup", systemImage: "rectangle.on.rectangle") {
+                actions.openReviewPanel(.revision(shown), of: session)
+            }
+            .buttonStyle(PitonButton(.outline, size: .s))
+            .focusable(false)
+        }
+        .padding(theme.space.m)
+        .pitonShape(.s, fill: theme.base, border: theme.hairline)
     }
 }
 

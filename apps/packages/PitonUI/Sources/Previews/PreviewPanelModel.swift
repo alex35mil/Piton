@@ -1,7 +1,8 @@
 import Foundation
 import PitonKit
 
-/// A session's open Review Panel: `PreviewPanel`, with the previews and the shown page read from the host.
+/// A session's open Review Panel: `PreviewPanel`, with the previews and the shown page read from the host, and the
+/// user's comments on it (`PreviewCommenting` while one is chosen or written).
 @MainActor
 @Observable
 final class PreviewPanelModel {
@@ -10,6 +11,17 @@ final class PreviewPanelModel {
         case loading
         case loaded(PreviewPageRef, Data)
         case failed(String)
+    }
+
+    /// What it asks the host.
+    struct Host {
+        var list: () async throws -> [Preview]
+        var html: (PreviewPageRef) async throws -> Data
+        var comments: PreviewCommenting.Host
+        var send: (PreviewID) async throws -> Void
+        /// The question the session asks now.
+        var question: () -> Question?
+        var answer: (Question, QuestionAnswer) async throws -> Void
     }
 
     private(set) var panel: PreviewPanel
@@ -25,26 +37,52 @@ final class PreviewPanelModel {
     }
     /// The mockup has the keyboard focus, or its next page gets it as soon as it's here.
     var focused = false
+    /// What the page is laid out at, as the view last had it.
+    @ObservationIgnored var layout = CGSize.zero
+    private(set) var commenting: PreviewCommenting!
+    /// Where the pins are on the page, by comment; none for one that isn't in view.
+    private(set) var pins: [Int: CGRect] = [:]
+    /// Another page is loaded: its pins are looked for anew.
+    private(set) var loads = 0
+    /// The comment the user went to last, by number.
+    private(set) var selected: Int?
+    var commentsFolded = false
+    /// Comments or a pick are on their way: nothing else is sent meanwhile.
+    private(set) var isSending = false
 
-    private let list: () async throws -> [Preview]
-    private let html: (PreviewPageRef) async throws -> Data
+    private let host: Host
     private var listing: Task<Void, Never>?
     private var reading: (page: PreviewPageRef, task: Task<Void, Never>)?
+    /// A comment's part to scroll to, once its page is loaded.
+    @ObservationIgnored private var revealing: Target?
 
-    init(
-        session: SessionKey, _ wanted: PreviewPanel.Wanted, list: @escaping () async throws -> [Preview],
-        html: @escaping (PreviewPageRef) async throws -> Data
-    ) {
+    init(session: SessionKey, _ wanted: PreviewPanel.Wanted, host: Host) {
         panel = PreviewPanel(session: session, wanted)
-        self.list = list
-        self.html = html
+        self.host = host
+        commenting = PreviewCommenting(
+            host: host.comments,
+            shown: { [weak self] in
+                guard let self, let shown = panel.shown, case .loaded = page else { return nil }
+                return (
+                    shown.page, CommentedSize(name: panel.size, width: layout.width, height: layout.height)
+                )
+            },
+            changed: { [weak self] in await self?.reread() })
         refresh()
     }
 
     convenience init(store: Store, session: SessionKey, _ wanted: PreviewPanel.Wanted) {
         self.init(
-            session: session, wanted, list: { try await store.previews(session) },
-            html: { try await store.previewPage($0) })
+            session: session, wanted,
+            host: Host(
+                list: { try await store.previews(session) },
+                html: { try await store.previewPage($0) },
+                comments: PreviewCommenting.Host(
+                    add: { try await store.addComment($0) }, edit: { try await store.editComment($0, text: $1) },
+                    delete: { try await store.deleteComment($0) }),
+                send: { try await store.sendComments($0) },
+                question: { store.models[session]?.state?.question },
+                answer: { try await store.answer(session, question: $0.id, with: $1) }))
     }
 
     /// Reads the session's previews: as it opens, and whenever the list says there's something new.
@@ -52,12 +90,23 @@ final class PreviewPanelModel {
         listing?.cancel()
         listing = Task {
             let read: Result<[Preview], any Error>
-            do { read = .success(try await list()) } catch { read = .failure(error) }
+            do { read = .success(try await host.list()) } catch { read = .failure(error) }
             guard !Task.isCancelled else { return }
             switch read {
-            case .success(let previews): change { $0.loaded(previews) }
+            case .success(let previews):
+                change { $0.loaded(previews) }
+                for preview in previews { commenting.listed(preview.comments, of: preview.id) }
             case .failure(let error): change { $0.failed(String(describing: error)) }
             }
+        }
+    }
+
+    /// Reads them again, and waits for the newest reading: another may take over from this one meanwhile.
+    private func reread() async {
+        refresh()
+        while let waited = listing {
+            await waited.value
+            if waited == listing { break }
         }
     }
 
@@ -99,10 +148,151 @@ final class PreviewPanelModel {
         page = .loading
         let task = Task {
             let read: Page
-            do { read = .loaded(wanted, try await html(wanted)) } catch { read = .failed(String(describing: error)) }
+            do { read = .loaded(wanted, try await host.html(wanted)) } catch {
+                read = .failed(String(describing: error))
+            }
             guard !Task.isCancelled else { return }
             page = read
         }
         reading = (wanted, task)
+    }
+
+    // MARK: Comments
+
+    /// The page's web view loaded it, or goes.
+    func pageLoaded(_ reader: PageReader?) {
+        commenting.pageChanged(reader)
+        pins = [:]
+        guard let reader else { return }
+        loads += 1
+        if let revealing {
+            self.revealing = nil
+            Task { await reader.reveal(revealing) }
+        }
+    }
+
+    /// What has a pin on the shown page, and the part of a new comment being written.
+    struct Followed: Hashable {
+        let load: Int
+        let comments: [Int]
+        let targets: [Target]
+    }
+
+    var followed: Followed {
+        let pinned = panel.comments?.here.filter { $0.hasPin(at: panel.size) } ?? []
+        let writing = commenting.writing.flatMap { $0.part == nil ? nil : $0.target }
+        return Followed(
+            load: loads, comments: pinned.map(\.number), targets: pinned.map(\.target) + [writing].compactMap { $0 })
+    }
+
+    /// Keeps the pins on their parts as the page moves, until it's cancelled.
+    func follow(_ followed: Followed) async {
+        guard let reader = commenting.reader, !followed.targets.isEmpty else {
+            pins = [:]
+            return
+        }
+        var now = true
+        while !Task.isCancelled, let places = await reader.places(of: followed.targets, now: now) {
+            guard !Task.isCancelled else { return }
+            now = false
+            pins = Dictionary(
+                uniqueKeysWithValues: zip(followed.comments, places).compactMap { number, place in
+                    place.map { (number, $0) }
+                })
+            if places.count > followed.comments.count, let writing = commenting.writing, let part = writing.part {
+                writing.part = places.last.flatMap { $0 }.map { PagePart(target: part.target, frame: $0) } ?? part
+            }
+        }
+    }
+
+    /// Goes to a comment: its page, its size, and its part; a draft opens to be edited.
+    func select(_ comment: PreviewComment) async {
+        guard let shown = panel.shown else { return }
+        if commenting.writing != nil, commenting.writing?.number != comment.number {
+            guard await commenting.leave() else { return }
+        }
+        selected = comment.number
+        commentsFolded = false
+        let before = (shown.page, panel.size)
+        change { $0.show(comment) }
+        if panel.shown?.page != before.0 {
+            revealing = comment.target
+        } else if let reader = commenting.reader {
+            // At another size the page is laid out anew first.
+            if panel.size != before.1 { try? await Task.sleep(for: .milliseconds(100)) }
+            await reader.reveal(comment.target)
+        }
+        await commenting.edit(comment, of: shown.preview.id)
+    }
+
+    /// The comment `by` places on in the list.
+    func comment(after by: Int) -> PreviewComment? {
+        panel.comments?.after(commenting.writing?.number ?? selected, by: by)
+    }
+
+    /// The pick the agent waits for, about the shown preview.
+    var pick: PreviewPick? {
+        guard let pick = PreviewPick(host.question()), pick.on.preview == panel.shown?.preview.id else { return nil }
+        return pick
+    }
+
+    /// The variant on screen, when it's one of those to pick from.
+    var pickable: PreviewVariant? {
+        guard let pick, let shown = panel.shown, shown.page.revision == pick.on else { return nil }
+        return shown.revision.variants[shown.variant]
+    }
+
+    /// Whether Send has something to send: a pick takes the drafts with it instead.
+    var canSend: Bool {
+        !isSending && pick == nil && (panel.comments?.drafts ?? 0 > 0 || !(commenting.writing?.text.isEmpty ?? true))
+    }
+
+    /// Sends every draft on the shown preview, what's being written first.
+    func sendComments() async throws {
+        guard canSend, let preview = panel.shown?.preview.id else { return }
+        try await sending { settled in
+            // Only what the user just did says there's nothing left: the list here may be older than the host's.
+            switch settled {
+            case .deleted(let of) where !hasDrafts(but: of): return
+            case .nothing, .kept, .deleted: try await host.send(preview)
+            }
+        }
+    }
+
+    private func hasDrafts(but deleted: PreviewCommentRef) -> Bool {
+        panel.comments?.all.contains { $0.isDraft && $0.number != deleted.number } ?? false
+    }
+
+    /// Answers the pick: with the variant on screen, or with none.
+    func answerPick(skipping: Bool) async throws {
+        guard let pick else { return }
+        if skipping {
+            try await self.answer(pick, with: pick.skipping)
+        } else if let pickable {
+            try await self.answer(pick, with: pick.picking(pickable.name))
+        }
+    }
+
+    /// Answers `pick`, here or on its card. A choice takes the drafts on its preview along, what's being written first; a
+    /// skip takes none.
+    func answer(_ pick: PreviewPick, with answer: QuestionAnswer) async throws {
+        guard !isSending else { return }
+        let answers = { try await self.host.answer(pick.question, answer) }
+        switch answer.kind {
+        case .send where commenting.writing.map { $0.preview == pick.on.preview } ?? true:
+            try await sending { _ in try await answers() }
+        case .once, .untilSettled, .session, .always, .deny, .yes, .no, .send, .dismiss: try await answers()
+        }
+    }
+
+    /// The one way comments go to the agent: what's being written is settled first, and nothing is sent when it can't be;
+    /// what's sent isn't written any more.
+    private func sending(_ send: (CommentWriting.Settled) async throws -> Void) async throws {
+        isSending = true
+        defer { isSending = false }
+        let settled = try await commenting.settle()
+        try await send(settled)
+        await commenting.leave()
+        await reread()
     }
 }

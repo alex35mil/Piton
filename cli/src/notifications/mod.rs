@@ -133,9 +133,11 @@ fn text_of(question: &Question) -> String {
     let length = parts.iter().map(|part| part.chars().count() + 1).sum::<usize>();
     parts.extend(question.subject.as_ref().map(|subject| match subject {
         Subject::Changes { files } => files_text(files, BODY_MAX.saturating_sub(length)),
-        Subject::Command { .. } | Subject::Host { .. } | Subject::ToolCall { .. } | Subject::Text { .. } => {
-            subject.text()
-        }
+        Subject::Command { .. }
+        | Subject::Host { .. }
+        | Subject::ToolCall { .. }
+        | Subject::Preview { .. }
+        | Subject::Text { .. } => subject.text(),
     }));
     parts.extend(
         lists

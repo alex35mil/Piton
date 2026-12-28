@@ -1,6 +1,6 @@
 //! The pages of previews, as files in the daemon's state folder: `previews/<folder>/<n>.html`, one folder per revision,
 //! its variants numbered in their order. A folder is written whole before the state database names it, so a row never
-//! points at half a revision; one no row names (the daemon stopped in between) goes at start ([`Files::keep_only`]).
+//! points at half a revision; the pictures of the comments on it join it, each under its comment's key. One no row names (the daemon stopped in between) goes at start ([`Files::keep_only`]).
 
 use std::{
     collections::HashSet,
@@ -8,6 +8,10 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+
+use base64::Engine;
+
+use super::comments::CommentKey;
 
 /// A revision's folder: a random name, made here only and read back from the state database.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -71,6 +75,37 @@ impl Files {
         }
     }
 
+    /// Whether a revision has a page for `variant`.
+    pub fn has_page(&self, folder: &Folder, variant: usize) -> bool {
+        self.page(folder, variant).is_file()
+    }
+
+    fn picture(&self, folder: &Folder, comment: &CommentKey) -> PathBuf {
+        self.root
+            .join(folder.as_str())
+            .join(format!("comment-{}.png", comment.as_str()))
+    }
+
+    /// Writes the picture of a comment on a revision, only the user's to read.
+    pub fn write_picture(&self, folder: &Folder, comment: &CommentKey, png: &[u8]) -> std::io::Result<()> {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(self.picture(folder, comment))
+            .and_then(|mut file| file.write_all(png))
+    }
+
+    /// A comment's picture, in base64 as pi takes it.
+    pub fn read_picture(&self, folder: &Folder, comment: &CommentKey) -> std::io::Result<String> {
+        std::fs::read(self.picture(folder, comment)).map(|png| base64::engine::general_purpose::STANDARD.encode(png))
+    }
+
+    pub fn remove_picture(&self, folder: &Folder, comment: &CommentKey) {
+        let _ = std::fs::remove_file(self.picture(folder, comment));
+    }
+
     pub fn remove(&self, folder: &Folder) {
         let _ = std::fs::remove_dir_all(self.root.join(folder.as_str()));
     }
@@ -106,6 +141,12 @@ mod tests {
         assert_eq!(files.read(&second, 1).unwrap(), None);
         let mode = std::fs::metadata(files.page(&first, 0)).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+        let key = CommentKey::parse("k1").unwrap();
+        files.write_picture(&second, &key, b"png").unwrap();
+        assert_eq!(files.read_picture(&second, &key).unwrap(), "cG5n");
+        assert!(files.has_page(&second, 0) && !files.has_page(&second, 1));
+        files.remove_picture(&second, &key);
+        assert!(files.read_picture(&second, &key).is_err());
         files.keep_only(&HashSet::from([second.clone()]));
         assert_eq!(files.read(&first, 0).unwrap(), None);
         files.remove(&second);

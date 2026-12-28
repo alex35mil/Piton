@@ -63,6 +63,8 @@ pub enum Ask {
     Save(PendingSave),
     /// A form code in pi's process sent: the agent's `ask` tool, an extension.
     Form(agent::form::Asked),
+    /// The agent needs a preview's variant picked.
+    Pick(agent::preview_picks::Asked),
     /// pi's own dialog, from an extension: pi takes its answer.
     Extension(PiDialog),
 }
@@ -201,6 +203,7 @@ impl Ask {
             Ask::Approval(_) => "approval",
             Ask::Save(_) => "save",
             Ask::Form(_) => "form",
+            Ask::Pick(_) => "pick",
             Ask::Extension(_) => "extension",
         }
     }
@@ -217,7 +220,7 @@ impl Ask {
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_) => Class::Approval,
-            Ask::Form(_) | Ask::Extension(_) => Class::Input,
+            Ask::Form(_) | Ask::Pick(_) | Ask::Extension(_) => Class::Input,
             Ask::Process(_) => Class::Notice,
         }
     }
@@ -240,7 +243,8 @@ impl Ask {
                 | Ask::Lift(_)
                 | Ask::Approval(_)
                 | Ask::Save(_)
-                | Ask::Form(_),
+                | Ask::Form(_)
+                | Ask::Pick(_),
             ) => None,
         }
     }
@@ -261,6 +265,7 @@ impl Ask {
             Ask::Approval(approval) => approval.reply.is_closed(),
             Ask::Save(save) => save.reply.is_closed(),
             Ask::Form(asked) => asked.abandoned(),
+            Ask::Pick(asked) => asked.abandoned(),
         }
     }
 
@@ -277,6 +282,7 @@ impl Ask {
             | Ask::Approval(_)
             | Ask::Save(_)
             | Ask::Form(_)
+            | Ask::Pick(_)
             | Ask::Extension(_) => true,
             Ask::Process(_) | Ask::Network(_) => false,
         }
@@ -348,7 +354,7 @@ impl Ask {
                 Left::Nothing
             }
             // Dropping it closes its reply: its asker hears it closed.
-            (Ask::Form(_), _) => Left::Nothing,
+            (Ask::Form(_) | Ask::Pick(_), _) => Left::Nothing,
             // pi stopped waiting by itself.
             (Ask::Extension(_), _) => Left::Nothing,
         }
@@ -457,7 +463,8 @@ impl Shown {
                 | Ask::Lift(_)
                 | Ask::Approval(_)
                 | Ask::Save(_)
-                | Ask::Form(_),
+                | Ask::Form(_)
+                | Ask::Pick(_),
             ) => unreachable!("only pi's dialogs go out as pi's record"),
         }
     }
@@ -610,6 +617,7 @@ impl Questions {
             | Ask::Approval(_)
             | Ask::Save(_)
             | Ask::Form(_)
+            | Ask::Pick(_)
             | Ask::Extension(_)) => ask,
         };
         self.asked += 1;
@@ -639,6 +647,7 @@ impl Questions {
                 | Ask::Approval(_)
                 | Ask::Save(_)
                 | Ask::Form(_)
+                | Ask::Pick(_)
                 | Ask::Extension(_) => None,
             })
     }
@@ -692,7 +701,8 @@ impl Questions {
                         | Ask::Lift(_)
                         | Ask::Approval(_)
                         | Ask::Save(_)
-                        | Ask::Form(_)) => new_id(ask.kind()),
+                        | Ask::Form(_)
+                        | Ask::Pick(_)) => new_id(ask.kind()),
                     };
                     let rpc = Self::rpc(&ask, &id, &rendered);
                     let deadline = match before {
@@ -783,7 +793,8 @@ impl Questions {
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
-            | Ask::Form(_) => false,
+            | Ask::Form(_)
+            | Ask::Pick(_) => false,
         })
     }
 
@@ -978,7 +989,8 @@ impl Entry {
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
-            | Ask::Form(_) => None,
+            | Ask::Form(_)
+            | Ask::Pick(_) => None,
         }
     }
 }
@@ -1072,6 +1084,7 @@ mod tests {
         let question = match &ask {
             Ask::Extension(pi) => pi.dialog.question(),
             Ask::Form(asked) => asked.question(),
+            Ask::Pick(asked) => asked.question(),
             Ask::Protected(_)
             | Ask::Command(_)
             | Ask::Process(_)

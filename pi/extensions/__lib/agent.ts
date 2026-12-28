@@ -405,6 +405,12 @@ export interface ShownVariant {
     content: { kind: "page"; html: string }
 }
 
+/** What the agent did about one of the user's comments on a preview, by the comment's number. */
+export interface AddressedComment {
+    comment: number
+    did: string
+}
+
 /** What became of showing a preview: its place, or why the daemon wouldn't keep it. */
 export type ShowPreviewOutcome =
     | { kind: "shown"; preview: number; revision: number }
@@ -413,7 +419,7 @@ export type ShowPreviewOutcome =
 /** Gives the daemon a preview for the user to open: the next revision of this session's one of that title. */
 export function showPreview(
     session: SessionChannel,
-    shown: { title: string; variants: ShownVariant[] },
+    shown: { title: string; variants: ShownVariant[]; addressed: AddressedComment[] },
     signal?: AbortSignal,
 ): Promise<ShowPreviewOutcome> {
     return send<
@@ -427,6 +433,58 @@ export function showPreview(
                 case "preview_shown":
                     return { done: { kind: "shown", preview: line.preview, revision: line.revision } }
                 case "preview_refused":
+                    return { done: { kind: "refused", message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
+/** What the user picked: a variant by its name, or what they want instead, in their words. */
+export type PickedVariant = { variant: string } | { own: string }
+
+/** The comments that came with a choice, and a picture of each one's part, in order. */
+export interface PickComments {
+    text: string
+    images: { type: "image"; data: string; mimeType: string }[]
+}
+
+export type PickVariantOutcome =
+    | { kind: "picked"; choice: PickedVariant; comments?: PickComments }
+    /** The user chose not to say. */
+    | { kind: "skipped" }
+    /** It closed unanswered: its run was cancelled or ended, or the session did. */
+    | { kind: "closed" }
+    /** It wasn't asked, and why. */
+    | { kind: "refused"; message: string }
+
+type PickLine =
+    | { type: "preview_picked"; choice: PickedVariant; comments?: PickComments }
+    | { type: "preview_pick_skipped" }
+    | { type: "preview_pick_closed" }
+    | { type: "preview_pick_refused"; message: string }
+
+/**
+ * Asks the user to pick one of the variants of this session's preview of that title, and waits, however long they take.
+ * `signal` withdraws it: it leaves every client, and this rejects.
+ */
+export function pickVariant(
+    session: SessionChannel,
+    pick: { title: string; question: string },
+    signal?: AbortSignal,
+): Promise<PickVariantOutcome> {
+    return send<PickLine, PickVariantOutcome>(
+        session,
+        { type: "preview_pick", ...pick },
+        (line) => {
+            switch (line.type) {
+                case "preview_picked":
+                    return { done: { kind: "picked", choice: line.choice, comments: line.comments } }
+                case "preview_pick_skipped":
+                    return { done: { kind: "skipped" } }
+                case "preview_pick_closed":
+                    return { done: { kind: "closed" } }
+                case "preview_pick_refused":
                     return { done: { kind: "refused", message: line.message } }
             }
         },

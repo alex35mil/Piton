@@ -24,6 +24,11 @@ private func pageRules() {
 }
 
 private let open = "key command+r"
+private let comment = "key control+command+c"
+/// The keys from the page's start to its Edit button.
+private let toEdit = Array(repeating: "key down", count: 5) + ["wait 300"]
+private let drafts = Fixtures.mockups(comments: Fixtures.Mockups.drafts)
+private let answered = Fixtures.mockups(comments: Fixtures.Mockups.answered)
 
 /// The Review Panel: what a session's agent showed.
 let previewScreens: [Screen] = [
@@ -51,6 +56,41 @@ let previewScreens: [Screen] = [
             data.refusals["preview.page"] = "this mockup isn't kept any more"
             return data
         }(), steps: [open]),
+    window(
+        "comment-choose", "Comment mode, with a part chosen by the keys",
+        steps: [open, "wait 600", comment] + toEdit),
+    window(
+        "comment-write", "A comment being written",
+        steps: [
+            open, "wait 600", comment,
+        ] + toEdit + ["key return", "wait 400", "type Make this the filled button", "wait 700"]),
+    window("comments", "Two unsent comments, with their pins", data: drafts, steps: [open, "wait 600"]),
+    window(
+        "comments-folded", "The same, the list folded", data: drafts,
+        steps: [open, "wait 600", "key control+command+l"]),
+    window(
+        "comments-mobile", "The same at a phone's size", data: drafts,
+        steps: [open, "key control+command+4", "wait 600"]),
+    window(
+        "comments-answered", "Comments on an earlier revision, and what the agent did", data: answered,
+        steps: [open, "wait 600"]),
+    window(
+        "pick-card", "The agent waits for a variant to be picked: the question's card",
+        data: Fixtures.mockups(pick: true), steps: []),
+    window(
+        "pick", "The same in the open panel, with unsent comments",
+        data: Fixtures.mockups(comments: Fixtures.Mockups.drafts, pick: true), steps: [open, "wait 600"]),
+    Screen(
+        "previews/panel-comments", "The Review Panel alone, a pick and comments", .both(700, 700),
+        data: Fixtures.mockups(comments: Fixtures.Mockups.answered, pick: true)
+    ) { stage in
+        pageRules()
+        let actions = ActionHandler(store: stage.store)
+        let model = PreviewPanelModel(store: stage.store, session: Fixtures.Session.idle, .newest)
+        return PreviewPanelView(model: model, covers: true).inAppWindow(stage).environment(actions)
+            // The pick is its session's question.
+            .onAppear { stage.store.watch(Fixtures.Session.idle) }
+    },
     Screen(
         "previews/panel", "The Review Panel alone, over a whole screen", .both(700, 700),
         data: Fixtures.mockups()

@@ -327,6 +327,35 @@ pub enum ViewRequest {
         revision: crate::previews::RevisionNumber,
         variant: usize,
     },
+    /// Begins a comment on a revision's variant, as a draft: `{number}`. `key` is the client's id for it: one sent twice
+    /// is one comment. `picture`: the part it's about, a PNG in base64.
+    #[serde(rename = "comment.add")]
+    CommentAdd {
+        preview: crate::previews::PreviewId,
+        revision: crate::previews::RevisionNumber,
+        variant: usize,
+        key: crate::previews::comments::CommentKey,
+        size: crate::previews::comments::ViewSize,
+        target: Box<crate::target::Target>,
+        text: String,
+        picture: String,
+    },
+    /// A draft's text.
+    #[serde(rename = "comment.edit")]
+    CommentEdit {
+        preview: crate::previews::PreviewId,
+        number: crate::previews::comments::CommentNumber,
+        text: String,
+    },
+    /// Deletes a draft.
+    #[serde(rename = "comment.delete")]
+    CommentDelete {
+        preview: crate::previews::PreviewId,
+        number: crate::previews::comments::CommentNumber,
+    },
+    /// Sends a preview's drafts to its session's agent, as one message from the user.
+    #[serde(rename = "comments.send")]
+    CommentsSend { preview: crate::previews::PreviewId },
     /// The diffs of the file changes a question is about, in its subject's order, highlighted
     /// (`session::file_change::FileDiff`), by the question's id.
     #[serde(rename = "session.file_review")]
@@ -801,6 +830,35 @@ mod tests {
                     variant: 1
                 }
             ),
+            "{request:?}"
+        );
+    }
+
+    #[test]
+    fn comment_requests_parse() {
+        let request = parse(serde_json::json!({
+            "id": 1, "type": "comment.add", "preview": 3, "revision": 2, "variant": 0, "key": "K-1",
+            "size": {"name": "mobile", "width": 390, "height": 844}, "target": {"kind": "position", "x": 1, "y": 2},
+            "text": "Bigger", "picture": "cG5n"
+        }));
+        assert!(
+            matches!(&request, ViewRequest::CommentAdd { preview: 3, key, .. } if key.as_str() == "K-1"),
+            "{request:?}"
+        );
+        let request =
+            parse(serde_json::json!({"id": 2, "type": "comment.edit", "preview": 3, "number": 1, "text": "Smaller"}));
+        assert!(
+            matches!(request, ViewRequest::CommentEdit { number: 1, .. }),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 3, "type": "comment.delete", "preview": 3, "number": 1}));
+        assert!(
+            matches!(request, ViewRequest::CommentDelete { preview: 3, number: 1 }),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 4, "type": "comments.send", "preview": 3}));
+        assert!(
+            matches!(request, ViewRequest::CommentsSend { preview: 3 }),
             "{request:?}"
         );
     }

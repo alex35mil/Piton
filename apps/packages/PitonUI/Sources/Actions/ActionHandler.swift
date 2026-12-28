@@ -180,7 +180,10 @@ public final class ActionHandler {
     /// says (it has nothing to focus, and the hidden session's views mustn't take its keys).
     var path: [KeymapContext] {
         // The Review Panel over the window, as the Inspector; or the focus in its mockup, which takes what's typed.
-        if modals.isEmpty, reviewPanelCovers || mockupFocused { return KeymapContext.reviewPanel.path }
+        // Choosing or writing a comment on it has the keys the same way.
+        if modals.isEmpty, reviewPanelCovers || mockupFocused || commentKeys != nil {
+            return KeymapContext.reviewPanel.path
+        }
         let path = pathInFront
         guard modals.isEmpty, reviewPanel != nil else { return path }
         // Beside the conversation: around it, so the conversation's own keys and the prompt box's win.
@@ -230,8 +233,10 @@ public final class ActionHandler {
     }
 
     /// Whether the prompt box in front may have the focus: no question has the keys, no flag's note is being typed, and no
-    /// find bar is open.
-    var promptHasKeys: Bool { answering == nil && typedNote == nil && !finding && !mockupFocused }
+    /// find bar is open, and no comment on a mockup is being chosen or written.
+    var promptHasKeys: Bool {
+        answering == nil && typedNote == nil && !finding && !mockupFocused && commentKeys == nil
+    }
 
     /// The question that has the keys: the one in front, once it took them or the user moved them there. The prompt box
     /// has none then. While a flag's note is typed it hasn't either: a digit would answer it.
@@ -257,8 +262,13 @@ public final class ActionHandler {
     /// Moves the keys to the question at `place`.
     func answer(at place: QuestionPlace) { if !questionFocus.contains(place) { questionFocus.insert(place) } }
 
-    /// The keys go from the question in front to its prompt box.
-    func returnToPrompt() { if let answering { questionFocus.remove(answering.place) } }
+    /// The keys go from the question in front, or a comment on the mockup, to its prompt box.
+    func returnToPrompt() {
+        if let answering { questionFocus.remove(answering.place) }
+        guard let commenting = commentKeys else { return }
+        commenting.writing?.focused = false
+        Task { await commenting.leave() }
+    }
 
     /// Nothing is asked at `place` any more.
     func noQuestion(at place: QuestionPlace) { if questionFocus.contains(place) { questionFocus.remove(place) } }
@@ -871,6 +881,22 @@ public final class ActionHandler {
     /// Whether the keyboard focus is in the Review Panel's mockup: not with a modal over the window, whose own the keys are.
     var mockupFocused: Bool { modals.isEmpty && reviewPanel?.focused ?? false }
 
+    /// The comment being chosen or written on the mockup, while it has the keys: not with a modal over the window.
+    private var commentKeys: PreviewCommenting? {
+        guard modals.isEmpty, let commenting = reviewPanel?.commenting, commenting.hasKeys else { return nil }
+        return commenting
+    }
+
+    /// Answers a question `session` asks, on its card. A pick goes through the session's open panel, which has the comment
+    /// being written; any other question has nothing to do with it.
+    func answer(_ question: Question, with answer: QuestionAnswer, in session: SessionKey) async throws {
+        if let pick = PreviewPick(question), let panel = reviewPanels[session] {
+            try await panel.answer(pick, with: answer)
+        } else {
+            try await store.answer(session, question: question.id, with: answer)
+        }
+    }
+
     /// Opens `session`'s Review Panel on a revision its conversation shows. From the search view or the floating panel, its
     /// screen takes the window first: the panel is the window's.
     func openReviewPanel(_ wanted: PreviewPanel.Wanted, of session: SessionKey) {
@@ -893,7 +919,8 @@ public final class ActionHandler {
     }
 
     private func closeReviewPanel() {
-        if let selection { reviewPanels[selection] = nil }
+        guard let selection, let model = reviewPanels.removeValue(forKey: selection) else { return }
+        run("Comment wasn't saved") { try await model.commenting.settle() }
     }
 
     private var canToggleReviewPanel: Bool {
@@ -935,6 +962,16 @@ public final class ActionHandler {
             .selectNextMockup, .selectPreviousMockup:
             return action.move.flatMap(model.panel.after) != nil
         case .showPanelSize, .showWideSize, .showTabletSize, .showMobileSize: return model.panel.shown != nil
+        case .comment:
+            switch model.page {
+            case .loaded: return true
+            case .loading, .failed: return model.commenting.isActive
+            }
+        case .sendComments: return model.canSend
+        case .selectNextComment, .selectPreviousComment, .toggleComments:
+            return !(model.panel.comments?.all.isEmpty ?? true)
+        case .pickVariant: return model.pickable != nil && !model.isSending
+        case .skipPick: return model.pick != nil && !model.isSending
         case .widen, .narrow: return !reviewPanelCovers
         }
     }
@@ -945,7 +982,10 @@ public final class ActionHandler {
         case .close:
             if reviewPanelBeside != nil { model.change { $0.place = .beside } } else { closeReviewPanel() }
         case .toggleFullWindow: model.change { $0.place = $0.place.toggled }
-        case .toggleFocus: model.focused.toggle()
+        case .toggleFocus:
+            // The page has the keys next, not a comment on it.
+            guard model.commenting.isActive else { return model.focused.toggle() }
+            Task { if await model.commenting.leave() { model.focused = true } }
         case .selectNextVariant, .selectPreviousVariant, .selectNewerRevision, .selectOlderRevision,
             .selectNextMockup, .selectPreviousMockup:
             if let move = action.move { model.change { $0.make(move) } }
@@ -953,6 +993,15 @@ public final class ActionHandler {
         case .showWideSize: model.change { $0.size = .wide }
         case .showTabletSize: model.change { $0.size = .tablet }
         case .showMobileSize: model.change { $0.size = .mobile }
+        case .comment:
+            model.focused = false
+            model.commenting.toggle()
+        case .sendComments: run("Comments weren't sent") { try await model.sendComments() }
+        case .selectNextComment: if let next = model.comment(after: 1) { Task { await model.select(next) } }
+        case .selectPreviousComment: if let next = model.comment(after: -1) { Task { await model.select(next) } }
+        case .toggleComments: model.commentsFolded.toggle()
+        case .pickVariant: run("Pick wasn't sent") { try await model.answerPick(skipping: false) }
+        case .skipPick: run("Answer wasn't sent") { try await model.answerPick(skipping: true) }
         case .widen: resizeReviewPanel(to: (reviewPanelBeside ?? reviewPanelWidth) + PreviewPanelWidth.step)
         case .narrow: resizeReviewPanel(to: (reviewPanelBeside ?? reviewPanelWidth) - PreviewPanelWidth.step)
         }
@@ -1339,7 +1388,7 @@ public final class ActionHandler {
     var activeOverlayKeys: (any OverlayKeys)? {
         guard !ShortcutRecording.shared.isRecording else { return nil }
         if let typedNote { return typedNote }
-        guard let top = modals.topID else { return nil }
+        guard let top = modals.topID else { return menu == nil ? commentKeys : nil }
         if let menu, top == menu.id { return menu.keys }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
         if let flagging, top == flagging.modal { return flagging }
@@ -1558,7 +1607,8 @@ extension ReviewPanelAction {
         case .selectNextMockup: .preview(1)
         case .selectPreviousMockup: .preview(-1)
         case .close, .toggleFullWindow, .toggleFocus, .showPanelSize, .showWideSize, .showTabletSize, .showMobileSize,
-            .widen, .narrow:
+            .comment, .sendComments, .selectNextComment, .selectPreviousComment, .toggleComments, .pickVariant,
+            .skipPick, .widen, .narrow:
             nil
         }
     }

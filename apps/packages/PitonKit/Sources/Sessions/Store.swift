@@ -1780,6 +1780,22 @@ public final class Store {
         try await read { try await $0.previewPage(page) }
     }
 
+    /// Begins a comment as a draft: its number. Repeated when its reply is lost: its key makes it one comment.
+    public func addComment(_ comment: NewPreviewComment) async throws -> Int {
+        try await read { try await $0.addComment(comment) }
+    }
+
+    /// A draft's text. Repeated when its reply is lost: the same text again changes nothing.
+    public func editComment(_ of: PreviewCommentRef, text: String) async throws {
+        try await read { try await $0.editComment(of, text: text) }
+    }
+
+    public func deleteComment(_ of: PreviewCommentRef) async throws { try await require().deleteComment(of) }
+
+    /// Sends a preview's drafts to its session's agent. When the reply is lost, the comments themselves say whether they
+    /// went: they're sent, or still drafts.
+    public func sendComments(_ preview: PreviewID) async throws { try await require().sendComments(preview) }
+
     /// The files of the session's checkout.
     public func files(_ session: SessionKey) async throws -> CheckoutFiles {
         try await read { try await $0.files(session) }

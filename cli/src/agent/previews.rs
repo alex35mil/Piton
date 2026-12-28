@@ -56,7 +56,8 @@ mod tests {
                 variants: vec![ShownVariant {
                     name: "A".into(),
                     content: ShownContent::Page { html: "<p>".into() }
-                }]
+                }],
+                addressed: Vec::new(),
             }
         );
         // Neither a path nor an address is content: the daemon reads nothing for an agent.
