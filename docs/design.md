@@ -1449,7 +1449,7 @@ sends a snapshot plus numbered changes. It's built from pi's entries (`get_entri
     - `started_at` (Unix ms) and `duration_ms`: when the view saw `tool_execution_start`, and `tool_execution_end`'s
       `durationMs`; rebuilt from entries, the persisted result's `timestamp` (taken at the call's end) less its
       `durationMs`. Without a `durationMs`, neither (a running call seen live has `started_at` alone).
-    - `summary`: a finished call's result in a few words: `read`'s lines ("42 lines"), a failed `bash`'s exit code
+    - `summary`: a finished call's result in a few words, its own when it says them ("App control"): `read`'s lines ("42 lines"), a failed `bash`'s exit code
       ("exit 2", from pi's "Command exited with code N"), an `edit`'s or a `write`'s lines added and removed ("+3 −1",
       from its arguments). None for other tools.
     - `actions`, each tagged by `type`: what the call does, as a tool block's collapsed line counts it: `read`, `ran` (a
@@ -2881,10 +2881,10 @@ opens, when its mode changes, and when it's brought over a file, never by itself
 open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and in the session's and the chat's "…" menu.
 
 **App control** (the pi package's `app-control` extension). An agent opens an app, sees it, and acts in it, in any session and with no
-Piton window open. The daemon has no part in it: everything runs in the session's sandbox, from pi's process.
+Piton window open. The Simulator runs in the session's sandbox, from pi's process; the browser is the daemon's (below).
 
 - **One set of tools for every kind of app.** Seeing, pressing, typing, scrolling, dragging, and reading the output are the same for an
-  iOS app and, once it's built, a web page; each kind only adds the tool that opens it. A kind of app is a `ControlledApp`. An
+  iOS app and a web page; each kind only adds the tools that open it and what only it has. A kind of app is a `ControlledApp`. An
   action's targets are `target.rs`'s, in its result's details.
 - **References, not descriptions:** each list of elements gives each a new reference, and only the newest list's work. An action reads the
   screen again and finds the element by its role, name, and identifier. One of several alike is refused once any of them moved.
@@ -2908,6 +2908,31 @@ Piton window open. The daemon has no part in it: everything runs in the session'
   for keys there, each a block the user is told of. No answer, no app. It keeps app control from giving an agent more than its session
   has. It's no wall against an agent that runs `simctl` itself ("Agent access", the known limits).
 - **For later:** the panel's live picture has to come from the daemon, since the framebuffer needs a kernel service no sandbox opens.
+- **A web page** (`page/`) is in Chrome Headless Shell, driven by Playwright over Chrome's DevTools protocol. `PageApp` gets a browser
+  context and knows nothing of who started the browser, so the Mac app's own view can bring a page to the same tools. CEF, the one
+  candidate that can also be drawn in a Mac app, isn't the agents' browser: without a window, a page that opens another freezes once
+  a DevTools client attaches to new pages before they run, as Playwright does (chromiumembedded/cef#4308), and its security fixes
+  come later.
+- **The daemon starts it** (`agent/browser.rs`, `browser/process.rs`), where the session's commands run (`session/task/browser.rs`): from
+  pi's own process it could read pi's logins. Its sandbox has besides, and no other has: its program, a folder of its own, and one
+  Mach service name its processes find each other by (`Policy::own_services`), without which Chromium ends as it starts. Chromium's
+  own sandbox is off there, since sandboxes don't nest, and on in a host session. Its environment has none of the session's variables.
+- **`browser_open`** on `agent.sock` says nothing but that one is wanted. Its connection tells the download's progress, then that the
+  browser is ready, and from then on carries DevTools' messages both ways, one a line: no port is opened that another session could
+  connect to. The browser lives as long as the connection, and its folder goes with it.
+- **Its network** is the session's: direct where the session may connect anywhere, else through the gate with a user of its own, which
+  Playwright signs in as. This Mac's addresses never go to the gate, as `NO_PROXY` has it for commands. It's never told of fnox's proxy.
+- **Which version** (`cli/src/browser/`, `daemon/browser.rs`): Chrome's current stable one, from Google's Chrome for Testing listing,
+  downloaded when the first page is opened, once for everyone who asks, into the state folder's `browser/<version>/`. A version gets
+  that name only once it's whole and loaded an empty page on this Mac. With one there, the page opens at once, and a newer one is
+  looked for in the background when the last look is a day old. Google publishes no checksum and doesn't sign the program, so trust
+  rests on the connection to its host, the size it states, and the archive's own checksums. The daemon's start and each look delete
+  the versions before the newest that no process runs.
+- **What a session's pages store** is kept in pi's memory between its runs (`SessionBrowser`), never on disk outside the browser's folder.
+- **Elements** come from a script in each frame, with the role and name Chromium computes. A target's bounds are in the page, as a
+  comment's are, so what's shown has an `origin`, and each element the part of it that's seen.
+- **A call in words** (`CallWords`, `__lib/tool-view.ts`, `session/tool_view.rs`): `{"target": {"ref": "e12"}}` says nothing to the user,
+  so a tool's result may say what its call was about and what came of it. The core shows them as the call's input and summary.
 
 **Previews** (`cli/src/previews/`, PitonKit's and PitonUI's `Previews/`). An agent shows the user a mockup with the pi package's
 `show_mockup`, and the user looks at it in the Review Panel. In code it's a preview: a review is one of code.
@@ -3816,7 +3841,8 @@ denies:
    who'd rather let agents set up hooks; it's accepted only in the user's own files ("Where a key may be set"), so a repository can't turn the protection off for
    whoever clones it.
 7. **The daemon:** its state folder (the socket's folder: `~/.local/state/piton/`) is closed (read, write, connect)
-   except `logs/` for reading and `agent.sock` for connecting; the control socket (`piton.sock`) is denied to connect
+   except `logs/` for reading and `agent.sock` for connecting (and, for the browser's own sandbox, its program and folder in
+   `browser/`, "App control"); the control socket (`piton.sock`) is denied to connect
    wherever it is. Only a debug build moves the socket, and the state folder with it (`development.socket`, `--socket`,
    `PITON_SOCKET`, for tests): a moved socket closes its whole folder, so a release build ignores the key (the daemon
    log and `piton config check` say so) and refuses the flag.
@@ -3907,7 +3933,8 @@ Known limits: in `standard` and `yolo` the network is open, so anything readable
 an agent starts in an iOS Simulator with `simctl` runs outside its sandbox, with the user's access to files (`standard` opens
 CoreSimulator's service; only the app tools contain what they open, "App control"); pi's own credentials are readable in pi's process
 (its read tool, its MCP servers; commands can't read `auth.json` or `mcp-auth.json`, step 4), and provider keys in its
-environment reach commands too, except keys behind the credential proxy ("Launching pi"); macOS only.
+environment reach commands too, except keys behind the credential proxy ("Launching pi"); a web page that breaks out of
+Chromium in a sandboxed session gets what a command there has ("App control"); macOS only.
 
 **Protected files** are everything a later pi loads from the workspace that could widen what an agent may do without
 asking, or run code outside the sandbox: the source checkout's `.piton/` (except `.local/`); pi's project `.pi/`
@@ -4045,6 +4072,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | --- | --- | --- | --- |
 | `facts` | pi, a process pi started, a bash call | no | — |
 | `sandbox_limits` | pi | no | — |
+| `browser_open` | pi | no; its pages' hosts are asked about as a command's | — |
 | `write` | pi | yes (diff) | once |
 | `approve` | pi | yes (what the caller is about to do), unless the user approved the same for this session | once |
 | `save` | pi | yes (every file's diff), unless every file has its content already | once |

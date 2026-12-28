@@ -25,7 +25,7 @@ use nix::{
 
 pub use self::{
     registry::{AfterExit, Registry, Report, Running, Survivor, shown_command},
-    table::{Process, Table, descends_from},
+    table::{Process, Table, descends_from, executable},
 };
 
 /// How long stopped processes may take to end: SIGKILL ends all but one stuck in the kernel, or another user's, at once.

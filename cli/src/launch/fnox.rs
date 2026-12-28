@@ -881,6 +881,7 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         }
     }

@@ -31,6 +31,7 @@
 //! - [`user_request`]: why the session's agent or workflow stops for the user.
 //! - [`user_news`]: what the session's agent or workflow has to tell the user, though nothing is needed from them.
 //! - [`app_runs`]: the session's app runs: starting one, its output, and reloading, resetting, or stopping it.
+//! - [`browser`]: the session's browser for web pages, and DevTools' messages to and from it.
 //! - [`form`]: a form the agent or other code in pi's process asks the user to fill in, and its typed answer.
 //! - [`previews`]: what the agent shows the user, for them to open.
 //! - [`preview_picks`]: the agent needs one of its variants picked.
@@ -41,6 +42,7 @@ pub mod answer;
 pub mod app_runs;
 pub mod approval;
 pub mod block;
+mod browser;
 mod channel;
 mod chats;
 pub mod client;

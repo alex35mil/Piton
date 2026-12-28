@@ -320,6 +320,13 @@ on its Connection page, with no daemon to reach.
 - **Changing the native helpers** (`simulator/native/`): no test runs them. Check by hand what they do: open an app, press, type,
   drag, end the run, and kill pi, then see that `$TMPDIR/piton-simulators` is empty.
 
+### The browser for web pages
+
+Tests use a script in Chrome's place (`cli/tests/e2e/browser-fixture.mjs`) and a fake of Playwright's pages: none downloads or starts
+a browser. After changing `pi/extensions/app-control/page/`, the browser's arguments or sandbox (`cli/src/browser/process.rs`), or
+Playwright's version, check by hand on the host that Chrome opens a page, a popup, and a page after one crashed, in a sandboxed
+session with an open and with a filtered network. Inside a sandboxed session Chrome starts only with `--single-process`.
+
 ### Measuring the conversation
 
 `mise run apps:bench` measures what showing a long conversation costs the Mac app. `piton-bench`

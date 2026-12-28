@@ -162,6 +162,17 @@ pub fn process(pid: i32) -> Option<Process> {
         .find(|p| p.pid == pid)
 }
 
+/// The program `pid` runs, by its real path, for the user's own processes. `None` when it ended or its file is gone.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn executable(pid: i32) -> Option<std::path::PathBuf> {
+    let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer has the length passed; the kernel writes at most that many bytes and returns how many.
+    let written = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    path.truncate(usize::try_from(written).ok().filter(|written| *written > 0)?);
+    Some(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(path).into())
+}
+
 /// The memory `pid` uses in bytes, as Activity Monitor counts it (its physical footprint, swapped and compressed memory
 /// included). `None` when it ended or belongs to another user.
 #[cfg(target_os = "macos")]
@@ -209,6 +220,12 @@ pub fn process(pid: i32) -> Option<Process> {
         session: session_of(pid),
         name: stat[open + 1..close].to_string(),
     })
+}
+
+/// The program `pid` runs.
+#[cfg(not(target_os = "macos"))]
+pub fn executable(pid: i32) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
 /// The memory `pid` has in RAM, in bytes.
@@ -269,6 +286,10 @@ mod tests {
         let launchd = Table::read().iter().find(|p| p.pid == 1).cloned();
         assert_eq!(process(1), launchd);
         assert!(launchd.is_some_and(|p| p.name == "launchd" && p.started > 0 && p.session == 1));
+        assert_eq!(
+            executable(me.pid).map(|path| std::fs::canonicalize(path).unwrap()),
+            Some(std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap())
+        );
         assert_eq!(footprint(1), None);
         assert!(footprint(me.pid).unwrap() > 100_000);
         assert!(memory().unwrap() > footprint(me.pid).unwrap());

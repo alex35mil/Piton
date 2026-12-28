@@ -314,6 +314,7 @@ fn all_below(policy: &Policy, credentials: Credentials, roots: &[PathBuf]) -> Po
             Listen::Closed | Listen::Open { .. } => Listen::Open { source: source() },
         },
         tag: policy.tag.clone(),
+        own_services: Vec::new(),
         // An approved command's sandbox is never given a token.
         lifts: super::rules::Lifts::Off,
     }
@@ -413,9 +414,11 @@ pub fn liftability(rule: &Rule, credentials: Credentials) -> Liftability {
                 PitonArea::ControlSocket => Floor(FloorItem::ControlSocket),
                 PitonArea::PiCredentials => Floor(FloorItem::PiCredentials),
                 // Allows only; a deny of them would be new.
-                PitonArea::Logs | PitonArea::SshWrapper | PitonArea::Native | PitonArea::AgentSocket => {
-                    Floor(FloorItem::Unclassified)
-                }
+                PitonArea::Logs
+                | PitonArea::SshWrapper
+                | PitonArea::Native
+                | PitonArea::Browser
+                | PitonArea::AgentSocket => Floor(FloorItem::Unclassified),
             },
             Source::FnoxConfig => Floor(FloorItem::FnoxFiles),
             Source::FnoxDaemon => Floor(FloorItem::FnoxDaemon),
@@ -1474,6 +1477,7 @@ mod tests {
             network: crate::launch::sandbox::Network::Open {
                 source: crate::launch::sandbox::Source::Workspace,
             },
+            own_services: Vec::new(),
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
             lifts: Default::default(),

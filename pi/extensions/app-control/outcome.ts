@@ -5,8 +5,8 @@
 
 import { setTimeout as sleep } from "node:timers/promises"
 
-import { type OpenApp, type Picture, type Shown, type ShownElement, visibleCenter } from "./app.js"
-import type { ElementTarget } from "./target.js"
+import type { OpenApp, Picture, Shown, ShownElement } from "./app.js"
+import type { Bounds, ElementTarget } from "./target.js"
 
 /** The longest name, text, or identifier, and the longest value, in characters. */
 const WORDS_LIMIT = 120
@@ -24,7 +24,7 @@ function line(text: string, limit: number): string {
 }
 
 /** The app's words, which can't end their quotes. */
-const quoted = (text: string, limit: number) => `"${line(text, limit).replaceAll('"', "'")}"`
+export const quoted = (text: string, limit = WORDS_LIMIT) => `"${line(text, limit).replaceAll('"', "'")}"`
 
 /** An element by what names it: `button "Save"`. */
 export function named(element: ElementTarget): string {
@@ -33,8 +33,9 @@ export function named(element: ElementTarget): string {
     return words === undefined ? role : `${role} ${quoted(words, WORDS_LIMIT)}`
 }
 
-function described(ref: string, { target, focused, selected, enabled }: ShownElement): string {
-    const { x, y, width, height } = target.bounds
+/** An element whose visible part is `bounds`, which is where the agent finds it in the picture. */
+function described(ref: string, { target, focused, selected, enabled }: ShownElement, bounds: Bounds): string {
+    const { x, y, width, height } = bounds
     const states = [focused && "focused", selected && "selected", !enabled && "disabled"].filter(Boolean)
     return [
         ref,
@@ -56,12 +57,14 @@ export function listed(open: OpenApp, shown: Shown): string {
         case "listed":
             break
     }
-    const all = everything.filter(([, element]) => visibleCenter(element.target.bounds, shown.screen))
+    const all = everything.flatMap(([ref, element]) =>
+        element.visible ? [[ref, element, element.visible] as const] : [],
+    )
     const off = everything.length - all.length
     const { width, height } = shown.screen
     return [
         `On the screen, ${Math.round(width)}×${Math.round(height)}:`,
-        ...all.slice(0, ELEMENT_LIMIT).map(([ref, element]) => described(ref, element)),
+        ...all.slice(0, ELEMENT_LIMIT).map(([ref, element, visible]) => described(ref, element, visible)),
         ...(off > 0 ? [`(more off the screen, which scrolling shows: ${off})`] : []),
         ...(all.length > ELEMENT_LIMIT ? [`and ${all.length - ELEMENT_LIMIT} more elements`] : []),
         ...(all.length === 0 ? ["no elements the app describes: point at places in its picture"] : []),
@@ -69,15 +72,16 @@ export function listed(open: OpenApp, shown: Shown): string {
 }
 
 /** What a list says apart from its order in time: what two lists are compared by. */
-function content({ listing }: Shown): string {
+function content({ listing, origin }: Shown): string {
     if (listing.kind === "unavailable") return ""
-    return JSON.stringify(
-        listing.elements.map(({ target, ...state }) => ({
-            ...target,
-            ...state,
-            bounds: [target.bounds.x, target.bounds.y, target.bounds.width, target.bounds.height].map(Math.round),
-        })),
-    )
+    const rounded = (bounds: Bounds) => [bounds.x, bounds.y, bounds.width, bounds.height].map(Math.round)
+    const elements = listing.elements.map(({ target, visible, ...state }) => ({
+        ...target,
+        ...state,
+        bounds: rounded(target.bounds),
+        visible: visible && rounded(visible),
+    }))
+    return JSON.stringify([Math.round(origin.x), Math.round(origin.y), elements])
 }
 
 /** Waits until two pictures in a row are the same; a screen that never rests is taken as it is. */
@@ -116,6 +120,18 @@ export async function acted(
     if (content(shown) !== content(before)) return { change: "elements", shown }
     const differs = (await open.app.difference(picture, after)) >= SAME_PICTURE
     return { change: differs ? "picture" : "nothing", shown }
+}
+
+/** The same in two words, for the user, who sees it beside the call. */
+export function changeWords(change: Change): string {
+    switch (change) {
+        case "elements":
+            return "screen changed"
+        case "picture":
+            return "picture changed"
+        case "nothing":
+            return "nothing changed"
+    }
 }
 
 export function changeText(change: Change): string {
