@@ -304,7 +304,7 @@ struct PromptBox<Leading: View>: View {
                 switch context {
                 case .sessionList: takeFocus()
                 case .app, .conversation, .prompt, .newSessionPrompt, .question, .questionRows, .picker, .diagram,
-                    .explorer, .changes, .reviewPanel, .sessionPicker,
+                    .explorer, .changes, .reviewPanel, .focusedReviewPanel, .sessionPicker,
                     .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker,
                     .search, .find, .findBar, .floatingPanel:
                     break

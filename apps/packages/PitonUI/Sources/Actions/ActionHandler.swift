@@ -24,13 +24,15 @@ public final class ActionHandler {
     }
     /// The Review Panels left open, by session: a session's comes back with it, until it's closed or the app quits.
     private var reviewPanels: [SessionKey: PreviewPanelModel] = [:]
-    /// The width the user gave the Review Panel on this device, whatever room there is now.
-    private(set) var reviewPanelWidth =
-        UserDefaults.standard.object(forKey: ActionHandler.reviewPanelWidthKey) as? Double ?? PreviewPanelWidth.standard
-    private static let reviewPanelWidthKey = "review_panel.width"
-    /// How wide the Review Panel is beside the conversation, as the layout last measured (`SessionLayout`); nil where it
-    /// doesn't fit there, and takes the whole window.
-    var reviewPanelBeside: Double?
+    /// The width the user gave the conversation beside the Review Panel on this device, whatever room there is now.
+    private(set) var besidePanelWidth =
+        UserDefaults.standard.object(forKey: ActionHandler.besidePanelWidthKey) as? Double ?? PreviewPanelSplit.standard
+    private static let besidePanelWidthKey = "review_panel.conversation_width"
+    /// How the conversation and the Review Panel share the room, as the layout last measured (`SessionLayout`); nil where
+    /// the panel doesn't fit beside it, and takes the whole window.
+    var reviewPanelBeside: PreviewPanelSplit?
+    /// What the selected session's agent showed while the user was away from it, or this moment.
+    @ObservationIgnored private var arrived: PreviewRevisionRef?
     /// The Inspector over the whole window, while one is open: one part of the selected session, looked into on its own
     /// (`RootView` shows it and hides the sidebar).
     var inspector: SessionInspector? {
@@ -168,10 +170,6 @@ public final class ActionHandler {
 
     init(store: Store) {
         self.store = store
-        switch store.device {
-        case .mac, .ipad: reviewPanelBeside = reviewPanelWidth
-        case .iphone: reviewPanelBeside = nil
-        }
     }
 
     var keymap: Keymap { store.keymap }
@@ -182,7 +180,7 @@ public final class ActionHandler {
         // The Review Panel over the window, as the Inspector; or the focus in its mockup, which takes what's typed.
         // Choosing or writing a comment on it has the keys the same way.
         if modals.isEmpty, reviewPanelCovers || mockupFocused || commentKeys != nil {
-            return KeymapContext.reviewPanel.path
+            return KeymapContext.focusedReviewPanel.path
         }
         let path = pathInFront
         guard modals.isEmpty, reviewPanel != nil else { return path }
@@ -918,6 +916,37 @@ public final class ActionHandler {
         }
     }
 
+    /// The selected session's newest mockup, and whether the user is looking at the session: what opens the panel by itself.
+    struct NewestMockup: Equatable {
+        let session: SessionKey
+        let newest: PreviewRevisionRef?
+        let isLookedAt: Bool
+    }
+
+    var newestMockup: NewestMockup? {
+        selection.flatMap { store.entry($0) }.map {
+            NewestMockup(
+                session: $0.key, newest: $0.previews?.newest, isLookedAt: store.presence.session == $0.key)
+        }
+    }
+
+    /// The agent showed something in the selected session, or the user came back to it: what they haven't seen opens beside
+    /// the conversation, which keeps the focus. Never over anything, nor in place of what an open panel shows.
+    func newestMockupChanged(from old: NewestMockup?, to now: NewestMockup?) {
+        guard let now, now.session == old?.session else {
+            // What another session has isn't new.
+            arrived = nil
+            return
+        }
+        if let newest = now.newest, newest != old?.newest { arrived = newest }
+        guard now.isLookedAt, let mockup = arrived else { return }
+        arrived = nil
+        guard isFront(nil), reviewPanelBeside != nil, reviewPanels[now.session] == nil,
+            store.entry(now.session)?.previews?.unseen == true
+        else { return }
+        openReviewPanel(.revision(mockup), of: now.session)
+    }
+
     private func closeReviewPanel() {
         guard let selection, let model = reviewPanels.removeValue(forKey: selection) else { return }
         run("Comment wasn't saved") { try await model.commenting.settle() }
@@ -936,10 +965,10 @@ public final class ActionHandler {
         }
     }
 
-    /// The panel is `width` wide beside the conversation from now on, as far as there's room.
-    func resizeReviewPanel(to width: Double) {
-        reviewPanelWidth = max(width, PreviewPanelWidth.minimum)
-        UserDefaults.standard.set(reviewPanelWidth, forKey: Self.reviewPanelWidthKey)
+    /// The conversation is `width` wide beside the panel from now on, as far as there's room.
+    func resizeBesidePanel(to width: Double) {
+        besidePanelWidth = width
+        UserDefaults.standard.set(width, forKey: Self.besidePanelWidthKey)
     }
 
     private func canRun(_ action: ReviewPanelAction) -> Bool {
@@ -1002,8 +1031,10 @@ public final class ActionHandler {
         case .toggleComments: model.commentsFolded.toggle()
         case .pickVariant: run("Pick wasn't sent") { try await model.answerPick(skipping: false) }
         case .skipPick: run("Answer wasn't sent") { try await model.answerPick(skipping: true) }
-        case .widen: resizeReviewPanel(to: (reviewPanelBeside ?? reviewPanelWidth) + PreviewPanelWidth.step)
-        case .narrow: resizeReviewPanel(to: (reviewPanelBeside ?? reviewPanelWidth) - PreviewPanelWidth.step)
+        case .widen:
+            resizeBesidePanel(to: (reviewPanelBeside?.conversation ?? besidePanelWidth) - PreviewPanelSplit.step)
+        case .narrow:
+            resizeBesidePanel(to: (reviewPanelBeside?.conversation ?? besidePanelWidth) + PreviewPanelSplit.step)
         }
     }
 
@@ -1110,6 +1141,12 @@ public final class ActionHandler {
 
     /// Runs `action` from a button or menu in the focused path.
     func perform(_ action: AppAction) { perform(action, on: path) }
+
+    /// A control's tooltip: `title`, with the key `action` has where the focus is, or on `path`.
+    func help(_ title: String, _ action: AppAction, on path: [KeymapContext]? = nil) -> String {
+        let chord = keymap.menuChord(for: action, on: path ?? self.path)
+        return chord.map { "\(title) (\(KeyEquivalents.display($0)))" } ?? title
+    }
 
     func canRun(_ action: AppAction) -> Bool { canRun(action, on: path) }
 

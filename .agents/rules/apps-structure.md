@@ -28,7 +28,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Search/`: Find in a conversation (`ConversationFind`: what's looked for, the matches, and the current one), where a search's
     matches are in a text (`TextMatcher`), and a search's results by session (`SearchGroups`).
   - `Previews/`: what a session's Review Panel shows and its moves (`PreviewPanel`), the sizes a page is looked at in
-    (`PreviewSize`), and which comments are on the shown page, with the pick the agent waits for (`PreviewComments`).
+    (`PreviewSize`), a preview's comments in groups seen from the shown page, with the pick the agent waits for (`PreviewComments`), and
+    whether they're beside the page or below it (`PreviewCommentsPlace`).
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
     (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,
     registering, the system's notification center). What only an app delegate hears is each app target's
@@ -53,7 +54,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Previews/`: the Review Panel (`PreviewPanelView`, with `PreviewPanelModel`: what it reads from the host), a page's web
     view (`PageView`), and everything that keeps the page contained (`PageIsolation`). Comments: choosing a part and writing about it
     (`PreviewCommenting`), what's read of the page for that, in a script world of its own (`PageReader`), the view that takes the pointer
-    meanwhile (`PagePointer`), and the pins and the list (`PreviewCommentsView`). Whether the panel is open, where, and its
+    meanwhile (`PagePointer`), the pins over the page (`CommentPins`), and the list with Send and the pick (`PreviewCommentsView`). Whether the panel is open, where, and its
     keys are the action handler's; `Session/SessionLayout` places it.
   - `Session/ConversationList/`: the conversation history, drawn in AppKit and UIKit (below). At its root, what both
     platforms share, one concept per file: `ConversationList` (the SwiftUI view `SessionView` hosts),

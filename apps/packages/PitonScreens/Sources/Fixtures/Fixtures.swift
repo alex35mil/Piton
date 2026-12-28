@@ -44,8 +44,10 @@ enum Fixtures {
     }
 
     /// `app()`, whose idle session's agent showed two mockups, one in two revisions. `unseen`: the newest wasn't opened yet;
-    /// `comments`: the user's on the settings page; `pick`: the agent waits for one of its variants.
-    static func mockups(unseen: Bool = true, comments: JSON = [], pick: Bool = false) -> FixtureData {
+    /// `comments`: the user's on the settings page, which has `revisions`; `pick`: the agent waits for one of its variants.
+    static func mockups(
+        unseen: Bool = true, comments: JSON = [], revisions: Int64 = 2, pick: Bool = false
+    ) -> FixtureData {
         var data = app()
         if case .object(var list) = data.sessions, case .array(let sessions)? = list["sessions"] {
             list["sessions"] = .array(
@@ -54,7 +56,8 @@ enum Fixtures {
                         return session
                     }
                     fields["previews"] = [
-                        "newest": ["preview": 1, "revision": 2], "unseen": .bool(unseen), "changes": 0,
+                        "newest": ["preview": 1, "revision": .integer(revisions)], "unseen": .bool(unseen),
+                        "changes": 0,
                     ]
                     return .object(fields)
                 })
@@ -68,7 +71,7 @@ enum Fixtures {
                 : snapshot(Session.idle, "Keep the reading spot", .idle, Conversation.mockup),
             context,
         ]
-        data.replies["previews.list"] = ["previews": Mockups.previews(comments)]
+        data.replies["previews.list"] = ["previews": Mockups.previews(comments, revisions: revisions)]
         data.pages = Mockups.pages
         return data
     }
@@ -466,7 +469,29 @@ enum Fixtures {
             comment(3, on: 2, "Make this the filled button.", edit, ["kind": "draft"]),
         ]
 
-        static func previews(_ comments: JSON) -> JSON {
+        private static func answer(_ revision: Int64, _ text: String) -> JSON {
+            ["kind": "answered", "at": ago(minutes: 20), "revision": .integer(revision), "text": .string(text)]
+        }
+
+        /// Over four revisions: comments in every group, seen from the newest or from an older one.
+        static let grouped: JSON = [
+            comment(
+                1, on: 1, "Too much room around the title.", heading, answer(2, "Halved the padding, on every size.")),
+            comment(
+                2, on: 1, "Which themes does it find?", search, answer(2, "Yours and the built-in ones."), variant: 1),
+            comment(3, on: 2, "Say what it edits.", edit, answer(3, "It's \u{201c}Edit account\u{201d} now.")),
+            comment(4, on: 2, "Could this search by color too?", search, ["kind": "sent", "at": ago(minutes: 30)]),
+            comment(
+                5, on: 3, "Keep the title in view while the page scrolls.", heading, answer(4, "It stays on top."),
+                variant: 1),
+            comment(
+                6, on: 3, "Does this need to be here? The sidebar has a search already.", search, ["kind": "draft"]),
+            comment(7, on: 4, "Make this the filled button, it's what people come for.", edit, ["kind": "draft"]),
+            comment(8, on: 4, "More room between the rows.", heading, ["kind": "draft"], variant: 1),
+            comment(9, on: 4, "Why is this first?", heading, ["kind": "sent", "at": ago(minutes: 1)]),
+        ]
+
+        static func previews(_ comments: JSON, revisions: Int64) -> JSON {
             let variants = { (names: ArraySlice<String>) -> JSON in
                 .array(names.map { ["name": .string($0), "content": ["kind": "page"]] })
             }
@@ -478,10 +503,13 @@ enum Fixtures {
                 ],
                 [
                     "id": 1, "title": "Settings page", "seen": 1,
-                    "revisions": [
-                        ["number": 1, "at": ago(minutes: 40), "variants": variants(names[..<2])],
-                        ["number": 2, "at": ago(minutes: 3), "variants": variants(names[...])],
-                    ],
+                    "revisions": .array(
+                        (1...revisions).map { number in
+                            [
+                                "number": .integer(number), "at": ago(minutes: 3 + 10 * (revisions - number)),
+                                "variants": variants(number == 1 ? names[..<2] : names[...]),
+                            ]
+                        }),
                     "comments": comments,
                 ],
             ]

@@ -360,7 +360,7 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, `find` beside `prompt` (while the find bar is open or a search result's words are marked, wherever the focus is: its bindings win over the prompt box's) with `find_bar` inside it (while the bar's field has the focus), and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `review_panel` (while the Review Panel shows: beside the conversation, the conversation's and the prompt box's bindings win over its own), `search` (the search of every session, with its conversation's bindings inside it), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+inside that, `find` beside `prompt` (while the find bar is open or a search result's words are marked, wherever the focus is: its bindings win over the prompt box's) with `find_bar` inside it (while the bar's field has the focus), and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `review_panel` (while the Review Panel shows: beside the conversation, the conversation's and the prompt box's bindings win over its own) with `focused_review_panel` inside it (while the keys are the panel's: it covers the window, its mockup has the focus, or a comment is chosen or written), `search` (the search of every session, with its conversation's bindings inside it), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
 `tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_panel` (while the floating panel is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
@@ -458,11 +458,11 @@ defaults:
   `select_previous_mockup` (⌃⌘] and ⌃⌘[), the size it's shown at with `show_panel_size`, `show_wide_size` (1440 × 900),
   `show_tablet_size` (820 × 1180), and `show_mobile_size` (390 × 844) (⌃⌘1 to ⌃⌘4), `toggle_focus` (⌃⌘↩: the keyboard into
   the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⇧⌘↩), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
-  points). `comment` (⌃⌘C) turns comment mode on or off, where the arrows choose a part of the mockup, ↩ writes about it, and Esc
-  goes back a step; `send_comments` (⌃⌘S) sends every unsent comment on the mockup, `select_next_comment` and
+  points, which the conversation beside it gives or takes). `comment` (⌃⌘C) turns comment mode on or off, where the arrows choose a part of the mockup, ↩ writes about it, and Esc
+  goes back a step; `send_comments` (⌘↩, bound in `focused_review_panel`, so not in the prompt box) sends every unsent comment on the mockup, `select_next_comment` and
   `select_previous_comment` (⌃⌘. and ⌃⌘,) go through them, and `toggle_comments` (⌃⌘L) folds their list. When the agent asks for a
   variant, `pick_variant` (⌃⌘P) picks the shown one and `skip_pick` (no key) picks none. `close` (Esc, and ⌘W) works while the panel covers the window: back beside the conversation, or closed where it
-  doesn't fit there. While the mockup has the focus, Esc and what's typed are its own.
+  doesn't fit there. While the mockup has the focus, what's typed is its own, and Esc leaves it unless the page has a use for it (a dialog to close).
 - In a diagram, an open file, and changes, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
   it's the Edit menu's, not a binding, so bind `copy` to another key to add one.
 

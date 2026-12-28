@@ -2911,19 +2911,24 @@ Piton window open. The daemon has no part in it: everything runs in the session'
   agent's later edits to its file change nothing. It's deleted with its session, and moves with a chat that goes on in a new one, as a
   flag does. pi's process reads the agent's files, in the session's sandbox, and sends their text (`preview_show`): the
   daemon opens no path an agent names.
-- **Noticed, never opened by itself:** a session's entry has `previews {newest: {preview, revision}, unseen, changes}`. The
+- **Noticed:** a session's entry has `previews {newest: {preview, revision}, unseen, changes}`. The
   conversation has a card for it under the tool calls' block (`ToolRun.previews`, calls a `codemode` script made too), and the
-  session's heading a button, with a dot until every preview's newest revision was opened on some device. An open panel stays on the
-  revision it shows and offers the newer one.
-- **The panel** (`PreviewPanel` what it shows, `PreviewPanelView`) is the session's, over the detail's trailing edge from top to
-  bottom in the widgets' place, as wide as the user made it (kept per device; the conversation keeps
-  `layout.column.min.width`), or over the whole window with the sidebar hidden. Where it doesn't fit beside the conversation
+  session's heading a button, with a dot until every preview's newest revision was opened on some device.
+- **It opens by itself** (`ActionHandler.newestMockupChanged`) when the user is looking at its session and the panel fits beside the
+  conversation, with nothing over it; what came while they were away from the app opens as they're back, unless another device
+  opened it. The focus stays where it was. An open panel stays on the revision it shows and offers the newer one.
+- **The panel** (`PreviewPanel` what it shows, `PreviewPanelView`) is the session's. Beside it the conversation is a column next to the
+  sidebar, as wide as the user made it (kept per device, at least `layout.column.min.width`), and the panel has all the rest
+  (`PreviewPanelSplit`); or it's over the whole window with the sidebar hidden. Where it doesn't fit beside the conversation
   (an iPhone, a narrow window) it covers it. It's one view in one place either way, so its page isn't loaded again.
 - **Sizes:** the panel's own, or a device's screen (`PreviewSize`): the page lays out at exactly that width, so its breakpoints
   apply, and is scaled down to fit, never up.
 - **Focus:** beside the conversation the prompt box keeps the focus. Covering it, the conversation isn't in front, as under the
-  Inspector: none of its keys, its question's included, does anything. In the mockup (a click, or ⌃⌘↩) what's typed and Esc are
-  the page's.
+  Inspector: none of its keys, its question's included, does anything. In the mockup (a click, or ⌃⌘↩) what's typed is the page's,
+  which can't take the focus by itself. While the keys are the panel's, `focused_review_panel` is on the focus path.
+- **Esc** goes back a step: out of a comment, out of the page, out of the whole window. It leaves the page only when the page has no
+  use for it (`PageReader.escaped`): nothing was open there that it closes, and the page neither took the key nor changed anything
+  with it. A mockup closes its own menu by Esc without saying so, so what changed is looked at.
 
 **Comments** (`previews/comments.rs`, `daemon/preview_comments.rs`). The user points at a part of a mockup and writes about it;
 the agent gets the comments together.
@@ -2941,11 +2946,17 @@ the agent gets the comments together.
   comment's refuses the whole call, before anything is kept.
 - **A pick** (`pick_variant`, `agent/preview_picks.rs`): the agent needs one variant chosen. It's an input question (`Ask::Pick`) whose
   subject is the preview's newest revision, answered on its card or in the panel, with the drafts going along. It approves nothing.
+- **Listed** in groups, seen from the shown revision (`PreviewComments`): its own, from newer revisions, to check from earlier ones
+  (answered here or later, unanswered, unsent), and older, folded. So an unsent one is always in view. Its pin is filled until it's sent, then
+  an outline. The next and previous comment go by revision, not by the list, which another shown revision groups anew.
+- **Beside the page or below it** (`PreviewCommentsPlace`, which has the numbers): from the room and the size looked at, never from the
+  comments, so nothing moves while one is typed. At a device's size, only where the page isn't drawn smaller for it; at the panel's
+  own, from a width on; below wherever the panel can't be beside the conversation.
 - **In the panel** (`PreviewCommenting`): comment mode puts a view over the page that takes the pointer (`PagePointerView`), so the page
   gets no clicks but still scrolls. Choosing and writing have the keys as the focused mockup does. The row being written stays one row
   while its comment gets its number, or it would lose the caret.
 
-**Reading a contained page** (`PageReader`). What's at a point, the next element for the keys, where the pins go, and a picture come from
+**Reading a contained page** (`PageReader`). What's at a point, the next element for the keys, where the pins go, a picture, and an Esc the page has no use for come from
 a script world of Piton's own (`WKContentWorld`). The page sees neither it nor its globals, and changing the DOM's functions changes only
 the page's own copies (`PageReading`, in its tests). The app calls in and gets JSON back; there's still no message handler, so the page can't call
 the app. Pins follow by a call that returns once something moved. What comes back is the page's word: the app decodes it into a few types,
@@ -3141,8 +3152,8 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Edit menus), and `picker` (any picker) with
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
   `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); `review_panel`, while the Review Panel shows: beside the
-  conversation right under the window, so the conversation's and the prompt box's keys win, and alone while it covers the window or
-  its mockup has the focus ("Previews"); and `floating_panel`, while the floating panel is the screen in
+  conversation right under the window, so the conversation's and the prompt box's keys win, and alone with `focused_review_panel` inside it
+  while it covers the window, its mockup has the focus, or a comment is chosen or written ("Previews"); and `floating_panel`, while the floating panel is the screen in
   front, which the window puts under what has focus inside it (`[app, floating_panel, conversation, prompt]`), so its
   keys win over the window's. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
@@ -3181,7 +3192,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   kind of flag has an action too, `app.flag_session_as.<key>`, with no key: the only action name with a part of the user's
   (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone opens the panel as
   Flag Session does. In
-  `floating_panel`, Open in Window ⇧⌘↩; Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md); Change Project ⌘O in the
+  `floating_panel`, Open in Window ⇧⌘↩; Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md), with Send Comments ⌘↩ in `focused_review_panel`, so it never sends from the prompt box; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus, and the list never takes it), through the rows the list shows: drafts and

@@ -52,7 +52,7 @@ export function registerShowMockupTool(
         name: SHOW_MOCKUP_TOOL,
         label: "show mockup",
         description:
-            "Show the user a mockup in Piton's Review Panel, which they open on any of their devices and look at in desktop, tablet, and phone sizes. Each variant is a self-contained HTML file: CSS, scripts, images, and fonts inline (data: URLs), since it runs with no network and no other files; WebGL and WebAssembly are off. Piton keeps its own copy, so show a changed version again with the same title: it becomes a new revision of the same mockup. Nothing opens by itself and your run goes on: tell the user what to look at. They can comment on parts of it, and their comments reach you as a message when they send them. When you can't go on until one of the variants is picked, call pick_variant next.",
+            "Show the user a mockup in Piton's Review Panel, on any of their devices, in desktop, tablet, and phone sizes. Each variant is a self-contained HTML file: CSS, scripts, images, and fonts inline (data: URLs), since it runs with no network and no other files; WebGL and WebAssembly are off. Piton keeps its own copy, so show a changed version again with the same title: it becomes a new revision of the same mockup. It opens beside the conversation when the user is there and has the room; otherwise they open it when they like. Your run goes on: tell them what to look at. They can comment on parts of it, and their comments reach you as a message when they send them. When you can't go on until one of the variants is picked, call pick_variant next.",
         parameters: Type.Object({
             title: Type.String({
                 minLength: 1,
