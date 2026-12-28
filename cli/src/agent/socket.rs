@@ -112,6 +112,9 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             };
             send(&mut write, &answer).await;
         }
+        Authorized::SandboxLimits { session } => {
+            send(&mut write, &super::sandbox_limits::answer(&daemon, session)).await;
+        }
         Authorized::Protected { session, request } => {
             // The agent's tool call holds the connection while the user decides; when it's aborted, the connection
             // closes and the wait ends, which the session sees (its reply channel closes) and settles.

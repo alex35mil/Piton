@@ -231,7 +231,7 @@ impl SessionTask {
             return;
         }
         // A refusal programs hit and recover from: logged, never a notice or a question.
-        if grant::incidental(&refusal.operation, &refusal.target) {
+        if grant::incidental(&refusal.process, &refusal.operation, &refusal.target) {
             crate::log!("session {key}: {} was blocked: {summary} (incidental)", refusal.process);
             return;
         }

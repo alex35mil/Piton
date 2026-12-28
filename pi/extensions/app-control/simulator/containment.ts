@@ -4,74 +4,23 @@
  * access than its session has.
  */
 
-import { type Channel, sessionFacts } from "../../__lib/agent.js"
-import { runPitonAsync } from "../../__lib/settings.js"
+import { type Channel, type SandboxLimits, sandboxLimits } from "../../__lib/agent.js"
 
-/** What this session's own sandbox adds to the profile. */
-export interface SessionLimits {
-    /** Open only when the session may connect anywhere: with any port or host closed to it, an app connects to none. */
-    network: "open" | "closed"
-    /** Listening on TCP. */
-    listening: "open" | "closed"
-    closedToReading: { kind: "subpath" | "literal" | "prefix"; path: string }[]
-}
+const NONE: SandboxLimits = { network: "open", listening: "open", closed_to_reading: [] }
 
-const NONE: SessionLimits = { network: "open", listening: "open", closedToReading: [] }
-
-/** The part of `piton sandbox show` that's read here. */
-interface ShownSandbox {
-    policy: {
-        network: { kind: string; grants?: { effect: string }[] }
-        listen: { kind: string }
-        rules: { effect: string; access: string[]; target: { kind: string; path?: string } }[]
-    }
-}
-
-export function limitsOf({ policy }: ShownSandbox): SessionLimits {
-    const { network, listen } = policy
-    // Everything but these is closed, a kind this doesn't know too.
-    const anywhere =
-        network.kind === "open" ||
-        (network.kind === "direct" && (network.grants ?? []).every(({ effect }) => effect === "allow"))
-    return {
-        network: anywhere ? "open" : "closed",
-        listening: listen.kind === "open" ? "open" : "closed",
-        closedToReading: policy.rules.flatMap(({ effect, access, target }) => {
-            if (effect !== "deny" || !access.includes("read") || target.path === undefined) return []
-            switch (target.kind) {
-                case "subpath":
-                case "literal":
-                case "prefix":
-                    return [{ kind: target.kind, path: target.path }]
-                default:
-                    // Protected files, Git's, and fnox's: under home folders, which are closed whole.
-                    return []
-            }
-        }),
-    }
-}
-
-/** The limits of the session `channel` is of, in `cwd`. A host session has none. */
-export async function sessionLimits(channel: Channel, cwd: string): Promise<SessionLimits> {
+/** What the session `channel` is of adds to the profile: nothing on the host. Rejects when the daemon can't say. */
+export async function limitsOf(channel: Channel): Promise<SandboxLimits> {
     switch (channel.kind) {
         case "noSession":
             return NONE
         case "session":
-            break
-    }
-    switch ((await sessionFacts(channel)).runtime) {
-        case "host":
-            return NONE
-        case "sandbox": {
-            const shown = await runPitonAsync(["sandbox", "show", "--workspace", cwd], "piton sandbox show")
-            return limitsOf(JSON.parse(shown) as ShownSandbox)
-        }
+            return (await sandboxLimits(channel)) ?? NONE
     }
 }
 
 /** The profile's source; its parameter `DEVICES` is the session's device set. */
-export function profile(limits: SessionLimits): string {
-    const closed = limits.closedToReading.map(({ kind, path }) => `(${kind} ${JSON.stringify(path)})`)
+export function profile(limits: SandboxLimits): string {
+    const closed = limits.closed_to_reading.map(({ kind, path }) => `(${kind} ${JSON.stringify(path)})`)
     const reads = "file-read-data file-read-xattr"
     return [
         "(version 1)",

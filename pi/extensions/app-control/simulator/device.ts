@@ -8,7 +8,8 @@ import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 
-import { profile, type SessionLimits } from "./containment.js"
+import type { SandboxLimits } from "../../__lib/agent.js"
+import { profile } from "./containment.js"
 import { buildHelpers, type Helpers, Host, run, type RunOptions } from "./helper.js"
 
 /** A model of device, with the iOS it runs. */
@@ -171,7 +172,7 @@ export class SessionSimulator {
 
     /** `lost` hears that the Simulator went without being asked to: its helper ended. */
     constructor(
-        private readonly limits: () => Promise<SessionLimits>,
+        private readonly limits: () => Promise<SandboxLimits>,
         private readonly lost: () => void = () => {},
         private readonly tools: SimulatorTools = XCODE,
     ) {}

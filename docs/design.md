@@ -2893,9 +2893,10 @@ Piton window open. The daemon has no part in it: everything runs in the session'
 - **An app is contained** (`simulator/containment.ts`). CoreSimulator starts a Simulator's apps outside the session's sandbox, so a library is
   loaded into each (`DYLD_INSERT_LIBRARIES`, set for the whole Simulator with `launchctl setenv` right after its boot; set for the boot itself
   it hangs) that applies a profile before the app's code runs. The profile closes writes outside the device set, reads of home folders,
-  volumes, and temporary folders, every Unix socket but the Simulator's own, launching apps, and Apple Events, and carries over what `piton
-  sandbox show` says the session can't read, whether it may connect anywhere (one closed port or host closes the app's network whole), and whether
-  it may listen on TCP. It keeps app control from giving an agent more than its session
+  volumes, and temporary folders, every Unix socket but the Simulator's own, launching apps, and Apple Events, and carries over what the session can't
+  read, whether it may connect anywhere (one closed port or host closes the app's network whole), and whether it may listen on TCP. The daemon
+  says so from the policy the session started with (`sandbox_limits`); resolving it again in the sandbox would start a login shell and look
+  for keys there, each a block the user is told of. No answer, no app. It keeps app control from giving an agent more than its session
   has. It's no wall against an agent that runs `simctl` itself ("Agent access", the known limits).
 - **For later:** the panel's live picture has to come from the daemon, since the framebuffer needs a kernel service no sandbox opens.
 
@@ -3997,6 +3998,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | Request | Callers | Asks the user | Narrowest answer |
 | --- | --- | --- | --- |
 | `facts` | pi, a process pi started, a bash call | no | — |
+| `sandbox_limits` | pi | no | — |
 | `write` | pi | yes (diff) | once |
 | `approve` | pi | yes (what the caller is about to do), unless the user approved the same for this session | once |
 | `save` | pi | yes (every file's diff), unless every file has its content already | once |
@@ -4071,6 +4073,11 @@ link included); tracker items are stable IDs. Workflow entity requests answer `{
 `workflow_entities` answers `{type: "workflow_entities", workflow_entities}`. A request that writes has the project's watched sessions' widgets and the session list read again. The session
 widgets, worker bases, and the session list's groups read the relations; the live read keeps what it finds in them
 (`Source::Read`), and records a Task's part PRs it finds on the forge (see the session widgets' live read).
+
+**Sandbox limits** (`agent/sandbox_limits.rs`, the model in `launch/sandbox/limits.rs`). For what pi's process has run outside the
+session's sandbox ("App control"), `sandbox_limits` answers what the policy the session started with closes:
+`{"type": "sandboxed", "network", "listening", "closed_to_reading"}`, `not_sandboxed`, or `ended`. It errs on the closed side: what a
+later rule, a lift, or an entry saved during the session opens stays closed in it. It never holds the network gate's credential.
 
 **Facts** (`agent/facts.rs`). `facts` answers the session's view in one line, `{"type": "facts", …}`, decided once at
 launch and kept on the session's handle:
@@ -4449,7 +4456,8 @@ refusal reaches its call, since the default deny is tagged (below): a preference
 `all` lifts), a blocked `open` (`lsopen`, which `all` lifts), `osascript` scripting another app
 (`file-issue-extension`, refused even with apps open), a signal to another process or a `sysctl` write (floor: only a
 host run passes them). Refusals programs hit and recover from
-(`grant::INCIDENTAL`: `open`'s and `osascript`'s `sysctl-write kern.grade_cputype` and connect to syslog's socket) never
+(`grant::INCIDENTAL`: `open`'s and `osascript`'s `sysctl-write kern.grade_cputype` and connect to syslog's socket, and, from
+`simctl` only, its graphics and preference attempts and the SIGTERM it passes on) never
 ask, and are listed only when nothing else was recorded. While only incidental or silenced refusals are recorded, the
 socket keeps looking until its last look, so they can't hide a real block recorded just after. When presets that are off
 open every write the question is about, its note names them (`grant::preset_opening`). For `open` and `osascript`, the target check below then

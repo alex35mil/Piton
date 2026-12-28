@@ -411,6 +411,11 @@ Verified on the host, macOS 27.0.1, with `piton sandbox-exec` (#241's spike):
   Piton's package, the GitHub MCP server, pi-claude-code's `claude`, dozens of bash calls) left no other refusal from a
   session's processes that the tagged default would surface; `claude`'s only one was `forbidden-exec-sugid`. Ordinary
   commands (`git`, `node`, `python3`, `cargo`, `npm`, `swift`, `xcrun`, `gh`, `mise env`) produced none.
+- Incidental, `simctl` only (#1019, 2026-12-28, two sessions opening, reopening, and closing an app with `open_ios_app`, all of
+  which worked): `iokit-open-user-client IOSurfaceRootUserClient` and `AGXDeviceUserClient` as it starts,
+  `user-preference-write com.apple.coresimulator` around the boot, and `signal others [<process>(<pid>)] signum:15` for what each ended
+  `simctl spawn` and `simctl launch` had started: that runs outside the sandbox. Typing, scrolling, pressing, and opening a link
+  left none.
 - Build tools' bookkeeping (#461; npm 11.19.0, cargo 1.99.0, mise 2026.12.12, 2026-12-24), each run with it refused:
   - npm: `npm run` exits 0 with `~/.npm` closed (its logs and update timestamp ignore their errors); `npm pack` fails.
     With only `_cacache`, `_logs`, and `_update-notifier-last-checked` writable, `npm install` succeeds, and an `npx`

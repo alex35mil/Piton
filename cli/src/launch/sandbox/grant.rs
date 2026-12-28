@@ -1193,17 +1193,88 @@ pub enum CommandBlock {
     Unsupported,
 }
 
-/// Refusals programs hit routinely and recover from, as the kernel names them (operation, target), measured on the host
-/// (docs/pi-findings.md): `open` and `osascript` write a CPU-type sysctl and connect to syslog's socket on their way to
-/// Launch Services, and carry on without them.
-pub const INCIDENTAL: [(&str, &str); 2] = [
-    ("sysctl-write", "kern.grade_cputype"),
-    ("network-outbound", "/private/var/run/syslog"),
+/// A refusal programs hit routinely and recover from, as the kernel names it.
+struct Incidental {
+    from: IncidentalProcess,
+    operation: &'static str,
+    target: IncidentalTarget,
+}
+
+enum IncidentalProcess {
+    Any,
+    Named(&'static str),
+}
+
+enum IncidentalTarget {
+    Exactly(&'static str),
+    /// A SIGTERM to one process outside the sandbox: `others [<process>(<pid>)] signum:15`.
+    TerminateOutside,
+}
+
+/// The incidental refusals, measured on the host (docs/pi-findings.md):
+///
+/// - `open` and `osascript` write a CPU-type sysctl and connect to syslog's socket on their way to Launch Services, and
+///   carry on without them.
+/// - `simctl` (the Simulator's tool, which the pi package's `app-control` runs) looks for a graphics device and saves a
+///   preference. When it's ended, it passes the SIGTERM on to what it started in the Simulator, which runs outside the
+///   sandbox and ends with the Simulator.
+const INCIDENTAL: [Incidental; 6] = [
+    Incidental {
+        from: IncidentalProcess::Any,
+        operation: "sysctl-write",
+        target: IncidentalTarget::Exactly("kern.grade_cputype"),
+    },
+    Incidental {
+        from: IncidentalProcess::Any,
+        operation: "network-outbound",
+        target: IncidentalTarget::Exactly("/private/var/run/syslog"),
+    },
+    Incidental {
+        from: IncidentalProcess::Named(SIMCTL),
+        operation: "iokit-open-user-client",
+        target: IncidentalTarget::Exactly("IOSurfaceRootUserClient"),
+    },
+    Incidental {
+        from: IncidentalProcess::Named(SIMCTL),
+        operation: "iokit-open-user-client",
+        target: IncidentalTarget::Exactly("AGXDeviceUserClient"),
+    },
+    Incidental {
+        from: IncidentalProcess::Named(SIMCTL),
+        operation: "user-preference-write",
+        target: IncidentalTarget::Exactly("com.apple.coresimulator"),
+    },
+    Incidental {
+        from: IncidentalProcess::Named(SIMCTL),
+        operation: "signal",
+        target: IncidentalTarget::TerminateOutside,
+    },
 ];
 
-/// Whether a refusal is one programs hit and recover from.
-pub fn incidental(operation: &str, target: &str) -> bool {
-    INCIDENTAL.iter().any(|(op, t)| *op == operation && *t == target)
+const SIMCTL: &str = "simctl";
+
+impl IncidentalTarget {
+    fn covers(&self, target: &str) -> bool {
+        match self {
+            IncidentalTarget::Exactly(exact) => *exact == target,
+            IncidentalTarget::TerminateOutside => target
+                .strip_prefix("others [")
+                .and_then(|rest| rest.strip_suffix(")] signum:15"))
+                .and_then(|rest| rest.rsplit_once('('))
+                .is_some_and(|(process, pid)| !process.is_empty() && pid.parse::<u32>().is_ok()),
+        }
+    }
+}
+
+/// Whether a refusal of `process` is one programs hit and recover from.
+pub fn incidental(process: &str, operation: &str, target: &str) -> bool {
+    INCIDENTAL.iter().any(|known| {
+        let from = match known.from {
+            IncidentalProcess::Any => true,
+            IncidentalProcess::Named(name) => name == process,
+        };
+        from && known.operation == operation && known.target.covers(target)
+    })
 }
 
 /// The preset that's off in `config` and opens a refused write of `target`, if one does.
@@ -1230,14 +1301,14 @@ pub fn preset_opening(config: &LaunchConfig, home: &Path, operation: &str, targe
         .map(Preset::name)
 }
 
-/// Classifies the kernel's refusal of `operation` on `target` in a call that ran under `launch`, against `all` (the
-/// launch widened to everything but the floor).
-pub fn command_block(launch: &Policy, all: &Policy, operation: &str, target: &str) -> CommandBlock {
+/// Classifies the kernel's refusal of `process`'s `operation` on `target` in a call that ran under `launch`, against
+/// `all` (the launch widened to everything but the floor).
+pub fn command_block(launch: &Policy, all: &Policy, process: &str, operation: &str, target: &str) -> CommandBlock {
     let lifted = |allowed: bool| match allowed {
         true => CommandBlock::Liftable,
         false => CommandBlock::Floor,
     };
-    if incidental(operation, target) {
+    if incidental(process, operation, target) {
         return CommandBlock::Incidental;
     }
     match operation {
@@ -1564,6 +1635,7 @@ mod tests {
             command_block(
                 &command,
                 &widened,
+                "cat",
                 "file-read-data",
                 &launch_dir.join("auth.json").to_string_lossy()
             ),
@@ -1617,7 +1689,7 @@ mod tests {
         let launch = launch();
         let lifted = all_below(&launch, Credentials::Liftable, &roots());
         let fnox = all_below(&launch, Credentials::Floor, &roots());
-        let block = |all: &Policy, op: &str, target: &str| command_block(&launch, all, op, target);
+        let block = |all: &Policy, op: &str, target: &str| command_block(&launch, all, "node", op, target);
         assert_eq!(block(&lifted, "file-write-create", "/h/x"), CommandBlock::Liftable);
         // A direct connection the filtered network refused: an approved rerun opens the network.
         assert!(matches!(lifted.network, Network::Open { .. }));
@@ -1701,6 +1773,13 @@ mod tests {
             block(&lifted, "network-outbound", "/private/var/run/syslog"),
             CommandBlock::Incidental
         );
+        // `simctl` recovers from this one; from another program it's a write like any other.
+        let (write, domain) = ("user-preference-write", "com.apple.coresimulator");
+        assert_eq!(
+            command_block(&launch, &lifted, "simctl", write, domain),
+            CommandBlock::Incidental
+        );
+        assert_eq!(block(&lifted, write, domain), CommandBlock::Liftable);
         // A TCP listen: the kernel names the local address it checked.
         assert_eq!(
             block(&lifted, "network-inbound", "local:*:50958"),
@@ -2358,7 +2437,39 @@ mod tests {
         assert!(matches!(widened.apps, Apps::Denied { .. }));
         assert!(!widened.decide_service("com.example.agent").allowed);
         assert!(widened.decide_service("org.other").allowed);
-        assert_eq!(command_block(&launch, &widened, "lsopen", ""), CommandBlock::Floor);
+        assert_eq!(
+            command_block(&launch, &widened, "open", "lsopen", ""),
+            CommandBlock::Floor
+        );
+    }
+
+    /// What `simctl` hits when an app is opened and closed, as the kernel recorded it; from anything else, or of
+    /// anything else, it's a block like any other.
+    #[test]
+    fn simctl_s_known_refusals_are_incidental_and_no_others() {
+        let known = [
+            ("iokit-open-user-client", "IOSurfaceRootUserClient"),
+            ("iokit-open-user-client", "AGXDeviceUserClient"),
+            ("user-preference-write", "com.apple.coresimulator"),
+            ("signal", "others [log(38564)] signum:15"),
+            ("signal", "others [My App (Beta)(38642)] signum:15"),
+        ];
+        for (operation, target) in known {
+            assert!(incidental("simctl", operation, target), "{operation} {target}");
+            assert!(!incidental("node", operation, target), "{operation} {target}");
+        }
+        for (operation, target) in [
+            ("iokit-open-user-client", "IOHIDParamUserClient"),
+            ("user-preference-read", "com.apple.coresimulator"),
+            ("user-preference-write", "com.apple.coresimulator.other"),
+            ("signal", "others [log(38564)] signum:9"),
+            ("signal", "pgrp [log(38564)] signum:15"),
+            ("signal", "others [log] signum:15"),
+            ("file-read-data", "/h/.ssh"),
+        ] {
+            assert!(!incidental("simctl", operation, target), "{operation} {target}");
+        }
+        assert!(incidental("open", "sysctl-write", "kern.grade_cputype"));
     }
 
     /// An entry the resolved policy doesn't let through isn't offered: the deny that still decides is named.
