@@ -1,0 +1,157 @@
+//! Opening and quitting a Mac app. It opens behind the front app; the user's focus moves only when the app they're in is
+//! opened again.
+
+use std::{path::Path, time::Duration};
+
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
+use tokio::process::Command;
+
+use super::{
+    build::Product,
+    loader::Live,
+    patch::{Failed, checked},
+};
+
+/// How long an app may take to show up once it's opened.
+const APPEARS: Duration = Duration::from_secs(20);
+/// How long it may take to quit when it's asked, and then when it's told.
+const QUITS: Duration = Duration::from_secs(5);
+const LOOK: Duration = Duration::from_millis(50);
+
+/// Where an app opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Behind the app the user is in.
+    Behind,
+    InFront,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MacApp {
+    pid: i32,
+}
+
+impl MacApp {
+    /// Opens `product` with `environment`, what it prints going to the files `output` and `errors`. `None` when it never
+    /// started, or ended at once.
+    pub async fn open(
+        product: &Product,
+        place: Place,
+        environment: &[(String, String)],
+        [output, errors]: [&Path; 2],
+    ) -> Result<Option<Self>, Failed> {
+        let before = running(&product.executable).await?;
+        let mut open = Command::new("open");
+        open.args(["-n", "-F"]);
+        match place {
+            Place::Behind => {
+                open.arg("-g");
+            }
+            Place::InFront => {}
+        }
+        for (name, value) in environment {
+            open.arg("--env").arg(format!("{name}={value}"));
+        }
+        open.arg("--stdout").arg(output).arg("--stderr").arg(errors);
+        checked(open.arg(&product.bundle)).await?;
+        let appears = async {
+            loop {
+                let now = running(&product.executable).await?;
+                if let Some(pid) = now.into_iter().find(|pid| !before.contains(pid)) {
+                    return Ok(Self { pid });
+                }
+                tokio::time::sleep(LOOK).await;
+            }
+        };
+        match tokio::time::timeout(APPEARS, appears).await {
+            Ok(app) => app.map(Some),
+            Err(_) => Ok(None),
+        }
+    }
+
+    pub fn runs(self) -> bool {
+        kill(Pid::from_raw(self.pid), None).is_ok()
+    }
+
+    /// Whether it's the app the user is in.
+    pub async fn in_front(self) -> bool {
+        let front = checked(Command::new("lsappinfo").arg("front"))
+            .await
+            .unwrap_or_default();
+        let info = checked(Command::new("lsappinfo").args(["info", "-only", "pid", front.trim()])).await;
+        info.is_ok_and(|info| info.trim().rsplit('=').next() == Some(&self.pid.to_string()))
+    }
+
+    /// Quits it, through the loader when that's in it, and waits until it's gone.
+    pub async fn quit(self, live: Option<&Live>) {
+        let asked = live.is_some_and(|live| live.runs() && live.quit().is_ok());
+        let signals = match asked {
+            true => [None, Some(Signal::SIGTERM), Some(Signal::SIGKILL)],
+            false => [Some(Signal::SIGTERM), Some(Signal::SIGKILL), None],
+        };
+        for signal in signals {
+            if let Some(signal) = signal {
+                let _ = kill(Pid::from_raw(self.pid), signal);
+            }
+            let ends = async {
+                while self.runs() {
+                    tokio::time::sleep(LOOK).await;
+                }
+            };
+            if tokio::time::timeout(QUITS, ends).await.is_ok() {
+                return;
+            }
+        }
+    }
+}
+
+/// Brings the running app of `bundle` to the front.
+pub async fn bring_to_front(bundle: &Path) -> Result<(), Failed> {
+    checked(Command::new("open").arg(bundle)).await.map(drop)
+}
+
+/// Whether macOS runs `bundle` in the App Sandbox, where it can read neither the loader nor a patch.
+pub async fn is_sandboxed(bundle: &Path) -> bool {
+    let entitlements = checked(
+        Command::new("/usr/bin/codesign")
+            .args(["-d", "--entitlements", "-", "--xml"])
+            .arg(bundle),
+    )
+    .await;
+    entitlements.is_ok_and(|entitlements| has_app_sandbox(&entitlements))
+}
+
+fn has_app_sandbox(entitlements: &str) -> bool {
+    entitlements
+        .split_once("<key>com.apple.security.app-sandbox</key>")
+        .is_some_and(|(_, value)| value.trim_start().starts_with("<true/>"))
+}
+
+/// The processes that run `executable`.
+async fn running(executable: &Path) -> Result<Vec<i32>, Failed> {
+    let all = checked(Command::new("ps").args(["-axo", "pid=,comm="])).await?;
+    Ok(all
+        .lines()
+        .filter_map(|line| line.trim_start().split_once(' '))
+        .filter(|(_, path)| Path::new(path.trim()) == executable)
+        .filter_map(|(pid, _)| pid.parse().ok())
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_sandbox_is_in_the_entitlements() {
+        let with = |value: &str| format!("<dict><key>com.apple.security.app-sandbox</key>{value}</dict>");
+        assert!(has_app_sandbox(&with("<true/>")));
+        assert!(!has_app_sandbox(&with("<false/>")));
+        assert!(!has_app_sandbox(
+            "<dict><key>com.apple.security.get-task-allow</key><true/></dict>"
+        ));
+    }
+}

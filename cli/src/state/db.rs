@@ -166,6 +166,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     "CREATE TABLE app_runs (id TEXT PRIMARY KEY, spec TEXT NOT NULL, processes TEXT NOT NULL); \
      CREATE TABLE app_run_host_answers (source TEXT NOT NULL, name TEXT NOT NULL, definition TEXT NOT NULL, \
      PRIMARY KEY (source, name));",
+    // 30: what starts a run is one part of its definition (`Launch`): a row that no longer decodes would keep every run a
+    // killed daemon left from being ended. The answers for the old definitions are asked for again.
+    "DELETE FROM app_runs; DELETE FROM app_run_host_answers;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

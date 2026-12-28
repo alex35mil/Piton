@@ -25,6 +25,8 @@ public struct AppRun: Decodable, Sendable, Hashable, Identifiable {
     public let opens: Bool
     /// The last lines a failed one printed.
     public let output: String?
+    /// What last became of changed code, for a Mac app Piton keeps up to date.
+    public let update: AppRunUpdate?
 
     public var id: String { name }
 
@@ -41,6 +43,38 @@ public struct AppRun: Decodable, Sendable, Hashable, Identifiable {
             return open + [.reset, .stop]
         case .preparing, .seeding, .starting, .reloading, .resetting: return [.stop]
         case .stopping, .stopped, .failed: return []
+        }
+    }
+}
+
+/// What became of an app's changed code, and when.
+public struct AppRunUpdate: Decodable, Sendable, Hashable {
+    public enum Outcome: Sendable, Hashable {
+        /// Hot reloaded: these views show it.
+        case reloaded(views: [String])
+        /// Built and opened again.
+        case relaunched(because: String)
+        /// The app already had it.
+        case unchanged
+        /// It couldn't be built: the app runs on as it was.
+        case kept(because: String)
+    }
+
+    public let outcome: Outcome
+    /// Unix ms.
+    public let at: UInt64
+
+    private enum Keys: String, CodingKey { case kind, views, because, at }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        at = try c.decode(UInt64.self, forKey: .at)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "reloaded": outcome = .reloaded(views: try c.decode([String].self, forKey: .views))
+        case "relaunched": outcome = .relaunched(because: try c.decode(String.self, forKey: .because))
+        case "unchanged": outcome = .unchanged
+        case "kept": outcome = .kept(because: try c.decode(String.self, forKey: .because))
+        case let kind: throw UnknownVariant(kind: "app run update", value: kind)
         }
     }
 }

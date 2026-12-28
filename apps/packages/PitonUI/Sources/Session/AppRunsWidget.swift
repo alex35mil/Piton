@@ -54,6 +54,27 @@ extension AppRunState {
     }
 }
 
+extension AppRunUpdate {
+    /// What the user reads, with when it was: two saves of one view would look the same.
+    var text: String? {
+        let time = Date(timeIntervalSince1970: Double(at) / 1000).formatted(date: .omitted, time: .standard)
+        return switch outcome {
+        case .reloaded(let views): "Reloaded \(views.formatted(.list(type: .and))) at \(time)"
+        case .relaunched(let because): "Relaunched at \(time): \(because)"
+        case .kept(let because): "Not updated at \(time): \(because)"
+        case .unchanged: nil
+        }
+    }
+
+    /// Whether the app isn't what the code says.
+    var isBehind: Bool {
+        switch outcome {
+        case .kept: true
+        case .reloaded, .relaunched, .unchanged: false
+        }
+    }
+}
+
 extension ActionHandler {
     /// Does something to one of `session`'s app runs; the context line brings the result.
     func act(_ action: AppRunAction, on run: AppRun, of session: SessionKey) {
@@ -112,6 +133,14 @@ private struct AppRunRows: View {
         switch run.state {
         case .ready, .reloading, .resetting:
             if let address = run.address { line(address, font: theme.typography.data(.widget(.value))) }
+            if let update = run.update, let text = update.text {
+                line(
+                    text, font: theme.typography.content(.widget(.note)),
+                    color: update.isBehind ? theme.warning.fg : theme.secondary
+                )
+                // The agent reads the rest.
+                .lineLimit(5)
+            }
         case .failed(let step, let reason):
             line("\(step.rawValue.capitalized): \(reason)", font: theme.typography.content(.widget(.note)))
             if let output = run.output {
@@ -135,10 +164,10 @@ private struct AppRunRows: View {
     }
 
     /// Under the run's name, lined up with it.
-    private func line(_ text: String, font: Font) -> some View {
+    private func line(_ text: String, font: Font, color: Color? = nil) -> some View {
         Text(text)
             .font(font)
-            .foregroundStyle(theme.secondary)
+            .foregroundStyle(color ?? theme.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)

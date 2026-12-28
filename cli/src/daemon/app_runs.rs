@@ -411,6 +411,7 @@ impl Daemon {
         }
         let target: std::ffi::OsString = match run.spec.opens() {
             None => return Err(refused(format!("{name} has nothing to open"))),
+            Some(Opens::Running) => return Ok(run.bring_to_front()?),
             Some(Opens::Address(url)) => url.into(),
             Some(Opens::App(app)) => {
                 // The real bundle, which must be the checkout's: the agent can put a link there.
@@ -447,7 +448,7 @@ impl Daemon {
         let ends = left.into_iter().map(|KeptAppRun { spec, processes }| async move {
             crate::log!("app run {}: ending what a stopped daemon left of it", spec.name);
             self.processes
-                .end_left(spec.session, spec.definition.start.clone(), &processes)
+                .end_left(spec.session, spec.definition.launch.to_string(), &processes)
                 .await;
             let id = spec.id.clone();
             if spec.definition.stop.is_some() {

@@ -335,15 +335,32 @@ export interface AppRun {
     state: AppRunState
     host: boolean
     address?: string
+    /** What last became of changed code, for an app Piton keeps up to date. */
+    update?: AppUpdate
 }
+
+/** What became of an app's changed code (`cli/src/xcode_app/`). */
+export type AppUpdate =
+    /** Hot reloaded: these views show it. */
+    | { kind: "reloaded"; views: string[] }
+    /** Built and opened again. */
+    | { kind: "relaunched"; because: string }
+    | { kind: "unchanged" }
+    /** It couldn't be built: the app runs on as it was. */
+    | { kind: "kept"; because: string }
+
+/** What starts an app and brings changed code into it. */
+export type AppLaunch =
+    | { kind: "command"; start: string; reload: string | null }
+    /** A Mac app Piton builds and keeps up to date. */
+    | { kind: "xcode"; project: string; scheme: string; configuration: string }
 
 /** A run the project describes in `[app_runs.<name>]`. */
 export interface AppRunDescription {
     name: string
     prepare: string | null
     seed: string | null
-    start: string
-    reload: string | null
+    launch: AppLaunch
     reset: string | null
     stop: string | null
     needs_host: boolean
@@ -359,8 +376,11 @@ export type AppRunOp =
 
 export type AppRunOutcome =
     | { kind: "list"; described: AppRunDescription[]; runs: AppRun[] }
-    /** The run after what was asked. `output`: the last lines of one that's over. */
-    | { kind: "run"; run: AppRun; output?: string }
+    /**
+     * The run after what was asked. `output`: the last lines of one that's over. `reloaded`: what became of the changed
+     * code, when Piton reloaded it.
+     */
+    | { kind: "run"; run: AppRun; output?: string; reloaded?: AppUpdate }
     | { kind: "logs"; text: string }
     | { kind: "refused"; message: string }
     /** The user denied it, or nobody answered. */
@@ -373,7 +393,7 @@ export type AppRunOutcome =
 export function appRun(session: SessionChannel, op: AppRunOp, signal?: AbortSignal): Promise<AppRunOutcome> {
     return send<
         | { type: "app_runs"; described: AppRunDescription[]; runs: AppRun[] }
-        | { type: "app_run"; run: AppRun; output?: string }
+        | { type: "app_run"; run: AppRun; output?: string; reloaded?: AppUpdate }
         | { type: "app_run_logs"; text: string }
         | { type: "app_run_refused"; message: string }
         | { type: "not_done"; reason: string },
@@ -386,7 +406,7 @@ export function appRun(session: SessionChannel, op: AppRunOp, signal?: AbortSign
                 case "app_runs":
                     return { done: { kind: "list", described: line.described, runs: line.runs } }
                 case "app_run":
-                    return { done: { kind: "run", run: line.run, output: line.output } }
+                    return { done: { kind: "run", run: line.run, output: line.output, reloaded: line.reloaded } }
                 case "app_run_logs":
                     return { done: { kind: "logs", text: line.text } }
                 case "app_run_refused":

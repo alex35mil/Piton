@@ -25,6 +25,7 @@ mod state;
 mod target;
 mod tracker;
 mod trust;
+mod xcode_app;
 
 use std::process::ExitCode;
 

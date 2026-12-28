@@ -4,7 +4,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use tokio::{
-    process::Child,
+    process::{Child, ChildStdout},
     sync::{mpsc, oneshot, watch},
     task::{JoinHandle, JoinSet},
 };
@@ -13,16 +13,18 @@ use super::{
     logs::Logs,
     ready,
     state::{Event, State, Step},
+    xcode::{Over, Reloader, Said, ShownUpdate},
 };
 use crate::{
     agent::{
         PiShell, Runtime,
-        run::{EXIT_GRACE, Owner, RunSpec, Spawn, Started, exit_code, pump, start},
+        run::{EXIT_GRACE, Owner, RunSpec, Spawn, Started, exit_code, pump, start, start_with_input},
     },
-    config::tables::app_runs::{AppRunDefinition, Ready},
+    config::tables::app_runs::{AppRunDefinition, Launch, Ready},
     launch::Env,
     processes::{Ending, Process, Registry, Running},
     session::{Holds, SessionKey, now_ms},
+    xcode_app::{self, Update, XcodeApp},
 };
 
 /// How long `stop` may take: a session's end, a worker's deletion, and the daemon's shutdown wait for it.
@@ -66,26 +68,37 @@ pub struct Job {
 pub struct Now {
     pub state: State,
     pub since: u64,
+    /// What last became of changed code, for an app Piton keeps up to date.
+    pub update: Option<ShownUpdate>,
 }
 
 impl Now {
     pub fn new(state: State) -> Self {
-        Self { state, since: now_ms() }
+        Self {
+            state,
+            since: now_ms(),
+            update: None,
+        }
     }
 }
 
 /// What's asked of a run.
 pub enum Ask {
     Stop,
-    /// `taken`: whether it begins now. `done`: how the command ended; the app keeps running whichever it is.
+    /// `taken`: whether it begins now. `done`: how it ended; the app keeps running whichever it is.
     Reload {
         taken: oneshot::Sender<Result<(), Refused>>,
-        done: oneshot::Sender<Result<(), String>>,
+        done: oneshot::Sender<Reloaded>,
     },
     Reset {
         taken: oneshot::Sender<Result<(), Refused>>,
     },
+    /// Bring an app Piton opened to the front.
+    Front,
 }
+
+/// How a reload ended: what became of the change when Piton's reloader did it, or why the app runs on as it was.
+pub type Reloaded = Result<Option<Update>, String>;
 
 /// Why a run doesn't do what's asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -105,10 +118,20 @@ enum End {
         step: Step,
         reason: String,
     },
-    /// The process its `start` keeps ended by itself, whatever else was going on.
+    /// The app ended by itself, whatever else was going on.
     AppExited {
-        code: i32,
+        reason: String,
     },
+}
+
+impl From<Over> for End {
+    fn from(over: Over) -> Self {
+        match over {
+            // As good as the user's Stop.
+            Over::Quit => End::Stopped,
+            Over::Failed(reason) => End::AppExited { reason },
+        }
+    }
 }
 
 fn failed(step: Step, reason: impl Into<String>) -> End {
@@ -118,15 +141,36 @@ fn failed(step: Step, reason: impl Into<String>) -> End {
     }
 }
 
-/// The app once it's ready: the process its `start` keeps, or none when `start` finished, and while there's no app.
-struct App(Option<Child>);
+/// The app once it's ready.
+enum App {
+    /// There's none, or its `start` finished: Piton doesn't see what that launched.
+    Unseen,
+    /// The process its `start` keeps.
+    Kept(Child),
+    /// Piton's reloader has it.
+    Xcode(Reloader),
+}
 
 impl App {
-    /// Resolves with its exit code when it ends by itself; never for one whose `start` finished.
-    async fn exited(&mut self) -> i32 {
-        match &mut self.0 {
-            Some(child) => child.wait().await.map_or(1, exit_code),
-            None => std::future::pending().await,
+    /// Resolves with what's heard of it; never for one that isn't seen.
+    async fn said(&mut self) -> Said {
+        match self {
+            App::Unseen => std::future::pending().await,
+            App::Kept(child) => {
+                let code = child.wait().await.map_or(1, exit_code);
+                Said::Over(Over::Failed(format!("the app ended by itself with exit code {code}")))
+            }
+            App::Xcode(reloader) => reloader.next().await,
+        }
+    }
+
+    /// Resolves when it ends by itself.
+    async fn exited(&mut self) -> End {
+        loop {
+            match self.said().await {
+                Said::Over(over) => return over.into(),
+                Said::Ready | Said::Building | Said::Updated { .. } => {}
+            }
         }
     }
 }
@@ -139,7 +183,7 @@ pub async fn drive(job: Job, mut asks: mpsc::UnboundedReceiver<Ask>, now: watch:
     let mut driver = Driver {
         job,
         now,
-        app: App(None),
+        app: App::Unseen,
         held: Vec::new(),
     };
     let (step, reason) = match driver.live(&mut asks).await {
@@ -150,7 +194,7 @@ pub async fn drive(job: Job, mut asks: mpsc::UnboundedReceiver<Ask>, now: watch:
             return;
         }
         End::Failed { step, reason } => (step, reason),
-        End::AppExited { code } => (Step::Start, format!("the app ended by itself with exit code {code}")),
+        End::AppExited { reason } => (Step::Start, reason),
     };
     driver.job.logs.note(&format!("{step} failed: {reason}"));
     // The state says so once nothing runs any more: only then can another run take its place.
@@ -163,7 +207,7 @@ pub async fn stop_left(job: Job) {
     let mut driver = Driver {
         job,
         now: watch::Sender::new(Now::new(State::Stopping)),
-        app: App(None),
+        app: App::Unseen,
         held: Vec::new(),
     };
     driver.clean().await;
@@ -184,7 +228,7 @@ impl Driver {
         match next {
             Ok(state) => {
                 crate::log!("session {session}: app run {name}: {state:?}");
-                self.now.send_replace(Now::new(state));
+                self.now.send_modify(|now| (now.state, now.since) = (state, now_ms()));
             }
             // A bug here, never something a user does.
             Err(invalid) => crate::log!("session {session}: app run {name}: {invalid}"),
@@ -217,6 +261,7 @@ impl Driver {
             self.step(Step::Seed, &seed, asks).await?;
         }
         self.apply(Event::Done);
+        self.now.send_modify(|now| now.update = None);
         self.app = self.start_app(asks).await?;
         self.keep_processes();
         self.apply(Event::Done);
@@ -227,7 +272,19 @@ impl Driver {
     async fn ready(&mut self, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<(), End> {
         let ask = tokio::select! {
             ask = asks.recv() => ask,
-            code = self.app.exited() => return Err(End::AppExited { code }),
+            said = self.app.said() => {
+                match said {
+                    Said::Ready => {}
+                    Said::Building => {
+                        self.apply(Event::Reload);
+                        self.updated(false, asks).await?;
+                        self.apply(Event::Done);
+                    }
+                    Said::Updated { update, .. } => self.show(&update),
+                    Said::Over(over) => return Err(over.into()),
+                }
+                return Ok(());
+            }
             over = over_memory(&mut self.held) => return Err(failed(Step::Start, over)),
             () = tokio::time::sleep(LOOK) => {
                 self.keep_processes();
@@ -236,8 +293,32 @@ impl Driver {
         };
         match ask {
             None | Some(Ask::Stop) => Err(End::Stopped),
+            Some(Ask::Front) => {
+                if let App::Xcode(reloader) = &mut self.app {
+                    reloader.ask(xcode_app::Ask::Open).await;
+                }
+                Ok(())
+            }
             Some(Ask::Reload { taken, done }) => {
-                let Some(reload) = self.job.definition.reload.clone() else {
+                let reload = match &self.job.definition.launch {
+                    Launch::Command { reload, .. } => reload.clone(),
+                    Launch::Xcode(_) => {
+                        self.apply(Event::Reload);
+                        let _ = taken.send(Ok(()));
+                        if let App::Xcode(reloader) = &mut self.app {
+                            reloader.ask(xcode_app::Ask::Reload).await;
+                        }
+                        let _ = done.send(match self.updated(true, asks).await? {
+                            Update::Kept { because } => Err(because),
+                            update @ (Update::Reloaded { .. } | Update::Relaunched { .. } | Update::Unchanged) => {
+                                Ok(Some(update))
+                            }
+                        });
+                        self.apply(Event::Done);
+                        return Ok(());
+                    }
+                };
+                let Some(reload) = reload else {
                     let _ = taken.send(Err(Refused::NoReload));
                     return Ok(());
                 };
@@ -249,7 +330,7 @@ impl Driver {
                 };
                 match reloaded {
                     Ok(()) => {
-                        let _ = done.send(Ok(()));
+                        let _ = done.send(Ok(None));
                     }
                     // The app runs on as it was: code that doesn't compile yet isn't the end of it.
                     Err(End::Failed { reason, .. }) => {
@@ -282,6 +363,50 @@ impl Driver {
         }
     }
 
+    /// Waits until the reloader is done with a change: one it was asked for, or the one it's building.
+    async fn updated(&mut self, wanted: bool, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<Update, End> {
+        let too_long = tokio::time::sleep(self.job.definition.timeout.get());
+        tokio::pin!(too_long);
+        loop {
+            let said = tokio::select! {
+                said = self.app.said() => said,
+                () = stop_asked(asks) => return Err(End::Stopped),
+                over = over_memory(&mut self.held) => return Err(End::AppExited { reason: over }),
+                () = &mut too_long => return Err(End::AppExited { reason: self.too_long() }),
+            };
+            match said {
+                Said::Updated { update, asked } => {
+                    self.show(&update);
+                    // One it was building when it was asked comes first.
+                    if asked || !wanted {
+                        return Ok(update);
+                    }
+                }
+                Said::Over(over) => return Err(over.into()),
+                Said::Ready | Said::Building => {}
+            }
+        }
+    }
+
+    /// Shows `update` to the user. That the app has it all says nothing new, but that it isn't behind any more.
+    fn show(&self, update: &Update) {
+        let line = match update {
+            Update::Reloaded { views } => format!("hot reloaded {}", views.join(", ")),
+            Update::Relaunched { because } => format!("built and opened again: {because}"),
+            Update::Kept { because } => format!("the app runs on as it was: {because}"),
+            Update::Unchanged => {
+                self.now.send_if_modified(|now| {
+                    let behind = now.update.take_if(|shown| matches!(shown.update, Update::Kept { .. }));
+                    behind.is_some()
+                });
+                return;
+            }
+        };
+        self.job.logs.note(&line);
+        self.now
+            .send_modify(|now| now.update = Some(ShownUpdate::now(update.clone())));
+    }
+
     /// Runs one of the definition's commands to its end.
     async fn step(&mut self, step: Step, command: &str, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<(), End> {
         let (mut child, output) = self.spawn(step, command)?;
@@ -289,7 +414,7 @@ impl Driver {
         let holds = self.job.place.holds.clone();
         let code = tokio::select! {
             code = finished(&mut child, output) => code,
-            code = self.app.exited() => return Err(End::AppExited { code }),
+            end = self.app.exited() => return Err(end),
             () = stop_asked(asks) => return Err(End::Stopped),
             over = over_memory(&mut self.held) => return Err(failed(step, over)),
             () = holds.unheld_for(limit) => return Err(failed(step, self.too_long())),
@@ -302,11 +427,14 @@ impl Driver {
 
     /// Runs `start` until the app is ready.
     async fn start_app(&mut self, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<App, End> {
-        let start = self.job.definition.start.clone();
-        let is_ready: std::pin::Pin<Box<dyn Future<Output = ()> + Send>> = match self.job.definition.ready.clone() {
+        let (start, ready) = match self.job.definition.launch.clone() {
+            Launch::Command { start, ready, .. } => (start, ready),
+            Launch::Xcode(app) => return self.start_xcode(app, asks).await,
+        };
+        let is_ready: std::pin::Pin<Box<dyn Future<Output = ()> + Send>> = match ready {
             Ready::Exit => {
                 self.step(Step::Start, &start, asks).await?;
-                return Ok(App(None));
+                return Ok(App::Unseen);
             }
             Ready::Url => {
                 let address = self.job.address.clone().unwrap_or_default();
@@ -346,19 +474,85 @@ impl Driver {
                 }
             }
         }
-        Ok(App((!finished_already).then_some(child)))
+        Ok(match finished_already {
+            true => App::Unseen,
+            false => App::Kept(child),
+        })
+    }
+
+    /// Starts the reloader, and waits until it built and opened the app.
+    async fn start_xcode(&mut self, app: XcodeApp, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<App, End> {
+        let mut app = App::Xcode(self.reloader(app).map_err(|reason| failed(Step::Start, reason))?);
+        let limit = self.job.definition.timeout.get();
+        let holds = self.job.place.holds.clone();
+        let too_long = holds.unheld_for(limit);
+        tokio::pin!(too_long);
+        let end = loop {
+            let said = tokio::select! {
+                said = app.said() => said,
+                () = stop_asked(asks) => break End::Stopped,
+                over = over_memory(&mut self.held) => break failed(Step::Start, over),
+                () = &mut too_long => break failed(Step::Start, self.too_long()),
+            };
+            match said {
+                Said::Ready => return Ok(app),
+                Said::Over(over) => break over.into(),
+                Said::Building | Said::Updated { .. } => {}
+            }
+        };
+        // So it's ended as a running one is, its app first.
+        self.app = app;
+        Err(end)
+    }
+
+    fn reloader(&mut self, app: XcodeApp) -> Result<Reloader, String> {
+        let command = format!("xcode: {app}");
+        self.job.logs.note(&command);
+        let spec = xcode_app::Spec {
+            name: self.job.name.clone(),
+            app,
+            environment: self.job.variables.clone().into_iter().collect(),
+        };
+        let spec = serde_json::to_string(&spec).map_err(|e| e.to_string())?;
+        let argv = vec![self.job.helper.to_string_lossy().into_owned(), "xcode-app".into()];
+        let mut env = self.job.place.env.clone();
+        env.insert(xcode_app::SPEC_ENV.into(), spec);
+        let spawn = Spawn::Exec {
+            argv: argv.try_into().map_err(str::to_string)?,
+        };
+        let started = start_with_input(&self.run_spec(&spawn, &env, &command))?;
+        let (child, stdout) = self.hold_reloader(started);
+        self.keep_processes();
+        Ok(Reloader::new(child, stdout, self.job.logs.clone()))
+    }
+
+    fn hold_reloader(&mut self, started: Started) -> (Child, ChildStdout) {
+        let Started {
+            child,
+            running,
+            stdout,
+            mut stderr,
+        } = started;
+        let logs = self.job.logs.clone();
+        tokio::spawn(async move { pump(&mut stderr, |chunk| logs.push(chunk)).await });
+        self.held.push(running);
+        (child, stdout)
     }
 
     /// After a command that touched the running app: waits until its address answers again, when it has one.
     async fn answering(&mut self, step: Step, asks: &mut mpsc::UnboundedReceiver<Ask>) -> Result<(), End> {
-        let address = match self.job.definition.ready {
-            Ready::Url => self.job.address.clone().unwrap_or_default(),
-            Ready::Exit | Ready::Output(_) => return Ok(()),
+        let address = match &self.job.definition.launch {
+            Launch::Command { ready: Ready::Url, .. } => self.job.address.clone().unwrap_or_default(),
+            Launch::Command {
+                ready: Ready::Exit | Ready::Output(_),
+                ..
+            }
+            | Launch::Xcode(_) => return Ok(()),
         };
         tokio::select! {
             // First: a server that ended may have left another one's answer at its address.
             biased;
-            code = self.app.exited() => Err(End::AppExited { code }),
+            end = self.app.exited() => Err(end),
             () = ready::answers(&address) => Ok(()),
             () = stop_asked(asks) => Err(End::Stopped),
             () = tokio::time::sleep(self.job.definition.timeout.get()) => Err(failed(step, self.too_long())),
@@ -385,15 +579,22 @@ impl Driver {
         let job = &self.job;
         let mut env = job.place.env.clone();
         env.extend(job.variables.clone());
-        start(&RunSpec {
+        let spawn = Spawn::Shell {
+            shell: job.place.shell.shell.clone(),
+            command: job.place.shell.command(command),
+        };
+        start(&self.run_spec(&spawn, &env, command))
+    }
+
+    /// `spawn` where the run's commands run, shown to the user as `command`.
+    fn run_spec<'a>(&'a self, spawn: &'a Spawn, env: &'a Env, command: &'a str) -> RunSpec<'a> {
+        let job = &self.job;
+        RunSpec {
             helper: &job.helper,
             runtime: &job.place.runtime,
-            spawn: &Spawn::Shell {
-                shell: job.place.shell.shell.clone(),
-                command: job.place.shell.command(command),
-            },
+            spawn,
             cwd: &job.checkout,
-            env: &env,
+            env,
             timeout: None,
             // Its commands ask the daemon nothing.
             call: None,
@@ -402,7 +603,7 @@ impl Driver {
                 session: job.session,
                 command,
             },
-        })
+        }
     }
 
     fn hold(&mut self, started: Started) -> (Child, Output) {
@@ -434,7 +635,16 @@ impl Driver {
     /// Runs `stop`, then ends every process the run started.
     async fn clean(&mut self) {
         // Its end is wanted from here on. Kept until everything ended: dropping it kills the app, before `stop` had its turn.
-        let _app = std::mem::replace(&mut self.app, App(None));
+        let app = std::mem::replace(&mut self.app, App::Unseen);
+        let _app = match app {
+            App::Xcode(reloader) => {
+                if tokio::time::timeout(STOP_LIMIT, reloader.end()).await.is_err() {
+                    self.job.logs.note("the app didn't quit in time");
+                }
+                App::Unseen
+            }
+            app @ (App::Unseen | App::Kept(_)) => app,
+        };
         if let Some(stop) = self.job.definition.stop.clone() {
             self.job.logs.note(&format!("stop: {stop}"));
             match self.start(&stop) {
@@ -476,6 +686,7 @@ async fn stop_asked(asks: &mut mpsc::UnboundedReceiver<Ask>) {
             Some(Ask::Reload { taken, .. } | Ask::Reset { taken }) => {
                 let _ = taken.send(Err(Refused::Busy));
             }
+            Some(Ask::Front) => {}
         }
     }
 }
@@ -546,6 +757,10 @@ mod tests {
 
     fn run(text: &str, dir: &std::path::Path, ports: &BTreeMap<String, u16>) -> Run {
         let (job, kept) = job(text, dir, ports);
+        drive_job(job, kept)
+    }
+
+    fn drive_job(job: Job, kept: Kept) -> Run {
         let logs = job.logs.clone();
         let (asks, asked) = mpsc::unbounded_channel();
         let (sender, now) = watch::channel(Now::new(State::Preparing));
@@ -786,7 +1001,7 @@ mod tests {
         assert!(ended.await.unwrap().is_err());
         assert_eq!(with.settled().await, State::Ready);
         std::fs::write(dir.path().join("ok"), "").unwrap();
-        assert_eq!(reload(&with).1.await.unwrap(), Ok(()));
+        assert_eq!(reload(&with).1.await.unwrap(), Ok(None));
         with.settled().await;
         with.stop().await;
 
@@ -794,5 +1009,129 @@ mod tests {
         assert_eq!(without.settled().await, State::Ready);
         assert_eq!(reload(&without).0.await.unwrap(), Err(Refused::NoReload));
         without.stop().await;
+    }
+
+    /// A run whose reloader is the shell script `script`, in place of `piton`.
+    fn xcode_run(script: &str, dir: &std::path::Path) -> Run {
+        use std::os::unix::fs::PermissionsExt;
+        let helper = dir.join("piton");
+        std::fs::write(&helper, format!("#!/bin/bash\n{script}\n")).unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = "[web]\nxcode = { project = 'Desk.xcodeproj', scheme = 'Desk' }\nstop = 'echo stop >> order'\n";
+        let (job, kept) = job(text, dir, &BTreeMap::new());
+        drive_job(Job { helper, ..job }, kept)
+    }
+
+    const READY: &str = "echo '{\"kind\":\"ready\"}'";
+    /// The app quits once the reloader's input closes.
+    const UNTIL_CLOSED: &str = "while read -r ask; do echo \"$ask\" >> order; done; echo quit >> order";
+
+    fn relaunched(because: &str, asked: bool) -> String {
+        format!(
+            "echo '{{\"kind\":\"updated\",\"update\":{{\"kind\":\"relaunched\",\"because\":\"{because}\"}},\"asked\":{asked}}}'"
+        )
+    }
+
+    impl Run {
+        fn reload(&self) -> (oneshot::Receiver<Result<(), Refused>>, oneshot::Receiver<Reloaded>) {
+            let (taken, begins) = oneshot::channel();
+            let (done, ended) = oneshot::channel();
+            self.asks.send(Ask::Reload { taken, done }).unwrap();
+            (begins, ended)
+        }
+
+        /// The update shown last, once `wanted` is.
+        async fn updated(&self, wanted: impl Fn(&Update) -> bool) -> Now {
+            let mut now = self.now.clone();
+            let shown = now.wait_for(|now| now.update.as_ref().is_some_and(|shown| wanted(&shown.update)));
+            tokio::time::timeout(Duration::from_secs(20), shown)
+                .await
+                .unwrap()
+                .unwrap()
+                .clone()
+        }
+    }
+
+    /// What the reloader does by itself is shown; a build is a state of its own. The app quits before `stop` runs.
+    #[tokio::test]
+    async fn a_reloader_that_follows_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!(
+            "echo \"$1 $PITON_XCODE_APP\" > got; echo building >&2; {READY}\nwhile [ ! -e saved ]; do sleep 0.02; done\n\
+             echo '{{\"kind\":\"updated\",\"update\":{{\"kind\":\"reloaded\",\"views\":[\"Card\"]}},\"asked\":false}}'\n\
+             while [ ! -e other ]; do sleep 0.02; done; echo '{{\"kind\":\"building\"}}'\n\
+             while [ ! -e built ]; do sleep 0.02; done; {}\n{UNTIL_CLOSED}",
+            relaunched("a new file", false)
+        );
+        let mut run = xcode_run(&script, dir.path());
+        assert_eq!(run.settled().await, State::Ready, "{}", run.logs.tail(20));
+        let got = read(dir.path(), "got");
+        assert!(got.starts_with("xcode-app {") && got.contains("PITON_APP_RUN"), "{got}");
+        std::fs::write(dir.path().join("saved"), "").unwrap();
+        let now = run.updated(|update| matches!(update, Update::Reloaded { .. })).await;
+        assert_eq!(now.state, State::Ready, "a hot reload is over before it could be shown");
+        std::fs::write(dir.path().join("other"), "").unwrap();
+        run.until(|state| *state == State::Reloading).await;
+        assert_eq!(run.reset().await, Err(Refused::Busy));
+        std::fs::write(dir.path().join("built"), "").unwrap();
+        run.updated(|update| matches!(update, Update::Relaunched { .. })).await;
+        assert_eq!(run.settled().await, State::Ready);
+        run.asks.send(Ask::Front).unwrap();
+        run.stop().await;
+        assert_eq!(read(dir.path(), "order"), "{\"kind\":\"open\"}\nquit\nstop\n");
+        assert!(run.logs.tail(20).contains("building"), "what it prints is the run's");
+    }
+
+    /// An asked reload answers with its own outcome, not that of the build that was under way.
+    #[tokio::test]
+    async fn a_reloader_that_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!(
+            "{READY}; read -r ask; {}; {}\nread -r ask\n\
+             echo '{{\"kind\":\"updated\",\"update\":{{\"kind\":\"kept\",\"because\":\"A.swift: error\"}},\"asked\":true}}'\n\
+             read -r ask; echo '{{\"kind\":\"updated\",\"update\":{{\"kind\":\"unchanged\"}},\"asked\":true}}'\n{UNTIL_CLOSED}",
+            relaunched("earlier", false),
+            relaunched("asked", true)
+        );
+        let mut run = xcode_run(&script, dir.path());
+        assert_eq!(run.settled().await, State::Ready);
+        let because = "asked".to_string();
+        assert_eq!(run.reload().1.await.unwrap(), Ok(Some(Update::Relaunched { because })));
+        run.settled().await;
+        assert_eq!(run.reload().1.await.unwrap(), Err("A.swift: error".into()));
+        assert_eq!(run.settled().await, State::Ready, "the app runs on");
+        run.updated(|update| matches!(update, Update::Kept { .. })).await;
+        assert_eq!(run.reload().1.await.unwrap(), Ok(Some(Update::Unchanged)));
+        run.settled().await;
+        assert_eq!(run.now.borrow().update, None, "it isn't behind any more");
+        run.stop().await;
+    }
+
+    #[tokio::test]
+    async fn how_a_reloader_s_app_ends() {
+        let failed = "echo '{\"kind\":\"failed\",\"reason\":\"the app crashed\"}'; exit 1";
+        let quit = "echo '{\"kind\":\"quit\"}'";
+        for (script, reason) in [
+            (failed.to_string(), Some("the app crashed")),
+            (format!("{READY}; {failed}"), Some("the app crashed")),
+            (format!("{READY}; exit 3"), Some("reloader ended")),
+            (format!("{READY}; {quit}"), None),
+            // While it's asked for something.
+            (format!("{READY}; read -r ask; {failed}"), Some("the app crashed")),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut run = xcode_run(&script, dir.path());
+            if script.contains("read -r") {
+                assert_eq!(run.settled().await, State::Ready);
+                assert!(run.reload().1.await.is_err(), "the run's state says how it ended");
+            }
+            match (run.until(|state| state.phase() == Phase::Over).await, reason) {
+                (State::Failed { reason: said, .. }, Some(reason)) => assert!(said.contains(reason), "{said}"),
+                (State::Stopped, None) => {}
+                (state, _) => panic!("{script}: {state:?}"),
+            }
+            assert_eq!(read(dir.path(), "order"), "stop\n", "whichever it is");
+            assert_eq!(run.alive(), []);
+        }
     }
 }

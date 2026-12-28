@@ -1016,6 +1016,33 @@ once_per = "mac"                            # one at a time on this Mac; unset: 
 timeout = "20m"                             # for each step; unset: 10m
 ```
 
+A Mac app needs no commands: name its Xcode project and scheme, and Piton builds it, opens it, and shows each change as the
+agent saves it.
+
+```toml
+[app_runs.mac]
+xcode = { project = "Desktop.xcodeproj", scheme = "Desktop" }   # or an .xcworkspace
+seed = 'scripts/seed.sh "$PITON_SEED"'                          # the other keys work as above
+```
+
+- **`xcode`** stands in for `start`, `ready`, `reload`, `url`, and `app`. It also takes `configuration` (unset: `Debug`) and
+  `arguments`, more arguments for `xcodebuild` (`["-allowProvisioningUpdates"]`). Your project's code and settings don't
+  change: what Piton needs is on the build's command line, and it builds into `.build/piton-app-runs/` in the checkout, which
+  Git ignores by itself.
+- **A saved change shows in under a second** when it's in the body of a SwiftUI view that's on screen, or in what that view
+  calls of its own. The app keeps its state.
+- **Any other change is built, and the app opened again,** once saving pauses: a new file or property, AppKit code, a view
+  that isn't on screen. Code that doesn't compile leaves the app as it was. The App Runs widget says which happened and why.
+- **It doesn't take your focus.** The app opens behind the one you're in, and opens again in front only when it was in front.
+- **It always runs on the host,** so a start asks you (below). Quitting the app stops the run.
+- **Images, other resources, and the project itself** aren't followed: the agent's `reload_app_run` builds them.
+- **An app with the App Sandbox** works, but each change is built: the App Sandbox keeps hot reload out. When such an app
+  ends, Piton can't tell whether you quit it or it crashed, so the run shows as failed and says so.
+- It needs Xcode, not only its command line tools. Hot reload uses private parts of SwiftUI: when an update of macOS or Xcode
+  changes them, every change is built instead.
+
+The keys that describe a run:
+
 - **`ready`** says how Piton tells that the app is ready: `"url"` (its `url` answers; the default when there is one),
   `"exit"` (`start` finished, and what it launched keeps running; the default otherwise, and it needs `stop`), or
   `{ output = "Listening" }` (`start` printed the text).

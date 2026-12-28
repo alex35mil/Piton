@@ -216,11 +216,7 @@ piton="{{config_root}}/cli/target/debug/piton"
 # is started from.
 piton=$(bash scripts/signed-copy.sh)
 trap 'rm -rf "$(dirname "$piton")"' EXIT
-seed=()
-if [ -n "${usage_seed:-}" ]; then
-  seed=(--seed "$usage_seed")
-  "$piton" dev check "$usage_seed"
-fi
+[ -z "${usage_seed:-}" ] || "$piton" dev check "$usage_seed"
 # Its output only when it fails: a worker's build folder is a clone, and Xcode warns about each file of the original's.
 log=apps/.build/dev-app.log
 mkdir -p apps/.build
@@ -233,14 +229,28 @@ xcodebuild -project apps/Piton.xcodeproj -scheme 'Piton Dev macOS' -configuratio
   echo "error: Piton Dev didn't build; the whole log is $log" >&2
   exit 1
 }
-# The app first: it keeps its unsent work in the folder the new instance replaces.
-bash scripts/quit-dev-app.sh
-"$piton" dev up ${seed[@]+"${seed[@]}"}
+bash scripts/dev-daemon.sh "$piton" "${usage_seed:-}"
 app="apps/.build/xcode/Build/Products/Debug/Piton Dev.app"
 # An incremental build leaves the bundle's date as it was, so macOS would keep showing an icon that has changed.
 touch "$app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 if [ "${usage_onboarding:-false}" = true ]; then open "$app" --args --onboarding; else open "$app"; fi
+'''
+
+[tasks."dev:daemon"]
+description = "Run this checkout's daemon as the dev instance, without the app: for an app run that builds the app (host only)"
+depends = ["cli:build"]
+usage = '''
+flag "--seed <seed>" help="What it starts with, as `mise run dev` takes it"
+'''
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+piton="{{config_root}}/cli/target/debug/piton"
+[ "$("$piton" sandbox inside)" != true ] || { echo "error: the dev instance is host-only" >&2; exit 1; }
+piton=$(bash scripts/signed-copy.sh)
+trap 'rm -rf "$(dirname "$piton")"' EXIT
+bash scripts/dev-daemon.sh "$piton" "${usage_seed:-}"
 '''
 
 [tasks."dev:stop"]

@@ -68,6 +68,7 @@ import Testing
     #expect(context.problems.first?.role == "forge")
     #expect(context.appRuns.map(\.name) == ["web", "dev"])
     let (web, dev) = (context.appRuns[0], context.appRuns[1])
+    #expect(web.update?.outcome == .reloaded(views: ["Card", "Row"]) && dev.update == nil)
     #expect(web.state == .ready && web.address == "http://localhost:5173" && !web.host)
     #expect(dev.state == .failed(step: .start, reason: "its command ended with exit code 1") && dev.output != nil)
     let phone = Endpoint.remote(url: try #require(URL(string: "ws://mac:7357")))

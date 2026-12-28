@@ -19,7 +19,9 @@ every new file.
   agent's stop, `state/processes.rs` the table), `app_runs` (a project's app running from one checkout: its state machine, the
   task that drives it, its output, and who holds a place; the definition is `config/model/tables/app_runs.rs`,
   `daemon/app_runs.rs` the operations, `agent/app_runs.rs` the agent's requests and the question, `session/task/app_runs.rs`
-  where a run's commands run, `state/app_runs.rs` the tables), `notifications` (what the user's devices are told: what happened and its text, who is
+  where a run's commands run, `state/app_runs.rs` the tables), `xcode_app` (an app built from its Xcode project and kept running
+  with its sources' changes: the reloader, a process of an app run that `commands` starts, never the daemon; `app_runs/xcode.rs`
+  is the daemon's side of it), `notifications` (what the user's devices are told: what happened and its text, who is
   looking at which session, what's held until it's clear whether they saw it, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the
   default models and the profiles in `models.rs`, over the config type that owns the text

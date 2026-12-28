@@ -721,6 +721,15 @@ pub struct Started {
 
 /// Starts `spec`'s command where its runtime says, in a session of its own. Its timeout is the caller's.
 pub fn start(spec: &RunSpec<'_>) -> Result<Started, String> {
+    begin(spec, Stdio::null())
+}
+
+/// [`start`], with an input the caller writes to: the child's `stdin`.
+pub fn start_with_input(spec: &RunSpec<'_>) -> Result<Started, String> {
+    begin(spec, Stdio::piped())
+}
+
+fn begin(spec: &RunSpec<'_>, input: Stdio) -> Result<Started, String> {
     let mut command = match spec.runtime {
         Runtime::Session(policy) | Runtime::Widened { policy, .. } => sandboxed(spec, policy)?,
         // No helper and no policy: the shell or program itself, with the environment the daemon chose for a host run.
@@ -734,7 +743,7 @@ pub fn start(spec: &RunSpec<'_>) -> Result<Started, String> {
     let program = command.as_std().get_program().to_string_lossy().into_owned();
     command
         .current_dir(spec.cwd)
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
