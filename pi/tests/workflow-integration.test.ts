@@ -42,6 +42,7 @@ const renderEntityProviderBody = (ctx: { cwd: string }, input: Parameters<typeof
 import { verifyMarkdownProjection } from "../workflows/extensions/integrations/publication/projection.ts"
 import { initializeEntity, initializeLocalTask } from "../workflows/extensions/init/entity.ts"
 import { relations, setSessionGates } from "../extensions/__lib/agent.ts"
+import { setNewsReporter } from "../workflows/extensions/__lib/user-news.ts"
 import { setWaitReporter, type UserWait } from "../workflows/extensions/__lib/user-wait.ts"
 import { type EntityStatus, readEntityStatus, startEntity } from "../workflows/extensions/__lib/entity.ts"
 import { fakeDaemon, writeEntityStatus } from "./fake-daemon.ts"
@@ -1007,6 +1008,17 @@ describe("workflow integration configuration", () => {
                 },
             })
             assert.equal(await step({ ...lifecycle, lifecycle: "inProgress" }, "afterDone"), undefined)
+            // Done, and only Done, tells the user that the Epic is finished.
+            let told = 0
+            setNewsReporter(async () => void told++)
+            try {
+                await step({ ...lifecycle, lifecycle: "inReview" }, "mutation")
+                assert.equal(told, 0)
+                await step(lifecycle, "mutation")
+                assert.equal(told, 1)
+            } finally {
+                setNewsReporter(undefined)
+            }
             assert.equal(
                 await step({ operation: "priorityMutation", entityDir: epicDir, priority: "Low" }, "afterDone"),
                 undefined,

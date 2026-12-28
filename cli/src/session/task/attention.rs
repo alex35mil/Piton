@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     daemon::Attention,
     notifications::{Asked, RunEnd, Trigger},
-    session::{question::Shown, user_request::UserRequest},
+    session::{question::Shown, user_news::UserNews, user_request::UserRequest},
 };
 
 /// How long a settled run waits before it's told. A message handed over as the run settles starts the next one a moment
@@ -19,6 +19,8 @@ pub(super) struct Runs {
     by_user: bool,
     /// Why the run going on ends needing the user, when it said so.
     pub(super) request: Option<UserRequest>,
+    /// What the user should hear when it ends, though nothing is needed from them.
+    pub(super) news: Option<UserNews>,
     /// The one that settled, and when it's told unless another starts first.
     settled: Option<(Instant, view::EndedRun)>,
 }
@@ -31,14 +33,17 @@ impl Runs {
 }
 
 impl SessionTask {
-    /// The user sent something: the run that answers it is theirs, and what they were needed for is answered.
+    /// The user sent something: the run that answers it is theirs and told as such, and what they were needed for is
+    /// answered.
     pub(super) fn run_by_user(&mut self) {
         self.runs.by_user = true;
         self.runs.request = None;
+        self.runs.news = None;
     }
 
     /// Follows pi's record `kind`: a run that starts continues the one that just settled, so that one isn't told, and
-    /// what it needed goes. (A retry starts the agent again with nothing settled: its request stays.)
+    /// what it needed goes. Its news stays: it's still true, and told when this one ends. (A retry starts the agent again
+    /// with nothing settled: its request stays.)
     pub(super) fn follow_runs(&mut self, kind: &str) {
         if kind == "agent_start" && self.runs.settled.take().is_some() {
             self.runs.request = None;
@@ -59,6 +64,7 @@ impl SessionTask {
             error: ended.closing.error,
             by_user: std::mem::take(&mut self.runs.by_user),
             request: self.runs.request.take(),
+            news: self.runs.news.take(),
         };
         self.tell(Attention::Happened(Trigger::Settled(end)));
     }

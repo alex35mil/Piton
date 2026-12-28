@@ -64,6 +64,7 @@ import {
 import { GitHubPhaseInputSchema, GitHubPhaseInputValidator, githubPhaseFacts } from "./tracker/github/phase-evidence.js"
 import { type McpToolResolver, planLifecycleMutation, planPriorityMutation, trackerItem } from "./tracker-fields.js"
 import { decideGate, type GateOutcome, labelMark } from "./gate.js"
+import { tellFinished } from "../__lib/user-news.js"
 import { goOn, type UserWait, waitForUser } from "../__lib/user-wait.js"
 import { DeliveryGateSchema } from "../__lib/domain.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
@@ -1151,6 +1152,8 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
                 "mutation" in write
                     ? await reportItemState(entityPath(cwd, entity!), entity!.status, { lifecycle: input.lifecycle })
                     : {}
+            // Both ways a parent completes end here: with an umbrella branch after its merge, without one at once.
+            if ("mutation" in write && input.lifecycle === "done") await tellFinished(entity!.status.entity)
             return { ...base(input.operation), ...write, ...kept }
         }
         case "priorityMutation":

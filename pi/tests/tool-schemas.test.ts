@@ -20,6 +20,7 @@ import { WORKER_TOOLS } from "../extensions/__lib/workers.ts"
 import { registerPickVariantTool } from "../extensions/previews/pick.ts"
 import { registerShowMockupTool, SHOW_MOCKUP_TOOL } from "../extensions/previews/show.ts"
 import { registerStopProcessTool, STOP_PROCESS_TOOL } from "../extensions/processes/index.ts"
+import { registerUserNewsTool, USER_NEWS_TOOL } from "../extensions/user-news/index.ts"
 import { registerUserRequestTool, USER_REQUEST_TOOL } from "../extensions/user-request/index.ts"
 import { MESSAGE_TOOLS, registerMessageTools } from "../extensions/messages/index.ts"
 import { registerSubscriptionTools, SUBSCRIPTION_TOOLS, Subscriptions } from "../extensions/messages/subscriptions.ts"
@@ -57,6 +58,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerAppRunTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerAskTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserRequestTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerUserNewsTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     appControl(pi, "darwin")
     registerSubscriptionTools(
         pi,
@@ -115,6 +117,7 @@ describe("every registered tool's schema", () => {
             ...MESSAGE_TOOLS,
             ...SUBSCRIPTION_TOOLS,
             USER_REQUEST_TOOL,
+            USER_NEWS_TOOL,
             ASK_TOOL,
             STOP_PROCESS_TOOL,
             SHOW_MOCKUP_TOOL,

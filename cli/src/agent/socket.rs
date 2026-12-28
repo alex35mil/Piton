@@ -281,6 +281,9 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         Authorized::UserRequest { session, op } => {
             send(&mut write, &super::user_request::serve(&daemon, session, op)).await;
         }
+        Authorized::UserNews { session, news } => {
+            send(&mut write, &super::user_news::serve(&daemon, session, news)).await;
+        }
         Authorized::ProcessStop { session, pid } => {
             send(&mut write, &super::processes::stop(&daemon, session, pid).await).await;
         }

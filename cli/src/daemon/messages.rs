@@ -12,8 +12,8 @@ use crate::{
     chat::{ChatScope, Place},
     messages::{
         self, Address, Admission, AgentAddress, Batch, Child, ChildFound, ChildItem, ChildKind, ChildSession, Delivery,
-        DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, Moment, NewMessage, ParentFound, Recipient,
-        Sender,
+        DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, Moment, NewMessage, ParentFound, Reader,
+        Recipient, Sender,
         agents::{AgentEntry, AgentKind, AgentState},
         events::{ChildEvent, Subscribable, Subscriptions},
     },
@@ -575,7 +575,11 @@ impl Daemon {
             .into_iter()
             .filter(|m| m.delivery == Delivery::Waiting)
             .collect();
-        let batch = Batch::at(moment, &waiting)?;
+        let reader = match self.is_parent_chat(recipient) {
+            true => Reader::ParentChat,
+            false => Reader::Other,
+        };
+        let batch = Batch::at(moment, reader, &waiting)?;
         for id in &batch.ids {
             self.message_event(*id, DeliveryEvent::HandOver);
         }
@@ -703,16 +707,25 @@ impl Daemon {
     /// The Epic's or parent Task's chat that manages session `key`: its parent, which hears its events. None for a
     /// session with no parent.
     pub(super) fn managing_chat(&self, key: SessionKey) -> Option<crate::chat::ChatId> {
-        let chat = match self.parent_of(key) {
-            Ok(Recipient::Chat { chat }) => chat,
-            Ok(Recipient::Session { .. }) | Err(_) => return None,
+        let parent = self.parent_of(key).ok()?;
+        match parent {
+            Recipient::Chat { chat } => self.is_parent_chat(parent).then_some(chat),
+            Recipient::Session { .. } => None,
+        }
+    }
+
+    /// Whether `recipient` is an Epic's or a parent Task's chat.
+    pub(super) fn is_parent_chat(&self, recipient: Recipient) -> bool {
+        let chat = match recipient {
+            Recipient::Chat { chat } => chat,
+            Recipient::Session { .. } => return false,
         };
         match self.chat(chat).map(|c| c.scope) {
-            Ok(ChatScope::Parent { .. }) => Some(chat),
-            Ok(ChatScope::App | ChatScope::Project { .. }) => None,
+            Ok(ChatScope::Parent { .. }) => true,
+            Ok(ChatScope::App | ChatScope::Project { .. }) => false,
             Err(e) => {
-                crate::log!("chat {chat}: can't tell what it is for a notice: {e}");
-                None
+                crate::log!("chat {chat}: can't tell whether it's a parent's: {e}");
+                false
             }
         }
     }

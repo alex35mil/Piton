@@ -732,6 +732,8 @@ told when is in docs/design.md, "Notifications").
   for any other question. Yes allows what was asked, once where that's offered: for a change or a save it writes
   the files the notification names. It never saves a rule or a sandbox entry. To deny, go to the chat, where you can say why. When the question times out or is answered elsewhere, its notification goes, and a late Yes
   does nothing.
+- **An Epic's or a parent Task's chat** notifies you when all its work is finished, when it needs you, and when its agent has
+  important news. While it only handles its Tasks' messages, it's marked unread and notifies no device.
 - **Unread sessions** have a red bell in the session list, with push off too: one finished, asked something,
   failed, or couldn't start, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
   **Mark as Unread** (a session's or chat's menu, ⌘K, a swipe from its leading edge on touch, or a shortcut you bind to

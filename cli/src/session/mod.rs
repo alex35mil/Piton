@@ -34,6 +34,7 @@ pub mod started_by;
 mod task;
 mod tool_call;
 mod tool_view;
+pub mod user_news;
 pub mod user_request;
 mod view;
 
@@ -334,6 +335,8 @@ pub enum SessionCmd {
     Processes(ProcessNews),
     /// Why the run ends needing the user, or that it doesn't after all.
     UserRequest(Option<user_request::UserRequest>),
+    /// Something the user hears when the run ends, that needs nothing from them.
+    UserNews(user_news::UserNews),
     /// The account's rate limits changed: the task sends watchers the context when it changed.
     ContextLimits(Option<context::LimitsUse>),
     /// `[workspace.widgets.context.zones]` changed: the context window's use is zoned by these from now on.
