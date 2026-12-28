@@ -40,11 +40,6 @@ public func changedType(_ type: UnsafeRawPointer) -> Int32 {
     return Int32(index ?? -1)
 }
 
-/// What an erased body returns.
-@_cdecl("piton_value_type") public func valueType() -> UnsafeRawPointer {
-    unsafeBitCast(DebugReplaceableView.self as Any.Type, to: UnsafeRawPointer.self)
-}
-
 @MainActor private func viewGraph(in value: Any, depth: Int) -> AnyObject? {
     if String(describing: type(of: value)) == "ViewGraph" { return value as AnyObject }
     guard depth > 0 else { return nil }

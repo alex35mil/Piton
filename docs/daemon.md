@@ -1038,6 +1038,7 @@ seed = 'scripts/seed.sh "$PITON_SEED"'                          # the other keys
 - **Images, other resources, and the project itself** aren't followed: the agent's `reload_app_run` builds them.
 - **An app with the App Sandbox** works, but each change is built: the App Sandbox keeps hot reload out. When such an app
   ends, Piton can't tell whether you quit it or it crashed, so the run shows as failed and says so.
+- **An API newer than the oldest macOS your app supports** isn't reported here: your project's own builds do that.
 - It needs Xcode, not only its command line tools. Hot reload uses private parts of SwiftUI: when an update of macOS or Xcode
   changes them, every change is built instead.
 

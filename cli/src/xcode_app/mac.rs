@@ -82,7 +82,7 @@ impl MacApp {
             .await
             .unwrap_or_default();
         let info = checked(Command::new("lsappinfo").args(["info", "-only", "pid", front.trim()])).await;
-        info.is_ok_and(|info| info.trim().rsplit('=').next() == Some(&self.pid.to_string()))
+        info.is_ok_and(|info| pid_in(&info) == Some(self.pid))
     }
 
     /// Quits it, through the loader when that's in it, and waits until it's gone.
@@ -124,6 +124,14 @@ pub async fn is_sandboxed(bundle: &Path) -> bool {
     entitlements.is_ok_and(|entitlements| has_app_sandbox(&entitlements))
 }
 
+/// The pid in what `lsappinfo` says: `"pid"=425`, or `pid = 425 …` among other things.
+fn pid_in(info: &str) -> Option<i32> {
+    let (_, after) = info.split_once("pid")?;
+    let digits = after.trim_start_matches(['"', '=', ' ']);
+    let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+    digits[..end].parse().ok()
+}
+
 fn has_app_sandbox(entitlements: &str) -> bool {
     entitlements
         .split_once("<key>com.apple.security.app-sandbox</key>")
@@ -144,6 +152,13 @@ async fn running(executable: &Path) -> Result<Vec<i32>, Failed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_front_app_s_pid() {
+        assert_eq!(pid_in("\"pid\"=425\n"), Some(425));
+        assert_eq!(pid_in("[ NULL ]\n    pid = 425 !cgsConnection !signalled"), Some(425));
+        assert_eq!(pid_in(""), None);
+    }
 
     #[test]
     fn the_app_sandbox_is_in_the_entitlements() {

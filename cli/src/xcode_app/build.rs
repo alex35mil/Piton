@@ -39,6 +39,23 @@ pub enum BuildError {
 pub struct Product {
     pub bundle: PathBuf,
     pub executable: PathBuf,
+    /// The oldest macOS the project builds it for.
+    oldest_system: Option<String>,
+}
+
+impl Product {
+    /// What a replaceable `some View` is erased to is the first of SwiftUI's two erasers the oldest system has. On macOS 26
+    /// and later that's one that crashes in a `List` whose rows are views of the project's own (Xcode 27.1). Built for an
+    /// older system, it's `AnyView`. The app runs on this Mac either way, so what's newer than that is there.
+    fn erases_to_any_view(&self) -> bool {
+        let major = self
+            .oldest_system
+            .as_deref()
+            .and_then(|system| system.split('.').next());
+        major
+            .and_then(|major| major.parse::<u32>().ok())
+            .is_some_and(|major| major < 26)
+    }
 }
 
 pub struct Builder {
@@ -77,7 +94,7 @@ impl Builder {
         self.folder.join("modules.json")
     }
 
-    fn xcodebuild(&self) -> Command {
+    fn xcodebuild(&self, system: System) -> Command {
         let kind = match self.app.project.trim_end_matches('/').ends_with(".xcworkspace") {
             true => "-workspace",
             false => "-project",
@@ -88,6 +105,13 @@ impl Builder {
             // Sandboxes don't nest, and this one already confines the compiler.
             swift.push_str(" -disable-sandbox");
         }
+        let older = match system {
+            System::Project => None,
+            System::Older => {
+                swift.push_str(" -Xfrontend -disable-availability-checking");
+                Some("MACOSX_DEPLOYMENT_TARGET=15.0")
+            }
+        };
         let mut command = Command::new("/usr/bin/xcodebuild");
         command
             .current_dir(&self.checkout)
@@ -105,13 +129,14 @@ impl Builder {
                 "COMPILER_INDEX_STORE_ENABLE=NO",
                 &format!("OTHER_SWIFT_FLAGS={swift}"),
                 "OTHER_LDFLAGS=$(inherited) -Xlinker -export_dynamic",
-            ]);
+            ])
+            .args(older);
         command
     }
 
     /// What the scheme builds.
     pub async fn product(&self) -> Result<Product, BuildError> {
-        let settings = checked(self.xcodebuild().args(["-showBuildSettings", "-json"])).await?;
+        let settings = checked(self.xcodebuild(System::Project).args(["-showBuildSettings", "-json"])).await?;
         product(&settings, &self.app.scheme).ok_or_else(|| BuildError::NoApp {
             project: self.app.project.clone(),
         })
@@ -119,7 +144,11 @@ impl Builder {
 
     /// Builds the app, and returns its modules.
     pub async fn build(&self, product: &Product) -> Result<Modules, BuildError> {
-        let modules = self.build_once().await?;
+        let system = match product.erases_to_any_view() {
+            true => System::Project,
+            false => System::Older,
+        };
+        let modules = self.build_once(system).await?;
         let products = product.bundle.parent().unwrap_or(&self.folder);
         if modules.missing(products).is_empty() {
             return Ok(modules);
@@ -127,17 +156,17 @@ impl Builder {
         eprintln!("[piton] an earlier build was cut short: building from nothing");
         std::fs::remove_dir_all(self.derived())?;
         let _ = std::fs::remove_file(self.modules_file());
-        let mut modules = self.build_once().await?;
+        let mut modules = self.build_once(system).await?;
         modules.give_up_on(modules.missing(products));
         modules.save(&self.modules_file())?;
         Ok(modules)
     }
 
-    async fn build_once(&self) -> Result<Modules, BuildError> {
+    async fn build_once(&self, system: System) -> Result<Modules, BuildError> {
         let log = self.folder.join("build.log");
         let printed = std::fs::File::create(&log)?;
         let status = self
-            .xcodebuild()
+            .xcodebuild(system)
             .arg("build")
             .stdin(Stdio::null())
             .stdout(printed.try_clone()?)
@@ -155,6 +184,14 @@ impl Builder {
             false => Err(BuildError::Refused(errors(&log, &self.checkout))),
         }
     }
+}
+
+/// The oldest system the app is built for ([`Product::erases_to_any_view`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum System {
+    /// As the project says.
+    Project,
+    Older,
 }
 
 fn arch() -> &'static str {
@@ -179,6 +216,7 @@ fn product(settings: &str, scheme: &str) -> Option<Product> {
         full_product_name: Option<String>,
         executable_path: Option<String>,
         product_type: Option<String>,
+        macosx_deployment_target: Option<String>,
     }
     // Notes may come before it.
     let json = settings.get(settings.find("[\n").or_else(|| settings.find('['))?..)?;
@@ -191,6 +229,7 @@ fn product(settings: &str, scheme: &str) -> Option<Product> {
             let product = Product {
                 bundle: folder.join(settings.full_product_name?),
                 executable: folder.join(settings.executable_path?),
+                oldest_system: settings.macosx_deployment_target,
             };
             Some((target, product))
         })
@@ -277,6 +316,20 @@ mod tests {
             Path::new("/d/Helper.app/Contents/MacOS/Helper")
         );
         assert_eq!(product(&settings(&[target("Kit", "framework")]), "Kit"), None);
+    }
+
+    #[test]
+    fn an_app_for_new_systems_only_is_built_for_an_older_one() {
+        let erases = |oldest_system: Option<&str>| {
+            let product = Product {
+                bundle: "/d/A.app".into(),
+                executable: "/d/A.app/Contents/MacOS/A".into(),
+                oldest_system: oldest_system.map(str::to_string),
+            };
+            product.erases_to_any_view()
+        };
+        assert!(erases(Some("14.0")) && erases(Some("15")));
+        assert!(!erases(Some("26.0")) && !erases(Some("27.1")) && !erases(None));
     }
 
     #[test]

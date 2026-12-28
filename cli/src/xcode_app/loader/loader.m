@@ -25,7 +25,6 @@ typedef SWIFT bool (*Visit)(Attribute, SELF const void *);
 
 // graph.swift
 extern int32_t piton_changed_type(const void *type);
-extern const void *piton_value_type(void);
 extern char *piton_redraw(const char *types);
 
 static struct {
@@ -52,15 +51,6 @@ static SWIFT bool visit(Attribute attribute, SELF const void *context) {
     return false;
 }
 
-/// The class of what a body last returned (DebugReplaceableView's one field is its storage, generic over the view).
-static const void *returned(Attribute body) {
-    if (walk.info(body).type[1] != piton_value_type()) return NULL;  // Its type is written out: it can't change.
-    struct Value { const void *const *const *value; uint32_t flags; };
-    struct Value (*get)(Attribute, uint32_t, const void *) = dlsym(RTLD_DEFAULT, "AGGraphGetValue");
-    const void *const *const *value = get(body, 0, piton_value_type()).value;
-    return value && *value ? **value : NULL;
-}
-
 /// Runs the bodies of the changed types again in one hosting view's graph, and adds how many of each to `counts`. False
 /// when something private is missing.
 bool piton_redraw_graph(void *viewGraph, int32_t *counts) {
@@ -71,11 +61,10 @@ bool piton_redraw_graph(void *viewGraph, int32_t *counts) {
     // All of it holds SwiftUI's update lock, through the host's UpdateGroup: GraphHost's first stored field.
     SWIFT void (*begin)(SELF void *) = dlsym(RTLD_DEFAULT, "$s7SwiftUI11UpdateGroupC5beginyyF");
     SWIFT void (*end)(SELF void *) = dlsym(RTLD_DEFAULT, "$s7SwiftUI11UpdateGroupC3endyyF");
-    SWIFT void (*uninstantiate)(SELF void *) = dlsym(RTLD_DEFAULT, "$s7SwiftUI9GraphHostC13uninstantiateyyF");
+    struct Value { const void *value; uint32_t flags; };
+    struct Value (*get)(Attribute, uint32_t, const void *) = dlsym(RTLD_DEFAULT, "AGGraphGetValue");
     walk.info = dlsym(RTLD_DEFAULT, "AGGraphGetAttributeInfo");
-    if (!root || !apply || !invalidate || !search || !begin || !end || !uninstantiate || !walk.info
-        || !dlsym(RTLD_DEFAULT, "AGGraphGetValue"))
-        return false;
+    if (!root || !apply || !invalidate || !search || !begin || !end || !get || !walk.info) return false;
     void *subgraph = root(viewGraph);
     if (!subgraph) return true;
     walk.found = [NSMutableData data];
@@ -90,17 +79,14 @@ bool piton_redraw_graph(void *viewGraph, int32_t *counts) {
     const Attribute *bodies = walk.found.bytes;
     NSUInteger count = walk.found.length / sizeof(Attribute);
     if (!count) return true;
-    // SwiftUI crashes when a body on screen returns another type: its old child updates before what would replace it. So
-    // each body runs here first, and when its type changed, this hosting view's graph is built again from its root view.
+    // Asking for its value runs a body now, so one that's counted did run. It may return another type than before: it's
+    // erased to AnyView (build.rs), which is made for that.
     void *group = ((void **)viewGraph)[2];
     begin(group);
-    bool rebuild = false;
     for (NSUInteger i = 0; i < count; i++) {
-        const void *before = returned(bodies[i]);
         invalidate(bodies[i]);
-        if (returned(bodies[i]) != before) rebuild = true;
+        get(bodies[i], 0, walk.info(bodies[i]).type[1]);
     }
-    if (rebuild) uninstantiate(viewGraph);
     end(group);
     return true;
 }
@@ -156,6 +142,8 @@ __attribute__((constructor)) static void start(void) {
     if (!folder) return;
     live = @(folder);
     pid_t reloader = atoi(getenv("PITON_RELOADER") ?: "0");
+    // What the app prints goes to a file: each line as it's printed, as in a terminal.
+    setvbuf(stdout, NULL, _IOLBF, 0);
     // Only this process: a program the app starts would load this too.
     unsetenv("DYLD_INSERT_LIBRARIES");
     unsetenv("PITON_LIVE");

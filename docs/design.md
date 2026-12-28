@@ -4559,7 +4559,9 @@ daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows not
   closes it quits the app and ends, so a killed daemon leaves no app; and the library in the app quits it when the reloader
   is gone.
   - *Build:* `xcodebuild` with every function replaceable, opaque types erased, and no hardened runtime, all on its command
-    line. Each module's files and compiler arguments come from the build's log, and are kept beside the products, since Xcode
+    line. An app for macOS 26 or later only is built for macOS 15, with availability checks off: `some View` is then erased to
+    `AnyView`. SwiftUI's newer eraser, `DebugReplaceableView`, crashes at launch in a `List` over data whose rows are views of
+    the project's own (Xcode 27.1, macOS 27.0.1). The project's own builds still check availability. Each module's files and compiler arguments come from the build's log, and are kept beside the products, since Xcode
     logs a module only when it compiles it.
   - *Hot reload:* the changed file and the version the app runs are compared by their syntax trees (`plan.rs`). When only
     bodies of computed properties and methods differ, in types that aren't classes, generic, or nested, they're compiled

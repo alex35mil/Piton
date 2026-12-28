@@ -136,6 +136,8 @@ async fn object(compiler: &Compiler, folder: &Path, name: String, part: &Part<'_
     compile
         .args(["-emit-object", "-parse-as-library", "-Onone", "-module-name", &name])
         .args(&part.module.arguments)
+        // As the app is built: it may be for an older system than its code needs (`build.rs`).
+        .args(["-Xfrontend", "-disable-availability-checking"])
         // Without it, a changed `some View` would have another type than the app's.
         .args(["-enable-experimental-feature", "OpaqueTypeErasure"])
         .args(["-Xfrontend", "-enable-private-imports", "-module-cache-path"])
