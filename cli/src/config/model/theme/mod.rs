@@ -162,6 +162,8 @@ appearance = "light"
 "color.text.secondary" = "{color.ink} @ 0.66"
 "color.text.tertiary" = "{color.ink} @ 0.61"
 "field.focused.border.color" = "{color.accent.fg}"
+# On its own tint the accent falls below 4.5:1: a deeper one for the chosen segment's title.
+"segmented.selected.text.color" = "darken({color.accent.fg}, 7%)"
 "color.accent.on-fill" = "#FFFFFF"
 "color.success.on-fill" = "#FFFFFF"
 "color.info.on-fill" = "#FFFFFF"
