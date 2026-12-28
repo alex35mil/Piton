@@ -73,9 +73,10 @@ struct PreviewPanelModelTests {
         host.previews = .success([preview(1)])
         model.retry()
         try await settled(model, shows("1.0"))
-        model.focused = true
+        var left = 0
+        model.pageLeft = { left += 1 }
         model.pageFailed("it stopped")
-        #expect(!model.focused, "there's no page to have the keys")
+        #expect(left == 1 && !model.hasMockup, "there's no page to have the keys")
         model.retry()
         try await settled(model, shows("1.0"))
         #expect(host.asked.count == 2)
@@ -190,7 +191,7 @@ struct PreviewPanelModelTests {
         try following(actions) { actions.store.sessions = [try showing(1)] }
         let opened = try #require(actions.reviewPanel)
         #expect(opened.panel.state == .loading(.revision(PreviewRevisionRef(preview: 1, revision: 1))))
-        #expect(!actions.reviewPanelCovers && actions.promptHasKeys && !opened.focused, "the keyboard stays")
+        #expect(!actions.reviewPanelCovers && actions.promptHasKeys && !actions.mockupFocused, "the keyboard stays")
         #expect(actions.path.last == .prompt)
         // An open one stays on what it shows.
         opened.change { $0.loaded([preview(1)]) }
@@ -254,9 +255,9 @@ struct PreviewPanelModelTests {
         let send = KeyChord(.return, [.command])
         let actions = try window()
         #expect(actions.press(send) == .passThrough)
-        actions.reviewPanel?.focused = true
+        actions.focus(.mockup)
         #expect(actions.press(send) == .run(.reviewPanel(.sendComments)))
-        actions.reviewPanel?.focused = false
+        actions.focus(.prompt)
         #expect(actions.press(send) == .passThrough)
         _ = actions.press(wholeWindow)
         #expect(actions.press(send) == .run(.reviewPanel(.sendComments)))
@@ -279,8 +280,7 @@ struct PreviewPanelModelTests {
     /// app's.
     @Test func theFocusedMockupTakesWhatsTyped() async throws {
         let actions = try window()
-        let model = try #require(actions.reviewPanel)
-        model.focused = true
+        actions.focus(.mockup)
         #expect(actions.path == KeymapContext.focusedReviewPanel.path && !actions.promptHasKeys)
         #expect(actions.typingBox == nil)
         for chord in [KeyChord(.a), KeyChord(.return), KeyChord(.escape)] {
@@ -297,7 +297,7 @@ struct PreviewPanelModelTests {
         #expect(actions.path.contains(.floatingPanel) && !actions.path.contains(.reviewPanel))
         actions.modals.remove(modal)
         actions.closeFloating()
-        model.focused = false
+        actions.focus(.prompt)
         #expect(actions.promptHasKeys, "the prompt box has the focus back")
     }
 

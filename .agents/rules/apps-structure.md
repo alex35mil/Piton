@@ -25,6 +25,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     A question as the user answers it (its rows, steps, and highlighted row) is `Sessions/OpenQuestion`,
     over what's filled in, `Sessions/QuestionForm`; PitonUI's `Session/QuestionCard` draws every question, with
     `QuestionCardModel` (its keys, timing, and sending), `QuestionContent`, and `QuestionRows`.
+  - `Keyboard/` also has the areas the focus moves between by direction, and which is nearest (`FocusArea`).
   - `Search/`: Find in a conversation (`ConversationFind`: what's looked for, the matches, and the current one), where a search's
     matches are in a text (`TextMatcher`), and a search's results by session (`SearchGroups`).
   - `Previews/`: what a session's Review Panel shows and its moves (`PreviewPanel`), the sizes a page is looked at in
@@ -47,7 +48,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own. What the
     window's detail and the floating panel show is one type (`SessionScreen`, `Actions/ActionHandler.swift`), and opening
     one is the handler's; the panel's view is `Session/FloatingPanel`. What the actions open over the screen in front
-    (menus, dialogs, pickers) is `Actions/WindowOverlays`.
+    (menus, dialogs, pickers) is `Actions/WindowOverlays`. Which area has the focus is the handler's; a view becomes one by
+    `.focusArea(_:)` (`Actions/FocusAreas`, with an area's plain keys).
   - `Search/`: the find bar over a conversation (`FindBar`, with `FindBarModel`: asking the host, and what the list marks)
     and the view over the window that searches every session (`SearchBrowser`, with its model). Marking a text view's matches is the text component's
     (`Components/MatchMarks`).

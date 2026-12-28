@@ -96,6 +96,7 @@ struct NewSessionView: View {
             .padding(.horizontal)
             .inConversationColumn()
             .padding(.vertical, theme.space.s)
+            .focusArea(.prompt, outlined: false)
         }
         .task { workers = (try? await store.projectWorkers(project)) ?? [] }
         // Sent as it opens (a tracker item's Start): the same submit the user would make, so a failure leaves the text

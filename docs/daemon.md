@@ -360,7 +360,7 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, `find` beside `prompt` (while the find bar is open or a search result's words are marked, wherever the focus is: its bindings win over the prompt box's) with `find_bar` inside it (while the bar's field has the focus), and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `review_panel` (while the Review Panel shows: beside the conversation, the conversation's and the prompt box's bindings win over its own) with `focused_review_panel` inside it (while the keys are the panel's: it covers the window, its mockup has the focus, or a comment is chosen or written), `search` (the search of every session, with its conversation's bindings inside it), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+inside that, `find` beside `prompt` (while the find bar is open or a search result's words are marked, wherever the focus is: its bindings win over the prompt box's) with `find_bar` inside it (while the bar's field has the focus), and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `review_panel` (while the Review Panel shows: beside the conversation, the conversation's and the prompt box's bindings win over its own) with `focused_review_panel` inside it (while the keys are the panel's: it covers the window, its mockup or its comments have the focus, or a comment is chosen or written), `search` (the search of every session, with its conversation's bindings inside it), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
 `tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_panel` (while the floating panel is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
@@ -397,8 +397,9 @@ defaults:
   `switch_session` (⌘T: with the floating panel open, it switches what the panel shows), `search_sessions` (⇧⌘F: the messages of every session and chat, running or not, in every
   project, in a view over the window), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
   (⇧⌘G, but in a prompt box, where it opens the gates unless matches are marked), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
-  them), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
-  `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓). What's in front is what the floating panel
+  them), `select_next_session`, `select_previous_session`, `scroll_sidebar_up` and
+  `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓), and on the Mac and the iPad `focus_left`, `focus_right`,
+  `focus_up`, and `focus_down` ([below](#moving-the-focus)). What's in front is what the floating panel
   shows while it's open, else what the window shows.
 - **`floating_panel.`:** `open_in_window` (⇧⌘↩: what the panel shows, in the window instead).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
@@ -465,6 +466,33 @@ defaults:
   doesn't fit there. While the mockup has the focus, what's typed is its own, and Esc leaves it unless the page has a use for it (a dialog to close).
 - In a diagram, an open file, and changes, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
   it's the Edit menu's, not a binding, so bind `copy` to another key to add one.
+
+#### Moving the focus
+
+On the Mac, and an iPad with a keyboard, ⌃⇧ with an arrow moves the keyboard focus to the nearest area that way: the sidebar, the
+conversation, the prompt box, and the Review Panel's mockup and comments. With nothing there, it stays. ⌃⇧⌘ with an arrow does the same:
+macOS keeps ⌃⇧ with an arrow for itself while its Mission Control and Spaces shortcuts are on (System Settings > Keyboard >
+Keyboard Shortcuts > Mission Control). In a text field these keys move the focus instead of selecting to the line's start or end,
+which ⇧⌘← and ⇧⌘→ still do.
+
+The area with the focus is outlined; the prompt box shows its caret. In the sidebar ↑ and ↓ select sessions, in the conversation they
+scroll a line, and in the comments they go through them (↩ opens an unsent one). Esc goes back to the prompt box, and on the Mac so
+does typing in the sidebar or the conversation.
+
+The actions are the window's (`app.`), so a key of yours for something else in `conversation` or `prompt` wins there. To give the focus
+other keys, bind all four, since yours replace both defaults:
+
+```toml
+[[keyboard.shortcuts]]
+bindings = {
+    "control+option+h" = "app.focus_left",
+    "control+option+j" = "app.focus_down",
+    "control+option+k" = "app.focus_up",
+    "control+option+l" = "app.focus_right",
+}
+```
+
+#### Row kinds and keys
 
 In `project_picker` and `tracker_picker`, whose rows come in kinds
 (`project` and `folder`; `new` and `started`), a binding may instead be a table from kind to an action or `false`, so

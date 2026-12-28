@@ -25,7 +25,9 @@ struct PreviewPanelView: View {
             // The page and the comments keep their views as they change places.
             let areas = stack(place)
             areas {
+                // All the room the page has, whatever its size: its own edge says when it has the focus.
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .focusArea(.mockup, isEnabled: model.hasMockup, outlined: false)
                 PreviewCommentsView(
                     model: model, place: place, room: room.height * PreviewCommentsPlace.mostOfHeight)
             }
@@ -244,7 +246,9 @@ struct PreviewPanelView: View {
             let fit = panel.size.fit(in: room)
             PageView(
                 page: page, html: html, fit: fit,
-                focused: Binding(get: { model.focused }, set: { model.focused = $0 }), failed: model.pageFailed,
+                focused: Binding(
+                    get: { actions.mockupHoldsFocus }, set: { actions.mockupFocusChanged($0) }),
+                failed: model.pageFailed,
                 loaded: model.pageLoaded, pointing: model.commenting.isActive ? model.commenting.point : nil
             )
             .frame(width: fit.drawn.width, height: fit.drawn.height)
@@ -255,7 +259,8 @@ struct PreviewPanelView: View {
             .overlay {
                 Rectangle()
                     .strokeBorder(
-                        model.focused ? theme.accent.fg : panel.size == .panel ? .clear : theme.hairline,
+                        actions.showsFocus(.mockup, in: nil)
+                            ? theme.accent.fg : panel.size == .panel ? .clear : theme.hairline,
                         lineWidth: theme.borderWidth
                     )
                     .allowsHitTesting(false)

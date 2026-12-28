@@ -667,7 +667,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             .findPrevious, .showSessionActions, .selectNextSession,
             .selectPreviousSession,
             .scrollSidebarUp,
-            .scrollSidebarDown,
+            .scrollSidebarDown, .focus(.left), .focus(.right), .focus(.up), .focus(.down),
         ])
     #expect(
         AppAction.available(on: [.app, .floatingPanel], device: .mac).filter { $0.context == .floatingPanel } == [
@@ -806,7 +806,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.check(try seq("up"), for: .changeModel, in: .prompt, on: ClientDevice.allCases) == .fieldKey(.moves))
     #expect(
         AppAction.builtIn.filter(\.passesThroughWhenUnavailable) == [
-            .closeFind, .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab,
+            .closeFind, .focus(.left), .focus(.right), .focus(.up), .focus(.down),
+            .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab,
             .editLastQueued,
             .cancelEdit, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
             .scrollQuestionUp, .scrollQuestionDown, .reviewPanel(.close),

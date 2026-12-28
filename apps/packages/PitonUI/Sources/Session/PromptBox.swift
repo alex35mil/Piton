@@ -180,9 +180,9 @@ struct PromptBox<Leading: View>: View {
         }
         .onChange(of: focused) { _, now in
             #if os(macOS)
-                // The question has the keys, and only a press in the box takes them back (`PressMonitor`): a focus nobody
-                // asked for (the window gives its field one as it becomes key again) is given up.
-                if now, actions.answering != nil {
+                // The question or another area has the keys, and only a press in the box takes them back (`PressMonitor`): a
+                // focus nobody asked for (the window gives its field one as it becomes key again) is given up.
+                if now, actions.answering != nil || actions.focusedArea(in: inModal) != .prompt {
                     focused = false
                     return
                 }
@@ -522,6 +522,8 @@ struct PromptBox<Leading: View>: View {
         /// The caret in the text, where it was, for keys pressed elsewhere: true once the field has it.
         private func takeCaret(in window: NSWindow) async -> Bool {
             let caret = kept
+            // From another area, which keeps the box from it.
+            actions.returnToPrompt()
             focused = true
             for _ in 0..<50 {
                 try? await Task.sleep(for: .milliseconds(4))

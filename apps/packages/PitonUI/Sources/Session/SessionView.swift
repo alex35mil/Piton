@@ -205,6 +205,16 @@ struct ConversationView: View {
         }
     }
 
+    /// Whether something under the conversation is typed in: the prompt box, or a stopped session's find bar or
+    /// flag's note.
+    private var hasPrompt: Bool {
+        switch footer {
+        case .prompt: true
+        case .stopped: finder.isOpen || actions.writesNote(of: session)
+        case .search: false
+        }
+    }
+
     var body: some View {
         // The box over the conversation's bottom, so the conversation shows through around it: the list leaves the box's
         // height as room at its bottom. Following, the conversation stays at its end; scrolled up, it keeps what was just
@@ -261,6 +271,12 @@ struct ConversationView: View {
         }
         // What arrived is looked in too.
         .onChange(of: model?.displays.last?.id) { finder.messagesArrived() }
+        // The focus's place is what the prompt box leaves of it.
+        .overlay {
+            Color.clear.focusArea(.conversation, isEnabled: !isSearch)
+                .padding(.bottom, boxHeight ?? 0)
+                .allowsHitTesting(false)
+        }
         .overlay(alignment: .bottom) {
             box.onGeometryChange(for: CGFloat.self) {
                 $0.size.height
@@ -388,6 +404,7 @@ struct ConversationView: View {
         // Room below only. Nothing behind the box but the screen's canvas: the conversation shows through around it. A band
         // of its own never matched the canvas, its grid lines included, whatever its tint.
         .padding(.bottom, theme.space.s)
+        .focusArea(.prompt, isEnabled: hasPrompt, outlined: false)
         .onGeometryChange(for: CGFloat.self) {
             $0.frame(in: .global).minY
         } action: {

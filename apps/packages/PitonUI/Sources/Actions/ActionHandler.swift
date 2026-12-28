@@ -14,6 +14,8 @@ public final class ActionHandler {
     var selected: SessionScreen? {
         didSet {
             guard selected != oldValue else { return }
+            // Another screen starts in its prompt box.
+            if selected?.isSame(as: oldValue) != true { heldAreas[nil] = nil }
             contextShown = false
             questionFocus = questionFocus.filter { $0.modal != nil }
             if let explorer, explorer.model.session != selection { self.explorer = nil }
@@ -102,6 +104,7 @@ public final class ActionHandler {
     private(set) var floating: SessionScreen? {
         didSet {
             guard floating != oldValue else { return }
+            heldAreas = heldAreas.filter { $0.key == nil }
             questionFocus = questionFocus.filter { $0.modal == nil }
             pruneFinders()
         }
@@ -127,6 +130,13 @@ public final class ActionHandler {
     private var questions: [QuestionCardModel] = []
     /// Where the questions have the keys rather than the prompt box: they stay there as one question follows another.
     private(set) var questionFocus: Set<QuestionPlace> = []
+    /// The area that has the focus on each screen: the window's own (nil), and the floating panel's, by its modal. None
+    /// held is the prompt box's. What's typed in over it (a question, the find bar, a comment being written) has the keys
+    /// from there.
+    private var heldAreas: [UUID?: FocusArea] = [:]
+    /// The areas on screen, in the order they came.
+    private var areaViews: [AreaView] = []
+    @ObservationIgnored private var areaPlaces: [UUID: CGRect] = [:]
     /// The prompt boxes on screen, for what's typed while nothing that's typed in has the focus.
     @ObservationIgnored private var boxes: [PromptTyping] = []
     /// Scrolls the session list for the keys.
@@ -147,7 +157,11 @@ public final class ActionHandler {
     var choosingSessionAction: SessionMenuTarget?
     /// The innermost context keyboard focus is in (`app` when it's in none).
     var focused: KeymapContext = .app {
-        didSet { if focused != oldValue { matcher.cancel() } }
+        didSet {
+            guard focused != oldValue else { return }
+            matcher.cancel()
+            followFocus()
+        }
     }
     /// The key sequence typed so far.
     private(set) var matcher = SequenceMatcher()
@@ -177,11 +191,9 @@ public final class ActionHandler {
     /// From `app` to the focused context. While the Inspector shows, its context is the path's whatever keyboard focus
     /// says (it has nothing to focus, and the hidden session's views mustn't take its keys).
     var path: [KeymapContext] {
-        // The Review Panel over the window, as the Inspector; or the focus in its mockup, which takes what's typed.
-        // Choosing or writing a comment on it has the keys the same way.
-        if modals.isEmpty, reviewPanelCovers || mockupFocused || commentKeys != nil {
-            return KeymapContext.focusedReviewPanel.path
-        }
+        // The Review Panel over the window, as the Inspector; or the focus in its mockup, which takes what's typed, or in
+        // its comments. Choosing or writing a comment has the keys the same way.
+        if modals.isEmpty, reviewPanelCovers || panelFocused { return KeymapContext.focusedReviewPanel.path }
         let path = pathInFront
         guard modals.isEmpty, reviewPanel != nil else { return path }
         // Beside the conversation: around it, so the conversation's own keys and the prompt box's win.
@@ -197,9 +209,18 @@ public final class ActionHandler {
         if searchInFront != nil { return [.app, .search, .conversation] }
         // The floating panel in front: its context under whatever has focus inside it (its conversation, its box).
         if floatingModal != nil, screenUncovered, modals.topID == floatingModal {
-            return finding(conversing([.app, .floatingPanel] + focused.path.filter { $0 != .app }))
+            return finding(conversing([.app, .floatingPanel] + focusedContext.path.filter { $0 != .app }))
         }
-        return finding(conversing((inspector?.actions.context ?? focused).path))
+        return finding(conversing((inspector?.actions.context ?? focusedContext).path))
+    }
+
+    /// The context of the area with the focus: in the sidebar and a conversation nothing in it needs to have it.
+    private var focusedContext: KeymapContext {
+        switch focusedArea(in: frontModal) {
+        case .sidebar: .sessionList
+        case .conversation: .conversation
+        case .prompt, .mockup, .comments, nil: focused
+        }
     }
 
     /// `path` with the conversation in front on it while nothing in it has the focus: one without a prompt box (a stopped
@@ -230,18 +251,25 @@ public final class ActionHandler {
         return editingNote
     }
 
-    /// Whether the prompt box in front may have the focus: no question has the keys, no flag's note is being typed, and no
-    /// find bar is open, and no comment on a mockup is being chosen or written.
+    /// Whether `session`'s flag's note is being written: over its prompt box, or alone where there's none.
+    func writesNote(of session: SessionKey) -> Bool {
+        guard let editingNote else { return false }
+        return editingNote.session == session && editingNote.focused
+    }
+
+    /// Whether the prompt box in front may have the focus: its area has it, and no question has the keys, no flag's note is
+    /// being typed, and no find bar is open.
     var promptHasKeys: Bool {
-        answering == nil && typedNote == nil && !finding && !mockupFocused && commentKeys == nil
+        focusedArea(in: frontModal) == .prompt && answering == nil && typedNote == nil && !finding
     }
 
     /// The question that has the keys: the one in front, once it took them or the user moved them there. The prompt box
-    /// has none then. While a flag's note is typed it hasn't either: a digit would answer it.
+    /// has none then. While a flag's note is typed it hasn't either: a digit would answer it. Nor while the focus is in
+    /// another area, and it has them again once it's back.
     var answering: QuestionCardModel? {
-        guard typedNote == nil, let question = questionInFront, questionFocus.contains(question.place) else {
-            return nil
-        }
+        guard typedNote == nil, let question = questionInFront, questionFocus.contains(question.place),
+            focusedArea(in: question.place.modal) == .prompt
+        else { return nil }
         return question
     }
 
@@ -258,14 +286,22 @@ public final class ActionHandler {
     private func canPress(_ key: QuestionKey) -> Bool { menu == nil && answering?.canPress(key) ?? false }
 
     /// Moves the keys to the question at `place`.
-    func answer(at place: QuestionPlace) { if !questionFocus.contains(place) { questionFocus.insert(place) } }
+    func answer(at place: QuestionPlace) {
+        giveKeys(toQuestionAt: place)
+        focus(.prompt, in: place.modal)
+    }
 
-    /// The keys go from the question in front, or a comment on the mockup, to its prompt box.
+    /// The question at `place` has the prompt box's keys, whenever the focus is there: one that comes doesn't move it.
+    func giveKeys(toQuestionAt place: QuestionPlace) {
+        if !questionFocus.contains(place) { questionFocus.insert(place) }
+    }
+
+    /// The keys go to the prompt box in front, from the question over it or from another area.
     func returnToPrompt() {
-        if let answering { questionFocus.remove(answering.place) }
-        guard let commenting = commentKeys else { return }
-        commenting.writing?.focused = false
-        Task { await commenting.leave() }
+        if let question = questionInFront, questionFocus.contains(question.place) {
+            questionFocus.remove(question.place)
+        }
+        focus(.prompt, in: frontModal)
     }
 
     /// Nothing is asked at `place` any more.
@@ -285,6 +321,142 @@ public final class ActionHandler {
         switch (path.last ?? .app).typing {
         case .prompt: return boxes.last { $0.enabled && isFront($0.modal) }
         case .here, .nowhere: return nil
+        }
+    }
+
+    // MARK: Focus
+
+    /// A view that's an area the focus can be in, inside `modal`.
+    private struct AreaView {
+        let id: UUID
+        let area: FocusArea
+        let modal: UUID?
+    }
+
+    /// The floating panel while its screen is the one in front; nil for the window's.
+    private var frontModal: UUID? {
+        guard let floatingModal, modals.topID == floatingModal else { return nil }
+        return floatingModal
+    }
+
+    /// Whether the focus can move between areas now: not under a modal (but the floating panel), nor the Inspector.
+    private var hasAreas: Bool { modals.topID == frontModal && (frontModal != nil || inspector == nil) }
+
+    func register(areaView id: UUID, _ area: FocusArea, in modal: UUID?) {
+        guard !areaViews.contains(where: { $0.id == id }) else { return }
+        areaViews.append(AreaView(id: id, area: area, modal: modal))
+    }
+
+    /// It's gone, and the focus with it when nothing else is that area.
+    func unregister(areaView id: UUID) {
+        guard let index = areaViews.firstIndex(where: { $0.id == id }) else { return }
+        let gone = areaViews.remove(at: index)
+        if heldAreas[gone.modal] == gone.area, !isOnScreen(gone.area, in: gone.modal) { heldAreas[gone.modal] = nil }
+    }
+
+    func measured(areaView id: UUID, _ place: CGRect) { areaPlaces[id] = place }
+
+    private func isOnScreen(_ area: FocusArea, in modal: UUID?) -> Bool {
+        areaViews.contains { $0.area == area && $0.modal == modal }
+    }
+
+    /// The area that has the focus on the screen inside `modal` (nil: the window's own); none while the Review Panel covers
+    /// the window and nothing in it has the focus.
+    func focusedArea(in modal: UUID?) -> FocusArea? {
+        let held = heldAreas[modal] ?? .prompt
+        if modal == nil, let reviewPanel {
+            // The part of the page, or the text, that has the keys.
+            if reviewPanel.commenting.hasKeys { return reviewPanel.commenting.writing == nil ? .mockup : .comments }
+            switch held {
+            case .mockup, .comments: return held
+            case .sidebar, .conversation, .prompt: if reviewPanelCovers { return nil }
+            }
+        }
+        // A stopped session's conversation has no prompt box.
+        if held == .prompt, !isOnScreen(.prompt, in: modal), isOnScreen(.conversation, in: modal) {
+            return .conversation
+        }
+        return held
+    }
+
+    /// Whether `area`, inside `modal`, is where the keys go.
+    func showsFocus(_ area: FocusArea, in modal: UUID?) -> Bool {
+        hasAreas && modal == frontModal && focusedArea(in: modal) == area
+    }
+
+    /// Moves the focus to `area` of the screen inside `modal`.
+    func focus(_ area: FocusArea, in modal: UUID? = nil) {
+        // What's written elsewhere is saved as it's left.
+        if area != .prompt, let typedNote { typedNote.focused = false }
+        if modal == nil, let commenting = reviewPanel?.commenting, commenting.isActive {
+            if area == .comments, let writing = commenting.writing {
+                writing.focused = true
+            } else {
+                commenting.writing?.focused = false
+                Task { await commenting.leave() }
+            }
+        }
+        #if os(macOS)
+            // A message's selected text is the first responder, which nothing in these takes from it: its selection goes, and
+            // another is seen.
+            switch area {
+            case .sidebar, .comments: if focused == .conversation { NSApp?.keyWindow?.makeFirstResponder(nil) }
+            case .conversation, .prompt, .mockup: break
+            }
+        #endif
+        let held = area == .prompt ? nil : area
+        if heldAreas[modal] != held { heldAreas[modal] = held }
+    }
+
+    /// Back to the prompt box's area in front, and to what had the keys there: a question over the box keeps them.
+    func leaveArea() { focus(.prompt, in: frontModal) }
+
+    private func moveFocus(_ direction: FocusDirection) {
+        guard hasAreas else { return }
+        let modal = frontModal
+        var places: [FocusArea: CGRect] = [:]
+        for view in areaViews where view.modal == modal {
+            switch view.area {
+            case .sidebar, .conversation, .prompt: if modal == nil, reviewPanelCovers { continue }
+            case .mockup, .comments: break
+            }
+            places[view.area] = areaPlaces[view.id]
+        }
+        guard let from = focusedArea(in: modal) else {
+            if places[.mockup] != nil { focus(.mockup) }
+            return
+        }
+        if let next = FocusMap(places).nearest(from: from, toward: direction) { focus(next, in: modal) }
+    }
+
+    /// A message's text takes the focus as it's selected, from any area: its conversation has it then. A question's fields and a
+    /// flag's note are in a conversation too, and are the prompt box's.
+    private func followFocus() {
+        #if os(macOS)
+            guard focused == .conversation, hasAreas, answering == nil, typedNote == nil,
+                isOnScreen(.conversation, in: frontModal)
+            else { return }
+            focus(.conversation, in: frontModal)
+        #endif
+    }
+
+    /// The plain keys of the area in front, when nothing is typed in it.
+    private var areaKeys: AreaKeys? {
+        guard hasAreas, menu == nil else { return nil }
+        switch focusedArea(in: frontModal) {
+        case .sidebar: return AreaKeys(.sidebar, self)
+        case .conversation: return AreaKeys(.conversation, self)
+        case .comments: return AreaKeys(.comments, self)
+        case .prompt, .mockup, nil: return nil
+        }
+    }
+
+    /// Whether Esc has somewhere to go from the area with the focus: a stopped session's conversation has no prompt box.
+    var canLeaveArea: Bool {
+        switch heldAreas[frontModal] {
+        case .conversation: isOnScreen(.prompt, in: frontModal)
+        case .sidebar, .mockup, .comments: true
+        case .prompt, nil: false
         }
     }
 
@@ -656,6 +828,7 @@ public final class ActionHandler {
                 && (inspector == nil || inspector?.file != nil)
         case .toggleReviewPanel: return canToggleReviewPanel
         case .reviewPanel(let action): return canRun(action)
+        case .focus: return hasAreas && menu == nil
         case .openCommandPalette: return palette == nil
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
         // Open already: its field takes the focus back.
@@ -786,6 +959,7 @@ public final class ActionHandler {
         case .openChanges: explore(.changes)
         case .toggleReviewPanel: toggleReviewPanel()
         case .reviewPanel(let action): perform(action)
+        case .focus(let direction): moveFocus(direction)
         case .openCommandPalette: palette = path
         case .switchSession: switchingSession = true
         case .searchSessions:
@@ -793,7 +967,10 @@ public final class ActionHandler {
             // The iPhone's sheet would cover it.
             if PanelPresentation.current == .sheet { floating = nil }
             searchingSessions = true
-        case .findInSession: if let conversationInFront { finder(conversationInFront).open() }
+        case .findInSession:
+            guard let conversationInFront else { return }
+            focus(.prompt, in: frontModal)
+            finder(conversationInFront).open()
         case .findNext: finderInFront?.step(forward: true)
         case .findPrevious: finderInFront?.step(forward: false)
         case .closeFind: finderInFront?.close()
@@ -876,8 +1053,29 @@ public final class ActionHandler {
         return reviewPanelBeside == nil || reviewPanel.panel.place == .wholeWindow
     }
 
+    /// Whether the page is to have the keyboard focus, or its next one as soon as it's here. It keeps it under a modal until
+    /// something there takes it.
+    var mockupHoldsFocus: Bool { reviewPanel != nil && heldAreas[nil] == .mockup }
+
     /// Whether the keyboard focus is in the Review Panel's mockup: not with a modal over the window, whose own the keys are.
-    var mockupFocused: Bool { modals.isEmpty && reviewPanel?.focused ?? false }
+    var mockupFocused: Bool { modals.isEmpty && mockupHoldsFocus }
+
+    /// Whether the keys are the Review Panel's own: its mockup or its comments have the focus.
+    private var panelFocused: Bool {
+        guard modals.isEmpty, reviewPanel != nil else { return false }
+        switch focusedArea(in: nil) {
+        case .mockup, .comments: return true
+        case .sidebar, .conversation, .prompt, nil: return false
+        }
+    }
+
+    /// The page took the focus (a click in it), or lost it.
+    func mockupFocusChanged(_ has: Bool) {
+        if has { focus(.mockup) } else { mockupLeft() }
+    }
+
+    /// The page gives the focus back: it can't have it any more, or Esc had no use there.
+    private func mockupLeft() { if heldAreas[nil] == .mockup { heldAreas[nil] = nil } }
 
     /// The comment being chosen or written on the mockup, while it has the keys: not with a modal over the window.
     private var commentKeys: PreviewCommenting? {
@@ -912,7 +1110,12 @@ public final class ActionHandler {
         if let open = reviewPanels[session] {
             open.open(wanted)
         } else {
-            reviewPanels[session] = PreviewPanelModel(store: store, session: session, wanted)
+            let model = PreviewPanelModel(store: store, session: session, wanted)
+            model.pageLeft = { [weak self, weak model] in
+                guard let self, let model, reviewPanel === model else { return }
+                mockupLeft()
+            }
+            reviewPanels[session] = model
         }
     }
 
@@ -949,6 +1152,10 @@ public final class ActionHandler {
 
     private func closeReviewPanel() {
         guard let selection, let model = reviewPanels.removeValue(forKey: selection) else { return }
+        switch heldAreas[nil] {
+        case .mockup, .comments: heldAreas[nil] = nil
+        case .sidebar, .conversation, .prompt, nil: break
+        }
         run("Comment wasn't saved") { try await model.commenting.settle() }
     }
 
@@ -974,12 +1181,13 @@ public final class ActionHandler {
     private func canRun(_ action: ReviewPanelAction) -> Bool {
         guard modals.isEmpty, menu == nil, let model = reviewPanel else { return false }
         switch action {
-        // The page's own while it has the focus.
+        // The page's own while it has the focus, and first out of the comments.
         case .close:
             guard reviewPanelCovers else { return false }
-            switch model.page {
-            case .loaded: return !mockupFocused
-            case .loading, .failed: return true
+            switch (heldAreas[nil], model.page) {
+            case (.comments, _), (.mockup, .loaded): return false
+            case (.mockup, .loading), (.mockup, .failed), (.sidebar, _), (.conversation, _), (.prompt, _), (nil, _):
+                return true
             }
         case .toggleFullWindow: return reviewPanelBeside != nil
         case .toggleFocus:
@@ -1013,8 +1221,8 @@ public final class ActionHandler {
         case .toggleFullWindow: model.change { $0.place = $0.place.toggled }
         case .toggleFocus:
             // The page has the keys next, not a comment on it.
-            guard model.commenting.isActive else { return model.focused.toggle() }
-            Task { if await model.commenting.leave() { model.focused = true } }
+            guard model.commenting.isActive else { return focus(mockupFocused ? .prompt : .mockup) }
+            Task { if await model.commenting.leave() { focus(.mockup) } }
         case .selectNextVariant, .selectPreviousVariant, .selectNewerRevision, .selectOlderRevision,
             .selectNextMockup, .selectPreviousMockup:
             if let move = action.move { model.change { $0.make(move) } }
@@ -1023,7 +1231,7 @@ public final class ActionHandler {
         case .showTabletSize: model.change { $0.size = .tablet }
         case .showMobileSize: model.change { $0.size = .mobile }
         case .comment:
-            model.focused = false
+            mockupLeft()
             model.commenting.toggle()
         case .sendComments: run("Comments weren't sent") { try await model.sendComments() }
         case .selectNextComment: if let next = model.comment(after: 1) { Task { await model.select(next) } }
@@ -1306,6 +1514,7 @@ public final class ActionHandler {
     /// Edits a flagged session's note in place, over its prompt box.
     func editNote(of session: SessionEntry) {
         guard let flag = session.flag else { return }
+        leaveArea()
         // One whose note was refused is still there, with what was typed.
         if let editingNote, editingNote.session == session.key {
             editingNote.focused = true
@@ -1425,7 +1634,8 @@ public final class ActionHandler {
     var activeOverlayKeys: (any OverlayKeys)? {
         guard !ShortcutRecording.shared.isRecording else { return nil }
         if let typedNote { return typedNote }
-        guard let top = modals.topID else { return menu == nil ? commentKeys : nil }
+        guard let top = modals.topID else { return menu == nil ? commentKeys ?? areaKeys : nil }
+        if top == frontModal { return areaKeys }
         if let menu, top == menu.id { return menu.keys }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
         if let flagging, top == flagging.modal { return flagging }
@@ -1618,7 +1828,11 @@ public final class ActionHandler {
         let index = rows.firstIndex { $0.isSame(as: selected) }
         let next = rows[index.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0]
         // The open draft keeps its unsaved state.
-        if !next.isSame(as: selected) { selected = next }
+        guard !next.isSame(as: selected) else { return }
+        // The next key goes on from the sidebar.
+        let inSidebar = heldAreas[nil] == .sidebar
+        selected = next
+        if inSidebar { heldAreas[nil] = .sidebar }
     }
 }
 
