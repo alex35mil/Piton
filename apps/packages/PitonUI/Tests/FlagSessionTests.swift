@@ -127,7 +127,7 @@ struct FlagNoteEditTests {
         #expect(actions.activeOverlayKeys === edit)
         edit.note = "two"
         actions.select(8)
-        #expect(actions.activeOverlayKeys == nil, "another session's keys")
+        #expect(actions.activeOverlayKeys !== edit, "another session's keys")
         edit.fieldGone(flagged: true)
         try await taken.settle()
         #expect(edit.phase == .editing(failure: "too long") && edit.note == "two")
@@ -135,7 +135,7 @@ struct FlagNoteEditTests {
         try await taken.settle()
         #expect(taken.saved == ["two"], "not sent again by itself")
         actions.select(7)
-        #expect(actions.activeOverlayKeys == nil, "until its field has the focus")
+        #expect(actions.activeOverlayKeys !== edit, "until its field has the focus")
         actions.clearFlag(7)
         #expect(edit.phase == .ended)
     }
@@ -286,7 +286,7 @@ extension FlagNoteEditTests {
                 #expect(heights.seen.allSatisfy { abs($0 - shown) < 0.6 }, "\(shown): \(heights.seen)")
             }
 
-            /// A stopped session has no prompt box: its note has the focus while it's written, and the conversation once it's left.
+            /// A stopped session has no prompt box: its note has the focus while it's written, and nothing is typed in once it's left.
             @Test func aStoppedSessionsNoteIsLeftByDirection() async throws {
                 let actions = handler()
                 actions.store.sessions = [
@@ -296,14 +296,19 @@ extension FlagNoteEditTests {
                 let window = await KeyWindow.showing(
                     SessionView(store: actions.store, session: 7, chrome: .none)
                         .keyDispatch(actions).environment(actions), size: CGSize(width: 600, height: 500))
-                #expect(actions.focusedArea(in: nil) == .conversation)
+                let sidebar = UUID()
+                actions.register(areaView: sidebar, .sidebar, in: nil)
+                actions.measured(areaView: sidebar, CGRect(x: -300, y: 0, width: 300, height: 500))
+                let conversation = UUID()
+                actions.register(areaView: conversation, .prompt, in: nil)
+                actions.measured(areaView: conversation, CGRect(x: 0, y: 0, width: 600, height: 500))
                 actions.editNote(of: try #require(actions.store.sessions.first))
                 await window.settle()
                 #expect((window.firstResponder as? NSTextView)?.string == "later")
-                #expect(actions.focusedArea(in: nil) == .prompt && !actions.showsFocus(.conversation, in: nil))
-                _ = actions.press(KeyChord(.up, [.control, .shift]))
+                #expect(actions.focusedArea(in: nil) == .prompt)
+                _ = actions.press(KeyChord(.left, [.control, .shift]))
                 await window.settle()
-                #expect(actions.showsFocus(.conversation, in: nil) && !actions.writesNote(of: 7))
+                #expect(actions.showsFocus(.sidebar, in: nil) && actions.editingNote?.focused != true)
                 #expect((window.firstResponder as? NSTextView)?.isEditable != true, "nothing is typed in")
             }
 

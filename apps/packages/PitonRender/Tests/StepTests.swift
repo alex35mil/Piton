@@ -20,6 +20,8 @@ struct StepTests {
             ("key command+j u", .key(KeySequence([KeyChord(.j, [.command]), KeyChord(.u)]))),
             ("type  two  spaces", .type(" two  spaces")),
             ("wait 300", .wait(.milliseconds(300))),
+            ("resize 900x700", .resize(CGSize(width: 900, height: 700))),
+            ("sidebar 420", .sidebar(420)),
             ("shot open", .shot("open")),
         ]
         for (text, step) in steps {
@@ -31,7 +33,10 @@ struct StepTests {
     @Test func aWrongStepSaysWhatsWrong() {
         #expect(throws: Step.Problem.unknown("clik")) { try Step(parsing: "clik 1,2") }
         #expect(throws: Step.Problem.key("cmd+k", .unknownName("cmd"))) { try Step(parsing: "key cmd+k") }
-        for text in ["click", "scroll", "scroll far", "type", "wait soon", "wait 0", "shot", "shot a/b"] {
+        for text in [
+            "click", "scroll", "scroll far", "type", "wait soon", "wait 0", "resize 900", "resize 0x700", "sidebar",
+            "shot", "shot a/b",
+        ] {
             #expect(throws: Step.Problem.self) { try Step(parsing: text) }
         }
     }

@@ -377,7 +377,7 @@ struct PreviewCommentingTests {
         actions.select(7)
         actions.focused = .prompt
         actions.openReviewPanel(.newest, of: 7)
-        actions.reviewPanelBeside = PreviewPanelSplit(400, in: 1200, column: 400...860)
+        actions.roomMeasured(.roomy)
         let host = Host()
         host.put(1, "Big")
         let commenting = try #require(actions.reviewPanel?.commenting)

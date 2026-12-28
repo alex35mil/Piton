@@ -33,15 +33,40 @@ public struct PreviewPanel: Sendable, Hashable {
         case showing(Shown)
     }
 
-    /// What the user asked for; where it doesn't fit beside the conversation, it takes the whole window anyway.
+    /// Where it is in the window. Whether there's room beside the conversation is `PreviewPanelSplit`'s to say.
     public enum Place: Sendable, Hashable {
+        /// Beside the conversation, and out of sight while there's no room for it there.
         case beside
+        /// Over the whole window, as the user asked: it stays there, whatever room there is.
         case wholeWindow
+        /// Over the whole window, since the user opened it where there was no room beside the conversation: it goes there as soon
+        /// as there is.
+        case untilRoom
 
-        public var toggled: Place {
+        /// Where it's opened.
+        public init(opened hasRoom: Bool) { self = hasRoom ? .beside : .untilRoom }
+
+        /// Whether it's on screen.
+        public func shows(_ hasRoom: Bool) -> Bool {
             switch self {
-            case .beside: .wholeWindow
-            case .wholeWindow: .beside
+            case .beside: hasRoom
+            case .wholeWindow, .untilRoom: true
+            }
+        }
+
+        /// Whether it's over all of the window, while it's on screen.
+        public var covers: Bool {
+            switch self {
+            case .beside: false
+            case .wholeWindow, .untilRoom: true
+            }
+        }
+
+        /// Room beside the conversation came or went.
+        public func measured(_ hasRoom: Bool) -> Place {
+            switch self {
+            case .beside, .wholeWindow: self
+            case .untilRoom: hasRoom ? .beside : .untilRoom
             }
         }
     }
@@ -191,25 +216,52 @@ public struct PreviewPanel: Sendable, Hashable {
     }
 }
 
-/// How the conversation and the Review Panel beside it share the room: the conversation is a column as wide as the user
-/// made it, and the panel has all the rest.
+/// How the conversation and the Review Panel beside it share the room. The conversation keeps the width it has without the panel,
+/// and the panel has all the rest. Without room for that, the panel gives way first, then the conversation, then the panel
+/// again. Every number of it is here; a conversation's width is its column's, as `max_width` is.
 public struct PreviewPanelSplit: Sendable, Hashable {
     public let conversation: Double
     public let panel: Double
+    /// The widest the conversation gets.
+    private let most: Double
 
-    /// The conversation's width until the user changes it.
-    public static let standard: Double = 400
+    /// The panel gives way down to this before the conversation does.
+    public static let goodPanel: Double = 600
+    /// The conversation gives way down to this before the panel does again.
+    public static let leastConversation: Double = 560
     /// The least the panel takes.
-    public static let minimumPanel: Double = 360
+    public static let leastPanel: Double = 360
     /// What a key adds to the panel or takes from it.
     public static let step: Double = 80
 
-    /// In `room`, with the conversation `wanted` wide as far as its `column` and the panel's least allow; nil when the panel
-    /// doesn't fit beside it.
-    public init?(_ wanted: Double, in room: Double, column: ClosedRange<Double>) {
-        let most = room - Self.minimumPanel
-        guard most >= column.lowerBound else { return nil }
-        conversation = min(max(wanted, column.lowerBound), column.upperBound, most)
+    /// How the user left the two, once they resized them. Both, so that a panel made smaller than a good one stays so, while a
+    /// smaller window still takes from the panel first.
+    public struct Chosen: Sendable, Hashable {
+        public let conversation: Double
+        public let panel: Double
+
+        public init(conversation: Double, panel: Double) {
+            self.conversation = conversation
+            self.panel = panel
+        }
+    }
+
+    /// In `room`, with the conversation `own` points wide without the panel and never wider than `most`; nil when they don't fit
+    /// beside each other.
+    public init?(in room: Double, own: Double, most: Double, chosen: Chosen?) {
+        let wanted = min(chosen?.conversation ?? own, most)
+        let good = min(chosen?.panel ?? Self.goodPanel, Self.goodPanel)
+        conversation = max(min(wanted, room - good), min(wanted, Self.leastConversation))
         panel = room - conversation
+        self.most = most
+        guard panel >= Self.leastPanel else { return nil }
+    }
+
+    /// The two with the conversation resized to `width`, as far as both allow.
+    public func resized(to width: Double) -> Chosen {
+        let room = conversation + panel
+        let least = min(Self.leastConversation, conversation)
+        let resized = max(min(width, most, room - Self.leastPanel), least)
+        return Chosen(conversation: resized, panel: room - resized)
     }
 }

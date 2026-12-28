@@ -90,13 +90,11 @@ struct PreviewPanelModelTests {
         actions.store.sessions = [try showing(1)]
         actions.select(7)
         actions.focused = .prompt
+        actions.roomMeasured(fits ? .roomy : nil)
         actions.openReviewPanel(.newest, of: 7)
         actions.reviewPanel?.change { $0.loaded([preview(2)]) }
-        actions.reviewPanelBeside = fits ? Self.split : nil
         return actions
     }
-
-    private static let split = PreviewPanelSplit(400, in: 1200, column: 400...860)
 
     /// Session 7, whose agent showed `revision` last; none yet: nothing.
     private func showing(_ revision: Int64?, unseen: Bool = true) throws -> SessionEntry {
@@ -174,7 +172,7 @@ struct PreviewPanelModelTests {
         actions.store.sessions = [try showing(revision, unseen: false)]
         actions.select(7)
         actions.focused = .prompt
-        actions.reviewPanelBeside = fits ? Self.split : nil
+        actions.roomMeasured(fits ? .roomy : nil)
         actions.store.presence = Presence(shows: 7, use: .active)
         return actions
     }
@@ -267,13 +265,63 @@ struct PreviewPanelModelTests {
     /// The panel's keys change the conversation's width, from what it is now.
     @Test func widerThePanelIsNarrowerTheConversation() throws {
         let actions = try window()
-        let before = actions.besidePanelWidth
-        defer { actions.resizeBesidePanel(to: before) }
-        #expect(actions.press(KeyChord(.minus, [.control, .command])) == .run(.reviewPanel(.narrow)))
-        #expect(actions.besidePanelWidth == 480)
-        actions.reviewPanelBeside = PreviewPanelSplit(480, in: 1200, column: 400...860)
+        defer { actions.resizeBesidePanel(to: nil) }
         #expect(actions.press(KeyChord(.equal, [.control, .command])) == .run(.reviewPanel(.widen)))
-        #expect(actions.besidePanelWidth == 400)
+        #expect(actions.chosenSplit == .init(conversation: 780, panel: 780))
+        actions.roomMeasured(PreviewPanelSplit(in: 1560, own: 860, most: 860, chosen: actions.chosenSplit))
+        #expect(actions.press(KeyChord(.minus, [.control, .command])) == .run(.reviewPanel(.narrow)))
+        #expect(actions.chosenSplit == .init(conversation: 860, panel: 700))
+        actions.resizeBesidePanel(to: nil)
+        #expect(actions.chosenSplit == nil, "as wide as without the panel again")
+    }
+
+    /// A window made too narrow puts the panel away, and it's back once there's room.
+    @Test func aPanelWithoutRoomGoesAndComesBack() throws {
+        let actions = try window()
+        let opened = actions.reviewPanel
+        actions.focus(.mockup)
+        actions.roomMeasured(nil)
+        #expect(actions.reviewPanel == nil && !actions.reviewPanelCovers, "the conversation stays")
+        #expect(actions.promptHasKeys && actions.isFront(nil) && actions.path == KeymapContext.prompt.path)
+        actions.roomMeasured(.roomy)
+        #expect(actions.reviewPanel === opened && !actions.reviewPanelCovers && actions.promptHasKeys)
+        // Its key opens it again where there's no room, on what it showed, over the window until there is.
+        opened?.change { $0.show(revision: 1) }
+        actions.roomMeasured(nil)
+        #expect(actions.press(KeyChord(.r, [.command])) == .run(.toggleReviewPanel))
+        #expect(actions.reviewPanel === opened && actions.reviewPanelCovers)
+        #expect(opened?.panel.shown?.revision.number == 1)
+        actions.roomMeasured(.roomy)
+        #expect(actions.reviewPanel === opened && !actions.reviewPanelCovers)
+        actions.roomMeasured(nil)
+        #expect(actions.reviewPanel == nil, "and it doesn't stay over a window made narrow again")
+        // A mockup opened from its card shows there too.
+        actions.openReviewPanel(.revision(PreviewRevisionRef(preview: 1, revision: 2)), of: 7)
+        #expect(actions.reviewPanel === opened && actions.reviewPanelCovers)
+        #expect(opened?.panel.shown?.revision.number == 2)
+    }
+
+    @Test func theWholeWindowStaysTheUsers() throws {
+        let actions = try window()
+        _ = actions.press(wholeWindow)
+        for room in [nil, PreviewPanelSplit.roomy, nil] {
+            actions.roomMeasured(room)
+            #expect(actions.reviewPanelCovers)
+        }
+        #expect(actions.press(KeyChord(.escape)) == .run(.reviewPanel(.close)))
+        #expect(actions.reviewPanel == nil, "there's nowhere beside to go back to")
+        actions.roomMeasured(.roomy)
+        #expect(actions.reviewPanel == nil)
+    }
+
+    /// One left open in another session goes and comes with the room too.
+    @Test func everySessionsPanelFollowsTheRoom() throws {
+        let actions = try window(fits: false)
+        actions.store.sessions.append(try liveSession(.idle, ["key": .integer(8)]))
+        actions.select(8)
+        actions.roomMeasured(.roomy)
+        actions.select(7)
+        #expect(actions.reviewPanel != nil && !actions.reviewPanelCovers)
     }
 
     /// In the mockup what's typed is the page's, Esc too (`PageReading` has what becomes of it); the keys with ⌘ stay the

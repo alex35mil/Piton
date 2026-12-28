@@ -275,7 +275,7 @@ mise run apps:render components/fields --layout phone --do "click Name" --do "ty
 - **Steps** (`--do`, in order) go to the drawn window as the user's would, through the app's own shortcuts and focus:
   `click`, `double-click`, `right-click`, and `hover` on `x,y` (points from the top left) or on an element's label;
   `scroll 200` toward the end (`scroll -200 on 400,300`); `key` with the keymap's names (`command+k`, `shift+return`, `down
-  down`); `type`; `wait 300` (milliseconds); and `shot name`, which saves the picture as it is then. After each step it says
+  down`); `type`; `wait 300` (milliseconds); `resize 900x700` and `sidebar 420`, as the user drags the window and the sidebar's edge; and `shot name`, which saves the picture as it is then. After each step it says
   where the focus is, with the text and the caret: `click Name → focus: text "Name", "", caret at 0`.
 - **`--elements`** lists what's on screen at the end, with labels and places, to find what to click.
 - **It fails** (exit 1) on an unknown screen, a layout the screen doesn't have, a step that finds nothing to act on, or data the app can't read. A `note:`

@@ -39,14 +39,19 @@ let previewScreens: [Screen] = [
         steps: []),
     window("entry", "A mockup in the conversation, not opened yet", steps: []),
     window("beside", "The Review Panel beside the conversation", steps: [open]),
-    window("beside-wide", "The same in a wide window", size: .mac(1720, 1000), steps: [open]),
+    window("beside-wide", "The same in a wide window", size: .mac(2300, 1100), steps: [open]),
+    window(
+        "beside-no-sidebar", "The same with the sidebar hidden", steps: ["click Toggle Sidebar", "wait 400", open]),
+    window(
+        "put-away", "A window made too narrow for the panel beside the conversation",
+        steps: [open, "resize 1100x800", "wait 400"]),
     window("mobile", "A mockup at a phone's size", steps: [open, "key control+command+4"]),
     window("whole", "The Review Panel over the whole window", steps: [open, "key shift+command+return"]),
     window(
         "whole-tablet", "A mockup at a tablet's size, over the whole window",
         steps: [open, "key shift+command+return", "key control+command+3"]),
     window("older", "An older revision, with a newer one to go to", steps: [open, "key control+command+down"]),
-    window("narrow", "A window with no room beside the conversation", size: .mac(900, 700), steps: [open]),
+    window("narrow", "Opened in a window with no room beside the conversation", size: .mac(900, 700), steps: [open]),
     window(
         "gone", "A mockup that isn't kept any more",
         data: {
@@ -86,7 +91,7 @@ let previewScreens: [Screen] = [
         "comments-older", "The same, seen from an older revision", size: .mac(1280, 1000), data: grouped,
         steps: [open, "wait 600", "key control+command+down", "key control+command+down", "wait 600"]),
     window(
-        "comments-beside", "Comments beside the page, in a wide window", size: .mac(1860, 1000), data: grouped,
+        "comments-beside", "Comments beside the page, in a wide window", size: .mac(2300, 1100), data: grouped,
         steps: [open, "wait 600"]),
     window(
         "comments-whole", "Comments beside the page, over the whole window", size: .mac(1440, 900), data: grouped,
@@ -98,7 +103,7 @@ let previewScreens: [Screen] = [
         "focus-comments", "The focus moved on to the comments, and to one of them", data: drafts,
         steps: [open, "wait 600", "key control+shift+right", "wait 200", "key down", "wait 400"]),
     window(
-        "comments-write-beside", "A comment written beside the page", size: .mac(1860, 1000), data: grouped,
+        "comments-write-beside", "A comment written beside the page", size: .mac(2300, 1100), data: grouped,
         steps: [open, "wait 600", comment] + toEdit + ["key return", "wait 400", "type Bigger", "wait 700"]),
     window(
         "comments-narrow", "Comments in a window with no room beside the conversation", size: .mac(900, 700),

@@ -392,7 +392,7 @@ defaults:
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_files` (⌘E: the explorer on
   the shown session's checkout), `open_changes` (⌘D: the same on its unstaged and staged changes),
-  `toggle_review_panel` (⌘R: the Review Panel on the newest mockup the shown session's agent made, or closed),
+  `toggle_review_panel` (⌘R: the Review Panel on the newest mockup the shown session's agent made, or on what it showed when a window too narrow put it away; or closed),
   `open_command_palette` (⌘P),
   `switch_session` (⌘T: with the floating panel open, it switches what the panel shows), `search_sessions` (⇧⌘F: the messages of every session and chat, running or not, in every
   project, in a view over the window), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
@@ -470,14 +470,20 @@ defaults:
 #### Moving the focus
 
 On the Mac, and an iPad with a keyboard, ⌃⇧ with an arrow moves the keyboard focus to the nearest area that way: the sidebar, the
-conversation, the prompt box, and the Review Panel's mockup and comments. With nothing there, it stays. ⌃⇧⌘ with an arrow does the same:
+prompt box, the widgets, and the Review Panel's mockup and comments. With nothing there, it stays. ⌃⇧⌘ with an arrow does the same:
 macOS keeps ⌃⇧ with an arrow for itself while its Mission Control and Spaces shortcuts are on (System Settings > Keyboard >
 Keyboard Shortcuts > Mission Control). In a text field these keys move the focus instead of selecting to the line's start or end,
 which ⇧⌘← and ⇧⌘→ still do.
 
-The area with the focus is outlined; the prompt box shows its caret. In the sidebar ↑ and ↓ select sessions, in the conversation they
-scroll a line, and in the comments they go through them (↩ opens an unsent one). Esc goes back to the prompt box, and on the Mac so
-does typing in the sidebar or the conversation.
+What has the focus is outlined; the prompt box shows its caret.
+
+- **Sidebar:** the outline starts on the open session. ↑ and ↓ move it, and open nothing; ↩ opens the outlined session.
+- **Widgets:** the outline starts on the first. ↑ and ↓ move it; Space or ↩ expands or collapses the outlined one. With the Review Panel
+  open they're hidden, and the key for right goes to the mockup. On an iPad the key slides them in, and going back puts them away.
+- **Comments:** ↑ and ↓ go through them, and ↩ opens an unsent one.
+
+Esc goes back to the prompt box, and on the Mac so does typing in the sidebar or the widgets. The conversation never takes the focus: its
+keys work from the prompt box. In a stopped session, which has none, ↑ and ↓ scroll it a line.
 
 The actions are the window's (`app.`), so a key of yours for something else in `conversation` or `prompt` wins there. To give the focus
 other keys, bind all four, since yours replace both defaults:
