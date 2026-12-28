@@ -20,6 +20,7 @@ import {
     PreviousSession,
     readConversation,
 } from "../extensions/chat/carry-over.ts"
+import skillCommands from "../extensions/skill-commands/index.ts"
 import { hitLine, time } from "../extensions/chat/history.ts"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "../extensions/chat/memory.ts"
 import {
@@ -138,6 +139,51 @@ describe("chat extension", () => {
             const line = stamp(now, now.getTime() - 2 * HOUR)
             for (const c of stampCases.cases.filter((c) => c.by === "extension")) {
                 assert.equal(stamped(c.typed, now, now.getTime() - 2 * HOUR), c.stamped.replace(stampCases.stamp, line))
+            }
+        })
+
+        it("leads what a skill's command becomes, whichever extension pi runs first", async () => {
+            const file = path.join(os.tmpdir(), "no-such-skill.md")
+            const pi = () => {
+                const inputs: ((event: unknown, ctx: unknown) => unknown)[] = []
+                const api = {
+                    events: createEventBus(),
+                    on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) =>
+                        void (event === "input" && inputs.push(handler)),
+                    registerTool() {},
+                    getCommands: () => [{ name: "skill:task", source: "skill", sourceInfo: { path: file } }],
+                } as unknown as ExtensionAPI
+                return { inputs, api }
+            }
+            const inChat = pi()
+            const memory = { budget: 1500, write_mode: "manual" } as const
+            const nowhere = { kind: "session", socket: "/nowhere", token: "t" } as const
+            const item = { id: "github:o/r#1", reference: "#1", title: "E" }
+            registerChat(
+                inChat.api,
+                nowhere,
+                { kind: "parent", source: "/p", item },
+                { kind: "parent", timestamps: true, memory },
+            )
+            const skills = pi()
+            skillCommands(skills.api)
+            const ctx = { cwd: "/w", sessionManager: SessionManager.inMemory("/w") }
+            for (const order of [
+                [...inChat.inputs, ...skills.inputs],
+                [...skills.inputs, ...inChat.inputs],
+            ]) {
+                for (const [typed, line] of [
+                    ["/task go", "go\n\nUse the task skill."],
+                    ["/skill:task", "Use the task skill."],
+                ]) {
+                    let text = typed
+                    for (const handler of order) {
+                        const result = (await handler({ type: "input", text, source: "rpc" }, ctx)) as { text?: string }
+                        text = result.text ?? text
+                    }
+                    assert.match(text, new RegExp(`^${STAMP}\n`))
+                    assert.equal(text.slice(text.indexOf("\n") + 1), line)
+                }
             }
         })
 

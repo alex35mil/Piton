@@ -20,7 +20,7 @@ Step files, read when the step is reached:
 
 ## Read-only setup context
 
-`run_project_setup`, `/project-setup`, and the `inspect_project_setup` tool use the same inspector. Outside a Piton session the command puts its snapshot in the kickoff prompt; natural-language setup calls the tool when no snapshot was supplied. The tool takes an empty object and returns the snapshot as JSON text and structured details, without injecting a user message.
+`run_project_setup` and the `inspect_project_setup` tool use the same inspector. Outside a Piton session, setup calls the tool. It takes an empty object and returns the snapshot as JSON text and structured details, without injecting a user message.
 
 **The snapshot contains:**
 

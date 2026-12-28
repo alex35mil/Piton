@@ -7,17 +7,6 @@ import { observeMcpTools } from "../../../extensions/__lib/mcp.js"
 import { parse } from "../../../extensions/__lib/schema.js"
 import { workflowTools } from "../__lib/tools.js"
 
-/**
- * `/pr <reference> [context]`: the first word is the PR (`#NN` or its URL); anything after it, such as the title the
- * Neovim picker pre-fills, is maintainer-supplied context, never part of the reference.
- */
-export function parsePrArguments(args: string): { reference: string; context: string } | null {
-    const trimmed = args.trim()
-    if (!trimmed) return null
-    const [reference, ...rest] = trimmed.split(/\s+/)
-    return { reference, context: rest.join(" ") }
-}
-
 export default function (pi: ExtensionAPI): void {
     const mcpTools = observeMcpTools(pi)
     registerIncomingCheckout(pi, mcpTools)
@@ -42,27 +31,6 @@ export default function (pi: ExtensionAPI): void {
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const result = startPrReview(ctx.cwd, parse(StartPrReviewValidator, params), mcpTools)
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
-        },
-    })
-    pi.registerCommand("pr", {
-        description: "Review an incoming GitHub PR privately",
-        handler: async (args, ctx) => {
-            const parsed = parsePrArguments(args)
-            if (!parsed) {
-                ctx.ui.notify("Usage: /pr <GitHub PR URL or #NN> [title or notes]", "error")
-                return
-            }
-            pi.sendUserMessage(
-                [
-                    "Incoming pull request:",
-                    "",
-                    parsed.reference,
-                    ...(parsed.context ? ["", `Maintainer context: ${parsed.context}`] : []),
-                    "",
-                    "Use the pr skill: review this PR privately. This doesn't authorize checkout, publication, fixes, pushing, closing, or merging.",
-                ].join("\n"),
-                { deliverAs: "followUp" },
-            )
         },
     })
 }

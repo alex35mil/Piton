@@ -31,7 +31,7 @@ When changing board state, read [Project handling](../../references/pr/project.m
 
 ## Start
 
-`/pr #N` (or the PR's URL) asks for a private review: start it without asking. Never infer a PR from a tracker issue or the checked-out branch; ask for a missing or ambiguous selection.
+`/pr #N` (or the PR's URL) asks for a private review: start it without asking. The first word is the PR; any text after it, such as its title, is the maintainer's context, never part of the reference. Never infer a PR from a tracker issue or the checked-out branch; ask for a missing or ambiguous selection.
 
 1. Call `start_pr_review` with the `reference` and run the reads it asks for, passing each back under its `as` key, until it returns `ready`. On a configured GitHub Project it also asks for the board reads; a PR missing from the board is added, with no question, then set to In Review.
 2. Run `next` in one script (any board write, the fetch, then the evidence reads) and follow `then` ([the review](../../references/pr/incoming.md#the-review)). Without a Project, say so in one line; never ask about one.

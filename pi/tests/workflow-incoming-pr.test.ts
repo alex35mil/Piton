@@ -853,35 +853,14 @@ describe("incoming PR private review", () => {
 })
 
 describe("incoming PR entry and existing permissions", () => {
-    it("routes explicit input to a private review without provider calls or mutation grants", async () => {
-        const commands: Record<string, any> = {}
-        const messages: unknown[] = []
-        const notifications: unknown[] = []
+    it("registers the checkout tools and the steps", () => {
         const tools: string[] = []
         registerPr({
             events: createEventBus(),
             on() {},
             registerTool: (tool: { name: string }) => tools.push(tool.name),
-            registerCommand: (name: string, def: unknown) => {
-                commands[name] = def
-            },
-            sendUserMessage: (...args: unknown[]) => messages.push(args),
         } as never)
         assert.deepEqual(tools, [...Object.values(INCOMING_CHECKOUT_TOOLS), "ship_incoming_pr", "start_pr_review"])
-        const ctx = { ui: { notify: (...args: unknown[]) => notifications.push(args) } }
-        await commands.pr.handler("", ctx)
-        assert.equal(messages.length, 0)
-        assert.equal(notifications.length, 1)
-        await commands.pr.handler(" #12 ", ctx)
-        assert.match(String(messages[0]), /#12/)
-        assert.match(String(messages[0]), /Use the pr skill/)
-        // The command is the request to review; everything that writes keeps its own approval.
-        assert.doesNotMatch(String(messages[0]), /not review-start/)
-        assert.match(String(messages[0]), /doesn't authorize checkout, publication/)
-        assert.doesNotMatch(String(messages[0]), /Maintainer context/)
-        await commands.pr.handler("#12 Fix the login flow ", ctx)
-        assert.match(String(messages[1]), /\n#12\n/)
-        assert.match(String(messages[1]), /Maintainer context: Fix the login flow/)
     })
 
     it("keeps explicit ask for all posting/merge tools even under a session allow", async () => {
