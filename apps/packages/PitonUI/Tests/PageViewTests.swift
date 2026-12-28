@@ -14,6 +14,7 @@
                 var page = 0
                 var focused = false
                 var html = ""
+                @ObservationIgnored var reads = 0
             }
 
             /// The page as the panel has it: another page is another view.
@@ -26,7 +27,8 @@
                             revision: PreviewRevisionRef(preview: 1, revision: 1), variant: shown.page),
                         html: Data("<p>\(shown.page)\(shown.html)".utf8),
                         fit: PreviewFit(layout: CGSize(width: 300, height: 200), scale: 1),
-                        focused: Binding(get: { shown.focused }, set: { shown.focused = $0 }), failed: { _ in }
+                        focused: Binding(get: { shown.focused }, set: { shown.focused = $0 }), failed: { _ in },
+                        loaded: { if $0 != nil { shown.reads += 1 } }
                     )
                     .id(shown.page)
                 }
@@ -58,6 +60,48 @@
                 defer { window.close() }
                 try await Task.sleep(for: .milliseconds(800))
                 #expect(!(window.firstResponder is PageWebView) && !shown.focused)
+            }
+
+            /// A window as the window server says whether anybody sees it, to WebKit too.
+            private final class SeenWindow: NSWindow {
+                var isSeen = false {
+                    didSet {
+                        NotificationCenter.default.post(
+                            name: NSWindow.didChangeOcclusionStateNotification, object: self)
+                    }
+                }
+                override var isVisible: Bool { true }
+                override var occlusionState: NSWindow.OcclusionState { isSeen ? .visible : [] }
+            }
+
+            /// Loaded, a web view is still white: the page shows, and is read, once it's painted. And it goes as it's closed,
+            /// whatever still waits in it.
+            @Test func aPageShowsOnceItsPainted() async throws {
+                let shown = Shown()
+                let window = SeenWindow(
+                    contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered,
+                    defer: false)
+                window.isReleasedWhenClosed = false
+                let host = NSHostingView(rootView: AnyView(Screen(shown: shown)))
+                window.contentView = host
+                defer { window.close() }
+                func web(in view: NSView) -> PageWebView? {
+                    view as? PageWebView ?? view.subviews.lazy.compactMap(web).first
+                }
+                try await settled(window) { web(in: host).map { !$0.isLoading && $0.url != nil } ?? false }
+                try await Task.sleep(for: .milliseconds(200))
+                #expect(web(in: host)?.alphaValue == 0 && shown.reads == 0)
+                window.isSeen = true
+                try await settled(window) { web(in: host)?.alphaValue == 1 }
+                #expect(shown.reads == 1)
+
+                weak var closed = web(in: host)
+                let reader = PageReader(try #require(closed), scale: { 1 })
+                let waiting = Task { await reader.escaped() }
+                try await Task.sleep(for: .milliseconds(100))
+                host.rootView = AnyView(EmptyView())
+                try await settled(window) { closed == nil }
+                #expect(await waiting.value == false)
             }
 
             /// The page that takes another's place takes its focus over, and none takes it by itself.

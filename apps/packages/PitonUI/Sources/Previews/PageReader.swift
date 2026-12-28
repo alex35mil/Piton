@@ -55,6 +55,10 @@ final class PageReader {
         return found.map { $0.map { $0?.frame(scale()) } }
     }
 
+    /// Waits until the loaded page is on screen: `didFinish` comes before its first frame, and until then its web view is
+    /// plain white. In a window nobody sees, that's once somebody does. Returns at once when the page is gone.
+    func painted() async { _ = await call("painted()", [:], as: Bool.self) }
+
     /// Waits until the user presses Esc in the page and the page has no use for it. False when the page is gone, or a later
     /// call took over.
     func escaped() async -> Bool { await call("escaped()", [:], as: Bool.self) ?? false }
@@ -119,13 +123,20 @@ final class PageReader {
     }
 
     private func call<T: Decodable>(_ expression: String, _ arguments: [String: Any], as type: T.Type) async -> T? {
-        guard let web else { return nil }
         let script =
             "globalThis.reader ??= (() => {\(Self.script)})(); return JSON.stringify(await reader.\(expression))"
-        let answer =
-            try? await web.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: Self.world)
-            as? String
+        let answer = await withCheckedContinuation { run(script, arguments, answering: $0) }
         return answer.flatMap { try? JSONDecoder().decode(type, from: Data($0.utf8)) }
+    }
+
+    /// Leaves only the script waiting, not the web view with it: a closed page's goes, which ends what waits there.
+    private func run(
+        _ script: String, _ arguments: [String: Any], answering waiting: CheckedContinuation<String?, Never>
+    ) {
+        guard let web else { return waiting.resume(returning: nil) }
+        web.callAsyncJavaScript(script, arguments: arguments, in: nil, in: Self.world) { answer in
+            waiting.resume(returning: (try? answer.get()) as? String)
+        }
     }
 
     /// `target` as the script takes it. One on a Simulator's screen is nowhere on a page.
@@ -324,6 +335,9 @@ final class PageReader {
             }
         };
 
+        // A frame's callbacks run before it's drawn and sent off, and a task after.
+        const painted = () => new Promise((done) => requestAnimationFrame(() => setTimeout(() => done(true), 0)));
+
         // Esc is the page's when something is open that it closes, or when it changed anything: most pages that close something
         // of their own by it don't say they took the key. Only the user's own key counts, so the page can't press it.
         let left = () => {};
@@ -357,6 +371,6 @@ final class PageReader {
                 if (!used) left(true);
             }, 0);
         }, { capture: true });
-        return { at, step, reveal, places, escaped };
+        return { at, step, reveal, places, painted, escaped };
         """#
 }

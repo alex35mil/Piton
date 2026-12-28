@@ -281,6 +281,8 @@ public struct RootView: View {
                 // The agent showed something more, or it was opened on another device.
                 .onChange(of: store.entry(model.panel.session)?.previews) { model.refresh() }
                 .id(model.panel.session)
+                // It slides as one: without this, what loads on the way is at its final place at once, ahead of the panel.
+                .geometryGroup()
                 .transition(.move(edge: .trailing))
         }
     }

@@ -19,7 +19,12 @@ struct PreviewPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             topRow
-            if let shown = panel.shown { choices(shown) }
+            switch panel.state {
+            // The sizes hold the row's place: the page's area doesn't move as the mockups come.
+            case .loading: choices(nil)
+            case .showing(let shown): choices(shown)
+            case .failed, .gone: EmptyView()
+            }
             PitonDivider()
             let place = commentsPlace
             // The page and the comments keep their views as they change places.
@@ -27,6 +32,7 @@ struct PreviewPanelView: View {
             areas {
                 // All the room the page has, whatever its size: its own edge says when it has the focus.
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay { if model.isLoading { LoadingNotice() } }
                     .focusArea(.mockup, isEnabled: model.hasMockup, outlined: false)
                 PreviewCommentsView(
                     model: model, place: place, room: room.height * PreviewCommentsPlace.mostOfHeight)
@@ -160,8 +166,9 @@ struct PreviewPanelView: View {
         return age == "now" ? "just now" : "\(age) ago"
     }
 
-    /// The variants and the sizes, on one row: the variants side by side, or in a select where they don't fit.
-    private func choices(_ shown: PreviewPanel.Shown) -> some View {
+    /// The variants, once they're here, and the sizes, on one row: the variants side by side, or in a select where they
+    /// don't fit.
+    private func choices(_ shown: PreviewPanel.Shown?) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: theme.space.m) {
                 variants(shown, compact: false)
@@ -183,10 +190,10 @@ struct PreviewPanelView: View {
         .focusable(false)
     }
 
-    @ViewBuilder private func variants(_ shown: PreviewPanel.Shown, compact: Bool) -> some View {
-        let names = shown.revision.variants.enumerated().map { ($0.offset, $0.element.name) }
-        let chosen = Binding(get: { shown.variant }, set: { index in model.change { $0.show(variant: index) } })
-        if names.count > 1 {
+    @ViewBuilder private func variants(_ shown: PreviewPanel.Shown?, compact: Bool) -> some View {
+        if let shown, shown.revision.variants.count > 1 {
+            let names = shown.revision.variants.enumerated().map { ($0.offset, $0.element.name) }
+            let chosen = Binding(get: { shown.variant }, set: { index in model.change { $0.show(variant: index) } })
             if compact {
                 PitonSelect(selection: chosen, options: names, look: .field).fixedSize()
             } else {
@@ -213,7 +220,7 @@ struct PreviewPanelView: View {
 
     @ViewBuilder private var content: some View {
         switch panel.state {
-        case .loading: PitonSpinner(.standalone, tone: .accent, label: "Loading")
+        case .loading: Color.clear
         case .failed(_, let why): failure("The mockups didn't load", why)
         case .gone:
             PitonEmptyState(
@@ -221,9 +228,9 @@ struct PreviewPanelView: View {
                 hint: "A mockup is deleted with its session.")
         case .showing:
             switch model.page {
-            case .loading: PitonSpinner(.standalone, tone: .accent, label: "Loading")
+            case .loading: Color.clear
             case .failed(let why): failure("The mockup didn't load", why)
-            case .loaded(let page, let html): mockup(page, html)
+            case .loaded(let page, let html, _): mockup(page, html)
             }
         }
     }
@@ -245,7 +252,7 @@ struct PreviewPanelView: View {
                 width: max(geometry.size.width - 2 * inset, 0), height: max(geometry.size.height - 2 * inset, 0))
             let fit = panel.size.fit(in: room)
             PageView(
-                page: page, html: html, fit: fit,
+                page: page, html: html, fit: fit, fadesIn: model.loads == 0,
                 focused: Binding(
                     get: { actions.mockupHoldsFocus }, set: { actions.mockupFocusChanged($0) }),
                 failed: model.pageFailed,
@@ -271,6 +278,22 @@ struct PreviewPanelView: View {
         #if os(iOS)
             .ignoresSafeArea(.container, edges: panel.size == .panel ? .bottom : [])
         #endif
+    }
+}
+
+/// Says that the mockup is loading, once that takes a while: most are here before a spinner would be more than a flash.
+private struct LoadingNotice: View {
+    @State private var isLate = false
+
+    var body: some View {
+        ZStack {
+            if isLate { PitonSpinner(.standalone, tone: .accent, label: "Loading").transition(.opacity) }
+        }
+        .allowsHitTesting(false)
+        .task {
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            withAnimation(.easeOut(duration: 0.15)) { isLate = true }
+        }
     }
 }
 

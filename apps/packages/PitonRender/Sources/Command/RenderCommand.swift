@@ -229,7 +229,7 @@ struct RenderCommand {
                 picture.bitmapData.map { Data(bytes: $0, count: picture.bytesPerRow * picture.pixelsHigh) }
             }
             // A mockup's page loads in another process: it isn't in that picture.
-            same = now == last && app.keyWindow?.pagesLoaded != false ? same + 1 : 0
+            same = now == last && app.keyWindow?.pagesShown != false ? same + 1 : 0
             last = now
         }
     }

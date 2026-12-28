@@ -14,10 +14,12 @@ struct PageView {
     let page: PreviewPageRef
     let html: Data
     let fit: PreviewFit
+    /// Whether it fades in where nothing was, or takes another page's place at once.
+    var fadesIn = false
     /// Whether the page has the keyboard focus: set when it takes or loses it, and to give it or take it back.
     @Binding var focused: Bool
     let failed: @MainActor (String) -> Void
-    /// Reads the page once it's loaded; nil as it goes.
+    /// Reads the page once it's loaded and on screen; nil as it goes.
     var loaded: @MainActor (PageReader?) -> Void = { _ in }
     /// Takes the pointer from the page, while the user chooses a part of it.
     var pointing: (@MainActor (PagePointing) -> Void)?
@@ -29,6 +31,7 @@ struct PageView {
         }
         host.failed = failed
         host.loaded = loaded
+        host.fadesIn = fadesIn
         host.show(page, html: html)
         host.fit = fit
         host.point(pointing)
@@ -168,6 +171,11 @@ extension PageHost {
         set { shown.failed = newValue }
     }
 
+    fileprivate var fadesIn: Bool {
+        get { shown.fadesIn }
+        set { shown.fadesIn = newValue }
+    }
+
     /// Shows `page`, unless it's the one shown.
     fileprivate func show(_ page: PreviewPageRef, html: Data) {
         shown.show(page, html: html) { [weak self] web in self?.added(web) }
@@ -191,12 +199,15 @@ private final class ShownPage {
     var focusChanged: @MainActor (Bool) -> Void = { _ in }
     var failed: @MainActor (String) -> Void = { _ in }
     var loaded: @MainActor (PageReader?) -> Void = { _ in }
+    var fadesIn = false
     private var pointing: (@MainActor (PagePointing) -> Void)?
     private var pointer: PagePointerView?
     private var page: PreviewPageRef?
     /// The web view holds it weakly.
     private var guardian: PageGuardian?
     private var making: Task<Void, Never>?
+    /// Waits for the loaded page's first frame.
+    private var painting: Task<Void, Never>?
 
     func show(_ page: PreviewPageRef, html: Data, added: @escaping @MainActor (PageWebView) -> Void) {
         guard page != self.page else { return }
@@ -207,9 +218,13 @@ private final class ShownPage {
         guardian.failed = { [weak self] why in self?.failed(why) }
         guardian.finished = { [weak self] in
             guard let self, let web = self.web else { return }
-            Self.show(web, true)
-            // Off the update that may have made it: it changes what's shown.
-            self.loaded(PageReader(web, scale: { [weak web] in web.map(Self.scale) ?? 1 }))
+            let reader = PageReader(web, scale: { [weak web] in web.map(Self.scale) ?? 1 })
+            self.painting = Task { [weak self, weak web] in
+                await reader.painted()
+                guard !Task.isCancelled, let self, let web else { return }
+                Self.show(web, over: self.fadesIn ? 0.15 : 0)
+                self.loaded(reader)
+            }
         }
         making = Task { [weak self] in
             do {
@@ -219,8 +234,7 @@ private final class ShownPage {
                 web.navigationDelegate = guardian
                 web.uiDelegate = guardian
                 self.web = web
-                // White until its page is there: a flash in a dark window, as the panel slides in.
-                Self.show(web, false)
+                Self.clear(web)
                 added(web)
                 self.placePointer()
                 web.load(URLRequest(url: PageIsolation.address))
@@ -231,12 +245,27 @@ private final class ShownPage {
         }
     }
 
-    /// Clear rather than hidden: it can have the focus meanwhile.
-    private static func show(_ web: WKWebView, _ shown: Bool) {
+    /// It's white until its page is painted. Clear rather than hidden: it can have the focus meanwhile.
+    private static func clear(_ web: WKWebView) {
         #if os(macOS)
-            web.alphaValue = shown ? 1 : 0
+            web.alphaValue = 0
         #else
-            web.alpha = shown ? 1 : 0
+            web.alpha = 0
+        #endif
+    }
+
+    private static func show(_ web: WKWebView, over duration: TimeInterval) {
+        #if os(macOS)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                web.animator().alphaValue = 1
+            }
+        #else
+            // The page takes touches meanwhile.
+            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                web.alpha = 1
+            }
         #endif
     }
 
@@ -275,6 +304,8 @@ private final class ShownPage {
         pointer = nil
         making?.cancel()
         making = nil
+        painting?.cancel()
+        painting = nil
         page = nil
         if let web {
             web.focusChanged = { _ in }

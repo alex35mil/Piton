@@ -14,6 +14,8 @@ struct FixtureData: Sendable {
     var replies: [String: JSON] = [:]
     /// Why a request is refused, by its type: what a screen shows of a failure.
     var refusals: [String: String] = [:]
+    /// The types of the requests that are never answered: what a screen shows while it waits.
+    var held: Set<String> = []
     /// The mockups' HTML, by their variant's place.
     var pages: [String] = []
 }
@@ -42,6 +44,7 @@ actor FixtureDaemon: Transport {
             push(data.daemon)
             return
         }
+        if data.held.contains(type) { return }
         if let refusal = data.refusals[type] {
             push(["type": "reply", "id": id, "ok": false, "error": .string(refusal)])
             return

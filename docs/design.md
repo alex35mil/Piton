@@ -2936,7 +2936,11 @@ Piton window open. The daemon has no part in it: everything runs in the session'
   once there is (`ActionHandler.roomMeasured`). One the user opened where there's no room (an iPhone, a narrow window) covers the window until
   there is. One the user gave the whole window keeps it.
 - **It slides** (`PanelSlide`) in from the right, and the conversation moves over for it and back. The conversation is laid out in its new
-  place at once and only drawn on the way: its rows are measured once, not at every step.
+  place at once and only drawn on the way: its rows are measured once, not at every step. The panel slides as one, whatever loads in it
+  on the way (`geometryGroup`).
+- **It loads** each time it opens: closed, it keeps no page and no web view. A web view is plain white until its page's first frame,
+  which comes after WebKit says it's loaded, so the page shows once it's painted (`PageReader.painted`), fading in where nothing was. A
+  spinner comes only after half a second.
 - **Sizes:** the panel's own, or a device's screen (`PreviewSize`): the page lays out at exactly that width, so its breakpoints
   apply, and is scaled down to fit, never up.
 - **Focus:** beside the conversation the prompt box keeps the focus, until it's moved ("Keyboard", the focused area). Covering it, the conversation isn't in front, as under the
