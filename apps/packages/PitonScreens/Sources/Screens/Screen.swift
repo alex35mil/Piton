@@ -4,17 +4,21 @@ import SwiftUI
 @testable import PitonUI
 
 /// Which device's room a screen is drawn in.
-enum Layout: String, CaseIterable, Sendable {
+enum ScreenLayout: String, CaseIterable, Sendable {
     case mac
     /// A phone's width: the Mac build of the screen, in a compact size class.
     case phone
 
     /// The device the screen's store says it is: the host resolves its settings for it.
-    var device: ClientDevice {
-        switch self {
-        case .mac: .mac
-        case .phone: .iphone
-        }
+    @MainActor var device: ClientDevice {
+        #if os(macOS)
+            switch self {
+            case .mac: .mac
+            case .phone: .iphone
+            }
+        #else
+            .current
+        #endif
     }
 
     var sizeClass: UserInterfaceSizeClass {
@@ -57,7 +61,7 @@ struct ScreenSizes: Sendable {
             mac: .fixed(CGSize(width: width, height: height)), phone: .fixed(CGSize(width: 390, height: phone)))
     }
 
-    subscript(layout: Layout) -> ScreenSize? {
+    subscript(layout: ScreenLayout) -> ScreenSize? {
         switch layout {
         case .mac: mac
         case .phone: phone
@@ -65,13 +69,22 @@ struct ScreenSizes: Sendable {
     }
 }
 
-/// A screen or a component in one prepared state: what `mise run apps:render` draws by its name.
+/// A screen or a component in one prepared state, by its name: what `mise run apps:render` draws, and the app Piton Screens
+/// shows on iOS.
 struct Screen {
+    /// What a screen's window looks like on the Mac.
+    enum Chrome {
+        /// The Mac app's: no title bar, the traffic lights over the content.
+        case window
+        /// Only the content: a phone's screen or a component.
+        case none
+    }
+
     /// What a screen's content is made with.
     struct Stage {
         /// Connected to a daemon that serves the screen's data.
         let store: Store
-        let layout: Layout
+        let layout: ScreenLayout
     }
 
     /// Its feature, then its state: `settings/general`.
@@ -79,7 +92,7 @@ struct Screen {
     /// What it shows, for the list.
     let about: String
     let sizes: ScreenSizes
-    let chrome: RenderWindow.Chrome
+    let chrome: Chrome
     let data: FixtureData
     /// What's done to it before its picture: the steps that lead to its state.
     let steps: [Step]
@@ -87,7 +100,7 @@ struct Screen {
 
     /// `steps` as `--do` takes them.
     init(
-        _ name: String, _ about: String, _ sizes: ScreenSizes, chrome: RenderWindow.Chrome = .none,
+        _ name: String, _ about: String, _ sizes: ScreenSizes, chrome: Chrome = .none,
         data: FixtureData = Fixtures.app(), steps: [String] = [],
         content: @escaping @MainActor (Stage) async throws -> some View
     ) {
@@ -103,11 +116,15 @@ struct Screen {
     }
 
     /// Every screen, in the order they're listed. Each feature's are in its own file.
-    static let all: [Screen] =
-        windowScreens + previewScreens + sessionScreens + questionScreens + searchScreens + settingsScreens
-        + settingRowScreens
-        + setupScreens
-        + widgetScreens + componentScreens
+    static let all: [Screen] = {
+        var screens =
+            windowScreens + previewScreens + sessionScreens + questionScreens + searchScreens + settingsScreens
+            + settingRowScreens
+        #if os(macOS)
+            screens += setupScreens
+        #endif
+        return screens + widgetScreens + componentScreens
+    }()
 
     /// The screens `name` means: that one, or a group (`settings/`, `settings/*`).
     static func named(_ name: String) -> [Screen] {

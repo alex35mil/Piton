@@ -1,7 +1,9 @@
-//! What something points at in what the user or an agent looks at: a comment on a preview today; an agent's action and a
-//! walkthrough's step are to use the same. An element where the content knows its elements, otherwise a position.
+//! What something points at in what the user or an agent looks at: a comment on a preview, an agent's action in an app (the pi
+//! package's `app-control/target.ts` has the same form); a walkthrough's step is to use the same. An element where the content
+//! knows its elements, otherwise a position. What it's on, a page or a Simulator's screen, goes with it: their elements are
+//! told apart by different things, and their places are in different units.
 //!
-//! A target is read from a page an agent wrote, so its words are the page's: [`Target::checked`] cuts them to one short
+//! A target is read from a page or an app an agent wrote, so its words are theirs: [`Target::checked`] cuts them to one short
 //! line each, and [`Target::described`] quotes them.
 
 use serde::{Deserialize, Serialize};
@@ -17,34 +19,58 @@ const SELECTOR_LIMIT: usize = 500;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Target {
     Element(Element),
-    /// A point of the page, in its CSS pixels from its top left corner.
+    /// A point from the top left corner: of a page, in its CSS pixels; of a Simulator's screen, in points.
     Position {
+        on: Surface,
         x: f64,
         y: f64,
     },
 }
 
+/// What a position is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface {
+    Page,
+    Simulator,
+}
+
+/// What an element is on, with what only that kind has.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum ElementOn {
+    Page {
+        /// Its HTML tag, lowercase.
+        tag: String,
+        /// A CSS selector only it matched when it was pointed at.
+        selector: String,
+    },
+    Simulator,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Element {
-    /// Its HTML tag, lowercase.
-    pub tag: String,
-    /// Its ARIA role, given or its tag's own.
+    #[serde(flatten)]
+    pub on: ElementOn,
+    /// Its ARIA role, given or its tag's own; in the Simulator, what iOS says it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     /// What assistive technology calls it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// What it holds: a field's text, a switch's state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// In the Simulator, its accessibility identifier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_id: Option<String>,
     /// The start of its text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// A CSS selector only it matched when it was pointed at.
-    pub selector: String,
     pub bounds: Bounds,
 }
 
-/// Where an element was in the page, in its CSS pixels.
+/// Where an element was, as a position on the same is.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Bounds {
     pub x: f64,
@@ -58,12 +84,18 @@ impl Target {
     pub fn checked(self) -> Self {
         match self {
             Target::Element(element) => Target::Element(Element {
-                tag: line(&element.tag, KIND_LIMIT),
+                on: match element.on {
+                    ElementOn::Page { tag, selector } => ElementOn::Page {
+                        tag: line(&tag, KIND_LIMIT),
+                        selector: line(&selector, SELECTOR_LIMIT),
+                    },
+                    ElementOn::Simulator => ElementOn::Simulator,
+                },
                 role: words(element.role, KIND_LIMIT),
                 name: words(element.name, WORDS_LIMIT),
+                value: words(element.value, WORDS_LIMIT),
                 test_id: words(element.test_id, WORDS_LIMIT),
                 text: words(element.text, WORDS_LIMIT),
-                selector: line(&element.selector, SELECTOR_LIMIT),
                 bounds: element.bounds,
             }),
             position @ Target::Position { .. } => position,
@@ -74,20 +106,39 @@ impl Target {
     pub fn described(&self) -> String {
         match self {
             Target::Element(element) => {
-                let kind = element.role.as_ref().unwrap_or(&element.tag);
+                let (kind, selector, test_id) = match &element.on {
+                    ElementOn::Page { tag, selector } => (tag.as_str(), Some(selector), "test id"),
+                    ElementOn::Simulator => ("element", None, "identifier"),
+                };
+                let kind = element.role.as_deref().unwrap_or(kind);
                 let called = match (&element.name, &element.text) {
                     (Some(name), _) => format!("{kind} {}", quoted(name)),
                     (None, Some(text)) => format!("{kind} with the text {}", quoted(text)),
-                    (None, None) => kind.clone(),
+                    (None, None) => kind.to_owned(),
                 };
-                let test_id = element.test_id.as_ref().map(|id| format!("test id {}", code(id)));
-                let found: Vec<String> = [Some(format!("selector {}", code(&element.selector))), test_id]
-                    .into_iter()
-                    .flatten()
-                    .collect();
-                format!("{called} ({})", found.join(", "))
+                let found: Vec<String> = [
+                    selector.map(|selector| format!("selector {}", code(selector))),
+                    element.test_id.as_ref().map(|id| format!("{test_id} {}", code(id))),
+                    element.value.as_ref().map(|value| format!("holding {}", quoted(value))),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                match found.is_empty() {
+                    true => called,
+                    false => format!("{called} ({})", found.join(", ")),
+                }
             }
-            Target::Position { x, y } => format!("the point {x:.0}, {y:.0} of the page"),
+            Target::Position {
+                on: Surface::Page,
+                x,
+                y,
+            } => format!("the point {x:.0}, {y:.0} of the page"),
+            Target::Position {
+                on: Surface::Simulator,
+                x,
+                y,
+            } => format!("the point {x:.0}, {y:.0} of the Simulator's screen"),
         }
     }
 }
@@ -119,7 +170,7 @@ mod tests {
     use super::*;
 
     fn element(changes: serde_json::Value) -> Target {
-        let mut value = json!({"kind": "element", "tag": "div", "selector": "#a > div:nth-of-type(2)",
+        let mut value = json!({"kind": "element", "on": "page", "tag": "div", "selector": "#a > div:nth-of-type(2)",
             "bounds": {"x": 1.5, "y": 2.0, "width": 30.0, "height": 40.0}});
         for (key, change) in changes.as_object().unwrap() {
             value[key] = change.clone();
@@ -140,9 +191,33 @@ mod tests {
         );
         assert_eq!(described(json!({})), "div (selector `#a > div:nth-of-type(2)`)");
         assert_eq!(
-            Target::Position { x: 12.4, y: 300.0 }.described(),
+            Target::Position {
+                on: Surface::Page,
+                x: 12.4,
+                y: 300.0
+            }
+            .described(),
             "the point 12, 300 of the page"
         );
+    }
+
+    #[test]
+    fn a_simulator_s_element_has_no_page_s_words() {
+        let sent = json!({"kind": "element", "on": "simulator", "role": "text field", "name": "Address",
+            "value": "demo", "test_id": "address", "bounds": {"x": 16.0, "y": 120.0, "width": 370.0, "height": 52.0}});
+        let target: Target = serde_json::from_value(sent.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&target).unwrap(), sent);
+        assert_eq!(
+            target.checked().described(),
+            "text field \"Address\" (identifier `address`, holding \"demo\")"
+        );
+        let bare: Target = serde_json::from_value(json!({"kind": "element", "on": "simulator",
+            "bounds": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0}}))
+        .unwrap();
+        assert_eq!(bare.described(), "element");
+        let point = json!({"kind": "position", "on": "simulator", "x": 1.0, "y": 2.0});
+        let target: Target = serde_json::from_value(point).unwrap();
+        assert_eq!(target.described(), "the point 1, 2 of the Simulator's screen");
     }
 
     /// The page's words can't end their quotes or start a line of their own.
@@ -163,7 +238,7 @@ mod tests {
 
     #[test]
     fn on_the_wire() {
-        let position = json!({"kind": "position", "x": 1.0, "y": 2.0});
+        let position = json!({"kind": "position", "on": "page", "x": 1.0, "y": 2.0});
         let target: Target = serde_json::from_value(position.clone()).unwrap();
         assert_eq!(serde_json::to_value(&target).unwrap(), position);
         let bare = serde_json::to_value(element(json!({}))).unwrap();

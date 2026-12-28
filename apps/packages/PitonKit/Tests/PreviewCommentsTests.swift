@@ -5,7 +5,7 @@ import Testing
 
 private func comment(
     _ number: Int, on revision: Int, variant: Int = 0, _ state: PreviewComment.State = .draft,
-    target: Target = .position(x: 1, y: 2), size: PreviewSize = .mobile
+    target: Target = .position(on: .page, x: 1, y: 2), size: PreviewSize = .mobile
 ) -> PreviewComment {
     PreviewComment(
         number: number, revision: revision, variant: variant, size: CommentedSize(name: size, width: 390, height: 844),
@@ -46,7 +46,7 @@ private func panel(_ comments: [PreviewComment]) -> PreviewPanel {
 
 @Test func aPositionHasItsPinOnlyAtItsOwnSize() {
     let element = Target.element(
-        TargetElement(tag: "button", selector: "#a", bounds: TargetBounds(x: 0, y: 0, width: 1, height: 1)))
+        TargetElement(on: .page(tag: "button", selector: "#a"), bounds: TargetBounds(x: 0, y: 0, width: 1, height: 1)))
     #expect(comment(1, on: 1, target: element).hasPin(at: .wide))
     #expect(comment(1, on: 1).hasPin(at: .mobile) && !comment(1, on: 1).hasPin(at: .wide))
 }
@@ -64,8 +64,21 @@ private func panel(_ comments: [PreviewComment]) -> PreviewPanel {
     #expect(comments[0].state == .answered(at: 1_700_000_020_000, revision: 2, text: "Made it 20% wider"))
     #expect(comments[1].state == .sent(at: 1_700_000_020_000) && comments[2].isDraft)
     #expect(comments[0].target.title == "button \u{201c}Save\u{201d}")
-    #expect(comments[2].target == .position(x: 12, y: 300))
+    #expect(comments[2].target == .position(on: .page, x: 12, y: 300))
     #expect(fixture.subject == .preview(PreviewRevisionRef(preview: 3, revision: 2), title: "Settings page"))
+}
+
+@Test func aTargetSaysWhatItsOn() throws {
+    let field = Target.element(
+        TargetElement(
+            on: .simulator, role: "text field", name: "Address", value: "demo", testID: "address",
+            bounds: TargetBounds(x: 16, y: 120, width: 370, height: 52)))
+    let point = Target.position(on: .simulator, x: 1, y: 2)
+    for target in [field, point] {
+        #expect(try JSONDecoder().decode(Target.self, from: JSONEncoder().encode(target)) == target)
+    }
+    #expect(field.json["on"] == .string("simulator") && field.json["selector"] == nil)
+    #expect(field.title == "text field \u{201c}Address\u{201d}")
 }
 
 @Test func commentRequests() {
@@ -75,7 +88,8 @@ private func panel(_ comments: [PreviewComment]) -> PreviewPanel {
         size: CommentedSize(name: .wide, width: 1440, height: 900),
         target: .element(
             TargetElement(
-                tag: "p", name: "Total", selector: "p", bounds: TargetBounds(x: 1, y: 2, width: 3, height: 4))),
+                on: .page(tag: "p", selector: "p"), name: "Total", bounds: TargetBounds(x: 1, y: 2, width: 3, height: 4)
+            )),
         text: "Bigger", picture: Data("png".utf8))
     let add = Request.commentAdd(new).json(id: "1")
     #expect(add["type"] == .string("comment.add") && add["variant"] == .integer(1) && add["key"] == .string("K"))

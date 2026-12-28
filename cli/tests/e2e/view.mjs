@@ -3095,7 +3095,7 @@ const tests = {
 
             const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]).toString("base64");
             const target = {
-                kind: "element", tag: "button", role: "button", name: "Save", selector: "#save",
+                kind: "element", on: "page", tag: "button", role: "button", name: "Save", selector: "#save",
                 bounds: { x: 1, y: 2, width: 30, height: 20 },
             };
             const comment = (key, text, more = {}) => ({
@@ -3109,7 +3109,7 @@ const tests = {
             assert.deepEqual(await c.req("comment.add", comment("k1", "Bigger")), { number: 1 });
             // Its reply lost, it's sent again.
             assert.deepEqual(await c.req("comment.add", comment("k1", "Bigger")), { number: 1 });
-            assert.deepEqual(await c.req("comment.add", comment("k2", "Why?", { variant: 1, target: { kind: "position", x: 5, y: 6 } })), { number: 2 });
+            assert.deepEqual(await c.req("comment.add", comment("k2", "Why?", { variant: 1, target: { kind: "position", on: "page", x: 5, y: 6 } })), { number: 2 });
             await c.req("comment.edit", { preview, number: 1, text: "Much bigger" });
             assert.match((await c.reqRaw("comment.add", comment("k3", "x", { variant: 2 }))).error, /isn't kept/);
             assert.match((await c.reqRaw("comment.add", comment("k3", "x", { picture: "cG5n" }))).error, /PNG/);

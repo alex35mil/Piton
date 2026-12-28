@@ -48,12 +48,13 @@
           },
           "target": {
             "kind": "element",
+            "on": "page",
             "tag": "button",
+            "selector": "#save",
             "role": "button",
             "name": "Save",
             "test_id": "save",
             "text": "Save",
-            "selector": "#save",
             "bounds": {
               "x": 8.0,
               "y": 16.5,
@@ -81,6 +82,7 @@
           },
           "target": {
             "kind": "position",
+            "on": "page",
             "x": 12.0,
             "y": 300.0
           },
@@ -102,6 +104,7 @@
           },
           "target": {
             "kind": "position",
+            "on": "page",
             "x": 12.0,
             "y": 300.0
           },

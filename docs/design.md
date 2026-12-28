@@ -1687,7 +1687,7 @@ arrive out of request order.
 | `conversation.locate {session, role, at}` | `{item}`: the item that shows a result's message, null when the conversation doesn't have it |
 | `session.tool_output {session, call_id}` | pi's full tool result, images as references |
 | `session.image {session, image}` | `{mime_type, data}`: one image's base64 data, by the id in its reference |
-| `previews.list {session}` | `{previews: [{id, title, seen, revisions: [{number, at, variants: [{name, content: {kind: "page"}}]}], comments}]}`: what the session's agent showed, running or not, previews and revisions oldest first; `seen` is the newest revision opened on any device, 0 for none; `comments` are the user's, by number: `[{number, revision, variant, size: {name, width, height}, target, text, at, state}]`, `state` one of `{kind: "draft"}`, `{kind: "sent", at}`, and `{kind: "answered", at, revision, text}`, and `target` one of `{kind: "element", tag, role?, name?, test_id?, text?, selector, bounds}` and `{kind: "position", x, y}`. See "Previews" |
+| `previews.list {session}` | `{previews: [{id, title, seen, revisions: [{number, at, variants: [{name, content: {kind: "page"}}]}], comments}]}`: what the session's agent showed, running or not, previews and revisions oldest first; `seen` is the newest revision opened on any device, 0 for none; `comments` are the user's, by number: `[{number, revision, variant, size: {name, width, height}, target, text, at, state}]`, `state` one of `{kind: "draft"}`, `{kind: "sent", at}`, and `{kind: "answered", at, revision, text}`, and `target` one of `{kind: "element", on, role?, name?, value?, test_id?, text?, bounds}`, with a `tag` and a `selector` when `on` is `page` and neither when it's `simulator`, and `{kind: "position", on, x, y}`. See "Previews" |
 | `preview.page {preview, revision, variant}` | `{data}`: a variant's HTML in base64, by its place in the revision; the revision is seen from then on. Refused when it isn't kept |
 | `comment.add {preview, revision, variant, key, size, target, text, picture}` | `{number}`: a new draft; `key` is the client's id for it, so one sent twice is one comment; `picture` is the part it's about, a PNG in base64 |
 | `comment.edit {preview, number, text}`, `comment.delete {preview, number}` | `{}`; refused for a comment that isn't a draft |
@@ -2864,6 +2864,34 @@ live session, belongs to it as an Inspector does (showing another session closes
 opens, when its mode changes, and when it's brought over a file, never by itself. Its keys (the arrows, ↩, ⇥, and the Inspector's scrolling keys for the preview; ← and → are the search field's while it has text) are its own, as an
 open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and in the session's and the chat's "…" menu.
 
+**App control** (the pi package's `app-control` extension). An agent opens an app, sees it, and acts in it, in any session and with no
+Piton window open. The daemon has no part in it: everything runs in the session's sandbox, from pi's process.
+
+- **One set of tools for every kind of app.** Seeing, pressing, typing, scrolling, dragging, and reading the output are the same for an
+  iOS app and, once it's built, a web page; each kind only adds the tool that opens it. A kind of app is a `ControlledApp`. An
+  action's targets are `target.rs`'s, in its result's details.
+- **References, not descriptions:** each list of elements gives each a new reference, and only the newest list's work. An action reads the
+  screen again and finds the element by its role, name, and identifier. One of several alike is refused once any of them moved.
+- **The call is never trusted.** SimulatorKit takes a touch that goes nowhere without an error, and has after Xcode updates. So the screen
+  before is compared with the one after, and the agent is told when nothing changed.
+- **The Simulator** (`simulator/device.ts`) is one device in a device set of the session's own, in the temporary folder. A native helper
+  (`simulator/native/host.m`) owns the folder: it holds a lock on it, and when its input ends, however pi ended, it shuts the device down
+  and deletes the folder. At its start it deletes the folders nobody holds, so one that was killed is cleaned up after by the next. The
+  daemon ends a session's processes with a second's notice, enough for the shutdown to be under way: CoreSimulator then finishes it.
+  At the end of a run it only shuts down, so the next one starts in seconds with the app still there.
+- **Private interfaces are in `simulator/native/` only:** the elements and touches (`host.m`), the keyboard, which runs inside the Simulator
+  (`guest.m`), and the apps' sandbox (`contain.m`). They're built with the Mac's own Xcode at a session's first use: what they talk to
+  comes with it, and a keyboard for the Simulator needs its SDK. Each part is checked as it's attached and fails on its own.
+  Booting, installing, launching, pictures, and logs are `simctl`'s.
+- **An app is contained** (`simulator/containment.ts`). CoreSimulator starts a Simulator's apps outside the session's sandbox, so a library is
+  loaded into each (`DYLD_INSERT_LIBRARIES`, set for the whole Simulator with `launchctl setenv` right after its boot; set for the boot itself
+  it hangs) that applies a profile before the app's code runs. The profile closes writes outside the device set, reads of home folders,
+  volumes, and temporary folders, every Unix socket but the Simulator's own, launching apps, and Apple Events, and carries over what `piton
+  sandbox show` says the session can't read, whether it may connect anywhere (one closed port or host closes the app's network whole), and whether
+  it may listen on TCP. It keeps app control from giving an agent more than its session
+  has. It's no wall against an agent that runs `simctl` itself ("Agent access", the known limits).
+- **For later:** the panel's live picture has to come from the daemon, since the framebuffer needs a kernel service no sandbox opens.
+
 **Previews** (`cli/src/previews/`, PitonKit's and PitonUI's `Previews/`). An agent shows the user a mockup with the pi package's
 `show_mockup`, and the user looks at it in the Review Panel. In code it's a preview: a review is one of code.
 
@@ -2893,8 +2921,8 @@ open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and 
 the agent gets the comments together.
 
 - **A comment** is on one revision's variant, at the size it was looked at in, about a **target** (`target.rs`): an element, by what
-  names it and a selector, or a position. The target is its own concept: an agent's action and a walkthrough's step are to use the
-  same. Its number in the preview never changes: its pin, the message, and the agent's answer all use it.
+  names it and a selector, or a position. The target is its own concept: an agent's action ("App control") uses the same, and a
+  walkthrough's step is to. Its number in the preview never changes: its pin, the message, and the agent's answer all use it.
 - **Drafts are the daemon's** (`preview_comments`, each with a picture beside its revision's pages), saved a moment after the last key,
   so they outlive the panel and the app. A session's `previews.changes` counts every change, so each device reads them again.
 - **Sent,** they're one message from the user (`SentBy::Comments`), with their pictures in order. It takes the prompt box's path but not
@@ -3820,7 +3848,9 @@ writable from the sandbox, which runs the real `ssh` with `ProxyCommand=piton ga
   (nobody to ask), dialing directly.
 - `piton sandbox gate` (hidden) starts a gate for a workspace's policy for the host probe.
 
-Known limits: in `standard` and `yolo` the network is open, so anything readable can leave, and localhost TCP services are reachable; a trusted provider host is reachable by anything in pi's process; pi's own credentials are readable in pi's process
+Known limits: in `standard` and `yolo` the network is open, so anything readable can leave, and localhost TCP services are reachable; a trusted provider host is reachable by anything in pi's process; an app
+an agent starts in an iOS Simulator with `simctl` runs outside its sandbox, with the user's access to files (`standard` opens
+CoreSimulator's service; only the app tools contain what they open, "App control"); pi's own credentials are readable in pi's process
 (its read tool, its MCP servers; commands can't read `auth.json` or `mcp-auth.json`, step 4), and provider keys in its
 environment reach commands too, except keys behind the credential proxy ("Launching pi"); macOS only.
 

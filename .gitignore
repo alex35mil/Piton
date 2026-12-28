@@ -10,6 +10,7 @@ node_modules/
 *.xcodeproj
 /apps/ios/Info.plist
 /apps/ios/Dev-Info.plist
+/apps/ios/Screens-Info.plist
 /apps/ios/Piton.entitlements
 /apps/macos/Info.plist
 /apps/macos/Piton.entitlements

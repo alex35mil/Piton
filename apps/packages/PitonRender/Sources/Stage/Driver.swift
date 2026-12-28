@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 @testable import PitonKit
+@testable import PitonScreens
 @testable import PitonUI
 
 /// Does steps to the window on top, as the window server would hand it the user's events.

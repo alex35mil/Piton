@@ -7,7 +7,7 @@ import Testing
 private let save = PagePart(
     target: .element(
         TargetElement(
-            tag: "button", role: "button", name: "Save", selector: "#save",
+            on: .page(tag: "button", selector: "#save"), role: "button", name: "Save",
             bounds: TargetBounds(x: 0, y: 0, width: 80, height: 30))),
     frame: CGRect(x: 0, y: 0, width: 80, height: 30))
 

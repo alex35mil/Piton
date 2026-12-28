@@ -19,7 +19,7 @@ private func window(
 /// This tool has no folder of its own for the compiled rules a page needs.
 @MainActor
 private func pageRules() {
-    let folder = FileManager.default.temporaryDirectory.appending(path: "piton-render-rules")
+    let folder = FileManager.default.temporaryDirectory.appending(path: "piton-screens-rules")
     PageIsolation.ruleStore = { WKContentRuleListStore(url: folder) }
 }
 

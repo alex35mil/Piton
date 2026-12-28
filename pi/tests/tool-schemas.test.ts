@@ -7,6 +7,9 @@ import { Type } from "typebox"
 
 import { registerChat } from "../extensions/chat/index.ts"
 import { ASK_TOOL, PICK_VARIANT_TOOL } from "../extensions/__lib/form.ts"
+import { OPEN_IOS_APP_TOOL } from "../extensions/app-control/simulator/open.ts"
+import { APP_TOOLS } from "../extensions/app-control/tools.ts"
+import appControl from "../extensions/app-control/index.ts"
 import { registerAskTool } from "../extensions/ask/index.ts"
 import { HISTORY_TOOLS } from "../extensions/chat/history.ts"
 import { MEMORY_TOOLS } from "../extensions/chat/memory.ts"
@@ -52,6 +55,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerPickVariantTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerAskTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserRequestTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    appControl(pi, "darwin")
     registerSubscriptionTools(
         pi,
         { kind: "session", socket: "/nowhere", token: "t" },
@@ -113,6 +117,8 @@ describe("every registered tool's schema", () => {
             STOP_PROCESS_TOOL,
             SHOW_MOCKUP_TOOL,
             PICK_VARIANT_TOOL,
+            OPEN_IOS_APP_TOOL,
+            ...APP_TOOLS,
         ])
             assert.ok(names.includes(name), name)
     })

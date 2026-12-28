@@ -160,6 +160,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
      PRIMARY KEY (preview, number), UNIQUE (preview, key)); \
      CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with); \
      ALTER TABLE previews ADD COLUMN changes INTEGER NOT NULL DEFAULT 0;",
+    // 29: a comment's target says what it's on (`crate::target`): every one so far is on a page.
+    "UPDATE preview_comments SET target = json_set(target, '$.on', 'page');",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -530,6 +532,44 @@ mod tests {
         let sessions = state.sessions().unwrap();
         assert_eq!(sessions[0].gates, crate::session::gates::Gates::default());
         assert_eq!(sessions[0].started_by, crate::session::StartedBy::User);
+    }
+
+    /// A database at version 28 with comments on a page: each target says it's on one.
+    #[test]
+    fn migrates_version_28_targets_to_what_they_are_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..28] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO host (id, host_id) VALUES (1, 'h'); \
+             INSERT INTO preview_comments (preview, number, key, revision, variant, size, target, text, at) VALUES \
+             (1, 1, 'a', 1, 0, '{}', '{\"kind\":\"position\",\"x\":1.0,\"y\":2.0}', 't', 1), \
+             (1, 2, 'b', 1, 0, '{}', '{\"kind\":\"element\",\"tag\":\"p\",\"selector\":\"p\",\
+             \"bounds\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0}}', 't', 1);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 28).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        let mut rows = state
+            .conn
+            .prepare("SELECT target FROM preview_comments ORDER BY number")
+            .unwrap();
+        let described: Vec<String> = rows
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|target| {
+                serde_json::from_str::<crate::target::Target>(&target.unwrap())
+                    .unwrap()
+                    .described()
+            })
+            .collect();
+        assert_eq!(described, ["the point 1, 2 of the page", "p (selector `p`)"]);
     }
 
     /// A database at version 15 with a waiting-for-user notice among a chat's messages: the notice goes, and the chat's
