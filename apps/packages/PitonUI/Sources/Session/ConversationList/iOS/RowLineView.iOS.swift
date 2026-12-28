@@ -27,6 +27,10 @@
         ) {
             self.tap = tap
             tapper.isEnabled = tap != nil
+            // A line that takes taps is a button, named by its labels.
+            isAccessibilityElement = tap != nil
+            accessibilityTraits = tap == nil ? .none : .button
+            accessibilityLabel = tap == nil ? nil : LineItem.spoken(items.map(\.item))
             // The last show's views, to reuse by kind: a line shown again as a tool streams changes what its views
             // show instead of making them anew (a spinner keeps its animation).
             var spare = Dictionary(grouping: views, by: \.kind).mapValues { $0.map(\.view) }
@@ -175,6 +179,12 @@
         }
 
         @objc private func tapped() { tap?() }
+
+        override func accessibilityActivate() -> Bool {
+            guard let tap else { return false }
+            tap()
+            return true
+        }
 
         /// A glyph button reaches past the line (`glyphRoom`): touches there are its.
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {

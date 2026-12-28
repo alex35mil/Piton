@@ -15,17 +15,24 @@ final class RowPlacer {
     private var measurers: [String: AnyObject] = [:]
     /// The row the parts belong to: its measurers are its own.
     private var row = ""
+    /// The messages with something to fold, as the row's parts are placed.
+    private var folds: [PlacedFold] = []
+    /// A line of a message's body text (`textLine`), once measured.
+    private var messageLine: CGFloat?
 
     init(style: RowStyle) {
         self.style = style
     }
 
-    /// `node`'s height at `width`, and its parts placed from the row's top-left.
-    func place(_ node: RowNode, row: String, width: CGFloat) -> (height: CGFloat, parts: [PlacedPart]) {
+    /// `node`'s height at `width`, its parts placed from the row's top-left, and the messages in it that fold.
+    func place(_ node: RowNode, row: String, width: CGFloat) -> (
+        height: CGFloat, parts: [PlacedPart], folds: [PlacedFold]
+    ) {
         self.row = row
+        folds = []
         var parts: [PlacedPart] = []
         let height = place(node, at: CGPoint.zero, width: max(width, 1), into: &parts)
-        return (height, parts)
+        return (height, parts, folds)
     }
 
     /// Lets go of the measurers of rows not in `rows`.
@@ -40,6 +47,8 @@ final class RowPlacer {
             let height = measure(text, id: id, width: width)
             parts.append(.text(id, text, CGRect(x: origin.x, y: origin.y, width: width, height: height)))
             return height
+        case .message(let id, let text, let folding):
+            return placeMessage(id, text, folding, at: origin, width: width, into: &parts)
         case .line(let id, let items, let tap, let tooltip):
             let placed = placeLine(items, width: width)
             let frame = CGRect(x: origin.x, y: origin.y, width: width, height: placed.height)
@@ -154,6 +163,65 @@ final class RowPlacer {
 
     // MARK: Text
 
+    /// A message's text, with the control that opens and folds it when it's long. How long it is counts its code folded, so
+    /// opening a block never folds the message around it.
+    private func placeMessage(
+        _ id: String, _ text: MarkdownText, _ folding: MessageFolding, at origin: CGPoint, width: CGFloat,
+        into parts: inout [PlacedPart]
+    ) -> CGFloat {
+        let look = CodeBlockLook.cached(theme: style.theme, typography: style.typography)
+        let height = measure(.markdown(text), id: id, width: width)
+        let opened = folding.codes.filter { folding.fold.openCode.contains($0.code) }.reduce(CGFloat(0)) {
+            $0 + look.height($1, fold: CodeFold(isOpen: true, toggle: {}))
+                - look.height($1, fold: CodeFold(isOpen: false, toggle: {}))
+        }
+        let line = textLine(like: text)
+        let isLong = height - opened > line * CGFloat(MessageFold.most)
+        let shown =
+            isLong && !folding.fold.isOpen
+            ? measurer("\(row)|\(id)", MarkdownText.self).cut(at: line * CGFloat(MessageFold.shown)) : height
+        parts.append(
+            .text(id, .markdown(text), CGRect(x: origin.x, y: origin.y, width: width, height: shown)))
+        var total = shown
+        if isLong {
+            let gap = style.space.s
+            let isOpen = folding.fold.isOpen
+            let control = RowNode.line(
+                "\(id).fold",
+                [
+                    .chevron(.disclosure, expanded: isOpen, size: style.typography.points(.caption) * 0.9),
+                    .label(style.line(isOpen ? "Show less" : "Show more", font: style.caption, color: style.dim)),
+                ],
+                tap: LineTap(
+                    top: gap, leading: style.space.m, bottom: folding.reachBelow, trailing: style.space.m,
+                    action: folding.toggle))
+            total +=
+                gap + place(control, at: CGPoint(x: origin.x, y: origin.y + shown + gap), width: width, into: &parts)
+        }
+        if isLong || !folding.codes.isEmpty {
+            folds.append(
+                PlacedFold(
+                    id: id, message: folding.message, fold: folding.fold, codes: folding.codes.map(\.code),
+                    isLong: isLong, shown: shown,
+                    frame: CGRect(x: origin.x, y: origin.y, width: width, height: total)))
+        }
+        return total
+    }
+
+    /// How much a line adds to a message's height, as TextKit lays its body text out: not always what the font's metrics
+    /// add up to.
+    private func textLine(like text: MarkdownText) -> CGFloat {
+        if let messageLine { return messageLine }
+        func height(_ lines: String) -> CGFloat {
+            let document = MarkdownDocument(lines, streaming: false, breaks: .hard)
+            return TextMeasurer<MarkdownText>().height(
+                MarkdownText(document: document, style: text.style, embeds: text.embeds), width: 1_000)
+        }
+        let line = height("a\nb") - height("a")
+        messageLine = line
+        return line
+    }
+
     func measure(_ text: RowTextSource, id: String, width: CGFloat) -> CGFloat {
         let key = "\(row)|\(id)"
         switch text {
@@ -173,6 +241,11 @@ final class RowPlacer {
             return measurer(key, PlainText.self).top(of: index, matcher).map { $0 + source.vertical }
         case .code(let source): return measurer(key, CodeText.self).top(of: index, matcher).map { $0 + source.vertical }
         }
+    }
+
+    /// The `index`th match in message `id` of `row`, placed before.
+    func match(_ index: Int, _ matcher: TextMatcher, id: String, row: String) -> TextMatch? {
+        measurer("\(row)|\(id)", MarkdownText.self).match(index, matcher)
     }
 
     private func measurer<Source: TextSource>(_ key: String, _: Source.Type) -> TextMeasurer<Source> {

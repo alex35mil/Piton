@@ -251,7 +251,7 @@ final class TextState<Source: TextSource> {
             let used = manager.usageBoundsForTextContainer
             guard !wraps else {
                 lineWidth = nil
-                return CGSize(width: width, height: ceil(used.height))
+                return CGSize(width: width, height: ceil(manager.usedHeight))
             }
             let longest = ceil(used.maxX)
             lineWidth = longest
@@ -466,7 +466,7 @@ final class TextState<Source: TextSource> {
             let used = manager.usageBoundsForTextContainer
             guard !wraps else {
                 lineWidth = nil
-                return CGSize(width: width, height: ceil(used.height))
+                return CGSize(width: width, height: ceil(manager.usedHeight))
             }
             let longest = ceil(used.maxX)
             lineWidth = longest
@@ -507,6 +507,19 @@ final class TextState<Source: TextSource> {
     }
 #endif
 
+extension NSTextLayoutManager {
+    /// How tall the laid-out text is: where its last part ends. `usageBoundsForTextContainer` keeps the height it had when a
+    /// block is replaced by a shorter one (a code block folded), so the text measured too tall.
+    var usedHeight: CGFloat {
+        var end: CGFloat = 0
+        enumerateTextLayoutFragments(from: documentRange.endLocation, options: [.reverse, .ensuresLayout]) {
+            end = $0.layoutFragmentFrame.maxY
+            return false
+        }
+        return end
+    }
+}
+
 /// A block drawn by its own native view inside the text: a code block, a diagram, or a table too wide for the text,
 /// never a hosted SwiftUI view. Its character holds an `EmbeddedPlace` attachment, which only takes the block's room,
 /// and the block itself (under `pitonEmbedded`); the text view puts the block's view there (`EmbeddedViews`). TextKit 2's
@@ -519,7 +532,9 @@ final class EmbeddedBlock: NSObject, @unchecked Sendable {
     let slot: AnyHashable
     let content: Content
     let size: CGSize
-    /// The text it shows, for what's searched for in it; nil for a drawing.
+    /// Its height with all of its text showing: its own height, unless it's folded.
+    let unfolded: CGFloat
+    /// The text it shows, for what's searched for in it, what a fold hides included; nil for a drawing.
     let text: String?
 
     /// What draws the block: a view made by `make` and given each new block by `update`, which says whether the view
@@ -529,10 +544,11 @@ final class EmbeddedBlock: NSObject, @unchecked Sendable {
         let update: @MainActor (PlatformView) -> Bool
     }
 
-    init(slot: AnyHashable, content: Content, size: CGSize, text: String?) {
+    init(slot: AnyHashable, content: Content, size: CGSize, unfolded: CGFloat, text: String?) {
         self.slot = slot
         self.content = content
         self.size = size
+        self.unfolded = unfolded
         self.text = text
     }
 

@@ -110,6 +110,27 @@ enum Fixtures {
             replies: replies)
     }
 
+    /// `app`, with long messages of the user's in the working session: sent, one of them with long code, and queued.
+    static let longMessages: FixtureData = {
+        var data = app()
+        data.watched[Session.working] = [
+            snapshot(
+                Session.working, "Paint titles by state", .working, Conversation.long,
+                state: [
+                    "run": ["verb": "Cooking spaghetti", "doing": .null],
+                    "queue": [
+                        "messages": [
+                            [
+                                "id": 1, "lane": "follow_up", "text": .string(Conversation.notes), "images": [],
+                                "state": "waiting", "sendable": true,
+                            ]
+                        ]
+                    ],
+                ])
+        ]
+        return data
+    }()
+
     /// A Piton nothing was started in.
     static var nothing: FixtureData {
         FixtureData(
@@ -576,6 +597,26 @@ enum Fixtures {
                 read.item(id: 3, message: 2, status: .finished), broken.item(id: 4, message: 2, status: .finished),
                 test.item(id: 5, message: 2, status: .finished),
                 LongConversation.assistant(id: 6, text: Fixtures.answer, calls: [], streaming: false),
+            ]
+        }()
+
+        /// A long paste of prose.
+        static let notes: String = (1...14).map { step in
+            "\(step). Open the list, scroll a few screens up, and switch to another session and back: the place it was left "
+                + "at is the one it shows, to the point."
+        }.joined(separator: "\n")
+
+        /// Long messages of the user's: a paste, then a log between two lines of text.
+        static let long: [JSON] = {
+            let log = (1...60).map { "[\($0)/60] Compiling Row\($0).swift" }.joined(separator: "\n")
+            return [
+                LongConversation.user(id: 1, text: "Check these by hand:\n\n" + notes),
+                LongConversation.assistant(id: 2, text: "All of them hold.", calls: [], streaming: false),
+                LongConversation.user(
+                    id: 3, text: "The build says this:\n\n```sh\n\(log)\n```\n\nWhy is it building **every** row again?"
+                ),
+                LongConversation.assistant(
+                    id: 4, text: "The state's file changed, and each row imports it.", calls: [], streaming: false),
             ]
         }()
 

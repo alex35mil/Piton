@@ -155,7 +155,7 @@ struct SearchBrowserTests {
         _ = search.press(KeyChord(.down))
         try await until { search.reading?.result.session == 8 && search.reading?.finder.find.matches != nil }
         #expect(!finder.isActive)
-        #expect(search.press(KeyChord(.up, [.option, .command])) && actions.scrollRequest?.session == 8)
+        #expect(search.press(KeyChord(.up, [.option, .command])) && actions.conversationRequest?.session == 8)
         #expect(!search.press(KeyChord(.n, [.command])), "the window's: not while it's open")
         #expect(actions.path == [.app, .search, .conversation])
     }

@@ -124,6 +124,7 @@
     "conversation.scroll_to_bottom",
     "conversation.scroll_to_first_response",
     "conversation.scroll_to_last_response",
+    "conversation.toggle_message",
     "conversation.answer_question",
     "question.select_next_row",
     "question.select_previous_row",
@@ -547,6 +548,10 @@
     "conversation.scroll_to_last_response": {
       "context": "conversation",
       "description": "Scrolls the latest turn's last response to the top."
+    },
+    "conversation.toggle_message": {
+      "context": "conversation",
+      "description": "Opens the lowest long message of yours on screen and its code, or folds them."
     },
     "conversation.answer_question": {
       "context": "conversation",

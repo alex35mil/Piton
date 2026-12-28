@@ -220,9 +220,9 @@ struct ConversationView: View {
                 draft.follow(session: host)
             }
             .onChange(of: hostDraft?.images) { _, images in attachments.follow(images) }
-            // The keys' moves, from anywhere in the window while this conversation is in front.
-            .onChange(of: actions.scrollRequest) { _, request in
-                if let request, request.session == session, actions.isFront(inModal) { move(request.move) }
+            // What the keys ask, from anywhere in the window while this conversation is in front.
+            .onChange(of: actions.conversationRequest) { _, request in
+                if let request, request.session == session, actions.isFront(inModal) { answer(request.ask) }
             }
         // Watching is driven by the selection in RootView, not by this view's lifecycle: on iPhone the split view
         // reports the detail as gone right after showing it (onDisappear, task cancellation), while it stays visible.
@@ -305,8 +305,10 @@ struct ConversationView: View {
         command(.follow)
     }
 
-    private func command(_ event: ConversationPosition.Event) {
-        listCommand = ConversationListCommand(event: event, count: (listCommand?.count ?? 0) + 1)
+    private func command(_ event: ConversationPosition.Event) { command(.position(event)) }
+
+    private func command(_ ask: ConversationListCommand.Ask) {
+        listCommand = ConversationListCommand(ask: ask, count: (listCommand?.count ?? 0) + 1)
     }
 
     /// The list's mode changed: the ↓ button follows it, and the session keeps where it was left reading.
@@ -323,16 +325,17 @@ struct ConversationView: View {
         }
     }
 
-    /// A move the keys asked for, as the conversation's state takes it.
-    private func move(_ request: ScrollRequest.Move) {
-        let move: ConversationMove? =
-            switch request {
-            case .lines(let count):
-                .by(points: CGFloat(count) * ScrollGlider.line(theme: theme, typography: typography))
-            case .bottom: .bottom
-            case .firstResponse: model?.entries.latestResponses.first.map(ConversationMove.reveal)
-            case .lastResponse: model?.entries.latestResponses.last.map(ConversationMove.reveal)
-            }
+    /// What the keys asked for, as the conversation's list takes it.
+    private func answer(_ ask: ConversationRequest.Ask) {
+        let move: ConversationMove?
+        switch ask {
+        case .lines(let count):
+            move = .by(points: CGFloat(count) * ScrollGlider.line(theme: theme, typography: typography))
+        case .bottom: move = .bottom
+        case .firstResponse: move = model?.entries.latestResponses.first.map(ConversationMove.reveal)
+        case .lastResponse: move = model?.entries.latestResponses.last.map(ConversationMove.reveal)
+        case .toggleMessage: return command(.toggleMessage)
+        }
         guard let move else { return }
         command(.move(move))
     }

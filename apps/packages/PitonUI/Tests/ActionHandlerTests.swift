@@ -282,7 +282,9 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     for focus in [KeymapContext.app, .sessionList] {
         actions.focused = focus
         #expect(actions.press(KeyChord(.up, [.option, .command])) == .run(.scrollLinesUp))
-        #expect(actions.scrollRequest?.session == 7)
+        #expect(actions.conversationRequest?.session == 7)
+        #expect(actions.press(KeyChord(.d, [.shift, .command])) == .run(.toggleMessage))
+        #expect(actions.conversationRequest?.ask == .toggleMessage)
     }
     actions.focused = .app
     #expect(actions.press(KeyChord(.f, [.command])) == .run(.findInSession))

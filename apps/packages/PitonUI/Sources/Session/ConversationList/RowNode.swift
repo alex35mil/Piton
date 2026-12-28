@@ -89,6 +89,17 @@ enum LineItem {
     /// A symbol with a tooltip (a queued message being edited).
     case marked(String, size: CGFloat, color: PlatformColor, tooltip: String)
 
+    /// What a line's items say to accessibility: their texts.
+    static func spoken(_ items: [LineItem]) -> String {
+        items.compactMap { item -> String? in
+            switch item {
+            case .label(let text, _, _, _, _), .link(let text, _, _): text.string
+            case .badge(let text, _): text
+            case .symbol, .robot, .spinner, .dot, .spacer, .hairline, .elapsed, .copy, .menu, .chevron, .marked: nil
+            }
+        }.joined(separator: " ")
+    }
+
     /// A copy or menu button's symbol size: the copy's faint symbol at the label size, the menu's the theme's icon
     /// glyph. The button's room around it is `style.glyph` square.
     static func glyphSide(_ item: LineItem, style: RowStyle) -> CGFloat {
@@ -163,6 +174,8 @@ struct CardLook {
 /// A row's parts. `id`s name parts within a row, so a row view keeps each part's view as its content changes.
 indirect enum RowNode {
     case text(String, RowTextSource)
+    /// A message of the user's: its text, cut with a control under it when it's long and folded.
+    case message(String, MarkdownText, MessageFolding)
     /// One line of items; `tap` makes the whole line a button (a fold's header, a call's row).
     case line(String, [LineItem], tap: LineTap? = nil, tooltip: String? = nil)
     case stack([RowNode], spacing: CGFloat)
@@ -198,6 +211,7 @@ struct PlacedTap {
 
 /// A placed part: what a row view draws, and where, in the row's space.
 enum PlacedPart {
+    /// A text; one taller than its frame is cut there.
     case text(String, RowTextSource, CGRect)
     case line(String, [(item: LineItem, frame: CGRect)], CGRect, tap: PlacedTap?, tooltip: String?)
     case card(String, CardLook, CGRect, marker: CGRect?)
