@@ -23,31 +23,38 @@ private func section(_ section: SettingsSection) -> Screen {
 
 @MainActor
 private func place(_ stage: Screen.Stage) -> ConnectionPlace {
-    switch stage.layout {
-    case .mac: .mac(connection(.host))
-    case .phone: .device(HostAddressSetting(hostAddress, save: { _ in }))
+    #if os(macOS)
+        if stage.layout == .mac { return .mac(connection(.host)) }
+    #endif
+    return .device(HostAddressSetting(hostAddress, save: { _ in }))
+}
+
+#if os(macOS)
+    /// This Mac's setup, on a Mac where everything's done.
+    @MainActor
+    private func connection(_ setup: MacSetup) -> MacConnection {
+        MacConnection(
+            setup: setup, lastAddress: hostAddress, hostSetup: HostSetup(runner: FixtureSetup(.ready)), apply: { _ in })
     }
-}
 
-/// This Mac's setup, on a Mac where everything's done.
-@MainActor
-private func connection(_ setup: MacSetup) -> MacConnection {
-    MacConnection(
-        setup: setup, lastAddress: hostAddress, hostSetup: HostSetup(runner: FixtureSetup(.ready)), apply: { _ in })
-}
-
-/// The Settings window, every section's page, and the pages they push.
-let settingsScreens: [Screen] =
-    [
+    /// What only the Mac's Settings have.
+    private let macSettingsScreens = [
         Screen("settings/window", "The Mac's Settings window", .mac(860, 800), chrome: .window) {
             MacSettings(store: $0.store, connection: connection(.host))
-        }
-    ] + SettingsSection.allCases.map(section) + [
+        },
         page("connection-client", "Connection on a Mac that uses another's Piton", .mac(645, 700)) { stage in
             SettingsPage(
                 section: .connection, store: stage.store,
                 connection: .mac(connection(hostAddress.map(MacSetup.client) ?? .host)))
         },
+    ]
+#else
+    private let macSettingsScreens: [Screen] = []
+#endif
+
+/// The Settings window, every section's page, and the pages they push.
+let settingsScreens: [Screen] =
+    macSettingsScreens + SettingsSection.allCases.map(section) + [
         page("host-address", "The host's address on a phone", .phone(500)) { _ in
             HostAddressPage(setting: HostAddressSetting(hostAddress, save: { _ in }))
         },

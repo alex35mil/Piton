@@ -2,13 +2,14 @@ import AppKit
 import SwiftUI
 
 @testable import PitonKit
+@testable import PitonScreens
 @testable import PitonUI
 
 /// `piton-render`'s arguments.
 struct RenderOptions: Equatable, Sendable {
     var screens: [String] = []
     /// Empty: every one the screen has.
-    var layouts: [Layout] = []
+    var layouts: [ScreenLayout] = []
     var appearances: [PitonKit.Appearance] = [.light, .dark]
     var size: CGSize?
     var steps: [Step] = []
@@ -49,7 +50,7 @@ struct RenderOptions: Equatable, Sendable {
             guard let value = rest.popFirst() else { throw .missingValue(argument) }
             switch argument {
             case "--layout":
-                guard let layout = Layout(rawValue: value) else {
+                guard let layout = ScreenLayout(rawValue: value) else {
                     throw .badValue(flag: argument, value: value, expected: "mac or phone")
                 }
                 layouts.append(layout)
@@ -81,15 +82,11 @@ struct RenderCommand {
 
     /// Why a screen has no picture.
     enum Problem: Error, CustomStringConvertible {
-        case notConnected
-        case undecodable([String])
         case noPicture
         case cannotWrite(String, String)
 
         var description: String {
             switch self {
-            case .notConnected: "the app's store didn't connect to the fixture daemon"
-            case .undecodable(let lines): "the app can't read the fixture daemon's \(lines.joined(separator: "; "))"
             case .noPicture: "the window drew nothing"
             case .cannotWrite(let path, let why): "can't write \(path): \(why)"
             }
@@ -121,7 +118,7 @@ struct RenderCommand {
         var failed = false
         var drawn = false
         for screen in screens {
-            let layouts = (options.layouts.isEmpty ? Layout.allCases : options.layouts).filter {
+            let layouts = (options.layouts.isEmpty ? ScreenLayout.allCases : options.layouts).filter {
                 screen.sizes[$0] != nil
             }
             if layouts.isEmpty {
@@ -153,30 +150,19 @@ struct RenderCommand {
         print("Screens (mise run apps:render <screen>…; a group is `settings/`):\n")
         let width = Screen.all.map(\.name.count).max() ?? 0
         for screen in Screen.all {
-            let layouts = Layout.allCases.filter { screen.sizes[$0] != nil }.map(\.rawValue).joined(separator: ", ")
+            let layouts = ScreenLayout.allCases.filter { screen.sizes[$0] != nil }.map(\.rawValue).joined(
+                separator: ", ")
             print(
                 "  \(screen.name.padding(toLength: width, withPad: " ", startingAt: 0))  \(screen.about) (\(layouts))")
         }
     }
 
-    private func draw(_ screen: Screen, _ layout: Layout, _ appearance: PitonKit.Appearance) async throws {
+    private func draw(_ screen: Screen, _ layout: ScreenLayout, _ appearance: PitonKit.Appearance) async throws {
         SystemAppearance.shared.appearance = appearance
         app.asked = []
-        let daemon = FixtureDaemon(screen.data)
-        let store = Store(
-            endpoint: .local(socket: "fixture"), client: "piton-render", device: layout.device,
-            connector: Connector(liveness: Liveness()) { _ in daemon }, unsent: .memory)
-        store.start()
+        let opened = try await OpenedScreen(screen, layout)
+        let (store, daemon, content) = (opened.store, opened.daemon, opened.content)
         defer { store.stop() }
-        let sessions = screen.data.sessions["sessions"]?.array?.count ?? 0
-        let deadline = ContinuousClock.now + .seconds(5)
-        while store.daemon == nil || !store.link.isConnected || store.sessions.count != sessions {
-            let unread = await daemon.undecodable
-            guard unread.isEmpty else { throw Problem.undecodable(unread) }
-            guard ContinuousClock.now < deadline else { throw Problem.notConnected }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        let content = try await screen.content(Screen.Stage(store: store, layout: layout))
         guard let size = options.size.map(ScreenSize.fixed) ?? screen.sizes[layout] else { return }
         let window = RenderWindow(
             content.environment(\.horizontalSizeClass, layout.sizeClass).pitonTheme(store.theme), size: size,
@@ -201,7 +187,7 @@ struct RenderCommand {
             for element in await Driver(app: app).elements(in: window) { print("  \(element)") }
         }
         let unread = await daemon.undecodable
-        guard unread.isEmpty else { throw Problem.undecodable(unread) }
+        guard unread.isEmpty else { throw OpenedScreen.Problem.undecodable(unread) }
         for type in await daemon.unanswered.sorted() {
             print("  note: the fixture daemon has no answer to \(type); the screen got a refusal")
         }

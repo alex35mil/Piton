@@ -287,7 +287,11 @@ mod tests {
                 width: 390.0,
                 height: 844.0,
             },
-            target: Target::Position { x: 10.0, y: 20.0 },
+            target: Target::Position {
+                on: crate::target::Surface::Page,
+                x: 10.0,
+                y: 20.0,
+            },
             text: text.into(),
             at: 1,
             state: CommentState::Draft,
@@ -327,7 +331,11 @@ mod tests {
                 variant: 0,
                 key: CommentKey::parse("k").unwrap(),
                 size: comment(1, "").size,
-                target: Target::Position { x: 0.0, y: 0.0 },
+                target: Target::Position {
+                    on: crate::target::Surface::Page,
+                    x: 0.0,
+                    y: 0.0,
+                },
                 text: text.into(),
                 picture: picture.into(),
             }

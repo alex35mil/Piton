@@ -13,8 +13,14 @@ enum Fixtures {
 
     /// One of PitonKit's protocol fixtures.
     static func file(_ name: String) -> JSON {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appending(path: "../../../PitonKit/Tests/Fixtures/\(name)")
+        #if os(macOS)
+            let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appending(path: "../../../PitonKit/Tests/Fixtures")
+        #else
+            // An app in the Simulator can't read the checkout: Piton Screens bundles them.
+            let folder = Bundle.main.bundleURL.appending(path: "Fixtures")
+        #endif
+        let url = folder.appending(path: name)
         do {
             return try JSONDecoder().decode(JSON.self, from: Data(contentsOf: url))
         } catch {
@@ -430,7 +436,7 @@ enum Fixtures {
 
         private static func element(_ tag: String, _ role: String, _ name: String, _ selector: String) -> JSON {
             [
-                "kind": "element", "tag": .string(tag), "role": .string(role), "name": .string(name),
+                "kind": "element", "on": "page", "tag": .string(tag), "role": .string(role), "name": .string(name),
                 "selector": .string(selector), "bounds": ["x": 0, "y": 0, "width": 10, "height": 10],
             ]
         }

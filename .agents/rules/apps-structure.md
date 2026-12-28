@@ -99,11 +99,14 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   `PitonBenchFixture` target: the fixed long conversation, which PitonKit's tests also use) and `Bench/` (the
   `piton-bench` executable, `mise run apps:bench`). It uses PitonUI's public API only.
 - **PitonRender** (`apps/packages/PitonRender/`): the `piton-render` executable (`mise run apps:render`), a development tool
-  that draws the app's screens from fixed data and drives them; never part of an app. `Screens/` has the prepared screens
-  (`Screen`), one file per feature; `Fixtures/` the in-process daemon and its data; `Stage/` the process as AppKit sees it
-  (`RenderApp`, `SwappedAppKit`), the window, its elements and focus, and the driver; `Command/` the arguments, the steps,
-  and the run. It uses PitonKit's and PitonUI's internals with `@testable import`, so nothing becomes public for it. Its
+  that draws PitonScreens' screens and drives them; never part of an app. `Stage/` the process as AppKit sees it
+  (`RenderApp`, `SwappedAppKit`), the window, its elements and focus, and the driver; `Command/` the arguments
+  and the run. It uses the other packages' internals with `@testable import`, so nothing becomes public for it. Its
   tests run it as a process of its own.
+- **PitonScreens** (`apps/packages/PitonScreens/`): the app's screens in prepared states, for both platforms; never part of Piton.
+  `Screens/` has them (`Screen`), one file per feature, what's done to one (`Step`), and one over its connected store
+  (`OpenedScreen`); `Fixtures/` the in-process daemon and its data; `iOS/` what the app Piton Screens shows, its only public
+  view (`apps/ios/Screens/` is that app, thin as the others). What only the Mac has is behind `#if os(macOS)`.
 - **New code** goes in its feature's folder in each package. A new feature gets the same folder name in both. A file
   at a package's `Sources/` root is only the package's entry (`RootView.swift`).
 - **One name per concept per layer.** The model in PitonKit takes the concept's name (`NewSessionFlow`). A PitonUI type

@@ -10,7 +10,8 @@ Every screen, control, and surface the apps draw is built from Piton's own compo
 
 - **Look at what you change.** Draw it with `mise run apps:render <screen>` (without a screen, it lists them) before and
   after, light and dark, at each width it has, and read the PNGs; for focus, keys, clicks, and menus, do them with `--do`.
-  A new screen, or a state none has, is a new entry in PitonRender's `Screens/`, in the same change.
+  A new screen, or a state none has, is a new entry in PitonScreens' `Screens/`, in the same change. What only iOS shows (touch, the on-screen keyboard, text
+  selection) is looked at in a Simulator (`open_ios_app`, `docs/development.md`).
 - **Use the components.** Buttons are `PitonButton` styles (`.bare` for a symbol its place sizes, `prompt:` in a prompt
   box's row; a missing look is a new case there, colored in `ButtonColors`, never `.buttonStyle(.plain)` with a look of
   its own: plain is for a row, a card, or another component that is clickable), fields `PitonTextField`/`PitonSearchField`, lists

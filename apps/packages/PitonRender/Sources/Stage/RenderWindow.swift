@@ -2,23 +2,16 @@ import AppKit
 import SwiftUI
 import WebKit
 
+@testable import PitonScreens
 @testable import PitonUI
 
 /// The window a screen is drawn in: on the window list, so SwiftUI runs it as a shown one (a view made again appears), but
 /// clear, off every display, and out of the user's pointer's reach.
 final class RenderWindow: NSWindow {
-    /// What a screen's window looks like.
-    enum Chrome {
-        /// The Mac app's: no title bar, the traffic lights over the content.
-        case window
-        /// Only the content: a phone's screen or a component.
-        case none
-    }
-
     /// Where the steps' pointer is, in the window's own space; off it until one moves it there.
     var pointer = NSPoint(x: -1, y: -1)
 
-    init(_ view: some View, size: ScreenSize, chrome: Chrome) {
+    init(_ view: some View, size: ScreenSize, chrome: Screen.Chrome) {
         let style: NSWindow.StyleMask =
             switch chrome {
             case .window: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]

@@ -838,7 +838,7 @@ mod tests {
     fn comment_requests_parse() {
         let request = parse(serde_json::json!({
             "id": 1, "type": "comment.add", "preview": 3, "revision": 2, "variant": 0, "key": "K-1",
-            "size": {"name": "mobile", "width": 390, "height": 844}, "target": {"kind": "position", "x": 1, "y": 2},
+            "size": {"name": "mobile", "width": 390, "height": 844}, "target": {"kind": "position", "on": "page", "x": 1, "y": 2},
             "text": "Bigger", "picture": "cG5n"
         }));
         assert!(

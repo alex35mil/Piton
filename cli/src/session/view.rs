@@ -5400,12 +5400,15 @@ mod tests {
                     };
                     let at = 1_700_000_020_000;
                     let save = Target::Element(Element {
-                        tag: "button".into(),
+                        on: crate::target::ElementOn::Page {
+                            tag: "button".into(),
+                            selector: "#save".into(),
+                        },
+                        value: None,
                         role: Some("button".into()),
                         name: Some("Save".into()),
                         test_id: Some("save".into()),
                         text: Some("Save".into()),
-                        selector: "#save".into(),
                         bounds: Bounds {
                             x: 8.0,
                             y: 16.5,
@@ -5413,7 +5416,11 @@ mod tests {
                             height: 32.0,
                         },
                     });
-                    let point = Target::Position { x: 12.0, y: 300.0 };
+                    let point = Target::Position {
+                        on: crate::target::Surface::Page,
+                        x: 12.0,
+                        y: 300.0,
+                    };
                     let variant = |name: &str| Variant {
                         name: name.into(),
                         content: Content::Page,
