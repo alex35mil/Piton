@@ -157,10 +157,10 @@ export function agentRequest(socket, token, request, onSent) {
     });
 }
 
-/// Starts a host session in `workspace` (a checkout: the source or a clone) through the creation route, its first prompt
-/// `env`, and returns its key, pi's token, and the relay that sends as pi.
-export async function piSession(c, workspace, checkout = "source") {
-    const session = await liveSession(c, workspace, { prompt: "env", checkout });
+/// Starts a session in `workspace` (a checkout: the source or a clone) through the creation route, on the host unless
+/// `runtime` says otherwise, its first prompt `env`, and returns its key, pi's token, and the relay that sends as pi.
+export async function piSession(c, workspace, checkout = "source", runtime = "host") {
+    const session = await liveSession(c, workspace, { prompt: "env", checkout, runtime });
     assert.equal(session.state, "live", JSON.stringify(session));
     const key = session.key;
     await c.req("session.watch", { session: key });
@@ -185,9 +185,9 @@ export async function runTests(tests) {
     for (const [name, fn] of Object.entries(tests)) {
         const ctx = setup();
         let daemon = await startDaemon(ctx);
-        /// Stops the daemon, runs `meanwhile`, and starts it again.
-        ctx.restart = async (meanwhile) => {
-            daemon.kill("SIGTERM");
+        /// Stops the daemon with `signal`, runs `meanwhile`, and starts it again.
+        ctx.restart = async (meanwhile, signal = "SIGTERM") => {
+            daemon.kill(signal);
             await daemon.exited;
             meanwhile?.();
             daemon = await startDaemon(ctx);

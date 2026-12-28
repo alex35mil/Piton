@@ -508,6 +508,11 @@ public actor Connection {
         try await send(.sessionMcpServer(session, server: server, action))
     }
 
+    /// Opens, resets, or stops one of a live session's app runs. A reset's reply says it began; the context says the rest.
+    public func appRun(_ session: SessionKey, _ name: String, _ action: AppRunAction) async throws {
+        try await send(.sessionAppRun(session, name: name, action))
+    }
+
     public func delete(_ session: SessionKey) async throws {
         try await send(.sessionDelete(session))
     }

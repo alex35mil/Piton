@@ -321,6 +321,84 @@ export function stopProcess(session: SessionChannel, pid: number, signal?: Abort
     )
 }
 
+/** A step of an app run (`cli/src/app_runs/state.rs`). */
+export type AppRunStep = "prepare" | "seed" | "start" | "reload" | "reset"
+
+/** Where an app run is. */
+export type AppRunState =
+    | { kind: "preparing" | "seeding" | "starting" | "ready" | "reloading" | "resetting" | "stopping" | "stopped" }
+    | { kind: "failed"; step: AppRunStep; reason: string }
+
+/** One of the session's app runs. */
+export interface AppRun {
+    name: string
+    state: AppRunState
+    host: boolean
+    address?: string
+}
+
+/** A run the project describes in `[app_runs.<name>]`. */
+export interface AppRunDescription {
+    name: string
+    prepare: string | null
+    seed: string | null
+    start: string
+    reload: string | null
+    reset: string | null
+    stop: string | null
+    needs_host: boolean
+    once_per: "checkout" | "mac"
+}
+
+/** What the agent asks of its session's app runs (`cli/src/agent/app_runs.rs`). */
+export type AppRunOp =
+    | { kind: "list" }
+    | { kind: "start"; name: string; seed?: string; on_host?: boolean; replace?: boolean }
+    | { kind: "logs"; name: string; lines?: number }
+    | { kind: "reload" | "reset" | "stop"; name: string }
+
+export type AppRunOutcome =
+    | { kind: "list"; described: AppRunDescription[]; runs: AppRun[] }
+    /** The run after what was asked. `output`: the last lines of one that's over. */
+    | { kind: "run"; run: AppRun; output?: string }
+    | { kind: "logs"; text: string }
+    | { kind: "refused"; message: string }
+    /** The user denied it, or nobody answered. */
+    | { kind: "notDone"; reason: string }
+
+/**
+ * Asks the daemon something about this session's app runs. A start, a reset, and a reload answer once the app is ready or
+ * the run ended; aborting stops the wait, never a run that began.
+ */
+export function appRun(session: SessionChannel, op: AppRunOp, signal?: AbortSignal): Promise<AppRunOutcome> {
+    return send<
+        | { type: "app_runs"; described: AppRunDescription[]; runs: AppRun[] }
+        | { type: "app_run"; run: AppRun; output?: string }
+        | { type: "app_run_logs"; text: string }
+        | { type: "app_run_refused"; message: string }
+        | { type: "not_done"; reason: string },
+        AppRunOutcome
+    >(
+        session,
+        { type: "app_run", op },
+        (line) => {
+            switch (line.type) {
+                case "app_runs":
+                    return { done: { kind: "list", described: line.described, runs: line.runs } }
+                case "app_run":
+                    return { done: { kind: "run", run: line.run, output: line.output } }
+                case "app_run_logs":
+                    return { done: { kind: "logs", text: line.text } }
+                case "app_run_refused":
+                    return { done: { kind: "refused", message: line.message } }
+                case "not_done":
+                    return { done: { kind: "notDone", reason: line.reason } }
+            }
+        },
+        signal,
+    )
+}
+
 /** One variant of what the agent shows the user (`cli/src/previews/mod.rs`): its name, and what it shows. */
 export interface ShownVariant {
     name: string

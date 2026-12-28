@@ -126,6 +126,30 @@
         "from_session": 9,
         "scope": "CLAUDE_CODE_OAUTH_TOKEN · ~/.config/fnox/config.toml"
       },
+      "app_runs": [
+        {
+          "name": "web",
+          "state": {
+            "kind": "ready"
+          },
+          "since": 1793350000000,
+          "host": false,
+          "address": "http://localhost:5173",
+          "opens": true
+        },
+        {
+          "name": "dev",
+          "state": {
+            "kind": "failed",
+            "step": "start",
+            "reason": "its command ended with exit code 1"
+          },
+          "since": 1793350030000,
+          "host": true,
+          "opens": false,
+          "output": "error: Piton Dev didn't build"
+        }
+      ],
       "environment": {
         "runtime": {
           "kind": "sandbox",

@@ -322,6 +322,7 @@ pub struct Calls {
     /// The session's tag: a call's sandbox is tagged `<session tag>-<number>`.
     tag_prefix: String,
     next: u64,
+    next_app_run: u64,
     calls: HashMap<String, BashCall>,
     /// Calls that ended, newest last, with their refusals: a rerun is a new call with the same command, and the kernel's
     /// record of the first run's refusals may arrive after it ended.
@@ -338,6 +339,7 @@ impl Calls {
         Self {
             tag_prefix: session_tag.to_string(),
             next: 0,
+            next_app_run: 0,
             calls: HashMap::new(),
             ended: std::collections::VecDeque::new(),
         }
@@ -529,8 +531,14 @@ impl Calls {
         format!("{}-p", self.tag_prefix)
     }
 
-    /// Whose sandbox a tag names: a call's (running or recently ended), a typed command's, a run from pi's process, or
-    /// pi's own.
+    /// The tag of an app run's commands (`<session tag>-a<number>`), one for each run.
+    pub fn next_app_run_tag(&mut self) -> String {
+        self.next_app_run += 1;
+        format!("{}-a{}", self.tag_prefix, self.next_app_run)
+    }
+
+    /// Whose sandbox a tag names: a call's (running or recently ended), a typed command's, a run from pi's process, an
+    /// app run's, or pi's own.
     pub fn owner(&self, tag: &str) -> TagOwner {
         if tag == self.tag_prefix {
             return TagOwner::Session;
@@ -541,11 +549,13 @@ impl Calls {
         if tag == self.pi_run_tag() {
             return TagOwner::PiRun;
         }
-        let Some(number) = tag
-            .strip_prefix(&self.tag_prefix)
-            .and_then(|t| t.strip_prefix('-'))
-            .and_then(|n| n.parse::<u64>().ok())
-        else {
+        let Some(own) = tag.strip_prefix(&self.tag_prefix).and_then(|t| t.strip_prefix('-')) else {
+            return TagOwner::Other;
+        };
+        if own.strip_prefix('a').is_some_and(|n| n.parse::<u64>().is_ok()) {
+            return TagOwner::AppRun;
+        }
+        let Ok(number) = own.parse::<u64>() else {
             return TagOwner::Other;
         };
         let call = Some(number).and_then(|number| {
@@ -575,6 +585,8 @@ pub enum TagOwner {
     Typed,
     /// A run from pi's process (#407).
     PiRun,
+    /// An app run (`crate::app_runs`).
+    AppRun,
     /// Not this session's.
     Other,
 }
@@ -621,6 +633,14 @@ impl Widen {
 }
 
 impl Commands {
+    /// Where an app run's commands run: the session's own sandbox, tagged `tag`, or the host once the user allowed it.
+    pub fn app_run_runtime(&self, host: bool, tag: &str) -> Runtime {
+        match host {
+            true => Runtime::Host { by: Why::Approval },
+            false => Runtime::Session(tagged(&self.policies.session, tag)),
+        }
+    }
+
     /// The first decision for `request`. `calls` is the session's running calls.
     pub fn decide(&self, calls: &mut Calls, request: &RunRequest) -> First {
         use crate::agent::run::Origin;
@@ -1693,6 +1713,7 @@ mod tests {
         );
         assert_eq!(calls.owner(&sandbox(&typed).tag), TagOwner::Typed);
         assert_eq!(calls.owner("7-ab-p"), TagOwner::PiRun, "a run from pi's process");
+        assert_eq!(calls.owner("7-ab-a2"), TagOwner::AppRun);
 
         let First::Ask { tag, .. } = ({
             start(&mut calls, "9", "husky install", true);
