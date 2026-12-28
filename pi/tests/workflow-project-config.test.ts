@@ -144,23 +144,14 @@ describe("workflow project configuration", () => {
         assert.ok(markdownDependencies.includes("../../references/setup.md"))
     })
 
-    it("starts guided setup without creating artifacts", async () => {
+    it("inspects setup without creating artifacts or exposing credentials", async () => {
         const root = repository()
-        let sent = ""
-        let setup:
-            | { handler: (args: string, ctx: { cwd: string; isProjectTrusted(): boolean }) => Promise<void> }
-            | undefined
-        const tools: string[] = []
+        const tools = new Map<string, Parameters<ExtensionAPI["registerTool"]>[0]>()
         const pi = {
             events: { on: () => () => {} },
             on() {},
-            registerCommand: (name: string, command: typeof setup) => {
-                if (name === "project-setup") setup = command
-            },
-            registerTool: (tool: { name: string }) => tools.push(tool.name),
-            sendUserMessage: (message: string) => {
-                sent = message
-            },
+            registerCommand() {},
+            registerTool: (tool: Parameters<ExtensionAPI["registerTool"]>[0]) => tools.set(tool.name, tool),
         } as unknown as ExtensionAPI
         try {
             fs.mkdirSync(path.join(root, ".piton"))
@@ -176,18 +167,18 @@ describe("workflow project configuration", () => {
                 }),
             )
             registerProjectSetup(pi)
-            assert.ok(setup)
-            assert.ok(tools.includes("inspect_project_setup"))
-            assert.ok(tools.includes("configure_mcp"))
-            assert.ok(tools.includes("configure_permissions"))
-            assert.ok(tools.includes("inspect_permissions"))
-            assert.ok(tools.includes("inspect_linear_workspace"))
-            assert.ok(tools.includes("inspect_github_project_setup"))
-            assert.ok(tools.includes("preview_github_project_setup"))
-            assert.ok(tools.includes("apply_github_project_setup"))
-            await setup.handler("Configure workflows", { cwd: root, isProjectTrusted: () => true })
-            assert.match(sent, /Configure workflows/)
-            assert.match(sent, /Use the project-setup skill/)
+            assert.ok(tools.has("configure_mcp"))
+            assert.ok(tools.has("configure_permissions"))
+            assert.ok(tools.has("inspect_permissions"))
+            assert.ok(tools.has("inspect_linear_workspace"))
+            assert.ok(tools.has("inspect_github_project_setup"))
+            assert.ok(tools.has("preview_github_project_setup"))
+            assert.ok(tools.has("apply_github_project_setup"))
+            const inspected = await tools.get("inspect_project_setup")!.execute("inspect", {}, undefined, undefined, {
+                cwd: root,
+                isProjectTrusted: () => true,
+            } as never)
+            const sent = JSON.stringify(inspected.details, null, 2)
             assert.match(sent, /"repositoryRoot":/)
             assert.match(sent, /"path": "\.piton\/config\.toml"/)
             assert.match(sent, /"path": "\.piton\/config\.local\.toml"/)
@@ -260,21 +251,16 @@ describe("workflow project configuration", () => {
         },
         { name: "malformed", project: "[branches\n" },
     ]) {
-        it(`shares a read-only command/tool snapshot with ${scenario.name} setup`, async () => {
+        it(`shares a read-only snapshot with ${scenario.name} setup`, async () => {
             const root = repository()
             git(root, ["remote", "add", "origin", "https://snapshot-secret@github.com/owner/example.git"])
             type Tool = Parameters<ExtensionAPI["registerTool"]>[0]
             const tools = new Map<string, Tool>()
-            let setup:
-                | { handler: (args: string, ctx: { cwd: string; isProjectTrusted(): boolean }) => Promise<void> }
-                | undefined
             let sent = ""
             const pi = {
                 events: { on: () => () => {} },
                 on() {},
-                registerCommand: (name: string, command: typeof setup) => {
-                    if (name === "project-setup") setup = command
-                },
+                registerCommand() {},
                 registerTool: (tool: Tool) => tools.set(tool.name, tool),
                 sendUserMessage: (message: string) => {
                     sent = message
@@ -341,7 +327,6 @@ describe("workflow project configuration", () => {
                 registerProjectSetup(pi)
                 const tool = tools.get("inspect_project_setup")
                 assert.ok(tool)
-                assert.ok(setup)
                 assert.equal(compile(tool.parameters).check({}), true)
                 assert.equal(compile(tool.parameters).check({ unexpected: true }), false)
                 const inspected = await tool.execute("inspect", {}, undefined, undefined, {
@@ -403,13 +388,6 @@ describe("workflow project configuration", () => {
                     assert.ok(snapshot.projectPathsInGit.includes(".piton/config.toml"))
                     assert.ok(snapshot.stagedProjectPaths.includes(".piton/config.toml"))
                 }
-                await setup.handler("Inspect existing setup", { cwd: root, isProjectTrusted: () => true })
-                const prefix = "Read-only setup context:\n"
-                const start = sent.indexOf(prefix) + prefix.length
-                const end = sent.indexOf("\n\nUse the project-setup skill.", start)
-                assert.ok(start >= prefix.length && end > start)
-                assert.deepEqual(JSON.parse(sent.slice(start, end)), snapshot)
-                assert.doesNotMatch(sent, /literal-setup-secret/)
                 assert.deepEqual(fileContents(), filesBefore)
                 assert.equal(git(root, ["ls-files", "--stage"]), indexBefore)
                 assert.equal(git(root, ["status", "--porcelain=v1"]), statusBefore)

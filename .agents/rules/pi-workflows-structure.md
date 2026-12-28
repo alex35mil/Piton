@@ -6,8 +6,9 @@ paths:
 
 # pi workflows code structure
 
-`pi/workflows/extensions/` has one folder per workflow or capability, each with a `README.md`: `init`, `epic`, `task`,
-`deliverable`, `pr`, `review`, `project-setup`, `integrations`. The workflows' shared domain (entities, parents, plan
+`pi/workflows/extensions/` has one folder per workflow or capability, each with a `README.md`: `init`, `deliverable`,
+`pr`, `review`, `project-setup`, `integrations`. A workflow starts with its skill (`/task`, by the
+`skill-commands` extension), never a registered command: pi hands a command no images. The workflows' shared domain (entities, parents, plan
 Tasks, branches, review rounds) lives in `__lib/`, one file per concept. General code shared with the extensions
 comes from `pi/extensions/__lib/`; nothing outside `pi/workflows/` imports from here.
 

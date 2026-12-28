@@ -23,6 +23,7 @@ import {
     type SessionChannel,
 } from "../__lib/agent.js"
 import { contributeToPitonContext } from "../__lib/piton-context.js"
+import { skillRequest } from "../__lib/skill-commands.js"
 import { CARRY_OVER_TYPE, carryOver, conversationStarted, lastMessageAt, PreviousSession } from "./carry-over.js"
 import { registerHistoryTools } from "./history.js"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "./memory.js"
@@ -108,7 +109,9 @@ export function registerChat(
         if (!stamping) return { action: "continue" }
         const branch = ctx.sessionManager.getBranch()
         const last = lastMessageAt(branch) ?? (await previous?.conversation())?.last
-        return { action: "transform", text: stamped(event.text, new Date(), last) }
+        // A skill's command first becomes the text the agent gets, whichever of the two extensions pi runs first.
+        const text = skillRequest(event.text, pi.getCommands()) ?? event.text
+        return { action: "transform", text: stamped(text, new Date(), last) }
     })
 
     switch (settings.kind) {

@@ -1,5 +1,11 @@
 # Upgrading
 
+## Skills as commands
+
+`/<skill> <text>` and `/skill:<name> <text>` now reach the agent as your text and "Use the <name> skill.", with the message's images; the skill's own text no longer goes into the message. The workflows' `/task`, `/epic`, `/pr`, `/project-setup`, `/backlog`, and `/todo` work this way instead of as registered commands, which pi gives no images. An extension command or prompt template of a skill's name wins for `/<name>`; `/skill:<name>` always means the skill.
+
+No `.piton` artifact or settings migration is needed.
+
 ## Pi 1.11.0
 
 The package now requires Pi 1.11.0. Upgrade Pi before reloading the package; older Pi isn't supported.
