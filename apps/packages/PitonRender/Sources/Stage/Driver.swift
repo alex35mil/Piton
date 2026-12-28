@@ -155,10 +155,14 @@ struct Driver {
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                     characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
             else { preconditionFailure("NSEvent couldn't make a key event") }
-            app.sendEvent(event)
+            // Through the app's queue, as the window server's come: a key the app sends again (`PromptTyping`) goes in front of
+            // the ones waiting there.
+            app.postEvent(event, atStart: false)
         }
-        // A key the app holds for the prompt box (`PromptTyping`) goes again before the next one.
-        try? await Task.sleep(for: .milliseconds(20))
+        // Faster than anyone types, and the modifiers are held until the app has had it.
+        repeat {
+            try? await Task.sleep(for: .milliseconds(5))
+        } while app.nextEvent(matching: [.keyDown, .keyUp], until: nil, inMode: .default, dequeue: false) != nil
         app.tellKey()
     }
 

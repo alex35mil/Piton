@@ -104,6 +104,10 @@ struct PromptBox<Leading: View>: View {
     /// so a field taking focus again doesn't select all its text.
     @State private var selection: TextSelection?
     @State private var kept: TextSelection?
+    #if os(macOS)
+        /// Puts the focus and the caret back (`takeFocus`), until it's done or something else does.
+        @State private var restoring: Task<Void, Never>?
+    #endif
     /// The images selected by keyboard (`prompt.select_images`): while there's one, the keys are the selection's.
     @State private var imageSelection: ImageSelection?
     /// The attached images as fetched, for their thumbnails and the viewer.
@@ -262,17 +266,6 @@ struct PromptBox<Leading: View>: View {
         .onDisappear { saveNow() }
         #if os(macOS)
             .modifier(TakesTyping(typing: typing, enabled: state == .enabled, takeCaret: takeCaret))
-            // The caret while the text has focus: what's put back when it returns. (Losing focus clears `selection`.)
-            // Kept once the field still has focus a moment later: as it loses focus to a click elsewhere, AppKit first
-            // reports a caret at the start while the field still counts as focused (checked in a probe), and keeping
-            // that put the caret at the start when focus came back.
-            .onChange(of: selection) { _, now in
-                guard focused, let now else { return }
-                Task {
-                    await Task.yield()
-                    if focused { kept = now }
-                }
-            }
             .onAppear { takeFocus() }
             .onChange(of: state) { takeFocus() }
             // The Inspector over the window's box, or a modal: the box gives up focus, so typing never reaches it hidden,
@@ -369,7 +362,7 @@ struct PromptBox<Leading: View>: View {
     private var text: some View {
         TextField(
             placeholder, text: Binding(get: { draft.text }, set: { edit($0) }),
-            selection: Binding(get: { selection }, set: { if ownSelection($0) { selection = $0 } }), axis: .vertical
+            selection: Binding(get: { selection }, set: { select($0) }), axis: .vertical
         )
         .lineLimit(1...Int(theme.number("prompt.lines.max")))
         // Past its line limit, the trackpad and the mouse wheel scroll the text, not the conversation.
@@ -493,6 +486,31 @@ struct PromptBox<Leading: View>: View {
         }
     }
 
+    /// The text's caret or selection is `value` now, as its field says.
+    private func select(_ value: TextSelection?) {
+        guard ownSelection(value) else { return }
+        selection = value
+        #if os(macOS)
+            keepCaret()
+        #endif
+    }
+
+    #if os(macOS)
+        /// Keeps the caret the text has with the focus: what's put back when it returns. (Losing focus clears `selection`.)
+        /// From each change as the field says it: of two keys in one frame, `onChange(of: selection)` hears of the first alone.
+        /// Kept once the field still has focus a moment later, as it is then: as it loses focus to a click elsewhere, AppKit
+        /// first reports a caret at the start while the field still counts as focused (checked in a probe), and keeping
+        /// that put the caret at the start when focus came back.
+        private func keepCaret() {
+            Task {
+                await Task.yield()
+                // Until it's put back, what's selected is all the text, as the field takes the focus.
+                guard focused, restoring == nil, !typing.isHolding, let selection else { return }
+                kept = selection
+            }
+        }
+    #endif
+
     /// Whether `value` is the box's own caret. On the Mac a vertical field takes any text view's selection change in the
     /// window as its own (checked in a probe): a message's text view, which reports one each time its text is set (as the
     /// conversation scrolls), moved the box's caret to that message's location. So a selection is kept only when it's
@@ -540,6 +558,9 @@ struct PromptBox<Leading: View>: View {
 
         /// The caret in the text, where it was, for keys pressed elsewhere: true once the field has it.
         private func takeCaret(in window: NSWindow) async -> Bool {
+            // The only one that puts it back from here on: `takeFocus` leaves it alone while keys are held.
+            restoring?.cancel()
+            restoring = nil
             let caret = kept
             // From another area, which keeps the box from it.
             actions.returnToPrompt()
@@ -567,18 +588,28 @@ struct PromptBox<Leading: View>: View {
         /// An enabled box takes focus while it may (`mayFocus`); a disabled one, or one under the Inspector, a modal, or a
         /// question with the keys, gives it up.
         private func takeFocus() {
+            restoring?.cancel()
+            restoring = nil
             switch state {
             case .enabled where mayFocus:
+                // Keys typed elsewhere are bringing the caret (`takeCaret`): put back a second time, it would land among them.
+                guard !typing.isHolding else { return }
                 // After the modal's own focus has gone: a field that's joining the window can't take it yet.
                 let caret = kept
-                Task {
+                restoring = Task {
                     await Task.yield()
                     // A question may have come with the box, and taken the keys meanwhile.
-                    guard mayFocus else { return }
+                    guard !Task.isCancelled else { return }
+                    guard mayFocus else {
+                        restoring = nil
+                        return
+                    }
                     focused = true
                     // Taking focus selects all the text: the caret goes back where it was (at the end the first time).
                     await Task.yield()
+                    guard !Task.isCancelled else { return }
                     selection = caret ?? TextSelection(insertionPoint: draft.text.endIndex)
+                    restoring = nil
                 }
             case .enabled, .disabled:
                 focused = false
