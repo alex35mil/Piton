@@ -37,6 +37,10 @@ enum Step: Equatable, Sendable, CustomStringConvertible {
     case key(KeySequence)
     case type(String)
     case wait(Duration)
+    /// The user makes the window this large.
+    case resize(CGSize)
+    /// The user drags the sidebar's edge until it's this wide.
+    case sidebar(Double)
     /// Saves the picture as it is, with this name after the screen's.
     case shot(String)
 
@@ -49,6 +53,8 @@ enum Step: Equatable, Sendable, CustomStringConvertible {
         case .key(let sequence): "key \(sequence)"
         case .type(let text): "type \(text)"
         case .wait(let time): "wait \(Int(time / .milliseconds(1)))"
+        case .resize(let size): "resize \(written(size.width))x\(written(size.height))"
+        case .sidebar(let width): "sidebar \(written(width))"
         case .shot(let name): "shot \(name)"
         }
     }
@@ -62,7 +68,7 @@ enum Step: Equatable, Sendable, CustomStringConvertible {
         var description: String {
             switch self {
             case .unknown(let name):
-                "no step \(name.debugDescription): use click, double-click, right-click, hover, scroll, key, type, wait, or shot"
+                "no step \(name.debugDescription): use click, double-click, right-click, hover, scroll, key, type, wait, resize, sidebar, or shot"
             case .missing(let step, let what): "\(step) needs \(what)"
             case .key(let text, let error): "\(text.debugDescription) isn't a key: \(error)"
             }
@@ -99,6 +105,17 @@ enum Step: Equatable, Sendable, CustomStringConvertible {
                 throw .missing(step: name, what: "milliseconds, as in `wait 300`")
             }
             self = .wait(.milliseconds(milliseconds))
+        case "resize":
+            let sides = rest.split(separator: "x", omittingEmptySubsequences: false).map { Double($0) }
+            guard sides.count == 2, let width = sides[0], let height = sides[1], width >= 1, height >= 1,
+                width.isFinite, height.isFinite
+            else { throw .missing(step: name, what: "a size, as in `resize 900x700`") }
+            self = .resize(CGSize(width: width, height: height))
+        case "sidebar":
+            guard let width = Double(rest), width >= 1, width.isFinite else {
+                throw .missing(step: name, what: "a width, as in `sidebar 420`")
+            }
+            self = .sidebar(width)
         case "shot":
             guard !rest.isEmpty, !rest.contains("/") else { throw .missing(step: name, what: "a name, without `/`") }
             self = .shot(rest)

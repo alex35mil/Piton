@@ -15,21 +15,24 @@ private func moves(_ map: FocusMap, from area: FocusArea) -> [FocusDirection: Fo
         })
 }
 
-/// Where the areas of a window are: the session list, the conversation over its prompt box, and the Review Panel's page and
-/// comments.
+/// Where the areas of a window are: the session list, the conversation with its prompt box, and the widgets, or the Review
+/// Panel's page and comments.
 struct FocusAreaTests {
     private let below = FocusMap([
-        .sidebar: rect(0, 52, 300, 748), .conversation: rect(300, 52, 400, 638), .prompt: rect(300, 690, 400, 110),
+        .sidebar: rect(0, 52, 300, 748), .prompt: rect(300, 52, 400, 748),
         .mockup: rect(700, 90, 600, 500), .comments: rect(700, 590, 600, 210),
     ])
 
     @Test func theFocusGoesToWhatsThere() {
-        #expect(moves(below, from: .sidebar) == [.right: .conversation])
-        #expect(moves(below, from: .conversation) == [.left: .sidebar, .down: .prompt, .right: .mockup])
-        #expect(moves(below, from: .prompt) == [.left: .sidebar, .up: .conversation, .right: .comments])
-        #expect(moves(below, from: .mockup) == [.left: .conversation, .down: .comments])
-        #expect(moves(below, from: .comments)[.up] == .mockup)
-        #expect(moves(below, from: .comments)[.left] == .prompt, "more of it is beside the box")
+        #expect(moves(below, from: .sidebar) == [.right: .prompt])
+        #expect(moves(below, from: .prompt) == [.left: .sidebar, .right: .mockup])
+        #expect(moves(below, from: .mockup) == [.left: .prompt, .down: .comments])
+        #expect(moves(below, from: .comments) == [.left: .prompt, .up: .mockup])
+        let widgets = FocusMap([
+            .sidebar: rect(0, 52, 300, 748), .prompt: rect(400, 52, 860, 748), .widgets: rect(1260, 52, 320, 748),
+        ])
+        #expect(moves(widgets, from: .prompt) == [.left: .sidebar, .right: .widgets])
+        #expect(moves(widgets, from: .widgets) == [.left: .prompt])
     }
 
     @Test func commentsBesideThePageAreOnItsRight() {
@@ -37,19 +40,19 @@ struct FocusAreaTests {
         map.places[.mockup] = rect(700, 90, 700, 710)
         map.places[.comments] = rect(1400, 90, 340, 710)
         #expect(moves(map, from: .prompt)[.right] == .mockup)
-        #expect(moves(map, from: .mockup) == [.left: .conversation, .right: .comments])
+        #expect(moves(map, from: .mockup) == [.left: .prompt, .right: .comments])
         #expect(moves(map, from: .comments) == [.left: .mockup])
     }
 
     @Test func withNothingThatWayThereIsNone() {
-        let map = FocusMap([.conversation: rect(0, 0, 400, 500), .prompt: rect(0, 500, 400, 100)])
-        #expect(moves(map, from: .conversation) == [.down: .prompt])
-        #expect(moves(map, from: .prompt) == [.up: .conversation])
-        #expect(moves(map, from: .mockup).isEmpty, "it isn't on screen")
-        // Past its corner isn't beside it; one with no room (a question over all of the conversation) isn't there.
+        let map = FocusMap([.mockup: rect(0, 0, 400, 500), .comments: rect(0, 500, 400, 100)])
+        #expect(moves(map, from: .mockup) == [.down: .comments])
+        #expect(moves(map, from: .comments) == [.up: .mockup])
+        #expect(moves(map, from: .prompt).isEmpty, "it isn't on screen")
+        // Past its corner isn't beside it; one with no room isn't there.
         let corner = FocusMap([.prompt: rect(0, 500, 400, 100), .mockup: rect(400, 0, 400, 500)])
         #expect(moves(corner, from: .prompt).isEmpty)
-        let squeezed = FocusMap([.prompt: rect(0, 0, 400, 600), .conversation: rect(0, 0, 400, 0)])
+        let squeezed = FocusMap([.prompt: rect(0, 0, 400, 600), .widgets: rect(0, 0, 400, 0)])
         #expect(moves(squeezed, from: .prompt).isEmpty)
     }
 

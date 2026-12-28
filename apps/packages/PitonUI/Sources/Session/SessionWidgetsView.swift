@@ -14,11 +14,22 @@ struct SessionWidgetsView: View {
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
+        ScrollViewReader { proxy in
+            widgets
+                // The one the keys are on comes into view.
+                .onChange(of: actions.outlinedWidget) { _, widget in
+                    guard let widget else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(widget) }
+                }
+        }
+    }
+
+    private var widgets: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: theme.space.s + 2) {
                 if let context = store.contexts[session] {
-                    ForEach(list.widgets, id: \.self) { widget in
-                        view(widget, context)
+                    ForEach(actions.widgets(of: session), id: \.self) { widget in
+                        view(widget, context).tileFocus(actions.outlinedWidget == widget)
                     }
                 } else {
                     PitonProgressBar(active: true)

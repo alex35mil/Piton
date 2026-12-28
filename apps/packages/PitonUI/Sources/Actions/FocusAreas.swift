@@ -3,7 +3,8 @@ import SwiftUI
 
 extension View {
     /// Makes this view an area the focus moves to by direction (`AppAction.focus`), as large as it is, with an outline while it
-    /// has the focus. `outlined` is false where something else in it says so: the prompt box's caret, the mockup's own edge.
+    /// has the focus. `outlined` is false where something else in it says so: the prompt box's caret, the mockup's own edge, a session's card or a
+    /// widget (`tileFocus`).
     func focusArea(_ area: FocusArea, isEnabled: Bool = true, outlined: Bool = true) -> some View {
         modifier(FocusAreaModifier(area: area, isEnabled: isEnabled, outlined: outlined))
     }
@@ -59,12 +60,14 @@ private struct FocusAreaModifier: ViewModifier {
     }
 }
 
-/// The plain keys of an area with the focus that nothing is typed in: ↑ and ↓ go through what it has, Esc goes back to the
-/// prompt box, or the question over it. A key the user bound there is the keymap's.
+/// The plain keys of an area with the focus that nothing is typed in: ↑ and ↓ go through what it has, ↩ takes the one they're on,
+/// Esc goes back to the prompt box, or the question over it. A key the user bound there is the keymap's.
 @MainActor
 final class AreaKeys: OverlayKeys {
     enum Area {
-        case sidebar, conversation, comments
+        case sidebar, widgets, comments
+        /// A conversation that's only read: no prompt box has the arrows.
+        case reading
     }
 
     private let area: Area
@@ -79,27 +82,37 @@ final class AreaKeys: OverlayKeys {
         let own: [KeyChord] =
             switch area {
             case .sidebar, .comments: [KeyChord(.up), KeyChord(.down), KeyChord(.return)]
-            case .conversation: [KeyChord(.up), KeyChord(.down)]
+            case .widgets: [KeyChord(.up), KeyChord(.down), KeyChord(.return), KeyChord(.space)]
+            case .reading: [KeyChord(.up), KeyChord(.down)]
             }
         let free = own.filter { actions.keymap.resolve(KeySequence($0), on: actions.path) == .unbound }
+        // Slid in over the conversation, the widgets are a modal: the keymap has no keys then, nor its own to go back.
+        let back = actions.widgetsSlidIn ? actions.chords(for: .focus(.left)) : []
         // The marks of a search go first.
-        return actions.canRun(.closeFind) || !actions.canLeaveArea ? free : free + [KeyChord(.escape)]
+        return free + back
+            + (actions.canRun(.closeFind) || !actions.canLeaveArea ? [] : [KeyChord(.escape)])
     }
 
     func press(_ chord: KeyChord) -> Bool {
         guard chords.contains(chord) else { return false }
-        if chord == KeyChord(.escape) {
+        if chord == KeyChord(.escape) || (actions.widgetsSlidIn && actions.chords(for: .focus(.left)).contains(chord)) {
             actions.leaveArea()
             return true
         }
         switch area {
         case .sidebar:
             if chord == KeyChord(.return) {
-                actions.leaveArea()
+                actions.openOutlinedRow()
             } else {
-                actions.perform(chord == KeyChord(.up) ? .selectPreviousSession : .selectNextSession)
+                actions.moveOutlinedRow(by: chord == KeyChord(.up) ? -1 : 1)
             }
-        case .conversation: actions.perform(chord == KeyChord(.up) ? .scrollLineUp : .scrollLineDown)
+        case .widgets:
+            if chord == KeyChord(.up) || chord == KeyChord(.down) {
+                actions.moveOutlinedWidget(by: chord == KeyChord(.up) ? -1 : 1)
+            } else {
+                actions.toggleOutlinedWidget()
+            }
+        case .reading: actions.perform(chord == KeyChord(.up) ? .scrollLineUp : .scrollLineDown)
         case .comments:
             guard let model = actions.reviewPanel else { return true }
             if chord == KeyChord(.return) {

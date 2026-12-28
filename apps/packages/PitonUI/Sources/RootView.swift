@@ -7,6 +7,13 @@ public enum RootMode: Hashable, Sendable {
     case settings
 }
 
+/// The sidebar's limits: the user drags it between them.
+enum SidebarWidth {
+    static let least: CGFloat = 260
+    static let ideal: CGFloat = 320
+    static let most: CGFloat = 480
+}
+
 /// The app: a sidebar and the content beside it. On the Mac and the iPhone it shows sessions only; their settings live
 /// elsewhere (the Settings window, the phone's Settings tab). On the iPad (`address` set) a switcher at the bottom of
 /// the sidebar flips it between sessions and settings; each keeps its selection while the other is shown.
@@ -55,15 +62,13 @@ public struct RootView: View {
             })
     }
 
-    /// The sidebar is hidden while the Inspector shows, or the Review Panel covers the window: they take all of it. Hiding it by hand, otherwise, stays the
-    /// user's.
+    /// The sidebar is hidden while the Inspector shows, which takes all of the window. Hiding it by hand, otherwise, stays the
+    /// user's. The Review Panel over the window is drawn over the sidebar, which stays as it is under it.
     private var columns: Binding<NavigationSplitViewVisibility> {
         Binding(
-            get: { takenWhole ? .detailOnly : sidebarColumns },
-            set: { visibility in if !takenWhole { sidebarColumns = visibility } })
+            get: { actions.inspector != nil ? .detailOnly : sidebarColumns },
+            set: { visibility in if actions.inspector == nil { sidebarColumns = visibility } })
     }
-
-    private var takenWhole: Bool { actions.inspector != nil || actions.reviewPanelCovers }
 
     @State private var sidebarColumns = NavigationSplitViewVisibility.automatic
 
@@ -94,7 +99,9 @@ public struct RootView: View {
                 #endif
             }
             // Room for a title and the workspace/status line; the user can still drag it.
-            .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 480)
+            .navigationSplitViewColumnWidth(
+                min: SidebarWidth.least, ideal: SidebarWidth.ideal, max: SidebarWidth.most
+            )
             .canvasBars()
             #if os(iOS)
                 .toolbar {
@@ -139,6 +146,8 @@ public struct RootView: View {
             // The traffic lights on the top rows, whichever columns show (the sidebar hidden too).
             .background(TrafficLights())
         #endif
+        .accessibilityHidden(reviewPanelShown != nil && actions.reviewPanelCovers)
+        .overlay(alignment: .topTrailing) { reviewPanel }
         .environment(\.openInspector, OpenInspector(actions))
         .readingType()
         .environment(\.windowWidth, windowWidth)
@@ -252,6 +261,39 @@ public struct RootView: View {
         }
     }
 
+    /// The Review Panel while the sessions show: an iPad's settings never have it over them.
+    private var reviewPanelShown: PreviewPanelModel? {
+        switch mode {
+        case .sessions: actions.reviewPanel
+        case .settings: nil
+        }
+    }
+
+    /// The Review Panel, beside the conversation (`SessionLayout` leaves it the room) or over all of the window. It's one view in
+    /// one place either way, so its page stays as it is when it takes the whole window, and neither changes the sidebar.
+    @ViewBuilder private var reviewPanel: some View {
+        let covers = actions.reviewPanelCovers
+        if let model = reviewPanelShown {
+            PreviewPanelView(model: model, covers: covers)
+                .frame(maxWidth: covers ? .infinity : actions.reviewPanelBeside.map { CGFloat($0.panel) })
+                .padding(.top, covers ? 0 : actions.reviewPanelTop)
+                .ignoresSafeArea(.container, edges: panelIgnores(covers: covers))
+                // The agent showed something more, or it was opened on another device.
+                .onChange(of: store.entry(model.panel.session)?.previews) { model.refresh() }
+                .id(model.panel.session)
+                .transition(.move(edge: .trailing))
+        }
+    }
+
+    /// The Mac's window has no title bar, and beside the conversation the panel starts where the detail does.
+    private func panelIgnores(covers: Bool) -> Edge.Set {
+        #if os(macOS)
+            .top
+        #else
+            covers ? [] : .top
+        #endif
+    }
+
     /// What the iPhone's sheet shows, while the floating panel is one.
     private var floatingSheet: SessionScreen? {
         switch PanelPresentation.current {
@@ -331,7 +373,7 @@ public struct RootView: View {
 
     private var sessionList: some View {
         SessionListView(store: store, selected: selectedBinding)
-            .focusArea(.sidebar, isEnabled: columns.wrappedValue != .detailOnly)
+            .focusArea(.sidebar, isEnabled: columns.wrappedValue != .detailOnly, outlined: false)
     }
 
     @ViewBuilder private var detail: some View {
@@ -358,18 +400,9 @@ public struct RootView: View {
 
     /// The selected session in the conversation column, with its widgets (`SessionLayout`).
     private var sessionDetail: some View {
-        SessionLayout(store: store, session: shownSession) { selectedDetail }
-    }
-
-    /// The session whose context the widgets show: the selected one while its conversation shows (it's live). A session
-    /// being created, failed, or stopped shows a centered screen instead, with no widgets, as a new session does.
-    private var shownSession: SessionKey? {
-        actions.watched.flatMap { watched in
-            switch watched.kind {
-            case .live: watched.session
-            case .stopped: nil
-            }
-        }
+        // Its widgets are there while its conversation shows and it's live. A session being created, failed, or stopped has none,
+        // as a new session.
+        SessionLayout(store: store, session: actions.widgetsSession) { selectedDetail }
     }
 
     @ViewBuilder private var selectedDetail: some View {

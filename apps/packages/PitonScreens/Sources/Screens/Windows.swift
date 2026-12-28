@@ -19,11 +19,11 @@ private func window(
 let windowScreens: [Screen] = [
     window("idle", "A finished turn, with every widget", session: Fixtures.Session.idle),
     window(
-        "focus-conversation", "The focus moved to the conversation", session: Fixtures.Session.idle,
-        steps: ["key control+shift+up"]),
+        "focus-sidebar", "The focus moved to the sidebar, and on to a session that isn't open",
+        session: Fixtures.Session.idle, steps: ["key control+shift+left", "key up up"]),
     window(
-        "focus-sidebar", "The focus moved to the sidebar", session: Fixtures.Session.idle,
-        steps: ["key control+shift+left"]),
+        "focus-widgets", "The focus moved to the widgets, and one collapsed", session: Fixtures.Session.idle,
+        steps: ["key control+shift+right", "key down", "key space"]),
     window("working", "A tool running, and a queued message", session: Fixtures.Session.working),
     window("question", "A question over the prompt box", session: Fixtures.Session.asking),
     window("stopped", "A stopped session", session: Fixtures.Session.stopped),

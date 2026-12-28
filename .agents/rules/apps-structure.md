@@ -28,7 +28,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Keyboard/` also has the areas the focus moves between by direction, and which is nearest (`FocusArea`).
   - `Search/`: Find in a conversation (`ConversationFind`: what's looked for, the matches, and the current one), where a search's
     matches are in a text (`TextMatcher`), and a search's results by session (`SearchGroups`).
-  - `Previews/`: what a session's Review Panel shows and its moves (`PreviewPanel`), the sizes a page is looked at in
+  - `Previews/`: what a session's Review Panel shows, its moves, and where it is (`PreviewPanel`), how it shares the room with the
+    conversation (`PreviewPanelSplit`), the sizes a page is looked at in
     (`PreviewSize`), a preview's comments in groups seen from the shown page, with the pick the agent waits for (`PreviewComments`), and
     whether they're beside the page or below it (`PreviewCommentsPlace`).
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
@@ -48,7 +49,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own. What the
     window's detail and the floating panel show is one type (`SessionScreen`, `Actions/ActionHandler.swift`), and opening
     one is the handler's; the panel's view is `Session/FloatingPanel`. What the actions open over the screen in front
-    (menus, dialogs, pickers) is `Actions/WindowOverlays`. Which area has the focus is the handler's; a view becomes one by
+    (menus, dialogs, pickers) is `Actions/WindowOverlays`. Which area has the focus is the handler's, and which card or widget in it; a view becomes one by
     `.focusArea(_:)` (`Actions/FocusAreas`, with an area's plain keys).
   - `Search/`: the find bar over a conversation (`FindBar`, with `FindBarModel`: asking the host, and what the list marks)
     and the view over the window that searches every session (`SearchBrowser`, with its model). Marking a text view's matches is the text component's
@@ -57,7 +58,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     view (`PageView`), and everything that keeps the page contained (`PageIsolation`). Comments: choosing a part and writing about it
     (`PreviewCommenting`), what's read of the page for that, in a script world of its own (`PageReader`), the view that takes the pointer
     meanwhile (`PagePointer`), the pins over the page (`CommentPins`), and the list with Send and the pick (`PreviewCommentsView`). Whether the panel is open, where, and its
-    keys are the action handler's; `Session/SessionLayout` places it.
+    keys are the action handler's; `RootView` draws it, `Session/SessionLayout` measures its room and moves the conversation for it, and
+    `PanelSlide` is how both move.
   - `Session/ConversationList/`: the conversation history, drawn in AppKit and UIKit (below). At its root, what both
     platforms share, one concept per file: `ConversationList` (the SwiftUI view `SessionView` hosts),
     `ConversationListController` (the list's rows, heights, and place, over either platform's view through

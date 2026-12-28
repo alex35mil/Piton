@@ -55,6 +55,11 @@ public struct ConversationLayout: Equatable, Sendable {
         }
     }
 
+    /// Beside an open Review Panel: at the detail's leading edge, `leading` in, with no widgets.
+    public init(beside split: PreviewPanelSplit, leading: Double) {
+        self.init(leading: leading, width: split.conversation, panel: .hidden, area: leading + split.conversation)
+    }
+
     init(leading: Double, width: Double, panel: Panel, area: Double) {
         self.leading = leading
         self.width = width

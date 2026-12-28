@@ -2926,10 +2926,17 @@ Piton window open. The daemon has no part in it: everything runs in the session'
 - **It opens by itself** (`ActionHandler.newestMockupChanged`) when the user is looking at its session and the panel fits beside the
   conversation, with nothing over it; what came while they were away from the app opens as they're back, unless another device
   opened it. The focus stays where it was. An open panel stays on the revision it shows and offers the newer one.
-- **The panel** (`PreviewPanel` what it shows, `PreviewPanelView`) is the session's. Beside it the conversation is a column next to the
-  sidebar, as wide as the user made it (kept per device, at least `layout.column.min.width`), and the panel has all the rest
-  (`PreviewPanelSplit`); or it's over the whole window with the sidebar hidden. Where it doesn't fit beside the conversation
-  (an iPhone, a narrow window) it covers it. It's one view in one place either way, so its page isn't loaded again.
+- **The panel** (`PreviewPanel` what it shows, `PreviewPanelView`) is the session's, beside the conversation or over the whole window. The
+  window's root draws it (`RootView`), over the sidebar too, which never changes for it. It's one view in one place either way, so its
+  page isn't loaded again.
+- **The room** (`PreviewPanelSplit`, which has the numbers): the conversation keeps the width it has without the panel, next to the sidebar and
+  without the widgets, and the panel has all the rest. Without room for that the panel narrows first, then the conversation, then the
+  panel again. What the user resized them to is kept per device, both widths: the same order holds for it.
+- **Where it is** (`PreviewPanel.Place`): one that's beside the conversation goes out of sight while there's no room for it, and comes back
+  once there is (`ActionHandler.roomMeasured`). One the user opened where there's no room (an iPhone, a narrow window) covers the window until
+  there is. One the user gave the whole window keeps it.
+- **It slides** (`PanelSlide`) in from the right, and the conversation moves over for it and back. The conversation is laid out in its new
+  place at once and only drawn on the way: its rows are measured once, not at every step.
 - **Sizes:** the panel's own, or a device's screen (`PreviewSize`): the page lays out at exactly that width, so its breakpoints
   apply, and is scaled down to fit, never up.
 - **Focus:** beside the conversation the prompt box keeps the focus, until it's moved ("Keyboard", the focused area). Covering it, the conversation isn't in front, as under the
@@ -3168,15 +3175,19 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
   context or any context inside it (Stop Session on `x` in the list).
 - **The focused area** (`ActionHandler.focusedArea`) is one value per screen, the window's and the floating panel's: the sidebar, the
-  conversation, the prompt box, or the Review Panel's mockup or comments (`FocusArea`). The prompt box has it until it's moved, and
-  again when the area that has it goes or another session is shown (but by ↑ and ↓ in the sidebar, for the next one). What's typed in
+  prompt box, the widgets, or the Review Panel's mockup or comments (`FocusArea`). The prompt box has it until it's moved, and
+  again when the area that has it goes or another session is shown. Its area is all of the conversation's column, whose keys work from
+  there, on a screen without a box too; a message's text being selected is in it. What's typed in
   over the prompt box (a question, the find bar, a flag's note) is in its area and has the keys while the focus is there; a comment
   being chosen or written has them on its own, and is saved as the focus leaves it.
   Focus Left, Right, Up, and Down (⌃⇧ with an arrow) go to the nearest area by where they are on screen (`FocusMap`): a view takes part by
   `.focusArea(_:)`, which measures it, so nothing lists which is beside which. The mockup's is all the panel's room for the page, whatever
-  size that has. Only what's in front takes part. An area with the focus has an outline, and its plain keys (`AreaKeys`): ↑ and ↓ go
+  size that has. Only what's in front takes part. An area with the focus has its plain keys (`AreaKeys`): ↑ and ↓ go
   through what it has, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar or the
-  conversation is the first responder then: the window's key handling has every key, and typing goes to the prompt box.
+  widgets is the first responder then: the window's key handling has every key, and typing goes to the prompt box.
+- **The outlined card and widget** (`ActionHandler.outlinedRow`, `outlinedWidget`, drawn by `tileFocus`) are where the keys are in the sidebar
+  and the widgets. The card is apart from the open session (`selected`): moving it opens nothing. Each starts anew as its area gets
+  the focus. An iPad's widgets are out of sight, so the key slides them in, as a modal whose keys are still the area's.
 - **Action names** say where an action runs and what it does: `<context>.<verb>_<object>` (`app.start_session`,
   `project_picker.toggle_folder`, `explorer.close`), `app` for the window. The daemon's table (`ACTION_TABLE`) has
   each name and its one-line description, and refuses a binding in a block whose context the action doesn't run in or

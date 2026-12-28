@@ -202,11 +202,13 @@ struct RenderCommand {
         case .key(let sequence): try await driver.press(sequence)
         case .type(let text): try await driver.type(text)
         case .wait(let time): try await Task.sleep(for: time)
+        case .resize(let size): try await driver.resize(to: size)
+        case .sidebar(let width): try await driver.dragSidebar(to: width)
         case .shot(let name): try await shot(name)
         }
         app.tellKey()
         switch step {
-        case .click, .hover, .scroll, .key, .type: await settle()
+        case .click, .hover, .scroll, .key, .type, .resize, .sidebar: await settle()
         // The screen as it is then: in the middle of an animation, say.
         case .wait, .shot: break
         }

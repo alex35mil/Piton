@@ -348,7 +348,7 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ),
     (
         "app.focus_left",
-        "Moves the keyboard focus to the nearest area on the left: the sidebar, the conversation, the prompt box, or the Review Panel's mockup or comments (Mac and iPad).",
+        "Moves the keyboard focus to the nearest area on the left: the sidebar, the prompt box, the widgets, or the Review Panel's mockup or comments (Mac and iPad).",
     ),
     (
         "app.focus_right",

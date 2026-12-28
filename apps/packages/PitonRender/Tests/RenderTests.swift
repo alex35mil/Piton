@@ -17,7 +17,9 @@ struct RenderTests {
     /// The build's folder, where the tests' own bundle is too.
     private final class Here {}
 
-    private func render(_ arguments: String...) async throws -> Run {
+    private func render(_ arguments: String...) async throws -> Run { try await render(arguments) }
+
+    private func render(_ arguments: [String]) async throws -> Run {
         let folder = FileManager.default.temporaryDirectory.appending(path: "piton-render-test-\(UUID().uuidString)")
         let process = Process()
         process.executableURL = Bundle(for: Here.self).bundleURL.deletingLastPathComponent()
@@ -81,6 +83,29 @@ struct RenderTests {
         #expect(
             try run.picture("window-idle-mac-light-before").tiffRepresentation
                 != run.picture("window-idle-mac-light-open").tiffRepresentation)
+    }
+
+    /// Typed fast with the focus elsewhere, the keys reach the prompt box in order at the caret it had, and leave the caret
+    /// after them. Several times over: a second restore of the caret lands among them only now and then.
+    @Test(arguments: [
+        ["key control+shift+left"], ["key control+shift+right"], ["double-click 400,684"],
+        ["key control+shift+left", "double-click 400,684"], ["key control+shift+left", "key control+shift+right"],
+    ])
+    func keysTypedElsewhereArriveInOrder(_ elsewhere: [String]) async throws {
+        for (draft, before, after) in [
+            (["type x", "key delete"], "", ""), (["type abcd", "key left left"], "ab", "cd"),
+        ] {
+            let rounds = ["12", "345", "67", "890", "12", "345"]
+            let steps = draft + ["wait 100"] + rounds.flatMap { elsewhere + ["type \($0)", "wait 100"] } + ["wait 200"]
+            let run = try await render(
+                ["previews/entry", "--appearance", "dark"] + steps.flatMap { ["--do", $0] })
+            defer { try? FileManager.default.removeItem(at: run.folder) }
+            let typed = before + rounds.joined()
+            #expect(
+                run.output.contains(
+                    #"wait 200 → focus: text "Message", "\#(typed + after)", caret at \#(typed.count)"#),
+                "\(run.output)")
+        }
     }
 
     /// A window opened on a session that's loaded already watches it: its context comes only then.

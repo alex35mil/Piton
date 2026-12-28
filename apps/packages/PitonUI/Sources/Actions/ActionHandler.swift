@@ -26,13 +26,20 @@ public final class ActionHandler {
     }
     /// The Review Panels left open, by session: a session's comes back with it, until it's closed or the app quits.
     private var reviewPanels: [SessionKey: PreviewPanelModel] = [:]
-    /// The width the user gave the conversation beside the Review Panel on this device, whatever room there is now.
-    private(set) var besidePanelWidth =
-        UserDefaults.standard.object(forKey: ActionHandler.besidePanelWidthKey) as? Double ?? PreviewPanelSplit.standard
-    private static let besidePanelWidthKey = "review_panel.conversation_width"
-    /// How the conversation and the Review Panel share the room, as the layout last measured (`SessionLayout`); nil where
-    /// the panel doesn't fit beside it, and takes the whole window.
-    var reviewPanelBeside: PreviewPanelSplit?
+    /// How the user left the conversation and the Review Panel beside it on this device, whatever room there is now; nil until
+    /// they resize them.
+    private(set) var chosenSplit: PreviewPanelSplit.Chosen? = {
+        guard let kept = UserDefaults.standard.array(forKey: chosenSplitKey) as? [Double], kept.count == 2 else {
+            return nil
+        }
+        return PreviewPanelSplit.Chosen(conversation: kept[0], panel: kept[1])
+    }()
+    private static let chosenSplitKey = "review_panel.split"
+    /// How the conversation and the Review Panel share the room, or would, as the layout last measured (`roomMeasured`); nil
+    /// where the panel doesn't fit beside it.
+    private(set) var reviewPanelBeside: PreviewPanelSplit?
+    /// Where the detail starts, from the window's top: under an iPad's navigation bar, and so does a panel beside the conversation.
+    var reviewPanelTop: CGFloat = 0
     /// What the selected session's agent showed while the user was away from it, or this moment.
     @ObservationIgnored private var arrived: PreviewRevisionRef?
     /// The Inspector over the whole window, while one is open: one part of the selected session, looked into on its own
@@ -92,7 +99,11 @@ public final class ActionHandler {
         }
     }
     /// On touch, the side panel of the session's widgets is slid in over the conversation (`SessionLayout`). The Mac's is always shown.
-    var contextShown = false
+    var contextShown = false {
+        didSet { if oldValue, !contextShown, heldAreas[nil] == .widgets { heldAreas[nil] = nil } }
+    }
+    /// Its modal id while it's slid in.
+    let widgetsModal = UUID()
     /// The new-session flow's picker, while it's shown: the project it starts on. The floating panel closes: the flow and
     /// its prompt are the window's, under it.
     var picking: PickerStart? {
@@ -134,6 +145,10 @@ public final class ActionHandler {
     /// held is the prompt box's. What's typed in over it (a question, the find bar, a comment being written) has the keys
     /// from there.
     private var heldAreas: [UUID?: FocusArea] = [:]
+    /// The session list's row and the widget the keys went to, while their area has the focus: apart from what's open. None yet
+    /// is where the area starts (`outlinedRow`, `outlinedWidget`).
+    private var pointedRow: SessionScreen?
+    private var pointedWidget: SessionWidget?
     /// The areas on screen, in the order they came.
     private var areaViews: [AreaView] = []
     @ObservationIgnored private var areaPlaces: [UUID: CGRect] = [:]
@@ -214,11 +229,11 @@ public final class ActionHandler {
         return finding(conversing((inspector?.actions.context ?? focusedContext).path))
     }
 
-    /// The context of the area with the focus: in the sidebar and a conversation nothing in it needs to have it.
+    /// The context of the area with the focus: in the sidebar and the widgets nothing in it needs to have it.
     private var focusedContext: KeymapContext {
         switch focusedArea(in: frontModal) {
         case .sidebar: .sessionList
-        case .conversation: .conversation
+        case .widgets: .app
         case .prompt, .mockup, .comments, nil: focused
         }
     }
@@ -251,17 +266,15 @@ public final class ActionHandler {
         return editingNote
     }
 
-    /// Whether `session`'s flag's note is being written: over its prompt box, or alone where there's none.
-    func writesNote(of session: SessionKey) -> Bool {
-        guard let editingNote else { return false }
-        return editingNote.session == session && editingNote.focused
-    }
-
     /// Whether the prompt box in front may have the focus: its area has it, and no question has the keys, no flag's note is
     /// being typed, and no find bar is open.
     var promptHasKeys: Bool {
         focusedArea(in: frontModal) == .prompt && answering == nil && typedNote == nil && !finding
     }
+
+    /// Whether the prompt box of the screen inside `modal` may have the focus now: that screen is in front, and the keys are its
+    /// box's. One value, so what comes over the screen and where the focus goes can change in either order.
+    func promptMayFocus(in modal: UUID?) -> Bool { isFront(modal) && promptHasKeys }
 
     /// The question that has the keys: the one in front, once it took them or the user moved them there. The prompt box
     /// has none then. While a flag's note is typed it hasn't either: a digit would answer it. Nor while the focus is in
@@ -339,8 +352,15 @@ public final class ActionHandler {
         return floatingModal
     }
 
-    /// Whether the focus can move between areas now: not under a modal (but the floating panel), nor the Inspector.
-    private var hasAreas: Bool { modals.topID == frontModal && (frontModal != nil || inspector == nil) }
+    /// Whether the focus can move between areas now: not under a modal (but the floating panel, and the widgets the keys slid
+    /// in), nor the Inspector.
+    private var hasAreas: Bool {
+        if widgetsSlidIn, modals.topID == widgetsModal { return true }
+        return modals.topID == frontModal && (frontModal != nil || inspector == nil)
+    }
+
+    /// Whether the widgets are slid in over the conversation, with the keys.
+    var widgetsSlidIn: Bool { contextShown && heldAreas[nil] == .widgets }
 
     func register(areaView id: UUID, _ area: FocusArea, in modal: UUID?) {
         guard !areaViews.contains(where: { $0.id == id }) else { return }
@@ -364,19 +384,13 @@ public final class ActionHandler {
     /// the window and nothing in it has the focus.
     func focusedArea(in modal: UUID?) -> FocusArea? {
         let held = heldAreas[modal] ?? .prompt
-        if modal == nil, let reviewPanel {
-            // The part of the page, or the text, that has the keys.
-            if reviewPanel.commenting.hasKeys { return reviewPanel.commenting.writing == nil ? .mockup : .comments }
-            switch held {
-            case .mockup, .comments: return held
-            case .sidebar, .conversation, .prompt: if reviewPanelCovers { return nil }
-            }
+        guard modal == nil, let reviewPanel else { return held }
+        // The part of the page, or the text, that has the keys.
+        if reviewPanel.commenting.hasKeys { return reviewPanel.commenting.writing == nil ? .mockup : .comments }
+        switch held {
+        case .mockup, .comments: return held
+        case .sidebar, .prompt, .widgets: return reviewPanelCovers ? nil : held
         }
-        // A stopped session's conversation has no prompt box.
-        if held == .prompt, !isOnScreen(.prompt, in: modal), isOnScreen(.conversation, in: modal) {
-            return .conversation
-        }
-        return held
     }
 
     /// Whether `area`, inside `modal`, is where the keys go.
@@ -388,6 +402,14 @@ public final class ActionHandler {
     func focus(_ area: FocusArea, in modal: UUID? = nil) {
         // What's written elsewhere is saved as it's left.
         if area != .prompt, let typedNote { typedNote.focused = false }
+        // Each time from the start.
+        if area != heldAreas[modal] {
+            pointedRow = nil
+            pointedWidget = nil
+        }
+        if area != .widgets, modal == nil, widgetsSlidIn {
+            withAnimation(.easeOut(duration: 0.2)) { contextShown = false }
+        }
         if modal == nil, let commenting = reviewPanel?.commenting, commenting.isActive {
             if area == .comments, let writing = commenting.writing {
                 writing.focused = true
@@ -400,8 +422,9 @@ public final class ActionHandler {
             // A message's selected text is the first responder, which nothing in these takes from it: its selection goes, and
             // another is seen.
             switch area {
-            case .sidebar, .comments: if focused == .conversation { NSApp?.keyWindow?.makeFirstResponder(nil) }
-            case .conversation, .prompt, .mockup: break
+            case .sidebar, .widgets, .comments:
+                if focused == .conversation { NSApp?.keyWindow?.makeFirstResponder(nil) }
+            case .prompt, .mockup: break
             }
         #endif
         let held = area == .prompt ? nil : area
@@ -416,9 +439,11 @@ public final class ActionHandler {
         let modal = frontModal
         var places: [FocusArea: CGRect] = [:]
         for view in areaViews where view.modal == modal {
+            // What the panel's slide is taking away is still there for a moment.
             switch view.area {
-            case .sidebar, .conversation, .prompt: if modal == nil, reviewPanelCovers { continue }
-            case .mockup, .comments: break
+            case .sidebar, .prompt: if modal == nil, reviewPanelCovers { continue }
+            case .widgets: if reviewPanel != nil { continue }
+            case .mockup, .comments: if reviewPanel == nil { continue }
             }
             places[view.area] = areaPlaces[view.id]
         }
@@ -426,18 +451,95 @@ public final class ActionHandler {
             if places[.mockup] != nil { focus(.mockup) }
             return
         }
-        if let next = FocusMap(places).nearest(from: from, toward: direction) { focus(next, in: modal) }
+        if let next = FocusMap(places).nearest(from: from, toward: direction) {
+            focus(next, in: modal)
+        } else if from == .prompt, direction == .right, modal == nil, slidesWidgetsIn {
+            withAnimation(.easeOut(duration: 0.2)) { contextShown = true }
+            focus(.widgets)
+        }
     }
 
-    /// A message's text takes the focus as it's selected, from any area: its conversation has it then. A question's fields and a
-    /// flag's note are in a conversation too, and are the prompt box's.
+    /// Whether the widgets are kept out of sight until they're slid in, and there are some.
+    private var slidesWidgetsIn: Bool {
+        switch store.device {
+        case .mac: false
+        case .iphone, .ipad: reviewPanel == nil && !(widgetsSession.map(widgets(of:)) ?? []).isEmpty
+        }
+    }
+
+    /// A message's text takes the first responder as it's selected, from any area: the keys are the prompt box's then, which
+    /// leaves the text its selection. A question's fields and a flag's note are in a conversation too, and there already.
     private func followFocus() {
         #if os(macOS)
-            guard focused == .conversation, hasAreas, answering == nil, typedNote == nil,
-                isOnScreen(.conversation, in: frontModal)
-            else { return }
-            focus(.conversation, in: frontModal)
+            guard focused == .conversation, hasAreas, focusedArea(in: frontModal) != .prompt else { return }
+            focus(.prompt, in: frontModal)
         #endif
+    }
+
+    // MARK: The session list's and the widgets' outlines
+
+    /// The session list's row the keys are on, while the sidebar has the focus: the open one's until they move it.
+    var outlinedRow: SessionScreen? {
+        guard showsFocus(.sidebar, in: nil) else { return nil }
+        let rows = sessionOrder
+        let wanted = [pointedRow, selected].compactMap { $0 }
+        return wanted.first { row in rows.contains { $0.isSame(as: row) } } ?? rows.first
+    }
+
+    /// Moves the outline, and opens nothing.
+    func moveOutlinedRow(by offset: Int) {
+        let rows = sessionOrder
+        guard let index = rows.firstIndex(where: { $0.isSame(as: outlinedRow) }) else { return }
+        pointedRow = rows[min(max(index + offset, 0), rows.count - 1)]
+    }
+
+    /// Opens the outlined row in the window, whose prompt box has the keys.
+    func openOutlinedRow() {
+        let row = outlinedRow
+        leaveArea()
+        // An open draft keeps its unsaved state.
+        if let row, !row.isSame(as: selected) { selected = row }
+    }
+
+    /// The session whose widgets the window shows: the selected one while it's live.
+    var widgetsSession: SessionKey? {
+        watched.flatMap { watched in
+            switch watched.kind {
+            case .live: watched.session
+            case .stopped: nil
+            }
+        }
+    }
+
+    /// `session`'s widgets on this device, in order: those with something to show.
+    func widgets(of session: SessionKey) -> [SessionWidget] {
+        guard let context = store.contexts[session] else { return [] }
+        return SessionWidgetPreferences().widgets(store.daemon).widgets.filter { $0.shows(in: context) }
+    }
+
+    /// The widget the keys are on, while the widgets have the focus: the first until they move it.
+    var outlinedWidget: SessionWidget? {
+        guard showsFocus(.widgets, in: nil), let session = widgetsSession else { return nil }
+        let shown = widgets(of: session)
+        return pointedWidget.flatMap { shown.contains($0) ? $0 : nil } ?? shown.first
+    }
+
+    func moveOutlinedWidget(by offset: Int) {
+        guard let session = widgetsSession, let outlinedWidget else { return }
+        let shown = widgets(of: session)
+        guard let index = shown.firstIndex(of: outlinedWidget) else { return }
+        pointedWidget = shown[min(max(index + offset, 0), shown.count - 1)]
+    }
+
+    /// Expands or collapses the outlined widget, when it has another form.
+    func toggleOutlinedWidget() {
+        guard let session = widgetsSession, let outlinedWidget, let context = store.contexts[session],
+            outlinedWidget.extends(in: context)
+        else { return }
+        let defaults = SessionWidgetPreferences().widgets(store.daemon).extended
+        withAnimation(.snappy(duration: 0.2)) {
+            store.widgetModes.toggle(outlinedWidget, in: session, defaults: defaults)
+        }
     }
 
     /// The plain keys of the area in front, when nothing is typed in it.
@@ -445,18 +547,35 @@ public final class ActionHandler {
         guard hasAreas, menu == nil else { return nil }
         switch focusedArea(in: frontModal) {
         case .sidebar: return AreaKeys(.sidebar, self)
-        case .conversation: return AreaKeys(.conversation, self)
+        case .widgets: return AreaKeys(.widgets, self)
         case .comments: return AreaKeys(.comments, self)
-        case .prompt, .mockup, nil: return nil
+        case .prompt: return onlyReads ? AreaKeys(.reading, self) : nil
+        case .mockup, nil: return nil
         }
     }
 
-    /// Whether Esc has somewhere to go from the area with the focus: a stopped session's conversation has no prompt box.
+    /// Whether the conversation in front has nothing under it that's typed in: a stopped one, with no find bar and no flag's
+    /// note open.
+    private var onlyReads: Bool {
+        guard conversationInFront != nil, typedNote == nil, answering == nil, !finding else { return false }
+        switch (floating == nil ? watched : floatingWatched)?.kind {
+        case .stopped: return true
+        case .live, nil: return false
+        }
+    }
+
+    /// Whether Esc has somewhere to go from the area with the focus.
     var canLeaveArea: Bool {
         switch heldAreas[frontModal] {
-        case .conversation: isOnScreen(.prompt, in: frontModal)
-        case .sidebar, .mockup, .comments: true
+        case .sidebar, .widgets, .mockup, .comments: true
         case .prompt, nil: false
+        }
+    }
+
+    /// The single chords that do `action` in the window.
+    func chords(for action: AppAction) -> [KeyChord] {
+        keymap.sequences(for: action, on: [.app]).compactMap {
+            $0.sequence.chords.count == 1 ? $0.sequence.first : nil
         }
     }
 
@@ -1043,14 +1162,48 @@ public final class ActionHandler {
 
     // MARK: Review Panel
 
-    /// The selected session's open Review Panel. Not while the Inspector is over the window: it comes back with the
-    /// conversation.
-    var reviewPanel: PreviewPanelModel? { inspector == nil ? selection.flatMap { reviewPanels[$0] } : nil }
+    /// The selected session's Review Panel, while it's on screen: not one put away for lack of room (`PreviewPanel.Place`), nor
+    /// while the Inspector is over the window. It comes back with the conversation.
+    var reviewPanel: PreviewPanelModel? {
+        guard inspector == nil, let model = selection.flatMap({ reviewPanels[$0] }),
+            model.panel.place.shows(reviewPanelBeside != nil)
+        else { return nil }
+        return model
+    }
 
-    /// Whether the Review Panel takes the whole window: the user gave it that, or it doesn't fit beside the conversation.
-    var reviewPanelCovers: Bool {
-        guard let reviewPanel else { return false }
-        return reviewPanelBeside == nil || reviewPanel.panel.place == .wholeWindow
+    /// Whether the Review Panel takes the whole window: the user gave it that, or opened it with no room beside the conversation.
+    var reviewPanelCovers: Bool { reviewPanel?.panel.place.covers ?? false }
+
+    /// The layout measured how the conversation and the Review Panel share the room now; nil: there's none for both. A panel
+    /// beside the conversation goes as there's none, and comes back once there is.
+    func roomMeasured(_ beside: PreviewPanelSplit?) {
+        guard beside != reviewPanelBeside else { return }
+        guard (beside == nil) != (reviewPanelBeside == nil) else {
+            reviewPanelBeside = beside
+            return
+        }
+        if beside == nil, let model = reviewPanel, !reviewPanelCovers { leavePanel(model) }
+        PanelSlide.run {
+            reviewPanelBeside = beside
+            for model in reviewPanels.values {
+                let place = model.panel.place.measured(beside != nil)
+                if place != model.panel.place { model.change { $0.place = place } }
+            }
+        }
+    }
+
+    /// The panel goes out of sight, and stays open: the keys go back to the prompt box, and a comment being written is saved.
+    private func leavePanel(_ model: PreviewPanelModel) {
+        givePanelsKeysBack()
+        model.commenting.writing?.focused = false
+        Task { await model.commenting.leave() }
+    }
+
+    private func givePanelsKeysBack() {
+        switch heldAreas[nil] {
+        case .mockup, .comments: heldAreas[nil] = nil
+        case .sidebar, .prompt, .widgets, nil: break
+        }
     }
 
     /// Whether the page is to have the keyboard focus, or its next one as soon as it's here. It keeps it under a modal until
@@ -1065,7 +1218,7 @@ public final class ActionHandler {
         guard modals.isEmpty, reviewPanel != nil else { return false }
         switch focusedArea(in: nil) {
         case .mockup, .comments: return true
-        case .sidebar, .conversation, .prompt, nil: return false
+        case .sidebar, .prompt, .widgets, nil: return false
         }
     }
 
@@ -1109,14 +1262,24 @@ public final class ActionHandler {
         contextShown = false
         if let open = reviewPanels[session] {
             open.open(wanted)
+            bringBack(open)
         } else {
             let model = PreviewPanelModel(store: store, session: session, wanted)
             model.pageLeft = { [weak self, weak model] in
                 guard let self, let model, reviewPanel === model else { return }
                 mockupLeft()
             }
-            reviewPanels[session] = model
+            model.change { $0.place = PreviewPanel.Place(opened: reviewPanelBeside != nil) }
+            // They go as it comes.
+            if heldAreas[nil] == .widgets { heldAreas[nil] = nil }
+            PanelSlide.run { reviewPanels[session] = model }
         }
+    }
+
+    /// Shows a panel that was put away for lack of room, over the window.
+    private func bringBack(_ model: PreviewPanelModel) {
+        guard !model.panel.place.shows(reviewPanelBeside != nil) else { return }
+        PanelSlide.run { model.change { $0.place = .untilRoom } }
     }
 
     /// The selected session's newest mockup, and whether the user is looking at the session: what opens the panel by itself.
@@ -1151,31 +1314,43 @@ public final class ActionHandler {
     }
 
     private func closeReviewPanel() {
-        guard let selection, let model = reviewPanels.removeValue(forKey: selection) else { return }
-        switch heldAreas[nil] {
-        case .mockup, .comments: heldAreas[nil] = nil
-        case .sidebar, .conversation, .prompt, nil: break
-        }
+        guard let selection, let model = reviewPanels[selection] else { return }
+        givePanelsKeysBack()
+        PanelSlide.run { reviewPanels[selection] = nil }
         run("Comment wasn't saved") { try await model.commenting.settle() }
     }
 
     private var canToggleReviewPanel: Bool {
         guard screenUncovered, floating == nil, inspector == nil else { return false }
-        return reviewPanel != nil || (store.link == .connected && selectedSession?.previews != nil)
+        // One that's open, put away too, has read what it shows.
+        if let selection, reviewPanels[selection] != nil { return true }
+        return store.link == .connected && selectedSession?.previews != nil
     }
 
     private func toggleReviewPanel() {
         if reviewPanel != nil {
             closeReviewPanel()
+        } else if let away = selection.flatMap({ reviewPanels[$0] }) {
+            // On what it showed.
+            bringBack(away)
         } else if let selection {
             openReviewPanel(.newest, of: selection)
         }
     }
 
-    /// The conversation is `width` wide beside the panel from now on, as far as there's room.
-    func resizeBesidePanel(to width: Double) {
-        besidePanelWidth = width
-        UserDefaults.standard.set(width, forKey: Self.besidePanelWidthKey)
+    /// The conversation is `width` wide beside the panel from now on, as far as there's room; nil: as wide as without it, as
+    /// before the user resized them.
+    func resizeBesidePanel(to width: Double?) {
+        chosenSplit = width.flatMap { reviewPanelBeside?.resized(to: $0) }
+        if let chosenSplit {
+            UserDefaults.standard.set([chosenSplit.conversation, chosenSplit.panel], forKey: Self.chosenSplitKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.chosenSplitKey)
+        }
+    }
+
+    private func resizeBesidePanel(by step: Double) {
+        if let reviewPanelBeside { resizeBesidePanel(to: reviewPanelBeside.conversation + step) }
     }
 
     private func canRun(_ action: ReviewPanelAction) -> Bool {
@@ -1186,7 +1361,7 @@ public final class ActionHandler {
             guard reviewPanelCovers else { return false }
             switch (heldAreas[nil], model.page) {
             case (.comments, _), (.mockup, .loaded): return false
-            case (.mockup, .loading), (.mockup, .failed), (.sidebar, _), (.conversation, _), (.prompt, _), (nil, _):
+            case (.mockup, .loading), (.mockup, .failed), (.sidebar, _), (.widgets, _), (.prompt, _), (nil, _):
                 return true
             }
         case .toggleFullWindow: return reviewPanelBeside != nil
@@ -1218,7 +1393,7 @@ public final class ActionHandler {
         switch action {
         case .close:
             if reviewPanelBeside != nil { model.change { $0.place = .beside } } else { closeReviewPanel() }
-        case .toggleFullWindow: model.change { $0.place = $0.place.toggled }
+        case .toggleFullWindow: model.change { $0.place = $0.place.covers ? .beside : .wholeWindow }
         case .toggleFocus:
             // The page has the keys next, not a comment on it.
             guard model.commenting.isActive else { return focus(mockupFocused ? .prompt : .mockup) }
@@ -1240,9 +1415,9 @@ public final class ActionHandler {
         case .pickVariant: run("Pick wasn't sent") { try await model.answerPick(skipping: false) }
         case .skipPick: run("Answer wasn't sent") { try await model.answerPick(skipping: true) }
         case .widen:
-            resizeBesidePanel(to: (reviewPanelBeside?.conversation ?? besidePanelWidth) - PreviewPanelSplit.step)
+            resizeBesidePanel(by: -PreviewPanelSplit.step)
         case .narrow:
-            resizeBesidePanel(to: (reviewPanelBeside?.conversation ?? besidePanelWidth) + PreviewPanelSplit.step)
+            resizeBesidePanel(by: PreviewPanelSplit.step)
         }
     }
 
@@ -1635,7 +1810,7 @@ public final class ActionHandler {
         guard !ShortcutRecording.shared.isRecording else { return nil }
         if let typedNote { return typedNote }
         guard let top = modals.topID else { return menu == nil ? commentKeys ?? areaKeys : nil }
-        if top == frontModal { return areaKeys }
+        if top == frontModal || top == widgetsModal { return areaKeys }
         if let menu, top == menu.id { return menu.keys }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
         if let flagging, top == flagging.modal { return flagging }
@@ -1829,10 +2004,7 @@ public final class ActionHandler {
         let next = rows[index.map { min(max($0 + offset, 0), rows.count - 1) } ?? 0]
         // The open draft keeps its unsaved state.
         guard !next.isSame(as: selected) else { return }
-        // The next key goes on from the sidebar.
-        let inSidebar = heldAreas[nil] == .sidebar
         selected = next
-        if inSidebar { heldAreas[nil] = .sidebar }
     }
 }
 
