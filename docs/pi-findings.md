@@ -139,6 +139,9 @@ queued message's images are on pi's agent queue, and an extension's queued custo
 - pi drains its own queue by its `steeringMode`/`followUpMode` (`one-at-a-time` by default), which only
   `set_steering_mode`/`set_follow_up_mode` change, and those save to pi's settings. Handing over one message per
   boundary works whatever the mode.
+- A registered command's handler gets `(args, ctx)`, never the message's images, and no `input` event fires for it. A
+  `/skill:<name>` does pass the `input` handlers, before pi puts the skill's whole text into the message; a handler's
+  `transform` without `images` keeps them (pi 1.11.0, `cli/tests/e2e/view.mjs`, "a skill's command").
 - `sendUserMessage` defaults to `expandPromptTemplates: false`; a queued `/skill:` or template expands only with it
   `true`, as a queued `prompt` does. pi expands only at a message's start.
 - A retried run (a retryable error): `message_end` (`stopReason: "error"`), `agent_end {willRetry: true}`,

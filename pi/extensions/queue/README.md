@@ -10,8 +10,8 @@ queues as it always does.
   boundaries meanwhile.
 - **Handing over:** at `turn_end`, `agent_end`, and `agent_settled` it asks the daemon for the one message to deliver
   there (`queue` `next`, with how the turn or run ended) and gives it to pi with `sendUserMessage` (`deliverAs` its
-  lane; at `agent_settled` none, which starts a run), with `expandPromptTemplates` so skills and prompt templates expand
-  as they would have. pi awaits these handlers before it reads its own queue, so the message goes at that boundary.
+  lane; at `agent_settled` none, which starts a run), with `expandPromptTemplates` so prompt templates expand
+  as they would have (a skill's command is changed by the `skill-commands` extension). pi awaits these handlers before it reads its own queue, so the message goes at that boundary.
 - **Waiting for an edit:** while a queued steer is being edited, the daemon answers a turn's end only once the edit is
   done, so the agent waits there, however long it takes. pi answers an abort, and exits, only when the handler returns:
   when the run's signal aborts, the extension tells the daemon (`queue` `stopped`), which answers with nothing. When the
