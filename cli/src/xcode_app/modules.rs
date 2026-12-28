@@ -63,6 +63,9 @@ const ALONE: [&str; 4] = [
     "-disable-sandbox",
 ];
 
+/// The compiler's frontend argument that uses an API whatever the oldest system is.
+const UNCHECKED_AVAILABILITY: &str = "-disable-availability-checking";
+
 /// What's passed on to clang for the imports.
 const FOR_CLANG: [&str; 4] = ["-D", "-I", "-F", "-fmodule-map-file"];
 
@@ -141,7 +144,11 @@ fn module(command: &[String]) -> Option<(String, Module)> {
                 arguments.extend([word.clone(), passed.clone()]);
             }
         } else if word == "-Xfrontend" {
-            rest.next();
+            // The app's code may need a newer system than it's built for (`build.rs`); then a patch's may too.
+            let passed = rest.next()?;
+            if passed == UNCHECKED_AVAILABILITY {
+                arguments.extend([word.clone(), passed.clone()]);
+            }
         } else if ALONE.iter().any(|known| word.starts_with(known)) {
             arguments.push(word.clone());
         }
@@ -207,6 +214,23 @@ mod tests {
              -target arm64-apple-macos27.0 -Xcc -D_LIB=1 -swift-version 6 -I /p/Products -Xcc -I/p/include"
         );
         assert_eq!(parts.argument("-sdk"), Some("/X code/MacOSX.sdk"));
+    }
+
+    /// A patch may use an API too new for the app's oldest system only when the app's own build may.
+    #[test]
+    fn availability_is_checked_as_in_the_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("list");
+        std::fs::write(&list, "/p/A.swift\n").unwrap();
+        let checks = |log: String| {
+            let mut modules = Modules::default();
+            modules.add(&log);
+            let arguments = modules.get("Parts").unwrap().arguments.clone();
+            !arguments.contains(&UNCHECKED_AVAILABILITY.to_string())
+        };
+        assert!(checks(log(&list)));
+        let unchecked = format!("-Xfrontend {UNCHECKED_AVAILABILITY} -DDEBUG");
+        assert!(!checks(log(&list).replace("-DDEBUG", &unchecked)));
     }
 
     /// A build that had nothing to compile logs no module: what's known stays, and is there for the next reloader.
