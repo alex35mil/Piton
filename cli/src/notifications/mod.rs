@@ -17,6 +17,7 @@ use crate::session::{
     SessionKey,
     question::{ChangedFile, Detail, DetailRole, Note, Offer, Question, Shown, Subject, Tone},
     runs::Outcome,
+    user_news::UserNews,
     user_request::UserRequest,
 };
 
@@ -198,6 +199,20 @@ pub struct RunEnd {
     pub by_user: bool,
     /// Why it stopped for the user, when it said so.
     pub request: Option<UserRequest>,
+    /// What the user should hear, when it said so, though nothing is needed from them.
+    pub news: Option<UserNews>,
+}
+
+/// What becomes of something that happened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Telling {
+    /// The user's devices say so, and the session is unread.
+    Push(Message),
+    /// An agent's work that went on without the user. An Epic's or a parent Task's chat is unread, so a word its agent
+    /// should have pushed still leaves a trace; any other session isn't.
+    Unread,
+    /// Not worth telling.
+    Nothing,
 }
 
 /// What the user can do from a notification.
@@ -220,10 +235,10 @@ pub struct Message {
 }
 
 impl Trigger {
-    /// What the user is told, or `None` when it isn't worth it.
-    pub fn message(&self) -> Option<Message> {
+    /// What becomes of it, and what the user is told.
+    pub fn telling(&self) -> Telling {
         match self {
-            Trigger::Asked(asked) => Some(Message {
+            Trigger::Asked(asked) => Telling::Push(Message {
                 body: cut(&asked.text, BODY_MAX),
                 action: match asked.answered {
                     Answered::Yes => Action::Approve {
@@ -232,24 +247,24 @@ impl Trigger {
                     Answered::InApp => Action::Open,
                 },
             }),
-            Trigger::Settled(end) => end.message(),
-            Trigger::StartFailed { why } => Some(Message {
+            Trigger::Settled(end) => end.telling(),
+            Trigger::StartFailed { why } => Telling::Push(Message {
                 body: cut(&format!("Couldn't start: {why}"), BODY_MAX),
                 action: Action::Open,
             }),
-            Trigger::Exited => Some(Message {
+            Trigger::Exited => Telling::Push(Message {
                 body: "pi exited".into(),
                 action: Action::Open,
             }),
-            Trigger::DeleteFailed { message } => Some(Message {
+            Trigger::DeleteFailed { message } => Telling::Push(Message {
                 body: cut(&format!("Worker wasn't deleted: {message}"), BODY_MAX),
                 action: Action::Open,
             }),
-            Trigger::ClearFailed { message } => Some(Message {
+            Trigger::ClearFailed { message } => Telling::Push(Message {
                 body: cut(&format!("Worker's files weren't all removed: {message}"), BODY_MAX),
                 action: Action::Open,
             }),
-            Trigger::ProcessLeft { text } => Some(Message {
+            Trigger::ProcessLeft { text } => Telling::Push(Message {
                 body: cut(&plain(text), BODY_MAX),
                 action: Action::Open,
             }),
@@ -258,37 +273,36 @@ impl Trigger {
 }
 
 impl RunEnd {
-    fn message(&self) -> Option<Message> {
+    fn telling(&self) -> Telling {
         let body = match self.outcome {
             // The user stopped it.
-            Outcome::Aborted => return None,
+            Outcome::Aborted => return Telling::Nothing,
             Outcome::Failed => {
                 let error = self
                     .error
                     .as_deref()
                     .and_then(|e| e.lines().find(|l| !l.trim().is_empty()));
-                format!("Failed: {}", error.unwrap_or("the run ended with an error").trim())
+                let failed = format!("Failed: {}", error.unwrap_or("the run ended with an error").trim());
+                paragraphs([Some(failed), self.news.as_ref().map(|news| news_text(news, ""))])
             }
             Outcome::Done => {
                 let reply = plain(&self.reply);
-                if let Some(request) = &self.request {
-                    return Some(Message {
-                        body: cut(&asks(request, &reply), BODY_MAX),
-                        action: Action::Reply,
-                    });
-                }
-                match (closing_question(&reply), self.by_user) {
-                    (Some(question), _) if question == reply => reply,
-                    // The question first: it's why the agent stopped.
-                    (Some(question), _) => format!("{question}\n\n{reply}"),
-                    (None, true) if reply.is_empty() => "Finished".into(),
-                    (None, true) => reply,
-                    // Work an agent drives: a plain finish is its business.
-                    (None, false) => return None,
+                match (&self.request, &self.news) {
+                    (Some(request), news) => asks(request, news.as_ref(), &reply),
+                    (None, Some(news)) => news_text(news, &reply),
+                    (None, None) => match (closing_question(&reply), self.by_user) {
+                        (Some(question), _) if question == reply => reply,
+                        // The question first: it's why the agent stopped.
+                        (Some(question), _) => format!("{question}\n\n{reply}"),
+                        (None, true) if reply.is_empty() => "Finished".into(),
+                        (None, true) => reply,
+                        // Work an agent drives: a plain finish is its business.
+                        (None, false) => return Telling::Unread,
+                    },
                 }
             }
         };
-        Some(Message {
+        Telling::Push(Message {
             body: cut(&body, BODY_MAX),
             action: Action::Reply,
         })
@@ -358,15 +372,29 @@ impl From<Notification> for LocalNotification {
     }
 }
 
-/// What a request says: what for, its headline, and its context, or without one the reply.
-fn asks(request: &UserRequest, reply: &str) -> String {
+/// What a request says: what for, its headline, the run's news, and its context, or without one the reply.
+fn asks(request: &UserRequest, news: Option<&UserNews>, reply: &str) -> String {
     let context = request.context.as_deref().map(plain).filter(|c| !c.is_empty());
-    let more = context.as_deref().unwrap_or(reply);
-    let headline = format!("{}: {}", request.reason.label(), request.headline.trim());
-    match more.is_empty() {
-        true => headline,
-        false => format!("{headline}\n\n{more}"),
-    }
+    paragraphs([
+        Some(format!("{}: {}", request.reason.label(), request.headline.trim())),
+        news.map(|news| news_text(news, "")),
+        Some(context.unwrap_or_else(|| reply.to_string())),
+    ])
+}
+
+/// What news says: its headline and its context, or without one the reply.
+fn news_text(news: &UserNews, reply: &str) -> String {
+    let context = news.context.as_deref().map(plain).filter(|c| !c.is_empty());
+    paragraphs([
+        Some(news.headline.trim().to_string()),
+        Some(context.unwrap_or_else(|| reply.to_string())),
+    ])
+}
+
+/// The parts there are, a paragraph each.
+fn paragraphs(parts: impl IntoIterator<Item = Option<String>>) -> String {
+    let parts: Vec<String> = parts.into_iter().flatten().filter(|part| !part.is_empty()).collect();
+    parts.join("\n\n")
 }
 
 /// The last paragraph of `reply`, when it asks something.
@@ -463,20 +491,79 @@ mod tests {
             error: Some("overloaded\nrequest 12".into()),
             by_user,
             request: None,
+            news: None,
         })
     }
 
+    fn pushed(event: &Trigger) -> Option<Message> {
+        match event.telling() {
+            Telling::Push(message) => Some(message),
+            Telling::Unread | Telling::Nothing => None,
+        }
+    }
+
     fn body(event: &Trigger) -> Option<String> {
-        event.message().map(|m| m.body)
+        pushed(event).map(|m| m.body)
     }
 
     #[test]
     fn a_finish_is_told_when_the_user_started_the_run() {
         let reply = "Fixed the login.\n\nTests pass.";
         assert_eq!(body(&end(Outcome::Done, reply, true)).as_deref(), Some(reply));
-        assert_eq!(body(&end(Outcome::Done, reply, false)), None, "an agent drives it");
+        assert_eq!(
+            end(Outcome::Done, reply, false).telling(),
+            Telling::Unread,
+            "an agent drives it"
+        );
         assert_eq!(body(&end(Outcome::Done, "", true)).as_deref(), Some("Finished"));
-        assert_eq!(body(&end(Outcome::Aborted, reply, true)), None, "the user stopped it");
+        for by_user in [true, false] {
+            assert_eq!(
+                end(Outcome::Aborted, reply, by_user).telling(),
+                Telling::Nothing,
+                "the user stopped it"
+            );
+        }
+    }
+
+    #[test]
+    fn news_is_told_whoever_started_the_run_and_beside_a_request_or_a_failure() {
+        let ended = |outcome, context: Option<&str>, request: Option<UserRequest>| {
+            Trigger::Settled(RunEnd {
+                outcome,
+                reply: "All **three** Tasks are done.\n\nAnything else?".into(),
+                error: Some("overloaded".into()),
+                by_user: false,
+                request,
+                news: Some(UserNews {
+                    headline: "The Epic is finished".into(),
+                    context: context.map(str::to_string),
+                }),
+            })
+        };
+        let blocked = |context: Option<&str>| {
+            Some(UserRequest {
+                reason: UserRequestReason::Blocked,
+                headline: "Can't clean up".into(),
+                context: context.map(str::to_string),
+            })
+        };
+        assert_eq!(
+            body(&ended(Outcome::Done, None, None)).as_deref(),
+            Some("The Epic is finished\n\nAll three Tasks are done.\n\nAnything else?")
+        );
+        assert_eq!(
+            body(&ended(Outcome::Done, Some("It's on `main`."), None)).as_deref(),
+            Some("The Epic is finished\n\nIt's on main.")
+        );
+        assert_eq!(
+            body(&ended(Outcome::Done, None, blocked(Some("The checkout diverged.")))).as_deref(),
+            Some("Blocked: Can't clean up\n\nThe Epic is finished\n\nThe checkout diverged.")
+        );
+        assert_eq!(
+            body(&ended(Outcome::Failed, None, None)).as_deref(),
+            Some("Failed: overloaded\n\nThe Epic is finished")
+        );
+        assert_eq!(ended(Outcome::Aborted, None, None).telling(), Telling::Nothing);
     }
 
     #[test]
@@ -516,6 +603,7 @@ mod tests {
                     headline: "Plan ready".into(),
                     context: context.map(str::to_string),
                 }),
+                news: None,
             })
         };
         assert_eq!(
@@ -531,7 +619,7 @@ mod tests {
 
     #[test]
     fn failures_and_exits_are_always_told() {
-        let failed = end(Outcome::Failed, "", false).message().unwrap();
+        let failed = pushed(&end(Outcome::Failed, "", false)).unwrap();
         assert_eq!(
             (failed.body.as_str(), failed.action),
             ("Failed: overloaded", Action::Reply)
@@ -539,12 +627,12 @@ mod tests {
         let start = Trigger::StartFailed {
             why: "can't fetch origin".into(),
         };
-        let start = start.message().unwrap();
+        let start = pushed(&start).unwrap();
         assert_eq!(
             (start.body.as_str(), start.action),
             ("Couldn't start: can't fetch origin", Action::Open)
         );
-        let exited = Trigger::Exited.message().unwrap();
+        let exited = pushed(&Trigger::Exited).unwrap();
         assert_eq!((exited.body.as_str(), exited.action), ("pi exited", Action::Open));
     }
 
@@ -555,7 +643,7 @@ mod tests {
             deadline: None,
             waiting: 0,
         };
-        Trigger::Asked(Asked::of(&shown)).message().unwrap()
+        pushed(&Trigger::Asked(Asked::of(&shown))).unwrap()
     }
 
     /// What pi's dialog in `record` tells the user.

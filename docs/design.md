@@ -1242,7 +1242,8 @@ threads are no one's parent.
   acts on are sent.
   The session task marks a batch delivered at its custom message's `message_end`.
 - **What the agent reads:** each message framed as `<piton-message id kind from session|chat>…</piton-message>`, a
-  question ending with how to answer it; `details` carries `{messages: [{id, kind, to?, from: {name, session?, chat?},
+  question ending with how to answer it. A batch that starts a run in an Epic's or a parent Task's chat closes with a reminder that
+  a plain reply notifies no one, and when to call `request_user` or `tell_user`. `details` carries `{messages: [{id, kind, to?, from: {name, session?, chat?},
   text, sent_at?}]}` (`sent_at`, Unix ms, is absent in batches kept from before it). The `messages` extension's
   `<piton>` note says a message is never the user, approves and decides nothing, and how to answer; in a parent's chat
   it also names the child events the chat hears.
@@ -2585,10 +2586,11 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 | Trigger | Text | Sent |
 | --- | --- | --- |
 | A question shows for the first time, or comes back asking something else | its title, what an answer would lose, the asker's reason, its subject, what else a yes approves, its notes, and its link | always |
-| A run settled that said why it needs the user | what for, its headline, and its context (or the reply) | always |
+| A run settled that said why it needs the user | what for, its headline, any news, and its context (or the reply) | always |
+| A run settled that has news | its headline and its context (or the reply) | always |
 | A run settled, its reply closing with a question | that paragraph, then the reply | always |
-| A run settled otherwise | the reply | the user sent something it answered |
-| A run failed, retries exhausted | the error's first line | always |
+| A run settled otherwise | the reply | the user sent something it answered; else an Epic's or a parent Task's chat is only marked unread |
+| A run failed, retries exhausted | the error's first line, and any news | always |
 | A session couldn't start ("Failed starts" under "Sessions") | "Couldn't start: " and why | when it's the user's to handle: at once, or 5 minutes later when the agent that started it hasn't retried it |
 | pi exited by itself | "pi exited" | always |
 | A worker's deletion failed | "Worker wasn't deleted" and why, in a parent's chat when it runs there, else its most recently active session | always |
@@ -2602,7 +2604,9 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   more there are. The files a yes writes are named as far as they fit, the ones with a warning first, then how many more there
   are. The asker's reason is at most 300, so what a yes approves shows after it.
 - **Work an agent drives is quiet:** a session another agent started finishes without a notification, unless it asks
-  something. An Epic's or a parent Task's chat it started counts too. The first prompt says who sent it
+  something or has news. An Epic's or a parent Task's chat counts too, but it's marked unread (`Telling::Unread`), so a word its
+  agent forgot to push leaves a trace. Other sessions aren't: a Task's gates and questions tell the user, its parent
+  hears its Done, and the icon would count every Task. The first prompt says who sent it
   (`session::SentBy`), and a message from the user makes the run theirs.
 - **Why it needs the user** (`user_request` on `agent.sock`, `session/user_request.rs`): the agent says so with `request_user
   {reason, headline, context?}` (`decision`, `approval`, `blocked`, `review`), and the workflow where the work waits: a
@@ -2611,6 +2615,10 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   workflow passes the gate in the same run ("ship it" submits and ships). It asks nothing, waits for nothing, and
   approves nothing. A question that a few concrete answers settle at once is the `ask` tool's ("Forms" under "The channel
   to the daemon").
+- **News** (`user_news` on `agent.sock`, `session/user_news.rs`) is what the user should hear that needs nothing from them: the agent says so with
+  `tell_user {headline, context?}`, and the workflow when it prepares an Epic's or a parent Task's Done, which with an umbrella branch
+  comes after the merge (`pi/workflows/extensions/__lib/user-news.ts`). A session has one, the last said. It goes when the
+  user sends something, not when the workflow goes on or the run goes on into another, so a finish is told, once.
 - **Never sent:** a run the user aborted, a session they stopped (while it started too), a restart, a shutdown.
 - **A run is settled** when no other starts within a second: a message handed over as it ends starts the next at once.
 - **An exit** waits 10 s, the window in which a logout or a restart of the Mac ends pi before the daemon.
@@ -2628,7 +2636,8 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   - An app stops showing the session: dropped when its last input came after it happened (`idle_ms`) and it was there for
     3 s, since what comes just as they leave isn't seen. Else, and always for a question, still held.
   - After 2 minutes (and 5 s for a Mac to notice it's idle): dropped when an app still shows the session in use, since
-    that Mac had input meanwhile. A question waits on instead, and is told 2 minutes after they leave it unanswered,
+    that Mac had input meanwhile. A run's end that only marks the session unread is held the same way, apart from
+  what a push would tell, which it never replaces. A question waits on instead, and is told 2 minutes after they leave it unanswered,
     unless it closed. Else every device is told.
 - **Dealt with:** when the user opens the session, sends it something, or answers it anywhere, the other devices get a
   silent push that takes the notification back. What's unread is kept in the state database, so a restart neither forgets
@@ -2638,7 +2647,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 - **A question that closes without an answer** (it timed out, its run ended, the session stopped) or comes back asking something
   else takes its notification back the same way, and the session stays unread: the user hasn't seen what happened. Which
   ones closed is kept in memory (`daemon/notifications.rs`).
-- **Unread:** a session where one of these happened and the user hasn't opened, answered, or written to it since, on any
+- **Unread:** a session where one of these happened, or whose chat's quiet run ended, and the user hasn't opened, answered, or written to it since, on any
   device (`state/unread.rs`, `SessionEntry.unread`). Kept whether or not push is on or a device was told, so the
   session list always marks it. The user can mark one again to keep it for later (`session.mark_unread`), with no
   push; the app closes it first, since a session on screen is read again when its user comes back. A notification is held first when the user seems to be there, and marks nothing until

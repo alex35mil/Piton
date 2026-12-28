@@ -300,22 +300,20 @@ export interface UserRequest {
     context?: string
 }
 
-type UserRequestLine = { type: "noted" } | { type: "ended" }
+/** The daemon's answer to what the user hears when the run ends. */
+type NotedLine = { type: "noted" } | { type: "ended" }
+
+function noted(line: NotedLine): { done: undefined } {
+    switch (line.type) {
+        case "noted":
+            return { done: undefined }
+        case "ended":
+            throw new Error("the session ended")
+    }
+}
 
 function userRequest(session: SessionChannel, op: { kind: string }, signal?: AbortSignal): Promise<void> {
-    return send<UserRequestLine, void>(
-        session,
-        { type: "user_request", op },
-        (line) => {
-            switch (line.type) {
-                case "noted":
-                    return { done: undefined }
-                case "ended":
-                    throw new Error("the session ended")
-            }
-        },
-        signal,
-    )
+    return send<NotedLine, void>(session, { type: "user_request", op }, noted, signal)
 }
 
 /** The user hears `request` when the run ends; it replaces an earlier one. Nothing is asked and nothing waits. */
@@ -326,6 +324,17 @@ export function openUserRequest(session: SessionChannel, request: UserRequest, s
 /** The run goes on: it no longer needs the user. */
 export function withdrawUserRequest(session: SessionChannel, signal?: AbortSignal): Promise<void> {
     return userRequest(session, { kind: "withdraw" }, signal)
+}
+
+/** Something the user should hear when the run ends, that needs nothing from them (`cli/src/session/user_news.rs`). */
+export interface UserNews {
+    headline: string
+    context?: string
+}
+
+/** The user hears `news` when the run ends; it replaces earlier news. */
+export function tellUser(session: SessionChannel, news: UserNews, signal?: AbortSignal): Promise<void> {
+    return send<NotedLine, void>(session, { type: "user_news", news }, noted, signal)
 }
 
 /** What became of a request to stop a process. */

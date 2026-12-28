@@ -58,7 +58,7 @@ every new file.
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
   (the table). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
   `session/task/attention.rs` (what a session reports), `session/user_request.rs` and `agent/user_request.rs` (why a run
-  needs the user), `state/devices.rs` and `state/unread.rs` (the tables). The user's flags on sessions:
+  needs the user), `session/user_news.rs` and `agent/user_news.rs` (what it tells them that needs nothing from them), `state/devices.rs` and `state/unread.rs` (the tables). The user's flags on sessions:
   `session/flag.rs` (the kinds, a kept flag, and a shown one), `daemon/flags.rs` (setting, clearing, and showing them), `state/flags.rs`
   (the table); nothing under `agent/` answers an agent with one. What an agent shows the user: `previews/` (a preview, its
   limits, and `files.rs` its pages), `daemon/previews.rs` (keeping, listing, and reading them), `state/previews.rs` (the

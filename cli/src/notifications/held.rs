@@ -4,14 +4,15 @@
 //! - **A question** waits for an answer, so leaving the session doesn't deal with it: only an answer does.
 //! - **Anything else** is news: they saw it when they used the device after it happened, with the session on screen long
 //!   enough to notice. Not why the session left the screen decides, since another app can take the front with nobody
-//!   there.
+//!   there. An agent's work that only marks the session unread is news too, kept apart: it never takes the place of
+//!   what a push would tell.
 
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
 
-use super::{Asked, Trigger};
+use super::{Asked, Telling, Trigger};
 use crate::session::SessionKey;
 
 /// How long one is held: the 2 minutes a Mac without input counts as in use (`Presence.idleLimit` in the apps), and a few
@@ -47,10 +48,12 @@ enum Wait {
     ForLeaving,
 }
 
-/// What's held for one session: its newest news, and each question, since several can be open at once.
+/// What's held for one session: its newest news to push, its newest that only marks it unread, and each question, since
+/// several can be open at once.
 #[derive(Debug, Default)]
 struct OfSession {
     news: Option<News>,
+    unread: Option<News>,
     questions: Vec<Question>,
 }
 
@@ -61,7 +64,8 @@ pub struct Held {
 }
 
 impl Held {
-    /// Holds what `happened` in `session`; news takes the place of older news. The caller's timer comes back with the id.
+    /// Holds what `happened` in `session`; news takes the place of older news of its kind. The caller's timer comes back
+    /// with the id.
     pub fn hold(&mut self, session: SessionKey, trigger: Trigger, happened: Instant) -> HeldId {
         self.last += 1;
         let id = HeldId(self.last);
@@ -76,7 +80,13 @@ impl Held {
             | Trigger::Exited
             | Trigger::DeleteFailed { .. }
             | Trigger::ClearFailed { .. }
-            | Trigger::ProcessLeft { .. }) => held.news = Some(News { id, happened, trigger }),
+            | Trigger::ProcessLeft { .. }) => {
+                let slot = match trigger.telling() {
+                    Telling::Push(_) => &mut held.news,
+                    Telling::Unread | Telling::Nothing => &mut held.unread,
+                };
+                *slot = Some(News { id, happened, trigger });
+            }
         }
         id
     }
@@ -85,6 +95,15 @@ impl Held {
     pub fn forget_news(&mut self, session: SessionKey) {
         if let Some(held) = self.sessions.get_mut(&session) {
             held.news = None;
+            held.unread = None;
+        }
+        self.tidy(session);
+    }
+
+    /// `session` is marked unread for something newer: what's held only to mark it isn't needed. A push still is.
+    pub fn forget_unread(&mut self, session: SessionKey) {
+        if let Some(held) = self.sessions.get_mut(&session) {
+            held.unread = None;
         }
         self.tidy(session);
     }
@@ -100,9 +119,12 @@ impl Held {
         let Some(held) = self.sessions.get_mut(&session) else {
             return Vec::new();
         };
-        held.news.take_if(|news| {
-            input.is_some_and(|input| input > news.happened) && now.saturating_duration_since(news.happened) >= NOTICED
-        });
+        for slot in [&mut held.news, &mut held.unread] {
+            slot.take_if(|news| {
+                input.is_some_and(|input| input > news.happened)
+                    && now.saturating_duration_since(news.happened) >= NOTICED
+            });
+        }
         let mut waits = Vec::new();
         for question in &mut held.questions {
             if question.wait == Wait::ForLeaving {
@@ -119,7 +141,8 @@ impl Held {
     /// `open`: the ids of the questions seen there; one among them has no answer yet.
     pub fn due(&mut self, session: SessionKey, id: HeldId, there: bool, open: &[String]) -> Option<Trigger> {
         let held = self.sessions.get_mut(&session)?;
-        let tell = if let Some(news) = held.news.take_if(|news| news.id == id) {
+        let of_id = |slot: &mut Option<News>| slot.take_if(|news| news.id == id);
+        let tell = if let Some(news) = of_id(&mut held.news).or_else(|| of_id(&mut held.unread)) {
             (!there).then_some(news.trigger)
         } else {
             let at = held.questions.iter().position(|q| q.wait == Wait::Running(id))?;
@@ -143,7 +166,7 @@ impl Held {
         if self
             .sessions
             .get(&session)
-            .is_some_and(|held| held.news.is_none() && held.questions.is_empty())
+            .is_some_and(|held| held.news.is_none() && held.unread.is_none() && held.questions.is_empty())
         {
             self.sessions.remove(&session);
         }
@@ -153,7 +176,10 @@ impl Held {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notifications::Answered;
+    use crate::{
+        notifications::{Answered, RunEnd},
+        session::runs::Outcome,
+    };
 
     const SESSION: SessionKey = 7;
 
@@ -171,6 +197,45 @@ mod tests {
 
     fn open(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    /// An agent's work that went on without the user.
+    fn quiet() -> Trigger {
+        Trigger::Settled(RunEnd {
+            outcome: Outcome::Done,
+            reply: "Started #12.".into(),
+            error: None,
+            by_user: false,
+            request: None,
+            news: None,
+        })
+    }
+
+    #[test]
+    fn what_only_marks_unread_never_drops_what_a_push_tells() {
+        let start = Instant::now();
+        let mut held = Held::default();
+        let push = held.hold(SESSION, Trigger::Exited, start);
+        let first = held.hold(SESSION, quiet(), after(start, 10));
+        let second = held.hold(SESSION, quiet(), after(start, 20));
+        assert_eq!(held.due(SESSION, first, false, &[]), None, "replaced by its own kind");
+        assert_eq!(held.due(SESSION, second, false, &[]), Some(quiet()));
+        held.hold(SESSION, quiet(), after(start, 30));
+        held.forget_unread(SESSION);
+        assert_eq!(held.due(SESSION, push, false, &[]), Some(Trigger::Exited));
+        assert!(held.sessions.is_empty(), "nothing is left behind");
+    }
+
+    #[test]
+    fn what_only_marks_unread_is_dropped_once_seen_or_dealt_with() {
+        let start = Instant::now();
+        let mut held = Held::default();
+        let id = held.hold(SESSION, quiet(), start);
+        held.left(SESSION, Some(after(start, 5)), after(start, 5));
+        assert_eq!(held.due(SESSION, id, false, &[]), None);
+        let id = held.hold(SESSION, quiet(), start);
+        held.forget_news(SESSION);
+        assert_eq!(held.due(SESSION, id, false, &[]), None);
     }
 
     #[test]

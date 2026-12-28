@@ -588,6 +588,8 @@ pub enum Request {
     /// The run ends needing the user, and why, or doesn't after all (`user_request.rs`).
     #[allow(clippy::enum_variant_names)]
     UserRequest { op: super::user_request::UserRequestOp },
+    /// The user should hear something when the run ends, though nothing is needed from them (`user_news.rs`).
+    UserNews { news: crate::session::user_news::UserNews },
     /// The agent stops a process one of its commands left running (`processes.rs`).
     ProcessStop { pid: i32 },
     /// The agent shows the user a preview, for them to open (`previews.rs`).
@@ -638,6 +640,7 @@ impl Request {
             Request::SessionRetry(_) => "session_retry",
             Request::MessageSend(_) => "message_send",
             Request::UserRequest { .. } => "user_request",
+            Request::UserNews { .. } => "user_news",
             Request::ProcessStop { .. } => "process_stop",
             Request::PreviewShow(_) => "preview_show",
             Request::PreviewPick(_) => "preview_pick",
@@ -705,7 +708,7 @@ impl Request {
             // The daemon decides who receives it; the recipient's own gates and permissions decide what it does.
             Request::MessageSend(_) => Asks::Never,
             // The user hears it; it approves nothing.
-            Request::UserRequest { .. } => Asks::Never,
+            Request::UserRequest { .. } | Request::UserNews { .. } => Asks::Never,
             // Only what the session's own commands started.
             Request::ProcessStop { .. } => Asks::Never,
             // The user opens it, or doesn't.
@@ -808,6 +811,10 @@ pub enum Authorized {
         session: SessionKey,
         op: super::user_request::UserRequestOp,
     },
+    UserNews {
+        session: SessionKey,
+        news: crate::session::user_news::UserNews,
+    },
     ProcessStop {
         session: SessionKey,
         pid: i32,
@@ -907,6 +914,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::SessionRetry(request), Caller::Pi { session }) => Ok(Authorized::SessionRetry { session, request }),
         (Request::MessageSend(request), Caller::Pi { session }) => Ok(Authorized::MessageSend { session, request }),
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
+        (Request::UserNews { news }, Caller::Pi { session }) => Ok(Authorized::UserNews { session, news }),
         (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
         (Request::PreviewShow(shown), Caller::Pi { session }) => Ok(Authorized::PreviewShow { session, shown }),
         (Request::PreviewPick(request), Caller::Pi { session }) => Ok(Authorized::PreviewPick { session, request }),
@@ -1073,6 +1081,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::SessionRetry(_)
             | Request::MessageSend(_)
             | Request::UserRequest { .. }
+            | Request::UserNews { .. }
             | Request::ProcessStop { .. }
             | Request::SandboxLimits {}
             | Request::PreviewShow(_)

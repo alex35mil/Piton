@@ -496,7 +496,8 @@ const tests = {
         const task = await pi({ type: "session_start", work: { kind: "prompt", text: "hello", title: "Task" } });
         assert.equal(task.type, "session_started", JSON.stringify(task));
         const taskKey = task.started.session.key;
-        await idle(async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === taskKey));
+        const task1 = await idle(async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === taskKey));
+        assert.ok(!task1.unread, "a session's quiet finish isn't marked");
 
         const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
         const recorded = await pi({
@@ -525,6 +526,53 @@ const tests = {
         assert.equal(told.body.piton.chat, chat);
         assert.equal(told.body.aps.alert.title, "Epic 40");
         phone.close();
+    },
+    async "an Epic's chat is unread after a run an agent started, and pushes only its news"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { recorder, epic } = await epicChat(ctx, phone);
+        const scope = { kind: "parent", source: ctx.ws, item: { id: "github:o/r#40", reference: "#40", title: "Epic 40" } };
+        const { key } = (await phone.req("chat.open", { scope })).session;
+        await service.wait(shows(key));
+        // A chat's session isn't among the list's sessions: its chat's entry has it.
+        const unread = async () => {
+            const { session } = await phone.req("chat.open", { scope });
+            assert.equal(session.key, key);
+            return session.unread === true;
+        };
+        assert.equal(await unread(), true, "its first run was the user's");
+        const mac = viewClient(ctx, "mac", "mac");
+        const read = async () => {
+            await mac.req("presence", { user: { at: key } });
+            await mac.req("presence", { user: { left: { idle_ms: 60_000 } } });
+            assert.equal(await unread(), false, "opened");
+        };
+        const byAgent = async () => {
+            const started = await recorder.pi({ type: "session_start", work: { kind: "item", item: "#40" } });
+            assert.equal(started.type, "session_started", JSON.stringify(started));
+        };
+
+        await read();
+        let from = service.pushes.length;
+        await byAgent();
+        await until(unread, "unread");
+        await sleep(QUIET);
+        assert.deepEqual(service.pushes.slice(from).filter(shows(key)), [], "only marked");
+
+        await read();
+        from = service.pushes.length;
+        const news = { headline: "The Epic is finished", context: "All of it." };
+        assert.deepEqual(await epic({ type: "user_news", news }), { type: "noted" });
+        // The work going on takes back a request, never news.
+        await epic({ type: "user_request", op: { kind: "withdraw" } });
+        await byAgent();
+        const push = await service.wait(shows(key), from);
+        assert.equal(push.body.aps.alert.body, "The Epic is finished\n\nAll of it.");
+        assert.equal(await unread(), true);
+        await sleep(QUIET);
+        assert.equal(service.pushes.slice(from).filter(shows(key)).length, 1, "once");
+        phone.close();
+        mac.close();
     },
     async "a restart keeps what the user hasn't dealt with"(ctx, service) {
         const { phone, key } = await told(ctx, service, "Waiting");

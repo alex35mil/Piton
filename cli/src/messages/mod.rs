@@ -481,11 +481,25 @@ pub enum Moment {
     RunEnd,
 }
 
+/// Who reads a batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    /// The agent of an Epic's or a parent Task's chat: what it does with its Tasks' messages is quiet, so it's reminded
+    /// how to reach the user.
+    ParentChat,
+    Other,
+}
+
+/// What a parent's agent is told after the messages that start a run: its reply alone reaches no device.
+const REMINDER: &str = "Piton: the user isn't notified of a plain reply to this, only sees the chat marked unread. Before \
+     your final message, call request_user when they must decide or do something, or tell_user for important news. Call \
+     neither for routine progress, or for what the Task's own session or a workflow step told them already.";
+
 impl Batch {
     /// The batch pi takes at `moment` when `messages` wait for it, in the order they were sent: all of them, so none
     /// overtakes another. Between turns only what an agent wrote is worth the interruption: the daemon's notices alone
-    /// wait for the run's end.
-    pub fn at(moment: Moment, messages: &[Message]) -> Option<Batch> {
+    /// wait for the run's end. A run that goes on needs no reminder: it had one, or it's the user's, who hears its end.
+    pub fn at(moment: Moment, reader: Reader, messages: &[Message]) -> Option<Batch> {
         let goes = messages.iter().any(|m| match (moment, &m.kind) {
             (
                 Moment::BetweenTurns | Moment::RunEnd,
@@ -498,7 +512,11 @@ impl Batch {
             return None;
         }
         let shown: Vec<ShownMessage> = messages.iter().map(ShownMessage::of).collect();
-        let text = shown.iter().map(frame).collect::<Vec<_>>().join("\n\n");
+        let reminder = match (moment, reader) {
+            (Moment::RunEnd, Reader::ParentChat) => Some(REMINDER.to_string()),
+            (Moment::RunEnd, Reader::Other) | (Moment::BetweenTurns, Reader::ParentChat | Reader::Other) => None,
+        };
+        let text = shown.iter().map(frame).chain(reminder).collect::<Vec<_>>().join("\n\n");
         Some(Batch {
             ids: shown.iter().map(|m| m.id).collect(),
             text,
@@ -807,6 +825,7 @@ mod tests {
         };
         let batch = Batch::at(
             Moment::RunEnd,
+            Reader::Other,
             &[
                 message(41, MessageKind::Question, agent.clone()),
                 Message {
@@ -849,7 +868,7 @@ mod tests {
             chat: None,
         };
         let notice = |id| message(id, done(), Sender::Daemon { about: 87 });
-        let ids = |moment, messages: &[Message]| Batch::at(moment, messages).map(|b| b.ids);
+        let ids = |moment, messages: &[Message]| Batch::at(moment, Reader::Other, messages).map(|b| b.ids);
         assert_eq!(ids(Moment::BetweenTurns, &[notice(1), notice(2)]), None);
         assert_eq!(ids(Moment::RunEnd, &[notice(1), notice(2)]), Some(vec![1, 2]));
         for kind in [
@@ -872,9 +891,26 @@ mod tests {
     }
 
     #[test]
+    fn a_parent_s_agent_is_reminded_how_to_reach_the_user_when_a_run_starts() {
+        let from = Sender::Agent {
+            session: 87,
+            chat: None,
+        };
+        let messages = [message(1, MessageKind::Message, from)];
+        let text = |moment, reader| Batch::at(moment, reader, &messages).unwrap().text;
+        let plain = text(Moment::RunEnd, Reader::Other);
+        assert_eq!(
+            text(Moment::RunEnd, Reader::ParentChat),
+            format!("{plain}\n\n{REMINDER}")
+        );
+        assert_eq!(text(Moment::BetweenTurns, Reader::ParentChat), plain);
+    }
+
+    #[test]
     fn a_reply_names_its_question() {
         let batch = Batch::at(
             Moment::BetweenTurns,
+            Reader::Other,
             &[message(
                 43,
                 MessageKind::Reply { to: 41 },

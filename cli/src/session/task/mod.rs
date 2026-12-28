@@ -672,6 +672,7 @@ impl SessionTask {
             }
             SessionCmd::Processes(news) => self.process_news(news),
             SessionCmd::UserRequest(request) => self.runs.request = request,
+            SessionCmd::UserNews(news) => self.runs.news = Some(news),
             SessionCmd::McpServers(servers) => {
                 let changes = self.view.set_mcp_servers(&servers);
                 self.broadcast(changes);
