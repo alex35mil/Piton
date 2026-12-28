@@ -31,6 +31,13 @@ private let drafts = Fixtures.mockups(comments: Fixtures.Mockups.drafts)
 private let grouped = Fixtures.mockups(comments: Fixtures.Mockups.grouped, revisions: 4)
 private let answered = Fixtures.mockups(comments: Fixtures.Mockups.answered)
 
+/// Mockups whose request of `type` is never answered.
+private func waiting(for type: String) -> FixtureData {
+    var data = Fixtures.mockups()
+    data.held = [type]
+    return data
+}
+
 /// The Review Panel: what a session's agent showed.
 let previewScreens: [Screen] = [
     window(
@@ -52,6 +59,14 @@ let previewScreens: [Screen] = [
         steps: [open, "key shift+command+return", "key control+command+3"]),
     window("older", "An older revision, with a newer one to go to", steps: [open, "key control+command+down"]),
     window("narrow", "Opened in a window with no room beside the conversation", size: .mac(900, 700), steps: [open]),
+    window(
+        "loading", "The mockups take long to come", data: waiting(for: "previews.list"), steps: [open, "wait 900"]),
+    window(
+        "loading-page", "The shown mockup's page takes long to come", data: waiting(for: "preview.page"),
+        steps: [open, "wait 900"]),
+    window(
+        "loading-narrow", "The mockups take long to come, in a window with no room beside the conversation",
+        size: .mac(900, 700), data: waiting(for: "previews.list"), steps: [open, "wait 900"]),
     window(
         "gone", "A mockup that isn't kept any more",
         data: {

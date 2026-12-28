@@ -12,7 +12,7 @@ enum PanelSlide {
     /// Makes `change`, which shows or hides the panel, with the slide; at once where the user reduces motion.
     static func run(_ change: () -> Void) {
         var slide = Transaction(
-            animation: ScrollGlider.systemReducesMotion() ? nil : .easeInOut(duration: 0.3))
+            animation: ScrollGlider.systemReducesMotion() ? nil : .easeOut(duration: 0.2))
         slide.slidesPanel = true
         withTransaction(slide, change)
     }

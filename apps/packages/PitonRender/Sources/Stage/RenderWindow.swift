@@ -43,6 +43,8 @@ final class RenderWindow: NSWindow {
         if !(firstResponder is NSTextView) { makeFirstResponder(nil) }
     }
 
+    /// WebKit draws no frames of a page in a window nobody sees, and a mockup shows once its first is there.
+    override var occlusionState: NSWindow.OcclusionState { .visible }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     /// Off every display is where it belongs.
@@ -115,10 +117,10 @@ extension NSWindow {
         return bitmap
     }
 
-    /// Whether every mockup's page on screen is loaded.
-    var pagesLoaded: Bool {
+    /// Whether every mockup's page on screen is shown.
+    var pagesShown: Bool {
         (contentView?.all(PageHost.self) ?? []).allSatisfy { host in
-            host.all(WKWebView.self).first.map { !$0.isLoading } ?? false
+            host.all(WKWebView.self).first.map { $0.alphaValue == 1 } ?? false
         }
     }
 

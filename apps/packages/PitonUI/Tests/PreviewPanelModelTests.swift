@@ -1,6 +1,10 @@
 import Foundation
 import Testing
 
+import class WebKit.WKWebView
+import class WebKit.WKWebViewConfiguration
+import class WebKit.WKWebsiteDataStore
+
 @testable import PitonKit
 @testable import PitonUI
 
@@ -43,7 +47,7 @@ struct PreviewPanelModelTests {
 
     private func shows(_ html: String) -> (PreviewPanelModel) -> Bool {
         { model in
-            guard case .loaded(_, let data) = model.page else { return false }
+            guard case .loaded(_, let data, _) = model.page else { return false }
             return data == Data(html.utf8)
         }
     }
@@ -63,6 +67,29 @@ struct PreviewPanelModelTests {
         model.refresh()
         try await settled(model) { $0.panel.newer != nil }
         #expect(shows("1.1")(model) && host.asked.count == 2)
+    }
+
+    /// One wait from the opening until the page is painted, and again for another page.
+    @Test func itLoadsUntilThePageIsPainted() async throws {
+        let host = Host()
+        let model = model(host)
+        #expect(model.isLoading, "the mockups")
+        try await settled(model, shows("1.0"))
+        #expect(model.isLoading, "its web view")
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let reader = PageReader(WKWebView(frame: .zero, configuration: configuration), scale: { 1 })
+        model.pageLoaded(reader)
+        #expect(!model.isLoading)
+        model.change { $0.size = .mobile }
+        #expect(!model.isLoading, "the same page")
+        model.change { $0.make(.variant(1)) }
+        model.pageLoaded(nil)
+        #expect(model.isLoading, "the other's")
+        try await settled(model, shows("1.1"))
+        #expect(model.isLoading)
+        model.pageFailed("it stopped")
+        #expect(!model.isLoading)
     }
 
     @Test func aFailedReadIsTriedAgain() async throws {

@@ -9,7 +9,8 @@ final class PreviewPanelModel {
     /// The shown page's HTML.
     enum Page: Equatable {
         case loading
-        case loaded(PreviewPageRef, Data)
+        /// Here, and `painted` once its web view shows it.
+        case loaded(PreviewPageRef, Data, painted: Bool)
         case failed(String)
     }
 
@@ -152,7 +153,7 @@ final class PreviewPanelModel {
         page = .loading
         let task = Task {
             let read: Page
-            do { read = .loaded(wanted, try await host.html(wanted)) } catch {
+            do { read = .loaded(wanted, try await host.html(wanted), painted: false) } catch {
                 read = .failed(String(describing: error))
             }
             guard !Task.isCancelled else { return }
@@ -161,10 +162,29 @@ final class PreviewPanelModel {
         reading = (wanted, task)
     }
 
+    /// Whether what's to be shown isn't on screen yet: the previews, the page's HTML, or the page in its web view.
+    var isLoading: Bool {
+        switch panel.state {
+        case .loading: true
+        case .failed, .gone: false
+        case .showing:
+            switch page {
+            case .loading: true
+            case .loaded(_, _, let painted): !painted
+            case .failed: false
+            }
+        }
+    }
+
     // MARK: Comments
 
-    /// The page's web view loaded it, or goes.
+    /// The page's web view shows it, or goes.
     func pageLoaded(_ reader: PageReader?) {
+        switch page {
+        case .loaded(let ref, let html, _) where reader != nil: page = .loaded(ref, html, painted: true)
+        // A web view that goes does so for another page, or with the panel.
+        case .loaded, .loading, .failed: break
+        }
         commenting.pageChanged(reader)
         pins = [:]
         leaving?.cancel()
