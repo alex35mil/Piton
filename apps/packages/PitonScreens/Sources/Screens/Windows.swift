@@ -18,6 +18,12 @@ private func window(
 /// The Mac's whole window, and what opens over it.
 let windowScreens: [Screen] = [
     window("idle", "A finished turn, with every widget", session: Fixtures.Session.idle),
+    window(
+        "focus-conversation", "The focus moved to the conversation", session: Fixtures.Session.idle,
+        steps: ["key control+shift+up"]),
+    window(
+        "focus-sidebar", "The focus moved to the sidebar", session: Fixtures.Session.idle,
+        steps: ["key control+shift+left"]),
     window("working", "A tool running, and a queued message", session: Fixtures.Session.working),
     window("question", "A question over the prompt box", session: Fixtures.Session.asking),
     window("stopped", "A stopped session", session: Fixtures.Session.stopped),

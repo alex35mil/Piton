@@ -2923,7 +2923,7 @@ Piton window open. The daemon has no part in it: everything runs in the session'
   (an iPhone, a narrow window) it covers it. It's one view in one place either way, so its page isn't loaded again.
 - **Sizes:** the panel's own, or a device's screen (`PreviewSize`): the page lays out at exactly that width, so its breakpoints
   apply, and is scaled down to fit, never up.
-- **Focus:** beside the conversation the prompt box keeps the focus. Covering it, the conversation isn't in front, as under the
+- **Focus:** beside the conversation the prompt box keeps the focus, until it's moved ("Keyboard", the focused area). Covering it, the conversation isn't in front, as under the
   Inspector: none of its keys, its question's included, does anything. In the mockup (a click, or ⌃⌘↩) what's typed is the page's,
   which can't take the focus by itself. While the keys are the panel's, `focused_review_panel` is on the focus path.
 - **Esc** goes back a step: out of a comment, out of the page, out of the whole window. It leaves the page only when the page has no
@@ -3153,11 +3153,21 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   each picker's own inside it, from its page while it's the topmost modal: `session_picker` (⌘T), `project_picker`,
   `tracker_picker`, `worker_picker`, `command_palette`, `session_action_picker` (⌘K); `review_panel`, while the Review Panel shows: beside the
   conversation right under the window, so the conversation's and the prompt box's keys win, and alone with `focused_review_panel` inside it
-  while it covers the window, its mockup has the focus, or a comment is chosen or written ("Previews"); and `floating_panel`, while the floating panel is the screen in
+  while it covers the window, its mockup or its comments have the focus, or a comment is chosen or written ("Previews"); and `floating_panel`, while the floating panel is the screen in
   front, which the window puts under what has focus inside it (`[app, floating_panel, conversation, prompt]`), so its
   keys win over the window's. The tree is fixed in code (the daemon's `CONTEXT_TREE`, mirrored
   by `KeymapContext`); a diff view or picker adds a case under the context it lives in. An action can be bound in its
   context or any context inside it (Stop Session on `x` in the list).
+- **The focused area** (`ActionHandler.focusedArea`) is one value per screen, the window's and the floating panel's: the sidebar, the
+  conversation, the prompt box, or the Review Panel's mockup or comments (`FocusArea`). The prompt box has it until it's moved, and
+  again when the area that has it goes or another session is shown (but by ↑ and ↓ in the sidebar, for the next one). What's typed in
+  over the prompt box (a question, the find bar, a flag's note) is in its area and has the keys while the focus is there; a comment
+  being chosen or written has them on its own, and is saved as the focus leaves it.
+  Focus Left, Right, Up, and Down (⌃⇧ with an arrow) go to the nearest area by where they are on screen (`FocusMap`): a view takes part by
+  `.focusArea(_:)`, which measures it, so nothing lists which is beside which. The mockup's is all the panel's room for the page, whatever
+  size that has. Only what's in front takes part. An area with the focus has an outline, and its plain keys (`AreaKeys`): ↑ and ↓ go
+  through what it has, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar or the
+  conversation is the first responder then: the window's key handling has every key, and typing goes to the prompt box.
 - **Action names** say where an action runs and what it does: `<context>.<verb>_<object>` (`app.start_session`,
   `project_picker.toggle_folder`, `explorer.close`), `app` for the window. The daemon's table (`ACTION_TABLE`) has
   each name and its one-line description, and refuses a binding in a block whose context the action doesn't run in or
@@ -3195,9 +3205,10 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   `floating_panel`, Open in Window ⇧⌘↩; Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md), with Send Comments ⌘↩ in `focused_review_panel`, so it never sends from the prompt box; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
-  the Mac the prompt box keeps focus, and the list never takes it), through the rows the list shows: drafts and
+  the Mac the prompt box keeps focus unless it's moved, and a click in the list never takes it), through the rows the list shows: drafts and
   sessions, a project's stopped sessions only while they're unfolded. Scroll Sidebar Up and Down ⌃⌥⌘↑ and ⌃⌥⌘↓, by the
-  conversation's 15 lines, in the window for the same reason. In `prompt`, Send or Steer ↩ (`send_or_steer`) and Send
+  conversation's 15 lines, in the window for the same reason. Focus Left, Right, Up, and Down ⌃⇧ with an arrow, and ⌃⇧⌘ with one too: macOS's own
+  shortcuts have ⌃⇧ with an arrow (Mission Control and Spaces, slowly) while they're on, and nothing has ⌃⇧⌘. In `prompt`, Send or Steer ↩ (`send_or_steer`) and Send
   or Follow Up ⌥↩ (`send_or_follow_up`), and Edit Last Queued Message ↑ (`edit_last_queued`), which runs only in an empty box
   with a queued message to open: otherwise ↑ goes on to the box (the caret). Cancel Editing Queued Message Esc
   (`cancel_edit`) runs only while a queued message is open in the box, as its Cancel does: otherwise, or while an input

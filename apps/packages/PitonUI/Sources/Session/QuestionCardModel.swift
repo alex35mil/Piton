@@ -105,7 +105,12 @@ final class QuestionCardModel {
         appeared = now()
         store.keep(place.session, open)
         actions?.register(question: self)
-        if boxIsEmpty(), !TextEditing.isComposing { takeKeys() }
+        if boxIsEmpty(), !TextEditing.isComposing {
+            switch layout {
+            case .keys: actions?.giveKeys(toQuestionAt: place)
+            case .touch: break
+            }
+        }
         placeCaret()
     }
 

@@ -537,6 +537,17 @@ public struct Keymap: Sendable, Hashable {
             // The conversation's ⌥⌘ and the arrows, with ⌃ for the sidebar.
             (KeySequence(KeyChord(.up, [.control, .option, .command])), .action(.scrollSidebarUp)),
             (KeySequence(KeyChord(.down, [.control, .option, .command])), .action(.scrollSidebarDown)),
+            // The arrows, as between Neovim's windows. macOS holds ⌃⇧ with them while its Mission Control and Spaces shortcuts
+            // are on (they run slowly with ⇧), so ⌘ added does it too: nothing has that. They win over a text field's
+            // selecting to the line's start and end, which ⇧⌘← and ⇧⌘→ do as well.
+            (KeySequence(KeyChord(.left, [.control, .shift])), .action(.focus(.left))),
+            (KeySequence(KeyChord(.right, [.control, .shift])), .action(.focus(.right))),
+            (KeySequence(KeyChord(.up, [.control, .shift])), .action(.focus(.up))),
+            (KeySequence(KeyChord(.down, [.control, .shift])), .action(.focus(.down))),
+            (KeySequence(KeyChord(.left, [.control, .shift, .command])), .action(.focus(.left))),
+            (KeySequence(KeyChord(.right, [.control, .shift, .command])), .action(.focus(.right))),
+            (KeySequence(KeyChord(.up, [.control, .shift, .command])), .action(.focus(.up))),
+            (KeySequence(KeyChord(.down, [.control, .shift, .command])), .action(.focus(.down))),
         ]),
         KeymapBlock(
             context: [.floatingPanel],

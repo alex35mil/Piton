@@ -206,6 +206,7 @@ struct FindBar: View {
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
     @Environment(ActionHandler.self) private var actions
+    @Environment(\.inModal) private var inModal
 
     var body: some View {
         HStack(spacing: theme.space.s) {
@@ -242,6 +243,11 @@ struct FindBar: View {
                 await Task.yield()
                 focused = true
             }
+        }
+        // It's in the prompt box's area: its field leaves the focus and has it again with that, and a click brings it.
+        .onChange(of: actions.focusedArea(in: inModal) == .prompt) { _, has in focused = has }
+        .onChange(of: focused) { _, now in
+            if now, actions.focusedArea(in: inModal) != .prompt { actions.focus(.prompt, in: inModal) }
         }
     }
 

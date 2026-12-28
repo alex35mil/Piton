@@ -29,14 +29,14 @@ final class PreviewPanelModel {
         didSet {
             switch page {
             // There's no page to have it.
-            case .failed: focused = false
-            // The next page takes it over.
+            case .failed: pageLeft()
+            // The next page takes the focus over.
             case .loading, .loaded: break
             }
         }
     }
-    /// The mockup has the keyboard focus, or its next page gets it as soon as it's here.
-    var focused = false
+    /// The mockup can't have the keyboard focus any more, or gives it back.
+    @ObservationIgnored var pageLeft: @MainActor () -> Void = {}
     /// What the page is laid out at, as the view last had it.
     @ObservationIgnored var layout = CGSize.zero
     private(set) var commenting: PreviewCommenting!
@@ -144,7 +144,7 @@ final class PreviewPanelModel {
             reading?.task.cancel()
             reading = nil
             page = .loading
-            focused = false
+            pageLeft()
             return
         }
         guard reading?.page != wanted else { return }
@@ -172,7 +172,7 @@ final class PreviewPanelModel {
         loads += 1
         // Esc the page has no use for takes the focus out of it.
         leaving = Task { [weak self] in
-            while await reader.escaped(), !Task.isCancelled { self?.focused = false }
+            while await reader.escaped(), !Task.isCancelled { self?.pageLeft() }
         }
         if let revealing {
             self.revealing = nil
@@ -223,8 +223,20 @@ final class PreviewPanelModel {
         }
     }
 
-    /// Goes to a comment: its page, its size, and its part; a draft opens to be edited.
-    func select(_ comment: PreviewComment) async {
+    /// The comment the user went to last, while it's there.
+    var selectedComment: PreviewComment? { panel.comments?.all.first { $0.number == selected } }
+
+    /// Whether there's a page that can have the keyboard focus, or one on its way.
+    var hasMockup: Bool {
+        switch (panel.shown, page) {
+        case (.some, .loading), (.some, .loaded): true
+        case (.some, .failed), (nil, _): false
+        }
+    }
+
+    /// Goes to a comment: its page, its size, and its part; a draft opens to be edited, unless it's only passed
+    /// (`opening`).
+    func select(_ comment: PreviewComment, opening: Bool = true) async {
         guard let shown = panel.shown else { return }
         if commenting.writing != nil, commenting.writing?.number != comment.number {
             guard await commenting.leave() else { return }
@@ -240,7 +252,7 @@ final class PreviewPanelModel {
             if panel.size != before.1 { try? await Task.sleep(for: .milliseconds(100)) }
             await reader.reveal(comment.target)
         }
-        await commenting.edit(comment, of: shown.preview.id)
+        if opening { await commenting.edit(comment, of: shown.preview.id) }
     }
 
     /// The comment `by` places on.

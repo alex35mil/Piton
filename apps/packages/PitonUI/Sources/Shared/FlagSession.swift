@@ -416,6 +416,7 @@ struct FlagStrip: View {
     /// How tall the whole note is, as text or as its field: kept over both, so nothing moves as one becomes the other.
     @State private var height: CGFloat = 0
     @Environment(ActionHandler.self) private var actions
+    @Environment(\.inModal) private var inModal
     @Environment(\.theme) private var theme
 
     private var edit: FlagNoteEdit? { actions.editingNote.flatMap { $0.session == session ? $0 : nil } }
@@ -480,7 +481,7 @@ struct FlagStrip: View {
             // Nothing typed while it's saved would be: the field only shows the note until the list has it.
             .allowsHitTesting(edit.phase != .saving)
             .onChange(of: edit.focused) { _, now in
-                if !now { edit.submit() }
+                if now { actions.focus(.prompt, in: inModal) } else { edit.submit() }
             }
             .onAppear { edit.fieldShown() }
             .onDisappear { edit.fieldGone(flagged: store.entry(edit.session)?.flag != nil) }

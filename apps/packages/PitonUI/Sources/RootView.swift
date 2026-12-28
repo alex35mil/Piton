@@ -319,14 +319,19 @@ public struct RootView: View {
     @ViewBuilder private var sidebar: some View {
         switch (mode, address) {
         case (.sessions, _), (.settings, nil):
-            SessionListView(store: store, selected: selectedBinding)
+            sessionList
         case (.settings, .some):
             #if os(iOS)
                 SettingsSidebar(sections: settingsSections(store), selection: $settingsSelection)
             #else
-                SessionListView(store: store, selected: selectedBinding)
+                sessionList
             #endif
         }
+    }
+
+    private var sessionList: some View {
+        SessionListView(store: store, selected: selectedBinding)
+            .focusArea(.sidebar, isEnabled: columns.wrappedValue != .detailOnly)
     }
 
     @ViewBuilder private var detail: some View {

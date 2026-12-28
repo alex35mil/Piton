@@ -92,6 +92,12 @@ let previewScreens: [Screen] = [
         "comments-whole", "Comments beside the page, over the whole window", size: .mac(1440, 900), data: grouped,
         steps: [open, "key shift+command+return", "wait 600"]),
     window(
+        "focus-mockup", "The focus moved from the prompt box to a mockup at a wide screen's size",
+        steps: [open, "key control+command+2", "wait 600", "key control+shift+right", "wait 200"]),
+    window(
+        "focus-comments", "The focus moved on to the comments, and to one of them", data: drafts,
+        steps: [open, "wait 600", "key control+shift+right", "wait 200", "key down", "wait 400"]),
+    window(
         "comments-write-beside", "A comment written beside the page", size: .mac(1860, 1000), data: grouped,
         steps: [open, "wait 600", comment] + toEdit + ["key return", "wait 400", "type Bigger", "wait 700"]),
     window(

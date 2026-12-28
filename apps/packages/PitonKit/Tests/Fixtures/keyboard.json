@@ -67,6 +67,10 @@
     "app.select_previous_session",
     "app.scroll_sidebar_up",
     "app.scroll_sidebar_down",
+    "app.focus_left",
+    "app.focus_right",
+    "app.focus_up",
+    "app.focus_down",
     "picker.show_actions",
     "picker.show_menu",
     "picker.change_project",
@@ -315,6 +319,22 @@
     "app.scroll_sidebar_down": {
       "context": "app",
       "description": "Scrolls the sidebar down 15 lines: the session list, or the results in the search of every session."
+    },
+    "app.focus_left": {
+      "context": "app",
+      "description": "Moves the keyboard focus to the nearest area on the left: the sidebar, the conversation, the prompt box, or the Review Panel's mockup or comments (Mac and iPad)."
+    },
+    "app.focus_right": {
+      "context": "app",
+      "description": "Moves the keyboard focus to the nearest area on the right (Mac and iPad)."
+    },
+    "app.focus_up": {
+      "context": "app",
+      "description": "Moves the keyboard focus to the nearest area above (Mac and iPad)."
+    },
+    "app.focus_down": {
+      "context": "app",
+      "description": "Moves the keyboard focus to the nearest area below (Mac and iPad)."
     },
     "picker.show_actions": {
       "context": "picker",

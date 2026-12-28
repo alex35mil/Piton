@@ -33,8 +33,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     /// The Review Panel, while it shows. Beside the conversation it's around it, so the conversation's and the prompt box's
     /// own keys win.
     case reviewPanel = "review_panel"
-    /// The Review Panel, while the keys are its own: it's over the whole window, its mockup has the focus, or a comment is
-    /// chosen or written.
+    /// The Review Panel, while the keys are its own: it's over the whole window, its mockup or its comments have the focus, or
+    /// a comment is chosen or written.
     case focusedReviewPanel = "focused_review_panel"
     /// The search of every session (⇧⌘F), open over the whole window, with the conversation of the result it shows inside
     /// it: active while it shows, wherever keyboard focus is.
@@ -320,6 +320,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     case showSessionActions
     case selectNextSession
     case selectPreviousSession
+    /// The keyboard focus to the nearest area that way (`FocusMap`); it stays where it is when there's none.
+    case focus(FocusDirection)
     /// The session list, up or down by `AppAction.scrollStep` of the conversation's lines, wherever focus is.
     case scrollSidebarUp
     case scrollSidebarDown
@@ -509,7 +511,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openProjectChat, .openWorkstreamChat, .refreshCredentials, .openFiles, .openChanges, .toggleReviewPanel,
             .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
             .showSessionActions,
-            .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions,
+            .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .focus(.left),
+            .focus(.right), .focus(.up), .focus(.down), .showPickerActions,
             .showPickerMenu, .changeProject, .showSession, .openFloating,
             .chooseProject, .openPromptInNewWorker, .openPromptInSource, .pickTrackerIssue, .openPromptInExistingWorker,
             .toggleFavorite, .selectParentFolder, .toggleFolder, .openFolder, .closeFolder, .copyAbsolutePath,
@@ -670,6 +673,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .copyChanges: "changes.copy"
         case .openFloatingInWindow: "floating_panel.open_in_window"
         case .toggleReviewPanel: "app.toggle_review_panel"
+        case .focus(let direction): "app.focus_\(direction.rawValue)"
         case .reviewPanel(let action): "\(KeymapContext.reviewPanel.rawValue).\(action.rawValue)"
         case .flagSessionAs(let key): Self.flagPrefix + key
         }
@@ -828,6 +832,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .scrollChangesDown: "Scroll Changes Down \(Self.scrollStep) Lines"
         case .copyChanges: "Copy Changes"
         case .toggleReviewPanel: "Review Panel"
+        case .focus(let direction): direction.title
         case .reviewPanel(let action): action.title
         }
     }
@@ -884,7 +889,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openFiles, .openChanges, .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
             .openSearchResult, .toggleReviewPanel:
             Set(ClientDevice.allCases)
-        case .toggleDiffLayout: [.mac, .ipad]
+        // The iPhone shows one at a time.
+        case .toggleDiffLayout, .focus: [.mac, .ipad]
         case .reviewPanel(let action): action.devices
         }
     }
@@ -932,7 +938,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile, .openFiles, .openChanges, .toggleDiffLayout,
             .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
-            .openSearchResult, .toggleReviewPanel, .reviewPanel:
+            .openSearchResult, .toggleReviewPanel, .focus, .reviewPanel:
             []
         }
     }
@@ -982,7 +988,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
-            .openSearchResult, .toggleReviewPanel, .reviewPanel:
+            .openSearchResult, .toggleReviewPanel, .focus, .reviewPanel:
             .none
         }
     }
@@ -995,7 +1001,9 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         switch self {
         case .editLastQueued, .cancelEdit, .openFolder, .closeFolder, .selectParentFolder, .selectNextTab,
             .selectPreviousTab, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
-            .scrollQuestionUp, .scrollQuestionDown, .closeFind:
+            .scrollQuestionUp, .scrollQuestionDown, .closeFind,
+            // Only where there are no areas (the Inspector): with none that way, the key is still taken.
+            .focus:
             true
         case .flagSession, .flagSessionAs, .clearSessionFlag, .startSession, .startSessionInCurrentProject,
             .startSessionFromTracker,

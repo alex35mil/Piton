@@ -48,6 +48,7 @@ struct PreviewCommentsView: View {
             }
             .environment(\.surfaceLevel, .raised)
             .disabled(model.isSending)
+            .focusArea(.comments)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Comments")
         }

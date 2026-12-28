@@ -286,6 +286,27 @@ extension FlagNoteEditTests {
                 #expect(heights.seen.allSatisfy { abs($0 - shown) < 0.6 }, "\(shown): \(heights.seen)")
             }
 
+            /// A stopped session has no prompt box: its note has the focus while it's written, and the conversation once it's left.
+            @Test func aStoppedSessionsNoteIsLeftByDirection() async throws {
+                let actions = handler()
+                actions.store.sessions = [
+                    try stoppedSession(["flag": .object(["key": .string("on_hold"), "note": .string("later")])])
+                ]
+                actions.select(7)
+                let window = await KeyWindow.showing(
+                    SessionView(store: actions.store, session: 7, chrome: .none)
+                        .keyDispatch(actions).environment(actions), size: CGSize(width: 600, height: 500))
+                #expect(actions.focusedArea(in: nil) == .conversation)
+                actions.editNote(of: try #require(actions.store.sessions.first))
+                await window.settle()
+                #expect((window.firstResponder as? NSTextView)?.string == "later")
+                #expect(actions.focusedArea(in: nil) == .prompt && !actions.showsFocus(.conversation, in: nil))
+                _ = actions.press(KeyChord(.up, [.control, .shift]))
+                await window.settle()
+                #expect(actions.showsFocus(.conversation, in: nil) && !actions.writesNote(of: 7))
+                #expect((window.firstResponder as? NSTextView)?.isEditable != true, "nothing is typed in")
+            }
+
             /// Back on a session whose note was refused, the strip starts with the field: laid out as any other.
             @Test func aStripThatOpensOnItsFieldIsLaidOutTheSame() async throws {
                 func height(editing: Bool) async throws -> CGFloat {

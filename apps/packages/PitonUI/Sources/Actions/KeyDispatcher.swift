@@ -209,14 +209,6 @@ private struct KeyDispatch: ViewModifier {
                                 .accessibilityHidden(true)
                         }
                     }
-                } else if let keys = handler.activeOverlayKeys {
-                    // The flag's note being edited over the prompt box.
-                    ForEach(keys.chords, id: \.self) { chord in
-                        Button("") { _ = handler.activeOverlayKeys?.press(chord) }
-                            .keyboardShortcut(KeyEquivalents.shortcut(chord))
-                            .opacity(0)
-                            .accessibilityHidden(true)
-                    }
                 } else if handler.finding {
                     // ⌘W closes the find bar, as on the Mac.
                     Button("") { _ = handler.closeFindBar() }
@@ -238,6 +230,15 @@ private struct KeyDispatch: ViewModifier {
                     .keyboardShortcut("w", modifiers: .command)
                     .opacity(0)
                     .accessibilityHidden(true)
+                }
+                if handler.modals.isEmpty, let keys = handler.activeOverlayKeys {
+                    // The flag's note being edited over the prompt box, a comment on the mockup, an area with the focus.
+                    ForEach(keys.chords, id: \.self) { chord in
+                        Button("") { _ = handler.activeOverlayKeys?.press(chord) }
+                            .keyboardShortcut(KeyEquivalents.shortcut(chord))
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    }
                 }
                 if handler.pending != nil {
                     PendingKeyCatcher(handler: handler)
