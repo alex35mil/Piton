@@ -5,7 +5,7 @@ import { describe, it } from "node:test"
 
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent"
 
-import type { AppRunOp, AppRunOutcome, SessionChannel } from "../extensions/__lib/agent.ts"
+import type { AppRunOp, AppRunOutcome, AppUpdate, SessionChannel } from "../extensions/__lib/agent.ts"
 import appRuns, { APP_RUN_TOOLS, describeOutcome, registerAppRunTools } from "../extensions/app-runs/index.ts"
 
 // The daemon's side: cli/src/agent/app_runs.rs, end to end in cli/tests/e2e/app-runs.mjs.
@@ -59,8 +59,7 @@ describe("app runs", () => {
                     name: "dev",
                     prepare: null,
                     seed: null,
-                    start: "mise run dev",
-                    reload: null,
+                    launch: { kind: "command", start: "mise run dev", reload: null },
                     reset: null,
                     stop: "mise run dev:stop",
                     needs_host: true,
@@ -72,6 +71,31 @@ describe("app runs", () => {
         for (const part of ["start: mise run dev", "host", "Mac", "dev is seeding"])
             assert.ok(text.includes(part), part)
         assert.ok(!text.includes("prepare"))
+    })
+
+    it("says what became of changed code", () => {
+        const run = { name: "desk", state: { kind: "ready" as const }, host: true }
+        const reload = (reloaded: AppUpdate) => describeOutcome({ kind: "run", run, reloaded })
+        assert.match(reload({ kind: "reloaded", views: ["Card", "Row"] }), /Card, Row/)
+        assert.match(reload({ kind: "relaunched", because: "A.swift is new" }), /opened again.*A\.swift is new/)
+        const listed = describeOutcome({
+            kind: "list",
+            described: [
+                {
+                    name: "desk",
+                    prepare: null,
+                    seed: null,
+                    launch: { kind: "xcode", project: "Desk.xcodeproj", scheme: "Desk", configuration: "Debug" },
+                    reset: null,
+                    stop: null,
+                    needs_host: true,
+                    once_per: "checkout",
+                },
+            ],
+            runs: [{ ...run, update: { kind: "kept", because: "A.swift:1:1: error: x" } }],
+        })
+        assert.match(listed, /xcode: Desk from Desk\.xcodeproj/)
+        assert.match(listed, /older code.*error: x/)
     })
 
     it("is there only in a session of a project that describes a run", async () => {

@@ -133,6 +133,10 @@ enum Cmd {
     /// filtered network).
     #[usage(name = "gate-connect", hide)]
     GateConnect { host: String, port: u16 },
+    /// Build the Xcode app the daemon passes in the environment, run it, and keep it up to date with its sources (an app
+    /// run's reloader).
+    #[usage(name = "xcode-app", hide)]
+    XcodeApp,
     /// Check what this host needs (the Mac app's onboarding runs this), and do the steps piton can do itself.
     Setup {
         #[usage(subcommand)]
@@ -481,6 +485,7 @@ pub fn main() -> ExitCode {
                 }
             };
         }
+        Cmd::XcodeApp => return crate::xcode_app::run(),
         Cmd::Tools => {
             println!(
                 "{}",
@@ -544,6 +549,7 @@ pub fn main() -> ExitCode {
         | Cmd::SandboxExec { .. }
         | Cmd::LaunchExec { .. }
         | Cmd::GateConnect { .. }
+        | Cmd::XcodeApp
         | Cmd::Tools
         | Cmd::Dev { .. }
         | Cmd::Completion { .. } => crate::agent::facts::View::NoSession,
@@ -575,6 +581,7 @@ pub fn main() -> ExitCode {
         | Cmd::SandboxExec { .. }
         | Cmd::LaunchExec { .. }
         | Cmd::GateConnect { .. }
+        | Cmd::XcodeApp
         | Cmd::Tools
         | Cmd::Dev { .. }
         | Cmd::Completion { .. } => crate::config::daemon(config_home.as_deref()),
@@ -625,6 +632,7 @@ async fn run(command: Cmd, config: crate::config::DaemonConfig, view: crate::age
         | Cmd::SandboxExec { .. }
         | Cmd::LaunchExec { .. }
         | Cmd::GateConnect { .. }
+        | Cmd::XcodeApp
         | Cmd::Dev { .. }
         | Cmd::Tools => {
             unreachable!("handled before the runtime starts")

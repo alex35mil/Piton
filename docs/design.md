@@ -2169,7 +2169,8 @@ widget with nothing to show is left out.
     request. The default shows one row, `History  3 tasks / 4 PRs` (each item and pull request counted once; the core
     counts them). History shows kept values; listing earlier items doesn't extend the live read.
 - **App Runs** (`AppRunsWidget`): the session's app runs, each with its state, a shield when it's on the host, its address,
-  and what can be done to it now (Open only in an app on the daemon's own Mac). A failed one says at which step, why, and
+  what last became of changed code when Piton reloads it (hot reloaded, opened again and why, or not built, with the
+  errors), and what can be done to it now (Open only in an app on the daemon's own Mac). A failed one says at which step, why, and
   the last lines it printed. One form only.
 - **Diff:** the total diff of what would ship: against the merge base of `HEAD` and `origin/<base>` (a worker's
   recorded base, else the source's default branch), with uncommitted and untracked (not ignored) files counted in;
@@ -4581,6 +4582,26 @@ daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows not
 - **Where it runs:** the session's own sandbox, tagged `<session tag>-a<n>`, with a proxy user of its own at the gate. What
   the sandbox blocks for it is said in its output, where the agent looks for why it failed. On the host, only as
   "Launching on the host" says. Its commands get the session's launch environment without what reaches `agent.sock`.
+- **A Mac app Piton builds** (`Launch::Xcode`, #999): the run's one process is the reloader, `piton xcode-app`
+  (`cli/src/xcode_app/`), where the run's commands run. So the daemon never builds, parses, or writes anything in an
+  agent's checkout. Its spec is in its environment; it takes asks (`reload`, `open`) as lines of JSON on its input and says
+  `ready`, `building`, `updated`, `quit`, and `failed` the same way on its output (`app_runs/xcode.rs`). When its input
+  closes it quits the app and ends, so a killed daemon leaves no app; and the library in the app quits it when the reloader
+  is gone.
+  - *Build:* `xcodebuild` with every function replaceable, opaque types erased, and no hardened runtime, all on its command
+    line. An app for macOS 26 or later only is built for macOS 15, with availability checks off: `some View` is then erased to
+    `AnyView`. SwiftUI's newer eraser, `DebugReplaceableView`, crashes at launch in a `List` over data whose rows are views of
+    the project's own (Xcode 27.1, macOS 27.0.1). The project's own builds still check availability. Each module's files and compiler arguments come from the build's log, and are kept beside the products, since Xcode
+    logs a module only when it compiles it.
+  - *Hot reload:* the changed file and the version the app runs are compared by their syntax trees (`plan.rs`). When only
+    bodies of computed properties and methods differ, in types that aren't classes, generic, or nested, they're compiled
+    with the module's arguments as `@_dynamicReplacement`s, linked against the app, and loaded into it (`patch.rs`).
+  - *Loaded doesn't mean shown.* The library in the app (`loader/`, compiled with the Mac's Xcode at the first start) runs
+    the bodies of the changed views again and answers how many of each ran. None of one, no answer, or a private name of
+    SwiftUI's that's gone: it's built and opened again. So is anything the plan isn't sure of. A build only costs time.
+  - *Focus:* `open -g`, and in front only when the app was the front one as it was quit.
+  - *Platform:* only `mac.rs` opens and quits a Mac app, and `build.rs` names the Mac as its destination; the plan, the
+    patches, and the library are written for the Simulator too (#998).
 - **One holder at a time** (`AppRuns::claim`): a name once per checkout of a project, or once per Mac with `once_per =
   "mac"`. A start that finds its place taken is refused with the holder; `replace` asks the user when the holder is another
   session's, and stops exactly the run they were told of.

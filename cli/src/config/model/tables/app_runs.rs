@@ -13,9 +13,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Merge, TableValue, nearer};
-use crate::config::model::{
-    duration::ConfigDuration,
-    key::{Issue, Key},
+use crate::{
+    config::model::{
+        duration::ConfigDuration,
+        key::{Issue, Key},
+    },
+    xcode_app::XcodeApp,
 };
 
 /// The project's app runs by name.
@@ -34,7 +37,7 @@ pub struct AppRunTable {
     /// Puts the app's data in the state `PITON_SEED` describes, before every start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<String>,
-    /// Starts the app. Required.
+    /// Starts the app. Required, unless the run has `xcode`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
     /// How Piton tells that the app is ready: `url` (its `url` answers), `exit` (`start` finished, and what it launched
@@ -42,6 +45,10 @@ pub struct AppRunTable {
     /// one, else `exit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready: Option<Ready>,
+    /// A Mac app Piton builds, opens, and keeps up to date with its sources: a change shows as it's saved, by hot reload
+    /// or a new build. In place of `start`, `ready`, `reload`, `url`, and `app`. It always runs on the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xcode: Option<XcodeTable>,
     /// Makes the running app take changed code, for an app that doesn't by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload: Option<String>,
@@ -70,6 +77,24 @@ pub struct AppRunTable {
     /// How long each step may take, the app getting ready included. Default: `"10m"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<ConfigDuration>,
+}
+
+/// A Mac app by its Xcode project, which needs no change for this.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct XcodeTable {
+    /// The `.xcodeproj` or `.xcworkspace`, from the checkout's top folder. Required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The scheme that builds the app. Required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
+    /// The build configuration. Default: `Debug`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<String>,
+    /// More arguments for `xcodebuild`, such as `-allowProvisioningUpdates`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<Vec<String>>,
 }
 
 /// How a started app is found ready.
@@ -122,36 +147,64 @@ const NAME_MAX: usize = 40;
 pub struct AppRunDefinition {
     pub prepare: Option<String>,
     pub seed: Option<String>,
-    pub start: String,
-    pub ready: Ready,
-    pub reload: Option<String>,
+    pub launch: Launch,
     pub reset: Option<String>,
     pub stop: Option<String>,
     pub ports: Vec<String>,
-    pub url: Option<String>,
-    pub app: Option<String>,
     pub needs_host: bool,
     pub once_per: OncePer,
     pub timeout: ConfigDuration,
 }
 
+/// What starts the app and brings changed code into it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Launch {
+    /// The project's own commands.
+    Command {
+        start: String,
+        ready: Ready,
+        reload: Option<String>,
+        url: Option<String>,
+        /// What Open opens in place of `url`.
+        app: Option<String>,
+    },
+    /// Piton's reloader (`crate::xcode_app`).
+    Xcode(XcodeApp),
+}
+
+impl std::fmt::Display for Launch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Launch::Command { start, .. } => f.write_str(start),
+            Launch::Xcode(app) => write!(f, "xcode: {app}"),
+        }
+    }
+}
+
 impl AppRunDefinition {
-    /// `url` with its variables replaced by `ports`.
+    /// Its address, with its variables replaced by `ports`.
     pub fn address(&self, ports: &BTreeMap<String, u16>) -> Option<String> {
-        self.url
-            .as_deref()
-            .and_then(|url| expand(url, |name| ports.get(name).copied()).ok())
+        let url = match &self.launch {
+            Launch::Command { url, .. } => url.as_deref()?,
+            Launch::Xcode(_) => return None,
+        };
+        expand(url, |name| ports.get(name).copied()).ok()
     }
 
-    /// Its commands, each under its key, in the order they run.
-    pub fn commands(&self) -> Vec<(&'static str, &str)> {
+    /// What it runs, each under its key, in the order it happens.
+    pub fn commands(&self) -> Vec<(&'static str, String)> {
+        let (start, reload) = match &self.launch {
+            Launch::Command { start, reload, .. } => (("start", Some(start.clone())), ("reload", reload.clone())),
+            Launch::Xcode(app) => (("xcode", Some(app.to_string())), ("reload", None)),
+        };
         [
-            ("prepare", self.prepare.as_deref()),
-            ("seed", self.seed.as_deref()),
-            ("start", Some(self.start.as_str())),
-            ("reload", self.reload.as_deref()),
-            ("reset", self.reset.as_deref()),
-            ("stop", self.stop.as_deref()),
+            ("prepare", self.prepare.clone()),
+            ("seed", self.seed.clone()),
+            start,
+            reload,
+            ("reset", self.reset.clone()),
+            ("stop", self.stop.clone()),
         ]
         .into_iter()
         .filter_map(|(key, command)| command.map(|command| (key, command)))
@@ -173,15 +226,69 @@ fn key(name: &str, field: &str) -> Key {
     Key::of(&["app_runs", name, field])
 }
 
+fn xcode_key(name: &str, field: &str) -> Key {
+    Key::of(&["app_runs", name, "xcode", field])
+}
+
 impl AppRunTable {
     fn definition(&self, name: &str) -> Result<AppRunDefinition, Issue> {
-        let start = self
-            .start
-            .clone()
-            .ok_or_else(|| Issue::new(key(name, "start"), "missing: the command that starts the app"))?;
         let ports = self.ports.clone().unwrap_or_default();
+        let (launch, needs_host) = match &self.xcode {
+            Some(xcode) => (Launch::Xcode(self.xcode_app(name, xcode)?), true),
+            None => (self.command(name, &ports)?, self.needs_host.unwrap_or(false)),
+        };
+        Ok(AppRunDefinition {
+            prepare: self.prepare.clone(),
+            seed: self.seed.clone(),
+            launch,
+            reset: self.reset.clone(),
+            stop: self.stop.clone(),
+            ports,
+            needs_host,
+            once_per: self.once_per.unwrap_or_default(),
+            timeout: self.timeout.unwrap_or(DEFAULT_TIMEOUT),
+        })
+    }
+
+    fn xcode_app(&self, name: &str, xcode: &XcodeTable) -> Result<XcodeApp, Issue> {
+        for (field, set) in [
+            ("start", self.start.is_some()),
+            ("ready", self.ready.is_some()),
+            ("reload", self.reload.is_some()),
+            ("url", self.url.is_some()),
+            ("app", self.app.is_some()),
+        ] {
+            if set {
+                return Err(Issue::new(
+                    key(name, field),
+                    "can't be beside `xcode`: Piton builds, opens, and reloads that app itself",
+                ));
+            }
+        }
+        if self.needs_host == Some(false) {
+            return Err(Issue::new(key(name, "needs_host"), "a Mac app always runs on the host"));
+        }
+        let required = |field: &str, value: &Option<String>, what: &str| {
+            let missing = || Issue::new(xcode_key(name, field), format!("missing: {what}"));
+            value.clone().ok_or_else(missing)
+        };
+        Ok(XcodeApp {
+            project: required("project", &xcode.project, "the `.xcodeproj` or `.xcworkspace`")?,
+            scheme: required("scheme", &xcode.scheme, "the scheme that builds the app")?,
+            configuration: xcode.configuration.clone().unwrap_or_else(|| "Debug".into()),
+            arguments: xcode.arguments.clone().unwrap_or_default(),
+        })
+    }
+
+    fn command(&self, name: &str, ports: &[String]) -> Result<Launch, Issue> {
+        let start = self.start.clone().ok_or_else(|| {
+            Issue::new(
+                key(name, "start"),
+                "missing: the command that starts the app (or `xcode`, for a Mac app Piton builds)",
+            )
+        })?;
         if let Some(url) = &self.url {
-            check_url(url, &ports).map_err(|reason| Issue::new(key(name, "url"), reason))?;
+            check_url(url, ports).map_err(|reason| Issue::new(key(name, "url"), reason))?;
         }
         let ready = self.ready.clone().unwrap_or(match self.url {
             Some(_) => Ready::Url,
@@ -200,20 +307,12 @@ impl AppRunTable {
             }
             Ready::Url | Ready::Exit | Ready::Output(_) => {}
         }
-        Ok(AppRunDefinition {
-            prepare: self.prepare.clone(),
-            seed: self.seed.clone(),
+        Ok(Launch::Command {
             start,
             ready,
             reload: self.reload.clone(),
-            reset: self.reset.clone(),
-            stop: self.stop.clone(),
-            ports,
             url: self.url.clone(),
             app: self.app.clone(),
-            needs_host: self.needs_host.unwrap_or(false),
-            once_per: self.once_per.unwrap_or_default(),
-            timeout: self.timeout.unwrap_or(DEFAULT_TIMEOUT),
         })
     }
 
@@ -255,6 +354,23 @@ impl AppRunTable {
             crate::project::validate_relative(app).or_else(|reason| issue("app", format!("{app:?}: {reason}")))?;
             if Path::new(app).extension().is_none_or(|extension| extension != "app") {
                 return issue("app", format!("{app:?} isn't a Mac app (`….app`)"));
+            }
+        }
+        let arguments = self.xcode.iter().flat_map(|xcode| xcode.arguments.iter().flatten());
+        for (index, argument) in arguments.enumerate() {
+            if argument == "-quiet" {
+                return Err(Issue::new(
+                    xcode_key(name, "arguments").index(index),
+                    "`-quiet` hides the log Piton reads how your code is compiled from",
+                ));
+            }
+        }
+        if let Some(project) = self.xcode.as_ref().and_then(|xcode| xcode.project.as_ref()) {
+            let issue = |reason: String| Err(Issue::new(xcode_key(name, "project"), reason));
+            crate::project::validate_relative(project).or_else(|reason| issue(format!("{project:?}: {reason}")))?;
+            let extension = Path::new(project).extension();
+            if extension.is_none_or(|extension| extension != "xcodeproj" && extension != "xcworkspace") {
+                return issue(format!("{project:?} isn't an `.xcodeproj` or `.xcworkspace`"));
             }
         }
         Ok(())
@@ -341,6 +457,13 @@ impl Merge for AppRunsTable {
             nearer(&mut base.seed, table.seed);
             nearer(&mut base.start, table.start);
             nearer(&mut base.ready, table.ready);
+            if let Some(xcode) = table.xcode {
+                let base = base.xcode.get_or_insert_default();
+                nearer(&mut base.project, xcode.project);
+                nearer(&mut base.scheme, xcode.scheme);
+                nearer(&mut base.configuration, xcode.configuration);
+                nearer(&mut base.arguments, xcode.arguments);
+            }
             nearer(&mut base.reload, table.reload);
             nearer(&mut base.reset, table.reset);
             nearer(&mut base.stop, table.stop);
@@ -369,6 +492,13 @@ pub(crate) mod tests {
         Ok(table.definitions()?.remove("web").unwrap())
     }
 
+    fn ready(definition: &AppRunDefinition) -> Ready {
+        match &definition.launch {
+            Launch::Command { ready, .. } => ready.clone(),
+            Launch::Xcode(_) => panic!("it has no command"),
+        }
+    }
+
     const WEB: &str =
         "[web]\nstart = 'pnpm dev --port \"$PORT\"'\nports = ['PORT']\nurl = 'http://localhost:$PORT/a'\n";
 
@@ -380,9 +510,9 @@ pub(crate) mod tests {
         assert_eq!(issue.key.to_string(), "app_runs.other.start");
         table.merge(parse("[other]\nstart = 'run'\nstop = 'halt'\n"));
         let definitions = table.definitions().unwrap();
-        assert_eq!(definitions["web"].ready, Ready::Url, "its url tells when it's ready");
+        assert_eq!(ready(&definitions["web"]), Ready::Url, "its url tells when it's ready");
         assert_eq!(definitions["web"].timeout.get().as_secs(), 1200);
-        assert_eq!(definitions["other"].ready, Ready::Exit);
+        assert_eq!(ready(&definitions["other"]), Ready::Exit);
     }
 
     #[test]
@@ -435,12 +565,61 @@ pub(crate) mod tests {
         ] {
             assert_eq!(definition(text).unwrap_err().key.to_string(), at, "{text}");
         }
+        let printed = definition("[web]\nstart = 'x'\nready = { output = 'Listening' }\n").unwrap();
+        assert_eq!(ready(&printed), Ready::Output("Listening".into()));
+    }
+
+    const XCODE: &str = "[web]\nxcode = { project = 'mac/Desk.xcodeproj', scheme = 'Desk' }\n";
+
+    #[test]
+    fn a_mac_app_by_its_project() {
+        let desk = definition(XCODE).unwrap();
+        assert!(desk.needs_host, "whatever the file says");
         assert_eq!(
-            definition("[web]\nstart = 'x'\nready = { output = 'Listening' }\n")
-                .unwrap()
-                .ready,
-            Ready::Output("Listening".into())
+            desk.commands(),
+            [("xcode", "Desk from mac/Desk.xcodeproj (Debug)".to_string())]
         );
+        assert_eq!(desk.address(&BTreeMap::new()), None);
+        // A local file changes one key of it.
+        let mut table = parse(XCODE);
+        table.merge(parse("[web]\nxcode = { arguments = ['-allowProvisioningUpdates'] }\n"));
+        assert_eq!(
+            table.definitions().unwrap()["web"].commands()[0].1,
+            "Desk from mac/Desk.xcodeproj (Debug) with -allowProvisioningUpdates"
+        );
+    }
+
+    #[test]
+    fn a_mac_app_has_no_commands_of_its_own() {
+        for (more, at) in [
+            ("start = 'x'\n", "app_runs.web.start"),
+            ("ready = 'exit'\n", "app_runs.web.ready"),
+            ("reload = 'x'\n", "app_runs.web.reload"),
+            ("url = 'http://localhost'\n", "app_runs.web.url"),
+            ("app = 'X.app'\n", "app_runs.web.app"),
+            ("needs_host = false\n", "app_runs.web.needs_host"),
+        ] {
+            assert_eq!(definition(&format!("{XCODE}{more}")).unwrap_err().key.to_string(), at);
+        }
+        for (xcode, at) in [
+            ("{ scheme = 'Desk' }", "app_runs.web.xcode.project"),
+            ("{ project = 'Desk.xcodeproj' }", "app_runs.web.xcode.scheme"),
+            (
+                "{ project = '../Desk.xcodeproj', scheme = 'Desk' }",
+                "app_runs.web.xcode.project",
+            ),
+            (
+                "{ project = 'Package.swift', scheme = 'Desk' }",
+                "app_runs.web.xcode.project",
+            ),
+            (
+                "{ project = 'Desk.xcodeproj', scheme = 'Desk', arguments = ['-quiet'] }",
+                "app_runs.web.xcode.arguments[0]",
+            ),
+        ] {
+            let issue = definition(&format!("[web]\nxcode = {xcode}\n")).unwrap_err();
+            assert_eq!(issue.key.to_string(), at);
+        }
     }
 
     /// No key allows the host, whichever file has it.

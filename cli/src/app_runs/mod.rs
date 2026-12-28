@@ -6,6 +6,7 @@
 //! - [`driver`]: a run's task: its commands, whether it's ready, what's asked of it, and ending what it started.
 //! - [`logs`]: what its commands printed.
 //! - [`ready`]: whether its address answers.
+//! - [`xcode`]: the reloader of an app Piton builds and keeps up to date (`crate::xcode_app`).
 //!
 //! This file has the runs there are ([`AppRuns`]) and what makes one take another's place.
 
@@ -13,6 +14,7 @@ mod driver;
 mod logs;
 mod ready;
 mod state;
+mod xcode;
 
 use std::{
     collections::BTreeMap,
@@ -26,12 +28,13 @@ use tokio::sync::{mpsc, oneshot, watch};
 #[cfg(test)]
 pub use self::state::Step;
 pub use self::{
-    driver::{Ask, Job, Now, Place, Refused, drive, stop_left},
+    driver::{Ask, Job, Now, Place, Refused, Reloaded, drive, stop_left},
     logs::Logs,
     state::{Phase, State},
+    xcode::ShownUpdate,
 };
 use crate::{
-    config::tables::app_runs::{AppRunDefinition, OncePer},
+    config::tables::app_runs::{AppRunDefinition, Launch, OncePer},
     launch::Env,
     session::{SessionKey, lock},
 };
@@ -85,10 +88,12 @@ impl Spec {
 
     /// What Open opens.
     pub fn opens(&self) -> Option<Opens> {
-        match (&self.definition.app, self.host) {
+        match (&self.definition.launch, self.host) {
             // An app the agent built runs outside every sandbox once it's opened: only when the user allowed the host.
-            (Some(app), true) => Some(Opens::App(self.checkout.join(app))),
-            (Some(_), false) | (None, _) => self.address().map(Opens::Address),
+            (Launch::Command { app: Some(app), .. }, true) => Some(Opens::App(self.checkout.join(app))),
+            (Launch::Command { .. }, _) => self.address().map(Opens::Address),
+            (Launch::Xcode(_), true) => Some(Opens::Running),
+            (Launch::Xcode(_), false) => None,
         }
     }
 }
@@ -100,6 +105,8 @@ pub enum Opens {
     Address(String),
     /// A Mac app's bundle.
     App(PathBuf),
+    /// The app the run's reloader opened: it comes to the front.
+    Running,
 }
 
 /// One run, live or over.
@@ -162,8 +169,13 @@ impl AppRun {
         answer.await.unwrap_or(Err(Refused::Over))
     }
 
-    /// Reloads it, and returns how its command ended; the app keeps running whichever it is.
-    pub async fn reload(&self) -> Result<Result<(), String>, Refused> {
+    /// Brings the app Piton opened to the front.
+    pub fn bring_to_front(&self) -> Result<(), Refused> {
+        self.ask(Ask::Front)
+    }
+
+    /// Reloads it, and returns how that ended; the app keeps running whichever it is.
+    pub async fn reload(&self) -> Result<Reloaded, Refused> {
         let (taken, answer) = oneshot::channel();
         let (done, ended) = oneshot::channel();
         self.ask(Ask::Reload { taken, done })?;
@@ -177,7 +189,7 @@ impl AppRun {
 
     /// The run as the apps show it.
     pub fn shown(&self) -> ShownAppRun {
-        let Now { state, since } = self.now();
+        let Now { state, since, update } = self.now();
         let failed = match &state {
             State::Failed { .. } => true,
             State::Preparing
@@ -199,6 +211,7 @@ impl AppRun {
                 .filter(|tail| !tail.is_empty()),
             state,
             since,
+            update,
         }
     }
 }
@@ -218,6 +231,9 @@ pub struct ShownAppRun {
     /// The last lines a failed run printed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// What last became of changed code, for an app Piton keeps up to date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<ShownUpdate>,
 }
 
 /// The runs there are, oldest first: every live one, and each session's last one of a name once it's over.

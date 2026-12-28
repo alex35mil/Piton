@@ -19,6 +19,7 @@ use crate::{
             answer::{Checked, Kind, Unfit},
         },
     },
+    xcode_app::Update,
 };
 
 /// How many lines the agent gets when it doesn't say, and at most.
@@ -70,6 +71,9 @@ pub enum AppRunResponse {
         run: ShownAppRun,
         #[serde(skip_serializing_if = "Option::is_none")]
         output: Option<String>,
+        /// What became of the changed code, after a reload by Piton's reloader.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reloaded: Option<Update>,
     },
     AppRunLogs {
         text: String,
@@ -270,7 +274,11 @@ async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: AppRunOp) -> Resul
         AppRunOp::Reload { name } => {
             let run = daemon.app_run(session, &name)?;
             match run.reload().await {
-                Ok(Ok(())) => Ok(now(&run)),
+                Ok(Ok(reloaded)) => Ok(AppRunResponse::AppRun {
+                    run: run.shown(),
+                    output: None,
+                    reloaded,
+                }),
                 // The app ended, maybe by the reload: its state says how, once nothing of it runs.
                 Err(Refused::Over) => {
                     run.settled().await;
@@ -309,6 +317,7 @@ fn now(run: &AppRun) -> AppRunResponse {
     AppRunResponse::AppRun {
         run: run.shown(),
         output,
+        reloaded: None,
     }
 }
 

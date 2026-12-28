@@ -57,6 +57,11 @@ private func appRun(_ name: String, _ state: JSON, _ more: [String: JSON] = [:])
     .object(["name": .string(name), "state": state, "since": 1, "host": false, "opens": false].merging(more) { $1 })
 }
 
+private func macApp(_ name: String, _ update: [String: JSON], state: String = "ready") -> JSON {
+    let update = JSON.object(update.merging(["at": 1_793_350_020_000]) { $1 })
+    return appRun(name, ["kind": .string(state)], ["host": true, "opens": true, "update": update])
+}
+
 private let address: [String: JSON] = ["address": "http://localhost:5173", "opens": true]
 
 private let onTheMac = Endpoint.local(socket: "/nowhere")
@@ -100,6 +105,20 @@ let widgetScreens: [Screen] = [
             appRun("web", ["kind": "starting"], address),
             appRun("dev", ["kind": "ready"], ["host": true]),
             appRun("a-storybook-with-a-long-name", ["kind": "stopped"]),
+        ]),
+    appRuns(
+        "updated", "Mac apps that follow their code: hot reloaded, opened again, not built, and building",
+        [
+            macApp("reloaded", ["kind": "reloaded", "views": ["ConnectionView", "HostRow"]]),
+            macApp("relaunched", ["kind": "relaunched", "because": "HostRow.swift: more than a body changed"]),
+            macApp(
+                "kept",
+                [
+                    "kind": "kept",
+                    "because":
+                        "Sources/Hosts/ConnectionView.swift:21:71: error: cannot find 'adress' in scope\nSources/Hosts/HostRow.swift:8:13: error: no exact matches in call to initializer",
+                ]),
+            macApp("building", ["kind": "reloaded", "views": ["HostRow"]], state: "reloading"),
         ]),
     appRuns(
         "failed", "One that failed",

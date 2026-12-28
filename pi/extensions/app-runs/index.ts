@@ -13,10 +13,12 @@ import { Type } from "typebox"
 import {
     appRun,
     channel,
+    type AppLaunch,
     type AppRun,
     type AppRunDescription,
     type AppRunOp,
     type AppRunOutcome,
+    type AppUpdate,
     type SessionChannel,
 } from "../__lib/agent.js"
 import { resolveSettingsAsync, section } from "../__lib/settings.js"
@@ -30,6 +32,19 @@ export const APP_RUN_TOOLS = [
     "stop_app_run",
 ] as const
 
+function describeUpdate(update: AppUpdate): string {
+    switch (update.kind) {
+        case "reloaded":
+            return `hot reloaded, and on screen in ${update.views.join(", ")}`
+        case "relaunched":
+            return `built and opened again (${update.because})`
+        case "unchanged":
+            return "it already ran this code"
+        case "kept":
+            return `the app runs older code, as the new doesn't build: ${update.because}`
+    }
+}
+
 function describeRun(run: AppRun): string {
     const where = run.host ? "on the host" : "in the sandbox"
     const at = run.address ? ` at ${run.address}` : ""
@@ -38,8 +53,10 @@ function describeRun(run: AppRun): string {
             return `${run.name} failed at its ${run.state.step} step: ${run.state.reason}`
         case "stopped":
             return `${run.name} is stopped`
-        case "ready":
-            return `${run.name} is ready ${where}${at}`
+        case "ready": {
+            const update = run.update ? `; last change: ${describeUpdate(run.update)}` : ""
+            return `${run.name} is ready ${where}${at}${update}`
+        }
         case "preparing":
         case "seeding":
         case "starting":
@@ -50,10 +67,28 @@ function describeRun(run: AppRun): string {
     }
 }
 
+function describeLaunch(launch: AppLaunch): [string, string | null][] {
+    switch (launch.kind) {
+        case "command":
+            return [
+                ["start", launch.start],
+                ["reload", launch.reload],
+            ]
+        case "xcode": {
+            const app = `${launch.scheme} from ${launch.project} (${launch.configuration})`
+            return [["xcode", `${app}, which Piton builds, opens, and updates as its files are saved`]]
+        }
+    }
+}
+
 function describeDefinition(run: AppRunDescription): string {
-    const commands = (["prepare", "seed", "start", "reload", "reset", "stop"] as const).flatMap((key) =>
-        run[key] === null ? [] : [`  ${key}: ${run[key]}`],
-    )
+    const commands = [
+        ["prepare", run.prepare],
+        ["seed", run.seed],
+        ...describeLaunch(run.launch),
+        ["reset", run.reset],
+        ["stop", run.stop],
+    ].flatMap(([key, command]) => (command === null ? [] : [`  ${key}: ${command}`]))
     const notes = [
         ...(run.needs_host ? ["runs on the host, which the user allows"] : []),
         ...(run.once_per === "mac" ? ["one at a time on this Mac"] : []),
@@ -73,6 +108,7 @@ export function describeOutcome(outcome: AppRunOutcome): string {
             ].join("\n")
         }
         case "run": {
+            if (outcome.reloaded) return `${outcome.run.name}: ${describeUpdate(outcome.reloaded)}`
             const text = describeRun(outcome.run)
             if (outcome.run.state.kind === "failed")
                 throw new Error(outcome.output ? `${text}\n\nIts last output:\n${outcome.output}` : text)
@@ -111,7 +147,7 @@ export function registerAppRunTools(
         name: "start_app_run",
         label: "start app run",
         description:
-            "Run the project's app from this session's checkout, with a seed you wrote for the change, so the user can try it. Waits until it's ready and returns its address, or fails with its last output. The user sees it in Piton's apps and opens it there; it ends with this session. Use this instead of starting the app with bash.",
+            "Run the project's app from this session's checkout, with a seed you wrote for the change, so the user can try it. Waits until it's ready and returns its address, or fails with its last output. The user sees it in Piton's apps and opens it there; it ends with this session. A Mac app described by its Xcode project then shows your changes by itself as you save files, by hot reload or by a build and relaunch. Use this instead of starting the app with bash.",
         parameters: Type.Object({
             name,
             seed: Type.Optional(
@@ -151,7 +187,7 @@ export function registerAppRunTools(
         name: "reload_app_run",
         label: "reload app run",
         description:
-            "Make a running app take the code you changed, keeping its data. Refused when the run has no reload command: the app reloads by itself, or needs start_app_run with replace.",
+            "Make a running app take the code you changed, keeping its data. A run described by its Xcode project does that by itself as you save: call this only to have it now, to learn what became of a change, or after changing a resource or the project. It fails with the compiler's errors when the code doesn't build. Refused when the run has no reload command: the app reloads by itself, or needs start_app_run with replace.",
         parameters: Type.Object({ name }),
         execute: (_id, params, signal) => answer({ kind: "reload", ...params }, signal),
     })

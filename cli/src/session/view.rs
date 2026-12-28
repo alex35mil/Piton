@@ -4532,6 +4532,12 @@ mod tests {
                             address: Some("http://localhost:5173".into()),
                             opens: true,
                             output: None,
+                            update: Some(crate::app_runs::ShownUpdate {
+                                update: crate::xcode_app::Update::Reloaded {
+                                    views: vec!["Card".into(), "Row".into()],
+                                },
+                                at: 1_793_350_020_000,
+                            }),
                         },
                         crate::app_runs::ShownAppRun {
                             name: "dev".into(),
@@ -4544,6 +4550,7 @@ mod tests {
                             address: None,
                             opens: false,
                             output: Some("error: Piton Dev didn't build".into()),
+                            update: None,
                         },
                     ],
                     environment: Environment {

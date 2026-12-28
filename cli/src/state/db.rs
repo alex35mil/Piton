@@ -168,6 +168,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
      PRIMARY KEY (source, name));",
     // 30: a comment's target says what it's on (`crate::target`): every one so far is on a page.
     "UPDATE preview_comments SET target = json_set(target, '$.on', 'page');",
+    // 31: what starts a run is one part of its definition (`Launch`): a row that no longer decodes would keep every run a
+    // killed daemon left from being ended. The answers for the old definitions are asked for again.
+    "DELETE FROM app_runs; DELETE FROM app_run_host_answers;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

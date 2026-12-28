@@ -135,7 +135,15 @@
           "since": 1793350000000,
           "host": false,
           "address": "http://localhost:5173",
-          "opens": true
+          "opens": true,
+          "update": {
+            "kind": "reloaded",
+            "views": [
+              "Card",
+              "Row"
+            ],
+            "at": 1793350020000
+          }
         },
         {
           "name": "dev",
