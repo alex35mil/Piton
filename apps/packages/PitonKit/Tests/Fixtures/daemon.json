@@ -1651,8 +1651,9 @@
             "row.selected.text.color": "#14171AEB",
             "section.border.color": "#F2F4F6",
             "segmented.background": "#E8EBEE",
-            "segmented.selected.background": "#F8F9FA",
-            "segmented.selected.text.color": "#14171AEB",
+            "segmented.selected.background": "#BAD2D9",
+            "segmented.selected.border.color": "#006E86BF",
+            "segmented.selected.text.color": "#005162",
             "tile.background": "#F4F5F7",
             "tile.nested.background": "#ECEFF1",
             "tile.selected.background": "#FFFFFF",
@@ -1755,8 +1756,9 @@
             "row.selected.text.color": "#FFFFFFEB",
             "section.border.color": "#15181B",
             "segmented.background": "#0B0C0E",
-            "segmented.selected.background": "#1A1D21",
-            "segmented.selected.text.color": "#FFFFFFEB",
+            "segmented.selected.background": "#21383E",
+            "segmented.selected.border.color": "#7AE7FFBF",
+            "segmented.selected.text.color": "#7AE7FF",
             "tile.background": "#17191D",
             "tile.nested.background": "#101215",
             "tile.selected.background": "#23262D",
@@ -3755,7 +3757,19 @@
           "group": "component_colors",
           "group_title": "Component Colors",
           "group_colors": true,
-          "summary": "The chosen segment.",
+          "summary": "The chosen segment: tinted with the accent, so it reads as chosen on any surface the control sits on.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "segmented.selected.border.color",
+          "title": "Selected Segment Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The chosen segment's outline.",
           "advanced": true,
           "token_type": {
             "kind": "color"

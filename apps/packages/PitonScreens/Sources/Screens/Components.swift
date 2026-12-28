@@ -67,10 +67,57 @@ private struct Fields: View {
     }
 }
 
+/// Segmented switches on every surface: with two options and with more, disabled, and with a switch inside an option.
+private struct SegmentedSwitches: View {
+    @Environment(\.theme) private var theme
+    @State private var place = 1
+    @State private var size = 2
+    @State private var page = 1
+    @State private var layout = 2
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.space.l) {
+            ForEach([SurfaceLevel.base, .raised, .overlay], id: \.self) { level in
+                VStack(alignment: .leading, spacing: theme.space.m) {
+                    HStack(spacing: theme.space.m) {
+                        places
+                        places.disabled(true)
+                    }
+                    PitonSegmented(
+                        selection: $size, options: [(1, "Panel"), (2, "Wide"), (3, "Tablet"), (4, "Mobile")]
+                    )
+                    .fixedSize()
+                    PitonNestedSegmented(
+                        selection: $page,
+                        options: [
+                            (1, SegmentLabel(title: "File", systemImage: "text.rectangle")),
+                            (2, SegmentLabel(title: "Diff", systemImage: "rectangle.split.2x1")),
+                        ],
+                        nested: 2, inner: $layout,
+                        innerOptions: [
+                            (1, SegmentLabel(title: "Split", systemImage: "rectangle.split.2x1")),
+                            (2, SegmentLabel(title: "Inline", systemImage: "rectangle.split.1x2")),
+                        ])
+                }
+                .padding(theme.space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .pitonShape(.m, fill: theme.surface(level))
+            }
+        }
+    }
+
+    private var places: some View {
+        PitonSegmented(selection: $place, options: [(1, "Sandbox"), (2, "Host")]).fixedSize()
+    }
+}
+
 /// Components on their own, on the base surface.
 let componentScreens: [Screen] = [
     component("buttons", "Every kind of button in every role", .mac(1100, 320)) { _ in Buttons() },
     component("fields", "Text fields, a select, and a switch", .both(400, 320, phone: 320)) { _ in Fields() },
+    component("segmented", "Segmented switches on every surface", .both(400, 520, phone: 520)) { _ in
+        SegmentedSwitches()
+    },
     component("markdown", "A message's Markdown", .both(760, 760, phone: 900)) { stage in
         PitonMarkdown(
             document: MarkdownDocument(Fixtures.answer, streaming: false),
