@@ -5,7 +5,8 @@ import SwiftUI
 /// sizes itself to it. `min` and `max` are heights; `rowHeight(rows:)` turns a row count into one.
 struct FittedScroll<Content: View>: View {
     var min: CGFloat
-    var max: CGFloat
+    /// Nil: all the height it's given.
+    var max: CGFloat?
     /// Whether a scroller shows beside it: a picker's and a menu's lists don't (their selection shows where you are).
     var indicators: Bool = true
     @ViewBuilder var content: () -> Content
@@ -20,7 +21,7 @@ struct FittedScroll<Content: View>: View {
                     contentHeight = $0
                 }
         }
-        .frame(height: Swift.min(Swift.max(contentHeight, min), max))
+        .frame(height: max.map { Swift.min(Swift.max(contentHeight, min), $0) })
         .scrollBounceBehavior(.basedOnSize)
     }
 }

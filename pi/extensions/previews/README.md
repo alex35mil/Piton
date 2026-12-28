@@ -12,8 +12,8 @@ in a session piton's daemon launched.
 - **`pick_variant {title, question}`:** asks the user to pick one of the newest revision's variants, and waits. The result
   has the variant, or what they want instead in their words, with the comments they hadn't sent yet. Its answer approves
   nothing.
-- **Nothing opens by itself:** the conversation gets an entry, and the user opens the Review Panel when they like, on the
-  Mac, iPad, or iPhone.
+- **The user sees it at once** in the Review Panel beside the conversation when they're looking at the session and there's room.
+  Otherwise the conversation has an entry, and they open it when they like, on the Mac, iPad, or iPhone.
 - **The files are read in pi's process,** under the session's own sandbox. The daemon never opens a path the agent names.
 - **The result has each file's path alone on its line,** so a Neovim user can open it from there.
 - **A mockup gets nothing from the user's app:** no network, no files, no data of other mockups. What it needs is inline.

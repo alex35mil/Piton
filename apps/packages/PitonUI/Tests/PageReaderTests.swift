@@ -1,5 +1,6 @@
 #if os(macOS)
     import AppKit
+    import SwiftUI
     import Testing
     import WebKit
 
@@ -141,6 +142,94 @@
                 try await Task.sleep(for: .milliseconds(100))
                 #expect(await reader.places(of: [targets[0]], now: true) != nil)
                 #expect(await waiting == nil)
+            }
+
+            /// A page of its own, in a key window, with the focus.
+            private func focused(_ body: String) async throws -> (PageReader, WKWebView, NSWindow) {
+                let guardian = PageGuardian(html: Data("<!doctype html><body>\(body)</body>".utf8))
+                let web = PageWebView(
+                    frame: CGRect(x: 0, y: 0, width: 400, height: 300),
+                    configuration: try await PageIsolation.configuration(serving: guardian))
+                web.navigationDelegate = guardian
+                let window = await KeyWindow.showing(Color.clear, size: CGSize(width: 400, height: 300))
+                window.contentView?.addSubview(web)
+                await withCheckedContinuation { loaded in
+                    guardian.finished = { loaded.resume() }
+                    web.load(URLRequest(url: PageIsolation.address))
+                }
+                window.makeFirstResponder(web)
+                return (PageReader(web, scale: { 1 }), web, window)
+            }
+
+            private func escape(in window: NSWindow) throws {
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    window.sendEvent(
+                        try #require(
+                            NSEvent.keyEvent(
+                                with: type, location: .zero, modifierFlags: [],
+                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                isARepeat: false, keyCode: 53)))
+                }
+            }
+
+            /// How many Escs, pressed one after another, it takes to leave a page; nil when three don't.
+            private func escapes(from body: String, first script: String = "0") async throws -> Int? {
+                let (reader, web, window) = try await focused(body)
+                defer { window.close() }
+                var left = false
+                let waiting = Task { left = await reader.escaped() }
+                defer { waiting.cancel() }
+                // The page's own things are read and set up before the key.
+                _ = await reader.places(of: [], now: true)
+                _ = try await web.evaluateJavaScript("\(script); 1")
+                for press in 1...3 {
+                    try escape(in: window)
+                    for _ in 0..<25 where !left { try await Task.sleep(for: .milliseconds(20)) }
+                    if left { return press }
+                }
+                return nil
+            }
+
+            /// Esc leaves a page that has no use for it, and is the page's while it closes something there.
+            @Test func escLeavesOnlyAPageThatHasNoUseForIt() async throws {
+                #expect(try await escapes(from: "<p>Hi</p>") == 1)
+                #expect(try await escapes(from: "<input autofocus>") == 1, "out of its field too")
+                let dialog = "<dialog id=d>Sure?</dialog>"
+                #expect(try await escapes(from: dialog, first: "document.getElementById('d').showModal()") == 2)
+                let popover = "<div id=p popover>Menu</div>"
+                #expect(try await escapes(from: popover, first: "document.getElementById('p').showPopover()") == 2)
+                // One that stays whatever is pressed doesn't hold the user.
+                let toast = "<div id=p popover=manual>Saved</div>"
+                #expect(try await escapes(from: toast, first: "document.getElementById('p').showPopover()") == 1)
+            }
+
+            /// Most pages close their own menu without saying they took the key.
+            @Test func escIsThePagesWhenItDidSomethingWithIt() async throws {
+                let menu = """
+                    <div id=m>Menu</div><script>addEventListener("keydown", (e) => {
+                    if (e.key === "Escape") document.getElementById("m").hidden = true })</script>
+                    """
+                #expect(try await escapes(from: menu) == 2, "closing what's closed is no use for it")
+            }
+
+            /// The page can't press it for the user, nor does what moves in it by itself hold them.
+            @Test func aScriptedEscDoesNothing() async throws {
+                let (reader, web, window) = try await focused("<p>Hi</p>")
+                defer { window.close() }
+                var left = false
+                let waiting = Task { left = await reader.escaped() }
+                defer { waiting.cancel() }
+                _ = await reader.places(of: [], now: true)
+                _ = try await web.evaluateJavaScript(
+                    "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1")
+                try await Task.sleep(for: .milliseconds(200))
+                #expect(!left)
+                let ticking = """
+                    <p id=t></p><script>setInterval(() => { document.getElementById("t").textContent = Date.now() }, 100)
+                    </script>
+                    """
+                #expect(try await escapes(from: ticking) != nil)
             }
 
             /// Hears the wheel. A page in a window that isn't on screen doesn't scroll by one, so that isn't seen here.

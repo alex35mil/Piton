@@ -14,6 +14,8 @@ enum BadgeForm {
     case filled
     /// A dashed outline around dim text: something that's there but off.
     case off
+    /// An outline around dim text: a note beside what's read, such as where it is.
+    case outlined
 }
 
 /// A short label in a role's color on its tint: `host`, `sandbox`, a tracker reference, `draft`, a branch.
@@ -63,6 +65,7 @@ struct PitonBadge: View {
             case .off:
                 PitonShape(.s, in: theme)
                     .stroke(theme.dim.opacity(0.5), style: StrokeStyle(lineWidth: theme.borderWidth, dash: [3, 2]))
+            case .outlined: PitonShape(.s, in: theme).stroke(theme.dim.opacity(0.5), lineWidth: theme.borderWidth)
             }
         }
     }
@@ -70,14 +73,14 @@ struct PitonBadge: View {
     private var textColor: Color {
         switch form {
         case .filled: color ?? role.colors(theme).fg
-        case .off: theme.dim
+        case .off, .outlined: theme.dim
         }
     }
 
     private var fill: Color {
         switch form {
         case .filled: color?.opacity(theme.number("tint.opacity")) ?? role.tint(theme)
-        case .off: .clear
+        case .off, .outlined: .clear
         }
     }
 

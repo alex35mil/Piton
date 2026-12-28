@@ -7,11 +7,12 @@ import SwiftUI
 ///
 /// - **Mac:** the panel is docked to the column's right edge. When the window can't hold both, the column moves left
 ///   only as far as it must, then narrows; when it would get narrower than `layout.column.min.width`, the panel isn't
-///   shown. With no session selected there's no panel. An open Review Panel takes its place, at the user's width.
+///   shown. With no session selected there's no panel, nor beside an open Review Panel.
 /// - **Touch:** the panel slides in over the conversation from the right edge: a leftward swipe starting anywhere over
 ///   the conversation pulls it in (`PanelSwipe`), a rightward one or a tap on the scrim puts it away. The session's
 ///   "…" menu opens it too (`ActionHandler.contextShown`).
-/// - **Review Panel:** over the detail's trailing edge from top to bottom, or over all of it. It's one view in one place
+/// - **Review Panel:** the conversation is a column at the detail's leading edge, as wide as the user made it, and the panel
+///   has the rest from top to bottom (`PreviewPanelSplit`), or it's over all of the detail. It's one view in one place
 ///   either way, so its page stays as it is when it takes the whole window.
 ///
 /// It owns the arrangement only: the views inside place themselves in the column with `.inConversationColumn()`, so
@@ -61,7 +62,8 @@ struct SessionLayout<Content: View>: View {
             if let model = actions.reviewPanel {
                 PreviewPanelView(model: model, covers: actions.reviewPanelCovers)
                     .frame(
-                        maxWidth: actions.reviewPanelCovers ? .infinity : actions.reviewPanelBeside.map { CGFloat($0) }
+                        maxWidth: actions.reviewPanelCovers
+                            ? .infinity : actions.reviewPanelBeside.map { CGFloat($0.panel) }
                     )
                     // The agent showed something more, or it was opened on another device.
                     .onChange(of: store.entry(model.panel.session)?.previews) { model.refresh() }
@@ -74,7 +76,8 @@ struct SessionLayout<Content: View>: View {
             measureReviewPanel(detail: detail)
         }
         .onChange(of: windowWidth) { measureReviewPanel(detail: nil) }
-        .onChange(of: actions.reviewPanelWidth) { measureReviewPanel(detail: nil) }
+        .onChange(of: actions.besidePanelWidth) { measureReviewPanel(detail: nil) }
+        .onChange(of: maxWidth) { measureReviewPanel(detail: nil) }
         #if os(iOS)
             .modalDismissal(isPresented: actions.contextShown && session != nil) { close() }
             // No panel to show (the session stopped, or its screen is a centered one): it's away, so it doesn't come
@@ -122,18 +125,18 @@ struct SessionLayout<Content: View>: View {
         #endif
     }
 
-    /// How wide the Review Panel is beside the conversation, or that it doesn't fit there. `detail`: the detail's width, when
-    /// that's what changed.
+    /// How the conversation and the Review Panel share the detail, or that the panel doesn't fit beside it. `detail`: the
+    /// detail's width, when that's what changed.
     private func measureReviewPanel(detail: Double?) {
         let window = Double(windowWidth)
         if let detail, window > 0, !actions.reviewPanelCovers { sidebar = max(window - detail, 0) }
-        let beside: Double? =
+        let least = Double(theme.length("layout.column.min.width"))
+        let beside: PreviewPanelSplit? =
             switch store.device {
             case .iphone: nil
             case .mac, .ipad:
-                PreviewPanelWidth.fitting(
-                    actions.reviewPanelWidth, detail: window - sidebar,
-                    minColumn: Double(theme.length("layout.column.min.width")))
+                PreviewPanelSplit(
+                    actions.besidePanelWidth, in: window - sidebar, column: least...max(least, maxWidth))
             }
         if window > 0, actions.reviewPanelBeside != beside { actions.reviewPanelBeside = beside }
     }
@@ -150,8 +153,9 @@ struct SessionLayout<Content: View>: View {
         let window = max(Double(windowWidth), detail)
         let minColumn = Double(theme.length("layout.column.min.width"))
         let panel: ConversationLayout.PanelRequest
-        if actions.reviewPanel != nil, !actions.reviewPanelCovers, let width = actions.reviewPanelBeside {
-            panel = .docked(width: width, minColumn: minColumn)
+        if actions.reviewPanel != nil, !actions.reviewPanelCovers, let split = actions.reviewPanelBeside {
+            // It fits: the split has kept the column's least.
+            panel = .docked(width: split.panel, minColumn: 0)
         } else {
             #if os(macOS)
                 panel =

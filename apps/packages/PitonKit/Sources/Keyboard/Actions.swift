@@ -31,8 +31,11 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
     /// The files a question would change, their whole diffs, open over the whole window.
     case changes
     /// The Review Panel, while it shows. Beside the conversation it's around it, so the conversation's and the prompt box's
-    /// own keys win; over the whole window, or while the mockup has the focus, it's innermost.
+    /// own keys win.
     case reviewPanel = "review_panel"
+    /// The Review Panel, while the keys are its own: it's over the whole window, its mockup has the focus, or a comment is
+    /// chosen or written.
+    case focusedReviewPanel = "focused_review_panel"
     /// The search of every session (⇧⌘F), open over the whole window, with the conversation of the result it shows inside
     /// it: active while it shows, wherever keyboard focus is.
     case search
@@ -73,6 +76,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .findBar: .find
         case .question: .conversation
         case .questionRows: .question
+        case .focusedReviewPanel: .reviewPanel
         case .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette, .sessionActionPicker:
             .picker
         }
@@ -95,8 +99,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         // A reason, a pattern.
         case .question: .here
         case .findBar, .search: .here
-        // A mockup's fields.
-        case .reviewPanel: .here
+        // A mockup's fields, a comment's.
+        case .reviewPanel, .focusedReviewPanel: .here
         case .picker, .sessionPicker, .projectPicker, .trackerPicker, .workerPicker, .commandPalette,
             .sessionActionPicker:
             .here
@@ -136,8 +140,8 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .questionRows: false
         // Nothing to type in.
         case .diagram, .explorer, .changes: false
-        // A mockup's fields.
-        case .reviewPanel: true
+        // A mockup's fields, a comment's.
+        case .reviewPanel, .focusedReviewPanel: true
         // Its prompt box.
         case .floatingPanel: true
         }
@@ -176,6 +180,7 @@ public enum KeymapContext: String, CaseIterable, Sendable, Hashable {
         case .explorer: "Explorer"
         case .changes: "Changes"
         case .reviewPanel: "Review Panel"
+        case .focusedReviewPanel: "Focused Review Panel"
         case .search: "Search"
         case .sessionPicker: "Session picker"
         case .projectPicker: "Project picker"
@@ -1065,7 +1070,7 @@ public enum ReviewPanelAction: String, CaseIterable, Sendable, Hashable {
     /// The shown variant, where the agent waits for one to be picked.
     case pickVariant = "pick_variant"
     case skipPick = "skip_pick"
-    /// Its width beside the conversation, by `PreviewPanelWidth.step`.
+    /// Its width beside the conversation, by `PreviewPanelSplit.step`.
     case widen
     case narrow
 

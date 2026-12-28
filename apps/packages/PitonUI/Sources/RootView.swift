@@ -240,6 +240,8 @@ public struct RootView: View {
         }
         .onChange(of: actions.floatingListing) { old, new in actions.floatingListingChanged(from: old, to: new) }
         .onChange(of: onScreen, initial: true) { _, session in store.presence.shows = session }
+        // A new mockup opens beside the conversation the user is looking at.
+        .onChange(of: actions.newestMockup) { old, new in actions.newestMockupChanged(from: old, to: new) }
         // A closed window, or a tab in front of this one, shows none.
         .onAppear { store.presence.shows = onScreen }
         .onDisappear { store.presence.shows = nil }

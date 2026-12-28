@@ -73,6 +73,7 @@ struct PageView {
 
         fileprivate func added(_ web: PageWebView) {
             web.focusChanged = { [weak self] now in self?.responderChanged(now) }
+            web.keepFromTakingFocus()
             addSubview(web)
             needsLayout = true
             // In place of a page that had it, or asked for while this one was being made.
@@ -276,6 +277,17 @@ private final class ShownPage {
 /// A web view that says when it takes or loses the keyboard focus.
 final class PageWebView: WKWebView {
     var focusChanged: @MainActor (Bool) -> Void = { _ in }
+    #if os(macOS)
+        /// A page's `autofocus` or script takes the window's focus from what the user types in, unless WebKit is told to leave it
+        /// alone. A click in the page, and the panel, still give it. WebKit has no public way: without this one the page
+        /// takes it as before, and `PageFocus` fails.
+        func keepFromTakingFocus() {
+            let set = Selector(("_setShouldSuppressFirstResponderChanges:"))
+            guard responds(to: set) else { return }
+            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+            unsafeBitCast(method(for: set), to: Setter.self)(self, set, true)
+        }
+    #endif
 
     override func becomeFirstResponder() -> Bool {
         let took = super.becomeFirstResponder()

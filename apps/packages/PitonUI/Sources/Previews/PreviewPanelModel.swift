@@ -47,12 +47,16 @@ final class PreviewPanelModel {
     /// The comment the user went to last, by number.
     private(set) var selected: Int?
     var commentsFolded = false
+    /// Whether the comments answered before the shown revision are listed.
+    var olderShown = false
     /// Comments or a pick are on their way: nothing else is sent meanwhile.
     private(set) var isSending = false
 
     private let host: Host
     private var listing: Task<Void, Never>?
     private var reading: (page: PreviewPageRef, task: Task<Void, Never>)?
+    /// Follows Esc in the shown page.
+    private var leaving: Task<Void, Never>?
     /// A comment's part to scroll to, once its page is loaded.
     @ObservationIgnored private var revealing: Target?
 
@@ -163,13 +167,27 @@ final class PreviewPanelModel {
     func pageLoaded(_ reader: PageReader?) {
         commenting.pageChanged(reader)
         pins = [:]
+        leaving?.cancel()
         guard let reader else { return }
         loads += 1
+        // Esc the page has no use for takes the focus out of it.
+        leaving = Task { [weak self] in
+            while await reader.escaped(), !Task.isCancelled { self?.focused = false }
+        }
         if let revealing {
             self.revealing = nil
             Task { await reader.reveal(revealing) }
         }
     }
+
+    /// Whether the comments show at all: once there's one, or one is chosen or written.
+    var listsComments: Bool { commenting.isActive || !(panel.comments?.all.isEmpty ?? true) }
+
+    /// Whether they're folded now: never while one is written.
+    var showsCommentsFolded: Bool { commentsFolded && commenting.writing == nil }
+
+    /// Whether there's a Send: a pick takes the drafts with it instead.
+    var sendsComments: Bool { pick == nil && panel.comments?.drafts ?? 0 > 0 }
 
     /// What has a pin on the shown page, and the part of a new comment being written.
     struct Followed: Hashable {
@@ -179,7 +197,7 @@ final class PreviewPanelModel {
     }
 
     var followed: Followed {
-        let pinned = panel.comments?.here.filter { $0.hasPin(at: panel.size) } ?? []
+        let pinned = panel.comments?.onPage.filter { $0.hasPin(at: panel.size) } ?? []
         let writing = commenting.writing.flatMap { $0.part == nil ? nil : $0.target }
         return Followed(
             load: loads, comments: pinned.map(\.number), targets: pinned.map(\.target) + [writing].compactMap { $0 })
@@ -225,7 +243,7 @@ final class PreviewPanelModel {
         await commenting.edit(comment, of: shown.preview.id)
     }
 
-    /// The comment `by` places on in the list.
+    /// The comment `by` places on.
     func comment(after by: Int) -> PreviewComment? {
         panel.comments?.after(commenting.writing?.number ?? selected, by: by)
     }

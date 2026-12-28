@@ -117,21 +117,64 @@ struct PreviewCommentingTests {
     @Test func theCommentBeingWrittenKeepsItsRow() async throws {
         let host = Host()
         let writing = new(host)
-        func rows() -> [ListedComment.ID] {
+        let heading = CommentEntry.ID.heading(.thisRevision)
+        func rows() -> [CommentEntry.ID] {
             var panel = PreviewPanel(session: 7, .newest)
             panel.loaded([host.preview])
-            return ListedComment.rows(panel.comments!, writing: writing).map(\.id)
+            return CommentEntry.list(panel.comments!, writing: writing, olderShown: false).map(\.id)
         }
-        #expect(rows() == [.writing])
+        #expect(rows() == [heading, .writing])
         writing.text = "Big"
         try await writing.save()
-        #expect(writing.number == 1 && rows() == [.writing])
+        #expect(writing.number == 1 && rows() == [heading, .writing])
         let listed = host.comments
         host.comments = []
-        #expect(rows() == [.writing], "before the list has it")
+        #expect(rows() == [heading, .writing], "before the list has it")
         host.comments = listed
         host.put(2, "Other")
-        #expect(rows() == [.writing, .number(2)])
+        #expect(rows() == [heading, .writing, .number(2)])
+    }
+
+    /// Another revision shown meanwhile puts it in another group: the same row all the same. Older is only its heading.
+    @Test func theCommentBeingWrittenKeepsItsRowInAnotherGroup() throws {
+        func comment(_ number: Int, _ state: PreviewComment.State) -> PreviewComment {
+            PreviewComment(
+                number: number, revision: 1, variant: 0, size: CommentedSize(name: .panel, width: 1, height: 1),
+                target: save.target, text: "x", at: 1, state: state)
+        }
+        var panel = PreviewPanel(session: 7, .newest)
+        panel.loaded([
+            Preview(
+                id: 1, title: "Settings", seen: 0,
+                revisions: (1...3).map {
+                    PreviewRevision(number: $0, at: Int64($0), variants: [PreviewVariant(name: "A", content: .page)])
+                }, comments: [comment(1, .draft), comment(2, .answered(at: 2, revision: 2, text: "Did"))])
+        ])
+        let writing = CommentWriting(
+            PreviewCommentRef(preview: 1, number: 1), text: "x", host: Host().comment, changed: {}, thenChooses: false)
+        func rows(_ olderShown: Bool = false) -> [CommentEntry.ID] {
+            CommentEntry.list(panel.comments!, writing: writing, olderShown: olderShown).map(\.id)
+        }
+        #expect(rows() == [.heading(.toCheck), .writing, .heading(.older)])
+        #expect(rows(true) == [.heading(.toCheck), .writing, .heading(.older), .number(2)])
+        panel.show(revision: 1)
+        #expect(rows() == [.heading(.thisRevision), .writing, .number(2)])
+    }
+
+    /// Delete in the row being written, before and after the host has the comment.
+    @Test func aCommentIsDeletedWhileItsWritten() async throws {
+        let host = Host()
+        let model = try await model(host)
+        let commenting = try #require(model.commenting)
+        for text in ["", "Big"] {
+            let writing = new(host)
+            commenting.write(writing)
+            writing.text = text
+            if !text.isEmpty { try await writing.save() }
+            await commenting.discard()
+            #expect(commenting.writing == nil && host.comments.isEmpty)
+        }
+        #expect(host.asked == ["add Big", "delete 1"])
     }
 
     @Test func pinsOnOnePartStandSideBySide() {
@@ -334,7 +377,7 @@ struct PreviewCommentingTests {
         actions.select(7)
         actions.focused = .prompt
         actions.openReviewPanel(.newest, of: 7)
-        actions.reviewPanelBeside = 640
+        actions.reviewPanelBeside = PreviewPanelSplit(400, in: 1200, column: 400...860)
         let host = Host()
         host.put(1, "Big")
         let commenting = try #require(actions.reviewPanel?.commenting)
@@ -344,7 +387,7 @@ struct PreviewCommentingTests {
         // A draft opened from the list.
         await commenting.edit(host.comments[0], of: 1)
         #expect(actions.activeOverlayKeys === commenting && !actions.promptHasKeys)
-        #expect(actions.path == KeymapContext.reviewPanel.path && actions.typingBox == nil)
+        #expect(actions.path == KeymapContext.focusedReviewPanel.path && actions.typingBox == nil)
         #expect(actions.isFront(nil), "the conversation is still beside it")
         #expect(!commenting.press(KeyChord(.a)) && !commenting.press(KeyChord(.down)), "the field's")
         #expect(commenting.press(KeyChord(.return)))

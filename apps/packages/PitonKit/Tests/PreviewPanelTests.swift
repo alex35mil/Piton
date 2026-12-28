@@ -82,12 +82,15 @@ private func at(_ preview: PreviewID, _ revision: Int, _ variant: Int) -> Previe
     #expect(panel.state == .loading(.revision(ref(3, 1))))
 }
 
-@Test func thePanelTakesTheRoomTheConversationLeaves() {
-    let fitting = { PreviewPanelWidth.fitting($0, detail: $1, minColumn: 400) }
-    #expect(fitting(640, 1500) == 640)
-    #expect(fitting(640, 960) == 560, "the conversation keeps its minimum")
-    #expect(fitting(100, 1500) == PreviewPanelWidth.minimum)
-    #expect(fitting(640, 759) == nil, "it doesn't fit beside the conversation")
+@Test func thePanelTakesAllTheConversationLeaves() {
+    let split = { PreviewPanelSplit($0, in: $1, column: 380...860) }
+    #expect(split(400, 1500)?.panel == 1100)
+    #expect(split(400, 2000)?.panel == 1600, "a larger window makes the panel larger")
+    #expect(split(600, 1500)?.conversation == 600)
+    #expect(
+        split(100, 1500)?.conversation == 380 && split(1200, 1500)?.conversation == 860, "within the column's limits")
+    #expect(split(600, 800)?.panel == PreviewPanelSplit.minimumPanel, "the panel keeps its least")
+    #expect(split(400, 740)?.conversation == 380 && split(400, 739) == nil, "it doesn't fit beside the conversation")
 }
 
 @Test func previewsDecodeAsTheDaemonSendsThem() throws {

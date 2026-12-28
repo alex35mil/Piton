@@ -1,17 +1,18 @@
 import PitonKit
 import SwiftUI
 
-/// The Review Panel: what the session's agent showed, at the detail's trailing edge in the place of the widgets, or over
-/// the whole window (`ActionHandler.reviewPanelCovers`). Its first row is the window's top row, as the conversation's
-/// heading is beside it: the mockup's name, its revision, and the panel's own buttons; the second has the variants and the
-/// sizes. `SessionLayout` places it.
+/// The Review Panel: what the session's agent showed, in all the room the conversation's column leaves, or over the whole
+/// window (`ActionHandler.reviewPanelCovers`). Its first row is the window's top row, as the conversation's heading is
+/// beside it: the mockup's name, its revision, and the panel's own buttons; the second has the variants and the sizes. Under
+/// them are its two areas, the page and the comments. `SessionLayout` places it.
 struct PreviewPanelView: View {
     let model: PreviewPanelModel
     let covers: Bool
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
     @Environment(ActionHandler.self) private var actions
-    @State private var height: CGFloat = 0
+    /// The room of the page and the comments, without what an on-screen keyboard takes: the comments don't change places as one is typed.
+    @State private var room = CGSize.zero
 
     private var panel: PreviewPanel { model.panel }
 
@@ -20,14 +21,22 @@ struct PreviewPanelView: View {
             topRow
             if let shown = panel.shown { choices(shown) }
             PitonDivider()
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            PreviewCommentsView(model: model, room: height * 0.34)
-        }
-        .onGeometryChange(for: CGFloat.self) {
-            $0.size.height
-        } action: {
-            height = $0
+            let place = commentsPlace
+            // The page and the comments keep their views as they change places.
+            let areas = stack(place)
+            areas {
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                PreviewCommentsView(
+                    model: model, place: place, room: room.height * PreviewCommentsPlace.mostOfHeight)
+            }
+            .background {
+                Color.clear.ignoresSafeArea(.keyboard).onGeometryChange(for: CGSize.self) {
+                    $0.size
+                } action: {
+                    room = $0
+                }
+            }
+            PreviewPickBar(model: model)
         }
         .background(theme.base)
         .overlay(alignment: .leading) {
@@ -40,6 +49,19 @@ struct PreviewPanelView: View {
         .accessibilityLabel("Review Panel")
         // Its bar takes clicks, never keyboard focus: each control has its key.
         .focusEffectDisabled()
+    }
+
+    private var commentsPlace: PreviewCommentsPlace {
+        guard !model.showsCommentsFolded else { return .below }
+        return PreviewCommentsPlace(
+            in: room, at: panel.size, margin: Double(theme.space.l), covering: actions.reviewPanelBeside == nil)
+    }
+
+    private func stack(_ place: PreviewCommentsPlace) -> AnyLayout {
+        switch place {
+        case .beside: AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+        case .below: AnyLayout(VStackLayout(spacing: 0))
+        }
     }
 
     // MARK: Bar
@@ -182,12 +204,7 @@ struct PreviewPanelView: View {
     private func button(_ title: String, _ symbol: String, _ action: AppAction, role: Role = .quiet) -> some View {
         Button(title, systemImage: symbol) { actions.perform(action) }
             .buttonStyle(PitonButton(.glyph, role: role))
-            .pitonTooltip(help(title, action), tap: .containerTaps)
-    }
-
-    private func help(_ title: String, _ action: AppAction) -> String {
-        let chord = actions.keymap.menuChord(for: action, on: actions.path)
-        return chord.map { "\(title) (\(KeyEquivalents.display($0)))" } ?? title
+            .pitonTooltip(actions.help(title, action), tap: .containerTaps)
     }
 
     // MARK: Mockup
@@ -252,10 +269,10 @@ struct PreviewPanelView: View {
     }
 }
 
-/// The panel's leading edge: dragged, it resizes the panel; double-clicked, it's the standard width again.
+/// The panel's leading edge: dragged, it resizes the conversation beside it; double-clicked, that's the standard width again.
 private struct PanelEdge: View {
     @Environment(ActionHandler.self) private var actions
-    /// The panel's width as the drag started.
+    /// The conversation's width as the drag started.
     @State private var start: Double?
 
     var body: some View {
@@ -268,14 +285,14 @@ private struct PanelEdge: View {
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { drag in
-                        let from = start ?? actions.reviewPanelBeside ?? PreviewPanelWidth.standard
+                        let from = start ?? actions.reviewPanelBeside?.conversation ?? PreviewPanelSplit.standard
                         start = from
-                        actions.resizeReviewPanel(to: from - drag.translation.width)
+                        actions.resizeBesidePanel(to: from + drag.translation.width)
                     }
                     .onEnded { _ in start = nil }
             )
             .simultaneousGesture(
-                TapGesture(count: 2).onEnded { actions.resizeReviewPanel(to: PreviewPanelWidth.standard) }
+                TapGesture(count: 2).onEnded { actions.resizeBesidePanel(to: PreviewPanelSplit.standard) }
             )
             .accessibilityHidden(true)
     }
@@ -303,14 +320,12 @@ struct PreviewsButton: View {
                 }
                 .focusable(false)
                 .fixedSize()
-                .pitonTooltip(help(previews), tap: .containerTaps)
+                .pitonTooltip(
+                    actions.help(
+                        previews.unseen ? "New mockup in Review Panel" : "Review Panel", .toggleReviewPanel),
+                    tap: .containerTaps
+                )
                 .accessibilityLabel(previews.unseen ? "Review Panel, new mockup" : "Review Panel")
         }
-    }
-
-    private func help(_ previews: PreviewsMark) -> String {
-        let title = previews.unseen ? "New mockup in Review Panel" : "Review Panel"
-        let chord = actions.keymap.menuChord(for: .toggleReviewPanel, on: actions.path)
-        return chord.map { "\(title) (\(KeyEquivalents.display($0)))" } ?? title
     }
 }

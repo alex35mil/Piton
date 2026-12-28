@@ -141,8 +141,7 @@ struct PitonSelect<Value: Hashable>: View {
     }
 
     var body: some View {
-        trigger
-            .pitonTooltip(helpText, tap: .containerTaps)
+        explained
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .global)
             } action: {
@@ -155,6 +154,15 @@ struct PitonSelect<Value: Hashable>: View {
             .onChange(of: opening) { if isEnabled { show() } }
     }
 
+    /// With a tooltip for what its control doesn't say: what a symbol stands for, that it's loading, or a text that's cut off.
+    @ViewBuilder private var explained: some View {
+        switch label {
+        case .symbol(_, let name): trigger.pitonTooltip(name, tap: .containerTaps)
+        case .text(let text): trigger.tooltipWhenCut(text, tap: .containerTaps)
+        case .loading: trigger.pitonTooltip(title ?? "Loading", tap: .containerTaps)
+        }
+    }
+
     @ViewBuilder private var trigger: some View {
         let button = Button(action: show) { SelectTriggerLabel(label: label, icon: icon) }
         switch look {
@@ -165,15 +173,6 @@ struct PitonSelect<Value: Hashable>: View {
     }
 
     @State private var shownID: UUID?
-
-    /// The tooltip's text: what a symbol stands for; else the title, or without one the label's, or that it's loading.
-    private var helpText: String {
-        switch label {
-        case .symbol(_, let name): name
-        case .text(let text): title ?? text
-        case .loading: title ?? "Loading"
-        }
-    }
 
     private var isShown: Bool { shownID != nil && actions.menu?.id == shownID }
 

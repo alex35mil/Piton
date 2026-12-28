@@ -9,8 +9,8 @@ struct PagePart: Sendable, Equatable {
     let frame: CGRect
 }
 
-/// Reads a contained page (`PageIsolation`) for comments: what's at a point, the next element for the keys, where the
-/// commented parts are as the page moves, and a picture of one.
+/// Reads a contained page (`PageIsolation`): for comments, what's at a point, the next element for the keys, where the
+/// commented parts are as the page moves, and a picture of one; and whether the page had a use for Esc.
 ///
 /// It runs in a script world of its own (`WKContentWorld`): the page can't see or change what's there, nor call the app.
 /// The app calls in and gets JSON back. Everything in it is the page's word: it's decoded into the few types here, and
@@ -54,6 +54,10 @@ final class PageReader {
             "places(targets, now)", ["targets": targets.map(Self.object), "now": now], as: [Box?].self)
         return found.map { $0.map { $0?.frame(scale()) } }
     }
+
+    /// Waits until the user presses Esc in the page and the page has no use for it. False when the page is gone, or a later
+    /// call took over.
+    func escaped() async -> Bool { await call("escaped()", [:], as: Bool.self) ?? false }
 
     /// The part of the view around `part`, as a PNG. An element with a margin; around a position, enough to know the place.
     func picture(of part: PagePart) async -> Data? {
@@ -319,6 +323,40 @@ final class PageReader {
                 if (mine !== turn) return null;
             }
         };
-        return { at, step, reveal, places };
+
+        // Esc is the page's when something is open that it closes, or when it changed anything: most pages that close something
+        // of their own by it don't say they took the key. Only the user's own key counts, so the page can't press it.
+        let left = () => {};
+        const escaped = () => new Promise((done) => {
+            left(false);
+            left = done;
+        });
+        addEventListener("keydown", (event) => {
+            if (!event.isTrusted || event.key !== "Escape" || event.isComposing) return;
+            const closes = document.querySelector(":modal")
+                || [...document.querySelectorAll(":popover-open")].some((popover) => popover.popover !== "manual");
+            if (closes) return;
+            const field = document.activeElement;
+            const text = field?.value;
+            let changed = false;
+            // Set to what it was already, nothing changed: a page may close what's closed on every Esc.
+            const look = (records) => {
+                changed ||= records.some(({ type, target, attributeName, attributeNamespace, oldValue }) => {
+                    if (type === "childList") return true;
+                    if (type === "characterData") return target.data !== oldValue;
+                    return target.getAttributeNS(attributeNamespace, attributeName) !== oldValue;
+                });
+            };
+            const changes = new MutationObserver(look);
+            changes.observe(root, { subtree: true, childList: true, attributeOldValue: true, characterDataOldValue: true });
+            // Once every listener had it.
+            setTimeout(() => {
+                look(changes.takeRecords());
+                changes.disconnect();
+                const used = changed || event.defaultPrevented || document.activeElement !== field || field?.value !== text;
+                if (!used) left(true);
+            }, 0);
+        }, { capture: true });
+        return { at, step, reveal, places, escaped };
         """#
 }

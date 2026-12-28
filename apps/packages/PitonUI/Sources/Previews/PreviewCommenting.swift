@@ -130,12 +130,17 @@ final class PreviewCommenting: OverlayKeys {
     /// Deletes a draft, the one being written included.
     func delete(_ of: PreviewCommentRef) async throws {
         if let writing, writing.number == of.number {
-            writing.text = ""
-            _ = await finishWriting()
+            await discard()
         } else {
             try await host.delete(of)
             await changed()
         }
+    }
+
+    /// Deletes the comment being written, whether the host has it yet or not. Its row says when the host refuses.
+    func discard() async {
+        writing?.text = ""
+        _ = await finishWriting()
     }
 
     /// Ends the writing, saved. Whether nothing is being written any more.

@@ -28,10 +28,15 @@ private let comment = "key control+command+c"
 /// The keys from the page's start to its Edit button.
 private let toEdit = Array(repeating: "key down", count: 5) + ["wait 300"]
 private let drafts = Fixtures.mockups(comments: Fixtures.Mockups.drafts)
+private let grouped = Fixtures.mockups(comments: Fixtures.Mockups.grouped, revisions: 4)
 private let answered = Fixtures.mockups(comments: Fixtures.Mockups.answered)
 
 /// The Review Panel: what a session's agent showed.
 let previewScreens: [Screen] = [
+    window(
+        "app", "The whole app on such a session, for a Simulator (a render's phone is the Mac's split view)",
+        size: .both(1376, 1032), data: grouped,
+        steps: []),
     window("entry", "A mockup in the conversation, not opened yet", steps: []),
     window("beside", "The Review Panel beside the conversation", steps: [open]),
     window("beside-wide", "The same in a wide window", size: .mac(1720, 1000), steps: [open]),
@@ -75,6 +80,24 @@ let previewScreens: [Screen] = [
         "comments-answered", "Comments on an earlier revision, and what the agent did", data: answered,
         steps: [open, "wait 600"]),
     window(
+        "comments-groups", "Comments of four revisions, seen from the newest", size: .mac(1280, 1000), data: grouped,
+        steps: [open, "wait 600"]),
+    window(
+        "comments-older", "The same, seen from an older revision", size: .mac(1280, 1000), data: grouped,
+        steps: [open, "wait 600", "key control+command+down", "key control+command+down", "wait 600"]),
+    window(
+        "comments-beside", "Comments beside the page, in a wide window", size: .mac(1860, 1000), data: grouped,
+        steps: [open, "wait 600"]),
+    window(
+        "comments-whole", "Comments beside the page, over the whole window", size: .mac(1440, 900), data: grouped,
+        steps: [open, "key shift+command+return", "wait 600"]),
+    window(
+        "comments-write-beside", "A comment written beside the page", size: .mac(1860, 1000), data: grouped,
+        steps: [open, "wait 600", comment] + toEdit + ["key return", "wait 400", "type Bigger", "wait 700"]),
+    window(
+        "comments-narrow", "Comments in a window with no room beside the conversation", size: .mac(900, 700),
+        data: grouped, steps: [open, "wait 600"]),
+    window(
         "pick-card", "The agent waits for a variant to be picked: the question's card",
         data: Fixtures.mockups(pick: true), steps: []),
     window(
@@ -90,6 +113,14 @@ let previewScreens: [Screen] = [
         return PreviewPanelView(model: model, covers: true).inAppWindow(stage).environment(actions)
             // The pick is its session's question.
             .onAppear { stage.store.watch(Fixtures.Session.idle) }
+    },
+    Screen(
+        "previews/panel-groups", "The Review Panel alone, comments in groups", .both(700, 900), data: grouped
+    ) { stage in
+        pageRules()
+        let actions = ActionHandler(store: stage.store)
+        let model = PreviewPanelModel(store: stage.store, session: Fixtures.Session.idle, .newest)
+        return PreviewPanelView(model: model, covers: true).inAppWindow(stage).environment(actions)
     },
     Screen(
         "previews/panel", "The Review Panel alone, over a whole screen", .both(700, 700),

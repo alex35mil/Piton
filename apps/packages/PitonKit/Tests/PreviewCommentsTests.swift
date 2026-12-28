@@ -24,24 +24,87 @@ private func panel(_ comments: [PreviewComment]) -> PreviewPanel {
     return panel
 }
 
-/// The page's own come first, then the newest revisions'; Send counts the drafts wherever they are.
-@Test func commentsAreListedFromThePageOutwards() throws {
-    let sent = PreviewComment.State.sent(at: 2)
-    let comments = [
-        comment(1, on: 1, sent), comment(2, on: 2), comment(3, on: 3, variant: 1), comment(4, on: 3, sent),
-        comment(5, on: 2, variant: 1), comment(6, on: 3),
-    ]
-    var shown = panel(comments)
-    let listed = try #require(shown.comments)
-    #expect(listed.here.map(\.number) == [4, 6])
-    #expect(listed.elsewhere.map(\.number) == [3, 2, 5, 1])
-    #expect(listed.drafts == 4)
-    #expect(listed.after(nil, by: 1)?.number == 4 && listed.after(nil, by: -1)?.number == 1)
-    #expect(listed.after(6, by: 1)?.number == 3 && listed.after(4, by: -1)?.number == 1)
+private func answered(_ revision: Int) -> PreviewComment.State { .answered(at: 3, revision: revision, text: "Did") }
+
+/// On three revisions of two variants: every group has some, seen from one or another.
+private let everywhere = [
+    comment(1, on: 1, answered(2)), comment(2, on: 1, variant: 1, answered(3)), comment(3, on: 1, .sent(at: 2)),
+    comment(4, on: 1), comment(5, on: 2, answered(3)), comment(6, on: 3, variant: 1), comment(7, on: 3, .sent(at: 2)),
+]
+
+private func groups(_ panel: PreviewPanel) -> [PreviewComments.Group: [Int]] {
+    Dictionary(uniqueKeysWithValues: (panel.comments?.sections ?? []).map { ($0.group, $0.comments.map(\.number)) })
+}
+
+@Test func commentsAreGroupedFromTheShownRevision() throws {
+    var shown = panel(everywhere)
+    #expect(groups(shown) == [.thisRevision: [6, 7], .toCheck: [2, 3, 4, 5], .older: [1]])
+    #expect(
+        shown.comments?.sections.map(\.group) == [.thisRevision, .toCheck, .older], "a group without any isn't there")
+    #expect(shown.comments?.drafts == 2, "wherever they are")
+    #expect(shown.comments?.onPage.map(\.number) == [7], "this variant's")
+    shown.show(revision: 2)
+    #expect(groups(shown) == [.thisRevision: [5], .newer: [6, 7], .toCheck: [1, 2, 3, 4]])
+    shown.show(revision: 1)
+    #expect(groups(shown) == [.thisRevision: [1, 2, 3, 4], .newer: [5, 6, 7]])
+}
+
+/// Whichever revision is shown, no unsent comment is in the group that's folded.
+@Test func whatSendSendsIsNeverFolded() throws {
+    for revision in 1...3 {
+        var shown = panel(everywhere)
+        shown.show(revision: revision)
+        let comments = try #require(shown.comments)
+        let older = comments.sections.first { $0.group == .older }?.comments ?? []
+        #expect(older.filter(\.isDraft).isEmpty)
+        #expect(comments.all.filter(\.isDraft).count == comments.drafts)
+    }
+}
+
+@Test func aCommentSaysHowFarItIs() throws {
+    var shown = panel(everywhere)
+    var comments = try #require(shown.comments)
+    #expect(comments.standing(of: everywhere[2]) == .unanswered, "the agent has shown more since")
+    #expect(comments.standing(of: everywhere[6]) == .sent)
+    #expect(comments.standing(of: everywhere[3]) == .unsent)
+    #expect(comments.standing(of: everywhere[0]) == .answered(revision: 2, text: "Did"))
+    shown.show(revision: 1)
+    comments = try #require(shown.comments)
+    #expect(comments.standing(of: everywhere[2]) == .sent)
+}
+
+/// Only what differs from the shown page.
+@Test func aCommentSaysWhereItIs() throws {
+    var shown = panel(everywhere)
+    let comments = try #require(shown.comments)
+    #expect(comments.place(of: everywhere[6]) == nil)
+    #expect(comments.place(of: everywhere[5]) == "List")
+    #expect(comments.place(of: everywhere[0]) == "Revision 1")
+    #expect(comments.place(of: everywhere[1]) == "Revision 1 \u{b7} List")
+    shown.show(variant: 1)
+    #expect(shown.comments?.place(of: everywhere[1]) == "Revision 1")
+}
+
+/// Going to a comment shows its revision, which groups the list anew: the keys still reach every one, and come around.
+@Test func theKeysGoThroughEveryComment() throws {
+    for by in [1, -1] {
+        var shown = panel(everywhere)
+        var at: Int?
+        var reached: [Int] = []
+        for _ in everywhere {
+            let next = try #require(shown.comments?.after(at, by: by))
+            shown.show(next)
+            at = next.number
+            reached.append(next.number)
+        }
+        #expect(Set(reached).count == everywhere.count, "\(reached)")
+        #expect(shown.comments?.after(at, by: by)?.number == reached[0])
+    }
+    #expect(panel([]).comments?.after(nil, by: 1) == nil)
     // Going to one shows its page at its size.
-    shown.show(comments[4])
-    #expect(shown.shown?.page.revision.revision == 2 && shown.shown?.variant == 1 && shown.size == .mobile)
-    #expect(shown.comments?.here.map(\.number) == [5])
+    var shown = panel(everywhere)
+    shown.show(everywhere[1])
+    #expect(shown.shown?.page.revision.revision == 1 && shown.shown?.variant == 1 && shown.size == .mobile)
 }
 
 @Test func aPositionHasItsPinOnlyAtItsOwnSize() {

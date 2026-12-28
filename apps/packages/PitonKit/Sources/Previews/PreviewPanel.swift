@@ -191,18 +191,25 @@ public struct PreviewPanel: Sendable, Hashable {
     }
 }
 
-/// How wide the Review Panel is beside the conversation: what the user dragged or stepped it to, as far as there's room.
-public enum PreviewPanelWidth {
-    public static let minimum: Double = 360
-    public static let standard: Double = 640
-    /// What a key adds or takes.
+/// How the conversation and the Review Panel beside it share the room: the conversation is a column as wide as the user
+/// made it, and the panel has all the rest.
+public struct PreviewPanelSplit: Sendable, Hashable {
+    public let conversation: Double
+    public let panel: Double
+
+    /// The conversation's width until the user changes it.
+    public static let standard: Double = 400
+    /// The least the panel takes.
+    public static let minimumPanel: Double = 360
+    /// What a key adds to the panel or takes from it.
     public static let step: Double = 80
 
-    /// The width in a detail `detail` wide, the conversation keeping at least `minColumn`; nil when the panel doesn't fit
-    /// beside it.
-    public static func fitting(_ wanted: Double, detail: Double, minColumn: Double) -> Double? {
-        let room = detail - minColumn
-        guard room >= minimum else { return nil }
-        return min(max(wanted, minimum), room)
+    /// In `room`, with the conversation `wanted` wide as far as its `column` and the panel's least allow; nil when the panel
+    /// doesn't fit beside it.
+    public init?(_ wanted: Double, in room: Double, column: ClosedRange<Double>) {
+        let most = room - Self.minimumPanel
+        guard most >= column.lowerBound else { return nil }
+        conversation = min(max(wanted, column.lowerBound), column.upperBound, most)
+        panel = room - conversation
     }
 }
