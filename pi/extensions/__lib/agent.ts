@@ -1709,6 +1709,98 @@ export function replyToMessage(
     return messageRequest(session, { kind: "reply", question, text }, signal)
 }
 
+// Another agent's conversation (`cli/src/agent/agent_conversations.rs`), read by the daemon from pi's files. Times are
+// Unix milliseconds.
+
+export type ConversationRole = "user" | "agent"
+
+/** One message, as `messages::conversation::Spoken`: `omitted` is how many bytes of its end are left out. */
+export interface SpokenMessage {
+    role: ConversationRole
+    at: number
+    text: string
+    omitted?: number
+}
+
+/** A message a search found, with the text around the match. */
+export interface ConversationMatch {
+    role: ConversationRole
+    at: number
+    excerpt: string
+}
+
+/** Why it isn't read (`messages::conversation::ConversationRefusal`). */
+export type ConversationRefusal =
+    | { kind: "other_project"; agent: string }
+    | { kind: "to_self" }
+    | { kind: "no_such_agent"; agent: string }
+    | { kind: "no_words" }
+    | { kind: "unreadable" }
+    | { kind: "failed"; message: string }
+
+type ConversationRefused = { kind: "refused"; refusal: ConversationRefusal; message: string }
+
+/** `messages` are oldest first; `more`: there are older ones. */
+export type ConversationPageOutcome =
+    | { kind: "page"; name: string; messages: SpokenMessage[]; more: boolean }
+    | ConversationRefused
+
+/** `matches` are newest first; `more`: there are older ones. */
+export type ConversationMatchesOutcome =
+    | { kind: "matches"; name: string; matches: ConversationMatch[]; more: boolean }
+    | ConversationRefused
+
+type ConversationRefusedLine = { type: "conversation_refused"; refusal: ConversationRefusal; message: string }
+
+/** A page of `agent`'s conversation: its newest messages, or the ones before `before`. */
+export function readAgentConversation(
+    session: SessionChannel,
+    read: { agent: AgentAddress; before?: number; limit?: number },
+    signal?: AbortSignal,
+): Promise<ConversationPageOutcome> {
+    return send<
+        { type: "conversation_page"; name: string; messages: SpokenMessage[]; more: boolean } | ConversationRefusedLine,
+        ConversationPageOutcome
+    >(
+        session,
+        { type: "agent_conversation", op: { kind: "read", ...read } },
+        (line) => {
+            switch (line.type) {
+                case "conversation_page":
+                    return { done: { kind: "page", name: line.name, messages: line.messages, more: line.more } }
+                case "conversation_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
+/** The newest messages of `agent`'s conversation with every word of `query`. */
+export function searchAgentConversation(
+    session: SessionChannel,
+    search: { agent: AgentAddress; query: string; before?: number },
+    signal?: AbortSignal,
+): Promise<ConversationMatchesOutcome> {
+    return send<
+        | { type: "conversation_matches"; name: string; matches: ConversationMatch[]; more: boolean }
+        | ConversationRefusedLine,
+        ConversationMatchesOutcome
+    >(
+        session,
+        { type: "agent_conversation", op: { kind: "search", ...search } },
+        (line) => {
+            switch (line.type) {
+                case "conversation_matches":
+                    return { done: { kind: "matches", name: line.name, matches: line.matches, more: line.more } }
+                case "conversation_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
 /** A child's event a chat may subscribe to (`messages::events::Subscribable`); Done, Canceled, and failures always go. */
 export type ChildEvent = "in_progress" | "in_review"
 

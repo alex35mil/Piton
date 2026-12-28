@@ -56,7 +56,8 @@ every new file.
   `agent/failed_starts.rs` (`session_retry`), `state/failed_starts.rs` (the table). Messages between agents: `messages/` (the model;
   `events.rs` a child's events, `agents.rs` the agents a session can write to), `daemon/messages.rs` (resolving,
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
-  (the table). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
+  (the table). Another agent's conversation, read by an agent: `messages/conversation.rs` (pages, matches, refusals),
+  `daemon/agent_conversations.rs` (its files), `agent/agent_conversations.rs` (`agent_conversation`). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
   `session/task/attention.rs` (what a session reports), `session/user_request.rs` and `agent/user_request.rs` (why a run
   needs the user), `session/user_news.rs` and `agent/user_news.rs` (what it tells them that needs nothing from them), `state/devices.rs` and `state/unread.rs` (the tables). The user's flags on sessions:
   `session/flag.rs` (the kinds, a kept flag, and a shown one), `daemon/flags.rs` (setting, clearing, and showing them), `state/flags.rs`

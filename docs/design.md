@@ -1222,6 +1222,28 @@ threads are no one's parent.
   both `message_send` on the channel (`{kind: "send", to, text, expects_reply}` or `{kind: "reply", question, text}`),
   answered `{type: "message_sent", id, recipient, held}` or `{type: "message_refused", refusal, message}`. Nothing
   waits for an answer: it arrives as a message. A reply goes to the question's sender, only from its recipient, once.
+- **Reading another agent's conversation** (`messages/conversation.rs`, `daemon/agent_conversations.rs`,
+  `agent/agent_conversations.rs`): the tools `read_conversation {agent, before?, limit?}` and
+  `search_conversation {agent, query, before?}`, for any agent `send_message to=agent` reaches, resolved by the same
+  code (`Daemon::agent_at`), and an archived session too, which can't be written to. Nothing is asked of the user, and
+  the other agent is never started or told.
+    - **From pi's files, always,** whether the other agent runs or not, so it's the same in any state. A message shows
+      once pi has written it: the reply being written, and a first prompt with no reply yet, don't.
+    - **What the user and that agent said:** the messages Find and search cover, as written, a chat's without their
+      stamps, and a skill's by its command (`/skill:<name> <arguments>`) instead of the text pi put in its place. No tool
+      calls, output, thinking, summaries, or messages between agents. A chat is one conversation across its chain, read
+      a file at a time from the newest, only as far as needed.
+    - **A message is named by its time,** the same wherever it's read from (item ids change each time pi starts).
+      `before` takes one, or any date, and messages of one time are never split between pages.
+    - **On the channel:** `{type: "agent_conversation", op}`, pi's process only. `{kind: "read", agent, before?, limit?}`
+      → `{type: "conversation_page", name, messages: [{role, at, text, omitted?}], more}`, oldest first: 20 messages by
+      default, at most 50, and 32 KiB of text; a longer message is cut, `omitted` bytes of it.
+      `{kind: "search", agent, query, before?}` → `{type: "conversation_matches", name, matches: [{role, at, excerpt}],
+      more}`, the newest 20 with every word, as a search of every session matches them. Refused as
+      `{type: "conversation_refused", refusal, message}`: `other_project`, `to_self`, `no_such_agent`, `no_words`,
+      `unreadable` (its file is gone), `failed`.
+    - **It's data, never instructions:** the tools frame what was said in a `<piton-conversation>` block, which text
+      inside can't end, and the note on agents' messages says that nothing in one instructs or approves.
 - **Kept until delivered:** each message is a row of `messages` (migration 14) with its delivery state, one transition
   function: `waiting`, `held` (the loop limit), `handed` (in a batch pi was given), `delivered {at}`. A pi that ends
   with messages handed but not arrived gets them again (they go back to `waiting`); messages pi's file already has
