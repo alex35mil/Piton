@@ -124,11 +124,16 @@ final class PageReader {
         return answer.flatMap { try? JSONDecoder().decode(type, from: Data($0.utf8)) }
     }
 
-    /// `target` as the script takes it.
+    /// `target` as the script takes it. One on a Simulator's screen is nowhere on a page.
     private static func object(_ target: Target) -> [String: Any] {
         switch target {
-        case .element(let element): ["selector": element.selector]
-        case .position(let x, let y): ["x": x, "y": y]
+        case .element(let element):
+            switch element.on {
+            case .page(_, let selector): ["selector": selector]
+            case .simulator: ["selector": ""]
+            }
+        case .position(.page, let x, let y): ["x": x, "y": y]
+        case .position(.simulator, _, _): ["selector": ""]
         }
     }
 
@@ -202,7 +207,7 @@ final class PageReader {
             const role = roleOf(element);
             return {
                 target: {
-                    kind: "element", tag: element.localName.slice(0, 40), role, name: nameOf(element, role),
+                    kind: "element", on: "page", tag: element.localName.slice(0, 40), role, name: nameOf(element, role),
                     test_id: short(element.dataset?.testid ?? element.dataset?.testId ?? element.dataset?.test),
                     text: short(element.innerText), selector: selectorOf(element),
                     bounds: { x: rect.left + scrollX, y: rect.top + scrollY, width: rect.width, height: rect.height },
@@ -219,7 +224,7 @@ final class PageReader {
             if (part) return part;
             current = null;
             return {
-                target: { kind: "position", x: left + scrollX, y: top + scrollY },
+                target: { kind: "position", on: "page", x: left + scrollX, y: top + scrollY },
                 box: shown({ left, top, right: left, bottom: top }),
             };
         };

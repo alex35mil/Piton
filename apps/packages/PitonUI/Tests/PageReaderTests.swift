@@ -63,14 +63,16 @@
                 let (reader, _, window) = try await reader()
                 defer { window.close() }
                 let title = try #require(element(await reader.part(at: CGPoint(x: 10, y: 105))))
-                #expect(title.role == "heading" && title.name == "Account" && title.selector == "#account > h2")
+                #expect(title.role == "heading" && title.name == "Account")
+                #expect(title.on == .page(tag: "h2", selector: "#account > h2"))
                 let pressed = await reader.part(at: CGPoint(x: 110, y: 135))
                 let button = try #require(element(pressed))
-                #expect(button.tag == "button" && button.name == "Edit name" && button.testID == "edit")
+                guard case .page(let tag, _) = button.on else { return #expect(Bool(false), "on the page") }
+                #expect(tag == "button" && button.name == "Edit name" && button.testID == "edit")
                 #expect(button.bounds.width == 120 && pressed?.frame.width == 120)
                 #expect(await reader.part(at: CGPoint(x: 390, y: 20))?.target != nil)
                 let empty = await reader.part(at: CGPoint(x: 350, y: 160))
-                #expect(empty?.target == .position(x: 350, y: 160) && empty?.frame.size == .zero)
+                #expect(empty?.target == .position(on: .page, x: 350, y: 160) && empty?.frame.size == .zero)
             }
 
             /// Drawn smaller, a point on screen is another one of the page.
@@ -92,7 +94,7 @@
                 func go(_ steps: PageReader.Step...) async -> String? {
                     var last: TargetElement?
                     for step in steps { last = element(await reader.part(step)) }
-                    return last.map { $0.name ?? $0.text ?? $0.tag }
+                    return last.map { $0.name ?? $0.text ?? "nothing" }
                 }
                 #expect(await go(.next) == "Account")
                 #expect(await go(.previous) == nil, "nothing before the first")
@@ -111,9 +113,10 @@
                 func target(_ selector: String) -> Target {
                     .element(
                         TargetElement(
-                            tag: "x", selector: selector, bounds: TargetBounds(x: 0, y: 0, width: 0, height: 0)))
+                            on: .page(tag: "x", selector: selector),
+                            bounds: TargetBounds(x: 0, y: 0, width: 0, height: 0)))
                 }
-                let targets = [target("#account"), .position(x: 5, y: 290), target("#deep"), target("][")]
+                let targets = [target("#account"), .position(on: .page, x: 5, y: 290), target("#deep"), target("][")]
                 let first = try #require(await reader.places(of: targets, now: true))
                 #expect(first[0]?.minY == 100 && first[1]?.minY == 290)
                 #expect(first[2] == nil, "scrolled out of its box")

@@ -11,6 +11,8 @@ let package = Package(
     products: [
         .library(name: "PitonKit", targets: ["PitonKit"]),
         .library(name: "PitonUI", targets: ["PitonUI"]),
+        // For the app Piton Screens only.
+        .library(name: "PitonScreens", targets: ["PitonScreens"]),
     ],
     targets: [
         // Protocol types, daemon connection, session store. No UI frameworks.
@@ -77,16 +79,22 @@ let package = Package(
             dependencies: ["PitonKit", "PitonUI", "PitonBenchFixture"],
             path: "packages/PitonBench/Bench"
         ),
-        // The app's screens drawn from fixed data to PNGs, and driven (`mise run apps:render`, docs/development.md): never
-        // part of an app (macOS only). A debug build: it reaches PitonKit's and PitonUI's internals, as the tests do.
+        // The app's screens in prepared states, over an in-process daemon with fixed data (docs/development.md): never part of
+        // Piton. A debug build: it reaches PitonKit's and PitonUI's internals, as the tests do.
+        .target(
+            name: "PitonScreens",
+            dependencies: ["PitonKit", "PitonUI", "PitonBenchFixture"],
+            path: "packages/PitonScreens/Sources"
+        ),
+        // Those screens drawn to PNGs, and driven (`mise run apps:render`, macOS only).
         .executableTarget(
             name: "piton-render",
-            dependencies: ["PitonKit", "PitonUI", "PitonBenchFixture"],
+            dependencies: ["PitonKit", "PitonUI", "PitonScreens"],
             path: "packages/PitonRender/Sources"
         ),
         .testTarget(
             name: "PitonRenderTests",
-            dependencies: ["piton-render"],
+            dependencies: ["piton-render", "PitonScreens"],
             path: "packages/PitonRender/Tests"
         ),
     ],

@@ -285,11 +285,27 @@ flags=()
 [ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flags=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
 # A worker's build folder is a clone, and Xcode warns about each file of the original's.
 shown() { grep -v 'Stale file' || true; }
-xcodebuild -project Piton.xcodeproj -scheme 'Piton iOS' -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet build ${flags[@]+"${flags[@]}"} 2>&1 | shown
+# Piton Screens too: only it compiles the prepared screens for iOS.
+for scheme in 'Piton iOS' 'Piton Screens iOS'; do
+  xcodebuild -project Piton.xcodeproj -scheme "$scheme" -configuration Debug \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet build ${flags[@]+"${flags[@]}"} 2>&1 | shown
+done
 xcodebuild -project Piton.xcodeproj -scheme 'Piton macOS' -configuration Debug \
   -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath .build/xcode -quiet build \
   CODE_SIGNING_ALLOWED=NO ${flags[@]+"${flags[@]}"} 2>&1 | shown
+"""
+
+[tasks."apps:screens"]
+description = "Build Piton Screens, the prepared screens as an iOS app for the Simulator, and print its path (docs/development.md)"
+dir = "apps"
+depends = ["apps:generate", "cli:build"]
+run = """
+set -euo pipefail
+flags=()
+[ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flags=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
+xcodebuild -project Piton.xcodeproj -scheme 'Piton Screens iOS' -configuration Debug \
+  -destination "generic/platform=iOS Simulator" -derivedDataPath .build/xcode -quiet build ${flags[@]+"${flags[@]}"} 2>&1 | { grep -v 'Stale file' || true; }
+echo "{{config_root}}/apps/.build/xcode/Build/Products/Debug-iphonesimulator/Piton Screens.app"
 """
 
 # The Swift package tests: unit tests (protocol fixtures and the like), and the integration tests (IntegrationTests),
@@ -523,12 +539,12 @@ echo "uploaded build $build ($(git rev-parse --short HEAD)); TestFlight shows it
 description = "Format Swift sources (swift-format from the Xcode toolchain, config in .swift-format)"
 dir = "apps"
 # Piton's own sources: the vendored Mermaid renderer and ElkSwift keep their upstream style (only Mermaid's tests are ours).
-run = "swift format --in-place --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/PitonRender packages/Mermaid/Tests ios macos"
+run = "swift format --in-place --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/PitonRender packages/PitonScreens packages/Mermaid/Tests ios macos"
 
 [tasks."apps:lint"]
 description = "Check Swift formatting without changing files"
 dir = "apps"
-run = "swift format lint --strict --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/PitonRender packages/Mermaid/Tests ios macos"
+run = "swift format lint --strict --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/PitonRender packages/PitonScreens packages/Mermaid/Tests ios macos"
 
 # Neovim plugin (nvim/): no user configuration or installed plugin dependencies in tests.
 

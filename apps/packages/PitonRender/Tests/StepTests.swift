@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import PitonKit
+@testable import PitonScreens
 @testable import piton_render
 
 /// What `--do` takes, and what it says about the rest.

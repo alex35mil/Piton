@@ -28,7 +28,7 @@ apps/              Swift side
   Package.swift    all library code (PitonKit, PitonUI, Mermaid, ElkSwift)
   project.yml      XcodeGen spec for the app targets; Piton.xcodeproj and Info.plist are generated, not committed
   packages/        PitonKit (protocol, connection, session store; no UI), PitonUI (shared SwiftUI); both grouped by
-                   the same feature folders. PitonBench and PitonRender: development tools, never in an app. Mermaid (the diagram renderer, vendored from beautiful-mermaid-swift and
+                   the same feature folders. PitonBench, PitonRender, and PitonScreens: development tools, never in Piton. Mermaid (the diagram renderer, vendored from beautiful-mermaid-swift and
                    owned here) and ElkSwift (its layout engine, vendored unmodified, EPL-2.0) keep their upstream
                    style: format and lint skip them. Each ships its LICENSE and NOTICES.md
   ios/             iOS/iPadOS app target (thin)
@@ -60,7 +60,8 @@ load when they read the area's files.
 | `mise run dev:stop` | Quit Piton Dev and stop its daemon (host only) |
 | `mise run dev:iphone` / `dev:ipad` | Install Piton Dev on the phone or the iPad, beside Piton (host only) |
 | `mise run apps:generate` | Generate `apps/Piton.xcodeproj` from `apps/project.yml` |
-| `mise run apps:build` | Build the iOS (simulator) and macOS apps into `apps/.build/xcode` |
+| `mise run apps:build` | Build the iOS (simulator) and macOS apps into `apps/.build/xcode`, and Piton Screens |
+| `mise run apps:screens` | Build Piton Screens, the prepared screens as an iOS app for the Simulator ([below](#in-an-ios-simulator)) |
 | `mise run apps:render [<screen>…]` | Draw the apps' screens from fixed data to PNGs, after clicks and keys, with nothing shown ([below](#seeing-and-driving-the-ui)) |
 | `mise run apps:test` | Every Swift package test group this environment can run: `apps:test:unit`, `apps:test:e2e` |
 | `mise run apps:test:unit` | Swift package unit tests (protocol fixtures; no daemon or pi) |
@@ -279,7 +280,7 @@ mise run apps:render components/fields --layout phone --do "click Name" --do "ty
 - **It fails** (exit 1) on an unknown screen, a layout the screen doesn't have, a step that finds nothing to act on, or data the app can't read. A `note:`
   names a request the fixture daemon has no answer to.
 
-**Adding a screen.** One entry in its feature's file in `apps/packages/PitonRender/Sources/Screens/`: a name, what it
+**Adding a screen.** One entry in its feature's file in `apps/packages/PitonScreens/Sources/Screens/`: a name, what it
 shows, its sizes, and its view. `inAppWindow` gives a view on its own what the app's window does (actions, keys, menus,
 dialogs); `steps` are done before its picture, to open what it's about. Its data is `Fixtures.app()` unless it has its own:
 an in-process daemon (`FixtureDaemon`) serves it through the app's real store. The settings, a session's context, and the
@@ -288,13 +289,35 @@ questions are PitonKit's protocol fixtures, which the daemon's tests keep curren
 **What it can't show:**
 
 - **iOS's own code.** `phone` is the Mac build at an iPhone's width, in a compact size class: the shared SwiftUI layout,
-  without the UIKit conversation rows, navigation and tab bars, sheets, touch, or the on-screen keyboard.
+  without the UIKit conversation rows, navigation and tab bars, sheets, touch, or the on-screen keyboard. For those, use
+  a Simulator ([below](#in-an-ios-simulator)).
 - **What the window server draws:** blurs look flat, and a system menu isn't shown (its entries are printed).
 - **Input methods, dragging, and wheel events:** `scroll` moves the scroll view itself.
 - **Every setting:** a settings page has those of the protocol fixture, one or a few a section.
 
 Nothing it does reaches your Mac: its windows are clear and off every display, it never becomes the active app, Copy
 writes to a pasteboard of its own, links are only printed, and it keeps no preferences or logs.
+
+### In an iOS Simulator
+
+An agent looks at iOS itself with the app tools (`pi/extensions/app-control/`): `open_ios_app` opens an app in a Simulator of the
+session's own, in the sandbox too, and the others see it, press, type, scroll, drag, and read its output. Use them only for
+what a render on the Mac can't show, since a render is faster and draws light and dark at once. Never write `simctl` scripts or a
+throwaway app for it.
+
+1. `mise run apps:screens` builds Piton Screens and prints its path.
+2. `open_ios_app` with that path and the screen's name as its argument (`["session/idle"]`). Without a name the app lists its
+   screens: those with a phone's layout. `device` picks an iPad.
+3. A screen's own steps are written for the Mac's driver: the app prints them (`read_app_output`), and you do them.
+
+Piton's own iOS app is in `apps/.build/xcode/Build/Products/Debug-iphonesimulator/Piton.app` after `mise run apps:build`. It opens
+on its Connection page, with no daemon to reach.
+
+- **Typing** connects a hardware keyboard, which hides the on-screen one. To check that one, press its keys.
+- **An app there reads no files of the Mac's,** the checkout included: bundle what a screen needs. Piton Screens bundles the
+  protocol fixtures.
+- **Changing the native helpers** (`simulator/native/`): no test runs them. Check by hand what they do: open an app, press, type,
+  drag, end the run, and kill pi, then see that `$TMPDIR/piton-simulators` is empty.
 
 ### Measuring the conversation
 

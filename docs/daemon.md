@@ -1390,6 +1390,24 @@ silence = [
 A path or a host takes a `"deny"` in its table instead. Presets add `silence` entries of their own; `piton sandbox
 show` lists them all with their source. The apps' settings don't list `silence`: edit it in the file.
 
+### iOS apps in a Simulator
+
+An agent can open an iOS app in a Simulator, look at it, use it, and read its output, with tools of Piton's own (`open_ios_app`,
+`view_app`, and the others). Your tool permissions apply to them as to any tool.
+
+- **What it needs:** Xcode with an iOS Simulator. Without one, the agent is told what's missing.
+- **A Simulator of its own:** each session has one, apart from yours and from other sessions'. It shuts down when the agent's run
+  ends and is deleted with the session. It takes about 1 GB in the temporary folder meanwhile.
+- **The sandbox:** nothing is asked in `standard` and `yolo`. `strict` closes the Simulator's service; to open it, add
+  `"com.apple.CoreSimulator.*" = "allow"` to `[sandbox.macos.services]`. That entry hasn't been tried under `strict`, which may need
+  more.
+- **What the app may reach:** macOS runs a Simulator's apps outside the session's sandbox. Piton gives each app it opens one of its
+  own: it can't read your home folder, other volumes, or temporary files, write outside its Simulator, connect to other programs'
+  sockets, or launch Mac apps. It has the network only when the session may connect
+  anywhere, and listens on TCP only when the session may.
+- **A limit:** a command that uses Apple's `simctl` itself can start an app without that sandbox, with your access to files. To close
+  that, set `"com.apple.CoreSimulator.*" = "deny"` in `[sandbox.macos.services]`, which also turns these tools off.
+
 ### The network gate
 
 When the network is filtered (`"*"` not allowed, or a named-host entry the sandbox can't enforce, above), each session

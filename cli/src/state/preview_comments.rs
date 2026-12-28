@@ -369,7 +369,11 @@ mod tests {
                 width: 1440.0,
                 height: 900.0,
             },
-            target: Target::Position { x: 1.0, y: 2.0 },
+            target: Target::Position {
+                on: crate::target::Surface::Page,
+                x: 1.0,
+                y: 2.0,
+            },
             text: text.into(),
             picture: Vec::new(),
         }

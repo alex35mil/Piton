@@ -58,8 +58,12 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   PNGs, in the sandbox, with nothing shown. Draw each screen the change touches, in every state and layout it affects,
   light and dark, open the PNGs with the read tool, and fix what's wrong. When the change concerns focus, keys, clicks, or
   a menu, do them (`--do`) and check the focus it reports too. A state no screen has gets one in
-  `apps/packages/PitonRender/Sources/Screens/`. The PR says what was looked at, and what a picture can't show (iOS's own
+  `apps/packages/PitonScreens/Sources/Screens/`. The PR says what was looked at, and what a picture can't show (iOS's own
   code, blurs) and so wasn't (`docs/development.md`, "Seeing and driving the UI").
+- For what a render on the Mac can't show (touch, the on-screen keyboard, iOS text selection, UIKit rows, sheets), and only for
+  that, use an iOS Simulator through `open_ios_app` and the other app tools, never `simctl` scripts or a throwaway app of your
+  own: `mise run apps:screens` builds the prepared screens as an iOS app, and `mise run apps:build` Piton's own
+  (`docs/development.md`, "In an iOS Simulator").
 - `apps:bench` (`piton-bench`) takes over the user's screen while it runs: its window stays in front and receives the
   scroll and key events it sends. Run it only for a reason you can name: a Task's before and after measurements, a
   regression it showed that needs finding or a fix that needs confirming (bisecting commits, checking a fix), or the

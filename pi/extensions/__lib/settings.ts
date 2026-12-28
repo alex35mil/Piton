@@ -432,7 +432,7 @@ export function runPitonSync(args: string[], command: string): string {
 }
 
 /** {@link runPitonSync} without blocking: the same limit, the same failures. */
-function runPitonAsync(args: string[], command: string): Promise<string> {
+export function runPitonAsync(args: string[], command: string): Promise<string> {
     return new Promise((resolve, reject) => {
         execFile(
             pitonBinary(),
