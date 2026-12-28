@@ -15,10 +15,10 @@ use crate::{
             grants::{GrantEntry, GrantFilter, Grants},
             key::Location,
             level::{Chain, Level, LevelKind},
-            paths::{FilePair, Paths, Sharing},
+            paths::{FilePair, PITON_DIR, Paths, Sharing},
             tables::{
-                BranchesTable, ChatsTable, Merge, ModelsTable, Origin, PermissionSettings, RoleTable, RulesTable,
-                SandboxSettings, SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrustTable,
+                AppRunsTable, BranchesTable, ChatsTable, Merge, ModelsTable, Origin, PermissionSettings, RoleTable,
+                RulesTable, SandboxSettings, SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrustTable,
                 WebSearchTable, WorkersTable, Workflows, WorkflowsTable,
                 bash::{self, BashTable},
                 forge::ForgeProvider,
@@ -99,6 +99,9 @@ pub struct Resolved {
     pub working_cap: Section<WorkingCap>,
     #[serde(serialize_with = "section")]
     pub chats: Section<ChatsTable>,
+    /// `[app_runs]`, each run whole.
+    #[serde(serialize_with = "section")]
+    pub app_runs: Section<AppRunsTable>,
     /// Every level's servers.
     #[serde(serialize_with = "section")]
     pub mcp: Section<ResolvedMcp>,
@@ -150,7 +153,7 @@ impl Resolved {
     }
 
     /// Every part's name, for messages.
-    pub const PARTS: [&'static str; 18] = [
+    pub const PARTS: [&'static str; 19] = [
         "sandbox",
         "workers",
         "tools",
@@ -162,6 +165,7 @@ impl Resolved {
         "models",
         "sessions",
         "chats",
+        "app_runs",
         "mcp",
         "mcp_global",
         "policies",
@@ -187,6 +191,7 @@ impl Resolved {
             // Its error is `sessions`'.
             working_cap: _,
             chats,
+            app_runs,
             mcp,
             mcp_global,
             policies,
@@ -216,6 +221,7 @@ impl Resolved {
             ("models", models.as_ref().err()),
             ("sessions", sessions.as_ref().err()),
             ("chats", chats.as_ref().err()),
+            ("app_runs", app_runs.as_ref().err()),
             ("mcp", mcp.as_ref().err()),
             ("mcp_global", mcp_global.as_ref().err()),
             ("policies", policies.as_ref().err()),
@@ -826,6 +832,15 @@ fn read_chain(
         working_cap: docs.working_cap(),
         sessions,
         chats: docs.merged(Table::Chats),
+        app_runs: docs
+            .merged::<AppRunsTable>(Table::AppRuns)
+            .and_then(|table| match table.definitions() {
+                Ok(_) => Ok(table),
+                Err(issue) => Err(ConfigError::invalid(
+                    chain.source.join(PITON_DIR),
+                    format!("{}: {}", issue.key, issue.reason),
+                )),
+            }),
         mcp,
         mcp_global,
         policies,

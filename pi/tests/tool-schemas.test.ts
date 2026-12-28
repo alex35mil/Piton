@@ -5,6 +5,7 @@ import { describe, it } from "node:test"
 import { createEventBus, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
 
+import { APP_RUN_TOOLS, registerAppRunTools } from "../extensions/app-runs/index.ts"
 import { registerChat } from "../extensions/chat/index.ts"
 import { ASK_TOOL, PICK_VARIANT_TOOL } from "../extensions/__lib/form.ts"
 import { OPEN_IOS_APP_TOOL } from "../extensions/app-control/simulator/open.ts"
@@ -53,6 +54,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerStopProcessTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerShowMockupTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerPickVariantTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerAppRunTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerAskTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserRequestTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     appControl(pi, "darwin")
@@ -119,6 +121,7 @@ describe("every registered tool's schema", () => {
             PICK_VARIANT_TOOL,
             OPEN_IOS_APP_TOOL,
             ...APP_TOOLS,
+            ...APP_RUN_TOOLS,
         ])
             assert.ok(names.includes(name), name)
     })

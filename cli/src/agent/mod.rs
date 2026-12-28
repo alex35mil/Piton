@@ -28,6 +28,7 @@
 //! - [`failed_starts`]: an agent retries the failed start of a session it started or manages.
 //! - [`messages`]: a message an agent sends to its parent or a child, or its answer to a question it got.
 //! - [`user_request`]: why the session's agent or workflow stops for the user.
+//! - [`app_runs`]: the session's app runs: starting one, its output, and reloading, resetting, or stopping it.
 //! - [`form`]: a form the agent or other code in pi's process asks the user to fill in, and its typed answer.
 //! - [`previews`]: what the agent shows the user, for them to open.
 //! - [`preview_picks`]: the agent needs one of its variants picked.
@@ -35,6 +36,7 @@
 //!   by the user as a protected write.
 
 pub mod answer;
+pub mod app_runs;
 pub mod approval;
 pub mod block;
 mod channel;

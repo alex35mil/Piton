@@ -71,12 +71,12 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   can answer. Each run measures only the phases the reason concerns (`--phase`). Don't ask or wait for the user: say in
   one line why it runs, that it's taking the screen, and for how long, then run it (`docs/development.md`, "Measuring
   the conversation").
-- To run or show a branch's app, use the dev instance, never `cli:install` or `apps:mac`: `mise run dev` runs the
-  checkout's daemon and Piton Dev beside the installed Piton and ends no session of it. Asked to run it, do it all: write
-  a seed for the change in the worker's `.piton/.local/`, check it with `cli/target/debug/piton dev check <seed>`, then ask
-  for one host run of `mise run dev --seed <seed>` (and of `dev:iphone` or `dev:ipad` when a change to the app should be
-  seen there). The user approves that run and types no commands
-  (`docs/development.md`, "Testing a branch beside your Piton").
+- To run or show a branch's app, use the dev instance, never `cli:install` or `apps:mac`: it runs the checkout's daemon
+  and Piton Dev beside the installed Piton and ends no session of it. Asked to run it, do it all: write a seed for the
+  change in the worker's `.piton/.local/`, check it with `cli/target/debug/piton dev check <seed>`, then call
+  `start_app_run` with `dev` and the seed (without that tool, ask for one host run of `mise run dev --seed <seed>`), and ask
+  for a host run of `dev:iphone` or `dev:ipad` when a change to the app should be seen there. The user approves the run and
+  types no commands (`docs/development.md`, "Testing a branch beside your Piton").
 - `apps/Piton.xcodeproj` and `apps/*/*Info.plist` are generated from `apps/project.yml` by XcodeGen. Never edit or
   commit them; Info.plist keys go in the target's `info.properties`.
 - Piton must not change how pi works: the daemon runs `pi --mode rpc` as the user would and never touches pi's

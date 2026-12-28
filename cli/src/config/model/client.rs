@@ -274,7 +274,7 @@ pub struct ClientFile {
 /// [workspace.explorer]
 /// diff_layout = "inline"          # auto, side_by_side, inline; unset: auto
 /// [workspace.widgets]
-/// shown = [{ name = "work", extended = true }, "diff", "limits"]   # unset: all five, none extended
+/// shown = [{ name = "work", extended = true }, "diff", "limits"]   # unset: all six, none extended
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -343,7 +343,7 @@ impl ExplorerGroup {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WidgetsGroup {
-    /// The widgets a session shows, in display order. Unset: all five, none extended.
+    /// The widgets a session shows, in display order. Unset: all six, none extended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<PerDevice<SessionWidgets>>,
 }
@@ -381,6 +381,8 @@ impl<'de> Deserialize<'de> for SessionWidgets {
 pub enum SessionWidget {
     /// The work item, its plan, pull requests, and branch.
     Work { extended: bool },
+    /// The project's apps the session runs, with what the user does to each: one form only.
+    AppRuns,
     /// What the checkout changes against its base.
     Diff { extended: bool },
     /// The context window's use and the session's totals.
@@ -392,11 +394,12 @@ pub enum SessionWidget {
 }
 
 impl SessionWidget {
-    pub const NAMES: [&'static str; 5] = ["work", "diff", "context", "limits", "environment"];
+    pub const NAMES: [&'static str; 6] = ["work", "app_runs", "diff", "context", "limits", "environment"];
 
     /// Every widget as Settings offers it, in the apps' order.
-    pub const CHOICES: [WidgetChoice; 5] = [
+    pub const CHOICES: [WidgetChoice; 6] = [
         WidgetChoice::new("work", "The tracker item, its plan, and its pull requests", true),
+        WidgetChoice::new("app_runs", "The project's apps the session runs", false),
         WidgetChoice::new("diff", "What the checkout changes against its base", true),
         WidgetChoice::new("context", "How full the context window is", true),
         WidgetChoice::new("limits", "The account's 5-hour and weekly limits", false),
@@ -406,6 +409,7 @@ impl SessionWidget {
     pub fn name(self) -> &'static str {
         match self {
             SessionWidget::Work { .. } => "work",
+            SessionWidget::AppRuns => "app_runs",
             SessionWidget::Diff { .. } => "diff",
             SessionWidget::Context { .. } => "context",
             SessionWidget::Limits => "limits",
@@ -439,7 +443,7 @@ impl schemars::JsonSchema for SessionWidgets {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "array",
-            "description": "The session's widgets in display order, each at most once: `work` (the item, its plan, pull requests, and branch), `diff` (what the checkout changes against its base), `context` (the context window and the session's totals), `limits` (the account's 5-hour and weekly limits), `environment` (sandbox or host, clients, fnox). Each is its name, or `{ name, extended = true }` to start it extended (every widget but `limits`).",
+            "description": "The session's widgets in display order, each at most once: `work` (the item, its plan, pull requests, and branch), `app_runs` (the project's apps the session runs), `diff` (what the checkout changes against its base), `context` (the context window and the session's totals), `limits` (the account's 5-hour and weekly limits), `environment` (sandbox or host, clients, fnox). Each is its name, or `{ name, extended = true }` to start it extended (every widget but `limits` and `app_runs`).",
             "items": {
                 "oneOf": [
                     { "type": "string", "enum": SessionWidget::NAMES },
@@ -460,7 +464,9 @@ impl schemars::JsonSchema for SessionWidgets {
                         "type": "object",
                         "additionalProperties": false,
                         "required": ["name"],
-                        "properties": { "name": { "const": "limits", "description": "The widget." } }
+                        "properties": {
+                            "name": { "type": "string", "enum": ["limits", "app_runs"], "description": "The widget." }
+                        }
                     }
                 ]
             }
@@ -490,6 +496,7 @@ enum WidgetTable {
         #[serde(default)]
         extended: bool,
     },
+    AppRuns {},
     Diff {
         #[serde(default)]
         extended: bool,
@@ -509,6 +516,7 @@ impl From<WidgetTable> for SessionWidget {
     fn from(table: WidgetTable) -> Self {
         match table {
             WidgetTable::Work { extended } => SessionWidget::Work { extended },
+            WidgetTable::AppRuns {} => SessionWidget::AppRuns,
             WidgetTable::Diff { extended } => SessionWidget::Diff { extended },
             WidgetTable::Context { extended } => SessionWidget::Context { extended },
             WidgetTable::Limits {} => SessionWidget::Limits,
@@ -558,6 +566,7 @@ impl Serialize for SessionWidget {
                 map.end()
             }
             SessionWidget::Work { extended: false }
+            | SessionWidget::AppRuns
             | SessionWidget::Diff { extended: false }
             | SessionWidget::Context { extended: false }
             | SessionWidget::Limits

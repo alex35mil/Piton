@@ -1,6 +1,7 @@
 //! The task that runs one pi: it owns pi's stdin and stdout and drives the session's models (questions, commands,
 //! the network gate, lifts, the view). Its handlers are split by job, one child module each.
 
+mod app_runs;
 mod asking;
 mod attention;
 mod bash_runs;
@@ -152,9 +153,10 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
     });
 
     let session_tag = spec.policy.as_ref().map(|p| p.tag.clone()).unwrap_or_default();
+    let shell = crate::agent::PiShell::read(&spec.env, &config.paths.home, &spec.workspace.path);
     let commands = spec.commands.map(|policies| commands::Commands {
         policies,
-        shell: crate::agent::PiShell::read(&spec.env, &config.paths.home, &spec.workspace.path),
+        shell: shell.clone(),
         env: spec.env.clone(),
         source: spec.source.clone(),
         checkout: spec.checkout.clone(),
@@ -183,6 +185,9 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         worker_deletes_allowed: false,
         approved: std::collections::HashSet::new(),
         source: spec.source,
+        shell,
+        env: spec.env,
+        app_run_logs: HashMap::new(),
         commands,
         calls: commands::Calls::new(&session_tag),
         process: commands::ProcessBlocks::default(),
@@ -320,6 +325,11 @@ struct SessionTask {
     approved: std::collections::HashSet<String>,
     /// The project's source checkout: where "this project" saves.
     source: PathBuf,
+    /// pi's shell and the launch environment, which the session's app runs get too.
+    shell: crate::agent::PiShell,
+    env: launch::Env,
+    /// Each app run's output, by its sandbox's tag: where what the sandbox blocked for it is said.
+    app_run_logs: HashMap<String, Arc<crate::app_runs::Logs>>,
     /// What approved commands run with: sandboxed sessions only.
     commands: Option<commands::Commands>,
     /// The bash calls pi is running, and whose sandbox each tag is.
@@ -532,7 +542,10 @@ impl SessionTask {
         let keep = self.stderr_tail.len().saturating_sub(STDERR_TAIL);
         self.stderr_tail.drain(..keep);
         let key = lock(&self.shared).key;
-        // Before anyone hears the session ended: a worker deleted right after has nothing running in it.
+        // Before anyone hears the session ended: a worker deleted right after has nothing running in it. The app runs
+        // first, by their own `stop`.
+        let ending = (self.hooks.ending)(key);
+        self.stop_waiters.extend(while_ending(ending, &mut rx).await);
         self.processes.end_session(key).await;
 
         let forced = matches!(
@@ -730,6 +743,11 @@ impl SessionTask {
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
             SessionCmd::StartQuestion { asked } => self.enqueue(Ask::SessionStart(asked)),
             SessionCmd::SourceUpdateQuestion { asked } => self.enqueue(Ask::SourceUpdate(asked)),
+            SessionCmd::AppRunQuestion { asked } => self.enqueue(Ask::AppRun(asked)),
+            SessionCmd::AppRunPlace { host, logs, reply } => {
+                let _ = reply.send(self.app_run_place(host, logs));
+            }
+            SessionCmd::AppRuns(runs) => self.app_runs_changed(runs),
             SessionCmd::Approve { request, reply } => self.approval(request, reply),
             SessionCmd::Save { request, reply } => self.save(request, reply),
             SessionCmd::Told { call, reply } => {
@@ -889,9 +907,69 @@ fn command_type(command: &Map<String, Value>) -> String {
         .to_string()
 }
 
+/// Waits for `ending`, what the daemon ends with the session, and answers what's asked of the session meanwhile: a stop
+/// waits for the end like the others (returned), and nothing else happens any more. Left unread, a request `ending` itself
+/// waits on, such as a starting app run's, would hold both up for good.
+async fn while_ending(
+    ending: impl Future<Output = ()>,
+    rx: &mut mpsc::UnboundedReceiver<SessionCmd>,
+) -> Vec<oneshot::Sender<StopOutcome>> {
+    tokio::pin!(ending);
+    let mut stops = Vec::new();
+    let mut open = true;
+    loop {
+        tokio::select! {
+            () = &mut ending => return stops,
+            cmd = rx.recv(), if open => match cmd {
+                Some(SessionCmd::Stop { done, .. }) => stops.extend(done),
+                // Dropped, which tells whoever waits for its answer that the session ended.
+                Some(_) => {}
+                None => open = false,
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An app run that starts as its session ends asks where to run: it hears the session ended, so the end that waits for
+    /// that run goes on. A stop asked meanwhile isn't answered before the end.
+    #[tokio::test]
+    async fn a_session_that_ends_answers_what_is_still_asked() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (reply, place) = oneshot::channel();
+        let logs = Arc::default();
+        assert!(
+            tx.send(SessionCmd::AppRunPlace {
+                host: false,
+                logs,
+                reply
+            })
+            .is_ok()
+        );
+        let (done, mut stopped) = oneshot::channel();
+        let reason = StopReason::Requested;
+        assert!(
+            tx.send(SessionCmd::Stop {
+                reason,
+                done: Some(done)
+            })
+            .is_ok()
+        );
+        let ending = async { assert!(place.await.is_err(), "no place any more") };
+        let stops = tokio::time::timeout(Duration::from_secs(5), while_ending(ending, &mut rx))
+            .await
+            .expect("it ends");
+        // The two race: a stop not taken yet is still in the channel, and waits until that's dropped.
+        assert!(
+            stopped
+                .try_recv()
+                .is_err_and(|e| e == oneshot::error::TryRecvError::Empty)
+        );
+        drop(stops);
+    }
 
     /// Temp is shared with host processes, as written and real; pi's own `$TMPDIR` too.
     #[test]

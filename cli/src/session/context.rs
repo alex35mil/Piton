@@ -17,6 +17,9 @@ pub struct SessionContext {
     pub context: Option<ContextUse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limits: Option<LimitsUse>,
+    /// The session's app runs, oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub app_runs: Vec<crate::app_runs::ShownAppRun>,
     pub environment: Environment,
     /// Unix ms of the newest live read that confirmed the current item's kept Status, Phase, or its pull requests'
     /// state; absent while only workflow tools reported them.
@@ -326,6 +329,7 @@ pub struct Parts {
     pub facts: Facts,
     pub stats: Option<ContextUse>,
     pub limits: Option<LimitsUse>,
+    pub app_runs: Vec<crate::app_runs::ShownAppRun>,
     pub environment: Environment,
 }
 
@@ -336,6 +340,7 @@ impl Parts {
             diff: self.facts.diff.clone(),
             context: self.stats.clone(),
             limits: self.limits.clone(),
+            app_runs: self.app_runs.clone(),
             environment: self.environment.clone(),
             checked_at: self.facts.checked_at,
             problems: self.facts.problems.clone(),

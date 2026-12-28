@@ -160,7 +160,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
      PRIMARY KEY (preview, number), UNIQUE (preview, key)); \
      CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with); \
      ALTER TABLE previews ADD COLUMN changes INTEGER NOT NULL DEFAULT 0;",
-    // 29: a comment's target says what it's on (`crate::target`): every one so far is on a page.
+    // 29: the app runs (`state/app_runs.rs`): the live ones, each with what it was started with (JSON `app_runs::Spec`)
+    // and its processes (JSON, each by its pid and when it started, Unix microseconds); and the runs the user always
+    // allows on the host, each with exactly the definition they saw (JSON `AppRunDefinition`).
+    "CREATE TABLE app_runs (id TEXT PRIMARY KEY, spec TEXT NOT NULL, processes TEXT NOT NULL); \
+     CREATE TABLE app_run_host_answers (source TEXT NOT NULL, name TEXT NOT NULL, definition TEXT NOT NULL, \
+     PRIMARY KEY (source, name));",
+    // 30: a comment's target says what it's on (`crate::target`): every one so far is on a page.
     "UPDATE preview_comments SET target = json_set(target, '$.on', 'page');",
 ];
 
@@ -534,14 +540,14 @@ mod tests {
         assert_eq!(sessions[0].started_by, crate::session::StartedBy::User);
     }
 
-    /// A database at version 28 with comments on a page: each target says it's on one.
+    /// A database at version 29 with comments on a page: each target says it's on one.
     #[test]
-    fn migrates_version_28_targets_to_what_they_are_on() {
+    fn migrates_version_29_targets_to_what_they_are_on() {
         let dir = tempfile::tempdir().unwrap();
         let path = db(&dir);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let conn = Connection::open(&path).unwrap();
-        for migration in &MIGRATIONS[..28] {
+        for migration in &MIGRATIONS[..29] {
             conn.execute_batch(migration).unwrap();
         }
         conn.execute_batch(
@@ -552,7 +558,7 @@ mod tests {
              \"bounds\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0}}', 't', 1);",
         )
         .unwrap();
-        conn.pragma_update(None, "user_version", 28).unwrap();
+        conn.pragma_update(None, "user_version", 29).unwrap();
         drop(conn);
 
         let state = State::open(&path).unwrap();

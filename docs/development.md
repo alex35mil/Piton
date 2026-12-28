@@ -171,7 +171,8 @@ daemon isn't restarted and its sessions keep running. `mise run dev:stop` quits 
 - **What it can't reach:** the apps start sessions only in the instance's own projects, and every sandbox closes both
   daemons' state folders.
 - **It never starts by itself:** the daemon is a plain process, not a login item. It runs until `mise run dev:stop`, a
-  logout, or a restart; quitting Piton Dev leaves it running for the phone and the iPad.
+  logout, or a restart; quitting Piton Dev leaves it running for the phone and the iPad. `dev:stop` builds nothing, so it
+  works while the checkout doesn't compile. Started by an agent, it also ends with the agent's session.
 - **The Mac's role:** Piton Dev opens as its daemon's host. `--onboarding` opens it as on a Mac never set up. Settings ›
   Connection changes the role until it quits. As a client it needs another Mac's Piton (port 7357, set under Host
   Address): a daemon refuses connections from its own Mac, so with this Mac's address it only keeps reconnecting, which
@@ -235,10 +236,13 @@ live = "ask"                                # instead of `turns`: running, with 
 - At most 1,000 sessions, 24 of them live, and 20,000 turns, repeats counted.
 - `cli/target/debug/piton dev check <seed>` checks a seed without starting anything, in a sandbox too.
 
-**For agents.** Asked to run the dev app, do all of it: write the seed for the change, check it in the sandbox, then
-ask for one host run of `mise run dev --seed <path>` (the bash tool's `rerun`, runtime `host`, up front: the task is
-host-only). An agent can't `open` Piton Dev itself: Piton refuses to open an app from a folder a sandbox can write to, and
-sees only the command it's given, not what the task runs. Say what to look at in the app. Run `mise run dev:stop` the same way when the user is done.
+**For agents.** The dev instance is this project's app run `dev` (`[app_runs.dev]` in `.piton/config.toml`,
+[App runs](daemon.md#app-runs)). Asked to run the dev app, do all of it: write the seed for the change, check it in the
+sandbox, then call `start_app_run` with `dev` and the seed's path. Piton asks the user, says who holds the instance when
+another session does, and returns once Piton Dev is open or the build failed. Say what to look at in the app, and call
+`stop_app_run` when the user is done; it ends with the session anyway. Never run `mise run dev` with bash: the daemon
+wouldn't know about it. A session without these tools (an installed Piton older than this) asks for one host run of
+`mise run dev --seed <path>` instead.
 
 ## Apps
 

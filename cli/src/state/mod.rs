@@ -16,6 +16,7 @@
 //! - [`flags`]: the sessions the user flagged.
 //! - [`previews`]: what sessions' agents showed the user.
 //! - [`preview_comments`]: the user's comments on it.
+//! - [`app_runs`]: the app runs that run, and the ones the user always allows on the host.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
@@ -24,8 +25,10 @@
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`, and
 //! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
-//! (`crate::processes`), and `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`).
+//! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `app_runs` and
+//! `app_run_host_answers` (`crate::app_runs`).
 
+mod app_runs;
 mod chats;
 mod db;
 mod devices;
@@ -45,6 +48,7 @@ mod workers;
 use std::path::PathBuf;
 
 pub use self::{
+    app_runs::KeptAppRun,
     chats::Hit,
     db::{Decision, FILE, State, TrustRecord},
     devices::NotifiedDevice,

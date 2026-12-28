@@ -1,4 +1,5 @@
 mod agent;
+mod app_runs;
 mod apps;
 mod chat;
 mod code;
