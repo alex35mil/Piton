@@ -40,11 +40,38 @@ export function quotedPastes(text: string, templates: readonly string[]): string
  * a word's start. The word goes in the other quotes, which pi takes off again.
  */
 function withoutOpenQuotes(text: string): string {
-    return text.replace(/(?<=^|\s)(?:"(?:\\"|[^"])*"\S*|'(?:\\'|[^'])*'\S*|(["'])\S*)/g, (word, open?: string) => {
-        if (open === undefined) return word
-        const other = open === '"' ? "'" : '"'
-        return other + word.replaceAll(other, `\\${other}`) + other
-    })
+    let result = ""
+    let at = 0
+    while (at < text.length) {
+        // The spaces before a word, and where the word ends: past its quotes, spaces and all.
+        const start = at + /^\s*/.exec(text.slice(at))![0].length
+        const quote = /["']/.test(text.charAt(start)) ? text.charAt(start) : undefined
+        const closed = quote === undefined ? start : closing(text, start)
+        const word = /^\S*/.exec(text.slice(closed ?? start))![0]
+        const end = (closed ?? start) + word.length
+        result += text.slice(at, start)
+        result += quote !== undefined && closed === undefined ? requoted(word, quote) : text.slice(start, end)
+        at = end
+    }
+    return result
+}
+
+/** Where the quote at `start` closes, as pi reads it: a backslash before that quote keeps it as text. */
+function closing(text: string, start: number): number | undefined {
+    const quote = text.charAt(start)
+    for (let at = start + 1; at < text.length; at++) {
+        if (text[at] === "\\" && text[at + 1] === quote) at++
+        else if (text[at] === quote) return at
+    }
+    return undefined
+}
+
+/** `word`, which starts with `quote`, in the other quotes. */
+function requoted(word: string, quote: string): string {
+    const other = quote === '"' ? "'" : '"'
+    // Before the closing quote a backslash would keep it as text: those at the end stay outside.
+    const inside = word.replace(/\\+$/, "")
+    return other + inside.replaceAll(other, `\\${other}`) + other + word.slice(inside.length)
 }
 
 /**

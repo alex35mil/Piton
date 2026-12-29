@@ -62,11 +62,32 @@ describe("pasted blocks", () => {
             `a "closed one" and 'an open`,
             `both "'odd`,
             "it's fine",
+            'why is "\\" not escaped',
+            "nor '\\' here",
+            'the path "C:\\temp\\" is wrong',
+            "ends 'in\\",
         ]) {
             const text = `/review ${typed}\n${block}\nthen '${block}`
             const expanded = await expand(quotedPastes(text, ["review"]) ?? "", "$ARGUMENTS")
             assert.ok(expanded.includes(`\n${block}\n`), expanded)
             assert.ok(expanded.startsWith(typed.replaceAll('"closed one"', "closed one")), expanded)
+        }
+    })
+
+    it("stay whole after anything typed", async () => {
+        const block = '```text pasted\na \'b  c\\" d"\n\n  e\\\n```'
+        // Every text of up to five of these: what opens, closes, and escapes a quote, and what's between.
+        const pieces = ['"', "'", "\\", " ", "x"]
+        let typed = [""]
+        for (let length = 1; length <= 5; length++) {
+            typed = typed.flatMap((text) => pieces.map((piece) => text + piece))
+            for (const text of typed) {
+                const expanded = await expand(
+                    quotedPastes(`/review ${text}\n${block}\nend`, ["review"]) ?? "",
+                    "$ARGUMENTS",
+                )
+                assert.ok(expanded.endsWith(`\n${block}\n end`), `${JSON.stringify(text)}: ${expanded}`)
+            }
         }
     })
 
