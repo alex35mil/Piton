@@ -10,6 +10,8 @@ use std::{
 
 use serde_json::Value;
 
+use crate::session::message_text::MessageText;
+
 /// Where pi keeps the sessions of `workspace` (canonical): `PI_CODING_AGENT_SESSION_DIR` in `env`, else the `sessionDir`
 /// setting (the project's `.pi/settings.json` when pi trusts the project, then the agent directory's `settings.json`),
 /// else `<agent dir>/sessions/--<path>--/`. Returns the folder and whether it's shared by several workspaces (a custom
@@ -258,7 +260,8 @@ pub fn selection(file: &Path) -> crate::pi::models::MainModel {
     found
 }
 
-/// The first non-empty line of a message's content (a string, or text blocks), at most 80 characters.
+/// The first non-empty line of a message's content (a string, or text blocks), its references as their chips read, at most 80
+/// characters.
 fn first_line(content: &Value) -> Option<String> {
     let text = match content {
         Value::String(text) => text.clone(),
@@ -271,15 +274,22 @@ fn first_line(content: &Value) -> Option<String> {
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => return None,
     };
     let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = MessageText::read(line).shown();
     Some(match line.chars().count() > 80 {
         true => format!("{}…", line.chars().take(79).collect::<String>()),
-        false => line.to_string(),
+        false => line,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_line_names_a_file_as_its_chip_does() {
+        let content = serde_json::json!([{"type": "text", "text": "\nFix [file: cli/src/session/queue.rs]\nnow"}]);
+        assert_eq!(first_line(&content).as_deref(), Some("Fix session/queue.rs"));
+    }
 
     #[test]
     fn the_default_folder_is_pi_s() {
