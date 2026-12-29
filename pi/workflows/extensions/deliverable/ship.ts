@@ -134,11 +134,11 @@ export async function shipTask(
     switch (prDelivery(status)) {
         case "part": {
             steps.push({ tool: "record_task_part", arguments: { entityDir: input.entityDir, evidence } })
-            // In Progress, and done until the user says what's next: another part, or the Task is finished.
+            // In Progress, and ready until the user says what's next: another part, or the Task is finished.
             const board = await boardStatus(cwd, input.entityDir, "inProgress", tools)
             steps.push(...board.next, sourceUpdateStep(delivery.target))
             return {
-                ...(await reportStage(directory, { stage: "done" })),
+                ...(await reportStage(directory, { stage: "ready" })),
                 ...(await board.report()),
                 state: "ready",
                 next: steps,

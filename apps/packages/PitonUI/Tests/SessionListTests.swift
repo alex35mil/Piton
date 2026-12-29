@@ -46,7 +46,8 @@
             for status in [SessionStatus.working, .idle] {
                 #expect(try label(status, .planning) == "Planning")
                 #expect(try label(status, .working) == "Working")
-                #expect(try label(status, .done) == "Done")
+                #expect(try label(status, .ready) == "Ready")
+                #expect(try label(status, .shipped) == "Shipped")
             }
             #expect(try label(.needsInput, .planning) == "Needs input")
             #expect(try label(.stopping, .working) == "Stopping")

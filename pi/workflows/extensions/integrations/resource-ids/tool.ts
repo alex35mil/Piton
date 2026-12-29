@@ -157,7 +157,7 @@ export function registerResourceIds(pi: ExtensionAPI, memo: OperationResourceIds
                         ...(isResourceIdsKind(resourceIds, "github-pull-request")
                             ? {
                                   issueLink: await linkIssue(ctx, entityDir, resourceIds),
-                                  ...(await reportStage(context.directory, { stage: "done" })),
+                                  ...(await reportStage(context.directory, { stage: "ready" })),
                               }
                             : {}),
                     }

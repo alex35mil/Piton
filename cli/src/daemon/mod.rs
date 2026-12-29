@@ -1021,7 +1021,7 @@ impl Daemon {
         );
         lock(&self.limits).launched(key, limits_scopes);
         lock(&self.sessions).insert(key, handle.clone());
-        self.compare_done(key, stages::Compared::Launched);
+        self.compare_ready(key, stages::Compared::Launched);
         self.tell_survivors(key);
         let _ = self.list_changed.send(());
         // Keep-awake follows live sessions, not only working ones.

@@ -1472,10 +1472,10 @@ describe("workflow integration configuration", () => {
             await write("inReview")
             assert.deepEqual(kept(), {
                 status: { kind: "lifecycle", lifecycle: "in_review" },
-                stage: { stage: "done" },
+                stage: { stage: "ready" },
             })
             await write("inProgress")
-            assert.deepEqual(kept().stage, { stage: "done" }, "set_activity says what an In Progress Task does")
+            assert.deepEqual(kept().stage, { stage: "ready" }, "set_activity says what an In Progress Task does")
             const canceled = await write("canceled")
             assert.deepEqual(kept(), {
                 status: { kind: "lifecycle", lifecycle: "canceled" },
@@ -1592,9 +1592,9 @@ describe("workflow integration configuration", () => {
                 ).details
             // Before a finished final review the work isn't done, and the reply says why; the gate's answer stands.
             const stage = (dir: string) => fakeDaemon.source(cwd).entity(path.join(cwd, dir))?.stage
-            const early = (await inspect(work, "submit")) as { gate: string; notDone?: string }
+            const early = (await inspect(work, "submit")) as { gate: string; notReady?: string }
             assert.equal(early.gate, "awaitApproval")
-            assert.ok(early.notDone)
+            assert.ok(early.notReady)
             assert.deepEqual(stage(work), { stage: "planning" })
             for (const dir of [work, epic]) {
                 const round = path.join(cwd, dir, "reviews", "final-001")
@@ -1605,7 +1605,7 @@ describe("workflow integration configuration", () => {
             await inspect(work, "ship")
             assert.deepEqual(stage(work), { stage: "planning" }, "only submit follows the report")
             await inspect(work, "submit")
-            assert.deepEqual(stage(work), { stage: "done" })
+            assert.deepEqual(stage(work), { stage: "ready" })
             const waits: (UserWait | undefined)[] = []
             setWaitReporter(async (wait) => void waits.push(wait))
             // Today's behavior: both wait, and the user hears it.

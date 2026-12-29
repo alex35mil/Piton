@@ -800,7 +800,7 @@ describe("workflow step tools", () => {
                 const result = await submitTask(f.root, { entityDir: f.entityDir, reads: { issue } }, tools)
                 assert.ok(result.state === "ready", JSON.stringify(result))
                 assert.deepEqual(kept(f), {
-                    stage: { stage: "done" },
+                    stage: { stage: "ready" },
                     status: { kind: "lifecycle", lifecycle: "in_review" },
                 })
                 const [push, create, status] = result.next
@@ -1211,7 +1211,7 @@ describe("workflow step tools", () => {
                     result.next.map((call) => field(call) ?? call.tool),
                     ["record_task_part", { name: "Status", value: "In Progress" }, "update_source_branch"],
                 )
-                assert.deepEqual(kept(f).stage, { stage: "done" }, "until the user says what's next")
+                assert.deepEqual(kept(f).stage, { stage: "ready" }, "until the user says what's next")
                 assert.deepEqual(result.next[0].arguments, { entityDir: f.entityDir, evidence: merged })
             } finally {
                 f.cleanup()

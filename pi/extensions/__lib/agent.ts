@@ -1272,7 +1272,7 @@ export type Lifecycle = "backlog" | "todo" | "in_progress" | "in_review" | "done
 export type StageTarget =
     | { stage: "planning" }
     | { stage: "working" }
-    | { stage: "done" }
+    | { stage: "ready" }
     | { stage: "closed"; outcome: "done" | "canceled" }
 export type PullState = "open" | "draft" | "merged" | "closed"
 

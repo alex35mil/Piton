@@ -4233,7 +4233,7 @@ mod tests {
                 None,
             )
             .map(|entry| SessionEntry {
-                phase: Some(crate::relations::Phase::Done),
+                phase: Some(crate::relations::Phase::Ready),
                 ..entry
             });
             let failed_resume = SessionEntry::of(

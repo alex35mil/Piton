@@ -264,9 +264,9 @@ async function repeatSubmission(
     }
 }
 
-/** Tells piton's daemon the work is submitted, once every check has passed: its result is done, and it's In Review. */
+/** Tells piton's daemon the work is submitted, once every check has passed: its result is ready, and it's In Review. */
 async function reportSubmitted(board: BoardStatus): Promise<KeptStateReport> {
-    return { ...(await reportStage(board.directory, { stage: "done" })), ...(await board.report()) }
+    return { ...(await reportStage(board.directory, { stage: "ready" })), ...(await board.report()) }
 }
 
 /** The PR body, rendered from the completion artifact; undefined when there's none yet. */

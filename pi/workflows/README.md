@@ -94,8 +94,8 @@ The workflow asks you only for clarifications and decisions. It reports everythi
 
 **Phase and Status:**
 
-- Status is the work's place on the tracker. Phase is the state of the agent's work: Planning, Working, or Done. Piton keeps it and shows it on the session's card, and nothing waits on it.
-- Done means the result was reviewed and reported, and the agent stopped. When a later run changes the work, it's Working again until the agent reports the new result. See [Phase](references/phase.md).
+- Status is the work's place on the tracker. Phase is the state of the agent's work: Planning, Working, Ready, or Shipped. Piton keeps it and shows it on the session's card, and nothing waits on it.
+- Ready means the result was reviewed and reported, and the agent stopped. When a later run changes the work, it's Working again until the agent reports the new result. See [Phase](references/phase.md).
 
 **Submitting and shipping:**
 

@@ -207,7 +207,7 @@
       },
       "title": "Fix login",
       "state": "stopped",
-      "phase": "done",
+      "phase": "ready",
       "created_at": 1,
       "updated_at": 2
     },

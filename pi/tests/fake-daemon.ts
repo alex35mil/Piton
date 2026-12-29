@@ -267,7 +267,7 @@ export class FakeSource {
             case "workflow_entity_stage": {
                 const row = this.byDirectory(request.directory)
                 if (!row.shape) throw refuse({ why: "unknown_workflow_entity" })
-                if (row.stage?.stage === "closed" && request.to.stage === "done") throw refuse({ why: "finished" })
+                if (row.stage?.stage === "closed" && request.to.stage === "ready") throw refuse({ why: "finished" })
                 row.stage = structuredClone(request.to)
                 return this.relations(row)
             }

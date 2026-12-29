@@ -322,7 +322,8 @@ extension WorkPhase {
         switch self {
         case .planning: "Planning"
         case .working: "Working"
-        case .done: "Done"
+        case .ready: "Ready"
+        case .shipped: "Shipped"
         }
     }
 }

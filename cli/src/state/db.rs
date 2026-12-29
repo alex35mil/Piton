@@ -180,7 +180,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
          WHEN json_extract(i.status, '$.value.lifecycle') = 'canceled' THEN '{\"stage\":\"closed\",\"outcome\":\"canceled\"}' \
          WHEN json_extract(i.status, '$.value.lifecycle') = 'in_review' \
            OR json_extract(i.phase, '$.value') = 'self_review' \
-           THEN '{\"stage\":\"done\",\"content\":{\"kind\":\"unread\"}}' \
+           THEN '{\"stage\":\"ready\",\"content\":{\"kind\":\"unread\"}}' \
          WHEN json_extract(i.phase, '$.value') = 'execution' THEN '{\"stage\":\"working\"}' \
          WHEN json_extract(i.phase, '$.value') = 'planning' THEN '{\"stage\":\"planning\"}' \
        END FROM tracker_items i WHERE i.id = workflow_entities.tracker_item), \
@@ -741,7 +741,7 @@ mod tests {
     /// its plan was published, and each session works on its latest item's entity.
     #[test]
     fn migrates_version_31_entities_to_their_stage() {
-        use crate::relations::stage::{DoneContent, Outcome, Stage};
+        use crate::relations::stage::{Outcome, ReadyContent, Stage};
         let dir = tempfile::tempdir().unwrap();
         let path = db(&dir);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -749,8 +749,8 @@ mod tests {
         for migration in &MIGRATIONS[..31] {
             conn.execute_batch(migration).unwrap();
         }
-        let unread = || Stage::Done {
-            content: DoneContent::Unread,
+        let unread = || Stage::Ready {
+            content: ReadyContent::Unread,
         };
         let closed = |outcome| Stage::Closed { outcome };
         // Its item's lifecycle and Phase as kept (none: never kept), whether its plan was published, and its stage.

@@ -26,7 +26,7 @@ pub enum StageRequest {
     Planning,
     Working,
     /// Its result is reviewed and reported.
-    Done,
+    Ready,
     Closed {
         outcome: Outcome,
     },

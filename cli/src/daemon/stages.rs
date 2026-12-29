@@ -1,5 +1,5 @@
 //! Where workflow entities' work stands (`relations/stage.rs`), as the daemon moves it: a workflow tool's step, a session
-//! that launched, and a run that settled. After Done, a settled run is compared with what the branch would ship then
+//! that launched, and a run that settled. After Ready, a settled run is compared with what the branch would ship then
 //! (`project/shipped.rs`): a run that changed the work puts it back to Working.
 
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -10,12 +10,12 @@ use crate::{
     project::shipped::ShippedContent,
     relations::{
         RelationError, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState, WorkflowEntityView,
-        stage::{DoneContent, Stage, StageEvent},
+        stage::{ReadyContent, Stage, StageEvent},
     },
     session::{SessionKey, SessionStatus},
 };
 
-/// When a session's checkout is compared with what was done.
+/// When a session's checkout is compared with what was reported as ready.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Compared {
     Launched,
@@ -35,7 +35,7 @@ impl Daemon {
             StageRequest::Planning => StageEvent::Planning,
             StageRequest::Working => StageEvent::Working,
             StageRequest::Closed { outcome } => StageEvent::Closed { outcome },
-            StageRequest::Done => {
+            StageRequest::Ready => {
                 let by = WorkflowEntityRef::Directory {
                     directory: directory.to_path_buf(),
                 };
@@ -46,8 +46,8 @@ impl Daemon {
                 };
                 StageEvent::Reported {
                     content: match shipped {
-                        Some(shipped) => DoneContent::Recorded { shipped },
-                        None => DoneContent::Unread,
+                        Some(shipped) => ReadyContent::Recorded { shipped },
+                        None => ReadyContent::Unread,
                     },
                 }
             }
@@ -55,23 +55,23 @@ impl Daemon {
         lock(&self.state).move_stage(source, directory, event)
     }
 
-    /// Session `key` went to `status`: when its run ended, what it did to the work decides whether it's still done.
+    /// Session `key` went to `status`: when its run ended, what it did to the work decides whether it's still ready.
     pub(super) fn stage_status(self: &Arc<Self>, key: SessionKey, status: SessionStatus) {
         match status {
-            SessionStatus::Idle | SessionStatus::Stopping => self.compare_done(key, Compared::Settled),
+            SessionStatus::Idle | SessionStatus::Stopping => self.compare_ready(key, Compared::Settled),
             SessionStatus::Working | SessionStatus::NeedsInput => {}
         }
     }
 
-    /// Compares session `key`'s checkout with what its entity had done, off the async runtime. Only Done work is read.
-    pub(super) fn compare_done(self: &Arc<Self>, key: SessionKey, when: Compared) {
+    /// Compares session `key`'s checkout with what its entity reported as ready, off the async runtime. Only that is read.
+    pub(super) fn compare_ready(self: &Arc<Self>, key: SessionKey, when: Compared) {
         let Some(record) = self.records.get(key) else { return };
         let Some(checkout) = record.workspace() else { return };
         let daemon = self.clone();
         tokio::task::spawn_blocking(move || {
             let kept = lock(&daemon.state).session_stage(key);
             let shape = match kept {
-                Ok(Some((Stage::Done { .. }, shape))) => shape,
+                Ok(Some((Stage::Ready { .. }, shape))) => shape,
                 Ok(Some((Stage::Planning | Stage::Working | Stage::Closed { .. }, _)) | None) => return,
                 Err(e) => return crate::log!("session {key}: can't read its work's stage: {e}"),
             };

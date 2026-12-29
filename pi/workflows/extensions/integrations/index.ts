@@ -570,7 +570,7 @@ export default function (pi: ExtensionAPI): void {
         name: "inspect_delivery_gate",
         label: "inspect_delivery_gate",
         description:
-            "Decide whether submitting or shipping waits for the user's approval, from the session's gates: `awaitApproval` or `continue` (`by: session`). Serves a Task and a parent shipping its umbrella branch, with or without a tracker. With `submit`, after a finished final review, it also marks the work done. Never calls providers.",
+            "Decide whether submitting or shipping waits for the user's approval, from the session's gates: `awaitApproval` or `continue` (`by: session`). Serves a Task and a parent shipping its umbrella branch, with or without a tracker. With `submit`, after a finished final review, it also marks the work ready. Never calls providers.",
         parameters: InspectDeliveryGateSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const input = parse(InspectDeliveryGateValidator, params)
@@ -1233,7 +1233,7 @@ async function lifecycleStage(directory: string, lifecycle: LifecycleState): Pro
         case "inProgress":
             return {}
         case "inReview":
-            return reportStage(directory, { stage: "done" })
+            return reportStage(directory, { stage: "ready" })
         case "done":
         case "canceled":
             return reportStage(directory, { stage: "closed", outcome: lifecycle })
@@ -1247,7 +1247,7 @@ async function lifecycleStage(directory: string, lifecycle: LifecycleState): Pro
 async function deliveryStage(
     directory: string,
     gate: Static<typeof DeliveryGateSchema>,
-): Promise<KeptStateReport & { notDone?: string }> {
+): Promise<KeptStateReport & { notReady?: string }> {
     switch (gate) {
         case "ship":
             return {}
@@ -1256,9 +1256,9 @@ async function deliveryStage(
             switch (cycle.state) {
                 case "none":
                 case "awaitingVerification":
-                    return { notDone: unfinishedCycleReason(cycle, "final") }
+                    return { notReady: unfinishedCycleReason(cycle, "final") }
                 case "finished":
-                    return reportStage(directory, { stage: "done" })
+                    return reportStage(directory, { stage: "ready" })
             }
         }
     }

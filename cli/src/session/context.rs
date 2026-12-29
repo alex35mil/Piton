@@ -396,9 +396,9 @@ mod tests {
             };
             parts.context().work.unwrap().current.unwrap().item.phase
         };
-        let done = || Some(Stage::Closed { outcome: Outcome::Done });
-        assert_eq!(phase(done(), SessionStatus::Idle), Some(Phase::Done));
-        assert_eq!(phase(done(), SessionStatus::Working), Some(Phase::Working));
+        let shipped = || Some(Stage::Closed { outcome: Outcome::Done });
+        assert_eq!(phase(shipped(), SessionStatus::Idle), Some(Phase::Shipped));
+        assert_eq!(phase(shipped(), SessionStatus::Working), Some(Phase::Working));
         assert_eq!(phase(None, SessionStatus::Working), None);
     }
 

@@ -808,8 +808,8 @@ await runTests({
         await phase("working");
         execFileSync("git", ["-C", worker, "switch", "-q", "-c", "local-t"], { stdio: "pipe" });
         writeFileSync(join(worker, "work.txt"), "one\n");
-        await move({ stage: "done" });
-        await phase("done", "reported, and the agent stopped");
+        await move({ stage: "ready" });
+        await phase("ready", "reported, and the agent stopped");
 
         /** Sends `text`, and waits until its run started and settled. */
         let sent = 0;
@@ -823,29 +823,49 @@ await runTests({
         const asking = run("slow 20");
         await phase("working", "while the agent runs");
         await asking;
-        await phase("done", "it only answered");
+        await phase("ready", "it only answered");
         await sleep(500);
-        assert.equal((await listed()).phase, "done", "and stays done once its work was compared");
+        assert.equal((await listed()).phase, "ready", "and stays ready once its work was compared");
         await run(`bash echo two >> ${join(worker, "work.txt")}`);
         await phase("working", "it changed the work");
         await run("slow 5");
         await sleep(500);
         assert.equal((await listed()).phase, "working", "until the result is reported again");
-        await move({ stage: "done" });
-        await phase("done");
+        await move({ stage: "ready" });
+        await phase("ready");
         // Reported while the user reviews the diff (a detached HEAD): read once the branch is back, so an edit still counts.
         const git = (...args) => execFileSync("git", ["-C", worker, ...args], { stdio: "pipe" });
         git("switch", "-q", "--detach");
-        await move({ stage: "done" });
+        await move({ stage: "ready" });
         git("switch", "-q", "local-t");
         await run("slow 5");
         await sleep(500);
-        assert.equal((await listed()).phase, "done", "read when a run settles on the branch");
+        assert.equal((await listed()).phase, "ready", "read when a run settles on the branch");
         await run(`bash echo three >> ${join(worker, "work.txt")}`);
         await phase("working", "the edit after it");
         await move({ stage: "closed", outcome: "canceled" });
         await phase(undefined, "canceled work has none");
-        assert.equal((await move({ stage: "done" })).refusal.why, "finished");
+        assert.equal((await move({ stage: "ready" })).refusal.why, "finished");
+        await move({ stage: "working" });
+        await move({ stage: "closed", outcome: "done" });
+        await phase("shipped");
+
+        // A follow-up Task in the same session: the card is about it from its start, whatever the first one's steps still say.
+        const followUp = join(ctx.source, ".piton/.local/tasks/local-u");
+        await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            start: "new",
+            directory: followUp,
+            owner: { kind: "local", title: "Follow-up" },
+            shape: { kind: "task", branch: { name: "local-u", start: "main", target: "main" } },
+            workflow: { kind: "feature" },
+        });
+        await phase("planning", "the follow-up's");
+        await move({ stage: "closed", outcome: "canceled" });
+        await sleep(300);
+        assert.equal((await listed()).phase, "planning", "the first Task's step isn't the follow-up's");
+        await agentRequest(relay, token, { type: "workflow_entity_stage", directory: followUp, to: { stage: "closed", outcome: "done" } });
+        await phase("shipped", "the follow-up shipped");
         c.close();
     },
 

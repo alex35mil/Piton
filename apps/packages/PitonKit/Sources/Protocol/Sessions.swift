@@ -62,12 +62,14 @@ public enum SessionStatus: String, Codable, Sendable {
     case stopping
 }
 
-/// The state of the agent's work on a workflow entity, as the daemon derives it: done once its result is reviewed and
+/// The state of the agent's work on a workflow entity, as the daemon derives it: ready once its result is reviewed and
 /// reported and the agent stopped. See "Stage and Phase" in docs/design.md.
 public enum WorkPhase: String, Decodable, Sendable, Hashable {
     case planning
     case working
-    case done
+    case ready
+    /// Merged, or a parent completed.
+    case shipped
 }
 
 /// What a session is to the user, decided by the daemon from its checkout: a session (in a worker, for work), a thread
