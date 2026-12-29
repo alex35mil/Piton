@@ -1,12 +1,12 @@
 // End-to-end tests of the `view` protocol (native clients) against real pi with the faux extension.
 // Usage (in cli/): cargo build && node tests/e2e/view.mjs, or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
+import { runCases, startDaemon, withDaemon } from "./cases.mjs";
 import { asParts, liveSession, newSession, piton, pitonArgs, plainOf, testEnv, writeConfig } from "./config.mjs";
 import { answering, picking, said } from "./questions.mjs";
 
@@ -93,8 +93,7 @@ async function settled(c, project, options) {
 /// state folder is its socket's, and the sandbox closes it: it's apart from the projects and pi's agent folder, as a
 /// sandboxed launch (a title run, a new worker's Git) needs. pi's settings load the faux extension, so a title run (which
 /// loads only the model's provider extension) finds the faux model.
-function setup(options = {}) {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-view-")));
+function setup(dir, options = {}) {
     // Native apps start sessions only in checkouts under a root.
     const root = join(dir, "Projects");
     const ws = join(root, "ws");
@@ -123,17 +122,6 @@ function setup(options = {}) {
         },
     });
     return { dir, root, ws, state, socket, config, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40", ...(options.overlap ? { PITON_FAUX_OVERLAP: options.overlap } : {}) }) };
-}
-
-async function startDaemon(ctx) {
-    const d = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    d.stderr.on("data", (c) => (err += c));
-    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
-    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
-    d.exited = new Promise((r) => d.on("exit", (code) => r(code)));
-    d.err = () => err;
-    return d;
 }
 
 /// The dialogs `piton attach` in the workspace gets, and its answers to them: what pi.nvim does with a question.
@@ -1603,8 +1591,14 @@ const tests = {
         a.close();
         // Something happens while the client is away.
         const other = viewClient(ctx, "other");
+        await other.req("session.watch", { session: key });
         await other.req("session.send", { session: key, message_id: "m1", text: "while away" });
-        await sleep(1500);
+        await other.wait(() => {
+            // The new user item can arrive before the working state. Wait for this turn's reply and idle.
+            const { items, state } = other.model(key);
+            return state?.status === "idle" && items.some((item) =>
+                item.type === "assistant" && !item.streaming && item.content[0].text === "echo: while away");
+        }, 20000);
         const b = viewClient(ctx, "b");
         await b.req("session.watch", { session: key, from: { view, seq: lastSeq } });
         const catchUp = await b.wait((m) => m.type === "catch_up" && m.session === key);
@@ -3447,26 +3441,7 @@ const tests = {
     },
 };
 
-const only = process.argv.slice(2);
-let failed = 0;
-for (const [name, test] of Object.entries(tests)) {
-    if (only.length && !only.some((o) => name.includes(o))) continue;
-    // A test is a function, or `{ setup, run }` when it needs a different config.
+await runCases(tests, (test, dir) => {
     const { setup: options, run } = typeof test === "function" ? { run: test } : test;
-    const ctx = setup(options);
-    // A test that restarts the daemon replaces `ctx.daemon`.
-    ctx.daemon = await startDaemon(ctx);
-    const t = Date.now();
-    console.log(`run  ${name}`);
-    try {
-        await run(ctx);
-        console.log(`ok   ${name} (${Date.now() - t} ms)`);
-    } catch (e) {
-        failed++;
-        console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 25).join("\n     ")}\n     daemon: ${ctx.daemon.err().slice(-1500)}`);
-    } finally {
-        ctx.daemon.kill("SIGTERM");
-        await ctx.daemon.exited;
-    }
-}
-process.exit(failed ? 1 : 0);
+    return withDaemon(setup(dir, options), run);
+});

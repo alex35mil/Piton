@@ -4,7 +4,7 @@
 // Host mode (sandboxes don't nest, so a sandboxed session can't start a sandboxed pi); mise and the login-shell
 // environment are off.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
@@ -524,21 +524,23 @@ for (const [name, test] of Object.entries(tests)) {
     if (only.length && !only.some((o) => name.includes(o))) continue;
     // A test is a function, or `{ setup, run }` when it needs a different config.
     const { setup: options, run: fn } = typeof test === "function" ? { run: test } : test;
-    const ctx = setup(options);
-    ctx.daemon = await startDaemon(ctx);
     const t = Date.now();
     console.log(`run  ${name}`);
+    const ctx = setup(options);
+    ctx.daemon = await startDaemon(ctx);
     try {
         await fn(ctx, ctx.daemon);
-        console.log(`ok   ${name} (${Date.now() - t} ms)`);
     } catch (e) {
         failed++;
         console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 4).join("\n     ")}\n     daemon: ${ctx.daemon.stderrText().slice(-800)}`);
+        continue;
     } finally {
         if (ctx.daemon.exitCode === null) {
             ctx.daemon.kill("SIGTERM");
             await ctx.daemon.exited;
         }
+        rmSync(ctx.dir, { recursive: true, force: true });
     }
+    console.log(`ok   ${name} (${Date.now() - t} ms)`);
 }
 process.exit(failed ? 1 : 0);

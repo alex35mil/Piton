@@ -75,7 +75,15 @@ load when they read the area's files.
 | `mise run workflows:measure -- <sessions>` | What workflows cost and whether they ran their steps, from pi session files ([below](#measuring-workflows)) |
 | `mise run build` / `test` / `lint` / `format` | Aggregate project tasks |
 
-- `mise run test` runs the groups one after another: the e2e suites stream real pi and flake when they share the CPU.
+- `mise run test` builds the debug CLI once. The real-pi groups run alone (streaming is timing sensitive), as do
+  Cargo and the host tests. With at least 12 available CPUs the Swift units can run beside one other group (Pi,
+  Neovim or relay), two groups at most, with Pi limited to half the CPUs or eight processes, whichever is fewer.
+  On smaller machines groups run in order. No two SwiftPM commands use the same build tree together.
+- Independent daemon cases have their own processes, directories and logs. They and the independent seed checks
+  run up to half the available CPUs at a time, capped at eight; seed dependencies run in order. Attach, host and
+  shared process-control checks stay serial. The Swift key-window tests still share a serial suite.
+- Compare warm `mise run test` runs on the same machine with the same groups enabled. Use total elapsed time,
+  not the sum of the overlapping `timed` lines. The CLI case times include setup and teardown for isolated cases.
 
 ### Test groups
 

@@ -8,10 +8,11 @@ import { chmodSync, writeFileSync, readFileSync, readdirSync, renameSync, exists
 import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
+import { runCases } from "./cases.mjs";
 import { said } from "./questions.mjs";
-import { agentRequest, cli, git, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
+import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
-await runTests({
+await runCases({
     async "create, resolve its sandbox from the source's settings, delete"(ctx) {
         // The source's committed grant applies only once the user trusts the source; its workers share the decision.
         const needsTrust = await cli(ctx, ["start", ctx.source, "--prompt", "hi"]);
@@ -899,4 +900,4 @@ await runTests({
         assert.ok(group && holds(group), `not in the Epic's group: ${JSON.stringify(first.groups)}`);
         c.close();
     },
-});
+}, runWorker);

@@ -6,6 +6,8 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { describe, it } from "node:test"
 
+import { INCOMING_CHECKOUT_TOOLS } from "../workflows/extensions/pr/operations.ts"
+import { expectedWorkflowTools } from "./workflow-tools-fixture.ts"
 import { DeliveryCleanupInputSchema } from "../workflows/extensions/deliverable/cleanup.ts"
 
 // Structural checks for workflow guidance. These tests deliberately avoid asserting
@@ -74,7 +76,7 @@ function readFirst(file: string): string[] {
 
 function skillGrants(skill: string): string[] {
     const frontmatter = fs.readFileSync(`workflows/skills/${skill}/SKILL.md`, "utf-8").split("---")[1]
-    return [...frontmatter.matchAll(/^ +- +"([^"]+)"$/gm)].map((match) => match[1])
+    return [...frontmatter.matchAll(/^ +- +(["']?)(.+?)\1 *$/gm)].map((match) => match[2])
 }
 
 const guidanceFiles = [
@@ -296,6 +298,18 @@ describe("workflow guidance structure", () => {
         }
     })
 
+    it("keeps the discovery guide and skill grants aligned with the exact public inventory", () => {
+        const names = new Set<string>(expectedWorkflowTools)
+        const guide = fs.readFileSync("workflows/references/tools.md", "utf8")
+        for (const name of names) assert.ok(guide.includes(`\`${name}\``), `discovery guide must name ${name}`)
+        for (const skill of ["epic", "task", "pr", "project-setup", "backlog", "todo"]) {
+            for (const name of skillGrants(skill)) {
+                if (/^(read|write|edit)\(/.test(name)) continue
+                assert.ok(names.has(name), `${skill} grants unknown workflow tool ${name}`)
+            }
+        }
+    })
+
     it("grants the workflow tools each skill requires", () => {
         // The permissions extension reads these grants at runtime; the tool-contract
         // inventory only rejects unknown names, so missing grants are checked here.
@@ -378,5 +392,59 @@ describe("workflow guidance structure", () => {
             fs.readFileSync("workflows/extensions/integrations/index.ts", "utf-8"),
             /from "\.\/publication\/signature-mcp\.js"/,
         )
+    })
+})
+
+describe("incoming PR guidance structure", () => {
+    const procedurePath = "workflows/references/pr/incoming.md"
+    const checkoutPath = "workflows/references/pr/checkout.md"
+    const procedure = fs.readFileSync(procedurePath, "utf-8")
+    const checkout = fs.readFileSync(checkoutPath, "utf-8")
+    const grants = skillGrants("pr")
+
+    it("resolves the skill entry point and scoped PR reference links", () => {
+        const entry = readFirst("workflows/skills/pr/SKILL.md").find((file) => file.includes("/pr/"))
+        assert.equal(entry, procedurePath)
+        // Markdown links are checked for all guidance above. These two may also link to other local files.
+        for (const [file, source] of [
+            [procedurePath, procedure],
+            [checkoutPath, checkout],
+        ]) {
+            for (const [, target] of source.matchAll(/\[[^\]]+\]\((\.[^)\s]+)\)/g)) {
+                const relative = target.split("#")[0]
+                if (!relative.endsWith(".md"))
+                    assert.ok(
+                        fs.existsSync(path.resolve(path.dirname(file), relative)),
+                        `${file} links to missing ${target}`,
+                    )
+            }
+        }
+    })
+
+    it("documents every checkout operation, granting only the review's fetch through the skill", () => {
+        // The fetch writes nothing outside .git and the PR's private directory and claims no checkout, so the review
+        // runs it without approval (maintainer decision, #537). Every other operation changes the checkout or a remote.
+        for (const name of Object.values(INCOMING_CHECKOUT_TOOLS)) {
+            assert.ok(checkout.includes(`\`${name}\``), `checkout guidance must name ${name}`)
+            if (name === INCOMING_CHECKOUT_TOOLS.prepare) {
+                assert.ok(grants.includes(name), `pr skill must grant ${name}`)
+                continue
+            }
+            assert.equal(grants.includes(name), false, `pr skill must not grant ${name}`)
+            assert.ok(procedure.includes(`"${name}"`), `ask example must cover ${name}`)
+        }
+    })
+
+    it("keeps remote GitHub writes in the ask example and out of skill grants", () => {
+        for (const tool of [
+            "pull_request_review_write",
+            "add_comment_to_pending_review",
+            "add_reply_to_pull_request_comment",
+            "add_issue_comment",
+            "merge_pull_request",
+        ]) {
+            assert.ok(procedure.includes(`mcp(github, ${tool})`), `ask example must cover ${tool}`)
+            assert.equal(grants.includes(`mcp(github, ${tool})`), false, `pr skill must not grant ${tool}`)
+        }
     })
 })
