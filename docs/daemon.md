@@ -847,6 +847,11 @@ one control naming the gates that ask you ("Gates: Plan & Submit", "Gates: All",
 many ask); it opens a switch per gate (⇧⌘G), and a gate that goes on without asking shows a warning symbol beside its
 switch. The agent never changes its own. An issue labelled for plan approval still waits whatever `plan` says.
 
+In an Epic's or a parent Task's chat, `ship` decides what happens once all its Tasks are closed: the agent asks you
+whether to complete it, or completes it on its own, merging its umbrella branch when it has one. `ship = false` in the
+defaults doesn't reach these chats: turn Ship off in the chat itself, or say so when you ask an agent to start the Epic.
+Its Tasks have gates of their own.
+
 For example, put just `[sessions.defaults]` and `checkout = "source"` in your dotfiles project's
 `.piton/config.local.toml` to keep using the global runtime and profile. To choose models without naming a
 profile, **instead of** `models = "openai"` write:

@@ -194,7 +194,8 @@ pub struct GateDefaults {
     /// Whether submitting (commit, push, pull request) waits for you: `true` (the default) or `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submit: Option<bool>,
-    /// Whether shipping (merge, Done, cleanup) waits for you: `true` (the default) or `false`.
+    /// Whether shipping (merge, Done, cleanup) waits for you: `true` (the default) or `false`. Completing an Epic or a
+    /// parent Task waits whatever this says, until you turn Ship off in its own chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ship: Option<bool>,
 }

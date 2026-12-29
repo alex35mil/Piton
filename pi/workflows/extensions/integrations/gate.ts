@@ -1,16 +1,20 @@
-import type { Gates } from "../../../extensions/__lib/agent.js"
-import type { Gate } from "../__lib/domain.js"
+import type { GateFacts, Gates } from "../../../extensions/__lib/agent.js"
+import type { DeliveryGate, Gate } from "../__lib/domain.js"
+import { entityItem, type EntityStatus } from "../__lib/entity.js"
+import type { UserWait } from "../__lib/user-wait.js"
 import type { TrackerConfig } from "./config.js"
 import { type LabelFacts, linearLabelFacts, linearLabelsNamed } from "./labels/selection.js"
 import { type LabelGate, GATE_GROUP_KEY } from "./labels/labels.js"
 
 /**
- * Whether the work waits at one gate, and what decided it: the item's gate label (the user marked it), or the session's
- * gates (whoever started the session chose them; the user may change them).
+ * Whether the work waits at one gate, and what decided it: the item's gate label (the user marked it), the session's
+ * gates (whoever started the session chose them; the user may change them), or that the work is a parent's completion,
+ * which only its own chat's gates let go on, and the session isn't that chat's.
  */
 export type GateOutcome =
     | { gate: "awaitApproval"; by: "label"; label: string }
     | { gate: "awaitApproval"; by: "session" }
+    | { gate: "awaitApproval"; by: "parent" }
     | { gate: "continue"; by: "session" }
 
 /** What an item's labels say about one gate: marked, unmarked, or the project configures no label for it. */
@@ -40,6 +44,46 @@ export function decideGate(gate: Gate, gates: Gates, mark: LabelMark): GateOutco
 
 function sessionOutcome(waits: boolean): GateOutcome {
     return waits ? { gate: "awaitApproval", by: "session" } : { gate: "continue", by: "session" }
+}
+
+/**
+ * Decides a delivery gate of an entity. A parent's `ship` is whether it completes without asking, which the user turns off
+ * for that parent alone: only its own chat's gates say so. Any other session's may be a default, or chosen for other work,
+ * so there it waits. Everything else follows the session's gates.
+ */
+export function deliveryGate(status: EntityStatus, gate: DeliveryGate, facts: GateFacts): GateOutcome {
+    switch (gate) {
+        case "submit":
+            return sessionOutcome(facts.gates.submit)
+        case "ship":
+            switch (status.entity) {
+                case "task":
+                    return sessionOutcome(facts.gates.ship)
+                case "epic":
+                case "parentTask": {
+                    const item = entityItem(status)?.id
+                    return item !== undefined && item === facts.parent
+                        ? sessionOutcome(facts.gates.ship)
+                        : { gate: "awaitApproval", by: "parent" }
+                }
+            }
+    }
+}
+
+/** What the user is told a delivery gate waits for: a parent's `ship` is its completion, with a merge or without. */
+export function deliveryWait(status: EntityStatus, gate: DeliveryGate): UserWait {
+    switch (gate) {
+        case "submit":
+            return "submit"
+        case "ship":
+            switch (status.entity) {
+                case "task":
+                    return "ship"
+                case "epic":
+                case "parentTask":
+                    return status.umbrella ? "completeUmbrella" : "complete"
+            }
+    }
 }
 
 /** The plan gate, from the session's gates and the item's labels. */
@@ -94,6 +138,8 @@ export function gateInstruction(outcome: GateOutcome, approval: string, next: st
                     return `The issue carries ${outcome.label}: ${approval}.`
                 case "session":
                     return `The session's gates wait here: ${approval}.`
+                case "parent":
+                    return `Only the parent's own chat can go on here without asking: ${approval}.`
             }
         case "continue":
             return `The session's gates don't wait here: ${next}, without asking.`
