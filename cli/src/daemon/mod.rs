@@ -9,6 +9,7 @@
 mod agent_conversations;
 mod app_runs;
 mod awake;
+mod blockers;
 mod browser;
 mod chats;
 mod commands;
@@ -355,6 +356,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.messages_at_start();
     daemon.merge_queues_at_start();
     daemon.publish_at_start();
+    daemon.check_blockers();
     daemon.ensure_listed_chats();
     daemon.failed_starts_at_start(interrupted);
     daemon.continue_deletions();

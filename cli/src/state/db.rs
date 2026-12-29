@@ -208,6 +208,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
      WHERE json_extract(stage, '$.stage') = 'closed'; \
      ALTER TABLE workflow_entities ADD COLUMN publication TEXT; \
      ALTER TABLE workflow_entities ADD COLUMN moved_to TEXT;",
+    // 36: the open blockers of each started entity (`state/blockers.rs`): what blocks it (JSON
+    // `relations::blocker::BlockerKey`), and whether it waits for that or the user waived it (JSON `Hold`).
+    "CREATE TABLE workflow_entity_blockers (workflow_entity INTEGER NOT NULL, blocker TEXT NOT NULL, hold TEXT NOT NULL, \
+     PRIMARY KEY (workflow_entity, blocker));",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

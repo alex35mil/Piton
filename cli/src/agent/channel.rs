@@ -564,6 +564,12 @@ pub enum Request {
         number: u64,
         state: crate::session::context::PullState,
     },
+    /// What blocks an entity: a workflow tool's change, or only a read.
+    WorkflowEntityBlockers {
+        of: super::relations::ByRequest,
+        #[serde(default)]
+        change: Option<super::relations::BlockerRequest>,
+    },
     /// An entity and its relations, by its directory or its item.
     Relations { by: super::relations::ByRequest },
     /// The session's source's started workflow entities. A struct variant, so a stray field is refused.
@@ -634,6 +640,7 @@ impl Request {
             Request::PullRequestForgotten { .. } => "pull_request_forgotten",
             Request::WorkflowEntityStage { .. } => "workflow_entity_stage",
             Request::PullRequestState { .. } => "pull_request_state",
+            Request::WorkflowEntityBlockers { .. } => "workflow_entity_blockers",
             Request::Relations { .. } => "relations",
             Request::WorkflowEntities {} => "workflow_entities",
             Request::Queue { .. } => "queue",
@@ -696,6 +703,7 @@ impl Request {
             | Request::PullRequestForgotten { .. }
             | Request::WorkflowEntityStage { .. }
             | Request::PullRequestState { .. }
+            | Request::WorkflowEntityBlockers { .. }
             | Request::Relations { .. }
             | Request::WorkflowEntities {} => Asks::Never,
             Request::Queue { .. } => Asks::Never,
@@ -1078,6 +1086,10 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
                 state,
             },
         }),
+        (Request::WorkflowEntityBlockers { of, change }, Caller::Pi { session }) => Ok(Authorized::Relation {
+            session,
+            request: super::relations::RelationRequest::WorkflowEntityBlockers { of, change },
+        }),
         (Request::Relations { by }, Caller::Pi { session }) => Ok(Authorized::Relation {
             session,
             request: super::relations::RelationRequest::Relations { by },
@@ -1122,6 +1134,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::PullRequestForgotten { .. }
             | Request::WorkflowEntityStage { .. }
             | Request::PullRequestState { .. }
+            | Request::WorkflowEntityBlockers { .. }
             | Request::Relations { .. }
             | Request::WorkflowEntities {}),
             Caller::PiChild { .. } | Caller::Call { .. } | Caller::Launcher { .. },
@@ -1343,6 +1356,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p/.piton/.local/tasks/1-x","to":{"stage":"shipped"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"merged"}}"#,
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"}}}"#,
+            r##"{"token":"t","request":{"type":"workflow_entity_blockers","of":{"kind":"directory","directory":"/d"},"change":{"kind":"read","blockers":[{"item":{"id":"github:o/r#2","reference":"#2","title":"T"},"standing":{"kind":"status","lifecycle":"todo"}}]}}}"##,
             r#"{"token":"t","request":{"type":"workflow_entities"}}"#,
             r#"{"token":"t","request":{"type":"mcp_servers","servers":[{"name":"a","file":"/f","state":{"kind":"connected","tools":3}},{"name":"b","state":{"kind":"failed","error":"e","retry":"by_hand"}}]}}"#,
             r#"{"token":"t","request":{"type":"form","owner":"run","form":{"title":"Which?","asker":"agent"}}}"#,
@@ -1395,6 +1409,7 @@ mod tests {
                 // Only pi's process reports its MCP writes: its MCP calls run there.
                 [true, false, false, false],
                 // Relations: only pi's process, where the workflow tools run, records and reads them.
+                [true, false, false, false],
                 [true, false, false, false],
                 [true, false, false, false],
                 [true, false, false, false],

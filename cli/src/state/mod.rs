@@ -6,6 +6,7 @@
 //! - [`sessions`]: Piton sessions, their drafts, and recent projects.
 //! - [`relations`]: work relations: tracker items, workflow entities, pull requests, state changes, and sessions'
 //!   tracker items.
+//! - [`blockers`]: what blocks started workflow entities.
 //! - [`workers`]: the workers the daemon made.
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
 //! - [`messages`]: messages between agents, kept until pi takes them.
@@ -23,13 +24,14 @@
 //!
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
 //! each repository's grants, `crate::trust`), `sessions`, `drafts`, `projects`, `session_flags`, and `failed_starts`
-//! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`, and
-//! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
+//! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`,
+//! `workflow_entity_blockers`, and `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `app_runs` and
 //! `app_run_host_answers` (`crate::app_runs`), and `merge_queues` (`crate::merge_queue`).
 
 mod app_runs;
+mod blockers;
 mod chats;
 mod db;
 mod devices;
@@ -51,6 +53,7 @@ use std::path::PathBuf;
 
 pub use self::{
     app_runs::KeptAppRun,
+    blockers::WaitedFor,
     chats::Hit,
     db::{Decision, FILE, State, TrustRecord},
     devices::NotifiedDevice,

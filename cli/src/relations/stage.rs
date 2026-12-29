@@ -150,7 +150,41 @@ impl Stage {
     }
 }
 
-/// What the user sees of a session's work: its stage, or that it's on its way to one.
+/// The work a session is on: its stage, and whether it waits for other work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionWork {
+    pub stage: Stage,
+    /// An open blocker is left that the user didn't waive (`relations/blocker.rs`).
+    pub blocked: bool,
+}
+
+impl SessionWork {
+    /// What the user sees of it while its session is at `status` (none: no pi runs): its stage, or Blocked once the agent
+    /// stopped, for work that isn't done yet.
+    pub fn shown(&self, status: Option<SessionStatus>) -> Option<ShownStage> {
+        let shown = self.stage.shown(status);
+        match (shown, status) {
+            (
+                Some(ShownStage::Planning | ShownStage::Implementing),
+                Some(SessionStatus::Idle | SessionStatus::Stopping) | None,
+            ) if self.blocked => Some(ShownStage::Blocked),
+            (
+                Some(
+                    ShownStage::Starting
+                    | ShownStage::Planning
+                    | ShownStage::Implementing
+                    | ShownStage::Blocked
+                    | ShownStage::Ready
+                    | ShownStage::Shipped,
+                )
+                | None,
+                _,
+            ) => shown,
+        }
+    }
+}
+
+/// What the user sees of a session's work: its stage, that it's on its way to one, or that it waits for other work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShownStage {
@@ -158,6 +192,8 @@ pub enum ShownStage {
     Starting,
     Planning,
     Implementing,
+    /// Planned or half done, and its agent stopped: other work has to finish first. Never an entity's stage.
+    Blocked,
     /// The result is reported, not shipped yet.
     Ready,
     /// Merged, or a parent completed.
@@ -249,6 +285,26 @@ mod tests {
             assert_eq!(Stage::Implementing.shown(status), Some(ShownStage::Implementing));
             assert_eq!(Stage::Canceled.shown(status), None);
         }
+    }
+
+    #[test]
+    fn work_that_waits_says_blocked_once_the_agent_stopped_until_it_s_ready() {
+        use SessionStatus::*;
+        let shown = |stage, status| SessionWork { stage, blocked: true }.shown(status);
+        for (stage, own) in [
+            (Stage::Planning, ShownStage::Planning),
+            (Stage::Implementing, ShownStage::Implementing),
+        ] {
+            for stopped in [Some(Idle), Some(Stopping), None] {
+                assert_eq!(shown(stage.clone(), stopped), Some(ShownStage::Blocked));
+            }
+            assert_eq!(shown(stage.clone(), Some(Working)), Some(own));
+            let free = SessionWork { stage, blocked: false };
+            assert_eq!(free.shown(Some(Idle)), Some(own));
+        }
+        assert_eq!(shown(ready("1"), Some(Idle)), Some(ShownStage::Ready));
+        assert_eq!(shown(Stage::Shipped, None), Some(ShownStage::Shipped));
+        assert_eq!(shown(Stage::Canceled, None), None);
     }
 
     #[test]

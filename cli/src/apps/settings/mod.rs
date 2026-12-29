@@ -996,6 +996,15 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("The work is being done, reviewed, or fixed"),
     host(
+        "sessions.status_labels.blocked",
+        at(Sessions, "Status Labels"),
+        "Blocked",
+        Text,
+        Live,
+        |c| json!(c.status_labels.blocked),
+    )
+    .described("The agent stopped, and other work has to finish first"),
+    host(
         "sessions.status_labels.ready",
         at(Sessions, "Status Labels"),
         "Ready",

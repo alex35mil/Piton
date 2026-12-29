@@ -24,7 +24,7 @@ use crate::{
         remote::RemoteRetry,
         update::{ProtectedFilesAnswer, Sha},
     },
-    relations::{ShownStage, TrackerItem, stage::Stage},
+    relations::{SessionWork, ShownStage, TrackerItem},
     session::{
         self, CheckoutOf, Draft, DraftKey, DraftTarget, Event, Identity, Lifecycle, NewCheckout, Next,
         PendingWorkerStatus, Placement, Record, Run, SessionCmd, SessionEntry, SessionHandle, SessionKey, Step,
@@ -622,7 +622,7 @@ impl Daemon {
             .map(|(key, handle)| (*key, handle.snapshot().info()))
             .collect();
         let current = self.current_tracker_items();
-        let stages = self.session_stages();
+        let works = self.session_works();
         let unread = self.unread_sessions();
         let mut flags = self.shown_flags();
         let previews = self.preview_marks();
@@ -681,14 +681,14 @@ impl Daemon {
                     | session::ListedState::ClearFailed { .. } => {}
                 }
                 let status = entry.state.status();
-                let shown = |stage: Option<&Stage>| stage.and_then(|stage| stage.shown(status));
+                let shown = |work: Option<&SessionWork>| work.and_then(|work| work.shown(status));
                 entry.stage = match entry.kind {
-                    session::SessionKind::Session => match stages.get(&r.key) {
-                        Some(stage) => shown(Some(stage)),
+                    session::SessionKind::Session => match works.get(&r.key) {
+                        Some(work) => shown(Some(work)),
                         None => self.starting(r, &entry.state).then_some(ShownStage::Starting),
                     },
                     // An Epic's or a parent Task's own; another chat drives no work of its own.
-                    session::SessionKind::Chat if self.is_parent_chat(recipient) => shown(stages.get(&r.key)),
+                    session::SessionKind::Chat if self.is_parent_chat(recipient) => shown(works.get(&r.key)),
                     session::SessionKind::Thread | session::SessionKind::Chat => None,
                 };
                 Some(entry)

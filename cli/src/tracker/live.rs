@@ -22,6 +22,8 @@ pub struct ItemState {
     pub url: Option<String>,
     /// None when the item has no Status there (not on the board).
     pub status: Option<TrackerItemStatus>,
+    /// The tracker itself has it closed (a closed GitHub issue, a completed or canceled Linear one), whatever its Status.
+    pub closed: bool,
 }
 
 /// What the forge says about one pull request.
@@ -33,11 +35,12 @@ pub struct PullStateNow {
 }
 
 /// Both roles' answers, each read on its own. `items` holds the items the tracker answered for (none when it wasn't
-/// read); `pulls` names the forge's repository when it was read; `parts` holds each GitHub issue's part PRs the forge
+/// read), `missing` the ones it doesn't have or show; `pulls` names the forge's repository when it was read; `parts` holds each GitHub issue's part PRs the forge
 /// answered for, finished ones first in the order they closed, then open ones.
 #[derive(Debug, Default)]
 pub struct Live {
     pub items: Vec<(TrackerItemId, ItemState)>,
+    pub missing: Vec<TrackerItemId>,
     pub pulls: Option<(Repository, Vec<PullStateNow>)>,
     pub parts: Vec<(TrackerItemId, Vec<FoundPart>)>,
     pub problems: Vec<(ListedRole, String)>,
@@ -165,7 +168,7 @@ pub async fn read(context: &Context<'_>, workspace: &std::path::Path, items: &[T
     if let (Some(tracker), false) = (roles.tracker, items.is_empty()) {
         match tracker {
             Ok(connection) => match item_states(&connection.client, &connection.tracker, items).await {
-                Ok(states) => live.items = states,
+                Ok(read) => (live.items, live.missing) = (read.states, read.missing),
                 Err(e) => live.problems.push((ListedRole::Tracker, e.to_string())),
             },
             Err(e) => live.problems.push((ListedRole::Tracker, e.to_string())),
@@ -356,15 +359,22 @@ fn parts_of(issue: &Value, forge: &Repository, reference: &str) -> Vec<FoundPart
     parts.into_iter().map(|(_, part)| part).collect()
 }
 
+/// What the tracker answered about the items asked for.
+#[derive(Debug, Default)]
+pub(super) struct ItemsRead {
+    pub states: Vec<(TrackerItemId, ItemState)>,
+    pub missing: Vec<TrackerItemId>,
+}
+
 /// The items' Status from the tracker, in one query (each item an alias, `i<n>`). Items this tracker can't
 /// hold (another repository's issue, another provider's) are skipped. One the tracker answers as missing (deleted,
-/// transferred, not visible) is left out and logged, unless it's the first (the session's current item): that fails the
-/// read.
+/// transferred, not visible) is named apart and logged.
 pub(super) async fn item_states(
     client: &Client,
     tracker: &TrackerProvider,
     items: &[TrackerItemId],
-) -> Result<Vec<(TrackerItemId, ItemState)>, TrackerError> {
+) -> Result<ItemsRead, TrackerError> {
+    let mut found = ItemsRead::default();
     let mut asked: Vec<(usize, &TrackerItemId)> = items
         .iter()
         .enumerate()
@@ -373,33 +383,30 @@ pub(super) async fn item_states(
     // A missing item can null a Linear answer whole (its fields aren't nullable): ask again without it.
     for _ in 0..=items.len() {
         if asked.is_empty() {
-            return Ok(Vec::new());
+            return Ok(found);
         }
         let read = aliased_read(client, tracker, &asked).await?;
         for (alias, message) in &read.missing {
             let index = alias.strip_prefix('i').and_then(|n| n.parse::<usize>().ok());
-            match index {
-                Some(0) => return Err(TrackerError::NotFound(format!("{}: {message}", items[0]))),
-                Some(n) => crate::debug!(
-                    "live read: {} is missing: {message}",
-                    items.get(n).map_or(alias.clone(), ToString::to_string)
-                ),
-                None => {}
+            if let Some(item) = index.and_then(|index| items.get(index)) {
+                crate::debug!("live read: {item} is missing: {message}");
+                found.missing.push(item.clone());
             }
             asked.retain(|(i, _)| format!("i{i}") != *alias);
         }
         if read.data.is_null() {
             continue;
         }
-        return Ok(asked
+        found.states = asked
             .iter()
             .filter_map(|(index, item)| {
                 let node = aliased(tracker, &read.data, *index)?;
                 Some(((*item).clone(), item_state(tracker, item, node)))
             })
-            .collect());
+            .collect();
+        return Ok(found);
     }
-    Ok(Vec::new())
+    Ok(found)
 }
 
 /// Whether `item` is one `tracker` can read: an issue in its repository, or a Linear issue or Project.
@@ -435,7 +442,7 @@ async fn aliased_read(
                 .iter()
                 .filter_map(|(index, item)| match item {
                     TrackerItemId::GitHub { number, .. } => Some(format!(
-                        "i{index}: issue(number: {number}) {{ url projectItems(first: 20) {{ nodes {{ \
+                        "i{index}: issue(number: {number}) {{ url state projectItems(first: 20) {{ nodes {{ \
                          project {{ number owner {{ ... on User {{ login }} ... on Organization {{ login }} }} }} \
                          status: fieldValueByName(name: $status) {{ ... on ProjectV2ItemFieldSingleSelectValue {{ name }} }} \
                          }} }} }} "
@@ -467,8 +474,8 @@ async fn aliased_read(
             let mut fields = String::new();
             for (index, item) in asked {
                 let (id, field) = match item {
-                    TrackerItemId::LinearIssue { id } => (id, "issue(id: $v) { url state { name } }"),
-                    TrackerItemId::LinearProject { id } => (id, "project(id: $v) { url status { name } }"),
+                    TrackerItemId::LinearIssue { id } => (id, "issue(id: $v) { url state { name type } }"),
+                    TrackerItemId::LinearProject { id } => (id, "project(id: $v) { url status { name type } }"),
                     TrackerItemId::GitHub { .. } => continue,
                 };
                 params.push(format!("$v{index}: String!"));
@@ -505,6 +512,11 @@ fn item_state(tracker: &TrackerProvider, item: &TrackerItemId, node: &Value) -> 
                     .or_else(|| node.pointer("/status/name"))
                     .and_then(Value::as_str)
                     .map(|name| status_of(values, name.to_string())),
+                closed: node
+                    .pointer("/state/type")
+                    .or_else(|| node.pointer("/status/type"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| matches!(kind, "completed" | "canceled")),
             }
         }
     }
@@ -522,6 +534,7 @@ fn github_item(issue: &Value, config: &crate::config::tables::tracker::GitHubTra
             .and_then(|item| item.pointer("/status/name"))
             .and_then(Value::as_str)
             .map(|name| status_of(&config.fields.status.values, name.to_string())),
+        closed: issue.get("state").and_then(Value::as_str) == Some("CLOSED"),
     }
 }
 
@@ -662,10 +675,12 @@ pub(crate) mod tests {
                 status: Some(TrackerItemStatus::Lifecycle {
                     lifecycle: Lifecycle::InReview
                 }),
+                closed: false,
             }
         );
-        let off_board = json!({"url": "https://u", "projectItems": {"nodes": []}});
-        assert_eq!(github_item(&off_board, &config).status, None);
+        let off_board = json!({"url": "https://u", "state": "CLOSED", "projectItems": {"nodes": []}});
+        let off_board = github_item(&off_board, &config);
+        assert_eq!((off_board.status, off_board.closed), (None, true));
     }
 
     #[test]

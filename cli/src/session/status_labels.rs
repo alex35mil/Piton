@@ -24,6 +24,9 @@ pub struct StatusLabelsTable {
     /// The work is being done, reviewed, or fixed: `Implementing`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub implementing: Option<String>,
+    /// The agent stopped, and other work has to finish first: `Blocked`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
     /// The result is reviewed and reported: `Ready`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ready: Option<String>,
@@ -51,11 +54,12 @@ pub struct StatusLabelsTable {
 const MAX: usize = 20;
 
 impl StatusLabelsTable {
-    fn entries(&self) -> [(&'static str, &Option<String>); 10] {
+    fn entries(&self) -> [(&'static str, &Option<String>); 11] {
         [
             ("starting", &self.starting),
             ("planning", &self.planning),
             ("implementing", &self.implementing),
+            ("blocked", &self.blocked),
             ("ready", &self.ready),
             ("shipped", &self.shipped),
             ("working", &self.working),
@@ -93,6 +97,7 @@ impl StatusLabelsTable {
         over(&mut self.starting, nearer.starting);
         over(&mut self.planning, nearer.planning);
         over(&mut self.implementing, nearer.implementing);
+        over(&mut self.blocked, nearer.blocked);
         over(&mut self.ready, nearer.ready);
         over(&mut self.shipped, nearer.shipped);
         over(&mut self.working, nearer.working);
@@ -109,6 +114,7 @@ pub struct StatusLabels {
     pub starting: String,
     pub planning: String,
     pub implementing: String,
+    pub blocked: String,
     pub ready: String,
     pub shipped: String,
     pub working: String,
@@ -125,6 +131,7 @@ impl StatusLabels {
             starting: word(table.starting, "Starting"),
             planning: word(table.planning, "Planning"),
             implementing: word(table.implementing, "Implementing"),
+            blocked: word(table.blocked, "Blocked"),
             ready: word(table.ready, "Ready"),
             shipped: word(table.shipped, "Shipped"),
             working: word(table.working, "Working"),
