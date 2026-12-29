@@ -42,7 +42,6 @@ Workflow operations are native deferred tools, grouped under `workflows_<group>`
 | Prepare an item's label change | `prepare_label_mutation` |
 | Decide whether a gate waits: a plan on resume, or delivery | `inspect_gate`, `inspect_delivery_gate` |
 | Check whether a finished workflow ends with session analysis | `inspect_session_analysis` |
-| Set or clear native Phase | `prepare_github_phase_mutation`, `prepare_linear_phase_mutation` |
 
 Context tools return configuration, addressing, evidence requirements, or native call arguments. They never call providers or grant approval.
 

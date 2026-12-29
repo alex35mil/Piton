@@ -11,7 +11,7 @@ import { describe, it } from "node:test"
 import type { GitHubTracker, LinearTracker } from "../workflows/extensions/integrations/config.ts"
 import { parseLabelSetupInput, runLabelSetup } from "../workflows/extensions/project-setup/label-setup.ts"
 import { FakeGitHubLabels, fakeLinear, linearLabel } from "./fake-trackers.ts"
-import { kindLabels } from "./workflow-phase-fixtures.ts"
+import { kindLabels } from "./workflow-config-fixtures.ts"
 import { registeredWorkflowTools } from "./workflow-tools-fixture.ts"
 
 const target = {
@@ -46,10 +46,6 @@ function trackerConfig(labels: unknown) {
                         done: "Done",
                         canceled: "Canceled",
                     },
-                },
-                phase: {
-                    field: "Phase",
-                    values: { planning: "Planning", execution: "Execution", selfReview: "Self-Review" },
                 },
                 priority: { scope: "project", field: "Priority", values: ["High"] },
             },
@@ -287,66 +283,24 @@ describe("label setup tools", () => {
     })
 })
 
-function linearPhaseCatalog(prefix: string, projectGroupType: string | null) {
-    const children = (group: string) =>
-        ["Planning", "Execution", "Self-Review"].map((name) =>
-            linearLabel(`${group}:${name}`, name, { parent: { id: group } }),
-        )
-    return {
-        issue: [
-            linearLabel(`${prefix}-issue`, "Phase", { isGroup: true, groupType: "singleSelect" }),
-            ...children(`${prefix}-issue`),
-        ],
-        project: [
-            linearLabel(`${prefix}-project`, "Phase", { isGroup: true, groupType: projectGroupType }),
-            ...children(`${prefix}-project`),
-        ],
-    }
-}
+type LinearCatalog = Record<"issue" | "project", ReturnType<typeof linearLabel>[]>
 
 describe("Linear label setup", () => {
-    const phase = {
-        issues: {
-            scope: "workspace" as const,
-            group: { name: "Phase", color: "#8250DF", description: "" },
-            values: {
-                planning: { name: "Planning", color: "#8250DF", description: "" },
-                execution: { name: "Execution", color: "#8250DF", description: "" },
-                selfReview: { name: "Self-Review", color: "#8250DF", description: "" },
-            },
-        },
-    }
-    const phases = { issues: phase.issues, projects: phase.issues }
     const statuses = { backlog: "B", todo: "T", inProgress: "P", inReview: "R", done: "D", canceled: "C" }
     const linearTarget = (team: string) => ({ provider: "linear" as const, credentialEnv: "LINEAR_KEY", team })
     /** What preview and apply take on Linear: the credential and the complete candidate tracker. */
-    const linearDesired = (team: string, labels: unknown, phase?: typeof phases) => ({
+    const linearDesired = (team: string, labels: unknown) => ({
         credentialEnv: "LINEAR_KEY",
         tracker: {
             provider: "linear",
             mcpServer: "linear",
             team,
-            ...(phase ? { phase } : {}),
             labels,
             statuses: { issues: statuses, projects: statuses },
         } as LinearTracker,
     })
 
-    it("treats an untyped Project Phase group as single-select, as runtime does", async () => {
-        const cwd = project()
-        try {
-            const preview = await runLabelSetup(
-                { operation: "preview", ...linearDesired("ALE", {}, phases) },
-                { cwd, fetch: fakeLinear(linearPhaseCatalog("p", null)), env: { LINEAR_KEY: "k" } },
-            )
-            assert.equal(preview.state, "ready")
-            assert.deepEqual(preview.actions, [])
-        } finally {
-            fs.rmSync(cwd, { recursive: true, force: true })
-        }
-    })
-
-    it("sets up labels without Phase groups and saves no Phase", async () => {
+    it("creates a missing label and saves the tracker with it", async () => {
         const cwd = project()
         const catalog = { issue: [], project: [] }
         const writes: string[] = []
@@ -374,8 +328,8 @@ describe("Linear label setup", () => {
                 options,
             )
             assert.equal(applied.state, "applied")
-            assert.deepEqual(writes, ["Create Area: FE"], "no Phase group is created")
-            assert.equal("phase" in (applied.configuration as object), false)
+            assert.deepEqual(writes, ["Create Area: FE"])
+            assert.deepEqual((applied.configuration as { labels: unknown }).labels, labels)
         } finally {
             fs.rmSync(cwd, { recursive: true, force: true })
         }
@@ -387,7 +341,6 @@ describe("Linear label setup", () => {
                 provider: "linear",
                 mcpServer: "linear",
                 team,
-                phase: phases,
                 labels: {
                     groups: {
                         area: {
@@ -402,16 +355,12 @@ describe("Linear label setup", () => {
             },
             forge: { provider: "github", mcpServer: "github", repository: { owner: "o", repo: "r" } },
         })
-        const catalog = linearPhaseCatalog("p", "singleSelect")
-        catalog.issue.push(linearLabel("fe", "Area: FE"))
+        const catalog: LinearCatalog = { issue: [linearLabel("fe", "Area: FE")], project: [] }
         const sameTeam = project(saved("Alex35mil"))
         const otherTeam = project(saved("OPS"))
         const options = (cwd: string) => ({ cwd, fetch: fakeLinear(catalog), env: { LINEAR_KEY: "k" } })
         try {
-            const same = await runLabelSetup(
-                { operation: "preview", ...linearDesired("ALE", {}, phases) },
-                options(sameTeam),
-            )
+            const same = await runLabelSetup({ operation: "preview", ...linearDesired("ALE", {}) }, options(sameTeam))
             assert.deepEqual(
                 (same.removals as { kind: string; name: string }[]).map((action) => [action.kind, action.name]),
                 [["delete", "Area: FE"]],
@@ -445,17 +394,19 @@ describe("Linear label setup", () => {
                 },
             },
         }
-        const catalog = linearPhaseCatalog("p", "singleSelect")
-        catalog.issue.push(
-            linearLabel("feature", "Feature", { issues: { nodes: [{ id: "i1" }] } }),
-            linearLabel("bug", "Bug"),
-            linearLabel("improvement", "Improvement", { issues: { nodes: [{ id: "i2" }] } }),
-        )
+        const catalog: LinearCatalog = {
+            issue: [
+                linearLabel("feature", "Feature", { issues: { nodes: [{ id: "i1" }] } }),
+                linearLabel("bug", "Bug"),
+                linearLabel("improvement", "Improvement", { issues: { nodes: [{ id: "i2" }] } }),
+            ],
+            project: [],
+        }
         const writes: string[] = []
         const cwd = project()
         const options = { cwd, fetch: fakeLinear(catalog, writes), env: { LINEAR_KEY: "k" } }
         const request = {
-            ...linearDesired("ALE", labels, phases),
+            ...linearDesired("ALE", labels),
             remap: [
                 {
                     name: "Improvement",
@@ -499,16 +450,6 @@ describe("Linear label setup", () => {
 })
 
 describe("label setup input validation", () => {
-    const phase = {
-        scope: "workspace" as const,
-        group: { name: "Phase", color: "#8250DF", description: "" },
-        values: {
-            planning: { name: "Planning", color: "#8250DF", description: "" },
-            execution: { name: "Execution", color: "#8250DF", description: "" },
-            selfReview: { name: "Self-Review", color: "#8250DF", description: "" },
-        },
-    }
-
     it("reports only the tracker provider's errors", () => {
         const statuses = { backlog: "B", todo: "T", inProgress: "P", inReview: "R", done: "D", canceled: "C" }
         const input = {
@@ -517,7 +458,6 @@ describe("label setup input validation", () => {
                 provider: "linear",
                 mcpServer: "linear",
                 team: "ALE",
-                phase: { issues: phase, projects: phase },
                 statuses: { issues: statuses, projects: statuses },
                 labels: {
                     groups: {

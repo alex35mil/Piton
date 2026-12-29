@@ -5,14 +5,14 @@ A project has two optional integration roles:
 - **tracker** (GitHub or Linear): work items, Backlog and Todo queues, lifecycle, Priority, hierarchy, and plan publication. Its object is the entity's identity.
 - **forge** (GitHub): pull requests.
 
-Local artifacts stay authoritative for everything else. Lifecycle, Priority, and Phase live only on the tracker, read fresh; nothing local replaces them.
+Local artifacts stay authoritative for everything else. Lifecycle and Priority live only on the tracker, read fresh; nothing local replaces them.
 
 ## When a role is off
 
 A role is off when its table is missing, or set to `provider = "none"` ([setup](../setup.md#integration-configuration)). Every context reports each role as `enabled` or `disabled` with the reason.
 
 - **Steps that need an off role refuse** and name the role and why. Report it in one line and continue with the steps that don't need it. Never work around a refusal.
-- **Tracker off:** no tracker item, board, Phase, labels, gates, or plan publication. Start standalone Tasks with `init_local_task` ([local Task](../../skills/task/SKILL.md#local-task)). Epics and planned Tasks need the tracker: say so and stop.
+- **Tracker off:** no tracker item, board, labels, gates, or plan publication. Start standalone Tasks with `init_local_task` ([local Task](../../skills/task/SKILL.md#local-task)). Epics and planned Tasks need the tracker: say so and stop.
 - **Forge off:** stop after the local commits. Submission and shipping need the forge.
 - **A local Task** has no tracker item, so it treats the tracker as off even when one is configured.
 - Reviews, verification, commits, and the standalone `review` need neither role.
@@ -34,7 +34,7 @@ The tracker object comes first; the local entity is named from it. `start_task` 
 
 - **Uncertain create:** before any new create, look up the exact approved title on the tracker ([recovery](./recovery.md#uncertain-tracker-creation)). One match continues with the start; none allows a retry; several stop for the user.
 - **Initialization fails after a clear create:** never create again. Report the object and the failure, fix the cause, and start again with the same object.
-- **Board setup on resume:** check membership, Status, Priority and Phase fresh. Repair gaps; ask about unset Priority only for Epics.
+- **Board setup on resume:** check membership, Status, and Priority fresh. Repair gaps; ask about unset Priority only for Epics.
 
 ## Provider bodies
 
@@ -63,12 +63,12 @@ Any work item can be blocked by others. The relation lives on the tracker; a blo
 
 ## Changing values
 
-- Status and Phase: `set_activity`, or `prepare_lifecycle_mutation` for a lifecycle outside In Progress. Priority: `prepare_priority_mutation`. Run what they return unchanged.
+- Status: `set_activity` for In Progress, or `prepare_lifecycle_mutation` for another lifecycle. Both also tell Piton the [Phase](../phase.md). Priority: `prepare_priority_mutation`. Run what they return unchanged.
 - A user's request to assign an issue or set a Project lead is an ordinary update; resume never reads or repairs assignees.
 
 ## Labels
 
-- **Applying:** on GitHub, pass the issue's label names as `prepare_label_mutation`'s current facts and apply its set as one `issue_write` update. On Linear, pass the label catalog and applied IDs, and save the full ID set with `save_project` or `save_issue`; when Phase changes in the same step, pass the Phase result's set as the applied IDs and save the one combined set.
+- **Applying:** on GitHub, pass the issue's label names as `prepare_label_mutation`'s current facts and apply its set as one `issue_write` update. On Linear, pass the label catalog and applied IDs, and save the full ID set with `save_project` or `save_issue`.
 - Label groups live in `labels.groups`; each value maps to one tracker label, and the group's cardinality limits how many an item carries.
 - The `kind` value always comes from the item's Kind. `gate` values are the user's: keep them as the item has them. A Task that becomes an Epic loses the gates that don't apply to Epics, such as `plan`.
 - Existing work changes labels only through `prepare_label_mutation`, which returns the complete set; apply it only when `changed`. A selection names only the groups it sets, never `kind`; `[]` clears a group. On a Kind change, call it without a selection.

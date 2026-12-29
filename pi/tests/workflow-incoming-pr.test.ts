@@ -38,7 +38,7 @@ import { startPrReview } from "../workflows/extensions/pr/start.ts"
 import { shipIncomingPr } from "../workflows/extensions/pr/ship.ts"
 import { withToolExecution } from "./extension-context-fixture.ts"
 
-import { minimalTracker } from "./workflow-phase-fixtures.ts"
+import { minimalTracker } from "./workflow-config-fixtures.ts"
 import { fixtureToolName, workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 
 const mcpTools = workflowMcpCatalog("contributions")

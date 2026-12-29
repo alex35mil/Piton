@@ -6,7 +6,7 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { describe, it } from "node:test"
 
-import { kindLabels } from "./workflow-phase-fixtures.ts"
+import { kindLabels } from "./workflow-config-fixtures.ts"
 import { fixture, withGitWrapper } from "./incoming-pr-fixture.ts"
 
 const passThrough = (real: string, before = "", after = "") => `const cp = require('node:child_process');
@@ -563,10 +563,6 @@ describe("incoming PR additive fix delivery", () => {
                     labels: kindLabels(),
                     fields: {
                         status: { field: "Status", values },
-                        phase: {
-                            field: "Phase",
-                            values: { planning: "Planning", execution: "Execution", selfReview: "Self-Review" },
-                        },
                         priority: { scope: "project", field: "Priority", values: ["High"] },
                     },
                 },

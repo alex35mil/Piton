@@ -11,7 +11,7 @@ import { type GitHubProjectPlan, runGitHubProjectSetup, trackerConfigFor } from 
 import type { CatalogAction } from "../label-catalog.js"
 import { applyLinearStatusSetup, previewLinearStatusSetup, type StatusPlan } from "../linear-statuses.js"
 import { ask, providerOptions, type SetupHost } from "./asking.js"
-import { applyLabels, type LabelPlan, phaseGroups } from "./labels.js"
+import { applyLabels, type LabelPlan } from "./labels.js"
 import type { Applied, GitHubSheet, Labels, LinearSheet, Progress, Tools } from "./progress.js"
 
 type TrackerSheet = GitHubSheet | LinearSheet
@@ -64,13 +64,11 @@ export async function planTracker(
             }
             const plan = await previewLinearStatusSetup(input, providerOptions(host))
             if (plan.state === "blocked") return { kind: "blocked", problems: plan.problems }
-            const before = saved?.provider === "linear" && saved.team === sheet.team ? saved : undefined
             const tracker: LinearTracker = {
                 provider: "linear",
                 mcpServer: tools.servers.linear!.name,
                 team: sheet.team,
                 statuses: plan.statuses,
-                ...(sheet.phase ? { phase: phaseGroups(sheet.scope, before?.phase) } : {}),
             }
             return { kind: "ready", tracker: withSavedLabels(tracker, saved), plan: { provider: "linear", plan } }
         }

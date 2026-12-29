@@ -17,19 +17,21 @@ import {
 import { assertWorkerArtifactsLinked } from "../__lib/project-config.js"
 import type { Read, ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
-import { activityWrites, missingLabelFacts } from "../integrations/activity.js"
+import { type BoardStatus, boardStatus } from "../integrations/activity.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
+import type { KeptStateReport } from "../integrations/kept-state.js"
 import { beginPullRequestCreation, pendingPullRequestCreation } from "../integrations/creation.js"
 import { pullRequestListing } from "../integrations/forge/github/find-pull-request.js"
 import { renderEntityProviderBody } from "../integrations/publication/provider-body.js"
 import { isResourceIdsKind, readCachedResourceIds } from "../integrations/resource-ids/resource-ids.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
+import { reportStage } from "../integrations/stage.js"
 import { recordApproval } from "../__lib/approvals.js"
 import { resolveResourceIdsContext, type ProviderEvidence } from "../integrations/resource-ids/operations.js"
 
 // `submit_task`: open the delivery's PR in one step. It saves the PR intent (after the checks the separate tools run:
 // a finished final review, no intent already, the forge), renders the body from the completion artifact, and returns
-// the push, the create with its record, and In Review with Phase cleared. Nothing is saved while the target has commits
+// the push, the create with its record, and In Review, which piton's daemon hears only once no check can refuse. Nothing is saved while the target has commits
 // the branch lacks and nobody accepted (`../__lib/target.ts`), so they're taken in before the only push. Committing
 // stays with the agent and the commit skill, before this call. Called again with the intent saved and no PR recorded,
 // it asks for the PRs on the intent's head and target and returns the same create (none), the found PR's record (one
@@ -47,7 +49,6 @@ export const SubmitTaskSchema = Type.Object(
             }),
         ),
         acceptedTarget: Type.Optional(AcceptedTargetSchema),
-        labels: Type.Optional(Type.Unknown({ description: "Linear: { catalog, applied }, the issue's label facts" })),
     },
     { additionalProperties: false },
 )
@@ -100,9 +101,7 @@ export async function submitTask(
     if (roles.forge.state !== "on")
         return { state: "stop", reason: "the forge is off: the work stays in local commits, and there's no PR to open" }
     const given = input.reads === undefined ? {} : parse(ReadsValidator, input.reads)
-    const labels = missingLabelFacts(status, roles, input.labels)
-    if (delivery.forge)
-        return repeatSubmission(cwd, input, given.pullRequests ?? [], labels, directory, delivery, tools)
+    if (delivery.forge) return repeatSubmission(cwd, input, given.pullRequests ?? [], directory, delivery, tools)
 
     // The PR title comes from a fresh read of the tracker issue, so a retitle since the start is kept. A part takes its
     // own title, and a local Task or a tracker that's off has no issue to read.
@@ -113,11 +112,10 @@ export async function submitTask(
         ...(delivery.kind === "part" && !input.partTitle
             ? ["partTitle: the part's PR title, saying what this part does"]
             : []),
-        ...labels,
     ]
     if (reads.length || also.length) return { state: "readRequired", reads, ...(also.length ? { also } : {}) }
 
-    // Before the board writes, which report In Review to piton's daemon, and before the intent.
+    // Before the intent.
     const target = checkTarget(root, {
         branch: delivery.branch,
         target: delivery.target,
@@ -132,15 +130,7 @@ export async function submitTask(
             break
     }
 
-    const board = await activityWrites(cwd, input.entityDir, "inReview", null, input.labels, tools)
-    switch (board.state) {
-        case "ready":
-            break
-        case "readRequired":
-        case "stop":
-            return board
-    }
-
+    const board = await boardStatus(cwd, input.entityDir, "inReview", tools)
     const body = await pullRequestBody(cwd, input.entityDir, directory)
     if (body === undefined)
         return { state: "stop", reason: "the completion artifact (result.md or report.md) is missing" }
@@ -162,6 +152,7 @@ export async function submitTask(
 
     const by = await recordApproval(directory, "submit")
     return {
+        ...(await reportSubmitted(board)),
         state: "ready",
         next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, begun.mutation, body), ...board.next],
         then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}${submittedBy(by)}. ${AFTER_SUBMIT}${input.acceptedTarget ? ` Pass ship_task the same acceptedTarget, ${input.acceptedTarget}.` : ""}`,
@@ -171,14 +162,12 @@ export async function submitTask(
 /**
  * A call with the PR intent already saved: a repeat before the create ran, or after its outcome was lost. Complete
  * pages of the PRs on the intent's head and target decide: none proves the create never ran, so the same create
- * follows; one open PR that matches every rule is recorded; anything else stops for the user. `labels` names the label
- * facts still missing, asked for with the pages.
+ * follows; one open PR that matches every rule is recorded; anything else stops for the user.
  */
 async function repeatSubmission(
     cwd: string,
     input: Static<typeof SubmitTaskSchema>,
     pages: ProviderEvidence[],
-    labels: string[],
     directory: string,
     delivery: Delivery,
     tools: McpToolCatalog,
@@ -231,17 +220,9 @@ async function repeatSubmission(
                   },
               ]
             : []
-    if (reads.length || labels.length)
-        return { state: "readRequired", reads, ...(labels.length ? { also: labels } : {}) }
+    if (reads.length) return { state: "readRequired", reads }
 
-    const board = await activityWrites(cwd, input.entityDir, "inReview", null, input.labels, tools)
-    switch (board.state) {
-        case "ready":
-            break
-        case "readRequired":
-        case "stop":
-            return board
-    }
+    const board = await boardStatus(cwd, input.entityDir, "inReview", tools)
     const listing = pullRequestListing(scope, listed, Git.run(cwd, ["rev-parse", `refs/heads/${scope.head}`]))
     switch (listing.state) {
         case "absent": {
@@ -250,6 +231,7 @@ async function repeatSubmission(
                 return { state: "stop", reason: "the completion artifact (result.md or report.md) is missing" }
             const create = await pendingPullRequestCreation(cwd, input.entityDir, tools)
             return {
+                ...(await reportSubmitted(board)),
                 state: "ready",
                 next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, create, body), ...board.next],
                 then: `No PR was opened yet, so this is the same create. Report the PR in one line with its URL. ${AFTER_SUBMIT}`,
@@ -257,6 +239,7 @@ async function repeatSubmission(
         }
         case "found":
             return {
+                ...(await reportSubmitted(board)),
                 state: "ready",
                 next: [
                     {
@@ -279,6 +262,11 @@ async function repeatSubmission(
                     .join("; ")}`,
             }
     }
+}
+
+/** Tells piton's daemon the work is submitted, once every check has passed: its result is done, and it's In Review. */
+async function reportSubmitted(board: BoardStatus): Promise<KeptStateReport> {
+    return { ...(await reportStage(board.directory, { stage: "done" })), ...(await board.report()) }
 }
 
 /** The PR body, rendered from the completion artifact; undefined when there's none yet. */

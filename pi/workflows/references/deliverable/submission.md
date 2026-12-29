@@ -29,6 +29,6 @@ A parent's umbrella branch submits as [umbrella branches](../umbrella.md#shippin
 
 ## Revisions on an open PR
 
-- Corrections return to In Progress and Execution, then Self-Review for any final review; stop with the result again.
-- Resubmit only on an explicit request. After a change to the completion artifact, render and publish the PR body again. Return to In Review after a successful resubmission.
+- For corrections, follow [a change the user asks for](../deliverable.md#implementation-and-verification), and stop with the result again.
+- Resubmit only on an explicit request. After a change to the completion artifact, render and publish the PR body again. After a successful resubmission, return to In Review with `prepare_lifecycle_mutation`.
 - When resolving a merge conflict with the target, read [conflict resolution](./conflicts.md).

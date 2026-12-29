@@ -13,7 +13,7 @@ import { initializeEntity } from "../workflows/extensions/init/entity.ts"
 import { relations } from "../extensions/__lib/agent.ts"
 import { type EntityStatus, readEntity, readEntityStatus } from "../workflows/extensions/__lib/entity.ts"
 import { fakeDaemon, writeEntityStatus, writeRawStatus } from "./fake-daemon.ts"
-import { acceptTaskList, umbrellaEpic } from "./workflow-phase-fixtures.ts"
+import { acceptTaskList, umbrellaEpic } from "./workflow-config-fixtures.ts"
 import { prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
 import { buildIntegrationContext } from "../workflows/extensions/integrations/index.ts"
 import {
@@ -25,7 +25,6 @@ import { trackerPublication } from "../workflows/extensions/integrations/publica
 import type { ProviderEvidence } from "../workflows/extensions/integrations/resource-ids/operations.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 import { linearReads } from "./workflow-issue-reads-fixture.ts"
-import { linearPhases } from "./workflow-phase-fixtures.ts"
 
 const tools = workflowMcpCatalog("linear")
 // Linear publication never calls GitHub directly.
@@ -64,7 +63,6 @@ async function fixture(kind: "epic" | "task" | "standalone" = "standalone") {
             provider: "linear",
             mcpServer: "linear",
             team: "Engineering",
-            phase: linearPhases(),
             statuses: { issues: statuses, projects: statuses },
         },
         forge: {

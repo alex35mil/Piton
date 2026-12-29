@@ -20,7 +20,7 @@ import {
     planGateConfigured,
 } from "../gate.js"
 import type { GitHubApiOptions } from "../github/api.js"
-import { LinearPhaseInputSchema } from "../phase.js"
+import { LinearLabelInputSchema } from "../labels/selection.js"
 import { requireProviderCall } from "../provider-evidence.js"
 import { requireTrackerItem, trackerPlanPublication } from "../records.js"
 import { recordPlanPassed } from "../../__lib/approvals.js"
@@ -58,7 +58,7 @@ const ReadsValidator = compile(
         { additionalProperties: false },
     ),
 )
-const LinearLabelsValidator = compile(LinearPhaseInputSchema)
+const LinearLabelsValidator = compile(LinearLabelInputSchema)
 
 /**
  * Every read of the published plan (comment pages, or the Linear document and its parent) goes under `published`; a

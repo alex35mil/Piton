@@ -13,7 +13,7 @@ import type { IncomingProjectContextInput } from "../workflows/extensions/integr
 import { startPrReview } from "../workflows/extensions/pr/start.ts"
 import { shipIncomingPr } from "../workflows/extensions/pr/ship.ts"
 
-import { kindLabels, minimalTracker } from "./workflow-phase-fixtures.ts"
+import { kindLabels, minimalTracker } from "./workflow-config-fixtures.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 
 const mcpTools = workflowMcpCatalog("forge", "board")
@@ -142,10 +142,6 @@ function fixture() {
             labels: kindLabels(),
             fields: {
                 status: { field: "Status", values: statuses },
-                phase: {
-                    field: "Phase",
-                    values: { planning: "Planning", execution: "Execution", selfReview: "Self-Review" },
-                },
                 priority: { scope: "project", field: "Priority", values: ["High", "Low"] },
             },
         },

@@ -107,7 +107,7 @@ export default function (pi: ExtensionAPI): void {
         parameters: PartEvidenceInputSchema,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
             const input = parse(PartEvidenceInputValidator, params)
-            return text(await reopenTaskInParts(ctx.cwd, input, readPart))
+            return text(await reopenTaskInParts(ctx.cwd, input, readPart, catalog))
         },
     })
     tools.registerTool({

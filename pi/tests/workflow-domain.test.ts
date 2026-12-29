@@ -11,14 +11,7 @@ import { describe, it } from "node:test"
 
 import { Type } from "typebox"
 
-import {
-    acceptTaskList,
-    kindLabels,
-    linearKindGroup,
-    linearPhases,
-    phaseValues,
-    umbrellaEpic,
-} from "./workflow-phase-fixtures.ts"
+import { acceptTaskList, kindLabels, linearKindGroup, umbrellaEpic } from "./workflow-config-fixtures.ts"
 
 import { compile, parse, SchemaValidationError } from "../extensions/__lib/schema.ts"
 import { entityName, entitySlug, formatBranchName, readyBranch, slugify } from "../workflows/extensions/__lib/domain.ts"
@@ -105,7 +98,6 @@ function temporaryRepository(tracker: "github" | "linear" = "github", format = "
                       project: { owner: "example", ownerType: "user", number: 3 },
                       fields: {
                           status: { field: "Status", values: statuses },
-                          phase: { field: "Phase", values: { ...phaseValues } },
                           priority: {
                               scope: "project",
                               field: "Priority",
@@ -117,7 +109,6 @@ function temporaryRepository(tracker: "github" | "linear" = "github", format = "
                       provider: "linear",
                       mcpServer: "linear",
                       team: "Engineering",
-                      phase: linearPhases(),
                       statuses: {
                           issues: statuses,
                           projects: { ...statuses, done: "Completed" },
@@ -1800,16 +1791,6 @@ describe("Task to Epic conversion", () => {
             )
             assert.equal((routed as { reason?: string }).reason, "epic")
 
-            const labels = {
-                catalog: [
-                    { id: "phase", name: "Phase", isGroup: true, groupType: "singleSelect" as const },
-                    { id: "planning", name: "Planning", isGroup: false, parentId: "phase" },
-                    { id: "execution", name: "Execution", isGroup: false, parentId: "phase" },
-                    { id: "self-review", name: "Self-Review", isGroup: false, parentId: "phase" },
-                    { id: "customer", name: "Customer", isGroup: false },
-                ],
-                applied: ["planning", "customer"],
-            }
             const read = (uuid: string, status: string) => ({
                 tool: "mcp__linear__get_issue",
                 arguments: { id: uuid },
@@ -1821,26 +1802,18 @@ describe("Task to Epic conversion", () => {
             })
             const retirement = await prepareLinearIssueRetirement(
                 cwd,
-                { entityDir: converted.directory, issue: read("eng-4-uuid", "In Progress"), labels },
+                { entityDir: converted.directory, issue: read("eng-4-uuid", "In Progress") },
                 catalog,
             )
             assert.deepEqual(
                 retirement.calls.map((call) => call.tool),
                 ["mcp__linear__save_issue", "mcp__linear__save_comment"],
             )
-            assert.deepEqual(retirement.calls[0].arguments, {
-                id: "eng-4-uuid",
-                state: "Canceled",
-                labels: ["customer"],
-            })
+            assert.deepEqual(retirement.calls[0].arguments, { id: "eng-4-uuid", state: "Canceled" })
             assert.match(String(retirement.calls[1].arguments.body), /linear\.app\/example\/project\/rollout/)
             const rerun = await prepareLinearIssueRetirement(
                 cwd,
-                {
-                    entityDir: converted.directory,
-                    issue: read("eng-4-uuid", "Canceled"),
-                    labels: { ...labels, applied: ["customer"] },
-                },
+                { entityDir: converted.directory, issue: read("eng-4-uuid", "Canceled") },
                 catalog,
             )
             assert.deepEqual(
@@ -1851,7 +1824,7 @@ describe("Task to Epic conversion", () => {
                 () =>
                     prepareLinearIssueRetirement(
                         cwd,
-                        { entityDir: converted.directory, issue: read("eng-9-uuid", "Todo"), labels },
+                        { entityDir: converted.directory, issue: read("eng-9-uuid", "Todo") },
                         catalog,
                     ),
                 /id must be "eng-4-uuid"/,

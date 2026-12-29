@@ -27,7 +27,7 @@ import {
 import type { ProviderEvidence } from "../workflows/extensions/integrations/resource-ids/operations.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 import { githubReads } from "./workflow-issue-reads-fixture.ts"
-import { acceptTaskList, kindLabels, umbrellaEpic } from "./workflow-phase-fixtures.ts"
+import { acceptTaskList, kindLabels, umbrellaEpic } from "./workflow-config-fixtures.ts"
 
 const tools = workflowMcpCatalog("github")
 const repository = { owner: "example", repo: "project" }
@@ -65,10 +65,6 @@ async function fixture(kind: "epic" | "task" | "standalone" = "standalone", adop
                         done: "Done",
                         canceled: "Canceled",
                     },
-                },
-                phase: {
-                    field: "Phase",
-                    values: { planning: "Planning", execution: "Execution", selfReview: "Self-Review" },
                 },
                 priority: { scope: "project", field: "Priority", values: ["High"] },
             },

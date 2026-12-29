@@ -72,6 +72,8 @@ export function stageOf(event: Event): Stage | undefined {
             switch (event.phase) {
                 case "planning":
                     return "plan"
+                case "working":
+                // Older sessions' names, and their Phase for the final review.
                 case "execution":
                     return "implement"
                 case "selfReview":
@@ -128,7 +130,7 @@ function boardSetupEnd(events: Event[]): number | undefined {
             ? stepStart
             : events.findIndex((event, i) => i > start && isPhaseChange(event) && event.phase === "planning")
     if (planning < 0) return undefined
-    // Another stage's work (a plan review, Execution) ends the start even without a blocker check.
+    // Another stage's work (a plan review, the implementation) ends the start even without a blocker check.
     const after = events.slice(planning + 1)
     const otherStage = after.findIndex((event) => {
         const stage = stageOf(event)

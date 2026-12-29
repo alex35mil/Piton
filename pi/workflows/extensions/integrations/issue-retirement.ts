@@ -8,22 +8,18 @@ import * as project from "../../../extensions/__lib/project.js"
 import { assertArtifactPersistencePrepared } from "../__lib/project-config.js"
 import { readEntityStatus, resolveEntityDirectory } from "../__lib/entity.js"
 import { inConfiguredTeam, loadIntegrationRoles, requireTracker } from "./config.js"
-import { LinearPhaseInputSchema, linearPhaseFacts, resolveLinearPhaseGroup } from "./phase.js"
 import { requireProviderCall } from "./provider-evidence.js"
 import { isResourceIdsKind, readCachedResourceIds } from "./resource-ids/resource-ids.js"
 import { EvidenceSchema } from "./resource-ids/tool.js"
 
-// A Linear Task issue whose Project replaced it, when it became an Epic: canceled, without Phase, with a comment
-// that links the Project. GitHub keeps the same issue, so nothing there is retired.
+// A Linear Task issue whose Project replaced it, when it became an Epic: canceled, with a comment that
+// links the Project. GitHub keeps the same issue, so nothing there is retired.
 
 export const LinearIssueRetirementSchema = Type.Object(
     {
         entityDir: Type.String({ minLength: 1, description: "The Epic the issue was converted to" }),
         issue: Type.Union([EvidenceSchema], {
             description: "A fresh get_issue read of the converted issue, by the UUID the Epic records",
-        }),
-        labels: Type.Union([LinearPhaseInputSchema], {
-            description: "The issue label catalog and the issue's applied label IDs, as for Phase",
         }),
     },
     { additionalProperties: false },
@@ -75,19 +71,11 @@ export async function prepareLinearIssueRetirement(
         tool: getMcpToolName(tracker.mcpServer, operation, tools),
         arguments: args,
     })
-    // Phase shows only In Progress work, so a canceled issue drops its Phase label and keeps every other one.
-    const facts = linearPhaseFacts(input.labels)
-    if (facts.provider !== "linear") throw new Error("unreachable: Linear label facts")
-    const phaseIds = tracker.phase
-        ? new Set(resolveLinearPhaseGroup(tracker, "task", facts.catalog).childIds)
-        : new Set<string>()
-    const labels = facts.applied.filter((id) => !phaseIds.has(id))
-    const canceled = statusName(issue) === tracker.statuses.issues.canceled
-    const retired = canceled && labels.length === facts.applied.length
+    const retired = statusName(issue) === tracker.statuses.issues.canceled
     return {
         issue: identifier,
         calls: [
-            ...(retired ? [] : [call("save_issue", { id: issueId, state: tracker.statuses.issues.canceled, labels })]),
+            ...(retired ? [] : [call("save_issue", { id: issueId, state: tracker.statuses.issues.canceled })]),
             call("save_comment", {
                 issueId,
                 body: `This Task became an Epic: [${status.title}](${projectUrl}). Its plan and discussion continue there.`,

@@ -17,7 +17,7 @@ import {
 import { parsePlanTasks } from "../workflows/extensions/__lib/plan-tasks.ts"
 import type { TrackerConfig } from "../workflows/extensions/integrations/config.ts"
 import { decideGate, labelMark, planGate } from "../workflows/extensions/integrations/gate.ts"
-import { kindLabels, linearKindGroup, linearPhaseGroup } from "./workflow-phase-fixtures.ts"
+import { kindLabels, linearKindGroup } from "./workflow-config-fixtures.ts"
 
 const def = (name: string) => ({ name, color: "#1D76DB", description: "" })
 const group = (cardinality: string, values: Record<string, string>, appliesTo = ["deliverable"]) => ({
@@ -229,8 +229,6 @@ describe("Linear label update", () => {
         label("k-b", "Kind: Bugfix"),
         label("fe", "Area: FE", { team: "Engineering" }),
         label("fe-ws", "Area: FE"),
-        label("phase", "Phase", { isGroup: true }),
-        label("planning", "Planning", { parentId: "phase" }),
         label("other", "Customer"),
     ]
 
@@ -244,7 +242,7 @@ describe("Linear label update", () => {
         } as LinearLabels
         const withGate = [...catalog, label("gate-plan", "Gate: Plan"), label("perf", "Perf")]
         const run = (itemType: "epic" | "deliverable", kind: "epic" | "bugfix") =>
-            planLinearLabelUpdate(gated, undefined, "Engineering", itemType, kind, undefined, {
+            planLinearLabelUpdate(gated, "Engineering", itemType, kind, undefined, {
                 catalog: withGate,
                 applied: ["k-b", "gate-plan", "perf", "other"],
             })
@@ -256,56 +254,29 @@ describe("Linear label update", () => {
         )
     })
 
-    it("returns the full ID set, keeping Phase and unrelated labels", () => {
+    it("returns the full ID set, keeping unrelated labels", () => {
         const update = planLinearLabelUpdate(
             linearLabels,
-            linearPhaseGroup(),
             "Engineering",
             "deliverable",
             "bugfix",
             { area: ["fe"] },
             {
                 catalog,
-                applied: ["k-f", "planning", "other"],
+                applied: ["k-f", "other"],
             },
         )
-        assert.deepEqual(
-            [...update.labels].sort(),
-            ["fe", "k-b", "other", "planning"],
-            "the team label, not the workspace one",
-        )
+        assert.deepEqual([...update.labels].sort(), ["fe", "k-b", "other"], "the team label, not the workspace one")
         assert.deepEqual(update.unknown, ["Customer"])
         assert.equal(update.changed, true)
     })
 
     it("keeps the labels of groups a selection leaves out", () => {
-        const facts = { catalog, applied: ["k-b", "fe", "planning"] }
+        const facts = { catalog, applied: ["k-b", "fe"] }
         const run = (selection: Record<string, string[]>) =>
-            planLinearLabelUpdate(
-                linearLabels,
-                linearPhaseGroup(),
-                "Engineering",
-                "deliverable",
-                "bugfix",
-                selection,
-                facts,
-            )
+            planLinearLabelUpdate(linearLabels, "Engineering", "deliverable", "bugfix", selection, facts)
         assert.equal(run({}).changed, false)
-        assert.deepEqual([...run({ area: [] }).labels].sort(), ["k-b", "planning"])
-    })
-
-    it("treats Phase-named labels as ordinary ones when Phase isn't configured", () => {
-        const update = planLinearLabelUpdate(
-            linearLabels,
-            undefined,
-            "Engineering",
-            "deliverable",
-            "bugfix",
-            { area: ["fe"] },
-            { catalog, applied: ["k-f", "planning", "other"] },
-        )
-        assert.deepEqual([...update.labels].sort(), ["fe", "k-b", "other", "planning"])
-        assert.deepEqual(update.unknown, ["Planning", "Customer"])
+        assert.deepEqual([...run({ area: [] }).labels].sort(), ["k-b"])
     })
 
     it("doesn't report a child of a kept native group, the same rule setup uses", () => {
@@ -319,27 +290,11 @@ describe("Linear label update", () => {
             label("acme", "Acme", { parentId: "clients" }),
         ]
         const facts = { catalog: withGroup, applied: ["k-b", "acme", "other"] }
-        const update = planLinearLabelUpdate(
-            kept,
-            linearPhaseGroup(),
-            "Engineering",
-            "deliverable",
-            "bugfix",
-            { area: [] },
-            facts,
-        )
+        const update = planLinearLabelUpdate(kept, "Engineering", "deliverable", "bugfix", { area: [] }, facts)
         // Acme belongs to the kept Clients group; the unrelated "Customer" label is still unknown.
         assert.deepEqual(update.unknown, ["Customer"])
 
-        const notKept = planLinearLabelUpdate(
-            linearLabels,
-            linearPhaseGroup(),
-            "Engineering",
-            "deliverable",
-            "bugfix",
-            { area: [] },
-            facts,
-        )
+        const notKept = planLinearLabelUpdate(linearLabels, "Engineering", "deliverable", "bugfix", { area: [] }, facts)
         assert.deepEqual(notKept.unknown, ["Acme", "Customer"], "without the keep entry, the child is unknown")
     })
 
@@ -349,7 +304,6 @@ describe("Linear label update", () => {
             failure(() =>
                 planLinearLabelUpdate(
                     linearLabels,
-                    linearPhaseGroup(),
                     "Engineering",
                     "deliverable",
                     "bugfix",

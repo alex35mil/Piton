@@ -211,7 +211,7 @@
             "passed": 28,
             "missed": 0
         },
-        "plan reviewed before Execution": {
+        "plan reviewed before the work": {
             "passed": 24,
             "missed": 1
         },
@@ -219,11 +219,7 @@
             "passed": 24,
             "missed": 1
         },
-        "Execution set before the final review": {
-            "passed": 28,
-            "missed": 1
-        },
-        "Self-Review set before the final review": {
+        "Working set before the final review": {
             "passed": 28,
             "missed": 1
         },

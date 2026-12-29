@@ -35,6 +35,7 @@ import {
 } from "../integrations/records.js"
 import type { ProviderEvidence } from "../integrations/resource-ids/operations.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
+import { reportStage } from "../integrations/stage.js"
 import { resolveDefaultBranch } from "./entity.js"
 
 const planPages = Type.Array(EvidenceSchema, {
@@ -208,6 +209,8 @@ export async function restoreEpic(cwd: string, input: RestoreEpicInput, tools: M
         await startEntity(directory, status, { kind: "restored" })
         const url = publishedPlanUrl(tracker)
         if (url) await entityRelations(directory).planPublished(directory, url)
+        // Its plan is published, so it was accepted.
+        await reportStage(directory, { stage: "working" })
         await readEntityStatus(directory)
     } catch (error) {
         fs.rmSync(directory, { recursive: true, force: true })

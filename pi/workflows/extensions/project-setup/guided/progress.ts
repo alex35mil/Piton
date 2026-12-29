@@ -65,7 +65,6 @@ const SheetSchema = Type.Union([
         branches: BranchesSchema,
         team: Type.String(),
         statuses: PreviewLinearStatusSetupSchema.properties.statuses,
-        phase: Type.Boolean(),
         /** Where the labels setup creates go. */
         scope: Type.Enum(["workspace", "team"], { type: "string" }),
     }),

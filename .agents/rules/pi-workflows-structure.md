@@ -23,7 +23,7 @@ comes from `pi/extensions/__lib/`; nothing outside `pi/workflows/` imports from 
   reads) and `linear/` (the Linear client).
 - **Provider code for one role** lives under the role: `tracker/<provider>/`, `forge/<provider>/`.
 - **Single-file concepts** shared across integrations stay at the root next to `index.ts` (`config.ts`, `records.ts`,
-  `phase.ts`, `gate.ts`).
+  `stage.ts`, `gate.ts`).
 - **Name shared code by the concept,** not by its first caller.
 
 `project-setup/` has one file per thing setup can do at a provider or in a file, each with its tools' schemas, and

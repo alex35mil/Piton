@@ -21,7 +21,7 @@ import type { IncomingCheckoutInput } from "../workflows/extensions/pr/checkout.
 import { prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
 import { withToolExecution } from "./extension-context-fixture.ts"
 import { MCP_TOOL_CATALOG_EVENT } from "../extensions/__lib/mcp.ts"
-import { minimalTracker } from "./workflow-phase-fixtures.ts"
+import { minimalTracker } from "./workflow-config-fixtures.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 
 export type Kind = "clean" | "conflict" | "multiple" | "merged" | "alreadyApplied" | "customDriver" | "literalPath"

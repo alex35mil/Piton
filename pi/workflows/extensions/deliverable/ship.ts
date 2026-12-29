@@ -8,7 +8,7 @@ import { prDelivery, readEntityStatus, requireDelivery, resolveEntityDirectory }
 import { assertArtifactPersistencePrepared, assertWorkerArtifactsLinked } from "../__lib/project-config.js"
 import type { ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
-import { activityWrites, missingLabelFacts } from "../integrations/activity.js"
+import { boardStatus } from "../integrations/activity.js"
 import { reportPullState } from "../integrations/kept-state.js"
 import { entityWorkItem } from "../integrations/blockers/index.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
@@ -19,6 +19,7 @@ import {
     shippingReadDecision,
 } from "../integrations/resource-ids/operations.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
+import { reportStage } from "../integrations/stage.js"
 import { recordApproval } from "../__lib/approvals.js"
 import { sourceUpdateStep } from "./source-update.js"
 
@@ -37,7 +38,6 @@ export const ShipTaskSchema = Type.Object(
             Type.String({ minLength: 1, description: "The squash commit title, by the commit skill's message rules" }),
         ),
         acceptedTarget: Type.Optional(AcceptedTargetSchema),
-        labels: Type.Optional(Type.Unknown({ description: "Linear: { catalog, applied }, the issue's label facts" })),
     },
     { additionalProperties: false },
 )
@@ -75,13 +75,8 @@ export async function shipTask(
         arguments: { method: "get", ...context.scope.repository, pullNumber: number },
     }
     const title = `commitTitle: the squash commit title, by the commit skill's message rules, summarizing ${delivery.kind === "part" ? "the part's PR title" : "the Task's title"} (#${number})`
-    // Finishing writes the board, which needs these; the labels are read once the PR is merged.
-    const labels = missingLabelFacts(status, roles, input.labels)
     if (input.reads === undefined) {
-        const also = [
-            ...(input.commitTitle ? [] : [`${title}; leave it out when the PR is already merged`]),
-            ...labels.map((line) => `${line}; only when the PR is already merged`),
-        ]
+        const also = input.commitTitle ? [] : [`${title}; leave it out when the PR is already merged`]
         return {
             state: "readRequired",
             reads: [{ ...read, as: "pullRequest" }],
@@ -122,7 +117,7 @@ export async function shipTask(
             return {
                 state: "ready",
                 next: [merge, read],
-                then: `Call ship_task again with the PR read taken after the merge${labels.map((line) => ` and ${line}`).join("")}, to finish. When the merge fails for failed checks or conflicts, stop and report it.`,
+                then: `Call ship_task again with the PR read taken after the merge, to finish. When the merge fails for failed checks or conflicts, stop and report it.`,
             }
         }
         case "merged":
@@ -133,23 +128,18 @@ export async function shipTask(
     await reportPullState(directory, context.scope.repository, number, "merged")
     const by = await recordApproval(directory, "ship")
     const shippedBy = by === "session" ? " Say the session's gates shipped it without asking." : ""
-    // Merged: Done and Phase cleared, the unblocked report, cleanup, the user's checkout, session analysis. A part
+    // Merged: Done, the unblocked report, cleanup, the user's checkout, session analysis. A part
     // records itself instead of Done and cleanup.
     const steps: Step[] = []
     switch (prDelivery(status)) {
         case "part": {
             steps.push({ tool: "record_task_part", arguments: { entityDir: input.entityDir, evidence } })
-            const board = await activityWrites(cwd, input.entityDir, "inProgress", "execution", input.labels, tools)
-            switch (board.state) {
-                case "ready":
-                    steps.push(...board.next)
-                    break
-                case "readRequired":
-                case "stop":
-                    return board
-            }
-            steps.push(sourceUpdateStep(delivery.target))
+            // In Progress, and done until the user says what's next: another part, or the Task is finished.
+            const board = await boardStatus(cwd, input.entityDir, "inProgress", tools)
+            steps.push(...board.next, sourceUpdateStep(delivery.target))
             return {
+                ...(await reportStage(directory, { stage: "done" })),
+                ...(await board.report()),
                 state: "ready",
                 next: steps,
                 then: `Post the part's partComment and republish the plan when record_task_part says so.${shippedBy} Then ask the user: another part, or is the Task done? 'Ship it and finish' already answered done.`,
@@ -158,15 +148,8 @@ export async function shipTask(
         case "whole":
             break
     }
-    const board = await activityWrites(cwd, input.entityDir, "done", null, input.labels, tools)
-    switch (board.state) {
-        case "ready":
-            steps.push(...board.next)
-            break
-        case "readRequired":
-        case "stop":
-            return board
-    }
+    const board = await boardStatus(cwd, input.entityDir, "done", tools)
+    steps.push(...board.next)
     const item = roles.tracker.state === "on" ? entityWorkItem(status.tracker) : undefined
     if (item) steps.push({ tool: "read_blocked_items", arguments: { item } })
     steps.push(
@@ -175,6 +158,8 @@ export async function shipTask(
         { tool: "inspect_session_analysis", arguments: {} },
     )
     return {
+        ...(await reportStage(directory, { stage: "closed", outcome: "done" })),
+        ...(await board.report()),
         state: "ready",
         next: steps,
         then: `Report what shipped in one line, list the unblocked items, and when inspect_session_analysis returns enabled, read session analysis.${shippedBy} A failed read_blocked_items is reported in one line and the calls after it still run. A failed cleanup keeps the merge and Done: run the calls after it, report it, and retry cleanup alone.`,

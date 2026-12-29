@@ -11,7 +11,7 @@ Every Task follows this lifecycle; a planned Task adds [parent synchronization](
 3. Read the `entity` record `resume_integration` returns, then `brief.md`, `notes.md`, `pending.md`, `plan.md`, any `result.md` or `report.md`, the newest review round, and `<repo>/.piton/POLICIES.md` when present. Apply the policies throughout.
 4. With a tracker item, read its Project membership and Priority fresh: repair missing membership and leave unset Priority alone. Run the `blockers` step `resume_integration` returns.
 5. Switch to the stored branch `name`; its `start` and `target` never change. A Task whose record has `parts` works on its current part's branch, or none between parts: read [parts](./deliverable/parts.md).
-6. Take the activity from where the work stands (no plan yet, implementing, or stopped after final review) and call `set_activity` with it.
+6. When this run goes on with the plan or the implementation, call `set_activity` with `planning` or `working`.
 
 ## Working files
 
@@ -44,19 +44,19 @@ Every Deliverable has exactly one kind. Follow only the matching strategy, with 
 
 **Research and audit:** `report.md` is the result, not a transcript. Its Overview states the question or scope, the key conclusion, and material uncertainty; the rest keeps the evidence, findings, and next steps.
 
-When the user asks to change kind, read [kind changes](./deliverable/extras.md#changing-kind).
+When the user asks to change kind, read [kind changes](./deliverable/extras.md#changing-kind); when they cancel the Task, read [canceling](./deliverable/extras.md#canceling).
 
 ## Implementation and verification
 
-1. Call `set_activity` with `execution` whenever implementation begins or resumes after Self-Review.
+1. Call `set_activity` with `working` when implementation begins.
 2. Implement the complete change at its owning abstraction. Leave unrelated working-tree changes untouched.
 3. Run focused checks while developing, and all plan and Project Policy verification before final review.
 4. A planned Task keeps its parent's plan true ([parent synchronization](./deliverable/planned-task.md#parent-synchronization)).
 5. Write or update the [completion artifact](#completion-artifact). Never claim verification that didn't run.
 6. Resolve every unchecked `pending.md` entry, or move it to separately queued work.
-7. Call `set_activity` with `selfReview`, then `review_task` with `phase: "final"`, and handle the cycle ([review](./review.md)).
+7. Call `review_task` with `phase: "final"`, and handle the cycle ([review](./review.md)).
 8. **Report in one message:** the completion artifact's Overview and unhandled cases; open concerns from the review; any edit to the parent's plan; whether commit steps were committed locally. Each one line. Then call `inspect_delivery_gate` with `submit`: `continue` submits now; else wait for "submit" or "ship it". After commit steps, or on "show me the diff", read [user review](./deliverable/user-review.md).
-9. **A change the user asks for now:** set Execution, apply it, rerun the affected checks, and update the completion artifact. Set Self-Review; run a new final review (`newReview`) only when it changes behavior. To take in a moved target, read [conflict resolution](./deliverable/conflicts.md).
+9. **A change the user asks for now:** call `set_activity` with `working`, apply it, rerun the affected checks, and update the completion artifact. Run a new final review (`newReview`) only when it changes behavior. Then repeat step 8, its `inspect_delivery_gate` included. To take in a moved target, read [conflict resolution](./deliverable/conflicts.md).
 10. To submit, read [submission](./deliverable/submission.md); to ship, read [shipping](./deliverable/shipping.md).
 
 **When the plan defines commit steps:** run steps 1 to 6 for each, then commit it locally once its checks pass, by [commits](./deliverable/submission.md#commits). Run an interim review (`phase: "interim"`) first only when the step is risky or the user asks. After the last step, continue with step 7; the final review covers the whole branch.

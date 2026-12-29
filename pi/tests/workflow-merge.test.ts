@@ -15,7 +15,7 @@ import {
 } from "../workflows/extensions/integrations/resource-ids/operations.ts"
 import { planGitHubMerge, type GitHubMergeSubject } from "../workflows/extensions/integrations/forge/github/merge.ts"
 
-import { minimalTracker } from "./workflow-phase-fixtures.ts"
+import { minimalTracker } from "./workflow-config-fixtures.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 
 const mcpTools = workflowMcpCatalog("forge")

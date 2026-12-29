@@ -15,7 +15,7 @@ import { prepareArtifactPersistence } from "../workflows/extensions/__lib/projec
 import { initializeEntity } from "../workflows/extensions/init/entity.ts"
 import { startTask, type StartTask, type StartTaskInput } from "../workflows/extensions/init/start.ts"
 import { fixtureCatalog, workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
-import { kindLabelNames, kindLabels, linearKindGroup, linearPhases, phaseValues } from "./workflow-phase-fixtures.ts"
+import { kindLabelNames, kindLabels, linearKindGroup } from "./workflow-config-fixtures.ts"
 import { githubReads, linearReads } from "./workflow-issue-reads-fixture.ts"
 
 const repository = { owner: "example", repo: "project" }
@@ -44,7 +44,7 @@ function git(cwd: string, args: string[]): string {
     return cp.execFileSync("git", args, { cwd, encoding: "utf-8" }).trim()
 }
 
-function repo(tracker: "github" | "linear" = "github", options: { phase?: boolean } = {}): string {
+function repo(tracker: "github" | "linear" = "github"): string {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "workflow-start-"))
     git(directory, ["init", "-b", "main"])
     git(directory, ["config", "user.email", "test@example.com"])
@@ -53,7 +53,6 @@ function repo(tracker: "github" | "linear" = "github", options: { phase?: boolea
     git(directory, ["add", ".gitignore"])
     git(directory, ["commit", "-m", "initial"])
     fs.mkdirSync(path.join(directory, ".piton"), { recursive: true })
-    const phase = options.phase ?? true
     writeProjectConfig(directory, {
         branchFormat: "identifier-title",
         tracker:
@@ -66,7 +65,6 @@ function repo(tracker: "github" | "linear" = "github", options: { phase?: boolea
                       labels: { groups: { ...kindLabels().groups, area, gate } },
                       fields: {
                           status: { field: "Status", values: statuses },
-                          ...(phase ? { phase: { field: "Phase", values: { ...phaseValues } } } : {}),
                           priority: { scope: "project", field: "Priority", values: ["High", "Low"] },
                       },
                   }
@@ -75,7 +73,6 @@ function repo(tracker: "github" | "linear" = "github", options: { phase?: boolea
                       mcpServer: "linear",
                       team: "Engineering",
                       labels: { groups: { kind: linearKindGroup() } },
-                      ...(phase ? { phase: linearPhases() } : {}),
                       statuses: { issues: statuses, projects: statuses },
                   },
         forge: { provider: "github", mcpServer: "github", repository },
@@ -90,8 +87,8 @@ const catalog = (meToo = true): McpToolCatalog =>
         ...(meToo ? fixtureCatalog({ serverName: "github", serverToolName: "get_me", inputSchema: {} }) : []),
     ])
 
-/** A `list_project_items` read of one issue with Status, Priority, and Phase. */
-function projectItem(number: number, fields: { status: string; priority?: string; phase?: string | null }) {
+/** A `list_project_items` read of one issue with Status and Priority. */
+function projectItem(number: number, fields: { status: string; priority?: string }) {
     const field = (id: number, name: string, value: string | null | undefined) => ({
         id,
         name,
@@ -106,18 +103,14 @@ function projectItem(number: number, fields: { status: string; priority?: string
             owner_type: "user",
             project_number: 3,
             query: `repo:example/project is:issue #${number}`,
-            field_names: ["Status", "Priority", "Phase"],
+            field_names: ["Status", "Priority"],
         },
         response: text({
             items: [
                 {
                     id: 9000 + number,
                     content: { number, repository: "example/project", title: `Issue ${number}` },
-                    fields: [
-                        field(1, "Status", fields.status),
-                        field(2, "Priority", fields.priority),
-                        field(3, "Phase", fields.phase),
-                    ],
+                    fields: [field(1, "Status", fields.status), field(2, "Priority", fields.priority)],
                 },
             ],
         }),
@@ -134,10 +127,10 @@ const comments = (number: number, bodies: string[] = []) => [
 const me = { tool: "mcp__github__get_me", arguments: {}, response: text({ login: "alex" }) }
 
 /** Every GitHub read a start of issue `number` takes. */
-function githubStart(number: number, extra: { labels?: string[]; status?: string; phase?: string | null } = {}) {
+function githubStart(number: number, extra: { labels?: string[]; status?: string } = {}) {
     return {
         ...githubReads({ number, labels: extra.labels ?? [kindLabelNames.chore] }),
-        projectItem: projectItem(number, { status: extra.status ?? "Todo", priority: "High", phase: extra.phase }),
+        projectItem: projectItem(number, { status: extra.status ?? "Todo", priority: "High" }),
         comments: comments(number, ["Please keep it small."]),
         me,
     }
@@ -165,7 +158,7 @@ describe("start_task", () => {
         )
         const item = result.reads.find((read) => read.as === "projectItem")!
         // Field names, not IDs, and every configured field (GitHub adoption needs field_names: #352).
-        assert.deepEqual(item.arguments.field_names, ["Status", "Priority", "Phase"])
+        assert.deepEqual(item.arguments.field_names, ["Status", "Priority"])
         assert.equal(item.arguments.query, "repo:example/project is:issue #4")
     })
 
@@ -200,27 +193,24 @@ describe("start_task", () => {
             result.next.map((call) => [call.tool, call.arguments.method ?? ""]),
             [
                 ["mcp__github__projects_write", "update_project_item"],
-                ["mcp__github__projects_write", "update_project_item"],
                 ["mcp__github__issue_write", "update"],
                 ["read_blockers", ""],
             ],
         )
         assert.deepEqual(result.next[0].arguments.updated_field, { name: "Status", value: "In Progress" })
-        assert.deepEqual(result.next[1].arguments.updated_field, { name: "Phase", value: "Planning" })
         // The derived Area label joins the Kind label; the login from get_me becomes the assignee.
-        assert.deepEqual(result.next[2].arguments.labels, ["Area: CLI", kindLabelNames.chore])
-        assert.deepEqual(result.next[2].arguments.assignees, ["alex"])
-        assert.deepEqual(result.next[3].arguments, { item: { issue: "#4" } })
+        assert.deepEqual(result.next[1].arguments.labels, ["Area: CLI", kindLabelNames.chore])
+        assert.deepEqual(result.next[1].arguments.assignees, ["alex"])
+        assert.deepEqual(result.next[2].arguments, { item: { issue: "#4" } })
         // start_task created the branch: the reply names the switch to it, not a create.
         assert.ok(result.then.includes("git switch 4-issue-4"))
         // The same directory, branch, and Resource IDs as init_task.
         const ids = (await readEntity(path.join(cwd, result.directory))).resourceIds
         assert.ok(JSON.stringify(ids).includes('"itemId":9004'))
-        // Starting it took its item up in this session, and kept its In Progress and Planning as intent.
+        // Starting it took its item up in this session, and kept its In Progress as intent.
         assert.deepEqual(fakeDaemon.source(cwd).sessionItems.at(-1), "github:example/project#4")
         const item = fakeDaemon.source(cwd).items.get("github:example/project#4")
         assert.deepEqual(item?.status?.value, { kind: "lifecycle", lifecycle: "in_progress" })
-        assert.equal(item?.phase?.value, "planning")
         assert.equal("keptState" in result, false)
         // The project has a plan gate and the issue doesn't carry it: the session's gates (today's, outside a session) decide.
         assert.deepEqual(result.facts.gate, { gate: "continue", by: "session" })
@@ -294,7 +284,6 @@ describe("start_task", () => {
                 ["add_project_item", ""],
                 ["update_project_item", "Priority"],
                 ["update_project_item", "Status"],
-                ["update_project_item", "Phase"],
                 ["read_blockers", ""],
             ],
         )
@@ -412,28 +401,6 @@ describe("start_task", () => {
         )
     })
 
-    it("replaces a stale Phase and leaves Phase out when it isn't configured", async () => {
-        const stale = await start(repo(), { reads: githubStart(4, { phase: "Self-Review" }), intake })
-        assert.ok(stale.state === "started")
-        if (stale.state !== "started") return
-        assert.ok(stale.next.some((call) => (call.arguments.updated_field as { name?: string })?.name === "Phase"))
-
-        const cwd = repo("github", { phase: false })
-        const reads = githubStart(4)
-        const item = {
-            ...reads.projectItem,
-            arguments: { ...reads.projectItem.arguments, field_names: ["Status", "Priority"] },
-        }
-        const plain = await start(cwd, { reads: { ...reads, projectItem: item }, intake })
-        assert.ok(plain.state === "started")
-        if (plain.state !== "started") return
-        assert.ok(!plain.next.some((call) => (call.arguments.updated_field as { name?: string })?.name === "Phase"))
-        // Without Phase, only In Progress is kept: no Phase that the tracker doesn't have.
-        const kept = fakeDaemon.source(cwd).items.get("github:example/project#4")
-        assert.deepEqual(kept?.status?.value, { kind: "lifecycle", lifecycle: "in_progress" })
-        assert.equal(kept?.phase, undefined)
-    })
-
     it("asks for the next comment page until the discussion is complete", async () => {
         const cwd = repo()
         const full = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, body: `c${i}` }))
@@ -466,7 +433,7 @@ describe("start_task", () => {
         const plan =
             "# Epic\n\n## Overview\n\nPlan.\n\n## Tasks\n\n### [#4] Issue 4\n\n**Kind:** `feature`\n**Summary:** Issue 4.\n"
         fs.writeFileSync(path.join(cwd, epic.directory, "epic.md"), plan)
-        const { acceptTaskList } = await import("./workflow-phase-fixtures.ts")
+        const { acceptTaskList } = await import("./workflow-config-fixtures.ts")
         await acceptTaskList(path.join(cwd, epic.directory), plan)
         const reads = {
             ...githubReads({ number: 4, parent: 1, labels: [] }),
@@ -501,7 +468,7 @@ describe("start_task", () => {
                 { cwd, tools: catalog() },
             )
             const epicDir = path.join(cwd, epic.directory)
-            const { acceptTaskList, umbrellaEpic } = await import("./workflow-phase-fixtures.ts")
+            const { acceptTaskList, umbrellaEpic } = await import("./workflow-config-fixtures.ts")
             const lines = await umbrellaEpic(cwd, epicDir, "1-rollout")
             const plan = `# Epic\n\n## Overview\n\nPlan.\n\n## Tasks\n\n${lines}\n### [#4] Issue 4\n\n**Kind:** \`feature\`\n**Summary:** Issue 4.\n`
             fs.writeFileSync(path.join(epicDir, "epic.md"), plan)
@@ -593,7 +560,7 @@ describe("start_task", () => {
         const plan =
             "# Epic\n\n## Overview\n\nPlan.\n\n## Tasks\n\n### [#4] Issue 4\n\n**Kind:** `feature`\n**Summary:** Issue 4.\n"
         fs.writeFileSync(path.join(cwd, epic.directory, "epic.md"), plan)
-        const { acceptTaskList } = await import("./workflow-phase-fixtures.ts")
+        const { acceptTaskList } = await import("./workflow-config-fixtures.ts")
         await acceptTaskList(path.join(cwd, epic.directory), plan)
         const reads = {
             ...githubReads({ number: 4, parent: 1, labels: [] }),
@@ -608,7 +575,7 @@ describe("start_task", () => {
         )
     })
 
-    it("starts a Linear issue with one save: In Progress, the assignee, and its labels with Planning", async () => {
+    it("starts a Linear issue with one save: In Progress, the assignee, and its labels", async () => {
         const cwd = repo("linear")
         const issue = linearReads({ identifier: "ENG-4", labels: ["Chore"] }).issue
         const listing = {
@@ -626,15 +593,12 @@ describe("start_task", () => {
         assert.equal(asked.also?.length, 2, "status and the label facts")
 
         const catalogLabels = [
-            { id: "phase", name: "Phase", isGroup: true, groupType: "singleSelect" as const },
-            { id: "planning", name: "Planning", isGroup: false, parentId: "phase" },
-            { id: "execution", name: "Execution", isGroup: false, parentId: "phase" },
-            { id: "self", name: "Self-Review", isGroup: false, parentId: "phase" },
+            { id: "customer", name: "Customer", isGroup: false },
             { id: "chore", name: "Kind: Chore", isGroup: false },
         ]
         const input = {
             reads: { issue, comments: [listing] },
-            labels: { catalog: catalogLabels, applied: [] },
+            labels: { catalog: catalogLabels, applied: ["customer"] },
             status: "Todo",
         }
         const linearIntake = { ...intake, kind: "chore" as const, title: "Issue ENG-4", slug: "issue-eng-4" }
@@ -651,13 +615,13 @@ describe("start_task", () => {
             id: "eng-4-uuid",
             state: "In Progress",
             assignee: "me",
-            labels: ["planning", "chore"],
+            labels: ["customer", "chore"],
         })
         assert.deepEqual(result.next[1], { tool: "read_blockers", arguments: { item: { issue: "ENG-4" } } })
         // This Linear project has no plan gate label: the session's gates decide.
         assert.deepEqual(result.facts.gate, { gate: "continue", by: "session" })
 
-        // New work: the create set In Progress, Planning, labels, and the assignee, so only the blocker check is left,
+        // New work: the create set In Progress, labels, and the assignee, so only the blocker check is left,
         // and the In Progress the create set doesn't hand it off as started work.
         const fresh = linearReads({ identifier: "ENG-5", labels: ["Chore"] }).issue
         const created = {
@@ -667,7 +631,7 @@ describe("start_task", () => {
         }
         const newWork = await start(cwd, {
             reads: { issue: fresh, created },
-            labels: { catalog: catalogLabels, applied: ["planning", "chore"] },
+            labels: { catalog: catalogLabels, applied: ["chore"] },
             status: "In Progress",
             intake: { ...intake, kind: "chore", title: "Issue ENG-5", slug: "issue-eng-5" },
         })

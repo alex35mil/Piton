@@ -22,6 +22,7 @@ import {
     type RelationRefusal,
     type RelationRequest,
     setRelationTransport,
+    type StageTarget,
     type TrackerItem,
     type WorkflowState,
 } from "../extensions/__lib/agent.ts"
@@ -48,6 +49,8 @@ interface EntityRow {
     workflow?: WorkflowState
     revision: number
     plan?: string
+    /** Where the last step put its work: the daemon's own stage also holds what the branch would ship. */
+    stage?: StageTarget
 }
 
 interface PullRow {
@@ -185,6 +188,7 @@ export class FakeSource {
                     shape: structuredClone(request.shape),
                     workflow: structuredClone(request.workflow),
                     revision: row.revision + 1,
+                    stage: row.stage ?? { stage: "planning" },
                 })
                 if (request.type === "workflow_entity_started" && item) this.takeUp(item.id)
                 return this.relations(row)
@@ -260,10 +264,12 @@ export class FakeSource {
                 item.status = this.kept({ kind: "lifecycle" as const, lifecycle: request.status })
                 return { type: "tracker_item", tracker_item: structuredClone(item) }
             }
-            case "tracker_item_phase": {
-                const item = this.knownItem(request.item)
-                item.phase = this.kept(request.phase)
-                return { type: "tracker_item", tracker_item: structuredClone(item) }
+            case "workflow_entity_stage": {
+                const row = this.byDirectory(request.directory)
+                if (!row.shape) throw refuse({ why: "unknown_workflow_entity" })
+                if (row.stage?.stage === "closed" && request.to.stage === "done") throw refuse({ why: "finished" })
+                row.stage = structuredClone(request.to)
+                return this.relations(row)
             }
             case "pull_request_state": {
                 const repository = request.repository.toLowerCase()

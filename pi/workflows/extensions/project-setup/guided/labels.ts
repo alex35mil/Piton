@@ -12,9 +12,7 @@ import {
     KIND_GROUP_KEY,
     type LabelDefinition,
     type LinearLabelGroup,
-    type LinearPhaseGroups,
 } from "../../integrations/labels/labels.js"
-import { GITHUB_PROJECT_DEFAULTS } from "../github-project.js"
 import {
     type CatalogAction,
     type ConflictDecision,
@@ -107,25 +105,6 @@ const GROUP_COLORS = ["#1D76DB", "#006B75", "#B60205", "#5319E7", "#0E8A16", "#C
 
 /** Where the tracker's labels go: a GitHub repository, or a Linear team or workspace. */
 export type LabelPlace = { provider: "github" } | { provider: "linear"; scope: LinearSheet["scope"] }
-
-const PHASE_COLOR = "#8250DF"
-
-/** The Phase label groups a Linear project gets when it shows the phase. */
-export function phaseGroups(scope: LinearSheet["scope"], current: LinearPhaseGroups | undefined): LinearPhaseGroups {
-    if (current?.issues.scope === scope) return current
-    const label = (name: string): LabelDefinition => ({ name, color: PHASE_COLOR, description: "" })
-    const { planning, execution, selfReview } = GITHUB_PROJECT_DEFAULTS.phase.options
-    const group = {
-        scope,
-        group: label("Phase"),
-        values: {
-            planning: label(planning.name),
-            execution: label(execution.name),
-            selfReview: label(selfReview.name),
-        },
-    }
-    return { issues: group, projects: structuredClone(group) }
-}
 
 /** The labels an item can carry in place of a new one: in the same place, and not in a group of the tracker's own. */
 function usable(catalog: readonly TrackerLabel[], place: LabelPlace): TrackerLabel[] {
@@ -457,7 +436,7 @@ function readLabels(
             if (!value || value in values) problems.push(`“${name}” needs a name of its own that starts with a letter.`)
             else values[value] = match ? definitionOf(match) : { name: `${title}: ${name}`, color, description: "" }
         }
-        if (!key || key in offered || key === "phase")
+        if (!key || key in offered)
             problems.push(`A label group can’t be called “${title}”: it’s taken, or doesn’t start with a letter.`)
         const items = answers.option("group", "items")
         if (problems.length === 0)

@@ -28,7 +28,7 @@ import { trackerPublication } from "../workflows/extensions/integrations/publica
 import { recordResourceIds } from "../workflows/extensions/integrations/resource-ids/resource-ids.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 import { originFixture, writes } from "./origin-fixture.ts"
-import { acceptTaskList, kindLabels, linearKindGroup, linearPhases, phaseValues } from "./workflow-phase-fixtures.ts"
+import { acceptTaskList, kindLabels, linearKindGroup } from "./workflow-config-fixtures.ts"
 
 /** A plan gate label group: a Task carrying `Gate: Plan` waits for approval of its plan. */
 const planGate = {
@@ -54,10 +54,7 @@ const github = { trackedPublishing: { projectTrusted: false } }
  * A git repository with a started Task #23 on its branch, a GitHub or Linear tracker, and the GitHub forge; `local`
  * makes the Task a local one, with no tracker item.
  */
-async function fixture(
-    tracker: "github" | "linear" | "local" = "github",
-    options: { phase?: boolean; gate?: boolean } = {},
-) {
+async function fixture(tracker: "github" | "linear" | "local" = "github", options: { gate?: boolean } = {}) {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "workflow-steps-")))
     const git = (...args: string[]) =>
         cp.execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim()
@@ -69,7 +66,6 @@ async function fixture(
     git("commit", "-qm", "initial")
     git("branch", "23-example")
     fs.mkdirSync(path.join(root, ".piton"))
-    const phase = options.phase ?? true
     writeProjectConfig(root, {
         branchFormat: "identifier-title",
         tracker:
@@ -82,7 +78,6 @@ async function fixture(
                       ...(options.gate ? { labels: { groups: { ...kindLabels().groups, gate: planGate } } } : {}),
                       fields: {
                           status: { field: "Status", values: statuses },
-                          ...(phase ? { phase: { field: "Phase", values: { ...phaseValues } } } : {}),
                           priority: { scope: "project", field: "Priority", values: ["High"] },
                       },
                   }
@@ -90,7 +85,6 @@ async function fixture(
                       provider: "linear",
                       mcpServer: "linear",
                       team: "Engineering",
-                      ...(phase ? { phase: linearPhases() } : {}),
                       ...(options.gate
                           ? {
                                 labels: {
@@ -154,76 +148,49 @@ async function fixture(
 const field = (call: { arguments: Record<string, unknown> }) =>
     (call.arguments.updated_field as { name: string; value: string | null } | undefined) ?? undefined
 
+/** What the daemon keeps of the fixture's Task: its stage, and its item's Status. */
+const kept = (f: { root: string; entityDir: string }) => {
+    const source = fakeDaemon.source(f.root)
+    const row = source.entity(path.join(f.root, f.entityDir))
+    return { stage: row?.stage, status: row?.item ? source.items.get(row.item)?.status?.value : undefined }
+}
+
 describe("workflow step tools", () => {
     describe("set_activity", () => {
-        it("writes In Progress and the Phase together, with no read first", async () => {
+        it("writes In Progress, with no read first, and tells the daemon the stage", async () => {
             const f = await fixture()
             try {
-                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "execution" }, tools)
-                assert.ok(result.state === "ready")
-                assert.deepEqual(result.next.map(field), [
-                    { name: "Status", value: "In Progress" },
-                    { name: "Phase", value: "Execution" },
-                ])
+                assert.deepEqual(kept(f).stage, { stage: "planning" }, "from its start")
+                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "working" }, tools)
+                assert.deepEqual(result.next.map(field), [{ name: "Status", value: "In Progress" }])
                 assert.equal(result.next[0].arguments.issue_number, 23)
                 // The daemon keeps the state the writes set, as this session's intent.
                 const item = fakeDaemon.source(f.root).items.get("github:alex/example#23")
                 assert.deepEqual(item?.status?.value, { kind: "lifecycle", lifecycle: "in_progress" })
-                assert.equal(item?.phase?.value, "execution")
                 assert.deepEqual(item?.status?.source, { kind: "intent", session: 1 })
+                assert.deepEqual(kept(f).stage, { stage: "working" })
             } finally {
                 f.cleanup()
             }
         })
 
-        it("writes only Status when Phase isn't configured", async () => {
-            const f = await fixture("github", { phase: false })
-            try {
-                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "planning" }, tools)
-                assert.ok(result.state === "ready")
-                assert.deepEqual(result.next.map(field), [{ name: "Status", value: "In Progress" }])
-                assert.equal(fakeDaemon.source(f.root).items.get("github:alex/example#23")?.phase, undefined)
-            } finally {
-                f.cleanup()
-            }
-        })
-
-        it("has nothing to write for a local Task", async () => {
+        it("has nothing to write for a local Task, whose stage moves all the same", async () => {
             const f = await fixture("local")
             try {
-                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "execution" }, tools)
+                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "working" }, tools)
                 assert.deepEqual(result, { state: "ready", next: [] })
+                assert.deepEqual(kept(f).stage, { stage: "working" })
             } finally {
                 f.cleanup()
             }
         })
 
-        it("asks Linear for the label facts, then saves Status and the Phase label in one write", async () => {
+        it("writes a Linear issue's Status alone, without its labels", async () => {
             const f = await fixture("linear")
             try {
-                const asked = await setActivity(f.root, { entityDir: f.entityDir, activity: "selfReview" }, tools)
-                assert.ok(asked.state === "readRequired" && asked.also?.[0].startsWith("labels"))
-                const catalog = [
-                    { id: "phase", name: "Phase", isGroup: true, groupType: "singleSelect" as const },
-                    { id: "planning", name: "Planning", isGroup: false, parentId: "phase" },
-                    { id: "execution", name: "Execution", isGroup: false, parentId: "phase" },
-                    { id: "self", name: "Self-Review", isGroup: false, parentId: "phase" },
-                ]
-                const result = await setActivity(
-                    f.root,
-                    {
-                        entityDir: f.entityDir,
-                        activity: "selfReview",
-                        labels: { catalog, applied: ["execution", "other"] },
-                    },
-                    tools,
-                )
-                assert.ok(result.state === "ready")
+                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "working" }, tools)
                 assert.deepEqual(result.next, [
-                    {
-                        tool: "mcp__linear__save_issue",
-                        arguments: { id: "eng-23-uuid", state: "In Progress", labels: ["other", "self"] },
-                    },
+                    { tool: "mcp__linear__save_issue", arguments: { id: "eng-23-uuid", state: "In Progress" } },
                 ])
             } finally {
                 f.cleanup()
@@ -823,13 +790,20 @@ describe("workflow step tools", () => {
                     arguments: { method: "get", ...repository, issue_number: 23 },
                     response: text({ number: 23, title: "Example", body: "Request." }),
                 }
+                // A refused submission changes nothing the daemon keeps (#793).
+                const before = kept(f)
                 const refused = await submitTask(f.root, { entityDir: f.entityDir, reads: { issue } }, tools)
                 assert.match(refused.state === "stop" ? refused.reason : "", /finished final review/)
+                assert.deepEqual(kept(f), before)
 
                 f.finalReview()
                 const result = await submitTask(f.root, { entityDir: f.entityDir, reads: { issue } }, tools)
                 assert.ok(result.state === "ready", JSON.stringify(result))
-                const [push, create, status, phase] = result.next
+                assert.deepEqual(kept(f), {
+                    stage: { stage: "done" },
+                    status: { kind: "lifecycle", lifecycle: "in_review" },
+                })
+                const [push, create, status] = result.next
                 assert.deepEqual(push, { tool: "bash", arguments: { command: "git push origin 23-example" } })
                 assert.equal(create.tool, "mcp__github__create_pull_request")
                 assert.match(String(create.arguments.body), /Delivered\.[\s\S]*Closes #23/)
@@ -838,13 +812,7 @@ describe("workflow step tools", () => {
                     arguments: { entityDir: f.entityDir },
                 })
                 assert.deepEqual(create.retry, { when: "PullRequest.head (invalid)", attempts: 3 })
-                assert.deepEqual(
-                    [field(status), field(phase)],
-                    [
-                        { name: "Status", value: "In Review" },
-                        { name: "Phase", value: null },
-                    ],
-                )
+                assert.deepEqual(field(status), { name: "Status", value: "In Review" })
                 // Today's gates wait: the user's "submit" passed it, and the reply has the ship gate asked next.
                 assert.deepEqual(
                     (await readEntityStatus(f.directory)).approvals?.map(({ gate, by }) => ({ gate, by })),
@@ -856,7 +824,7 @@ describe("workflow step tools", () => {
             }
         })
 
-        it("on Linear, asks for the issue read and the label facts together, then for the PRs with them", async () => {
+        it("on Linear, asks for the issue read, then for the PRs", async () => {
             const f = await fixture("linear")
             originFixture(f.root)
             try {
@@ -874,20 +842,13 @@ describe("workflow step tools", () => {
                         asked.reads.map((read) => read.as),
                         ["issue"],
                     )
-                    assert.ok(asked.also?.length === 1 && asked.also[0].startsWith("labels"))
                 }
                 const issue = {
                     tool: "mcp__linear__get_issue",
                     arguments: { id: "eng-23-uuid" },
                     response: text({ id: "ENG-23", uuid: "eng-23-uuid", title: "Example" }),
                 }
-                const catalog = [
-                    { id: "phase", name: "Phase", isGroup: true, groupType: "singleSelect" as const },
-                    { id: "planning", name: "Planning", isGroup: false, parentId: "phase" },
-                    { id: "execution", name: "Execution", isGroup: false, parentId: "phase" },
-                    { id: "self", name: "Self-Review", isGroup: false, parentId: "phase" },
-                ]
-                const ready = await submit({ reads: { issue }, labels: { catalog, applied: ["self"] } })
+                const ready = await submit({ reads: { issue } })
                 assert.ok(ready.state === "ready", JSON.stringify(ready))
                 const repeat = await submit({})
                 assert.ok(repeat.state === "readRequired", JSON.stringify(repeat))
@@ -895,7 +856,6 @@ describe("workflow step tools", () => {
                     repeat.reads.map((read) => read.as),
                     ["pullRequests"],
                 )
-                assert.ok(repeat.also?.length === 1 && repeat.also[0].startsWith("labels"))
             } finally {
                 f.cleanup()
             }
@@ -994,10 +954,7 @@ describe("workflow step tools", () => {
                 assert.deepEqual(result.next[0], first.next[0])
                 assert.deepEqual(result.next[1].arguments, first.next[1].arguments)
                 assert.deepEqual(result.next[1].record, first.next[1].record)
-                assert.deepEqual(result.next.slice(2).map(field), [
-                    { name: "Status", value: "In Review" },
-                    { name: "Phase", value: null },
-                ])
+                assert.deepEqual(result.next.slice(2).map(field), [{ name: "Status", value: "In Review" }])
             } finally {
                 f.cleanup()
             }
@@ -1182,26 +1139,6 @@ describe("workflow step tools", () => {
                 }
             })
 
-        it("on Linear, names the label facts finishing needs before it's asked to finish", async () => {
-            const { f, pr } = await submitted({ tracker: "linear" })
-            try {
-                const asked = await shipTask(f.root, { entityDir: f.entityDir }, tools)
-                assert.ok(asked.state === "readRequired")
-                assert.deepEqual(
-                    asked.also?.map((line) => line.split(":")[0]),
-                    ["commitTitle", "labels"],
-                )
-                const merge = await shipTask(
-                    f.root,
-                    { entityDir: f.entityDir, reads: { pullRequest: pr({}) }, commitTitle: "refactor: example (#7)" },
-                    tools,
-                )
-                assert.ok(merge.state === "ready" && merge.then?.includes("labels:"), JSON.stringify(merge))
-            } finally {
-                f.cleanup()
-            }
-        })
-
         it("records the ship gate once merged: the user's, or the session's, and says so", async () => {
             const { f, pr } = await submitted()
             try {
@@ -1227,7 +1164,7 @@ describe("workflow step tools", () => {
             }
         })
 
-        it("finishes a merged PR: Done with Phase cleared, the unblocked report, cleanup, and session analysis", async () => {
+        it("finishes a merged PR: Done, the unblocked report, cleanup, and session analysis", async () => {
             const { f, pr, origin } = await submitted()
             try {
                 // A merged PR has nothing left to check against its target: finishing never reaches origin.
@@ -1239,21 +1176,21 @@ describe("workflow step tools", () => {
                     result.next.map((call) => field(call) ?? call.tool),
                     [
                         { name: "Status", value: "Done" },
-                        { name: "Phase", value: null },
                         "read_blocked_items",
                         "cleanup_delivery_branch",
                         "update_source_branch",
                         "inspect_session_analysis",
                     ],
                 )
-                assert.deepEqual(result.next[3].arguments, { entityDir: f.entityDir, evidence: merged })
-                assert.deepEqual(result.next[4].arguments, { branch: "main" })
-                // The daemon keeps the PR merged and the issue Done with no Phase, as the tool set them.
+                assert.deepEqual(result.next[2].arguments, { entityDir: f.entityDir, evidence: merged })
+                assert.deepEqual(result.next[3].arguments, { branch: "main" })
+                // The daemon keeps the PR merged, the issue Done, and the work closed, as the tool set them.
                 const source = fakeDaemon.source(f.root)
                 assert.equal(source.pullRequests.find((pull) => pull.number === 7)?.state?.value, "merged")
-                const item = source.items.get("github:alex/example#23")
-                assert.deepEqual(item?.status?.value, { kind: "lifecycle", lifecycle: "done" })
-                assert.equal(item?.phase?.value, null)
+                assert.deepEqual(kept(f), {
+                    stage: { stage: "closed", outcome: "done" },
+                    status: { kind: "lifecycle", lifecycle: "done" },
+                })
                 // Today's gates wait at ship: the user's "ship it" passed it.
                 assert.deepEqual(
                     (await readEntityStatus(f.directory)).approvals?.map(({ gate, by }) => ({ gate, by })),
@@ -1272,13 +1209,9 @@ describe("workflow step tools", () => {
                 assert.ok(result.state === "ready", JSON.stringify(result))
                 assert.deepEqual(
                     result.next.map((call) => field(call) ?? call.tool),
-                    [
-                        "record_task_part",
-                        { name: "Status", value: "In Progress" },
-                        { name: "Phase", value: "Execution" },
-                        "update_source_branch",
-                    ],
+                    ["record_task_part", { name: "Status", value: "In Progress" }, "update_source_branch"],
                 )
+                assert.deepEqual(kept(f).stage, { stage: "done" }, "until the user says what's next")
                 assert.deepEqual(result.next[0].arguments, { entityDir: f.entityDir, evidence: merged })
             } finally {
                 f.cleanup()

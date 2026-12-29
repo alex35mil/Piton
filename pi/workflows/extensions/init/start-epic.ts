@@ -16,22 +16,18 @@ import { KIND_GROUP_KEY } from "../integrations/labels/labels.js"
 import {
     LabelSelectionSchema,
     labelUpdateOutcome,
+    type LinearLabelInput,
+    LinearLabelInputSchema,
+    linearLabelFacts,
     planGitHubLabelUpdate,
     planLinearLabelUpdate,
 } from "../integrations/labels/selection.js"
-import {
-    LinearPhaseInputSchema,
-    linearPhaseFacts,
-    activityState,
-    linearPhaseGroup,
-    planActivityWrites,
-} from "../integrations/phase.js"
 import { createdTrackerItem } from "../integrations/created-item.js"
 import { requireProviderCall } from "../integrations/provider-evidence.js"
 import { trackerRecordFromObject } from "../integrations/records.js"
-import { type KeptStateReport, reportItemState } from "../integrations/kept-state.js"
+import { type KeptStateReport, reportItemStatus } from "../integrations/kept-state.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
-import { planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
+import { planLifecycleMutation, planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
 import { preflightIssueConversion } from "./convert.js"
 import { type EntityInitialization, initializeEntity } from "./entity.js"
 import { seedInitializedEntityResourceIds } from "./resource-ids.js"
@@ -71,7 +67,7 @@ const IntakeSchema = Type.Object(
     { additionalProperties: false },
 )
 const IntakeValidator = compile(IntakeSchema)
-const LabelFactsValidator = compile(LinearPhaseInputSchema)
+const LabelFactsValidator = compile(LinearLabelInputSchema)
 
 export const StartEpicSchema = Type.Object(
     {
@@ -92,7 +88,7 @@ export const StartEpicValidator = compile(StartEpicSchema)
 
 export type StartEpicInput = {
     reads: Static<typeof ReadsSchema>
-    labels?: Static<typeof LinearPhaseInputSchema>
+    labels?: LinearLabelInput
     convert?: boolean
     intake?: Static<typeof IntakeSchema>
 }
@@ -346,7 +342,7 @@ async function startGitHub(
         if (tracker.fields.priority.scope === "project" && wanted !== PRIORITY_NOT_SET)
             next.push(planPriorityMutation(tracker, entity, wanted, resolveTool))
     }
-    next.push(...planActivityWrites(tracker, entity, "inProgress", "planning", resolveTool))
+    next.push(planLifecycleMutation(tracker, entity, "inProgress", resolveTool))
     if (!isNew) {
         // The create already set the assignee and labels; an adopted issue gets them here, in one update.
         const update: Record<string, unknown> = {}
@@ -367,7 +363,7 @@ async function startGitHub(
     next.push(blockerCheckCall(record))
 
     const initialized = await initialize(cwd, input.intake, object, tools)
-    return started(tracker, root, initialized, facts, next, skipped)
+    return started(root, initialized, facts, next, skipped)
 }
 
 function meLogin(server: string, evidence: Static<typeof EvidenceSchema> | undefined, tools: McpToolCatalog) {
@@ -426,7 +422,7 @@ async function startLinear(
             as: "comments",
             list: true,
         })
-    if (!isNew && (tracker.labels || tracker.phase) && !input.labels)
+    if (!isNew && tracker.labels && !input.labels)
         also.push("labels: the Project label catalog and the Project's applied label IDs, with complete pagination")
     if (reads.length || also.length) return { state: "readRequired", reads, ...(also.length ? { also } : {}) }
 
@@ -456,41 +452,29 @@ async function startLinear(
     const record = trackerRecordFromObject({ provider: "linear", resource: "project", ...object }, undefined)
     const next: ProviderMutation[] = []
     if (!isNew) {
-        // One save: In Progress with Planning (with the Project's labels), the lead, and the derived labels.
-        const native = input.labels ? linearPhaseFacts(input.labels) : undefined
-        const labelFacts = native?.provider === "linear" ? native : undefined
-        const [activity] = planActivityWrites(
+        // One save: In Progress, the lead, and the derived labels.
+        const write = planLifecycleMutation(
             tracker,
             { entity: "epic", tracker: record },
             "inProgress",
-            "planning",
             (s, operation) => call(s, operation, {}, tools).tool,
-            labelFacts,
         )
-        const fields: Record<string, unknown> = { ...activity.arguments, lead: "me" }
-        if (labelFacts && (tracker.labels || tracker.phase)) {
-            const applied = Array.isArray(fields.labels) ? (fields.labels as string[]) : labelFacts.applied
+        const fields: Record<string, unknown> = { ...write.arguments, lead: "me" }
+        if (input.labels && tracker.labels) {
+            const labelFacts = linearLabelFacts(input.labels)
             const planned = labelUpdateOutcome(() =>
-                planLinearLabelUpdate(
-                    tracker.labels,
-                    linearPhaseGroup(tracker.phase, "epic"),
-                    tracker.team,
-                    "epic",
-                    "epic",
-                    input.intake?.labels,
-                    { catalog: labelFacts.catalog, applied },
-                ),
+                planLinearLabelUpdate(tracker.labels, tracker.team, "epic", "epic", input.intake?.labels, labelFacts),
             )
             if ("reason" in planned) return { state: "stop", reason: planned.reason }
             fields.labels = planned.labels
         }
-        next.push({ tool: activity.tool, arguments: fields })
+        next.push({ tool: write.tool, arguments: fields })
     }
-    // A new Project's create already set In Progress, Planning, Priority, the lead, and labels.
+    // A new Project's create already set In Progress, Priority, the lead, and labels.
     next.push(blockerCheckCall(record))
 
     const initialized = await initialize(cwd, input.intake, object, tools)
-    return started(tracker, root, initialized, facts, next, [])
+    return started(root, initialized, facts, next, [])
 }
 
 // Shared ------------------------------------------------------------------------------------------------------------
@@ -510,20 +494,15 @@ async function initialize(
 }
 
 async function started(
-    tracker: GitHubTracker | LinearTracker,
     root: string,
     initialized: Awaited<ReturnType<typeof initializeEntity>>,
     facts: EpicFacts,
     next: ProviderMutation[],
     skipped: string[],
 ): Promise<StartEpic> {
-    // Every start leaves the Epic In Progress, with Planning when the tracker shows Phase (its writes, or a new
-    // Project's create): kept now.
-    const kept = await reportItemState(
-        path.join(root, initialized.directory),
-        initialized.status,
-        activityState(tracker, "inProgress", "planning"),
-    )
+    // Every start leaves the Epic In Progress (its write, or a new Project's create): kept now. Its stage is Planning
+    // from its record on.
+    const kept = await reportItemStatus(path.join(root, initialized.directory), initialized.status, "inProgress")
     return {
         ...kept,
         state: "started",
