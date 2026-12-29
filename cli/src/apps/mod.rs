@@ -916,6 +916,12 @@ fn handle(
                 .boxed(),
             )
         }
+        ViewRequest::AgentsList(place) => daemon
+            .prompt_agents(place)
+            .map(|agents| json!({"agents": agents}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::AgentFind { agent } => Ok(json!({"found": daemon.find_agent(agent)})).into(),
         ViewRequest::SessionFile { session, path, preview } => in_checkout(find(session), move |workspace| {
             files::read(workspace, &path, extent(preview))
         }),

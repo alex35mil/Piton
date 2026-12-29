@@ -126,6 +126,8 @@ public enum Request: Sendable, Hashable {
     case sessionToolDiff(SessionKey, callID: String)
     /// The files of the session's checkout.
     case filesList(PromptPlace)
+    case agentsList(PromptPlace)
+    case agentFind(AgentAddress)
     /// One of a session's, highlighted; `preview`: only its first lines.
     case sessionFile(SessionKey, path: String, preview: Bool)
     /// The checkout's unstaged and staged changes.
@@ -185,7 +187,8 @@ public enum Request: Sendable, Hashable {
     var hasLargeReply: Bool {
         switch self {
         case .sessionImage, .draftImage, .previewPage, .filesList, .sessionFile, .sessionChangeDiff: true
-        case .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry, .keyboardEdit,
+        case .agentsList, .agentFind, .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry,
+            .keyboardEdit,
             .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
@@ -532,6 +535,12 @@ public enum Request: Sendable, Hashable {
         case .filesList(let place):
             fields["type"] = .string("files.list")
             fields[place.field.name] = place.field.value
+        case .agentsList(let place):
+            fields["type"] = .string("agents.list")
+            fields[place.field.name] = place.field.value
+        case .agentFind(let agent):
+            fields["type"] = .string("agent.find")
+            fields["agent"] = agent.json
         case .sessionFile(let key, let path, let preview):
             fields["type"] = .string("session.file")
             session(key)

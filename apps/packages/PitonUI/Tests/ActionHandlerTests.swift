@@ -236,6 +236,36 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
         message: MessageRef(role: .user, at: 5), text: "signing past the firewall")
 }
 
+/// A chip's session opens where the user is, also from a box whose session isn't made yet: its own screen while the list has
+/// it, else its conversation to read, and a deleted one says so.
+@MainActor
+@Test func aReferencedSessionOpensOrSaysItsGone() throws {
+    let actions = handler()
+    actions.store.sessions = [try stoppedSession()]
+    actions.store.chats = [ChatEntry(chat: 3, scope: .project(source: "/p/app"), name: "app")]
+    actions.show(.agent(.session(7), name: "Test builds"), of: nil)
+    #expect(actions.selected == .session(7))
+    actions.show(.agent(.chat(3), name: "app"), of: 7)
+    #expect(actions.selected == .chat(3))
+    actions.float(.session(7))
+    actions.show(.agent(.chat(3), name: "app"), of: 7)
+    #expect(actions.floating == nil && actions.selected == .chat(3), "never there twice")
+    actions.select(7)
+    actions.inspect(diagram, of: 7)
+    actions.float(.chat(3))
+    actions.show(.agent(.session(7), name: "Test builds"), of: nil)
+    #expect(actions.floating == nil && actions.inspector == nil, "not left under what the Inspector shows of it")
+    actions.select(chat: 3)
+    actions.float(.session(7))
+    let archived = FoundSession(session: 9, place: .archived, title: nil, project: "/p/app")
+    actions.show(archived, named: "Fix login")
+    let past = PastConversation(session: 9, title: "Fix login", project: "/p/app", stopped: .archived)
+    #expect(actions.floating == .past(past) && actions.selected == .chat(3), "in the panel, while it's open")
+    #expect(actions.dialog == nil)
+    actions.show(nil, named: "Fix login")
+    #expect(actions.dialog != nil && actions.floating == .past(past))
+}
+
 /// A search's result opens where its session is, read from its file when no agent runs it: nothing starts. One the list
 /// doesn't have opens as itself.
 @MainActor

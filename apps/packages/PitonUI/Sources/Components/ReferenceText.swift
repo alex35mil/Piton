@@ -12,6 +12,7 @@ extension Reference {
     var systemImage: String {
         switch self {
         case .file: "doc"
+        case .agent: "bubble.left"
         }
     }
 }

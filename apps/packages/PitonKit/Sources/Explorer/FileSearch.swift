@@ -8,9 +8,19 @@ public enum FileSearch {
     /// behind the typing.
     private static let maxRanked = 3_000
 
-    /// The paths that match `query`, best first; nil when cancelled. A word counts most in the file's name. Of more than
-    /// it ranks, those with the words whole in their names come first.
+    /// The paths that match `query`, best first; nil when cancelled. A word counts most in the file's name.
     public static func rank(_ paths: [String], query: String) -> [String]? {
+        guard let found = candidates(paths, query: query) else { return nil }
+        let ranked = FuzzyMatch.rank(found, query: query, title: name, keywords: { [$0] })
+        return Task.isCancelled ? nil : Array(ranked.prefix(maxFound))
+    }
+
+    /// The file's own name in `path`.
+    static func name(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
+
+    /// The paths worth ranking for `query`; nil when cancelled. Of more than are ranked, those with the words whole in
+    /// their names come first.
+    static func candidates(_ paths: [String], query: String) -> [String]? {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map { Array($0.utf8) }
         let whole = query.lowercased().split(whereSeparator: \.isWhitespace)
         var named: [String] = []
@@ -35,11 +45,7 @@ public enum FileSearch {
                 others.append(path)
             }
         }
-        let ranked = FuzzyMatch.rank(
-            Array((named + others).prefix(maxRanked)), query: query,
-            title: { $0.split(separator: "/").last.map(String.init) ?? $0 },
-            keywords: { [$0] })
-        return Task.isCancelled ? nil : Array(ranked.prefix(maxFound))
+        return Array((named + others).prefix(maxRanked))
     }
 
     /// Where `query` matched `path`: the characters of its name, and of the folder it's in.

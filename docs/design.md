@@ -693,9 +693,12 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   A message sent from a session's box ends its draft; a session's draft goes with it.
 - **References** (`session/message_text.rs`): a message as the user composes it is `MessageText`, a list of parts, each
   `{text}` or `{reference}`, so a reference is always saved, synced, and sent with the text around it. A reference is a sum type by
-  `kind`; the one kind is `{kind: "file", path}`, a file by its path from the checkout's top folder. Drafts have it, and so do the requests that send a
+  `kind`: `{kind: "file", path}`, a file by its path from the checkout's top folder, or `{kind: "agent", agent, name}`, another agent
+  of the project, `agent` its chat or session (`{kind: "session", session}`) and `name` what it was called when it was chosen. Drafts have it, and so do the requests that send a
   message. pi takes and keeps only text, so where a message goes to pi the daemon writes each reference into it: `[file:
-  cli/src/main.rs]`, as pi.nvim does, which the pi package's `file-references` rule explains to agents. From there on it's text: in the
+  cli/src/main.rs]`, as pi.nvim does, which the pi package's `file-references` rule explains to agents, and
+  `[agent: #12 Fix login, session:87]`, with the address that `send_message` and `read_conversation` take, which the messages extension's note
+  explains. From there on it's text: in the
   queue, in matching a send to pi's message, and in pi's file. The same module finds references in a text again: when a queued
   message is opened for editing, and for a user's message item and a queue entry, whose `references: [{written, reference}]` say what in
   their text is one. The apps never know how one is written. A path's own brackets may nest (`app/[id]/page.tsx`); pi.nvim's references to
@@ -1222,10 +1225,10 @@ threads are no one's parent.
   Refusals are typed: `no_parent`, `no_such_child`, `not_a_parent`, `other_project`, `to_self`, `no_such_agent`,
   `not_a_question`, `already_answered`, `recipient_gone`, `too_long` (64 KiB), `empty`.
 - **Listing agents** (`messages/agents.rs`, `Daemon::project_agents`): `{kind: "list_agents"}` on `message_send`
-  answers `{type: "agents", agents: [{address, kind, name, item?, state}]}`: the sender's project's chat, its listed
+  answers `{type: "agents", agents: [{address, kind, name, item?, worker?, state}]}`: the sender's project's chat, its listed
   parents' chats, and its threads and sessions that aren't archived, the sender left out, in that order then by name.
-  `kind` is `project_chat`, `parent_chat`, `thread`, or `session`; `state` is `working`, `idle`, or `stopped`. The
-  same list can serve the apps when the user references an agent in a prompt.
+  `kind` is `project_chat`, `parent_chat`, `thread`, or `session`; `state` is `working`, `idle`, or `stopped`. `worker`
+  is the name of the worker a session is in. The apps offer the same list when the user references an agent in a prompt (`agents.list`).
 - **The tools:** `send_message {to: parent | child | agent, child?, agent?, text, expects_reply?}` (`agent` written as
   `project`, `chat:<id>`, or `session:<key>`, as `list_agents {}` prints them) and `reply_to_message {id, text}`,
   both `message_send` on the channel (`{kind: "send", to, text, expects_reply}` or `{kind: "reply", question, text}`),
@@ -1696,7 +1699,9 @@ arrive out of request order.
 | `session.replace_flag {kind, with?}` | `{}`; every session flagged with `kind`, archived ones too, gets `with` and keeps its note, or is cleared without `with`: the user removes the kind |
 | `models.list {session}`, `{chat}`, `{target}`, or `{settings: "models"}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"); for `settings`, what the Assistant can use, with the global profiles. The first list in a project takes seconds |
 | `commands.list {session}`, `{chat}`, or `{target}` | `{commands: [{name, description?, kind}]}`: what the prompt box offers after a `/`, `name` as it's inserted and `kind` one of `command`, `prompt`, `skill`; a live session's from its pi, otherwise what a session there would have. The first list in a project takes seconds. See "Commands" |
-| `files.list {session}`, `{chat}`, or `{target}` | `{kind: "files", root, files, truncated}`: the files of the checkout the session has or will have, from its top folder `root`: tracked and untracked, never ignored, at most 50,000; for a worker not made yet, those of the branch it starts from. `{kind: "no_checkout"}` outside Git. What the explorer shows, and the prompt box offers after an `@`. See "Files in the prompt" |
+| `files.list {session}`, `{chat}`, or `{target}` | `{kind: "files", root, files, truncated}`: the files of the checkout the session has or will have, from its top folder `root`: tracked and untracked, never ignored, at most 50,000; for a worker not made yet, those of the branch it starts from. `{kind: "no_checkout"}` outside Git. What the explorer shows, and the prompt box offers after an `@`. See "Files and sessions in the prompt" |
+| `agents.list {session}`, `{chat}`, or `{target}` | `{agents: [{address, kind, name, item?, worker?, state}]}`: the project's agents a message in that prompt box can reference, its own left out. See "Listing agents" |
+| `agent.find {agent}` | `{found}`: `{session, place, title?, project?}`, where a referenced agent is found, as a search result says it (`place`: `session`, `chat`, or `archived`); null once it was deleted |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
@@ -1984,26 +1989,31 @@ sends. While it shows its keys come before the keymap's (`ActionHandler.promptSu
   got ("Fix login", then "Use the task skill."), in the view, the search index, and what agents read of a conversation
   (`session/skill_request.rs`; `pi/tests/fixtures/skill-requests.json` has the cases it and the extension share).
 
-**Files in the prompt:** an `@` that starts a word lists the checkout's files the same way, wherever it is in the message (`FileQuery`):
+**Files and sessions in the prompt:** an `@` that starts a word lists the checkout's files and the project's other agents the same way, wherever it is in the message (`ReferenceQuery`):
 at its start, or after a space, a line break, or an opening bracket or quote, so an address doesn't. They're found by name and path as in the explorer
-(`FileSearch`), off the main thread: ↩ or ⇥ pressed before what's typed is ranked chooses from the result, never from the rows still shown. Choosing
+(`FileSearch`), and agents by name, tracker item, and worker, all ranked together, best match first and an agent before a file that matches as
+well. With only `@` typed: the agents that run, the files, then the stopped agents. Ranking is off the main thread: ↩ or ⇥ pressed before what's typed is ranked chooses from the result, never from the rows still shown. Choosing
 puts a chip in place of what's typed.
 
 - **What it lists** is `files.list` (`project/files.rs`, `daemon/files.rs`), asked at each `@`. A session in a new worker gets its base branch's files as the
   project last fetched them, since the worker starts from that branch and not from what's in the project's folder. Without that branch there, the remote's
   default branch's, else the folder's own.
-- **A chip** (`Reference`) shows a file's folder and name, `session/queue.rs`; its tooltip has the whole path. A click or a tap opens the file in
-  the Inspector while the session is live. By keyboard, Files opens any file by its name.
+- **The agents** are `agents.list` (`Daemon::prompt_agents`), those `list_agents` gives the box's own agent: chats, threads, and sessions, running or stopped, never
+  the box's own. The Assistant's box, of no project, has none.
+- **A chip** (`Reference`) shows a file's folder and name, `session/queue.rs`, or an agent's name, cut at 32 characters so it fits a phone's box; its tooltip has
+  the whole path or name. A click or a tap opens the file in the Inspector while the session is live. By keyboard, Files opens any file by its name.
+  An agent's opens its session or chat where the user is, in the floating panel while it's open, else in the window, closing the search view, an expanded prompt, and,
+  in the window, the Inspector over it. One the session list doesn't have is asked for (`agent.find`): a deleted worker's session opens as a conversation to read, and a deleted session says it's gone.
 - **In the conversation** the same chip is text (`ReferenceText`), so it wraps, and is selected, copied, and found with the words around it. A
   copy has what the agent got. `MarkdownDocument` puts it in: the text is parsed with one character in place of each reference, so nothing in
-  a path reads as Markdown, and in code it stays as written. A message still on its way is drawn from its parts, and a copy of it has the path.
+  a path reads as Markdown, and in code it stays as written. A message still on its way is drawn from its parts, and a copy of it has the path or the name.
 
 The text is a native view of Piton's own (`Session/PromptText/`: an `NSTextView` in a scroll view on the Mac, a `UITextView`
 on iOS, both TextKit 2). It keeps its caret, selection, and scroll position while the focus is elsewhere, and SwiftUI's focus
 follows it. After any change the caret is in view, also once the box has grown for the new text, until the user scrolls. A
 text from outside (another device's, a queued message opened, the box emptied as it's sent) replaces everything, with the caret
 at its end and a new undo history. Its text is a `MessageText`, and a reference in it is a chip: one character that shows a symbol and
-a label. Other apps' pastes get what it points at, a file's path; a copy pasted into a prompt box is a chip again.
+a label. Other apps' pastes get what it points at, a file's path or an agent's name; a copy pasted into a prompt box is a chip again.
 On iOS it edits attributed text, since the keyboard's paste suggestion offers an image only to a view that does, with the
 formatting commands off; everything typed, pasted, or dropped is kept plain.
 

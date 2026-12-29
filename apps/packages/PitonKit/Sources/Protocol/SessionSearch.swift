@@ -74,6 +74,8 @@ public struct SearchResult: Decodable, Sendable, Hashable, Identifiable {
         case file(String, resumable: Bool)
     }
 
+    public var found: FoundSession { FoundSession(session: session, place: place, title: title, project: project) }
+
     public var id: String { "\(session):\(message.role.rawValue):\(message.at)" }
 
     public init(

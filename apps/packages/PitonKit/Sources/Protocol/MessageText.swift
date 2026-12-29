@@ -6,34 +6,53 @@ import Foundation
 public enum Reference: Codable, Sendable, Hashable {
     /// A file of the session's checkout, by its path from the checkout's top folder.
     case file(path: String)
+    /// Another agent of the project, by the name it had when it was chosen.
+    case agent(AgentAddress, name: String)
 
-    /// What its chip shows: a file's folder and name. The core's `Reference::label` is the same.
+    /// The most characters of an agent's name a chip shows: a title can be longer than a phone's prompt box.
+    private static let longestName = 32
+
+    /// What its chip shows: a file's folder and name, or an agent's name, cut when it's long. The core's `Reference::label` is the same.
     public var label: String {
         switch self {
         case .file(let path):
             path.split(separator: "/", omittingEmptySubsequences: false).suffix(2).joined(separator: "/")
+        case .agent(_, let name): Self.cut(name)
         }
     }
 
-    /// All of what it points at, in words: a file's whole path.
+    /// Counted in Unicode scalars, as the core counts: Find matches what a chip shows.
+    private static func cut(_ name: String) -> String {
+        guard name.unicodeScalars.count > longestName else { return name }
+        let start = String(name.unicodeScalars.prefix(longestName))
+        return String(start.reversed().drop(while: \.isWhitespace).reversed()) + "…"
+    }
+
+    /// All of what it points at, in words: a file's whole path, an agent's whole name.
     public var target: String {
         switch self {
         case .file(let path): path
+        case .agent(_, let name): name
         }
     }
 
     var json: JSON {
         switch self {
         case .file(let path): .object(["kind": .string("file"), "path": .string(path)])
+        case .agent(let agent, let name):
+            .object(["kind": .string("agent"), "agent": agent.json, "name": .string(name)])
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case kind, path }
+    private enum CodingKeys: String, CodingKey { case kind, path, agent, name }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(String.self, forKey: .kind) {
         case "file": self = .file(path: try c.decode(String.self, forKey: .path))
+        case "agent":
+            self = .agent(
+                try c.decode(AgentAddress.self, forKey: .agent), name: try c.decode(String.self, forKey: .name))
         case let kind: throw UnknownVariant(kind: "reference", value: kind)
         }
     }
@@ -44,6 +63,10 @@ public enum Reference: Codable, Sendable, Hashable {
         case .file(let path):
             try c.encode("file", forKey: .kind)
             try c.encode(path, forKey: .path)
+        case .agent(let agent, let name):
+            try c.encode("agent", forKey: .kind)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(name, forKey: .name)
         }
     }
 }
