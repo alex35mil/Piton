@@ -131,6 +131,15 @@ enum Fixtures {
         return data
     }()
 
+    /// `app`, with messages from other agents in the idle session, one of each kind.
+    static let agentMessages: FixtureData = {
+        var data = app()
+        data.watched[Session.idle] = [
+            snapshot(Session.idle, "Keep the reading spot", .idle, Conversation.agentMessages), context,
+        ]
+        return data
+    }()
+
     /// A session in each Phase, its agent running and stopped, and the states that keep their own word whatever the Phase.
     static let phases: FixtureData = {
         var data = nothing
@@ -790,6 +799,23 @@ enum Fixtures {
                 read.item(id: 3, message: 2, status: .finished), broken.item(id: 4, message: 2, status: .finished),
                 test.item(id: 5, message: 2, status: .finished),
                 LongConversation.assistant(id: 6, text: Fixtures.answer, calls: [], streaming: false),
+            ]
+        }()
+
+        /// `finished`, then a message of each kind from other agents.
+        static let agentMessages: [JSON] = {
+            let sender: JSON = ["name": "Paint titles by state", "session": .integer(Int64(Session.working))]
+            let messages: [JSON] = [
+                ["id": 1, "kind": "message", "from": sender, "text": "The titles are painted."],
+                ["id": 2, "kind": "question", "from": sender, "text": "Should a stopped session's title be dimmed?"],
+                ["id": 3, "kind": "reply", "to": 1, "from": sender, "text": "Yes, the row's height stays the same."],
+                ["id": 4, "kind": "notice", "from": sender, "text": "Done."],
+            ]
+            return finished + [
+                [
+                    "type": "agent_message", "id": 7, "timestamp": .integer(LongConversation.time + 7),
+                    "messages": .array(messages),
+                ]
             ]
         }()
 

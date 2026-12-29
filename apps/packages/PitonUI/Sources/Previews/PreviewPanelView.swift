@@ -336,25 +336,27 @@ struct PreviewsButton: View {
 
     var body: some View {
         if let previews = actions.store.entry(session)?.previews {
-            Button("Review Panel", systemImage: "rectangle.on.rectangle") { actions.perform(.toggleReviewPanel) }
-                .buttonStyle(PitonButton(.glyph, role: .quiet))
-                .overlay(alignment: .topTrailing) {
-                    if previews.unseen {
-                        Circle()
-                            .fill(theme.accent.fg)
-                            .frame(width: theme.space.s, height: theme.space.s)
-                            .padding(theme.space.s)
-                            .allowsHitTesting(false)
-                    }
+            Button("Review Panel", systemImage: "text.and.command.interface.window") {
+                actions.perform(.toggleReviewPanel)
+            }
+            .buttonStyle(PitonButton(.glyph, role: .quiet))
+            .overlay(alignment: .topTrailing) {
+                if previews.unseen {
+                    Circle()
+                        .fill(theme.accent.fg)
+                        .frame(width: theme.space.s, height: theme.space.s)
+                        .padding(theme.space.s)
+                        .allowsHitTesting(false)
                 }
-                .focusable(false)
-                .fixedSize()
-                .pitonTooltip(
-                    actions.help(
-                        previews.unseen ? "New mockup in Review Panel" : "Review Panel", .toggleReviewPanel),
-                    tap: .containerTaps
-                )
-                .accessibilityLabel(previews.unseen ? "Review Panel, new mockup" : "Review Panel")
+            }
+            .focusable(false)
+            .fixedSize()
+            .pitonTooltip(
+                actions.help(
+                    previews.unseen ? "New mockup in Review Panel" : "Review Panel", .toggleReviewPanel),
+                tap: .containerTaps
+            )
+            .accessibilityLabel(previews.unseen ? "Review Panel, new mockup" : "Review Panel")
         }
     }
 }
