@@ -59,7 +59,9 @@ enum TextMatch {
             guard let fragment = manager.textLayoutFragment(for: characters.location),
                 let line = fragment.textLineFragments.first?.typographicBounds
             else { return nil }
-            return fragment.layoutFragmentFrame.minY + line.maxY - block.size.height * (1 - share)
+            // In a folded block, a match past what shows is at its end.
+            return fragment.layoutFragmentFrame.minY + line.maxY - block.size.height
+                + min(block.unfolded * share, block.size.height)
         }
     }
 

@@ -47,6 +47,24 @@ struct RowBuilder {
                 embeds: context.embeds(row, style: style)))
     }
 
+    /// The text of a message of the user's, sent, pending, or queued, which folds when it's long. `last`: nothing follows it
+    /// in its card, so its control takes clicks over the card's padding below it.
+    func userText(
+        _ id: String, _ message: String, _ document: MarkdownDocument, tone: MarkdownStyle.Tone, row: RowID, last: Bool
+    ) -> RowNode {
+        let fold = context.folds[message]
+        let text = MarkdownText(
+            document: document, style: tone == .primary ? style.markdown : style.pendingMarkdown,
+            embeds: context.embeds(row, style: style, folding: context.codeFolding(in: message)))
+        return .message(
+            id, text,
+            MessageFolding(
+                message: message, fold: fold, codes: document.longCode, reachBelow: last ? style.space.m : 0
+            ) { [context] in
+                context.refold(message, keeping: fold.isOpen ? .below : .above) { $0.toggle() }
+            })
+    }
+
     func time(_ stamp: Int64?) -> LineItem? {
         stamp.map { .label(style.line(MessageTime.header($0, now: .now), font: style.label, color: style.dim)) }
     }
@@ -59,14 +77,17 @@ struct RowBuilder {
 
     /// The card a user's message is: sent, or pending (dimmed, its status in the header, its menu).
     func userCard(
-        header: [LineItem], markdown: MarkdownDocument?, tone: MarkdownStyle.Tone, refusal: String?,
+        header: [LineItem], message: String, markdown: MarkdownDocument?, tone: MarkdownStyle.Tone, refusal: String?,
         images: [ImageSource], row: RowID, accent: PlatformColor, fill: CGFloat,
         menu: (@MainActor () -> [MenuEntry])?, key: String = "user"
     ) -> RowNode {
         let content = RowNode.column(
             [
                 .line("\(key).header", header),
-                markdown.map { .text("\(key).text", text($0, tone: tone, row: row)) },
+                markdown.map {
+                    userText(
+                        "\(key).text", message, $0, tone: tone, row: row, last: refusal == nil && images.isEmpty)
+                },
                 refusal.map {
                     .text(
                         "\(key).refusal",

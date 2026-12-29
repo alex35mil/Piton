@@ -64,8 +64,10 @@ private func list(_ name: String, _ about: String, data: FixtureData = Fixtures.
     return Screen("sessions/\(name)", about, .both(320, 800), data: data) { List(store: $0.store).inAppWindow($0) }
 }
 
-private func session(_ name: String, _ about: String, _ key: SessionKey, steps: [String] = []) -> Screen {
-    Screen("session/\(name)", about, .both(860, 800), steps: steps) {
+private func session(
+    _ name: String, _ about: String, _ key: SessionKey, data: FixtureData = Fixtures.app(), steps: [String] = []
+) -> Screen {
+    Screen("session/\(name)", about, .both(860, 800), data: data, steps: steps) {
         LoneSession(store: $0.store, session: key).inAppWindow($0)
     }
 }
@@ -76,6 +78,9 @@ let sessionScreens: [Screen] = [
     list("empty", "No session yet", data: Fixtures.nothing),
     session("idle", "A finished turn: Markdown, code, a table, tools", Fixtures.Session.idle),
     session("working", "A tool running, and a queued message", Fixtures.Session.working),
+    session(
+        "long-messages", "Long messages of the user's, folded: sent, with long code, and queued",
+        Fixtures.Session.working, data: Fixtures.longMessages),
     session("empty", "A session with no messages", Fixtures.Session.empty),
     session("stopped", "A stopped session", Fixtures.Session.stopped),
     session(

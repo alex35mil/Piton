@@ -30,6 +30,11 @@ final class RowContext {
     private(set) var sizedByVisibleHeight: Set<RowID> = []
     /// A row's state changed: the list measures and draws it again.
     var changed: (@MainActor (RowID) -> Void)?
+    /// A message is to open or fold: the list makes the change, and keeps what the anchor says in its place.
+    var refolding: (@MainActor (_ message: String, FoldAnchor, _ change: @MainActor () -> Void) -> Void)?
+
+    /// What's open of the user's long messages.
+    private(set) var folds = MessageFolds()
 
     /// What's expanded, by a part's key in its row.
     private(set) var expanded: Set<String> = []
@@ -84,17 +89,37 @@ final class RowContext {
         changed(row)
     }
 
+    /// Opens or folds the user's message `message`, or code in it, as `change` says.
+    func refold(_ message: String, keeping anchor: FoldAnchor, _ change: (inout MessageFold) -> Void) {
+        var fold = folds[message]
+        change(&fold)
+        guard fold != folds[message] else { return }
+        let apply: @MainActor () -> Void = { [self] in folds[message] = fold }
+        if let refolding { refolding(message, anchor, apply) } else { apply() }
+    }
+
     /// `row`'s own state changed: its revision moves on, and the list measures and draws it again.
     private func changed(_ row: RowID) {
         revisions[row, default: 0] += 1
         changed?(row)
     }
 
+    /// How long code shows in the user's message `message`: folded, unless it was opened. A click on its control keeps the
+    /// control under the pointer as it folds.
+    func codeFolding(in message: String) -> MarkdownEmbeds.CodeFolding {
+        .folding(open: folds[message].openCode) { [weak self] code in
+            guard let self else { return }
+            refold(message, keeping: folds[message].openCode.contains(code) ? .below : .above) { $0.toggleCode(code) }
+        }
+    }
+
     /// A row's code blocks and diagrams.
-    func embeds(_ row: RowID, style: RowStyle) -> MarkdownEmbeds {
+    func embeds(
+        _ row: RowID, style: RowStyle, folding: MarkdownEmbeds.CodeFolding = .whole
+    ) -> MarkdownEmbeds {
         MarkdownEmbeds.blocks(
             theme: style.theme, typography: style.typography, highlighter: highlighter, openInspector: openInspector,
-            showingSource: diagramSources[row] ?? []
+            showingSource: diagramSources[row] ?? [], folding: folding
         ) { [weak self] source, page in
             guard let self else { return }
             var shown = diagramSources[row] ?? []

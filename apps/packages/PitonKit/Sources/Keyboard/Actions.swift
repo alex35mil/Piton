@@ -427,6 +427,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     /// The first or last agent response of the latest turn to the top of the conversation on screen.
     case scrollToFirstResponse
     case scrollToLastResponse
+    /// The lowest long message of the user's on screen: opens it and its code, or folds them when nothing is folded.
+    case toggleMessage
     /// The keys to the question the session asks, from its prompt box.
     case answerQuestion
     /// The next or previous row; between the lines of a text first.
@@ -524,6 +526,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openGates, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
             .sendOrSteer, .sendOrFollowUp, .insertNewline, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown,
             .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse,
+            .toggleMessage,
             .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .selectNextQuestionField,
             .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion, .flipQuestionSwitch,
             .toggleQuestionDetails,
@@ -632,6 +635,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .scrollToBottom: "conversation.scroll_to_bottom"
         case .scrollToFirstResponse: "conversation.scroll_to_first_response"
         case .scrollToLastResponse: "conversation.scroll_to_last_response"
+        case .toggleMessage: "conversation.toggle_message"
         case .answerQuestion: "conversation.answer_question"
         case .selectNextQuestionRow: "question.select_next_row"
         case .selectPreviousQuestionRow: "question.select_previous_row"
@@ -792,6 +796,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .scrollToBottom: "Scroll to Bottom"
         case .scrollToFirstResponse: "Scroll to First Response"
         case .scrollToLastResponse: "Scroll to Last Response"
+        case .toggleMessage: "Unfold or Fold Message"
         case .answerQuestion: "Answer Question"
         case .selectNextQuestionRow: "Select Next Row"
         case .selectPreviousQuestionRow: "Select Previous Row"
@@ -884,7 +889,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .chooseQuestionRow4, .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8,
             .chooseQuestionRow9, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
+            .scrollToFirstResponse, .scrollToLastResponse, .toggleMessage, .closeDiagram, .toggleDiagramView,
+            .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
             .openSearchResult, .toggleReviewPanel:
@@ -934,7 +940,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .chooseQuestionRow4, .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8,
             .chooseQuestionRow9, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp,
-            .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram,
+            .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse, .toggleMessage,
+            .closeDiagram,
             .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile, .openFiles, .openChanges, .toggleDiffLayout,
             .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
@@ -985,7 +992,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .sendOrSteer,
             .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
+            .scrollToFirstResponse, .scrollToLastResponse, .toggleMessage, .closeDiagram, .toggleDiagramView,
+            .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
             .openSearchResult, .toggleReviewPanel, .focus, .reviewPanel:
@@ -1031,7 +1039,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8, .chooseQuestionRow9,
             .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
             .sendOrFollowUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
-            .scrollToFirstResponse, .scrollToLastResponse, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
+            .scrollToFirstResponse, .scrollToLastResponse, .toggleMessage, .closeDiagram, .toggleDiagramView,
+            .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
             .runSessionAction, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,

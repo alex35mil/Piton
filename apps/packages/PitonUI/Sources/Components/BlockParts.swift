@@ -49,6 +49,7 @@ enum SidewaysScroll {
     static func make() -> PlatformScrollView {
         #if os(macOS)
             let scroll = Sideways()
+            scroll.contentView = TopClip()
             scroll.drawsBackground = false
             scroll.hasHorizontalScroller = false
             scroll.hasVerticalScroller = false
@@ -108,6 +109,16 @@ enum SidewaysScroll {
             return block.nextResponder
         }
 
+        /// A block's clip view, always at its contents' top: a selection dragged past a folded block's cut would scroll its
+        /// hidden lines in otherwise.
+        final class TopClip: NSClipView {
+            override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
+                var bounds = super.constrainBoundsRect(proposed)
+                bounds.origin.y = 0
+                return bounds
+            }
+        }
+
         /// A block's scroll view: the sideways events that reach it are its own.
         class Sideways: NSScrollView {
             override func scrollWheel(with event: NSEvent) {
@@ -139,6 +150,116 @@ protocol EmbeddedBlockView: AnyObject {
     @MainActor
     protocol PointerCursor: NSView {
         var pointerCursor: NSCursor { get }
+    }
+#endif
+
+/// The row at the end of a block that folds (`CodeBlockView`), drawn natively as `PitonDisclosure` is: a chevron, turned
+/// down when open, and a label, both dim. A click or tap anywhere on it runs `press`.
+@MainActor
+final class BlockFooter: PlatformView {
+    private let label = PlatformLabel()
+    #if os(macOS)
+        private let chevron = NSImageView()
+    #else
+        private let chevron = UIImageView()
+    #endif
+    private var look: CodeBlockLook?
+    private var press: (@MainActor () -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        #if os(macOS)
+            label.isEditable = false
+            label.isSelectable = false
+            label.isBordered = false
+            label.drawsBackground = false
+            label.lineBreakMode = .byTruncatingTail
+            chevron.imageScaling = .scaleNone
+            setAccessibilityElement(true)
+            setAccessibilityRole(.button)
+        #else
+            isOpaque = false
+            backgroundColor = .clear
+            chevron.contentMode = .center
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        #endif
+        addSubview(chevron)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a coder") }
+
+    func show(_ title: String, isOpen: Bool, look: CodeBlockLook, press: @escaping @MainActor () -> Void) {
+        self.look = look
+        self.press = press
+        let text = NSAttributedString(string: title, attributes: [.font: look.label, .foregroundColor: look.dim])
+        let symbol = symbolImage(
+            isOpen ? "chevron.down" : "chevron.right", size: look.label.pointSize * 0.9, color: look.dim,
+            weight: .semibold)
+        chevron.image = symbol
+        #if os(macOS)
+            label.attributedStringValue = text
+            setAccessibilityLabel(title)
+        #else
+            label.attributedText = text
+            accessibilityLabel = title
+        #endif
+        setNeedsLayoutCompat()
+    }
+
+    private func place() {
+        guard let look else { return }
+        let side = ceil(look.label.pointSize)
+        chevron.frame = CGRect(x: look.pad, y: (bounds.height - side) / 2, width: side, height: side)
+        let line = ceil(look.label.ascender - look.label.descender + look.label.leading)
+        let x = look.pad + side + look.theme.space.xs
+        label.frame = CGRect(
+            x: x, y: (bounds.height - line) / 2, width: max(bounds.width - x - look.pad, 0), height: line)
+    }
+
+    #if os(macOS)
+        override var isFlipped: Bool { true }
+
+        override func layout() {
+            super.layout()
+            place()
+        }
+
+        /// The whole row is the button: its label and chevron take no clicks of their own.
+        override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {}
+
+        override func mouseUp(with event: NSEvent) {
+            if bounds.contains(convert(event.locationInWindow, from: nil)) { press?() }
+        }
+
+        override func accessibilityPerformPress() -> Bool {
+            press?()
+            return true
+        }
+    #else
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            place()
+        }
+
+        @objc private func tapped() { press?() }
+
+        override func accessibilityActivate() -> Bool {
+            press?()
+            return true
+        }
+    #endif
+}
+
+#if os(macOS)
+    extension BlockFooter: PointerCursor {
+        var pointerCursor: NSCursor { .pointingHand }
     }
 #endif
 
