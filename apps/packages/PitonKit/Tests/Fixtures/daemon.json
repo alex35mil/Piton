@@ -1534,6 +1534,7 @@
           "prompt.gap": 14.0,
           "prompt.image.size": 80.0,
           "prompt.lines.max": 10.0,
+          "prompt.lines.min": 2.0,
           "prompt.padding": 8.0,
           "queued.border.dash": 4.0,
           "row.hover.border.width": 0.0,
@@ -1637,7 +1638,7 @@
             "meter.normal.color": "#14171A4D",
             "overlay.background": "#F8F9FA",
             "overlay.border.color": "#F8F9FA",
-            "prompt.border.color": "#14171A2E",
+            "prompt.border.color": "#14171A21",
             "prompt.control.background": "#14171A0F",
             "prompt.control.text": "#14171AA8",
             "queued.border.color": "#14171A3D",
@@ -1742,7 +1743,7 @@
             "meter.normal.color": "#FFFFFF4D",
             "overlay.background": "#171A1D",
             "overlay.border.color": "#171A1D",
-            "prompt.border.color": "#FFFFFF2E",
+            "prompt.border.color": "#FFFFFF21",
             "prompt.control.background": "#FFFFFF0F",
             "prompt.control.text": "#FFFFFF94",
             "queued.border.color": "#FFFFFF3D",
@@ -2784,6 +2785,20 @@
             "min": 0.2,
             "step": 0.2,
             "unit": "s"
+          }
+        },
+        {
+          "key": "prompt.lines.min",
+          "title": "Prompt Minimum Lines",
+          "group": "prompt_and_messages",
+          "group_title": "Prompt and Messages",
+          "group_colors": false,
+          "summary": "A prompt box's text is at least this many lines tall: an empty second line keeps it apart from the controls, and shows there's room for more than a sentence.",
+          "advanced": false,
+          "token_type": {
+            "kind": "number",
+            "min": 1.0,
+            "step": 1.0
           }
         },
         {
@@ -3865,7 +3880,7 @@
           "group": "component_colors",
           "group_title": "Component Colors",
           "group_colors": true,
-          "summary": "A prompt box's outline, focused or not: neutral, so the box doesn't compete with what's selected.",
+          "summary": "A prompt box's outline, focused or not: a hairline, as the flag's over it, so the box doesn't compete with what's selected.",
           "advanced": true,
           "token_type": {
             "kind": "color"

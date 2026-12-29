@@ -47,7 +47,7 @@
                     VStack {
                         Spacer(minLength: 0)
                         PromptText(
-                            placeholder: "Message", text: $box.text, state: .enabled, height: .lines(5),
+                            placeholder: "Message", text: $box.text, state: .enabled, height: .lines(1...5),
                             editor: box.editor,
                             actions: PromptTextActions(
                                 submit: { box.sent += 1 }, attach: { _ in }, press: { _ in false },

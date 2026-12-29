@@ -280,7 +280,7 @@ private struct PromptBoxContent<Leading: View>: View {
             .disabled(state == .disabled)
         }
         .padding(theme.length("prompt.padding"))
-        // A neutral outline, focused or not. Over the window, the window is its surface.
+        // A quiet outline, focused or not. Over the window, the window is its surface.
         .pitonShape(
             .m, fill: surface == .screen ? theme.raised : .clear,
             border: surface == .screen ? theme.color("prompt.border.color") : .clear
@@ -576,8 +576,10 @@ private struct PromptBoxContent<Leading: View>: View {
 
     private var textHeight: PromptTextHeight {
         switch surface {
-        case .screen: .lines(Int(theme.number("prompt.lines.max")))
-        case .window: .fill
+        case .screen:
+            let least = max(Int(theme.number("prompt.lines.min")), 1)
+            return .lines(least...max(Int(theme.number("prompt.lines.max")), least))
+        case .window: return .fill
         }
     }
 

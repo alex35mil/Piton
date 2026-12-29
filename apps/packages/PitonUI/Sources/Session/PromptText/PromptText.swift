@@ -3,8 +3,8 @@ import SwiftUI
 
 /// How tall a prompt's text is, before it scrolls.
 enum PromptTextHeight: Equatable {
-    /// As its lines, up to this many.
-    case lines(Int)
+    /// As its lines, at least and at most this many.
+    case lines(ClosedRange<Int>)
     /// All the room there is.
     case fill
 }
@@ -129,10 +129,13 @@ private enum PromptTextMeasure {
             + style.lineSpacing
     }
 
-    /// Up to `lines` lines: what's past them isn't laid out.
-    static func height(of text: NSAttributedString, width: CGFloat, lines: Int, style: PromptTextStyle) -> CGFloat {
+    /// As many lines as `lines` allows: what's past them isn't laid out.
+    static func height(
+        of text: NSAttributedString, width: CGFloat, lines: ClosedRange<Int>, style: PromptTextStyle
+    ) -> CGFloat {
         let one = line(style)
-        let limit = one * CGFloat(lines)
+        let limit = one * CGFloat(lines.upperBound)
+        let least = one * CGFloat(lines.lowerBound)
         var text = text
         // An empty last line has no characters to give it the text's font: on iOS it came out shorter after another empty one.
         if text.string.hasSuffix("\n") {
@@ -140,7 +143,7 @@ private enum PromptTextMeasure {
             filled.append(NSAttributedString(string: "x", attributes: style.attributes))
             text = filled
         }
-        return ceil(min(max(height(of: text, width: width, limit: limit) + style.lineSpacing, one), limit))
+        return ceil(min(max(height(of: text, width: width, limit: limit) + style.lineSpacing, least), limit))
     }
 
     private static func height(of text: NSAttributedString, width: CGFloat, limit: CGFloat?) -> CGFloat {

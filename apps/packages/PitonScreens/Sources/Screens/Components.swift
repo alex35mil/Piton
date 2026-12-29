@@ -91,7 +91,7 @@ private struct PromptTexts: View {
 
     private func text(_ text: Binding<MessageText>, _ state: PromptState, _ editor: PromptEditor) -> some View {
         PromptText(
-            placeholder: "Message", text: text, state: state, height: .lines(10), editor: editor,
+            placeholder: "Message", text: text, state: state, height: .lines(1...10), editor: editor,
             actions: PromptTextActions(
                 submit: {}, attach: { _ in }, press: { _ in false }, caret: { _ in },
                 references: ReferenceOffer(canOpen: { _ in true }, open: { _ in }, actions: { nil }))

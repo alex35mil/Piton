@@ -1661,6 +1661,15 @@ pub static TOKENS: &[Token] = &[
         "A picker's menu grows with its widest entry up to this width; past it, entries are cut short.",
     ).by(WIDE),
     token(
+        "prompt.lines.min",
+        TokenGroup::PromptAndMessages,
+        "Prompt Minimum Lines",
+        Number,
+        "2",
+        "A prompt box's text is at least this many lines tall: an empty second line keeps it apart from the controls, and \
+         shows there's room for more than a sentence.",
+    ).by(COUNT).basic(),
+    token(
         "prompt.lines.max",
         TokenGroup::PromptAndMessages,
         "Prompt Maximum Lines",
@@ -1673,8 +1682,9 @@ pub static TOKENS: &[Token] = &[
         TokenGroup::ComponentColors,
         "Prompt Border",
         Color,
-        "\"{color.ink} @ 0.18\"",
-        "A prompt box's outline, focused or not: neutral, so the box doesn't compete with what's selected.",
+        "\"{color.border}\"",
+        "A prompt box's outline, focused or not: a hairline, as the flag's over it, so the box doesn't compete with what's \
+         selected.",
     ),
     token(
         "prompt.padding",

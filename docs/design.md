@@ -1994,7 +1994,8 @@ the bottom with where it runs and sandbox or host under it, prefilled from an it
 once there's any; submitting creates the session from it.
 
 Every session screen ends in the same prompt box (`PromptBox`): one surface drawing its images, the text, and every
-control, the text above a buttons row. The text grows with its lines up to the theme's `prompt.lines.max`, then
+control, the text above a buttons row. The text is at least the theme's `prompt.lines.min` tall (two
+lines: the empty second one keeps it apart from the controls) and grows with its lines up to `prompt.lines.max`, then
 scrolls. The draft's images show as thumbnails above the text, each with a remove button (`AttachmentsRow`); they're
 added with + (on the Mac the system file picker, several at once; on iOS a menu first: Photo Library, the system's
 photo picker, which needs no access to the library, or Files), by pasting, or by dropping image files on the box. Paste
@@ -2202,7 +2203,7 @@ symbol steering now and a caret opening its menu (Steer now, Follow up after), a
 the row is a `PitonButton` in a prompt shape: one height (`prompt.control.height`), one padding and corner, neutral and muted
 (`prompt.control.background`, `.text`); only Send and Steer are filled with the accent, Abort is in the danger color,
 and Host in the warning color. A disabled control is neutral and muted whatever it is, its symbol in the tertiary text
-color, so it reads (a faded accent didn't). The box's outline is neutral (`prompt.border.color`), focused or not; its
+color, so it reads (a faded accent didn't). The box's outline (`prompt.border.color`) is a hairline, as the flag's over it, focused or not; its
 spacing is the theme's (`prompt.padding` inside, `prompt.gap` between images, text, and controls, thumbnails
 `prompt.image.size`), and a conversation's box lines up with its cards in the conversation column. A
 select opens the same `PitonMenuList` the picker's ⌘K opens, drawn over the whole window above the control

@@ -103,23 +103,29 @@
                 #expect(box.draft.text == MessageText(text.string))
             }
 
-            /// As tall as its lines, up to the theme's.
+            /// As tall as its lines, from the theme's least to its most.
             @Test func itGrowsToTheLineLimit() async throws {
                 let box = Box()
                 let (window, text) = try await showing(box)
                 let scroll = try #require(text.enclosingScrollView)
-                let line = scroll.frame.height
-                #expect(line > 10)
+                let theme = Theme(Theme.builtIn, appearance: .dark)
+                let least = scroll.frame.height
+                let line = least / CGFloat(theme.number("prompt.lines.min"))
+                #expect(line > 10 && least > line)
+                text.insertText("one", replacementRange: text.selectedRange())
+                await window.settle()
+                #expect(scroll.frame.height == least, "its first line leaves the box as it was")
+                text.selectAll(nil)
                 text.insertText("one\ntwo\n", replacementRange: text.selectedRange())
                 await window.settle()
                 #expect(scroll.frame.height == line * 3, "its empty last line too")
                 text.insert(MessageText(Self.long))
                 await window.settle()
-                let most = line * CGFloat(Theme(Theme.builtIn, appearance: .dark).number("prompt.lines.max"))
+                let most = line * CGFloat(theme.number("prompt.lines.max"))
                 #expect(scroll.frame.height == most)
                 box.draft.edit("short")
                 await window.settle()
-                #expect(scroll.frame.height == line)
+                #expect(scroll.frame.height == least)
             }
 
             /// The focus going elsewhere and back moves neither the scroll nor the caret.
