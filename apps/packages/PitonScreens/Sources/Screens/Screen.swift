@@ -118,7 +118,8 @@ struct Screen {
     /// Every screen, in the order they're listed. Each feature's are in its own file.
     static let all: [Screen] = {
         var screens =
-            windowScreens + previewScreens + sessionScreens + questionScreens + searchScreens + settingsScreens
+            windowScreens + previewScreens + sessionScreens + promptSettingsScreens + questionScreens + searchScreens
+            + settingsScreens
             + settingRowScreens
         #if os(macOS)
             screens += setupScreens

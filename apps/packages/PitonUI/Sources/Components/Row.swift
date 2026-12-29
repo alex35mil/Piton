@@ -49,6 +49,8 @@ struct PitonRow<Trailing: View>: View {
     private var cut: Text.TruncationMode = .middle
     /// The symbol's own color (`symbolColor(_:)`); none, the row's.
     private var symbolColor: Color?
+    /// The title's and the symbol's color for what the row does (`role(_:)`); quiet, the row's own.
+    private var role = Role.quiet
     /// How many lines the title may take (`titleLines(_:)`).
     private var titleLines = 1
     @ViewBuilder var trailing: () -> Trailing
@@ -107,6 +109,20 @@ struct PitonRow<Trailing: View>: View {
         return row
     }
 
+    /// This row colored by what it does: a menu's Delete, in the danger color. A quiet one has the row's own colors.
+    func role(_ role: Role) -> Self {
+        var row = self
+        row.role = role
+        return row
+    }
+
+    private var roleColor: Color? {
+        switch role {
+        case .quiet: nil
+        case .accent, .success, .warning, .danger, .info: role.colors(theme).fg
+        }
+    }
+
     var body: some View {
         let layers = layers
         HStack(spacing: theme.space.m) {
@@ -133,13 +149,13 @@ struct PitonRow<Trailing: View>: View {
             }
             if let symbol {
                 symbolView(symbol)
-                    .foregroundStyle(symbolColor ?? (selected ? theme.accent.fg : theme.secondary))
+                    .foregroundStyle(symbolColor ?? roleColor ?? (selected ? theme.accent.fg : theme.secondary))
                     .frame(width: theme.rowSymbolWidth(text))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(marked(title, highlight))
                     .font(theme.typography.content(text.title))
-                    .foregroundStyle(layers.text ?? theme.text)
+                    .foregroundStyle(roleColor ?? layers.text ?? theme.text)
                     .lineLimit(titleLines)
                 if let subtitle {
                     Text(marked(subtitle, subtitleHighlight))

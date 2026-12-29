@@ -435,6 +435,9 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     case toggleMessage
     /// The text selected in the conversation, into its prompt box as a Markdown quote.
     case quoteSelection
+    /// Stops what the agent of the conversation on screen is doing: its run, not its session (`stopSession`). What's in the
+    /// prompt box stays there.
+    case stopAgent
     /// The keys to the question the session asks, from its prompt box.
     case answerQuestion
     /// The next or previous row; between the lines of a text first.
@@ -536,7 +539,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .cancelEdit,
             .scrollLineUp, .scrollLineDown,
             .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse,
-            .toggleMessage, .quoteSelection,
+            .toggleMessage, .quoteSelection, .stopAgent,
             .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .selectNextQuestionField,
             .selectPreviousQuestionField, .sendQuestion, .refuseQuestion, .goBackInQuestion, .flipQuestionSwitch,
             .toggleQuestionDetails,
@@ -649,6 +652,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .scrollToLastResponse: "conversation.scroll_to_last_response"
         case .toggleMessage: "conversation.toggle_message"
         case .quoteSelection: "conversation.quote_selection"
+        case .stopAgent: "conversation.stop_agent"
         case .answerQuestion: "conversation.answer_question"
         case .selectNextQuestionRow: "question.select_next_row"
         case .selectPreviousQuestionRow: "question.select_previous_row"
@@ -814,6 +818,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .scrollToLastResponse: "Scroll to Last Response"
         case .toggleMessage: "Unfold or Fold Message"
         case .quoteSelection: "Quote in Prompt"
+        case .stopAgent: "Stop Agent"
         case .answerQuestion: "Answer Question"
         case .selectNextQuestionRow: "Select Next Row"
         case .selectPreviousQuestionRow: "Select Previous Row"
@@ -911,7 +916,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
-            .openSearchResult, .toggleReviewPanel, .quoteSelection:
+            .openSearchResult, .toggleReviewPanel, .quoteSelection, .stopAgent:
             Set(ClientDevice.allCases)
         // The iPhone shows one at a time.
         case .toggleDiffLayout, .focus: [.mac, .ipad]
@@ -963,7 +968,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile, .openFiles, .openChanges, .toggleDiffLayout,
             .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
-            .openSearchResult, .toggleReviewPanel, .quoteSelection, .focus, .reviewPanel:
+            .openSearchResult, .toggleReviewPanel, .quoteSelection, .stopAgent, .focus, .reviewPanel:
             []
         }
     }
@@ -1014,7 +1019,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
-            .openSearchResult, .toggleReviewPanel, .quoteSelection, .focus, .reviewPanel:
+            .openSearchResult, .toggleReviewPanel, .quoteSelection, .stopAgent, .focus, .reviewPanel:
             .none
         }
     }
@@ -1063,10 +1068,45 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
             .runSessionAction, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,
-            .openSearchResult, .toggleReviewPanel, .quoteSelection:
+            .openSearchResult, .toggleReviewPanel, .quoteSelection, .stopAgent:
             false
         // Beside the conversation, Esc is whatever has the focus's.
         case .reviewPanel(let action): action == .close
+        }
+    }
+
+    /// Whether a key held down runs it again and again, as scrolling does. Stopping the agent takes a press of its own: the key
+    /// may be held since it answered a question, and a run that starts under it would end at once.
+    public var runsWhileHeld: Bool {
+        switch self {
+        case .stopAgent: false
+        case .reviewPanel, .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
+            .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .flagSession,
+            .clearSessionFlag, .stopSession, .restartSession, .compactContext, .clearContext, .editChatMemory,
+            .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
+            .openFiles, .openChanges, .openCommandPalette, .switchSession, .searchSessions, .findInSession,
+            .findNext, .findPrevious, .closeFind, .showSessionActions, .selectNextSession, .selectPreviousSession,
+            .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu, .changeProject, .showSession,
+            .openFloating, .chooseProject, .openPromptInNewWorker, .openPromptInSource, .pickTrackerIssue,
+            .openPromptInExistingWorker, .toggleFavorite, .selectParentFolder, .toggleFolder, .openFolder,
+            .closeFolder, .copyAbsolutePath, .copyHomeRelativePath, .copyFolderName, .startItemSession,
+            .editItemPrompt, .switchToItemSession, .openPromptInItemWorker, .openItemPage, .copyItemLink,
+            .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab,
+            .selectPreviousTab, .openPromptInWorker, .runCommand, .runSessionAction, .openSearchResult, .openModels,
+            .openGates, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
+            .openPaste, .sendOrSteer, .sendOrFollowUp, .insertNewline, .toggleFullWindowPrompt, .editLastQueued,
+            .cancelEdit, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
+            .scrollToFirstResponse, .scrollToLastResponse, .toggleMessage, .quoteSelection, .answerQuestion,
+            .selectNextQuestionRow, .selectPreviousQuestionRow, .selectNextQuestionField,
+            .selectPreviousQuestionField, .sendQuestion, .refuseQuestion, .goBackInQuestion, .flipQuestionSwitch,
+            .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow, .toggleQuestionRow,
+            .stepIntoQuestionRow, .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2,
+            .chooseQuestionRow3, .chooseQuestionRow4, .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7,
+            .chooseQuestionRow8, .chooseQuestionRow9, .closeDiagram, .toggleDiagramView, .copyDiagram, .closeFile,
+            .toggleFileView, .toggleDiffLayout, .showMoreContext, .showLessContext, .scrollFileUp, .scrollFileDown,
+            .copyFile, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges, .openFloatingInWindow,
+            .toggleReviewPanel, .focus, .flagSessionAs:
+            true
         }
     }
 

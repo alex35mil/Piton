@@ -421,15 +421,16 @@ defaults:
 - **`session_action_picker.`:** `run_action` (↩).
 - **`search.`:** `open_result` (↩: the selected result in its session, in the window). `app.scroll_sidebar_up` and
   `app.scroll_sidebar_down` scroll the results there, with the keys they have in the window, or others you give them in this
-  context. `app.find_next`, `app.find_previous`, and the `conversation.` actions work on the conversation shown; no other
-  action does.
+  context. `app.find_next`, `app.find_previous`, and the `conversation.` actions but `stop_agent` work on the
+  conversation shown; no other action does.
 - **`find.`:** `close` (Esc: closes the find bar, or clears a search result's marks). In the bar's field (`find_bar`) ↩ is
   `app.find_previous` and ⇧↩ `app.find_next`: a conversation opens at its end, so ↩ goes up.
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), `toggle_message` (⇧⌘D: opens
   the lowest long message of yours on screen with its code, or folds them when nothing is folded), `quote_selection` (⌘.:
-  puts the text selected in the conversation in its prompt box as a Markdown quote), and `answer_question`
+  puts the text selected in the conversation in its prompt box as a Markdown quote), `stop_agent` (⌃C: stops the agent while it
+  works, and leaves the session running and the prompt box as it is; holding the key down does nothing), and `answer_question`
   (⇥: moves the keys to the question the session asks).
 - **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
   (⇥ and ⇧⇥: out of a text of several lines too), `send` (⌘↩: sends a form from any of its fields), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),

@@ -31,7 +31,7 @@
                 var send: PromptSend {
                     if firstPrompt { return .first { self.sent.append($0) } }
                     return .live(
-                        working: working, send: { _, text in self.sent.append(text) }, abort: {},
+                        working: working, send: { _, text in self.sent.append(text) }, stop: {},
                         editing: editing ? QueueEditing(lane: .steer) { self.cancelled += 1 } : nil, editLast: nil)
                 }
             }
@@ -46,8 +46,8 @@
                         if box.shown {
                             PromptBox(
                                 store: box.actions.store, place: .session(7), draft: box.draft, images: box.images,
-                                placeholder: "Message", state: box.state, send: box.send
-                            ) { EmptyView() }
+                                placeholder: "Message", state: box.state, send: box.send,
+                                settings: .testing)
                         }
                     }
                     .windowOverlays(store: box.actions.store, isFront: true)

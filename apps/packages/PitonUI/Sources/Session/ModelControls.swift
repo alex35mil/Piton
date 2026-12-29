@@ -49,15 +49,8 @@ enum ModelPick: Equatable {
     }
 }
 
-/// The prompt box's one model control, labeled with Main's model and level (`Opus / High`). It opens the model dialog
-/// (`ModelDialog`): each agent's model and thinking level, and the project's profiles. What it shows: a live session's
-/// model and level from its view state (`current`); otherwise the choice over the list's defaults. The list loads when
-/// it opens, or at once when nothing's shown yet (a new session). `choose` gets a new choice (the caller saves or sends
-/// it). A chat's box passes `chat` too: its dialog says whether the chat follows the configured default, and can choose
-/// that. Settings' rows have it too (`SettingModelControl`), as a field among theirs: its list loads only when it opens,
-/// since a page has several. Its keys (a prompt box's only): `open_models` opens the overview, `change_model` and `change_thinking` Main's model or level list.
-struct ModelControls: View {
-    let store: Store
+/// Which models something has, and where a choice goes: what a model control shows and changes.
+struct ModelSetting {
     let source: ModelSource
     /// The project the session is in: the default model an earlier list named is its own.
     let project: String?
@@ -69,14 +62,15 @@ struct ModelControls: View {
     var chat: (default: ModelMenu.ChatDefault, follow: () -> Void)?
     /// The profile Settings' defaults name.
     var profile: String?
+    /// Gets a new choice: the caller saves or sends it.
     let choose: (ModelPick) -> Void
-    @State private var list: Load = .idle
-    /// The source `list` is for: a reply for another is dropped.
-    @State private var listed: ModelSource?
-    @State private var frame: CGRect = .zero
-    /// The open dialog, while it's the window's menu.
-    @State private var dialog: ModelDialog?
-    @Environment(ActionHandler.self) private var actions
+}
+
+/// The model control, labeled with Main's model and level (`Opus / High`): one in a prompt box's row, or a field among
+/// Settings' (`SettingModelControl`). It opens the model dialog (`ModelDialogOpener`).
+struct ModelControls: View {
+    let store: Store
+    let setting: ModelSetting
     @Environment(\.settingControlPlace) private var place
 
     enum Load: Equatable {
@@ -87,7 +81,73 @@ struct ModelControls: View {
     }
 
     var body: some View {
-        trigger
+        switch setting.source {
+        case .draft, .firstRun, .chat, .live:
+            // Over the prompt box, at the window's bottom.
+            ModelDialogOpener(store: store, setting: setting, placement: .side(.above)) { opener in
+                Button {
+                    opener.open(.overview)
+                } label: {
+                    SelectTriggerLabel(label: opener.shown.map { .text($0.label) } ?? .loading, icon: .robot)
+                }
+                .buttonStyle(PitonButton(prompt: .label))
+            }
+        case .settings:
+            ModelDialogOpener(store: store, setting: setting, placement: .roomier) { opener in
+                Button {
+                    opener.open(.overview)
+                } label: {
+                    SelectTriggerLabel(
+                        label: .text(
+                            ModelMenu.settingLabel(setting.choice, profile: setting.profile, names: store.modelNames)),
+                        fills: fills)
+                }
+                // A long name gives way before the level after it.
+                .buttonStyle(SelectField(open: opener.isOpen)).truncationMode(.middle)
+            }
+        }
+    }
+
+    /// On a setting's page, the control takes its width.
+    private var fills: Bool {
+        switch place {
+        case .row: false
+        case .page: true
+        }
+    }
+}
+
+/// What draws the model dialog's trigger needs: Main's model and level as they are now, and how to open the dialog.
+struct ModelTrigger {
+    /// Nil while nothing names the model yet.
+    let shown: ModelMenu.Shown?
+    let isOpen: Bool
+    let open: (ModelDialog.Place) -> Void
+}
+
+/// Opens the model dialog (`ModelDialog`: each agent's model and thinking level, and the project's profiles) beside
+/// `content`, which draws what opens it. What it shows: a live session's model and level from its view state
+/// (`ModelSetting.current`); otherwise the choice over the list's defaults. The list loads when it opens, or at once when
+/// nothing's shown yet (a new session). A chat's dialog says whether the chat follows the configured default, and can choose
+/// that. In Settings its list loads only when it opens, since a page has several. Its keys (a prompt box's only):
+/// `open_models` opens the overview, `change_model` and `change_thinking` Main's model or level list.
+struct ModelDialogOpener<Content: View>: View {
+    let store: Store
+    let setting: ModelSetting
+    let placement: WindowMenu.Placement
+    @ViewBuilder let content: (ModelTrigger) -> Content
+    @State private var list: ModelControls.Load = .idle
+    /// The source `list` is for: a reply for another is dropped.
+    @State private var listed: ModelSource?
+    @State private var frame: CGRect = .zero
+    /// The open dialog, while it's the window's menu.
+    @State private var dialog: ModelDialog?
+    @Environment(ActionHandler.self) private var actions
+
+    private var source: ModelSource { setting.source }
+
+    var body: some View {
+        content(ModelTrigger(shown: shown, isOpen: isShown, open: open(at:)))
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .global)
             } action: {
@@ -105,7 +165,7 @@ struct ModelControls: View {
             .onChange(of: menu) { _, menu in dialog?.menu = menu }
             .onChange(of: list) { if isShown, let dialog { show(dialog) } }
             // Its list says what a chat's default is: a changed configuration needs it again.
-            .onChange(of: chat?.default.models.default) {
+            .onChange(of: setting.chat?.default.models.default) {
                 list = .idle
                 switch source {
                 case .draft, .firstRun, .chat: load()
@@ -124,52 +184,21 @@ struct ModelControls: View {
             }
     }
 
-    @ViewBuilder private var trigger: some View {
-        let button = Button {
-            open(at: .overview)
-        } label: {
-            triggerLabel
-        }
-        switch source {
-        case .draft, .firstRun, .chat, .live: button.buttonStyle(PitonButton(prompt: .label))
-        // A long name gives way before the level after it.
-        case .settings: button.buttonStyle(SelectField(open: isShown)).truncationMode(.middle)
-        }
-    }
-
-    private var triggerLabel: SelectTriggerLabel {
-        switch source {
-        case .draft, .firstRun, .chat, .live:
-            SelectTriggerLabel(
-                label: ModelMenu.label(
-                    current: current, list: list, choice: choice,
-                    remembered: project.flatMap { store.modelNames.name(for: choice, project: $0) }
-                ).map(SelectLabel.text) ?? .loading,
-                icon: .robot)
-        case .settings:
-            SelectTriggerLabel(
-                label: .text(ModelMenu.settingLabel(choice, profile: profile, names: store.modelNames)),
-                fills: fills)
-        }
-    }
-
-    /// On a setting's page, the control takes its width.
-    private var fills: Bool {
-        switch place {
-        case .row: false
-        case .page: true
-        }
+    private var shown: ModelMenu.Shown? {
+        ModelMenu.shown(
+            current: setting.current, list: list, choice: setting.choice,
+            remembered: setting.project.flatMap { store.modelNames.name(for: setting.choice, project: $0) })
     }
 
     /// The dialog's model for the prompt as it is now, once the list has loaded.
     private var menu: ModelMenu? {
         guard case .loaded(let list) = list else { return nil }
-        let effective = list.effective(choice)
+        let effective = list.effective(setting.choice)
         return ModelMenu(
-            source: source, choice: choice, list: list,
-            model: current.map(\.model) ?? effective.model,
-            thinking: current.map { $0.thinking ?? .off } ?? effective.thinking, chat: chat?.default,
-            profile: profile)
+            source: source, choice: setting.choice, list: list,
+            model: setting.current.map(\.model) ?? effective.model,
+            thinking: setting.current.map { $0.thinking ?? .off } ?? effective.thinking, chat: setting.chat?.default,
+            profile: setting.profile)
     }
 
     private var isShown: Bool { dialog != nil && actions.menu?.id == dialog?.menuID }
@@ -183,7 +212,7 @@ struct ModelControls: View {
         }
         load()
         let dialog = ModelDialog(
-            place: place, menu: menu, choose: choose, follow: { chat?.follow() }, close: close)
+            place: place, menu: menu, choose: setting.choose, follow: { setting.chat?.follow() }, close: close)
         self.dialog = dialog
         show(dialog)
     }
@@ -196,12 +225,6 @@ struct ModelControls: View {
         case .failed(let message): content = AnyView(MenuFailure(message: message))
         case .loaded: content = AnyView(ModelDialogView(dialog: dialog))
         }
-        let placement: WindowMenu.Placement =
-            switch source {
-            // Over the prompt box, at the window's bottom.
-            case .draft, .firstRun, .chat, .live: .side(.above)
-            case .settings: .roomier
-            }
         let menu = WindowMenu(anchor: frame, placement: placement, content: content, keys: dialog)
         dialog.menuID = menu.id
         actions.menu = menu
@@ -220,7 +243,7 @@ struct ModelControls: View {
         list = .loading
         let asked = source
         Task {
-            let loaded: Load
+            let loaded: ModelControls.Load
             do {
                 loaded = .loaded(try await store.models(for: asked.listFor))
             } catch {
@@ -555,12 +578,27 @@ struct ModelMenu: Equatable {
         return rows + [(.titles, profile.titles.map(titlesName) ?? "Pi Default")]
     }
 
-    /// The select's label: Main's model name (`modelName`), then its level once known. Nil while nothing names the
-    /// model yet (a spinner shows).
-    static func label(
+    /// Main's model and level as a control shows them.
+    struct Shown: Equatable {
+        let model: String
+        /// Nil until it's known.
+        let level: ThinkingLevel?
+
+        /// A select's: `Claude Opus / High`.
+        var label: String { level.map { "\(model) / \(ModelMenu.title($0))" } ?? model }
+
+        /// Where there's little room: `Opus · High`.
+        var shortLabel: String {
+            let name = ModelNames.short(model)
+            return level.map { "\(name) · \(ModelMenu.title($0))" } ?? name
+        }
+    }
+
+    /// Main's model name (`modelName`), and its level once known. Nil while nothing names the model yet (a spinner shows).
+    static func shown(
         current: (model: ModelOption?, thinking: ThinkingLevel?)?, list: ModelControls.Load, choice: ModelChoice,
         remembered: String?
-    ) -> String? {
+    ) -> Shown? {
         guard let name = modelName(current: current, list: list, choice: choice, remembered: remembered) else {
             return nil
         }
@@ -573,7 +611,7 @@ struct ModelMenu: Equatable {
             case .idle, .loading, .failed: level = choice.thinking
             }
         }
-        return level.map { "\(name) / \(title($0))" } ?? name
+        return Shown(model: name, level: level)
     }
 
     /// Main's model name: a live session's model; else the listed model the choice starts with; while the list loads,

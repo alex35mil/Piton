@@ -16,7 +16,9 @@ struct SettingModelControl: View {
 
     var body: some View {
         ModelControls(
-            store: store, source: .settings(source), project: nil, choice: choice, profile: profile, choose: save)
+            store: store,
+            setting: ModelSetting(
+                source: .settings(source), project: nil, choice: choice, profile: profile, choose: save))
     }
 }
 

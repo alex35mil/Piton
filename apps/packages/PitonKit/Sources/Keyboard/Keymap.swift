@@ -567,6 +567,8 @@ public struct Keymap: Sendable, Hashable {
                 // As a question's details, whose context is inside this one.
                 (KeySequence(KeyChord(.d, [.shift, .command])), .action(.toggleMessage)),
                 (KeySequence(KeyChord(.period, [.command])), .action(.quoteSelection)),
+                // As in a terminal. A question's own ⌃C, which says no, wins while it has the keys.
+                (KeySequence(KeyChord(.c, [.control])), .action(.stopAgent)),
                 // Only while the session asks something: otherwise ⇥ is the box's.
                 (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
             ]),

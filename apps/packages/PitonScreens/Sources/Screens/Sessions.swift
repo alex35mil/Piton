@@ -118,6 +118,9 @@ let sessionScreens: [Screen] = [
     session(
         "paste-open", "The paste closest to the caret, opened from the prompt box", Fixtures.Session.working,
         data: Fixtures.pastes, steps: ["key shift+command+e", "wait 300"]),
+    session(
+        "steer-menu", "Steer's menu: a draft while the agent works", Fixtures.Session.working,
+        steps: ["type Check the light theme first", "click More"]),
     session("long-draft", "A long draft in the prompt box", Fixtures.Session.working, data: Fixtures.longDraft),
     session(
         "prompt-expanded", "A long draft in the prompt box, open over the whole window", Fixtures.Session.working,
@@ -149,6 +152,51 @@ let sessionScreens: [Screen] = [
         .file("/s/old.jsonl", project: Fixtures.project, resumable: false)),
     session("failed", "A first run that failed", Fixtures.Session.failed),
     session("creating", "A session starting", Fixtures.Session.creating),
+]
+
+/// A new session's prompt, sandboxed or on the host.
+private func newSession(_ name: String, _ about: String, _ runtime: SessionRuntime) -> Screen {
+    Screen("session/\(name)", about, .both(860, 800)) {
+        NewSessionView(
+            store: $0.store, prompt: NewPrompt(session: NewSession(project: Fixtures.project, runtime: runtime))
+        ) { _ in }.inAppWindow($0)
+    }
+}
+
+/// What the settings button of a prompt box opens, without the sheet around it.
+private func promptSettings(_ name: String, _ about: String, place: Bool, gates: Gates?) -> Screen {
+    struct Settings: View {
+        let store: Store
+        let place: Bool
+        @State var gates: Gates?
+        @State private var checkout = CheckoutChoice.newWorker
+        @State private var runtime = SessionRuntime.host
+        @State private var choice = ModelChoice.defaults
+
+        var body: some View {
+            PromptSettingsSheet(
+                store: store,
+                settings: PromptSettings(
+                    model: ModelSetting(
+                        source: .draft(NewSession(project: Fixtures.project).target), project: Fixtures.project,
+                        choice: choice, choose: { choice = $0.choice }),
+                    place: place
+                        ? SessionPlaceSetting(checkout: $checkout, runtime: $runtime, workers: ["fix-login"]) : nil,
+                    gates: gates.map { GatesSetting(gates: $0) { gates = $0 } }), done: {})
+        }
+    }
+    return Screen("session/\(name)", about, .phone(620)) {
+        Settings(store: $0.store, place: place, gates: gates).inAppWindow($0)
+    }
+}
+
+/// A prompt box's settings where its row has no room for them.
+let promptSettingsScreens: [Screen] = [
+    newSession("new", "A new session's prompt", .sandbox),
+    newSession("new-host", "A new session's prompt, on the host", .host),
+    promptSettings("settings-new", "A new session's settings, as its sheet has them", place: true, gates: .defaults),
+    promptSettings("settings", "A session's settings, as its sheet has them", place: false, gates: .defaults),
+    promptSettings("settings-chat", "A chat's settings, as its sheet has them", place: false, gates: nil),
 ]
 
 private func question(_ name: String, _ about: String, _ question: JSON) -> Screen {

@@ -99,29 +99,35 @@ private struct ChatStart: View {
             PromptBox(
                 store: store, place: .chat(chat.chat), draft: draft, images: images,
                 placeholder: "Message \(chat.name)\u{2026}",
-                state: sending ? .disabled : .enabled, send: .first { text in send(text) }
-            ) {
-                // The chat's models, its own or the followed default: every session it starts runs with them.
-                ModelControls(
-                    store: store, source: .chat(chat.chat), project: chat.scope.project, choice: chat.models.choice,
-                    chat: (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
-                ) { pick in
-                    request { try await store.chooseChatModels(chat.chat, .own(pick.choice)) }
-                }
-                // A parent's chat's gates: what its own work waits for ("drive this Epic unattended"), kept until
-                // changed. The Assistant's and a project's chat have none.
-                if let chatGates = chat.gates {
-                    GatesControl(gates: chatGates) { gates in
-                        request { try await store.setChatGates(chat.chat, gates) }
-                    }
-                }
-            }
+                state: sending ? .disabled : .enabled, send: .first { text in send(text) },
+                settings: PromptSettings(model: models, gates: gates)
+            )
             .padding(.horizontal)
             .inConversationColumn()
             .padding(.vertical, theme.space.s)
         }
         .promptArea()
         .task(id: chat.chat) { await readWorkflows() }
+    }
+
+    /// The chat's models, its own or the followed default: every session it starts runs with them.
+    private var models: ModelSetting {
+        ModelSetting(
+            source: .chat(chat.chat), project: chat.scope.project, choice: chat.models.choice,
+            chat: (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
+        ) { pick in
+            request { try await store.chooseChatModels(chat.chat, .own(pick.choice)) }
+        }
+    }
+
+    /// A parent's chat's gates: what its own work waits for ("drive this Epic unattended"), kept until changed. The
+    /// Assistant's and a project's chat have none.
+    private var gates: GatesSetting? {
+        chat.gates.map { chatGates in
+            GatesSetting(gates: chatGates) { gates in
+                request { try await store.setChatGates(chat.chat, gates) }
+            }
+        }
     }
 
     private var title: String { chat.name }

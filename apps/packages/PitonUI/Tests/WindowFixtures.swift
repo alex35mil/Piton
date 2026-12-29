@@ -12,6 +12,13 @@ func handler(device: ClientDevice = .mac) -> ActionHandler {
             unsent: .memory))
 }
 
+extension PromptSettings {
+    /// A live session's, whose model isn't known yet.
+    static var testing: PromptSettings {
+        PromptSettings(model: ModelSetting(source: .live(7), project: nil, choice: .defaults, choose: { _ in }))
+    }
+}
+
 extension PreviewPanelSplit {
     /// Beside each other with room for both: the conversation at 860, the panel at 700.
     static let roomy = PreviewPanelSplit(in: 1560, own: 860, most: 860, chosen: nil)

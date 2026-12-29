@@ -128,6 +128,9 @@ public final class ActionHandler {
     var editingNote: FlagNoteEdit?
     /// A select's open menu, over the whole window (`.windowMenu` draws it).
     var menu: WindowMenu?
+    /// The modal id of the open sheet with a prompt box's settings (`PromptSettingsButton`), while there's one: the menu, the tooltip,
+    /// and the dialog are drawn in it then.
+    var promptSettingsSheet: UUID?
     /// The tooltip shown, over the whole window (`.windowTooltip` draws it).
     var tooltip: WindowTooltip?
     /// The prompt box's keys: each run bumps its count, and the box on screen opens what it names.
@@ -1064,6 +1067,8 @@ public final class ActionHandler {
             return (screenUncovered || searchInFront != nil) && conversationInFront != nil
         // Text of that conversation is selected, and there's a prompt box for it.
         case .quoteSelection: return TextKitView.focused?.selectionQuoting != nil
+        // That conversation's agent works. The search view only reads it.
+        case .stopAgent: return screenUncovered && menu == nil && conversationInFront.map(store.isWorking) ?? false
         case .openSearchResult: return searchInFront?.selected != nil
         // An Inspector is open, with no modal over it.
         case .closeDiagram, .toggleDiagramView, .closeFile, .toggleFileView, .closeChanges:
@@ -1197,6 +1202,7 @@ public final class ActionHandler {
         case .scrollToLastResponse: askConversation(.lastResponse)
         case .toggleMessage: askConversation(.toggleMessage)
         case .quoteSelection: TextKitView.focused?.selectionQuoting?()
+        case .stopAgent: if let conversationInFront { stopAgent(of: conversationInFront) }
         case .answerQuestion: if let question = questionInFront { answer(at: question.place) }
         case .selectNextQuestionRow: answering?.press(.move(1))
         case .selectPreviousQuestionRow: answering?.press(.move(-1))
@@ -1690,10 +1696,11 @@ public final class ActionHandler {
 
     func canRun(_ action: AppAction) -> Bool { canRun(action, on: path) }
 
-    /// Whether an expanded prompt stays open as `action` runs: the prompt's own, and what opens a picker of actions over it or
-    /// works in one. Any other is about the window under it.
+    /// Whether an expanded prompt stays open as `action` runs: the prompt's own, Stop, which its box has too, and what opens a
+    /// picker of actions over it or works in one. Any other is about the window under it.
     private static func keepsPromptExpanded(_ action: AppAction) -> Bool {
-        action == .openCommandPalette || action.context.isWithin(.prompt) || action.context.isWithin(.picker)
+        action == .openCommandPalette || action == .stopAgent || action.context.isWithin(.prompt)
+            || action.context.isWithin(.picker)
     }
 
     /// Asks before Clear Context, then clears: the chat starts a new session, the last exchanges carried over. A running
@@ -1775,6 +1782,13 @@ public final class ActionHandler {
                     self?.run("Session didn't stop") { try await store.stopSession(session.key) }
                 }
             ])
+    }
+
+    /// Stops what `session`'s agent is doing: its run, not the session. What's queued waits for the user, and the prompt box
+    /// keeps what's in it.
+    func stopAgent(of session: SessionKey) {
+        let store = store
+        run("Agent didn't stop") { try await store.abort(session) }
     }
 
     /// Restarts a live session on its conversation: its extensions, settings, and environment are read again. When that would
@@ -2094,8 +2108,9 @@ public final class ActionHandler {
     }
 
     /// A pressed chord: what the matcher decides for the focus path. An action runs only when it can; one that can't
-    /// still takes the key, so it never falls through to a menu item the keymap gave another meaning.
-    func press(_ chord: KeyChord) -> SequenceMatcher.Outcome {
+    /// still takes the key, so it never falls through to a menu item the keymap gave another meaning. `held`: it's down since an
+    /// earlier press, and only repeats it.
+    func press(_ chord: KeyChord, held: Bool = false) -> SequenceMatcher.Outcome {
         guard dispatching else { return .passThrough }
         // What sends the question wins over the prompt box's keys: in some forms those only go to the next field.
         if pending == nil, let answering, answering.open.isTyping, menu == nil,
@@ -2113,6 +2128,7 @@ public final class ActionHandler {
             // A key that only sometimes means an action (↑ edits a queued message only in an empty box) goes on to the
             // focused view when it can't run.
             if action.passesThroughWhenUnavailable, !canRun(action, on: path) { return .passThrough }
+            if held, !action.runsWhileHeld { return outcome }
             perform(action, on: path)
         }
         return outcome

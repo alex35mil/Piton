@@ -128,6 +128,7 @@
     "conversation.scroll_to_last_response",
     "conversation.toggle_message",
     "conversation.quote_selection",
+    "conversation.stop_agent",
     "conversation.answer_question",
     "question.select_next_row",
     "question.select_previous_row",
@@ -568,6 +569,10 @@
     "conversation.quote_selection": {
       "context": "conversation",
       "description": "Quotes the text selected in the conversation in the prompt box."
+    },
+    "conversation.stop_agent": {
+      "context": "conversation",
+      "description": "Stops the agent while it works; the session and what's in the prompt box stay."
     },
     "conversation.answer_question": {
       "context": "conversation",

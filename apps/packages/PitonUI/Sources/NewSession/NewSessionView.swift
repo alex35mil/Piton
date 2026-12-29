@@ -77,23 +77,8 @@ struct NewSessionView: View {
                 store: store, place: .target(listTarget), draft: draft, images: images,
                 placeholder: "What should the agent do?",
                 state: busy ? .disabled : .enabled,
-                send: .first { text in Task { await submit(text) } }
-            ) {
-                ModelControls(
-                    store: store, source: .draft(listTarget), project: project, choice: prompt.session.choice
-                ) { pick in
-                    var session = prompt.session
-                    session.choice = pick.choice
-                    apply(session)
-                }
-                placement
-                runtime
-                GatesControl(gates: prompt.session.gates) { gates in
-                    var session = prompt.session
-                    session.gates = gates
-                    apply(session)
-                }
-            }
+                send: .first { text in Task { await submit(text) } }, settings: settings
+            )
             .padding(.horizontal)
             .inConversationColumn()
             .padding(.vertical, theme.space.s)
@@ -160,34 +145,21 @@ struct NewSessionView: View {
         return session.target
     }
 
-    /// Where it runs: a new worker (the default), the source checkout, or an existing worker.
-    private var placement: some View {
-        PitonSelect(
-            selection: Binding(get: { prompt.session.checkout }, set: { retarget($0) }),
-            options: [(CheckoutChoice.newWorker, "New worker"), (.source, "Source")]
-                + workers.map { (CheckoutChoice.worker($0.name), $0.name) },
-            look: .prompt(role: nil), icon: .system("arrow.triangle.branch"), opening: actions.promptRequests.checkout)
+    private var settings: PromptSettings {
+        PromptSettings(
+            model: ModelSetting(
+                source: .draft(listTarget), project: project, choice: prompt.session.choice,
+                choose: { change(\.choice, to: $0.choice) }),
+            place: SessionPlaceSetting(
+                checkout: Binding(get: { prompt.session.checkout }, set: { change(\.checkout, to: $0) }),
+                runtime: Binding(get: { prompt.session.runtime }, set: { change(\.runtime, to: $0) }),
+                workers: workers.map(\.name)),
+            gates: GatesSetting(gates: prompt.session.gates, change: { change(\.gates, to: $0) }))
     }
 
-    /// Sandbox or host; host in the warning color, the one control that isn't neutral: it's a choice to notice.
-    private var runtime: some View {
-        PitonSelect(
-            selection: Binding(
-                get: { prompt.session.runtime },
-                set: { runtime in
-                    var session = prompt.session
-                    session.runtime = runtime
-                    apply(session)
-                }),
-            options: [(SessionRuntime.sandbox, "Sandbox"), (.host, "Host")],
-            look: .prompt(role: prompt.session.runtime == .sandbox ? nil : .warning),
-            icon: .system(prompt.session.runtime == .sandbox ? "lock.shield" : "exclamationmark.shield"),
-            opening: actions.promptRequests.runtime)
-    }
-
-    private func retarget(_ checkout: CheckoutChoice) {
+    private func change<Value>(_ part: WritableKeyPath<NewSession, Value>, to value: Value) {
         var session = prompt.session
-        session.checkout = checkout
+        session[keyPath: part] = value
         apply(session)
     }
 

@@ -153,7 +153,7 @@ private struct KeyDispatch: ViewModifier {
                         }
                         // ↩ held since before the question appeared (sending a message) never answers it.
                         if event.isARepeat, chord.key == .return, handler.answering != nil { return true }
-                        switch handler.press(chord) {
+                        switch handler.press(chord, held: event.isARepeat) {
                         case .passThrough: return self.typeInBox(event, in: window)
                         case .run, .pending, .cancelled, .off: return true
                         }
@@ -188,7 +188,7 @@ private struct KeyDispatch: ViewModifier {
         var body: some View {
             ZStack {
                 ForEach(handler.keymapShortcuts, id: \.self) { chord in
-                    Button("") { _ = handler.press(chord) }
+                    Button("") { _ = handler.press(chord, held: HardwareKeyboard.shared.repeats(chord)) }
                         .keyboardShortcut(KeyEquivalents.shortcut(chord))
                         .opacity(0)
                         .accessibilityHidden(true)

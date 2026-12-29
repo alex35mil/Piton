@@ -828,6 +828,27 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(keymap.resolve(try seq("command+period"), on: [.app]) == .unbound)
 }
 
+/// ⌃C stops the agent from the conversation and its box; a question with the keys has it for its own no. It can be rebound.
+@Test(arguments: ClientDevice.allCases) func controlCStopsTheAgent(device: ClientDevice) throws {
+    let keymap = Keymap(file: [], device: device)
+    let prompt: [KeymapContext] = [.app, .conversation, .prompt]
+    for path in [[.app, .conversation], prompt, [.app, .floatingPanel, .conversation, .prompt]] {
+        #expect(keymap.resolve(try seq("control+c"), on: path) == .action(.stopAgent), "\(path)")
+    }
+    for path in [KeymapContext.question.path, KeymapContext.questionRows.path] {
+        #expect(keymap.resolve(try seq("control+c"), on: path) == .action(.refuseQuestion), "\(path)")
+    }
+    let rebound = Keymap(
+        file: [
+            KeymapBlockWire(
+                context: ["conversation"], device: nil,
+                bindings: [("command+shift+period", .action("conversation.stop_agent"))])
+        ], device: device)
+    #expect(rebound.resolve(try seq("command+shift+period"), on: prompt) == .action(.stopAgent))
+    #expect(rebound.resolve(try seq("control+c"), on: prompt) == .unbound)
+    #expect(AppAction.builtIn.filter { !$0.runsWhileHeld } == [.stopAgent])
+}
+
 /// Esc in the prompt box cancels editing a queued message, by default; when no message is open, it goes on to the box.
 @Test func escapeCancelsEditingAQueuedMessage() throws {
     let keymap = Keymap(file: [], device: .mac)

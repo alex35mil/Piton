@@ -2172,7 +2172,8 @@ finger reaches the box or anything below it, the keyboard included (`FocusReleas
 the history's own gestures; SwiftUI's tap waited out a possible double tap over selectable text, and the system's
 interactive dismissal started only where the finger met the keyboard). Only focus goes; the box keeps its text. With a
 hardware keyboard connected (`HardwareKeyboard`), neither takes focus from the box.
-On the row's left are +, then one model control (`ModelControls`), labeled with Main's model and level (`Opus /
+A box's settings are one description (`PromptSettings`: the model, where a new session runs, and the gates it has), drawn as its
+controls' layout says (`PromptControlsLayout`). With every setting on the row (the Mac, the iPad), the row's left has +, then one model control (`ModelControls`), labeled with Main's model and level (`Opus /
 High`). It names the model before its list loads with the name an earlier list gave it, kept while the app runs
 (`ModelNames`), so a new session's model keeps its name from the new prompt through creation; with none yet, and for
 a live session until its state arrives, it shows a muted spinner (dim, without glow). It opens the model dialog
@@ -2198,10 +2199,24 @@ it, a profile applies. `prompt.open_models` (⇧⌘M) opens the overview; `promp
 `prompt.change_thinking` (no default key) open straight into Main's model or level list.
 New prompts also offer checkout and runtime, both `PitonSelect`s; every control's symbol is muted like its chevron so
 the label reads first. Menus draw their entries at `menu.row.text.size` (and their second lines in proportion), not
-the body size. On the right is Send, or while the agent works Abort and Steer: one solid button with two sides, the
-symbol steering now and a caret opening its menu (Steer now, Follow up after), a rule between them. Every control in
-the row is a `PitonButton` in a prompt shape: one height (`prompt.control.height`), one padding and corner, neutral and muted
-(`prompt.control.background`, `.text`); only Send and Steer are filled with the accent, Abort is in the danger color,
+the body size. On the right is one button (`PromptSendButton`): Send, or while the agent works Stop with nothing to send and
+Steer with something (text, a chip, an image, or a queued message open in the box, whose empty save removes it). Steer is
+one solid button with two sides, the symbol steering now and a caret opening its menu (Steer now, Follow up after, and,
+apart from them, Stop), a rule between them. Stopping leaves the box's draft as it is. Stop takes Steer's place under the
+finger that just sent, and Send's once the agent starts, so a press within half a second of its coming (or the
+Mac's double-click time, when that's longer) does nothing: a double press never stops the agent. The key for it is Stop Agent (`conversation.stop_agent`).
+
+An iPhone's box, and an iPad's as narrow as one (beside other apps or the Review Panel), has the settings behind one button
+(`PromptSettingsButton`) beside +, named by the model's short name and level (`Opus · High`; `ModelNames.short` drops whose
+model it is, never its version). It opens a sheet as tall as its content (`PromptSettingsSheet`): Model and Thinking, which
+open the model dialog over it; a new session's Checkout and Runtime; and a switch per gate. What a box doesn't have isn't
+there. A new session on the host shows on the button: Host first, its symbol, and the warning color. Every button there is
+at least 44 by 44 points, with a gap between neighbors, Steer and its caret included. While the sheet is open, the window's
+menus, tooltips, and dialogs are drawn in it (`windowMenus`); an expanded prompt it's opened from stays under it. A hardware
+keyboard's shortcuts for the settings open their menus at the button, without the sheet.
+
+Every control in the row is a `PitonButton` in a prompt shape: one height (`prompt.control.height`), one padding and corner, neutral and muted
+(`prompt.control.background`, `.text`); only Send and Steer are filled with the accent, Stop is in the danger color,
 and Host in the warning color. A disabled control is neutral and muted whatever it is, its symbol in the tertiary text
 color, so it reads (a faded accent didn't). The box's outline (`prompt.border.color`) is a hairline, as the flag's over it, focused or not; its
 spacing is the theme's (`prompt.padding` inside, `prompt.gap` between images, text, and controls, thumbnails
@@ -3425,7 +3440,9 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   method composes, Esc goes on to the box. These two are the actions whose keys do. Insert New Line is
   ⇧↩ (`insert_newline`), in a question's text too.
   In `conversation` (so from its prompt box too), scrolling the conversation on screen: 15 lines up and down ⌥⌘↑ and
-  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B, opening or folding a long message ⇧⌘D, quoting the selected text ⌘. (period). ⌘↑ and
+  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B, opening or folding a long message ⇧⌘D, quoting the selected text ⌘. (period), and Stop Agent ⌃C, as in a terminal, while the agent
+  works (in `question` ⌃C is Deny or Skip, and holding a key down never stops the agent, so the press that answered a question
+  doesn't go on to). ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
   Answer Question ⇥ there too, only while the session asks something; in `question`, the rows ↑ and ↓ or ⇧⇥ and ⇥,
   Send Answer ⌘↩, Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page
