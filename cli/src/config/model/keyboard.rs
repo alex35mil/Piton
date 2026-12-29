@@ -497,6 +497,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Selects the prompt box's images, to move over and delete.",
     ),
     (
+        "prompt.open_paste",
+        "Shows the long pasted text closest to the prompt box's caret, to read it or put it in the box as text.",
+    ),
+    (
         "prompt.send_or_steer",
         "Sends the prompt box: a steer while the agent works.",
     ),

@@ -26,6 +26,7 @@ struct ExpandedPromptView: View {
     let store: Store
     let prompt: ExpandedPrompt
     @Environment(\.theme) private var theme
+    @Environment(ActionHandler.self) private var actions
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,6 +51,7 @@ struct ExpandedPromptView: View {
         .environment(\.inModal, prompt.place)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Expanded prompt")
-        .accessibilityAddTraits(.isModal)
+        // Not under a dialog or a picker of its own, which VoiceOver couldn't reach.
+        .accessibilityAddTraits(actions.isFront(prompt.place) ? .isModal : [])
     }
 }

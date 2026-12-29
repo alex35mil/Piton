@@ -108,6 +108,15 @@ let sessionScreens: [Screen] = [
         "references-pending", "A message with files and a session on its way", Fixtures.Session.working,
         data: Fixtures.references,
         steps: ["key return", "wait 300"]),
+    session(
+        "pastes", "Long pastes in a sent message, a queued one, and the prompt box", Fixtures.Session.working,
+        data: Fixtures.pastes),
+    session(
+        "pastes-pending", "A message with long pastes on its way", Fixtures.Session.working, data: Fixtures.pastes,
+        steps: ["key return", "wait 300"]),
+    session(
+        "paste-open", "The paste closest to the caret, opened from the prompt box", Fixtures.Session.working,
+        data: Fixtures.pastes, steps: ["key shift+command+e", "wait 300"]),
     session("long-draft", "A long draft in the prompt box", Fixtures.Session.working, data: Fixtures.longDraft),
     session(
         "prompt-expanded", "A long draft in the prompt box, open over the whole window", Fixtures.Session.working,

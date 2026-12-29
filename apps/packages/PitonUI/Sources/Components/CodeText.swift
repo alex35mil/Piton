@@ -139,6 +139,9 @@ struct CodeText: TextSource {
     /// Whether a line longer than the view goes on under its start.
     var wraps = false
 
+    /// Words break between them as they wrap, and a quote of them isn't code.
+    var kind = MarkdownCode.Kind.code
+
     /// What a quote of it says it is.
     var language: String?
 
@@ -151,18 +154,31 @@ struct CodeText: TextSource {
             let end = min(start + Self.chunk, count)
             let slice = Array(rows[start..<end])
             let key = Key(
-                start: start, rows: slice, last: end == count, gutter: gutter, wraps: wraps, language: language)
-            return TextPiece(key: key) { [style, wraps, language] in
+                start: start, rows: slice, last: end == count, gutter: gutter, breaks: breaks, kind: kind,
+                language: language)
+            return TextPiece(key: key) { [style, breaks, kind, language] in
                 let output = NSMutableAttributedString()
                 for (offset, row) in slice.enumerated() {
                     Self.append(
-                        row, last: start + offset == count - 1, gutter: gutter, wraps: wraps, style: style,
+                        row, last: start + offset == count - 1, gutter: gutter, breaks: breaks, style: style,
                         to: output)
                 }
-                output.addAttribute(
-                    .pitonCode, value: language ?? "", range: NSRange(location: 0, length: output.length))
+                switch kind {
+                case .code:
+                    output.addAttribute(
+                        .pitonCode, value: language ?? "", range: NSRange(location: 0, length: output.length))
+                case .text: break
+                }
                 return output
             }
+        }
+    }
+
+    private var breaks: NSLineBreakMode {
+        switch (wraps, kind) {
+        case (false, _): .byClipping
+        case (true, .code): .byCharWrapping
+        case (true, .text): .byWordWrapping
         }
     }
 
@@ -171,18 +187,19 @@ struct CodeText: TextSource {
         let rows: [CodeRow]
         let last: Bool
         let gutter: CodeGutter
-        let wraps: Bool
+        let breaks: NSLineBreakMode
+        let kind: MarkdownCode.Kind
         let language: String?
     }
 
     private static func append(
-        _ row: CodeRow, last: Bool, gutter: CodeGutter, wraps: Bool, style: CodeStyle,
+        _ row: CodeRow, last: Bool, gutter: CodeGutter, breaks: NSLineBreakMode, style: CodeStyle,
         to output: NSMutableAttributedString
     ) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.firstLineHeadIndent = gutter.code
         paragraph.headIndent = gutter.code
-        paragraph.lineBreakMode = wraps ? .byCharWrapping : .byClipping
+        paragraph.lineBreakMode = breaks
         paragraph.minimumLineHeight = style.lineHeight
         paragraph.maximumLineHeight = style.lineHeight
         let start = output.length

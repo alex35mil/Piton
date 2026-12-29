@@ -1048,7 +1048,7 @@ public final class ActionHandler {
         // (The floating panel's box counts: it's the screen in front.)
         case .openGates, .openModels, .changeModel, .changeThinking, .attachImages, .selectImages:
             return screenUncovered
-        case .toggleFullWindowPrompt: return screenUncovered && menu == nil
+        case .toggleFullWindowPrompt, .openPaste: return screenUncovered && menu == nil
         case .changeCheckout, .changeRuntime:
             guard case .newSession = inFront else { return false }
             return screenUncovered
@@ -1178,6 +1178,7 @@ public final class ActionHandler {
         case .changeRuntime: promptRequests.runtime += 1
         case .attachImages: promptRequests.images += 1
         case .selectImages: promptRequests.focusImages += 1
+        case .openPaste: promptRequests.openPaste += 1
         case .toggleFullWindowPrompt:
             if expandedPrompt == nil { promptRequests.expand += 1 } else { closeExpandedPrompt() }
         case .editLastQueued: promptRequests.editQueued += 1
@@ -1559,34 +1560,34 @@ public final class ActionHandler {
         if inspector == nil { explorer = nil } else { explorer?.place = .behind }
     }
 
-    /// What the references in `session`'s messages and prompt box do; nil for a box whose session isn't made yet.
-    func references(of session: SessionKey?) -> ReferenceOffer {
+    /// What the references in `session`'s messages and prompt box do; nil for a box whose session isn't made yet. `unfold` puts
+    /// a paste's text in the box in its chip's place: only a box has chips for pastes, a message shows their text.
+    func references(of session: SessionKey?, unfold: (@MainActor (Paste) -> Void)? = nil) -> ReferenceOffer {
         ReferenceOffer(
             canOpen: { [weak self] reference in
-                self?.canOpen(reference, of: session) ?? false
+                self?.canOpen(reference, of: session, unfold: unfold) ?? false
             },
             open: { [weak self] reference in
-                self?.open(reference, of: session)
+                guard let self, canOpen(reference, of: session, unfold: unfold) else { return }
+                show(reference, of: session, unfold: unfold)
             },
             actions: { [weak self] in self })
     }
 
     /// Whether what `reference` points at can be shown: a file, while its session is live, as the explorer's are; another
-    /// agent, any time.
-    private func canOpen(_ reference: Reference, of session: SessionKey?) -> Bool {
+    /// agent, any time; a paste, in the box that has it.
+    private func canOpen(
+        _ reference: Reference, of session: SessionKey?, unfold: (@MainActor (Paste) -> Void)?
+    ) -> Bool {
         switch reference {
         case .file: store.link == .connected && session.flatMap { store.entry($0) }?.live != nil
         case .agent: store.link == .connected
+        case .paste: unfold != nil
         }
     }
 
     /// Shows what `reference` points at.
-    func open(_ reference: Reference, of session: SessionKey?) {
-        guard canOpen(reference, of: session) else { return }
-        show(reference, of: session)
-    }
-
-    func show(_ reference: Reference, of session: SessionKey?) {
+    func show(_ reference: Reference, of session: SessionKey?, unfold: (@MainActor (Paste) -> Void)? = nil) {
         switch reference {
         case .file(let path):
             guard let session else { return }
@@ -1599,6 +1600,15 @@ public final class ActionHandler {
             run("Session didn't open") { [weak self] in
                 let found = try await store.find(agent)
                 self?.show(found, named: name)
+            }
+        case .paste(let paste):
+            guard let unfold else { return }
+            tooltip = nil
+            showDialog { close in
+                PasteDialog(paste: paste, close: close) {
+                    close()
+                    unfold(paste)
+                }
             }
         }
     }
@@ -2388,6 +2398,8 @@ struct PromptRequests: Equatable {
     var runtime = 0
     var images = 0
     var focusImages = 0
+    /// The box shows the paste closest to its caret.
+    var openPaste = 0
     /// The box opens over the whole window.
     var expand = 0
     /// The box sends: as a steer or a follow-up while the agent works, a message when it's idle.

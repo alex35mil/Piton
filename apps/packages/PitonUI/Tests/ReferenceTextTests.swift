@@ -18,7 +18,7 @@
                 let source = MarkdownText(
                     document: MarkdownDocument(message, references: [Self.written]),
                     style: MarkdownStyle(theme: theme, typography: theme.typography, tone: .primary),
-                    embeds: MarkdownEmbeds(id: 0, sources: [], openCode: []) { _ in
+                    embeds: MarkdownEmbeds(id: 0, sources: [], openCode: []) { _, _ in
                         .init(content: .init(make: { NSView() }, update: { _ in true }), height: 10, unfolded: 10)
                     })
                 let output = NSMutableAttributedString()

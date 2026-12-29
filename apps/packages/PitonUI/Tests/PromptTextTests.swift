@@ -86,18 +86,18 @@
             private static let long = (1...60).map { "line \($0)" }.joined(separator: "\n")
 
             /// #661: the box is one line tall as the text comes, and grows after.
-            @Test(arguments: ["", "before after"]) func aLongPasteIntoAShortBoxShowsTheCaret(text start: String)
+            @Test(arguments: ["", "before after"]) func aLongTextIntoAShortBoxShowsTheCaret(text start: String)
                 async throws
             {
                 let box = Box(MessageText(start))
                 let (window, text) = try await showing(box)
                 text.setSelectedRange(NSRange(location: start.isEmpty ? 0 : 7, length: 0))
-                paste(Self.long, into: text)
+                text.insert(MessageText(Self.long))
                 await window.settle()
                 #expect(text.selectedRange().location == (start.isEmpty ? 0 : 7) + Self.long.count)
                 #expect(try showsCaret(text))
                 #expect(text.enclosingScrollView!.contentView.bounds.minY > 0)
-                paste(String(repeating: "words that wrap ", count: 200), into: text)
+                text.insert(MessageText(String(repeating: "words that wrap ", count: 200)))
                 await window.settle()
                 #expect(try showsCaret(text))
                 #expect(box.draft.text == MessageText(text.string))
@@ -113,7 +113,7 @@
                 text.insertText("one\ntwo\n", replacementRange: text.selectedRange())
                 await window.settle()
                 #expect(scroll.frame.height == line * 3, "its empty last line too")
-                paste(Self.long, into: text)
+                text.insert(MessageText(Self.long))
                 await window.settle()
                 let most = line * CGFloat(Theme(Theme.builtIn, appearance: .dark).number("prompt.lines.max"))
                 #expect(scroll.frame.height == most)
@@ -308,6 +308,72 @@
                 PromptTextStyle(theme: Theme(Theme.builtIn, appearance: .light), state: .disabled).apply(to: text)
                 #expect(MessageText(of: text) == message)
                 #expect(MessageText(copied: message.encoded) == message)
+            }
+
+            // MARK: Long pastes
+
+            @Test func aLongPasteIsAChipAndTurnsIntoText() async throws {
+                let box = Box("see ")
+                let (window, text) = try await showing(box)
+                text.undoManager?.groupsByEvent = false
+                func step(_ change: () -> Void) {
+                    text.undoManager?.beginUndoGrouping()
+                    change()
+                    text.undoManager?.endUndoGrouping()
+                }
+                step { paste("short\ntext", into: text) }
+                #expect(box.draft.text == "see short\ntext")
+                step { paste(Self.long, into: text) }
+                await window.settle()
+                let chip = Reference.paste(Paste(text: Self.long))
+                #expect(box.draft.text == MessageText([.text("see short\ntext"), .reference(chip)]))
+                #expect(chip.label == "Pasted 60 lines")
+
+                // Copied to another app it's the text, and to a prompt box a chip.
+                text.setSelectedRange(NSRange(location: text.selectedRange().location - 1, length: 1))
+                let copy = board { _ in }
+                #expect(text.writeSelection(to: copy, types: text.writablePasteboardTypes))
+                #expect(copy.string(forType: .string) == Self.long)
+                #expect(MessageText(copied: copy.data(forType: .init(MessageText.pasteboardType)))?.parts.count == 1)
+
+                let editor = try #require((text.enclosingScrollView?.superview as? PromptTextHost)?.editor)
+                step { editor.unfold(Paste(text: Self.long)) }
+                #expect(box.draft.text == MessageText("see short\ntext" + Self.long))
+                text.undoManager?.undo()
+                #expect(box.draft.text.parts.last == .reference(chip), "one step brings the chip back")
+                text.undoManager?.undo()
+                #expect(box.draft.text == "see short\ntext", "and one takes the paste out")
+                editor.unfold(Paste(text: Self.long))
+                #expect(box.draft.text == "see short\ntext", "its chip is gone")
+            }
+
+            /// ⇧⌘E, then ↩ or Esc, with no pointer.
+            @Test func theKeysOpenThePasteClosestToTheCaret() async throws {
+                func paste(_ word: String) -> Reference {
+                    .paste(Paste(text: (1...11).map { "\(word) \($0)" }.joined(separator: "\n")))
+                }
+                let (first, second) = (paste("a"), paste("b"))
+                let box = Box(MessageText([.reference(first), .text(" and then "), .reference(second)]))
+                let (window, text) = try await showing(box)
+                #expect(box.actions.press(KeyChord(.e, [.shift, .command])) == .run(.openPaste))
+                await window.settle()
+                let dialog = try #require(box.actions.dialog)
+                dialog.cancel()
+                #expect(box.actions.dialog == nil && MessageText(of: text.styledText).parts.count == 3)
+
+                let editor = try #require((text.enclosingScrollView?.superview as? PromptTextHost)?.editor)
+                #expect(editor.closestPaste.map(Reference.paste) == second)
+                text.setSelectedRange(NSRange(location: 2, length: 0))
+                #expect(editor.closestPaste.map(Reference.paste) == first)
+                text.setSelectedRange(NSRange(location: 0, length: 2))
+                text.insertText("", replacementRange: text.selectedRange())
+                #expect(editor.closestPaste.map(Reference.paste) == second)
+                box.draft.edit("none")
+                await window.settle()
+                #expect(editor.closestPaste == nil)
+                box.actions.perform(.openPaste)
+                await window.settle()
+                #expect(box.actions.dialog == nil)
             }
 
             /// Another device's draft shows its chips here.

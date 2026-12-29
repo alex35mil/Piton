@@ -57,6 +57,11 @@ extension MessageText {
 
     // MARK: The pasteboard
 
+    /// A pasted or dropped text: a chip when it's long.
+    init(pasted text: String) {
+        self.init([Paste(long: text).map { .reference(.paste($0)) } ?? .text(text)])
+    }
+
     /// A copy with its references, for another prompt box: beside the plain text every app reads.
     static let pasteboardType = "com.alex35mil.piton.message-text"
 

@@ -12,6 +12,8 @@ enum MarkdownSegment: Sendable, Hashable {
     case markdown(String)
     /// A top-level fence: its language (the info string's first word), its code, and whether its closing fence arrived.
     case fence(language: String?, code: String, closed: Bool)
+    /// A text the user pasted.
+    case paste(Paste)
 
     /// Splits `text` into segments, in order.
     static func split(_ text: String) -> [MarkdownSegment] {

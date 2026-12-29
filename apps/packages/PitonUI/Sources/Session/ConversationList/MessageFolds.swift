@@ -69,7 +69,7 @@ struct PlacedFold {
     let id: String
     let message: String
     let fold: MessageFold
-    let codes: [String]
+    let codes: [MarkdownCode]
     /// Whether the message itself folds, or only code in it.
     let isLong: Bool
     /// How much of its text shows.
@@ -79,7 +79,7 @@ struct PlacedFold {
     /// Whether its text is cut.
     var isCut: Bool { isLong && !fold.isOpen }
     /// Whether anything in it is folded.
-    var hidesSome: Bool { isCut || codes.contains { !fold.openCode.contains($0) } }
+    var hidesSome: Bool { isCut || codes.contains { !fold.openCode.contains($0.code) } }
 }
 
 extension MarkdownDocument {
