@@ -334,7 +334,8 @@
                 let copy = board { _ in }
                 #expect(text.writeSelection(to: copy, types: text.writablePasteboardTypes))
                 #expect(copy.string(forType: .string) == Self.long)
-                #expect(MessageText(copied: copy.data(forType: .init(MessageText.pasteboardType)))?.parts.count == 1)
+                let copied = MessageText(copied: copy.data(forType: .init(MessageText.pasteboardType)))
+                #expect(copied == MessageText([.reference(chip)]))
 
                 let editor = try #require((text.enclosingScrollView?.superview as? PromptTextHost)?.editor)
                 step { editor.unfold(Paste(text: Self.long)) }
@@ -353,13 +354,15 @@
                     .paste(Paste(text: (1...11).map { "\(word) \($0)" }.joined(separator: "\n")))
                 }
                 let (first, second) = (paste("a"), paste("b"))
-                let box = Box(MessageText([.reference(first), .text(" and then "), .reference(second)]))
+                let original = MessageText([.reference(first), .text(" and then "), .reference(second)])
+                let box = Box(original)
                 let (window, text) = try await showing(box)
                 #expect(box.actions.press(KeyChord(.e, [.shift, .command])) == .run(.openPaste))
                 await window.settle()
                 let dialog = try #require(box.actions.dialog)
                 dialog.cancel()
-                #expect(box.actions.dialog == nil && MessageText(of: text.styledText).parts.count == 3)
+                #expect(box.actions.dialog == nil)
+                #expect(MessageText(of: text.styledText) == original)
 
                 let editor = try #require((text.enclosingScrollView?.superview as? PromptTextHost)?.editor)
                 #expect(editor.closestPaste.map(Reference.paste) == second)
