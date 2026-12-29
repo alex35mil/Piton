@@ -460,6 +460,7 @@ describe("workflow step tools", () => {
                 const content = prepared.mutation.arguments.content
                 const found = await publish([...pages, evidence(more.reads[0], { ...listed, content })])
                 assert.ok(found.state === "ready", JSON.stringify(found))
+                assert.match(JSON.stringify(found), /set_activity with implementing/, "an activity the tool takes")
                 assert.equal((await planGates()).length, 1)
             } finally {
                 f.cleanup()

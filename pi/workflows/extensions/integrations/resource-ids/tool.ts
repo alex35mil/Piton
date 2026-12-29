@@ -153,7 +153,7 @@ export function registerResourceIds(pi: ExtensionAPI, memo: OperationResourceIds
                         source: "evidence" as const,
                         resourceIds,
                         // A PR recorded after rediscovery gets the same closing link as a created one, and its work was
-                        // submitted, so it's done (a restored entity starts at working).
+                        // submitted, so it's ready (a restored entity starts at planning or implementing).
                         ...(isResourceIdsKind(resourceIds, "github-pull-request")
                             ? {
                                   issueLink: await linkIssue(ctx, entityDir, resourceIds),

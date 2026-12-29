@@ -104,7 +104,7 @@ function planGateThen(gate: GateOutcome): string {
     return gateInstruction(
         gate,
         'keep Planning and ask the user to approve the plan, unless they said "just do it"',
-        "set Execution and continue into implementation",
+        "call set_activity with implementing and continue into implementation",
     )
 }
 
@@ -196,7 +196,7 @@ export async function publishPlan(
     }
     const gateFacts = gate ? { facts: { gate } } : {}
     // An open plan gate is passed by the session's gates, once every read is in; one that waits is passed when the
-    // user's approval starts execution (`set_activity`).
+    // user's approval starts the implementation (`set_activity`).
     const passGate = async () => {
         if (gate?.gate === "continue") await recordPlanPassed(directory, "published")
     }

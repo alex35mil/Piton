@@ -1,6 +1,6 @@
 //! Where workflow entities' work stands (`relations/stage.rs`), as the daemon moves it: a workflow tool's step, a session
 //! that launched, and a run that settled. After Ready, a settled run is compared with what the branch would ship then
-//! (`project/shipped.rs`): a run that changed the work puts it back to Working.
+//! (`project/shipped.rs`): a run that changed the work puts it back to Implementing.
 
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 

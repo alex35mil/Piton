@@ -64,7 +64,7 @@ export const STEP_CHECKS: StepCheck[] = [
         },
     },
     {
-        name: "Working set before the final review",
+        name: "Implementing set before the final review",
         check: (events) => before(events, isImplementing, isReview("final")),
     },
     { name: "final review before the PR", check: (events) => before(events, isReview("final"), PULL_REQUEST) },
