@@ -1028,6 +1028,10 @@ Agents talk in three ways, each only through Piton's daemon:
   addresses (`project`, `chat:4`, `session:87`). A thread and the project's chat talk this way.
 - **Across projects:** not yet; the addresses are already global, so it can come later with its own safeguards.
 
+An agent can also read what was said in another agent's conversation, and search it (`read_conversation`,
+`search_conversation`): any agent of its project, running, stopped, or archived. It sees your messages and that agent's,
+with their times, but no tool calls or their output. The other agent isn't started or told.
+
 ### App runs
 
 An agent can run your project's app from its own checkout, with a seed it wrote for the change, so you can try the change

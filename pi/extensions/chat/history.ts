@@ -16,7 +16,7 @@ import {
     type ChatTurn,
     type SessionChannel,
 } from "../__lib/agent.js"
-import { localTime } from "./stamp.js"
+import { localTime, parseTime } from "../__lib/time.js"
 
 export const HISTORY_TOOLS = ["history_search", "history_read"] as const
 
@@ -51,7 +51,7 @@ export function registerHistoryTools(
         }),
         async execute(_id, params, signal) {
             const { query, after, before } = params as { query: string; after?: string; before?: string }
-            const bounds = { after: time(after), before: time(before) }
+            const bounds = { after: parseTime(after), before: parseTime(before) }
             for (const [name, value] of Object.entries(bounds)) {
                 if (value === null)
                     return result(`Not searched: \`${name}\` isn't a date or time.`, { kind: "invalid" })
@@ -104,14 +104,6 @@ export function hitLine(hit: ChatHit): string {
 /** A turn read in full. */
 export function turnText(turn: ChatTurn): string {
     return `turn ${turn.turn}, ${localTime(new Date(turn.at))}\nuser: ${turn.user}\nassistant: ${turn.assistant}`
-}
-
-/** A date or time in Unix ms: undefined when absent, null when unreadable. A bare date is local midnight. */
-export function time(value: string | undefined): number | undefined | null {
-    if (value === undefined || value.trim() === "") return undefined
-    const text = value.trim()
-    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(text) ? Date.parse(`${text}T00:00`) : Date.parse(text)
-    return Number.isNaN(parsed) ? null : parsed
 }
 
 async function answer(run: () => Promise<ReturnType<typeof result>>) {

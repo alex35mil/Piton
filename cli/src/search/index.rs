@@ -347,26 +347,42 @@ impl Reader {
 /// How many of `words` each of `texts` has, in their order, when it has every one: 0 otherwise. They're found as a search of
 /// the index finds them, by the same table in memory.
 pub(super) fn count<'a>(words: &Words, texts: impl Iterator<Item = &'a str>) -> Result<Vec<usize>, IndexError> {
-    let counted = || -> rusqlite::Result<Vec<usize>> {
+    let marked = marked(words, texts)?;
+    Ok(marked
+        .iter()
+        .map(|text| text.as_ref().map_or(0, |text| text.matches(MARK).count()))
+        .collect())
+}
+
+/// The part of each of `texts` around `words`, as a search's results show it, in their order: `None` for one that doesn't
+/// have every word.
+pub fn excerpts<'a>(words: &Words, texts: impl Iterator<Item = &'a str>) -> Result<Vec<Option<String>>, IndexError> {
+    let marked = marked(words, texts)?;
+    Ok(marked.iter().map(|text| text.as_deref().map(excerpt)).collect())
+}
+
+/// Each of `texts` that has every one of `words`, with its matches marked, in their order: `None` for one that doesn't.
+fn marked<'a>(words: &Words, texts: impl Iterator<Item = &'a str>) -> Result<Vec<Option<String>>, IndexError> {
+    let marked = || -> rusqlite::Result<Vec<Option<String>>> {
         let mut conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
-        let mut counts = Vec::new();
+        let mut marked = Vec::new();
         let tx = conn.transaction()?;
         {
             let mut insert = tx.prepare("INSERT INTO messages (id, file, role, at, text) VALUES (?1, 0, '', 0, ?2)")?;
             for text in texts {
-                insert.execute(params![counts.len() as i64, text])?;
-                counts.push(0);
+                insert.execute(params![marked.len() as i64, text])?;
+                marked.push(None);
             }
-            let mut found = tx.prepare("SELECT rowid, highlight(words, 0, ?2, '') FROM words WHERE words MATCH ?1")?;
-            let mut rows = found.query(params![words.expression(), MARK.to_string()])?;
+            let mut found = tx.prepare("SELECT rowid, highlight(words, 0, ?2, ?3) FROM words WHERE words MATCH ?1")?;
+            let mut rows = found.query(params![words.expression(), MARK.to_string(), UNMARK.to_string()])?;
             while let Some(row) = rows.next()? {
-                counts[row.get::<_, i64>(0)? as usize] = row.get::<_, String>(1)?.matches(MARK).count();
+                marked[row.get::<_, i64>(0)? as usize] = Some(row.get::<_, String>(1)?);
             }
         }
-        Ok(counts)
+        Ok(marked)
     };
-    counted().map_err(|source| database(Path::new(":memory:"), source))
+    marked().map_err(|source| database(Path::new(":memory:"), source))
 }
 
 /// The first line of `text`, as a title: at most 80 characters.

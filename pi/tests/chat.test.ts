@@ -21,7 +21,8 @@ import {
     readConversation,
 } from "../extensions/chat/carry-over.ts"
 import skillCommands from "../extensions/skill-commands/index.ts"
-import { hitLine, time } from "../extensions/chat/history.ts"
+import { exactTime, localTime, parseTime } from "../extensions/__lib/time.ts"
+import { hitLine } from "../extensions/chat/history.ts"
 import { MemoryCache, memoryContribution, registerMemoryTools } from "../extensions/chat/memory.ts"
 import {
     managerTitle,
@@ -38,7 +39,7 @@ const read = (files: Partial<RoleFiles>) => (): RoleInstructionFiles => ({
 })
 const none = read({})
 import { cut, summaryText, type CutDetails } from "../extensions/chat/safety-net.ts"
-import { gapText, localTime, STAMP, stamp, stamped, stamps } from "../extensions/chat/stamp.ts"
+import { gapText, STAMP, stamp, stamped, stamps } from "../extensions/chat/stamp.ts"
 
 /** The stamp cases the daemon reads back too (`cli/src/chat/stamp.rs`). */
 const stampCases = JSON.parse(fs.readFileSync(new URL("./fixtures/chat-stamps.json", import.meta.url), "utf-8")) as {
@@ -417,9 +418,10 @@ describe("chat extension", () => {
 
     describe("history", () => {
         it("reads dates as local times and refuses what isn't one", () => {
-            assert.equal(time(undefined), undefined)
-            assert.equal(time("2026-12-14"), new Date(2026, 11, 14).getTime())
-            assert.equal(time("yesterday"), null)
+            assert.equal(parseTime(undefined), undefined)
+            assert.equal(parseTime("2026-12-14"), new Date(2026, 11, 14).getTime())
+            assert.equal(parseTime("yesterday"), null)
+            assert.equal(parseTime(exactTime(new Date(1_798_492_168_976))), 1_798_492_168_976)
         })
 
         it("names a hit by its file's name and turn, on one line", () => {
