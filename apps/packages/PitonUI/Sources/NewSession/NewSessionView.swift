@@ -74,7 +74,8 @@ struct NewSessionView: View {
         .background(GridBackground())
         .safeAreaInset(edge: .bottom) {
             PromptBox(
-                store: store, draft: draft, images: images, placeholder: "What should the agent do?",
+                store: store, place: .target(listTarget), draft: draft, images: images,
+                placeholder: "What should the agent do?",
                 state: busy ? .disabled : .enabled,
                 send: .first { text in Task { await submit(text) } }
             ) {
@@ -97,6 +98,7 @@ struct NewSessionView: View {
             .inConversationColumn()
             .padding(.vertical, theme.space.s)
         }
+        .promptArea()
         .task { workers = (try? await store.projectWorkers(project)) ?? [] }
         // Sent as it opens (a tracker item's Start): the same submit the user would make, so a failure leaves the text
         // in the box with the error, to send again. Once only: `prompt` keeps its id across retargets.

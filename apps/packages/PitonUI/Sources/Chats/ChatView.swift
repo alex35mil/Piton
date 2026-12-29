@@ -97,7 +97,8 @@ private struct ChatStart: View {
         .background(GridBackground())
         .safeAreaInset(edge: .bottom) {
             PromptBox(
-                store: store, draft: draft, images: images, placeholder: "Message \(chat.name)\u{2026}",
+                store: store, place: .chat(chat.chat), draft: draft, images: images,
+                placeholder: "Message \(chat.name)\u{2026}",
                 state: sending ? .disabled : .enabled, send: .first { text in send(text) }
             ) {
                 // The chat's models, its own or the followed default: every session it starts runs with them.
@@ -119,6 +120,7 @@ private struct ChatStart: View {
             .inConversationColumn()
             .padding(.vertical, theme.space.s)
         }
+        .promptArea()
         .task(id: chat.chat) { await readWorkflows() }
     }
 

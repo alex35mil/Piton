@@ -36,9 +36,17 @@ describe("skill commands", () => {
         }
     })
 
-    it("leave another command's name to it, and `/skill:` to the skill", () => {
+    it("leave another command's name to it, and `/skill:` to the skill, which the line says", () => {
         assert.equal(sent("/review it"), undefined)
-        assert.equal(sent("/skill:review it"), "it\n\nUse the review skill.")
+        assert.equal(sent("/skill:review it"), "it\n\nUse the review skill (/skill:review).")
+    })
+
+    it("are written as the daemon reads them back", () => {
+        const file = new URL("./fixtures/skill-requests.json", import.meta.url)
+        const cases = JSON.parse(fs.readFileSync(file, "utf-8")) as { typed: string; sent: string }[]
+        for (const { typed, sent: text } of cases) {
+            assert.equal(sent(typed)?.replace(path.join(folder, "hidden.md"), "/s/hidden.md"), text)
+        }
     })
 
     it("name the file of a skill the model isn't told about", () => {

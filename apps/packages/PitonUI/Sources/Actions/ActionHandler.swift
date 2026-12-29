@@ -135,6 +135,8 @@ public final class ActionHandler {
     /// What the prompt box on screen allows, as it last said: whether ↑ opens a queued message (empty, and something
     /// queued to open). Observed: iOS registers ↑'s shortcut only while it does (`TouchKeyShortcuts`).
     var promptBox = PromptBoxState()
+    /// What the prompt box with the focus offers over itself (`PromptSuggestionsLayer`), while it shows.
+    var promptSuggestions: PromptSuggestions?
     /// The conversation's keys: the last thing asked for, which the conversation on screen does.
     private(set) var conversationRequest: ConversationRequest?
     /// The questions on screen: the window's, and the floating panel's over it.
@@ -1846,8 +1848,9 @@ public final class ActionHandler {
     var activeOverlayKeys: (any OverlayKeys)? {
         guard !ShortcutRecording.shared.isRecording else { return nil }
         if let typedNote { return typedNote }
-        guard let top = modals.topID else { return menu == nil ? commentKeys ?? areaKeys : nil }
-        if top == frontModal || top == widgetsModal { return areaKeys }
+        guard let top = modals.topID else { return menu == nil ? promptSuggestions ?? commentKeys ?? areaKeys : nil }
+        if top == frontModal { return promptSuggestions ?? areaKeys }
+        if top == widgetsModal { return areaKeys }
         if let menu, top == menu.id { return menu.keys }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
         if let flagging, top == flagging.modal { return flagging }
@@ -1928,6 +1931,25 @@ public final class ActionHandler {
         case .run, .pending, .cancelled, .off: return true
         case .passThrough: return false
         }
+    }
+
+    /// The chords iOS registers as shortcuts for the keymap: the first ones of the active bindings, except those something else
+    /// registers, since of two only the first would run: a menu item (`AppCommands`), or what's open over the window, whose keys
+    /// come first (`activeOverlayKeys`), as on the Mac. A binding whose action passes its key on when it can't run (↑ to edit a
+    /// queued message) is registered only while it can: a shortcut takes its key whatever it returns, so otherwise ↑ would never
+    /// reach the text's caret.
+    var keymapShortcuts: [KeyChord] {
+        guard dispatching, pending == nil else { return [] }
+        let path = path
+        var taken = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
+        taken.formUnion(activeOverlayKeys?.chords ?? [])
+        // Esc in the floating panel is registered with its modal's (`ModalKeyButtons`).
+        if !modals.isEmpty { taken.insert(KeyChord(.escape)) }
+        let bound = keymap.active(on: path).filter { binding in
+            guard case .action(let action) = binding.binding, action.passesThroughWhenUnavailable else { return true }
+            return canRun(action, on: path)
+        }.map(\.sequence.first)
+        return (bound + textChords).filter { chord in !chord.key.isFunctionKey && taken.insert(chord).inserted }
     }
 
     /// A pressed chord: what the matcher decides for the focus path. An action runs only when it can; one that can't

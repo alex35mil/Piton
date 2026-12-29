@@ -50,7 +50,8 @@ struct SessionStateView: View {
                 FlagStrip(store: store, session: session.key)
                 if let box {
                     PromptBox(
-                        store: store, draft: box.draft, images: box.images, placeholder: "Prompt", state: promptState,
+                        store: store, place: .session(session.key), draft: box.draft, images: box.images,
+                        placeholder: "Prompt", state: promptState,
                         send: .first { _ in retry() }
                     ) {
                         ModelControls(
@@ -69,6 +70,7 @@ struct SessionStateView: View {
             .inConversationColumn()
             .padding(.vertical, box == nil && session.flag == nil ? 0 : theme.space.s)
         }
+        .promptArea()
         // The host's draft, under whichever device's box made it: the box joins it (`PromptDraft.follow`).
         .onChange(of: session.draft.map { HostDraft(key: $0.key, text: $0.text) }) { _, host in
             draft?.follow(session: host)

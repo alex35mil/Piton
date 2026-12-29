@@ -1089,7 +1089,7 @@ impl Daemon {
     /// Whether a model choice changes session `key` now: it's live, or its first run's launch still has a choice. A stopped
     /// session has nothing to change until it resumes.
     pub(super) fn takes_choice(&self, key: SessionKey) -> bool {
-        self.live_model_source(key).is_some()
+        self.live_handle(key).is_some()
             || self
                 .records
                 .get(key)
@@ -1109,7 +1109,7 @@ impl Daemon {
 
     /// Applies `choice` to session `key`, whose lock the caller holds: live, or a failed first run.
     async fn take_choice(&self, key: SessionKey, choice: &crate::pi::models::ModelChoice) -> Result<()> {
-        match self.live_model_source(key) {
+        match self.live_handle(key) {
             Some(handle) => {
                 let record = self.record(key)?;
                 self.apply_main(&record, &handle, choice)
@@ -1137,7 +1137,7 @@ impl Daemon {
             Some(model) => Some(
                 model
                     .resolve(async |pattern| {
-                        self.prepare_session(&record.models_workspace(), record.runtime)
+                        self.prepare_session(&record.lookup_workspace(), record.runtime)
                             .await?
                             .main_model(&self.agent_tokens, pattern)
                             .await
@@ -1162,7 +1162,7 @@ impl Daemon {
         match (&main.model, main.thinking) {
             (Some(_), Some(_)) => Ok(main),
             (Some(_) | None, Some(_) | None) => {
-                let list = self.list_models(&record.models_workspace(), record.runtime).await?;
+                let list = self.list_models(&record.lookup_workspace(), record.runtime).await?;
                 Ok(list.complete(main))
             }
         }

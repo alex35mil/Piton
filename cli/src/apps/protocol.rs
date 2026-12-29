@@ -143,6 +143,10 @@ pub enum ViewRequest {
     /// where its sessions run.
     #[serde(rename = "models.list")]
     ModelsList(ModelsFor),
+    /// What a prompt box offers after a `/` (`pi::commands::CommandList`): a live session's from its pi, otherwise what a
+    /// session there would have.
+    #[serde(rename = "commands.list")]
+    CommandsList(PromptPlace),
     /// A complete model choice: a live session's pi takes Main's model and level and the session its reviewer; a
     /// failed first run saves it for its retry.
     #[serde(rename = "session.choose")]
@@ -542,15 +546,22 @@ pub struct ResumePoint {
     pub seq: u64,
 }
 
-/// What `models.list` lists for: a session (live: its pi; a first run not launched: its project), a chat (its live
-/// session's pi, else where it runs), a new session's target, or the settings of no project (`{settings: "models"}`: the
-/// defaults and the profiles).
+/// The prompt box something is listed for: a session's (live: its pi says; a first run not launched: its project), a
+/// chat's (its live session's pi, else where it runs), or a new session's, by its target.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
-pub enum ModelsFor {
+pub enum PromptPlace {
     Session { session: u64 },
     Chat { chat: crate::chat::ChatId },
     Target { target: crate::daemon::DraftTargetRequest },
+}
+
+/// What `models.list` lists for: a prompt box, or the settings of no project (`{settings: "models"}`: the defaults and the
+/// profiles).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ModelsFor {
+    Prompt(PromptPlace),
     Settings { settings: ModelsSettings },
 }
 
@@ -727,7 +738,10 @@ mod tests {
         );
         let request = parse(serde_json::json!({"id": "r3", "type": "models.list", "session": 3}));
         assert!(
-            matches!(request, ViewRequest::ModelsList(ModelsFor::Session { session: 3 })),
+            matches!(
+                request,
+                ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Session { session: 3 }))
+            ),
             "{request:?}"
         );
         let request = parse(serde_json::json!({"id": "r3s", "type": "models.list", "settings": "models"}));
@@ -742,7 +756,10 @@ mod tests {
         );
         let request = parse(serde_json::json!({"id": "r3c", "type": "models.list", "chat": 4}));
         assert!(
-            matches!(request, ViewRequest::ModelsList(ModelsFor::Chat { chat: 4 })),
+            matches!(
+                request,
+                ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Chat { chat: 4 }))
+            ),
             "{request:?}"
         );
         let request = parse(serde_json::json!({
@@ -772,7 +789,15 @@ mod tests {
             "target": {"kind": "new_session", "project": "/p", "checkout": {"kind": "new_worker"}}
         }));
         assert!(
-            matches!(request, ViewRequest::ModelsList(ModelsFor::Target { .. })),
+            matches!(
+                request,
+                ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Target { .. }))
+            ),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": "r4c", "type": "commands.list", "session": 3}));
+        assert!(
+            matches!(request, ViewRequest::CommandsList(PromptPlace::Session { session: 3 })),
             "{request:?}"
         );
         let unknown = serde_json::from_value::<ViewEnvelope>(serde_json::json!({

@@ -349,6 +349,20 @@ const tests = {
         c.close();
     },
 
+    async "a chat's commands: looked up in the sandbox before its first message, the ones its pi then has"(ctx) {
+        const c = viewClient(ctx);
+        const scope = { kind: "project", source: ctx.source };
+        const skill = join(ctx.agent, "skills/probe");
+        mkdirSync(skill, { recursive: true });
+        writeFileSync(join(skill, "SKILL.md"), "---\nname: probe\ndescription: A probe.\n---\n\nbody\n");
+        const { chat } = await c.req("chat.open", { scope });
+        const before = (await c.req("commands.list", { chat })).commands;
+        assert.ok(before.some((command) => command.name === "probe" && command.kind === "skill"), JSON.stringify(before));
+        await say(c, chat, scope, "one", "a");
+        assert.deepEqual((await c.req("commands.list", { chat })).commands, before);
+        c.close();
+    },
+
     async "a chat's models: chosen before its first message, kept across a rotation, a stop, and a choice in its session"(ctx, d) {
         const c = viewClient(ctx);
         const scope = { kind: "project", source: ctx.source };

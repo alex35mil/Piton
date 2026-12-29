@@ -37,6 +37,9 @@ let windowScreens: [Screen] = [
     window("project-picker", "New Session's projects", session: Fixtures.Session.idle, steps: ["key command+n"]),
     window(
         "new-session", "A new session's prompt", session: Fixtures.Session.idle, steps: ["key shift+command+n"]),
+    window(
+        "new-session-commands", "The commands a new session will have", session: Fixtures.Session.idle,
+        steps: ["key shift+command+n", "wait 300", "type /", "wait 300"]),
     window("chat", "The project's chat, floating", session: Fixtures.Session.idle, steps: ["key command+j"]),
     window("explorer", "The checkout's files", session: Fixtures.Session.idle, steps: ["key command+e"]),
     window(

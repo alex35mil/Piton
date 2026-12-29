@@ -263,14 +263,14 @@ fn agent_messages(message: &Map<String, Value>) -> Option<crate::messages::Batch
 }
 
 /// A custom message's carry-over, when it's one with readable details. Its user messages are shown as the user typed
-/// them: a chat's carry their stamp (`crate::chat::stamp`).
+/// them ([`Conversation::typed`]).
 fn carry_over(message: &Map<String, Value>) -> Option<CarryOverDetails> {
     let mut carried: CarryOverDetails = (message.get("customType").and_then(Value::as_str) == Some(CARRY_OVER_TYPE))
         .then(|| message.get("details").cloned())
         .flatten()
         .and_then(|details| serde_json::from_value(details).ok())?;
     for exchange in &mut carried.exchanges {
-        exchange.user = crate::chat::stamp::unstamped(&exchange.user);
+        exchange.user = Conversation::Chat.typed(&exchange.user);
     }
     Some(carried)
 }
@@ -448,35 +448,32 @@ enum Conversation {
 }
 
 impl Conversation {
-    /// What the user typed, from a user message's `text`.
+    /// What the user typed, from a user message's `text`: without a chat's stamp, and a skill by its command.
     fn typed(self, text: &str) -> String {
         match self {
-            Conversation::Session => text.to_string(),
-            Conversation::Chat => crate::chat::stamp::unstamped(text),
+            Conversation::Session => super::skill_request::typed(text).into_owned(),
+            Conversation::Chat => super::skill_request::typed(&crate::chat::stamp::unstamped(text)).into_owned(),
         }
     }
 
-    /// A user message's `content` as the user typed it: in a chat, its text without the stamp.
+    /// A user message's `content` as the user typed it.
     fn typed_content(self, content: Value) -> Value {
-        match self {
-            Conversation::Session => content,
-            Conversation::Chat => match content {
-                Value::String(text) => Value::String(crate::chat::stamp::unstamped(&text)),
-                Value::Array(blocks) => Value::Array(
-                    blocks
-                        .into_iter()
-                        .map(|mut block| {
-                            if block.get("type").and_then(Value::as_str) == Some("text")
-                                && let Some(Value::String(text)) = block.get_mut("text")
-                            {
-                                *text = crate::chat::stamp::unstamped(text);
-                            }
-                            block
-                        })
-                        .collect(),
-                ),
-                other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => other,
-            },
+        match content {
+            Value::String(text) => Value::String(self.typed(&text)),
+            Value::Array(blocks) => Value::Array(
+                blocks
+                    .into_iter()
+                    .map(|mut block| {
+                        if block.get("type").and_then(Value::as_str) == Some("text")
+                            && let Some(Value::String(text)) = block.get_mut("text")
+                        {
+                            *text = self.typed(text);
+                        }
+                        block
+                    })
+                    .collect(),
+            ),
+            other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => other,
         }
     }
 }
@@ -3036,6 +3033,33 @@ mod tests {
         let mut session = View::new(1);
         apply_all(&mut session, vec![user_end(&first, 1)]);
         assert_eq!(users(&session), vec![(json!(first), Value::Null)]);
+    }
+
+    /// In a chat, a skill's request has the stamp before it: it still shows by its command, live and rebuilt.
+    #[test]
+    fn a_chat_shows_a_skill_by_its_command() {
+        let stamp = "[2026-12-15 20:21 +03:00, <1 min since the last message]";
+        for (typed, sent) in crate::session::skill_request::cases() {
+            let stamped = format!("{stamp}\n{sent}");
+            let mut view = View::numbered_from(1, chat_base(0));
+            apply_all(
+                &mut view,
+                vec![
+                    json!({"type":"agent_start"}),
+                    user_start(&stamped, 1),
+                    user_end(&stamped, 1),
+                ],
+            );
+            assert_eq!(view.snapshot(50)["items"][0]["content"][0]["text"], json!(typed));
+            view.begin_reset();
+            let entry = json!({"type":"message","id":"e1","parentId":null,"message":{"role":"user","content":[{"type":"text","text":stamped}],"timestamp":1}});
+            view.finish_reset(&entries(vec![entry]), &[]);
+            assert_eq!(
+                view.snapshot(50)["items"][0]["content"][0]["text"],
+                json!(typed),
+                "rebuilt"
+            );
+        }
     }
 
     /// Tags and run lines survive a rebuild of the same conversation (compaction), and none carry over to another one.

@@ -16,12 +16,16 @@ export function skillRequest(text: string, commands: Commands): string | undefin
     if (!match) return undefined
     const [, prefix, name, rest] = match
     // An extension command or a prompt template of a skill's name wins for `/<name>`.
-    if (!prefix && commands.some((c) => c.source !== "skill" && c.name === name)) return undefined
+    const taken = commands.some((c) => c.source !== "skill" && c.name === name)
+    if (!prefix && taken) return undefined
     const skill = commands.find((c) => c.source === "skill" && c.name === `skill:${name}`)
     if (!skill) return undefined
+    // The daemon reads the user's command back from this line wherever it shows what they typed
+    // (`cli/src/session/skill_request.rs`): change its form in both, with the cases in `pi/tests/fixtures/skill-requests.json`.
+    const named = taken ? `Use the ${name} skill (/skill:${name})` : `Use the ${name} skill`
     // The system prompt doesn't list a skill kept from the model, so its line says where it is.
     const file = skill.sourceInfo.path
-    const line = keptFromModel(file) ? `Use the ${name} skill: read ${file}.` : `Use the ${name} skill.`
+    const line = keptFromModel(file) ? `${named}: read ${file}.` : `${named}.`
     const request = rest?.trim()
     if (!request) return line
     // pi expands a message that starts with a command: a request that starts like one goes last.

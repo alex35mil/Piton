@@ -176,7 +176,7 @@ private struct KeyDispatch: ViewModifier {
 
         var body: some View {
             ZStack {
-                ForEach(chords, id: \.self) { chord in
+                ForEach(handler.keymapShortcuts, id: \.self) { chord in
                     Button("") { _ = handler.press(chord) }
                         .keyboardShortcut(KeyEquivalents.shortcut(chord))
                         .opacity(0)
@@ -259,27 +259,6 @@ private struct KeyDispatch: ViewModifier {
             return Array(Set(bound + [KeyChord(.escape), KeyChord(.w, [.command])]))
         }
 
-        /// The first chords of the active bindings, except those a menu item registers (`AppCommands`). A binding whose
-        /// action passes its key on when it can't run (↑ to edit a queued message) is registered only while it can: a
-        /// shortcut takes its key whatever it returns, so otherwise ↑ would never reach the text's caret.
-        private var chords: [KeyChord] {
-            guard handler.dispatching, handler.pending == nil else { return [] }
-            let keymap = handler.keymap
-            let path = handler.path
-            var menu = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
-            // Esc in the floating panel is registered with its modal's (`ModalKeyButtons`).
-            if !handler.modals.isEmpty { menu.insert(KeyChord(.escape)) }
-            var seen: Set<KeyChord> = []
-            let bound = keymap.active(on: path).filter { binding in
-                guard case .action(let action) = binding.binding, action.passesThroughWhenUnavailable else {
-                    return true
-                }
-                return handler.canRun(action, on: path)
-            }.map(\.sequence.first)
-            return (bound + handler.textChords).filter { chord in
-                !menu.contains(chord) && !chord.key.isFunctionKey && seen.insert(chord).inserted
-            }
-        }
     }
 
     /// Takes first responder while a sequence is pending and hands every key press to the handler; gives focus back
