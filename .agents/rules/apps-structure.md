@@ -18,7 +18,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     app belongs to (`Instance`: the installed one or Piton Dev, with its socket and the app's own folders).
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
     `Changes`, `Incoming`, `Questions`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Files`, `Chats`,
-    `Notifications`, `Flags`, `Previews`, `Targets`, `SessionSearch`, `AppRuns`, `Commands`, `MessageText`: a message as it's composed, with its
+    `Notifications`, `Flags`, `Previews`, `Targets`, `SessionSearch`, `AppRuns`, `Commands`, `Agents`, `MessageText`: a message as it's composed, with its
     references). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`,
@@ -34,7 +34,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     (`PreviewSize`), a preview's comments in groups seen from the shown page, with the pick the agent waits for (`PreviewComments`), and
     whether they're beside the page or below it (`PreviewCommentsPlace`).
   - `Suggestions/`: what a prompt box offers to complete what's typed: the rows and their selection (`SuggestionList`), and when the
-    text before the caret asks for commands (`CommandQuery`) or files (`FileQuery`). PitonUI's `Session/PromptSuggestions` is the box's side: loading, ranking, keys,
+    text before the caret asks for commands (`CommandQuery`) or for files and sessions, ranked together (`ReferenceQuery`). PitonUI's `Session/PromptSuggestions` is the box's side: loading, ranking, keys,
     choosing; its look is the `PitonSuggestions` component.
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
     (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,

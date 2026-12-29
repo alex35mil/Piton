@@ -131,13 +131,14 @@ enum Fixtures {
         return data
     }()
 
-    /// `app`, with files referenced in the working session: in a sent message, a queued one, and the prompt box's draft. What's
+    /// `app`, with files and sessions referenced in the working session: in a sent message, a queued one, and the prompt box's draft. What's
     /// sent there stays on its way.
     static let references = referring(
         Conversation.references, queued: "Then \(Conversation.tests.written).", of: [Conversation.tests],
         draft: MessageText([
             .text("Is "), .reference(Conversation.row.reference), .text(" the only one that needs "),
-            .reference(Conversation.tests.reference), .text("?"),
+            .reference(Conversation.tests.reference), .text("? Ask "),
+            .reference(Conversation.settings.reference), .text("."),
         ]))
 
     /// `app`, with long pastes in the same places: code and text in a sent message, text in a queued one, and both in the draft.
@@ -360,6 +361,14 @@ enum Fixtures {
         ],
     ]
 
+    private static func agent(
+        _ address: JSON, _ kind: String, _ name: String, _ state: String, _ fields: [String: JSON] = [:]
+    ) -> JSON {
+        .object(
+            ["address": address, "kind": .string(kind), "name": .string(name), "state": .string(state)]
+                .merging(fields) { $1 })
+    }
+
     private static func snapshot(
         _ session: SessionKey, _ title: String, _ status: SessionStatus, _ items: [JSON], state: [String: JSON] = [:]
     ) -> JSON {
@@ -488,6 +497,28 @@ enum Fixtures {
             ],
             "truncated": false,
         ],
+        "agents.list": [
+            "agents": [
+                agent(["kind": "chat", "chat": 2], "project_chat", "app's agent", "stopped"),
+                agent(
+                    ["kind": "session", "session": .integer(Int64(Session.working))], "session",
+                    "Paint titles by state",
+                    "working", ["worker": "22"]),
+                agent(
+                    ["kind": "session", "session": .integer(Int64(Session.asking))], "session",
+                    "#631 Run the host suites",
+                    "working",
+                    [
+                        "item": ["id": "github:me/app#631", "reference": "#631", "title": "Run the host suites"],
+                        "worker": "23",
+                    ]),
+                agent(
+                    ["kind": "session", "session": .integer(Int64(Session.stopped))], "session",
+                    "Move the settings into sections, one for each part of the app that has any", "stopped",
+                    ["worker": "25"]),
+            ]
+        ],
+        "agent.find": ["found": .null],
         "session.file": [
             "content": ["kind": "text", "shown": ["language": "swift", "text": .string(Code.new)], "more": 0]
         ],
@@ -756,18 +787,30 @@ enum Fixtures {
             written: "[file: Sources/App/Session/Row.swift]", reference: .file(path: "Sources/App/Session/Row.swift"))
         static let tests = WrittenReference(
             written: "[file: Tests/RowTests.swift]", reference: .file(path: "Tests/RowTests.swift"))
+        static let spot = WrittenReference(
+            written: "[agent: #624 Reading spot, session:21]",
+            reference: .agent(.session(Session.idle), name: "#624 Reading spot"))
+        /// One with a name longer than a chip shows, which was deleted since.
+        static let settings = WrittenReference(
+            written: "[agent: Move the settings into sections, one for each part of the app that has any, session:99]",
+            reference: .agent(
+                .session(99), name: "Move the settings into sections, one for each part of the app that has any"))
 
-        /// A message of the user's with files in it: in a sentence, starting a line, side by side, in bold, and in code.
+        /// A message of the user's with files in it, in a sentence, starting a line, side by side, in bold, and in code, and
+        /// with sessions.
         static let references: [JSON] = {
             let text = """
                 Make the title in \(row.written) follow the session's state, and cover it in \(tests.written), which has the other colors.
-                \(row.written)\(tests.written) are **all of \(row.written)** that changes.
+                \(row.written)\(tests.written) are **all of \(row.written)** that changes. Read \(spot.written) and \(settings.written) first.
 
                 - `cat \(tests.written)`
                 """
             guard case .object(var user) = LongConversation.user(id: 1, text: text) else { return [] }
             user["content"] = [
-                ["type": "text", "text": .string(text), "references": [row.json, tests.json]]
+                [
+                    "type": "text", "text": .string(text),
+                    "references": [row.json, tests.json, spot.json, settings.json],
+                ]
             ]
             return [
                 .object(user),

@@ -5567,6 +5567,61 @@ mod tests {
                 },
             ),
             (
+                // What a prompt box offers of the project's agents, a message that references two, and where one is found.
+                "agents.json",
+                {
+                    use crate::{
+                        daemon::{FoundSession, ResultPlace},
+                        messages::{
+                            Recipient,
+                            agents::{AgentEntry, AgentKind, AgentName, AgentState},
+                        },
+                        relations::TrackerItem,
+                    };
+                    let item = |reference: &str, title: &str| TrackerItem {
+                        id: format!("github:o/r{reference}").parse().unwrap(),
+                        reference: Some(reference.into()),
+                        title: title.into(),
+                        url: None,
+                    };
+                    let agent = |address, kind, name: &str, state| AgentEntry {
+                        address,
+                        kind,
+                        name: AgentName::of(name),
+                        item: None,
+                        worker: None,
+                        state,
+                    };
+                    let chat = |chat| Recipient::Chat { chat };
+                    let session = |session| Recipient::Session { session };
+                    let written = "Ask [agent: #12 Fix login, session:87] and [agent: Offline, chat:4]";
+                    json!({
+                        "agents": [
+                            agent(chat(1), AgentKind::ProjectChat, "kiddo's agent", AgentState::Idle),
+                            AgentEntry {
+                                item: Some(item("#9", "Offline")),
+                                ..agent(chat(4), AgentKind::ParentChat, "Offline", AgentState::Stopped)
+                            },
+                            agent(session(5), AgentKind::Thread, "Pricing", AgentState::Stopped),
+                            AgentEntry {
+                                item: Some(item("#12", "Fix login")),
+                                worker: Some("12-fix-login".into()),
+                                ..agent(session(87), AgentKind::Session, "#12 Fix login", AgentState::Working)
+                            },
+                        ],
+                        "composed": MessageText::read(written),
+                        "references": written_in(written),
+                        "found": FoundSession {
+                            session: 87,
+                            place: ResultPlace::Archived,
+                            title: Some("Fix login".into()),
+                            project: Some("/p/kiddo".into()),
+                        },
+                    })
+                    .to_string()
+                },
+            ),
+            (
                 // The names `[keyboard]` takes, for PitonKit to check against its own context, action, modifier, and
                 // key enums.
                 "keyboard.json",

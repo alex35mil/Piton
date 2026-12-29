@@ -352,8 +352,21 @@
                 let offer = try #require(text.actions?.references)
                 offer.open(.file(path: "a.swift"))
                 #expect(box.actions.expandedPrompt != nil, "nothing opens: no session is live")
-                box.actions.showFile("a.swift", of: 7)
+                box.actions.show(.file(path: "a.swift"), of: 7)
                 #expect(box.actions.expandedPrompt == nil && box.actions.inspector?.file?.path == "a.swift")
+            }
+
+            /// A chip's session does too, once there's one to show.
+            @Test func openingASessionPutsItBack() async throws {
+                let box = Box("draft")
+                let (window, _) = try await showing(box)
+                await toggle(box, window)
+                box.actions.show(nil, named: "Fix login")
+                #expect(box.actions.expandedPrompt != nil, "it's gone")
+                box.actions.dialog = nil
+                box.actions.show(
+                    FoundSession(session: 9, place: .session, title: nil, project: nil), named: "Fix login")
+                #expect(box.actions.expandedPrompt == nil && box.actions.selected == .session(9))
             }
 
             @Test func itGoesWithItsScreen() async throws {

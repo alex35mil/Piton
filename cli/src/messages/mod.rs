@@ -38,6 +38,34 @@ pub enum Recipient {
     Session { session: SessionKey },
 }
 
+impl Recipient {
+    /// How the tools write it, as [`AgentAddress::text`] does.
+    pub fn text(self) -> String {
+        AgentAddress::from(self).text()
+    }
+
+    /// Who `text` writes; none for anything else.
+    pub fn read(text: &str) -> Option<Recipient> {
+        let (kind, id) = text.split_once(':')?;
+        let id = id.parse().ok()?;
+        match kind {
+            "chat" => Some(Recipient::Chat { chat: id }),
+            "session" => Some(Recipient::Session { session: id }),
+            _ => None,
+        }
+    }
+}
+
+// `From` here is a message's sender.
+impl std::convert::From<Recipient> for AgentAddress {
+    fn from(recipient: Recipient) -> AgentAddress {
+        match recipient {
+            Recipient::Chat { chat } => AgentAddress::Chat { chat },
+            Recipient::Session { session } => AgentAddress::Session { session },
+        }
+    }
+}
+
 /// Who a message is for, as the agent names it. The daemon resolves it ([`parent`], [`child`], [`AgentAddress`]);
 /// agents never name sockets.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -670,6 +698,12 @@ mod tests {
     fn agent_addresses_on_the_wire() {
         assert_eq!(AgentAddress::Chat { chat: 4 }.text(), "chat:4");
         assert_eq!(AgentAddress::Session { session: 87 }.text(), "session:87");
+        for recipient in [Recipient::Chat { chat: 4 }, Recipient::Session { session: 87 }] {
+            assert_eq!(Recipient::read(&recipient.text()), Some(recipient));
+        }
+        for other in ["project", "chat:", "session:x", "file:3", "session:-1"] {
+            assert_eq!(Recipient::read(other), None, "{other}");
+        }
         let wire: Address =
             serde_json::from_value(serde_json::json!({"kind": "agent", "agent": {"kind": "chat", "chat": 4}})).unwrap();
         assert_eq!(

@@ -22,6 +22,15 @@ private let login = Reference.file(path: "src/auth/login.rs")
     #expect(message.plain == "\nFix src/auth/login.rs\nthen rest")
 }
 
+/// The core cuts it at the same character: Find matches what a chip shows.
+@Test func aLongNameIsCutInItsLabel() {
+    let agent = { Reference.agent(.chat(4), name: $0) }
+    #expect(agent("Fix login").label == "Fix login")
+    #expect(agent(String(repeating: "é", count: 32)).label == String(repeating: "é", count: 32))
+    let start = String(repeating: "x", count: 31)
+    #expect(agent(start + " and more").label == start + "…" && agent(start + " and more").target == start + " and more")
+}
+
 @Test func aPasteTravelsAsItsText() throws {
     let wire =
         #"[{"reference":{"kind":"paste","text":"a\nb","content":{"kind":"code","language":"rust"}}},{"text":" now"}]"#

@@ -373,6 +373,14 @@ pub enum ViewRequest {
     /// and what the box offers after an `@`.
     #[serde(rename = "files.list")]
     FilesList(PromptPlace),
+    /// The agents a message in a prompt box can reference, which it offers after an `@` too:
+    /// `{agents: [messages::agents::AgentEntry]}`.
+    #[serde(rename = "agents.list")]
+    AgentsList(PromptPlace),
+    /// Where the apps find a referenced agent the session list doesn't have: `{found: daemon::FoundSession}`, null once it was
+    /// deleted.
+    #[serde(rename = "agent.find")]
+    AgentFind { agent: crate::messages::Recipient },
     /// One file of the session's checkout, highlighted (`project::files::FileContent`), by its path from the checkout's top folder.
     /// `preview`: only its first lines.
     #[serde(rename = "session.file")]
@@ -815,6 +823,16 @@ mod tests {
         let request = parse(serde_json::json!({"id": 1, "type": "sessions.search", "query": "firewall signing"}));
         assert!(
             matches!(&request, ViewRequest::SessionsSearch { query } if query == "firewall signing"),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 2, "type": "agent.find", "agent": {"kind": "chat", "chat": 4}}));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::AgentFind {
+                    agent: crate::messages::Recipient::Chat { chat: 4 }
+                }
+            ),
             "{request:?}"
         );
         let request = parse(serde_json::json!({"id": 2, "type": "conversation.find", "session": 4, "text": "sign"}));

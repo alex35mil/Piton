@@ -95,16 +95,18 @@ let sessionScreens: [Screen] = [
         "commands-failed", "The commands that didn't load", Fixtures.Session.idle, data: Fixtures.commandsFailed,
         steps: ["type /", "wait 300"]),
     session(
-        "files", "The files after an @, the second selected", Fixtures.Session.idle,
+        "mentions", "The files and sessions after an @, the second selected", Fixtures.Session.idle,
         steps: ["type Fix @", "wait 300", "key down"]),
     session(
-        "files-filtered", "The files matching what's typed", Fixtures.Session.idle,
-        steps: ["type Fix @sesli", "wait 300"]),
+        "mentions-filtered", "The files and sessions matching what's typed", Fixtures.Session.idle,
+        steps: ["type Fix @se", "wait 300"]),
     session(
-        "references", "Files in a sent message, a queued one, and the prompt box", Fixtures.Session.working,
+        "references", "Files and sessions in a sent message, a queued one, and the prompt box",
+        Fixtures.Session.working,
         data: Fixtures.references),
     session(
-        "references-pending", "A message with files on its way", Fixtures.Session.working, data: Fixtures.references,
+        "references-pending", "A message with files and a session on its way", Fixtures.Session.working,
+        data: Fixtures.references,
         steps: ["key return", "wait 300"]),
     session(
         "pastes", "Long pastes in a sent message, a queued one, and the prompt box", Fixtures.Session.working,

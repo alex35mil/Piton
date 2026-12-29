@@ -21,9 +21,9 @@ pub fn shown(role: Role, markdown: &str, references: References) -> String {
         },
     };
     let name = |found: &WrittenReference| match references {
-        References::Shown => found.reference.in_conversation(),
+        References::Shown => found.reference.in_conversation().into_owned(),
         References::Targets => found.reference.target().to_string(),
-        References::Labels => found.reference.label(),
+        References::Labels => found.reference.label().into_owned(),
     };
     let as_written = |found: &WrittenReference| found.written.clone();
     let mut text = String::with_capacity(marked.text.len());

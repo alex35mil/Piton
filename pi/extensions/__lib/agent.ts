@@ -1746,6 +1746,8 @@ export interface AgentEntry {
     kind: "project_chat" | "parent_chat" | "thread" | "session"
     name: string
     item?: TrackerItem
+    /** The name of the worker its session is in. */
+    worker?: string
     state: "working" | "idle" | "stopped"
 }
 

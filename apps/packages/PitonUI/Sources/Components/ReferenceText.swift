@@ -12,14 +12,16 @@ extension Reference {
     var systemImage: String {
         switch self {
         case .file: "doc"
+        case .agent: "bubble.left"
         case .paste: "text.alignleft"
         }
     }
 
-    /// What its tooltip says: a file's whole path, the beginning of a paste.
+    /// What its tooltip says: a file's whole path, an agent's whole name, the beginning of a paste.
     var tooltip: String {
         switch self {
         case .file(let path): return path
+        case .agent(_, let name): return name
         case .paste(let paste):
             let start = paste.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400)
             let lines = start.split(whereSeparator: \.isNewline).prefix(4).map { $0.prefix(80) }
