@@ -203,6 +203,11 @@ impl SessionTask {
                 let command = command_type(rpc.as_object().expect("an object"));
                 (rpc, Pending::View { command, reply })
             }
+            ViewCommand::Commands => {
+                let rpc = json!({"type": "get_commands"});
+                let command = command_type(rpc.as_object().expect("an object"));
+                (rpc, Pending::View { command, reply })
+            }
             ViewCommand::SetModel(model) => {
                 let rpc = json!({"type": "set_model", "provider": model.provider, "modelId": model.id});
                 let command = command_type(rpc.as_object().expect("an object"));

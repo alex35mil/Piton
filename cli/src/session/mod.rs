@@ -30,6 +30,7 @@ mod record;
 mod replay;
 pub mod runs;
 pub mod scope;
+pub mod skill_request;
 pub mod started_by;
 mod task;
 mod tool_call;
@@ -189,6 +190,8 @@ pub enum ViewCommand {
     },
     /// The models pi can switch to (`session.models`): replies with a [`crate::pi::models::ModelList`].
     Models,
+    /// What the prompt takes after a `/`: replies with pi's `get_commands` data ([`crate::pi::commands`]).
+    Commands,
     /// The model pi uses from its next turn (`session.set_model`). pi records it in the session's file, never in its
     /// settings.
     SetModel(crate::pi::models::ModelRef),

@@ -1,0 +1,8 @@
+[
+    { "typed": "/task", "sent": "Use the task skill." },
+    { "typed": "/task #12 Fix \"login\"\n\nsoon", "sent": "#12 Fix \"login\"\n\nsoon\n\nUse the task skill." },
+    { "typed": "/task /review it", "sent": "Use the task skill.\n\n/review it" },
+    { "typed": "/skill:review", "sent": "Use the review skill (/skill:review)." },
+    { "typed": "/skill:review the diff", "sent": "the diff\n\nUse the review skill (/skill:review)." },
+    { "typed": "/hidden go", "sent": "go\n\nUse the hidden skill: read /s/hidden.md." }
+]

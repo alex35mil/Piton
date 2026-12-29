@@ -85,8 +85,8 @@ impl Record {
         }
     }
 
-    /// Where the session's models are looked up: the folder pi runs in, else the project a new worker is cloned from.
-    pub fn models_workspace(&self) -> PathBuf {
+    /// Where what the session can use (its models, its commands) is looked up before it runs: the folder pi runs in, else the project a new worker is cloned from.
+    pub fn lookup_workspace(&self) -> PathBuf {
         self.workspace().unwrap_or_else(|| self.project.clone())
     }
 
@@ -415,9 +415,9 @@ mod tests {
         assert_eq!(source.workspace(), Some("/p/app".into()));
         assert_eq!(record(pending()).workspace(), None);
         assert_eq!(
-            record(pending()).models_workspace(),
+            record(pending()).lookup_workspace(),
             PathBuf::from("/p/app"),
-            "no worker yet: the project's models"
+            "no worker yet: the project's"
         );
         let active = record(Placement::Worker {
             worker: WorkerPlacement::Active {
@@ -426,7 +426,7 @@ mod tests {
             },
         });
         assert_eq!(active.workspace(), Some("/p/app.workers/fix".into()));
-        assert_eq!(active.models_workspace(), PathBuf::from("/p/app.workers/fix"));
+        assert_eq!(active.lookup_workspace(), PathBuf::from("/p/app.workers/fix"));
         let mut new = record(pending());
         assert!(new.needs(Step::Title) && new.needs(Step::Worker));
         new.title = Some("t".into());

@@ -435,14 +435,37 @@ impl Daemon {
         self: &Arc<Self>,
         id: ChatId,
     ) -> std::result::Result<crate::pi::models::ModelList, super::models::ModelsError> {
-        let chat = self.chat(id).map_err(|e| RouteError::WrongState {
-            state: "chat",
-            message: e.to_string(),
-        })?;
-        if let Some(key) = chat.session.filter(|key| self.live_model_source(*key).is_some()) {
+        let chat = self.lookup_chat(id)?;
+        if let Some(key) = chat.session.filter(|key| self.live_handle(*key).is_some()) {
             return self.session_models(key).await;
         }
         self.scope_model_list(&chat.scope).await
+    }
+
+    /// Chat `id`, for what its box lists.
+    pub(super) fn lookup_chat(&self, id: ChatId) -> std::result::Result<Chat, RouteError> {
+        self.chat(id).map_err(|e| RouteError::WrongState {
+            state: "chat",
+            message: e.to_string(),
+        })
+    }
+
+    /// Where what a chat of `scope` can use (its models, its commands) is looked up before it runs, and in which runtime.
+    pub(super) async fn chat_lookup_workspace(
+        self: &Arc<Self>,
+        scope: &ChatScope,
+    ) -> std::result::Result<(PathBuf, crate::launch::SessionRuntime), RouteError> {
+        let (project, checkout, runtime, _) = self.chat_placement(scope).await.map_err(|e| RouteError::WrongState {
+            state: "chat",
+            message: e.to_string(),
+        })?;
+        let workspace = match checkout {
+            NewCheckout::Worker { name } => crate::project::workers_dir(&project)
+                .map(|dir| dir.join(name))
+                .unwrap_or_else(|| project.clone()),
+            NewCheckout::Source | NewCheckout::NewWorker => project,
+        };
+        Ok((workspace, runtime))
     }
 
     /// The models for the defaults and the profiles Settings edits, which belong to no project: what the Assistant can
@@ -458,16 +481,7 @@ impl Daemon {
         self: &Arc<Self>,
         scope: &ChatScope,
     ) -> std::result::Result<crate::pi::models::ModelList, super::models::ModelsError> {
-        let (project, checkout, runtime, _) = self.chat_placement(scope).await.map_err(|e| RouteError::WrongState {
-            state: "chat",
-            message: e.to_string(),
-        })?;
-        let workspace = match checkout {
-            NewCheckout::Worker { name } => crate::project::workers_dir(&project)
-                .map(|dir| dir.join(name))
-                .unwrap_or_else(|| project.clone()),
-            NewCheckout::Source | NewCheckout::NewWorker => project.clone(),
-        };
+        let (workspace, runtime) = self.chat_lookup_workspace(scope).await?;
         let mut list = self.list_models(&workspace, runtime).await?;
         list.profiles = self
             .chat_config(scope)

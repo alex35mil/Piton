@@ -42,7 +42,7 @@
                             .id(question.id)
                         }
                         PromptBox(
-                            store: actions.store, draft: draft,
+                            store: actions.store, place: .session(7), draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
                             send: .live(working: true, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
                         ) { EmptyView() }

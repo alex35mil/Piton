@@ -138,6 +138,20 @@ enum Fixtures {
             replies: replies)
     }
 
+    /// The host is still looking the commands up.
+    static let commandsLoading: FixtureData = {
+        var data = app()
+        data.held.insert("commands.list")
+        return data
+    }()
+
+    /// The host couldn't look them up.
+    static let commandsFailed: FixtureData = {
+        var data = app()
+        data.refusals["commands.list"] = "node isn't on pi's PATH"
+        return data
+    }()
+
     /// The daemon's own state, with Piton's default shortcuts.
     static let daemon: JSON = {
         guard case .object(var line) = file("daemon.json"), case .object(var state)? = line["state"] else {
@@ -314,7 +328,29 @@ enum Fixtures {
 
     // MARK: Answers
 
+    private static func command(_ name: String, _ kind: String, _ description: String) -> JSON {
+        ["name": .string(name), "kind": .string(kind), "description": .string(description)]
+    }
+
     private static let replies: [String: JSON] = [
+        "commands.list": [
+            "commands": [
+                command("context", "command", "Show context usage, tools, skills, and session billing"),
+                command(
+                    "mcp", "command", "Manage MCP servers: sign in, reconnect, enable or disable, and change exposure"),
+                command("rules", "command", "Show discovered rules and current activation state"),
+                ["name": "changelog", "kind": "prompt"],
+                command("review", "prompt", "Review the working tree against a checklist"),
+                command(
+                    "commit", "skill",
+                    "Create a focused Git commit when explicitly requested or authorized by the active workflow.\nRespect the repository's commit style."
+                ),
+                command("skill:review", "skill", "Review a change and report its problems, worst first"),
+                command("task", "skill", "Use for one piece of work: plans it, implements it, and has it reviewed"),
+                command("todo", "skill", "Report a defect or friction as a tracker item"),
+                command("project-setup", "skill", "Set up workflows for a repository"),
+            ]
+        ],
         "models.list": [
             "providers": ["anthropic", "openai"],
             "models": [

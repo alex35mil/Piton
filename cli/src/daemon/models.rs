@@ -47,8 +47,8 @@ pub enum ModelsError {
 
 impl Daemon {
     /// A failed first prompt can leave pi running, but its current level isn't a launch default.
-    /// Only a live conversation uses that pi's catalog and current selection.
-    pub fn live_model_source(&self, key: crate::session::SessionKey) -> Option<crate::session::SessionHandle> {
+    /// Only a live conversation uses that pi's catalog, current selection, and commands.
+    pub fn live_handle(&self, key: crate::session::SessionKey) -> Option<crate::session::SessionHandle> {
         use crate::session::Lifecycle;
         match self.records.get(key)?.placement.lifecycle()? {
             Lifecycle::Live { .. } => self.session(key),
@@ -62,13 +62,13 @@ impl Daemon {
     /// depend on them.
     pub async fn session_models(&self, key: crate::session::SessionKey) -> Result<ModelList, ModelsError> {
         let record = self.records.get(key).ok_or(super::RouteError::Unknown { key })?;
-        let mut list = match self.live_model_source(key) {
+        let mut list = match self.live_handle(key) {
             Some(handle) => {
                 let mut list = Self::live_models(&handle).await?;
                 list.chat_default = self.session_chat_default(&record).await;
                 list
             }
-            None => self.list_models(&record.models_workspace(), record.runtime).await?,
+            None => self.list_models(&record.lookup_workspace(), record.runtime).await?,
         };
         match self.session_defaults(&record.project) {
             Ok(defaults) => list.profiles = defaults.profiles,
@@ -103,7 +103,7 @@ impl Daemon {
         target: super::DraftTargetRequest,
         caller: super::Caller,
     ) -> Result<ModelList, ModelsError> {
-        let (workspace, runtime) = self.models_workspace(target, caller)?;
+        let (workspace, runtime) = self.lookup_workspace(target, caller)?;
         let source = crate::launch::resolve_workspace(&workspace)
             .map_err(|e| super::RouteError::Project { message: e.to_string() })?;
         let mut list = self.list_models(&workspace, runtime).await?;
@@ -113,49 +113,18 @@ impl Daemon {
 
     /// The models a session in `workspace` in `runtime` can use, and what it starts with.
     pub async fn list_models(&self, workspace: &Path, runtime: SessionRuntime) -> Result<ModelList, ListError> {
-        let failed = |e: launch::LaunchError| ListError::Failed { message: e.to_string() };
-        let config = self.config();
-        match runtime {
-            SessionRuntime::Sandbox => launch::check_workspace_links(workspace).map_err(failed)?,
-            SessionRuntime::Host => {}
-        }
-        let workspace = launch::resolve_workspace(workspace).map_err(failed)?;
-        let state = self.trust_state(&workspace).map_err(failed)?;
-        let launch_config = launch::resolve_config(&config, &workspace, &state.filter()).map_err(failed)?;
-        let prepared = launch::prepare(
-            &config,
-            &self.integrations,
-            &launch_config,
-            &self.base_env,
-            &workspace.path,
-            runtime,
-        )
-        .await
-        .map_err(failed)?;
-        let run = oneoff::Launch::new(&config, &prepared, &launch_config.levels);
-        let args = launch::models_command_line(&config, state.pi_trusts());
-        let pi_program = &args[0];
-        let key = models::Key {
-            package: crate::pi::providers::package(pi_program, run.env())?,
-            workspace: workspace.path.clone(),
-            runtime,
-            project_trusted: state.pi_trusts(),
-            launch: models::launch_digest(&prepared.repeatable_env(), &args),
-        };
-        let agent_dir = launch::sandbox::agent_dir(
-            run.env()
-                .get("PI_CODING_AGENT_DIR")
-                .filter(|v| !v.is_empty())
-                .map(String::as_str),
-            &config.paths.home,
-            &workspace.path,
-        );
-        let watched = models::watched(&agent_dir, &workspace.checkout);
-        if let Some(list) = self.models.get(&key, &watched) {
+        let lookup = self
+            .lookup(workspace, runtime)
+            .await
+            .map_err(|e| ListError::Failed { message: e.to_string() })?;
+        let args = launch::models_command_line(&lookup.config, lookup.trust.pi_trusts());
+        let key = lookup.key(&args)?;
+        if let Some(list) = self.models.get(&key) {
             return Ok(list);
         }
+        let workspace = &lookup.workspace;
         let started = std::time::Instant::now();
-        let list = models::list(&run, &self.agent_tokens, &args, &key).await;
+        let list = models::list(&lookup.run, &self.agent_tokens, &args, &key).await;
         match &list {
             Ok(list) => {
                 crate::log!(
@@ -164,7 +133,8 @@ impl Daemon {
                     list.models.len(),
                     started.elapsed().as_millis()
                 );
-                self.models.put(key, &watched, list);
+                let watched = models::watched(&lookup.agent_dir(), &workspace.checkout);
+                self.models.put(key, watched, list);
             }
             Err(e) => crate::log!("models in {} failed: {e}", workspace.path.display()),
         }

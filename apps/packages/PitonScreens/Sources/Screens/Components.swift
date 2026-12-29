@@ -94,7 +94,7 @@ private struct PromptTexts: View {
     private func text(_ text: Binding<String>, _ state: PromptState, _ editor: PromptEditor) -> some View {
         PromptText(
             placeholder: "Message", text: text, state: state, lines: 10, editor: editor,
-            actions: PromptTextActions(submit: {}, attach: { _ in }, press: { _ in false })
+            actions: PromptTextActions(submit: {}, attach: { _ in }, press: { _ in false }, caret: { _ in })
         )
         .padding(theme.space.m)
         .pitonShape(.m, fill: theme.raised, border: theme.color("prompt.border.color"))

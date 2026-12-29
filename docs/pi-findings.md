@@ -614,6 +614,12 @@ agent directory):
 - `resolveCliModel({ cliModel, modelRuntime })` resolves a pattern as `--model` does, after the providers are
   registered on a `ModelRuntime`. A bare pattern takes the first match: `haiku` is `amazon-bedrock/…haiku…`, not
   `claude-code/…`.
+- **What `get_commands` would answer, without a session** (pi 1.11.0, `cli/src/pi/commands.mjs`; `cli/tests/e2e/view.mjs`,
+  "commands:", compares it with a running session's): the resource loader given pi's built-in extensions
+  (`dist/extensions/index.js`, which the CLI adds and the SDK doesn't: `/mcp` and `/llama` are theirs) and the command line's
+  `--skill` and `--prompt-template` paths; then `new ExtensionRunner(extensions, runtime, cwd)`, whose
+  `getRegisteredCommands()` has the names as they're typed and whose `emitResourcesDiscover(cwd, "startup")` runs without a
+  bound session; then the loader's `extendResources` with what it found. No `session_start` fires, so no MCP server starts. None of it is documented API.
 
 ## MCP tool calls and timeouts (pi 1.10.0)
 

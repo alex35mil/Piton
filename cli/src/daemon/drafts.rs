@@ -113,9 +113,9 @@ fn worker_item(
 }
 
 impl Daemon {
-    /// Where a new session's models are listed, and in which runtime: its existing worker, or the project's source
+    /// Where what a new session can use (its models, its commands) is looked up, and in which runtime: its existing worker, or the project's source
     /// checkout (a new worker is cloned from it).
-    pub(super) fn models_workspace(
+    pub(super) fn lookup_workspace(
         &self,
         request: TargetRequest,
         caller: super::Caller,
@@ -139,7 +139,7 @@ impl Daemon {
             }
             DraftTarget::Session { .. } => Err(RouteError::WrongState {
                 state: "draft",
-                message: "a session's models are its own: list them by session".into(),
+                message: "a session's models and commands are its own: list them by session".into(),
             }),
         }
     }

@@ -33,7 +33,7 @@ pub use self::settings::{
 };
 pub use self::{
     protocol::{
-        DaemonState, ModelsFor, ModelsSettings, ResumeTarget, SendModeWire, TrustDecisionWire, UserAtWire,
+        DaemonState, ModelsFor, ModelsSettings, PromptPlace, ResumeTarget, SendModeWire, TrustDecisionWire, UserAtWire,
         ViewEnvelope, ViewRequest,
     },
     settings::{
@@ -536,7 +536,7 @@ fn handle(
             .map(|()| json!({}))
             .map_err(|e| e.to_string())
             .into(),
-        ViewRequest::ModelsList(ModelsFor::Session { session }) => {
+        ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Session { session })) => {
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
@@ -549,7 +549,7 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::ModelsList(ModelsFor::Chat { chat }) => chats::models(daemon, chat),
+        ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Chat { chat })) => chats::models(daemon, chat),
         ViewRequest::ModelsList(ModelsFor::Settings {
             settings: ModelsSettings::Models,
         }) => {
@@ -565,7 +565,7 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::ModelsList(ModelsFor::Target { target }) => {
+        ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Target { target })) => {
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
@@ -574,6 +574,23 @@ fn handle(
                         .await
                         .map(|list| json!(list))
                         .map_err(|e| e.to_string())
+                }
+                .boxed(),
+            )
+        }
+        ViewRequest::CommandsList(place) => {
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    match place {
+                        PromptPlace::Session { session } => daemon.session_commands(session).await,
+                        PromptPlace::Chat { chat } => daemon.chat_commands(chat).await,
+                        PromptPlace::Target { target } => {
+                            daemon.target_commands(target, crate::daemon::Caller::Apps).await
+                        }
+                    }
+                    .map(|list| json!(list))
+                    .map_err(|e| e.to_string())
                 }
                 .boxed(),
             )

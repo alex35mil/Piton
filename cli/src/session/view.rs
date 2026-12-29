@@ -263,14 +263,14 @@ fn agent_messages(message: &Map<String, Value>) -> Option<crate::messages::Batch
 }
 
 /// A custom message's carry-over, when it's one with readable details. Its user messages are shown as the user typed
-/// them: a chat's carry their stamp (`crate::chat::stamp`).
+/// them ([`Conversation::typed`]).
 fn carry_over(message: &Map<String, Value>) -> Option<CarryOverDetails> {
     let mut carried: CarryOverDetails = (message.get("customType").and_then(Value::as_str) == Some(CARRY_OVER_TYPE))
         .then(|| message.get("details").cloned())
         .flatten()
         .and_then(|details| serde_json::from_value(details).ok())?;
     for exchange in &mut carried.exchanges {
-        exchange.user = crate::chat::stamp::unstamped(&exchange.user);
+        exchange.user = Conversation::Chat.typed(&exchange.user);
     }
     Some(carried)
 }
@@ -448,35 +448,32 @@ enum Conversation {
 }
 
 impl Conversation {
-    /// What the user typed, from a user message's `text`.
+    /// What the user typed, from a user message's `text`: without a chat's stamp, and a skill by its command.
     fn typed(self, text: &str) -> String {
         match self {
-            Conversation::Session => text.to_string(),
-            Conversation::Chat => crate::chat::stamp::unstamped(text),
+            Conversation::Session => super::skill_request::typed(text).into_owned(),
+            Conversation::Chat => super::skill_request::typed(&crate::chat::stamp::unstamped(text)).into_owned(),
         }
     }
 
-    /// A user message's `content` as the user typed it: in a chat, its text without the stamp.
+    /// A user message's `content` as the user typed it.
     fn typed_content(self, content: Value) -> Value {
-        match self {
-            Conversation::Session => content,
-            Conversation::Chat => match content {
-                Value::String(text) => Value::String(crate::chat::stamp::unstamped(&text)),
-                Value::Array(blocks) => Value::Array(
-                    blocks
-                        .into_iter()
-                        .map(|mut block| {
-                            if block.get("type").and_then(Value::as_str) == Some("text")
-                                && let Some(Value::String(text)) = block.get_mut("text")
-                            {
-                                *text = crate::chat::stamp::unstamped(text);
-                            }
-                            block
-                        })
-                        .collect(),
-                ),
-                other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => other,
-            },
+        match content {
+            Value::String(text) => Value::String(self.typed(&text)),
+            Value::Array(blocks) => Value::Array(
+                blocks
+                    .into_iter()
+                    .map(|mut block| {
+                        if block.get("type").and_then(Value::as_str) == Some("text")
+                            && let Some(Value::String(text)) = block.get_mut("text")
+                        {
+                            *text = self.typed(text);
+                        }
+                        block
+                    })
+                    .collect(),
+            ),
+            other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => other,
         }
     }
 }

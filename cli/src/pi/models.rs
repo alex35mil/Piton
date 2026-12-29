@@ -4,19 +4,15 @@
 //! pi's SDK in the workspace's launch, as `providers` does, and the answer is cached until a file that decides it
 //! changes.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Mutex,
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::providers::{self, LookupError};
+use super::{
+    lookup::{self, Key, Script, ScriptError},
+    providers,
+};
 use crate::launch::oneoff;
-
-/// How long a list may take on its own: loading the user's extensions takes seconds.
-const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A model, as pi names it: `--provider provider --model id`, `set_model {provider, modelId}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -395,30 +391,10 @@ pub enum ListError {
     Failed { message: String },
 }
 
-impl From<LookupError> for ListError {
-    fn from(e: LookupError) -> Self {
+impl From<ScriptError> for ListError {
+    fn from(e: ScriptError) -> Self {
         ListError::Failed { message: e.to_string() }
     }
-}
-
-/// What a list is for: the same inputs give the same answer while the watched files don't change. The environment is a
-/// digest of the launch's (a key set there makes a provider usable), kept in memory only.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Key {
-    pub package: PathBuf,
-    pub workspace: PathBuf,
-    pub runtime: crate::launch::SessionRuntime,
-    pub project_trusted: bool,
-    pub launch: u64,
-}
-
-/// Include extension flags without retaining the session's arguments or environment in the cache.
-pub fn launch_digest(env: &crate::launch::Env, args: &[String]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    env.hash(&mut hasher);
-    args.hash(&mut hasher);
-    hasher.finish()
 }
 
 /// The files whose change can change a list: what decides a provider lookup, and pi's credentials (`auth.json`, whose
@@ -429,36 +405,8 @@ pub fn watched(agent_dir: &Path, checkout: &Path) -> Vec<PathBuf> {
     files
 }
 
-type Stamps = Vec<(PathBuf, Option<std::time::SystemTime>)>;
-
-fn stamps(files: &[PathBuf]) -> Stamps {
-    files
-        .iter()
-        .map(|file| (file.clone(), std::fs::metadata(file).and_then(|m| m.modified()).ok()))
-        .collect()
-}
-
 /// Lists, each kept while its watched files are as they were. A failed list isn't kept.
-#[derive(Debug, Default)]
-pub struct Cache {
-    entries: Mutex<Vec<(Key, Stamps, ModelList)>>,
-}
-
-impl Cache {
-    pub fn get(&self, key: &Key, files: &[PathBuf]) -> Option<ModelList> {
-        let now = stamps(files);
-        crate::session::lock(&self.entries)
-            .iter()
-            .find(|(k, seen, _)| k == key && *seen == now)
-            .map(|(_, _, list)| list.clone())
-    }
-
-    pub fn put(&self, key: Key, files: &[PathBuf], list: &ModelList) {
-        let mut entries = crate::session::lock(&self.entries);
-        entries.retain(|(k, _, _)| *k != key);
-        entries.push((key, stamps(files), list.clone()));
-    }
-}
+pub type Cache = lookup::Cache<Key, ModelList>;
 
 /// Lists the models in `launch`, in `key`'s workspace.
 pub async fn list(
@@ -467,33 +415,22 @@ pub async fn list(
     args: &[String],
     key: &Key,
 ) -> Result<ModelList, ListError> {
-    let failed = |message: String| ListError::Failed { message };
-    let argv = vec![
-        providers::node(&args[0], launch.env())?,
-        "--input-type=module".into(),
-        "-e".into(),
-        providers::SCRIPT.into(),
-        "--".into(),
-        key.package.to_string_lossy().into_owned(),
-        key.workspace.to_string_lossy().into_owned(),
-        match key.project_trusted {
-            true => "approve",
-            false => "no-approve",
-        }
-        .into(),
-        "list".into(),
-    ];
-    let input = serde_json::to_string(&args[1..]).expect("pi arguments are strings");
-    let out = launch
-        .run(tokens, argv, &key.workspace, &input, TIMEOUT)
-        .await
-        .map_err(|e| failed(e.to_string()))?;
-    if !out.status.success() {
-        let stderr = out.stderr.trim();
-        let line = stderr.lines().find(|l| l.contains("Error")).unwrap_or(stderr);
-        return Err(failed(line.to_string()));
-    }
-    parse(&out.stdout)
+    let script = Script {
+        source: providers::SCRIPT,
+        args: vec!["list".into()],
+        input: serde_json::to_string(&args[1..]).expect("pi arguments are strings"),
+    };
+    let out = lookup::run_script(
+        launch,
+        tokens,
+        &args[0],
+        &key.package,
+        &key.workspace,
+        key.project_trusted,
+        script,
+    )
+    .await?;
+    parse(&out)
 }
 
 /// The line before the answer: anything above it is what extensions printed while they loaded.
@@ -524,16 +461,7 @@ struct AnswerDefault {
 }
 
 fn parse(stdout: &str) -> Result<ModelList, ListError> {
-    let unreadable = |why: String| ListError::Failed {
-        message: format!(
-            "unreadable answer ({why}): {}",
-            stdout.trim().chars().take(200).collect::<String>()
-        ),
-    };
-    let (_, answer) = stdout
-        .rsplit_once(&format!("{MARKER}\n"))
-        .ok_or_else(|| unreadable("no answer line".into()))?;
-    let answer: Answer = serde_json::from_str(answer.trim()).map_err(|e| unreadable(e.to_string()))?;
+    let answer: Answer = lookup::answer(stdout, MARKER)?;
     Ok(ModelList {
         profiles: Default::default(),
         providers: answer.providers,
@@ -711,13 +639,13 @@ mod tests {
             chat_default: None,
         };
         let cache = Cache::default();
-        cache.put(key(1), &files, &list);
-        assert_eq!(cache.get(&key(1), &files), Some(list.clone()));
+        cache.put(key(1), files, &list);
+        assert_eq!(cache.get(&key(1)), Some(list.clone()));
         // Another environment (a key set there) is another list.
-        assert_eq!(cache.get(&key(2), &files), None);
+        assert_eq!(cache.get(&key(2)), None);
         // A sign-in writes auth.json.
         std::fs::write(agent.join("auth.json"), "{}").unwrap();
-        assert_eq!(cache.get(&key(1), &files), None);
+        assert_eq!(cache.get(&key(1)), None);
     }
 
     /// The real pi on this machine, when one is installed, with a scratch agent directory whose settings load the faux
@@ -750,7 +678,7 @@ mod tests {
         let mut env: crate::launch::Env = std::env::vars().collect();
         env.insert("PI_CODING_AGENT_DIR".into(), agent.to_string_lossy().into_owned());
         env.insert("PI_OFFLINE".into(), "1".into());
-        let Ok(package) = providers::package("pi", &env) else {
+        let Ok(package) = lookup::package("pi", &env) else {
             return;
         };
         let launch = oneoff::Launch::new(
@@ -768,7 +696,7 @@ mod tests {
             workspace: repo,
             runtime: crate::launch::SessionRuntime::Host,
             project_trusted: false,
-            launch: launch_digest(&env, &["pi".into()]),
+            launch: lookup::launch_digest(&env, &["pi".into()]),
         };
         let list = list(&launch, &tokens, &["pi".into()], &key).await.unwrap();
         assert!(

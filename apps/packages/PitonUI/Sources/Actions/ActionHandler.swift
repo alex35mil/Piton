@@ -135,6 +135,8 @@ public final class ActionHandler {
     /// What the prompt box on screen allows, as it last said: whether ↑ opens a queued message (empty, and something
     /// queued to open). Observed: iOS registers ↑'s shortcut only while it does (`TouchKeyShortcuts`).
     var promptBox = PromptBoxState()
+    /// What the prompt box with the focus offers over itself (`PromptSuggestionsLayer`), while it shows.
+    var promptSuggestions: PromptSuggestions?
     /// The conversation's keys: the last thing asked for, which the conversation on screen does.
     private(set) var conversationRequest: ConversationRequest?
     /// The questions on screen: the window's, and the floating panel's over it.
@@ -1810,8 +1812,9 @@ public final class ActionHandler {
     var activeOverlayKeys: (any OverlayKeys)? {
         guard !ShortcutRecording.shared.isRecording else { return nil }
         if let typedNote { return typedNote }
-        guard let top = modals.topID else { return menu == nil ? commentKeys ?? areaKeys : nil }
-        if top == frontModal || top == widgetsModal { return areaKeys }
+        guard let top = modals.topID else { return menu == nil ? promptSuggestions ?? commentKeys ?? areaKeys : nil }
+        if top == frontModal { return promptSuggestions ?? areaKeys }
+        if top == widgetsModal { return areaKeys }
         if let menu, top == menu.id { return menu.keys }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
         if let flagging, top == flagging.modal { return flagging }

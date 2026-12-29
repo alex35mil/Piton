@@ -21,7 +21,7 @@ use super::{MessageRef, Role, Said, Words, texts};
 pub const FILE: &str = "search.db";
 
 /// The version of the schema and of what's put in it: raise it with either, and every index is built again.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, modified INTEGER NOT NULL,
@@ -573,9 +573,18 @@ fn messages<'a>(entries: impl Iterator<Item = &'a Value>, of: FileOf) -> Vec<Sai
             let at = message.get("timestamp").and_then(Value::as_i64)?;
             let content = texts(message.get("content")?);
             match (message.get("role").and_then(Value::as_str)?, of) {
-                ("user", FileOf::Session) => Said::new(MessageRef { role: Role::User, at }, &content),
-                ("user", FileOf::Chat) => {
-                    let typed: Vec<String> = content.into_iter().map(crate::chat::stamp::unstamped).collect();
+                // As the user typed it, which is what the conversation shows.
+                ("user", of) => {
+                    let typed: Vec<String> = content
+                        .into_iter()
+                        .map(|text| {
+                            let text = match of {
+                                FileOf::Session => text.to_string(),
+                                FileOf::Chat => crate::chat::stamp::unstamped(text),
+                            };
+                            crate::session::skill_request::typed(&text).into_owned()
+                        })
+                        .collect();
                     let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
                     Said::new(MessageRef { role: Role::User, at }, &typed)
                 }

@@ -67,6 +67,12 @@ enum PromptRun: Codable, Hashable, Sendable {
         return result
     }
 
+    /// `word` as it completes what's typed at `caret` in `text`: with a space after it, unless one follows.
+    static func completion(_ word: String, before text: NSAttributedString, at caret: Int) -> String {
+        let rest = (text.string as NSString).substring(from: caret)
+        return rest.first?.isWhitespace == true ? word : word + " "
+    }
+
     // MARK: The pasteboard
 
     /// The runs of a copy, for another prompt box: beside the plain text every app reads.

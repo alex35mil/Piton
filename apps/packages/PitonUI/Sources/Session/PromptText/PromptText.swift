@@ -44,6 +44,15 @@ struct PromptTextActions {
     /// Return and Tab on a hardware keyboard, before the text takes them; false when the keymap has nothing on them. iOS
     /// only: the Mac's key monitor sees every key first.
     let press: @MainActor (KeyChord) -> Bool
+    /// The user changed the text, or the caret moved: what's before it is the editor's (`PromptEditor.beforeCaret`).
+    let caret: @MainActor (PromptCaretChange) -> Void
+}
+
+/// Why what's before a prompt's caret may be another text.
+enum PromptCaretChange {
+    /// The user typed, pasted, or deleted.
+    case typed
+    case moved
 }
 
 private struct NativePromptText {

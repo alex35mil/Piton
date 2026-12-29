@@ -303,12 +303,8 @@ public struct ModelNames: Sendable, Hashable {
     }
 }
 
-/// What `models.list` lists for: a session (live: its pi's; a first run not launched: its project's), a chat (its live
-/// session's pi's, else where it runs), a new session's target, or the settings that belong to no project (the defaults
-/// and the profiles).
+/// What `models.list` lists for: a prompt box, or the settings that belong to no project (the defaults and the profiles).
 public enum ModelsFor: Sendable, Hashable {
-    case session(SessionKey)
-    case chat(ChatID)
-    case target(DraftTarget)
+    case prompt(PromptPlace)
     case settings
 }

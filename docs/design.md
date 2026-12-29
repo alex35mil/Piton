@@ -1230,8 +1230,7 @@ threads are no one's parent.
     - **From pi's files, always,** whether the other agent runs or not, so it's the same in any state. A message shows
       once pi has written it: the reply being written, and a first prompt with no reply yet, don't.
     - **What the user and that agent said:** the messages Find and search cover, as written, a chat's without their
-      stamps. A skill's command reads as the `skill-commands` extension sent it ("Use the task skill."); where pi put the
-      skill's whole text in its place, without that extension, it reads as `/skill:<name> <arguments>`. No tool calls, output, thinking, summaries, or messages between agents. A chat is one conversation across its chain, read
+      stamps and a skill by its command, as the apps show it (`session/skill_request.rs`). No tool calls, output, thinking, summaries, or messages between agents. A chat is one conversation across its chain, read
       a file at a time from the newest, only as far as needed.
     - **A message is named by its time,** the same wherever it's read from (item ids change each time pi starts).
       `before` takes one, or any date, and messages of one time are never split between pages.
@@ -1687,6 +1686,7 @@ arrive out of request order.
 | `session.clear_flag {session}` | `{}`; its flag cleared, if it has one |
 | `session.replace_flag {kind, with?}` | `{}`; every session flagged with `kind`, archived ones too, gets `with` and keeps its note, or is cleared without `with`: the user removes the kind |
 | `models.list {session}`, `{chat}`, `{target}`, or `{settings: "models"}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"); for `settings`, what the Assistant can use, with the global profiles. The first list in a project takes seconds |
+| `commands.list {session}`, `{chat}`, or `{target}` | `{commands: [{name, description?, kind}]}`: what the prompt box offers after a `/`, `name` as it's inserted and `kind` one of `command`, `prompt`, `skill`; a live session's from its pi, otherwise what a session there would have. The first list in a project takes seconds. See "Commands" |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
@@ -1955,6 +1955,24 @@ its keys come first: on the Mac a window key monitor (`ImageKeyMonitor`) takes t
 its focus. Esc, any other key, removing the last image, a click in the box, a menu or modal opening, or the box losing
 focus ends the selection, and the keys are the text's (or whatever has them) again. The
 keys are logged (`prompt` category) when app logging is on.
+
+**Commands** (`Session/PromptSuggestions`, `PitonSuggestions`): a `/` typed at the start of a message lists what pi takes there:
+extension commands, prompt templates, and skills, each with its description and kind, filtered by name as the user types
+(`CommandQuery`, over the text before the caret, so a `/` typed in front of a written message works too). The list is above the box and as wide
+as it, on every device, never past its screen's top (`promptArea`), and over the conversation: it moves nothing. The caret stays in
+the text. ↑ and ↓ move the selection, ↩ and ⇥ choose, Esc closes the list until another `/`; a click or a tap chooses, with the
+on-screen keyboard left up. Choosing puts `/name ` in place of what's typed, as one step to undo. With the whole name typed, ↩
+sends. While it shows its keys come before the keymap's (`ActionHandler.promptSuggestions`, one of the `OverlayKeys`).
+
+- **What it lists** is `commands.list` (`pi/commands.rs`), asked at each `/`; the box's earlier list shows meanwhile. A live
+  session's is its pi's `get_commands`. Before one runs, `pi/commands.mjs` asks pi's SDK in the launch a session there would have, the
+  pi package included, with no session and no MCP connection: loading everything takes seconds, so the answer is kept until a
+  file or folder it came from changes. pi's own terminal commands (`/model`) aren't in either: over RPC, pi passes them on as text.
+- **Names:** a skill is `/task`, which the `skill-commands` extension turns into a request for it. A command or template of that name
+  wins, and the skill is then `/skill:<name>`. Commands the pi package registers for the daemon (`piton-…`) are left out.
+- **In the conversation** a sent skill reads as it was typed, `/task Fix login`: the daemon reads it back from the message the agent
+  got ("Fix login", then "Use the task skill."), in the view, the search index, and what agents read of a conversation
+  (`session/skill_request.rs`; `pi/tests/fixtures/skill-requests.json` has the cases it and the extension share).
 
 The text is a native view of Piton's own (`Session/PromptText/`: an `NSTextView` in a scroll view on the Mac, a `UITextView`
 on iOS, both TextKit 2). It keeps its caret, selection, and scroll position while the focus is elsewhere, and SwiftUI's focus

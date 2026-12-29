@@ -10,6 +10,7 @@ mod agent_conversations;
 mod app_runs;
 mod awake;
 mod chats;
+mod commands;
 mod context;
 mod control;
 mod conversation;
@@ -20,6 +21,7 @@ mod drafts;
 mod failed_starts;
 mod flags;
 mod limits;
+mod lookup;
 mod messages;
 mod models;
 mod notifications;
@@ -152,6 +154,8 @@ pub struct Daemon {
     providers: crate::pi::providers::Cache,
     /// The models a workspace's new sessions can use (`pi::models`).
     models: crate::pi::models::Cache,
+    /// The commands a workspace's new sessions have (`pi::commands`).
+    commands: crate::pi::commands::Cache,
     /// Drafts' images, as files in the state folder.
     attachments: crate::session::attachments::Store,
     /// Previews' pages, as files in the state folder (`previews`).
@@ -305,6 +309,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         deletions: Mutex::new(worker_deletions::Deletions::default()),
         providers: crate::pi::providers::Cache::default(),
         models: crate::pi::models::Cache::default(),
+        commands: crate::pi::commands::Cache::default(),
         attachments,
         preview_files,
         comment_sends: tokio::sync::Mutex::default(),

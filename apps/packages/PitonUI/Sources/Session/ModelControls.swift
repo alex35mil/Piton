@@ -28,9 +28,9 @@ enum ModelSource: Equatable {
     var listFor: ModelsFor {
         switch self {
         case .settings: .settings
-        case .draft(let target): .target(target)
-        case .chat(let chat): .chat(chat)
-        case .firstRun(let key, _), .live(let key): .session(key)
+        case .draft(let target): .prompt(.target(target))
+        case .chat(let chat): .prompt(.chat(chat))
+        case .firstRun(let key, _), .live(let key): .prompt(.session(key))
         }
     }
 }

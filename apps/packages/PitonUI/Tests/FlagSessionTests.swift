@@ -359,7 +359,7 @@ extension FlagNoteEditTests {
                         QuestionCard(model: card, question: question, room: 300, diffs: { throw CancellationError() })
                         FlagStrip(store: actions.store, session: 7)
                         PromptBox(
-                            store: actions.store, draft: draft,
+                            store: actions.store, place: .session(7), draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
                             send: .live(working: false, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
                         ) { EmptyView() }
