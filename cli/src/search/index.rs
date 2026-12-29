@@ -792,6 +792,18 @@ mod tests {
         assert_eq!(f.found("first"), []);
     }
 
+    /// A skill sent in a chat is found as it was typed, not by the line the agent got after the stamp.
+    #[test]
+    fn a_chats_skill_is_searched_by_its_command() {
+        let mut f = Fixture::new();
+        let a = f.file("a.jsonl");
+        let sent = "[2026-12-01 10:00 +01:00, first message]\nFix login\n\nUse the task skill.";
+        append(&a, &line("1", None, "user", sent, 1));
+        f.index.update(&a, FileOf::Chat).unwrap();
+        assert_eq!(f.found("task"), [(1, "/task Fix login".to_string())]);
+        assert_eq!(f.found("skill"), []);
+    }
+
     #[test]
     fn a_result_shows_the_text_around_the_most_matches() {
         assert_eq!(excerpt("a \u{E000}b\u{E001}\n\nc"), "a b c");

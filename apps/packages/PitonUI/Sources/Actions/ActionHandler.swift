@@ -1931,6 +1931,25 @@ public final class ActionHandler {
         }
     }
 
+    /// The chords iOS registers as shortcuts for the keymap: the first ones of the active bindings, except those something else
+    /// registers, since of two only the first would run: a menu item (`AppCommands`), or what's open over the window, whose keys
+    /// come first (`activeOverlayKeys`), as on the Mac. A binding whose action passes its key on when it can't run (↑ to edit a
+    /// queued message) is registered only while it can: a shortcut takes its key whatever it returns, so otherwise ↑ would never
+    /// reach the text's caret.
+    var keymapShortcuts: [KeyChord] {
+        guard dispatching, pending == nil else { return [] }
+        let path = path
+        var taken = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
+        taken.formUnion(activeOverlayKeys?.chords ?? [])
+        // Esc in the floating panel is registered with its modal's (`ModalKeyButtons`).
+        if !modals.isEmpty { taken.insert(KeyChord(.escape)) }
+        let bound = keymap.active(on: path).filter { binding in
+            guard case .action(let action) = binding.binding, action.passesThroughWhenUnavailable else { return true }
+            return canRun(action, on: path)
+        }.map(\.sequence.first)
+        return (bound + textChords).filter { chord in !chord.key.isFunctionKey && taken.insert(chord).inserted }
+    }
+
     /// A pressed chord: what the matcher decides for the focus path. An action runs only when it can; one that can't
     /// still takes the key, so it never falls through to a menu item the keymap gave another meaning.
     func press(_ chord: KeyChord) -> SequenceMatcher.Outcome {

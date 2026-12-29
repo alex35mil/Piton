@@ -1,9 +1,9 @@
 #if os(macOS)
     import AppKit
-    import PitonKit
     import SwiftUI
     import Testing
 
+    @testable import PitonKit
     @testable import PitonUI
 
     extension FieldTypingTests {
@@ -148,6 +148,29 @@
                 #expect(box.rows.isEmpty && box.actions.activeOverlayKeys == nil)
                 await type("/nothing", in: text, window)
                 #expect(box.actions.activeOverlayKeys == nil)
+            }
+
+            /// iOS registers a key once: the list's Esc, not the one that cancels a queued message's edit or clears the marks
+            /// of a search, which would lose what's typed or leave the list open.
+            @Test(arguments: [true, false]) func itsKeysComeBeforeTheKeymaps(editing: Bool) async throws {
+                let box = Box()
+                let (window, text) = try await showing(box)
+                let actions = box.actions
+                actions.store.sessions = [try stoppedSession()]
+                actions.select(7)
+                actions.focused = .prompt
+                if editing { actions.promptBox.editing = true } else { actions.perform(.findInSession) }
+                let escape = KeyChord(.escape)
+                #expect(actions.keymapShortcuts.contains(escape))
+                await type("/", in: text, window)
+                actions.focused = .prompt
+                #expect(box.rows.count == 3)
+                #expect(
+                    !actions.keymapShortcuts.contains(escape) && !actions.keymapShortcuts.contains(KeyChord(.return)))
+                #expect(await press(.escape, box, window))
+                actions.focused = .prompt
+                #expect(box.rows.isEmpty && box.text == "/")
+                #expect(actions.keymapShortcuts.contains(escape), "the keymap's again")
             }
 
             @Test func aListThatDoesntLoadSaysWhy() async throws {

@@ -3035,6 +3035,33 @@ mod tests {
         assert_eq!(users(&session), vec![(json!(first), Value::Null)]);
     }
 
+    /// In a chat, a skill's request has the stamp before it: it still shows by its command, live and rebuilt.
+    #[test]
+    fn a_chat_shows_a_skill_by_its_command() {
+        let stamp = "[2026-12-15 20:21 +03:00, <1 min since the last message]";
+        for (typed, sent) in crate::session::skill_request::cases() {
+            let stamped = format!("{stamp}\n{sent}");
+            let mut view = View::numbered_from(1, chat_base(0));
+            apply_all(
+                &mut view,
+                vec![
+                    json!({"type":"agent_start"}),
+                    user_start(&stamped, 1),
+                    user_end(&stamped, 1),
+                ],
+            );
+            assert_eq!(view.snapshot(50)["items"][0]["content"][0]["text"], json!(typed));
+            view.begin_reset();
+            let entry = json!({"type":"message","id":"e1","parentId":null,"message":{"role":"user","content":[{"type":"text","text":stamped}],"timestamp":1}});
+            view.finish_reset(&entries(vec![entry]), &[]);
+            assert_eq!(
+                view.snapshot(50)["items"][0]["content"][0]["text"],
+                json!(typed),
+                "rebuilt"
+            );
+        }
+    }
+
     /// Tags and run lines survive a rebuild of the same conversation (compaction), and none carry over to another one.
     #[test]
     fn what_pi_doesnt_persist_survives_rebuilds_but_not_a_switch() {

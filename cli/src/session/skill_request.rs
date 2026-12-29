@@ -58,28 +58,30 @@ fn command(prefix: &str, found: &regex_lite::Captures) -> String {
     format!("{prefix}{}{space}{}{}", part("name"), part("text"), part("hints"))
 }
 
+/// The cases the extension's tests check too: what's typed, and what the agent gets for it.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
+pub fn cases() -> Vec<(String, String)> {
     #[derive(serde::Deserialize)]
     struct Case {
         typed: String,
         sent: String,
     }
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../../pi/tests/fixtures/skill-requests.json")).unwrap();
+    assert!(!cases.is_empty());
+    cases.into_iter().map(|case| (case.typed, case.sent)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[test]
     fn reads_back_what_the_extension_writes() {
-        let cases: Vec<Case> =
-            serde_json::from_str(include_str!("../../../pi/tests/fixtures/skill-requests.json")).unwrap();
-        assert!(!cases.is_empty());
-        for case in cases {
-            assert_eq!(typed(&case.sent), case.typed);
-            let hinted = format!("{}\n\n[Image 1: resized to 800x600]", case.sent);
-            assert_eq!(
-                typed(&hinted),
-                format!("{}\n\n[Image 1: resized to 800x600]", case.typed)
-            );
+        for (command, sent) in cases() {
+            assert_eq!(typed(&sent), command);
+            let hints = "\n\n[Image 1: resized to 800x600]";
+            assert_eq!(typed(&format!("{sent}{hints}")), format!("{command}{hints}"));
         }
     }
 
