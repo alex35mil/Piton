@@ -2,16 +2,22 @@ import Foundation
 
 /// Something a prompt box offers to complete what's being typed.
 public struct Suggestion: Identifiable, Sendable, Hashable {
+    /// More about it.
+    public enum Detail: Sendable, Hashable {
+        case prose(String)
+        /// Where it is, whose both ends matter.
+        case path(String)
+    }
+
     public let id: String
     public let title: String
-    /// More about it, in words.
-    public let detail: String?
+    public let detail: Detail?
     /// What it is, in a word.
     public let kind: String
     /// The title's characters the typed text matched.
     public let matched: [String.Index]
 
-    public init(id: String, title: String, detail: String? = nil, kind: String, matched: [String.Index] = []) {
+    public init(id: String, title: String, detail: Detail? = nil, kind: String, matched: [String.Index] = []) {
         self.id = id
         self.title = title
         self.detail = detail

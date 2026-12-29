@@ -131,6 +131,45 @@ enum Fixtures {
         return data
     }()
 
+    /// `app`, with files referenced in the working session: in a sent message, a queued one, and the prompt box's draft. What's
+    /// sent there stays on its way.
+    static let references: FixtureData = {
+        var data = app()
+        data.watched[Session.working] = [
+            snapshot(
+                Session.working, "Paint titles by state", .working, Conversation.references,
+                state: [
+                    "run": ["verb": "Cooking spaghetti", "doing": .null],
+                    "queue": [
+                        "messages": [
+                            [
+                                "id": 1, "lane": "follow_up", "text": .string("Then \(Conversation.tests.written)."),
+                                "references": [Conversation.tests.json], "images": [], "state": "waiting",
+                                "sendable": true,
+                            ]
+                        ]
+                    ],
+                ])
+        ]
+        if case .object(var list) = data.sessions, case .array(let sessions)? = list["sessions"] {
+            list["sessions"] = .array(
+                sessions.map { session in
+                    guard case .object(var fields) = session, session["key"] == .integer(Int64(Session.working)) else {
+                        return session
+                    }
+                    let text = MessageText([
+                        .text("Is "), .reference(Conversation.row.reference), .text(" the only one that needs "),
+                        .reference(Conversation.tests.reference), .text("?"),
+                    ])
+                    fields["draft"] = ["key": "box-22", "text": text.json, "updated_at": 4]
+                    return .object(fields)
+                })
+            data.sessions = .object(list)
+        }
+        data.held.insert("session.send")
+        return data
+    }()
+
     /// `app`, with a long draft in the working session's prompt box.
     static let longDraft = draft([:])
 
@@ -153,7 +192,7 @@ enum Fixtures {
                     return session
                 }
                 let draft: [String: JSON] = [
-                    "key": "draft-22", "text": .string(Conversation.notes), "updated_at": 4,
+                    "key": "draft-22", "text": MessageText(Conversation.notes).json, "updated_at": 4,
                 ]
                 entry["draft"] = .object(draft.merging(fields) { $1 })
                 return .object(entry)
@@ -285,13 +324,13 @@ enum Fixtures {
                     "state": "failed", "run": "first", "step": "launch",
                     "message": "the launch step didn't finish within 60s",
                     "error": ["kind": "timed_out", "step": "launch", "after_secs": 60],
-                    "draft": ["key": "first-26", "text": "/task #12 Fix login", "updated_at": 4],
+                    "draft": ["key": "first-26", "text": [["text": "/task #12 Fix login"]], "updated_at": 4],
                 ]),
             session(
                 Session.creating, "Draw the diff in two columns", minutes: 0,
                 [
                     "state": "creating", "run": "first", "step": "launch",
-                    "draft": ["key": "first-27", "text": "Draw the diff in two columns.", "updated_at": 4],
+                    "draft": ["key": "first-27", "text": [["text": "Draw the diff in two columns."]], "updated_at": 4],
                 ]),
         ],
         "drafts": [], "groups": [],
@@ -427,8 +466,8 @@ enum Fixtures {
         "project.open": file("project-open.json")[0] ?? .null,
         "project.workers": file("project-workers.json"),
         "project.sessions": file("project-sessions.json"),
-        "session.files": [
-            "root": .string(project),
+        "files.list": [
+            "kind": "files", "root": .string(project),
             "files": [
                 "README.md", "Sources/App/Main.swift", "Sources/App/Session/Row.swift",
                 "Sources/App/Session/List.swift",
@@ -696,6 +735,30 @@ enum Fixtures {
                 ),
                 LongConversation.assistant(
                     id: 4, text: "The state's file changed, and each row imports it.", calls: [], streaming: false),
+            ]
+        }()
+
+        /// References, as the daemon finds them in a message's text.
+        static let row = WrittenReference(
+            written: "[file: Sources/App/Session/Row.swift]", reference: .file(path: "Sources/App/Session/Row.swift"))
+        static let tests = WrittenReference(
+            written: "[file: Tests/RowTests.swift]", reference: .file(path: "Tests/RowTests.swift"))
+
+        /// A message of the user's with files in it: in a sentence, starting a line, side by side, in bold, and in code.
+        static let references: [JSON] = {
+            let text = """
+                Make the title in \(row.written) follow the session's state, and cover it in \(tests.written), which has the other colors.
+                \(row.written)\(tests.written) are **all of \(row.written)** that changes.
+
+                - `cat \(tests.written)`
+                """
+            guard case .object(var user) = LongConversation.user(id: 1, text: text) else { return [] }
+            user["content"] = [
+                ["type": "text", "text": .string(text), "references": [row.json, tests.json]]
+            ]
+            return [
+                .object(user),
+                LongConversation.assistant(id: 2, text: "I'll read both first.", calls: [], streaming: false),
             ]
         }()
 

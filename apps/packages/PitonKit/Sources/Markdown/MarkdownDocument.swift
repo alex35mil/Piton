@@ -40,7 +40,25 @@ public struct MarkdownDocument: Sendable, Hashable {
     /// (CommonMark ends it with the text). `previous`, the same message's document before its text grew, lends the blocks
     /// of every segment that's unchanged.
     public init(_ text: String, streaming: Bool, breaks: Breaks = .soft, reusing previous: MarkdownDocument? = nil) {
-        let segments = MarkdownSegment.split(text)
+        self.init(
+            MarkedMarkdown(text, references: []), streaming: streaming, breaks: breaks, reusing: previous)
+    }
+
+    /// A user's sent or queued message: each newline a line break, `references` wherever its text has them.
+    public init(_ text: String, references: [WrittenReference], reusing previous: MarkdownDocument? = nil) {
+        self.init(
+            MarkedMarkdown(text, references: references), streaming: false, breaks: .hard,
+            // Another message's marks can stand for other references.
+            reusing: references.isEmpty ? previous : nil)
+    }
+
+    /// A user's message not sent yet.
+    public init(_ message: MessageText) {
+        self.init(MarkedMarkdown(message), streaming: false, breaks: .hard, reusing: nil)
+    }
+
+    private init(_ marked: MarkedMarkdown, streaming: Bool, breaks: Breaks, reusing previous: MarkdownDocument?) {
+        let segments = MarkdownSegment.split(marked.text)
         var reusable: [MarkdownSegment: Parsed] = [:]
         for parsed in previous?.parsed ?? [] { reusable[parsed.segment] = parsed }
         var parsed: [Parsed] = []
@@ -53,7 +71,9 @@ public struct MarkdownDocument: Sendable, Hashable {
             } else {
                 count += 1
                 parsed.append(
-                    Parsed(segment: segment, open: open, blocks: Self.parse(segment, open: open, breaks: breaks)))
+                    Parsed(
+                        segment: segment, open: open,
+                        blocks: marked.resolve(Self.parse(segment, open: open, breaks: breaks))))
             }
         }
         self.parsed = parsed

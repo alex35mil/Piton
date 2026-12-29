@@ -1,0 +1,29 @@
+import Foundation
+import Testing
+
+@testable import PitonKit
+
+private let login = Reference.file(path: "src/auth/login.rs")
+
+@Test func aMessageTravelsAsItsParts() throws {
+    let message = MessageText([.text("Fix "), .reference(login), .text(""), .text(" n"), .text("ow")])
+    #expect(message.parts == [.text("Fix "), .reference(login), .text(" now")])
+    let wire = #"[{"text":"Fix "},{"reference":{"kind":"file","path":"src/auth/login.rs"}},{"text":" now"}]"#
+    #expect(try JSONDecoder().decode(MessageText.self, from: Data(wire.utf8)) == message)
+    #expect(try message.json.decode(MessageText.self) == message)
+    #expect(try JSONDecoder().decode(MessageText.self, from: JSONEncoder().encode(message)) == message)
+}
+
+@Test func aReferenceIsNamedByItsFolderAndName() {
+    #expect(login.label == "auth/login.rs" && login.target == "src/auth/login.rs")
+    #expect(Reference.file(path: "README.md").label == "README.md")
+    let message = MessageText([.text("\nFix "), .reference(login), .text("\nthen rest")])
+    #expect(message.firstLine == "Fix auth/login.rs")
+    #expect(message.plain == "\nFix src/auth/login.rs\nthen rest")
+}
+
+@Test func aReferenceIsNeverBlankAndEndsAreTrimmedAroundIt() {
+    #expect(MessageText(" \n").isBlank && !MessageText(" ").isEmpty && MessageText("").isEmpty)
+    let message = MessageText([.text("  "), .reference(login), .text(" \n")])
+    #expect(!message.isBlank && message.trimmed == MessageText([.reference(login)]))
+}

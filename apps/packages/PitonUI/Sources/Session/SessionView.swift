@@ -601,7 +601,7 @@ private struct LiveBox: View {
         actions.run("Model didn't change", request)
     }
 
-    private func send(_ mode: SendMode, _ text: String) {
+    private func send(_ mode: SendMode, _ text: MessageText) {
         // A queued message open in the box is saved as edited, in its place and lane; the box gets back what it had.
         if editing != nil {
             let draft = draft

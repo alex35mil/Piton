@@ -21,7 +21,7 @@
             window.isReleasedWhenClosed = false
             window.contentView = editor.scroll
             let theme = Theme(Theme.builtIn, appearance: .dark)
-            text.show(string, style: PromptTextStyle(theme: theme, state: .enabled))
+            text.show(MessageText(string), style: PromptTextStyle(theme: theme, state: .enabled))
             link.editor = editor
             link.modal = modal
             link.enabled = true

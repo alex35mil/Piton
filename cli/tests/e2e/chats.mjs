@@ -11,7 +11,7 @@ import { basename, join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { configHome, liveSession, piton, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { asParts, configHome, liveSession, piton, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
 import { answering, said } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -102,7 +102,7 @@ function viewClient(ctx) {
     };
     c.reqRaw = async (type, args = {}) => {
         const id = `c-${++c.n}`;
-        sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+        sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
         return c.wait((m) => m.type === "reply" && m.id === id, 60000);
     };
     c.req = async (type, args = {}) => {

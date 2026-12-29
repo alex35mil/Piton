@@ -1525,7 +1525,7 @@ public final class ActionHandler {
             return
         }
         let source = Explorer.Source(
-            files: { [store] in try await store.files(selection) },
+            files: { [store] in try await store.files(of: selection) },
             changes: { [store] in try await store.changes(selection) })
         show(Explorer(mode: mode, source: source), of: selection)
     }
@@ -1554,6 +1554,41 @@ public final class ActionHandler {
     /// Closes the explorer on screen: over the Inspector, back to the file, keeping its place for the next time.
     func closeExplorer() {
         if inspector == nil { explorer = nil } else { explorer?.place = .behind }
+    }
+
+    /// What the references in `session`'s messages and prompt box do; nil for a box whose session isn't made yet.
+    func references(of session: SessionKey?) -> ReferenceOffer {
+        ReferenceOffer(
+            canOpen: { [weak self] reference in
+                guard let self, let session else { return false }
+                return canOpen(reference, of: session)
+            },
+            open: { [weak self] reference in
+                if let session { self?.open(reference, of: session) }
+            },
+            actions: { [weak self] in self })
+    }
+
+    /// Whether what `reference` points at can be shown: a file, while its session is live, as the explorer's are.
+    private func canOpen(_ reference: Reference, of session: SessionKey) -> Bool {
+        switch reference {
+        case .file: store.link == .connected && store.entry(session)?.live != nil
+        }
+    }
+
+    /// Shows what `reference` points at.
+    func open(_ reference: Reference, of session: SessionKey) {
+        guard canOpen(reference, of: session) else { return }
+        show(reference, of: session)
+    }
+
+    func show(_ reference: Reference, of session: SessionKey) {
+        switch reference {
+        case .file(let path):
+            // Over the window as the expanded prompt is, which it would open under.
+            closeExpandedPrompt()
+            inspect(.file(InspectedFile(path: path, scope: .uncommitted, page: .text)), of: session)
+        }
     }
 
     /// Opens `subject` of the session in front in the Inspector.
@@ -2239,7 +2274,7 @@ struct WatchedConversation: Hashable {
 struct NewPrompt: Hashable, Identifiable {
     let id: String
     var session: NewSession
-    var text: String
+    var text: MessageText
     /// Whether the host has it as a draft already (opened from the sidebar), or it's new (its text, like an item's
     /// prompt, is saved once the user types or submits).
     let saved: Bool
@@ -2254,7 +2289,7 @@ struct NewPrompt: Hashable, Identifiable {
         return prompt
     }
 
-    init(session: NewSession, text: String = "", sending: ChosenPrompt.Sending = .afterEditing) {
+    init(session: NewSession, text: MessageText = "", sending: ChosenPrompt.Sending = .afterEditing) {
         self.id = UUID().uuidString
         self.session = session
         self.text = text
@@ -2264,7 +2299,7 @@ struct NewPrompt: Hashable, Identifiable {
 
     /// A prompt the new-session flow chose.
     init(_ chosen: ChosenPrompt) {
-        self.init(session: chosen.session, text: chosen.text, sending: chosen.sending)
+        self.init(session: chosen.session, text: MessageText(chosen.text), sending: chosen.sending)
     }
 
     /// A saved new-session draft.

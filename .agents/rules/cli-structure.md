@@ -70,6 +70,9 @@ every new file.
   tables), `agent/previews.rs` (`preview_show`), `apps/previews.rs`. The user's comments on it: `previews/comments.rs` (their states and
   limits, and the message an agent gets), `daemon/preview_comments.rs` (keeping, sending, and taking them back), `state/preview_comments.rs`
   (the table); what a comment points at is `target.rs`, a concept of its own.
+- **A user's message** is composed as `session/message_text.rs` (`MessageText`: text with typed references): the only place that writes a
+  reference as the text the agent gets, and finds it again. Another kind of reference is a variant of its `Reference`. The checkout whose files a
+  prompt box offers is `daemon/files.rs`, over `project/files.rs`.
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`

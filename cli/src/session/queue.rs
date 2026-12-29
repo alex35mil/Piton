@@ -18,7 +18,10 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::view::ImageId;
+use super::{
+    message_text::{MessageText, WrittenReference, written_in},
+    view::ImageId,
+};
 use crate::messages::Moment;
 
 /// How a message is delivered: a steer at the next turn boundary, a follow-up when the run would stop.
@@ -68,7 +71,7 @@ impl QueuedImage {
 /// A prompt box's content: what one had before a queued message was loaded into it, put back when the edit ends.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BoxContent {
-    pub text: String,
+    pub text: MessageText,
     /// pi's image blocks (`{type, data, mimeType}`).
     pub images: Vec<Value>,
 }
@@ -221,9 +224,21 @@ impl QueuedMessage {
 
     fn content(&self) -> BoxContent {
         BoxContent {
-            text: self.text.clone(),
-            images: self.images.iter().map(QueuedImage::for_pi).collect(),
+            text: MessageText::read(&self.text),
+            images: self.images_for_pi(),
         }
+    }
+
+    fn handover(&self) -> Handover {
+        Handover {
+            lane: self.lane,
+            text: self.text.clone(),
+            images: self.images_for_pi(),
+        }
+    }
+
+    fn images_for_pi(&self) -> Vec<Value> {
+        self.images.iter().map(QueuedImage::for_pi).collect()
     }
 }
 
@@ -281,7 +296,10 @@ pub enum Ended {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Handover {
     pub lane: Lane,
-    pub content: BoxContent,
+    /// What pi gets.
+    pub text: String,
+    /// pi's image blocks.
+    pub images: Vec<Value>,
 }
 
 /// What the queue has for a boundary.
@@ -493,7 +511,7 @@ impl MessageQueue {
                 return Sent::New;
             }
         };
-        if content.text.trim().is_empty() && content.images.is_empty() {
+        if content.text.is_blank() && content.images.is_empty() {
             self.drop_message(at);
             self.merge_steers();
             return Sent::Edited { previous };
@@ -501,7 +519,7 @@ impl MessageQueue {
         let message = &mut self.messages[at];
         // Its images as sent: the ones it kept keep their ids; new ones get theirs now.
         message.images = images_of(&content.images, &message.images, image_id);
-        message.text = content.text;
+        message.text = content.text.written();
         self.merge_steers();
         Sent::Edited { previous }
     }
@@ -518,10 +536,7 @@ impl MessageQueue {
         self.resume();
         let message = self.messages.remove(at);
         self.merge_steers();
-        Ok(Handover {
-            lane: message.lane,
-            content: message.content(),
-        })
+        Ok(message.handover())
     }
 
     /// pi reached `boundary` after a turn or run that `ended` so: the one message to hand it, if any.
@@ -616,10 +631,7 @@ impl MessageQueue {
             return None;
         }
         self.apply(at, HeldEvent::HandOver).ok()?;
-        Some(Handover {
-            lane,
-            content: self.messages[at].content(),
-        })
+        Some(self.messages[at].handover())
     }
 
     /// pi started a user message with `text`: when it's the hand-off, that's delivered and leaves the queue. Returns how
@@ -666,6 +678,7 @@ impl MessageQueue {
                     message_ids: m.message_ids.clone(),
                     lane: m.lane,
                     text: m.text.clone(),
+                    references: written_in(&m.text),
                     images: m
                         .images
                         .iter()
@@ -744,6 +757,9 @@ pub struct QueueEntry {
     pub message_ids: Vec<String>,
     pub lane: Lane,
     pub text: String,
+    /// The references in `text`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<WrittenReference>,
     pub images: Vec<QueueImage>,
     pub state: EntryState,
     /// Whether Send Now applies: the agent is idle and the message is waiting or kept after an abort.
@@ -799,7 +815,7 @@ mod tests {
     }
 
     fn text(next: Next) -> Option<String> {
-        handed(next).map(|h| h.content.text)
+        handed(next).map(|h| h.text)
     }
 
     fn id_of(q: &MessageQueue, text: &str) -> MessageId {
@@ -808,7 +824,7 @@ mod tests {
 
     fn content(text: &str) -> BoxContent {
         BoxContent {
-            text: text.into(),
+            text: MessageText::read(text),
             images: Vec::new(),
         }
     }
@@ -822,7 +838,7 @@ mod tests {
             (Lane::FollowUp, "f2"),
         ]);
         let steers = handed(q.next(Boundary::TurnEnd, Ended::Normally)).unwrap();
-        assert_eq!((steers.lane, steers.content.text.as_str()), (Lane::Steer, "a\n\nb"));
+        assert_eq!((steers.lane, steers.text.as_str()), (Lane::Steer, "a\n\nb"));
         assert_eq!(
             q.next(Boundary::TurnEnd, Ended::Normally),
             Next::Nothing,
@@ -840,7 +856,7 @@ mod tests {
             "follow-ups wait for the run's end"
         );
         let first = handed(q.next(Boundary::AgentEnd, Ended::Normally)).unwrap();
-        assert_eq!((first.lane, first.content.text.as_str()), (Lane::FollowUp, "f1"));
+        assert_eq!((first.lane, first.text.as_str()), (Lane::FollowUp, "f1"));
         assert_eq!(
             q.delivered("f1\n\n[image resized]"),
             Some(Lane::FollowUp),
@@ -869,6 +885,21 @@ mod tests {
         }
     }
 
+    /// The box shows a queued reference as one, and what's sent from it is queued as the agent gets it.
+    #[test]
+    fn references_open_for_editing_and_queue_as_text() {
+        let mut q = queue(&[(Lane::FollowUp, "see [file: src/a.rs]")]);
+        let id = q.messages()[0].id;
+        assert_eq!(q.state(true).messages[0].references.len(), 1);
+        let opened = q.edit(id, content("")).unwrap();
+        assert_eq!(opened.text.shown(), "see src/a.rs");
+        q.send(content("and [file: b/c/d.rs]"), || 1);
+        assert_eq!(
+            text(q.next(Boundary::Settled, Ended::Normally)).as_deref(),
+            Some("and [file: b/c/d.rs]")
+        );
+    }
+
     #[test]
     fn images_merge_in_order() {
         let mut q = MessageQueue::default();
@@ -880,13 +911,8 @@ mod tests {
         q.add(Lane::Steer, "a".into(), vec![image(1)], None);
         q.add(Lane::Steer, String::new(), vec![image(2)], None);
         let handover = handed(q.next(Boundary::TurnEnd, Ended::Normally)).unwrap();
-        assert_eq!(handover.content.text, "a", "an image-only steer adds no text");
-        let data: Vec<&str> = handover
-            .content
-            .images
-            .iter()
-            .map(|i| i["data"].as_str().unwrap())
-            .collect();
+        assert_eq!(handover.text, "a", "an image-only steer adds no text");
+        let data: Vec<&str> = handover.images.iter().map(|i| i["data"].as_str().unwrap()).collect();
         assert_eq!(data, ["d1", "d2"]);
         assert_eq!(q.image(2).unwrap().data, "d2", "served until delivered");
     }
@@ -990,7 +1016,7 @@ mod tests {
         // again.
         let f = q.messages()[1].id;
         assert!(q.state(false).messages.iter().all(|m| m.sendable));
-        assert_eq!(q.send_now(f, false).unwrap().content.text, "f");
+        assert_eq!(q.send_now(f, false).unwrap().text, "f");
         assert_eq!(q.remove(f), Err(QueueError::AlreadySent { message: f }));
         assert_eq!(listed(&q), [(Lane::Steer, "s".into(), EntryState::Waiting)]);
     }
@@ -1046,7 +1072,7 @@ mod tests {
             (Lane::FollowUp, "three"),
         ]);
         let [one, two] = [0, 1].map(|i| q.messages()[i].id);
-        assert_eq!(q.edit(two, content("typing")).unwrap().text, "two");
+        assert_eq!(q.edit(two, content("typing")), Ok(content("two")));
         assert_eq!(q.edit(one, content("")), Err(QueueError::OtherEditing { editing: two }));
         assert_eq!(q.remove(two), Err(QueueError::BeingEdited { message: two }));
         // What's before it goes; it and what's after it wait.
@@ -1196,7 +1222,7 @@ mod tests {
             "follow-ups stay separate"
         );
         // One message: opened, switched, and removed whole.
-        assert_eq!(q.edit(first, content("")).unwrap().text, "a\n\nb");
+        assert_eq!(q.edit(first, content("")), Ok(content("a\n\nb")));
         q.cancel_edit().unwrap();
         assert_eq!(q.switch(first), Ok(Lane::FollowUp));
         assert_eq!(
@@ -1294,7 +1320,7 @@ mod tests {
         let mut next = 9;
         q.send(
             BoxContent {
-                text: "a".into(),
+                text: MessageText::plain("a"),
                 images: blocks,
             },
             || {

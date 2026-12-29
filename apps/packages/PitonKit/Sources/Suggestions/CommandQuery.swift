@@ -16,7 +16,8 @@ public struct CommandQuery: Sendable, Hashable {
         FuzzyMatch.rank(commands, query: name, title: \.name).map { command in
             let title = "/" + command.name
             return Suggestion(
-                id: command.name, title: title, detail: command.description.map(Self.line), kind: command.kind.label,
+                id: command.name, title: title, detail: command.description.map { .prose(Self.line($0)) },
+                kind: command.kind.label,
                 matched: FuzzyMatch(name, title: title)?.highlights(subtitle: nil).title ?? [])
         }
     }

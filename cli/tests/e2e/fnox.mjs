@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { asParts, liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
@@ -90,7 +90,7 @@ function viewClient(ctx, name) {
     };
     c.reqRaw = async (type, args = {}) => {
         const id = `${name}-${++c.n}`;
-        sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+        sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
         return c.wait((m) => m.type === "reply" && m.id === id);
     };
     c.req = async (type, args = {}) => {

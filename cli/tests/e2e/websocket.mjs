@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { asParts, liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
@@ -95,7 +95,7 @@ function wsClient(ctx, name, device = "mac") {
     };
     c.reqRaw = async (type, args = {}) => {
         const id = `${name}-${++c.n}`;
-        sock.send(JSON.stringify({ id, type, ...args }));
+        sock.send(JSON.stringify({ id, type, ...asParts(type, args) }));
         return c.wait((m) => m.type === "reply" && m.id === id);
     };
     c.req = async (type, args = {}) => {

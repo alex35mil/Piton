@@ -53,7 +53,8 @@
                 TailContent(pending: [
                     PendingMessage(
                         message: Store.Outgoing(
-                            id: "m", session: LongConversation.session, text: text, mode: .followUp, draft: nil,
+                            id: "m", session: LongConversation.session, text: MessageText(text), mode: .followUp,
+                            draft: nil,
                             images: [], place: place),
                         stage: .unsent, markdown: MarkdownDocument(text, streaming: false, breaks: .hard))
                 ]))

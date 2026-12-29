@@ -368,7 +368,7 @@ public actor Connection {
     /// reply) reaches pi only once. The session it went to, or the trust question.
     @discardableResult
     public func sendToChat(
-        _ chat: ChatID, messageID: String, text: String, mode: SendMode = .prompt, draft: String? = nil
+        _ chat: ChatID, messageID: String, text: MessageText, mode: SendMode = .prompt, draft: String? = nil
     ) async throws -> ChatSent {
         let reply = try await send(.chatSend(chat, messageID: messageID, text: text, mode: mode, draft: draft))
         let sent = try decode(reply, as: ChatSent.self)
@@ -389,7 +389,7 @@ public actor Connection {
 
     /// Saves a prompt box's text under `key`: creates, saves, or (empty) deletes the draft. The draft as the host keeps
     /// it: this one, a newer one from another device, or nil (deleted).
-    public func saveDraft(key: String, target: DraftTarget, text: String, at: UInt64) async throws -> Draft? {
+    public func saveDraft(key: String, target: DraftTarget, text: MessageText, at: UInt64) async throws -> Draft? {
         let reply = try await send(.draftSave(key: key, target: target, text: text, at: at))
         guard let draft = reply["draft"] else { return nil }
         return try decode(draft, as: Draft.self)
@@ -445,7 +445,7 @@ public actor Connection {
         let target = NewSession(project: project, checkout: .source, runtime: runtime, item: item).target
         guard
             let saved = try await saveDraft(
-                key: key, target: target, text: prompt, at: UInt64(Date().timeIntervalSince1970 * 1000))
+                key: key, target: target, text: MessageText(prompt), at: UInt64(Date().timeIntervalSince1970 * 1000))
         else { throw RequestError.badReply("missing saved draft") }
         // The host canonicalizes the checkout path. This helper creates a fresh key, never an existing draft.
         return try await create(draft: key, expected: saved.target)
@@ -681,8 +681,8 @@ public actor Connection {
         try decode(try await send(.sessionToolDiff(session, callID: callID)), as: FileDiff.self)
     }
 
-    public func files(_ session: SessionKey) async throws -> CheckoutFiles {
-        try decode(try await send(.sessionFiles(session)), as: CheckoutFiles.self)
+    public func files(for place: PromptPlace) async throws -> FileListing {
+        try decode(try await send(.filesList(place)), as: FileListing.self)
     }
 
     public func file(_ session: SessionKey, path: String, preview: Bool) async throws -> FileContent<HighlightedCode> {
@@ -712,7 +712,7 @@ public actor Connection {
     /// Sends a message. Repeating it with the same `id` (after a lost reply) reaches pi only once.
     @discardableResult
     public func sendMessage(
-        _ session: SessionKey, text: String, mode: SendMode = .prompt, id: String = UUID().uuidString,
+        _ session: SessionKey, text: MessageText, mode: SendMode = .prompt, id: String = UUID().uuidString,
         draft: String? = nil
     ) async throws -> SentMessage {
         let reply = try await send(.sessionSend(session, messageID: id, text: text, mode: mode, draft: draft))

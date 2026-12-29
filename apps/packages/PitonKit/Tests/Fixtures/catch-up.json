@@ -97,7 +97,16 @@
         {
           "id": 2,
           "lane": "follow_up",
-          "text": "and then this",
+          "text": "and then this in [file: src/auth/login.rs]",
+          "references": [
+            {
+              "written": "[file: src/auth/login.rs]",
+              "reference": {
+                "kind": "file",
+                "path": "src/auth/login.rs"
+              }
+            }
+          ],
           "images": [
             {
               "image": 1,

@@ -177,7 +177,7 @@ impl Daemon {
         self: &Arc<Self>,
         source: &Path,
         parent: ParentItem,
-        text: String,
+        text: session::message_text::MessageText,
         draft: Option<session::DraftKey>,
         first: Option<crate::pi::models::ModelChoice>,
         by: session::StartedBy,

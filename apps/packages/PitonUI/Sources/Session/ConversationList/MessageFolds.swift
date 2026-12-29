@@ -103,7 +103,7 @@ extension ConversationRow {
     var messages: [String] {
         switch self {
         case .entry(.user(let user), _): [user.text]
-        case .tail(let tail): tail.pending.map(\.message.text) + tail.queue.map(\.text)
+        case .tail(let tail): tail.pending.map(\.message.text.plain) + tail.queue.map(\.text)
         case .entry(.assistant, _), .entry(.tools, _), .entry(.summary, _), .entry(.notice, _), .entry(.run, _),
             .entry(.other, _), .entry(.rotation, _), .entry(.carryOver, _), .entry(.agentMessage, _), .end:
             []

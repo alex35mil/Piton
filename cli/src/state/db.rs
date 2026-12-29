@@ -171,6 +171,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 31: what starts a run is one part of its definition (`Launch`): a row that no longer decodes would keep every run a
     // killed daemon left from being ended. The answers for the old definitions are asked for again.
     "DELETE FROM app_runs; DELETE FROM app_run_host_answers;",
+    // 32: a draft's text is its parts (JSON `session::message_text::MessageText`), so it can have references.
+    "UPDATE drafts SET text = CASE text WHEN '' THEN '[]' ELSE json_array(json_object('text', text)) END;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -509,6 +511,10 @@ mod tests {
         drop(conn);
         let state = State::open(&path).unwrap();
         let drafts = state.drafts().unwrap();
+        assert_eq!(
+            drafts[0].text,
+            crate::session::message_text::MessageText::plain("hello")
+        );
         let target = serde_json::to_value(&drafts[0].target).unwrap();
         assert_eq!(target["runtime"], "host");
         assert_eq!(target["choice"]["thinking"], "high");

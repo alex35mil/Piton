@@ -94,6 +94,18 @@ let sessionScreens: [Screen] = [
     session(
         "commands-failed", "The commands that didn't load", Fixtures.Session.idle, data: Fixtures.commandsFailed,
         steps: ["type /", "wait 300"]),
+    session(
+        "files", "The files after an @, the second selected", Fixtures.Session.idle,
+        steps: ["type Fix @", "wait 300", "key down"]),
+    session(
+        "files-filtered", "The files matching what's typed", Fixtures.Session.idle,
+        steps: ["type Fix @sesli", "wait 300"]),
+    session(
+        "references", "Files in a sent message, a queued one, and the prompt box", Fixtures.Session.working,
+        data: Fixtures.references),
+    session(
+        "references-pending", "A message with files on its way", Fixtures.Session.working, data: Fixtures.references,
+        steps: ["key return", "wait 300"]),
     session("long-draft", "A long draft in the prompt box", Fixtures.Session.working, data: Fixtures.longDraft),
     session(
         "prompt-expanded", "A long draft in the prompt box, open over the whole window", Fixtures.Session.working,
@@ -105,6 +117,10 @@ let sessionScreens: [Screen] = [
         "prompt-expanded-commands", "The commands after a / in the expanded prompt, under the line",
         Fixtures.Session.idle,
         steps: ["key shift+command+return", "type /", "wait 300", "key down"]),
+    session(
+        "prompt-expanded-files", "The files after an @ at a long draft's end in the expanded prompt, beside the line",
+        Fixtures.Session.working, data: Fixtures.longDraft,
+        steps: ["key shift+command+return", "type  @", "wait 300", "key down"]),
     session("stopped", "A stopped session", Fixtures.Session.stopped),
     session(
         "find", "Find over the prompt box, with matches", Fixtures.Session.idle,

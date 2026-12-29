@@ -560,7 +560,7 @@ public final class Store {
         /// The session it's shown in: a chat's current one.
         public let session: SessionKey
         public let route: Route
-        public let text: String
+        public let text: MessageText
         public let mode: SendMode
         /// The prompt box's draft: its images go with the message (the host reads them when it sends).
         public let draft: String?
@@ -576,7 +576,7 @@ public final class Store {
         public internal(set) var written: Bool
 
         public init(
-            id: String, session: SessionKey, route: Route = .session, text: String, mode: SendMode, draft: String?,
+            id: String, session: SessionKey, route: Route = .session, text: MessageText, mode: SendMode, draft: String?,
             images: [String], at: Int64 = 0, place: Place = .conversation, state: State = .sending,
             written: Bool = false
         ) {
@@ -643,7 +643,7 @@ public final class Store {
     private func markdown(of message: Outgoing) -> MarkdownDocument? {
         guard !message.text.isEmpty else { return nil }
         if let kept = pendingMarkdown[message.id] { return kept }
-        let document = MarkdownDocument(message.text, streaming: false, breaks: .hard)
+        let document = MarkdownDocument(message.text)
         pendingMarkdown[message.id] = document
         // Only what's pending stays: the rest went with its message.
         let pending = Set(outbox.map(\.id)).union(landing.bySession.values.flatMap { $0.map(\.message.id) })
@@ -757,7 +757,7 @@ public final class Store {
             case .session: .session
             case .chat(let chat, _): .chat(chat)
             }
-        let id = send(session.key, text: text, mode: .followUp, route: route)
+        let id = send(session.key, text: MessageText(text), mode: .followUp, route: route)
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
             guard let message = outbox.first(where: { $0.id == id }) else { return .delivered }
@@ -804,7 +804,7 @@ public final class Store {
     /// `route` is worked out from the session list unless given.
     @discardableResult
     public func send(
-        _ session: SessionKey, text: String, mode: SendMode = .prompt, draft: String? = nil, images: [String] = [],
+        _ session: SessionKey, text: MessageText, mode: SendMode = .prompt, draft: String? = nil, images: [String] = [],
         at: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000), route: Outgoing.Route? = nil
     ) -> Outgoing.ID {
         let message = Outgoing(
@@ -1064,7 +1064,7 @@ public final class Store {
     /// Saves the queued message open in `session`'s prompt box as edited (`text`; the box's images, under `draft`, go
     /// with it): it keeps its place and lane. The box's content as it is after (what it had before the edit); throws when
     /// the request failed. Not through the outbox: the edit is this box's, now.
-    public func saveEdit(_ session: SessionKey, text: String, draft: String) async throws -> SentMessage {
+    public func saveEdit(_ session: SessionKey, text: MessageText, draft: String) async throws -> SentMessage {
         try await require().sendMessage(session, text: text, draft: draft)
     }
 
@@ -1217,7 +1217,7 @@ public final class Store {
     /// A save the connection loses (`notSent` or `unconfirmed`) is kept and sent again after reconnecting, with its
     /// `at`, so the host's newer-save-wins rule settles it; a newer save of the same key replaces it. The host settles
     /// a repeat of one it already has.
-    public func saveDraft(key: String, target: DraftTarget, text: String, at: UInt64) async throws -> Draft? {
+    public func saveDraft(key: String, target: DraftTarget, text: MessageText, at: UInt64) async throws -> Draft? {
         let draft = UnsavedDraft(key: key, target: target, text: text, at: at)
         unsentWork.save(draft)
         // Not connected: kept, and sent once the link is.
@@ -1528,7 +1528,7 @@ public final class Store {
 
     /// Sends a chat's first message: it starts the chat's session. Later messages go to that session like any other
     /// (`send`). The session it went to, or the trust question; throws when it failed.
-    public func startChat(_ chat: ChatID, text: String, draft: String? = nil) async throws -> ChatSent {
+    public func startChat(_ chat: ChatID, text: MessageText, draft: String? = nil) async throws -> ChatSent {
         try await require().sendToChat(chat, messageID: UUID().uuidString, text: text, mode: .prompt, draft: draft)
     }
 
@@ -1801,9 +1801,17 @@ public final class Store {
     /// went: they're sent, or still drafts.
     public func sendComments(_ preview: PreviewID) async throws { try await require().sendComments(preview) }
 
-    /// The files of the session's checkout.
-    public func files(_ session: SessionKey) async throws -> CheckoutFiles {
-        try await read { try await $0.files(session) }
+    /// The files of the checkout a prompt box's session has or will have.
+    public func files(for place: PromptPlace) async throws -> FileListing {
+        try await read { try await $0.files(for: place) }
+    }
+
+    /// The files of a live session's checkout, for the explorer.
+    public func files(of session: SessionKey) async throws -> CheckoutFiles {
+        switch try await files(for: .session(session)) {
+        case .files(let files): return files
+        case .noCheckout: throw Connection.RequestError.refused("This folder isn't in a Git checkout.")
+        }
     }
 
     /// The unstaged and staged changes in the session's checkout.

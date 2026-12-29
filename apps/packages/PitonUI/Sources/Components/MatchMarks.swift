@@ -25,7 +25,7 @@ enum TextMatch {
 
     /// The matches in `text`, in reading order.
     static func all(_ matcher: TextMatcher, in text: NSAttributedString) -> [TextMatch] {
-        var found = matcher.ranges(in: text.string).map { (at: $0.location, match: TextMatch.text($0)) }
+        var found = ranges(matcher, in: text).map { (at: $0.location, match: TextMatch.text($0)) }
         text.enumerateAttribute(.pitonEmbedded, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let block = value as? EmbeddedBlock, let inside = block.text else { return }
             let lines = CGFloat(inside.split(separator: "\n", omittingEmptySubsequences: false).count)
@@ -45,6 +45,24 @@ enum TextMatch {
         return found.enumerated()
             .sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }
             .map(\.element.match)
+    }
+
+    /// The matches in `text`'s characters, passing over those that are only drawn (`pitonSymbol`), which the core's count of
+    /// the matches doesn't have.
+    private static func ranges(_ matcher: TextMatcher, in text: NSAttributedString) -> [NSRange] {
+        var symbols: [Int] = []
+        text.enumerateAttribute(.pitonSymbol, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if value != nil { symbols += range.location..<NSMaxRange(range) }
+        }
+        guard !symbols.isEmpty else { return matcher.ranges(in: text.string) }
+        let words = NSMutableString(string: text.string)
+        for symbol in symbols.reversed() { words.deleteCharacters(in: NSRange(location: symbol, length: 1)) }
+        /// Where `index` of the words is in the text.
+        func place(_ index: Int) -> Int { symbols.reduce(index) { $1 <= $0 ? $0 + 1 : $0 } }
+        return matcher.ranges(in: words as String).filter { $0.length > 0 }.map { range in
+            let start = place(range.location)
+            return NSRange(location: start, length: place(NSMaxRange(range) - 1) + 1 - start)
+        }
     }
 
     /// Where it starts from the top of the text `manager` lays out.

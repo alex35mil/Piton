@@ -70,8 +70,8 @@ private struct Fields: View {
 /// A prompt's text with chips among it, and none; and a disabled one.
 private struct PromptTexts: View {
     @Environment(\.theme) private var theme
-    @State private var chips = "Compare "
-    @State private var empty = ""
+    @State private var chips: MessageText = "Compare "
+    @State private var empty: MessageText = ""
     @State private var editor = PromptEditor()
 
     var body: some View {
@@ -82,19 +82,19 @@ private struct PromptTexts: View {
         }
         .frame(maxWidth: 420)
         .onAppear {
-            editor.insert(PromptChip(label: "Row.swift", systemImage: "doc", text: "Sources/Row.swift"))
+            editor.insert(MessageText([.reference(.file(path: "PitonUI/Sources/Row.swift"))]))
             editor.insert(" with ")
-            editor.insert(PromptChip(label: "RowTests.swift", systemImage: "doc", text: "Tests/RowTests.swift"))
-            editor.insert(", then ask ")
-            editor.insert(PromptChip(label: "Keep the reading spot", systemImage: "bubble", text: "session 7"))
-            editor.insert(" what's left.")
+            editor.insert(MessageText([.reference(.file(path: "PitonUI/Tests/RowTests.swift"))]))
+            editor.insert(", then say what's left.")
         }
     }
 
-    private func text(_ text: Binding<String>, _ state: PromptState, _ editor: PromptEditor) -> some View {
+    private func text(_ text: Binding<MessageText>, _ state: PromptState, _ editor: PromptEditor) -> some View {
         PromptText(
             placeholder: "Message", text: text, state: state, height: .lines(10), editor: editor,
-            actions: PromptTextActions(submit: {}, attach: { _ in }, press: { _ in false }, caret: { _ in })
+            actions: PromptTextActions(
+                submit: {}, attach: { _ in }, press: { _ in false }, caret: { _ in },
+                references: ReferenceOffer(canOpen: { _ in true }, open: { _ in }, actions: { nil }))
         )
         .padding(theme.space.m)
         .pitonShape(.m, fill: theme.raised, border: theme.color("prompt.border.color"))

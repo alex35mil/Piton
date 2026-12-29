@@ -19,6 +19,14 @@ pub enum WorkBase {
     Parent { branch: String },
 }
 
+impl WorkBase {
+    pub fn into_branch(self) -> String {
+        match self {
+            WorkBase::Task { branch } | WorkBase::PlannedTask { branch } | WorkBase::Parent { branch } => branch,
+        }
+    }
+}
+
 /// What the relations say about a work item, for its session's widgets.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WorkRecord {

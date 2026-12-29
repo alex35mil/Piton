@@ -13,6 +13,7 @@ use crate::{
         CheckoutOf, Draft, DraftKey, DraftTarget, NewCheckout, SessionKey,
         attachments::{AttachError, ImageId, ImageType},
         lock,
+        message_text::MessageText,
     },
 };
 
@@ -74,9 +75,9 @@ pub struct Saved {
 
 type Result<T> = std::result::Result<T, RouteError>;
 
-/// Refuses a prompt over the size a draft may have.
-fn check_text(text: &str) -> Result<()> {
-    crate::state::check_draft(text).map_err(|e| RouteError::DraftTooLarge {
+/// Refuses a prompt over the size a draft may have, as the agent gets it.
+fn check_text(text: &MessageText) -> Result<()> {
+    crate::state::check_draft(&text.written()).map_err(|e| RouteError::DraftTooLarge {
         size: e.size,
         limit: e.limit,
         message: e.to_string(),
@@ -158,7 +159,7 @@ impl Daemon {
     /// The target a client asks for, checked: a new session's project (roots for the apps, a checkout; a worker given
     /// as the project names its project and that worker) and existing worker, or a session whose prompt box takes a
     /// draft.
-    fn draft_target(&self, request: TargetRequest, caller: super::Caller) -> Result<DraftTarget> {
+    pub(super) fn draft_target(&self, request: TargetRequest, caller: super::Caller) -> Result<DraftTarget> {
         match request {
             TargetRequest::NewSession {
                 project,
@@ -238,7 +239,7 @@ impl Daemon {
         &self,
         key: DraftKey,
         target: TargetRequest,
-        text: String,
+        text: MessageText,
         at: u64,
         caller: super::Caller,
     ) -> Result<Saved> {
@@ -377,7 +378,7 @@ impl Daemon {
             Some(kept) => kept.clone(),
             None => Draft {
                 key: key.clone(),
-                text: String::new(),
+                text: MessageText::default(),
                 images: Vec::new(),
                 target: self.draft_target(target, caller)?,
                 updated_at: at,
@@ -517,7 +518,7 @@ impl Daemon {
 
     /// The first prompt of a session created directly, as a draft checked as a saved one is, for the session to take.
     /// Neither saved nor listed: it's no draft of the user's.
-    pub(super) fn given_draft(&self, target: TargetRequest, text: String, caller: super::Caller) -> Result<Draft> {
+    pub(super) fn given_draft(&self, target: TargetRequest, text: MessageText, caller: super::Caller) -> Result<Draft> {
         check_text(&text)?;
         Ok(Draft {
             key: self.fresh_key()?,
@@ -536,7 +537,7 @@ impl Daemon {
     }
 
     /// A new-session draft made by the daemon itself (`piton start --draft`), keyed by a fresh id.
-    pub fn new_draft(&self, target: TargetRequest, text: String, caller: super::Caller) -> Result<Draft> {
+    pub fn new_draft(&self, target: TargetRequest, text: MessageText, caller: super::Caller) -> Result<Draft> {
         let key = self.fresh_key()?;
         let saved = self.save_draft(key, target, text, crate::session::now_ms(), caller)?;
         saved.draft.ok_or_else(|| RouteError::WrongState {

@@ -21,12 +21,12 @@
         @MainActor @Suite struct PromptTexts {
             @MainActor @Observable final class Box {
                 var state = PromptState.enabled
-                var sent: [String] = []
+                var sent: [MessageText] = []
                 let actions = handler()
                 let draft: PromptDraft
                 let images: DraftImages
 
-                init(_ text: String = "") {
+                init(_ text: MessageText = "") {
                     draft = PromptDraft(target: .session(7), save: { _, _, _, _ in nil }, sendTarget: { _, _ in })
                     draft.edit(text)
                     images = DraftImages(store: actions.store, draft: draft)
@@ -89,7 +89,7 @@
             @Test(arguments: ["", "before after"]) func aLongPasteIntoAShortBoxShowsTheCaret(text start: String)
                 async throws
             {
-                let box = Box(start)
+                let box = Box(MessageText(start))
                 let (window, text) = try await showing(box)
                 text.setSelectedRange(NSRange(location: start.isEmpty ? 0 : 7, length: 0))
                 paste(Self.long, into: text)
@@ -100,7 +100,7 @@
                 paste(String(repeating: "words that wrap ", count: 200), into: text)
                 await window.settle()
                 #expect(try showsCaret(text))
-                #expect(box.draft.text == text.string)
+                #expect(box.draft.text == MessageText(text.string))
             }
 
             /// As tall as its lines, up to the theme's.
@@ -124,7 +124,7 @@
 
             /// The focus going elsewhere and back moves neither the scroll nor the caret.
             @Test func theScrollAndTheCaretStayWhileTheFocusIsAway() async throws {
-                let box = Box(Self.long)
+                let box = Box(MessageText(Self.long))
                 let (window, text) = try await showing(box)
                 let clip = try #require(text.enclosingScrollView?.contentView)
                 text.setSelectedRange(NSRange(location: 20, length: 4))
@@ -212,7 +212,7 @@
                 var attached = 0
                 text.actions = PromptTextActions(
                     submit: {}, attach: { attached += $0.count }, press: { _ in false },
-                    caret: { _ in })
+                    caret: { _ in }, references: handler().references(of: nil))
                 let png = png
                 #expect(text.readSelection(from: board { $0.setData(png, forType: .png) }, type: .png))
                 #expect(attached == 1 && text.string.isEmpty)
@@ -246,13 +246,13 @@
 
             // MARK: Chips
 
-            private static let chip = PromptChip(label: "main.swift", systemImage: "doc", text: "Sources/main.swift")
+            private static let chip = Reference.file(path: "App/Sources/main.swift")
 
-            private func chips(in text: PromptTextView) throws -> [PromptChip] {
+            private func chips(in text: PromptTextView) throws -> [Reference] {
                 let storage = try #require(text.textStorage)
-                return PromptRun.runs(of: storage, in: NSRange(location: 0, length: storage.length)).compactMap {
+                return MessageText(of: storage).parts.compactMap {
                     switch $0 {
-                    case .chip(let chip): chip
+                    case .reference(let reference): reference
                     case .text: nil
                     }
                 }
@@ -262,10 +262,10 @@
                 let box = Box("see ")
                 let (window, text) = try await showing(box)
                 let line = text.enclosingScrollView?.frame.height
-                text.insert([.chip(Self.chip)])
-                text.insert([.text(" now")])
+                text.insert(MessageText([.reference(Self.chip)]))
+                text.insert(" now")
                 await window.settle()
-                #expect(box.draft.text == "see Sources/main.swift now")
+                #expect(box.draft.text == MessageText([.text("see "), .reference(Self.chip), .text(" now")]))
                 #expect(text.textStorage?.length == 9, "one character among the text")
                 #expect(try chips(in: text) == [Self.chip], "the draft's text coming back leaves it")
                 #expect(text.enclosingScrollView?.frame.height == line, "a line with a chip is as tall as one without")
@@ -276,7 +276,7 @@
                 #expect(text.selectedRange() == NSRange(location: 5, length: 0))
                 text.insertText("!", replacementRange: text.selectedRange())
                 #expect(try chips(in: text).count == 1, "what's typed after it is text")
-                #expect(box.draft.text == "see Sources/main.swift! now")
+                #expect(box.draft.text.plain == "see App/Sources/main.swift! now")
                 text.setSelectedRange(NSRange(location: 5, length: 0))
                 text.moveLeftAndModifySelection(nil)
                 #expect(text.selectedRange() == NSRange(location: 4, length: 1))
@@ -284,7 +284,7 @@
                 // Copied: its text for others, itself for a prompt box.
                 let copy = board { _ in }
                 #expect(text.writeSelection(to: copy, types: text.writablePasteboardTypes))
-                #expect(copy.string(forType: .string) == "Sources/main.swift")
+                #expect(copy.string(forType: .string) == "App/Sources/main.swift")
                 text.setSelectedRange(NSRange(location: 0, length: 0))
                 #expect(text.readSelection(from: copy, type: text.readablePasteboardTypes[0]))
                 #expect(try chips(in: text) == [Self.chip, Self.chip])
@@ -293,22 +293,30 @@
                 text.undoManager?.endUndoGrouping()
                 text.undoManager?.beginUndoGrouping()
                 text.deleteBackward(nil)
-                #expect(try chips(in: text).count == 1 && box.draft.text == "see Sources/main.swift! now")
+                #expect(try chips(in: text).count == 1 && box.draft.text.plain == "see App/Sources/main.swift! now")
                 text.undoManager?.undo()
                 #expect(try chips(in: text).count == 2, "undo brings the chip back")
-                #expect(box.draft.text == "Sources/main.swiftsee Sources/main.swift! now")
+                #expect(box.draft.text.plain == "App/Sources/main.swiftsee App/Sources/main.swift! now")
             }
 
             /// Equal chips side by side stay two, and another theme draws them again.
             @Test func aStyleKeepsTheChips() async throws {
                 let style = PromptTextStyle(theme: Theme(Theme.builtIn, appearance: .dark), state: .enabled)
-                let runs: [PromptRun] = [.text("a"), .chip(Self.chip), .chip(Self.chip), .text("b")]
-                let text = NSMutableAttributedString(attributedString: PromptRun.attributed(runs, style: style))
-                func all() -> [PromptRun] { PromptRun.runs(of: text, in: NSRange(location: 0, length: text.length)) }
-                #expect(all() == runs)
+                let message = MessageText([.text("a"), .reference(Self.chip), .reference(Self.chip), .text("b")])
+                let text = NSMutableAttributedString(attributedString: message.attributed(style))
+                #expect(MessageText(of: text) == message)
                 PromptTextStyle(theme: Theme(Theme.builtIn, appearance: .light), state: .disabled).apply(to: text)
-                #expect(all() == runs)
-                #expect(PromptRun.decoded(PromptRun.encoded(runs)) == runs)
+                #expect(MessageText(of: text) == message)
+                #expect(MessageText(copied: message.encoded) == message)
+            }
+
+            /// Another device's draft shows its chips here.
+            @Test func aDraftFromElsewhereShowsItsChips() async throws {
+                let box = Box("mine")
+                let (window, text) = try await showing(box)
+                box.draft.edit(MessageText([.text("in "), .reference(Self.chip)]))
+                await window.settle()
+                #expect(try chips(in: text) == [Self.chip] && text.textStorage?.length == 4)
             }
         }
     }

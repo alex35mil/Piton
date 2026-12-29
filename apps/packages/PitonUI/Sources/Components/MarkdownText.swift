@@ -533,6 +533,11 @@ private struct MarkdownBuilder {
         let room = style.codeRoom
         let mark = InlineCodeMark(fill: style.codeFill, radius: style.codeRadius, room: room, font: code)
         for run in text.runs {
+            if let found = run[MarkdownReferenceAttribute.self] {
+                Self.append(
+                    ReferenceText.run(found, font: font, theme: style.theme, room: room), to: result, room: room)
+                continue
+            }
             var string = String(text[run.range].characters)
             let intent = run.inlinePresentationIntent ?? []
             if intent.contains(.lineBreak) { string = "\u{2028}" }
@@ -548,15 +553,20 @@ private struct MarkdownBuilder {
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let link = run.link { attributes[.link] = link }
             attributes[.font] = runFont
-            let start = result.length
-            result.append(NSAttributedString(string: string, attributes: attributes))
-            if intent.contains(.code), result.length > start {
-                // Room after it: its last character's kern. Room before it: the character before's.
-                result.addAttribute(.kern, value: room * 2, toCharacterAt: result.length - 1)
-                if start > 0 { result.addAttribute(.kern, value: room * 2, toCharacterAt: start - 1) }
-            }
+            let piece = NSAttributedString(string: string, attributes: attributes)
+            if intent.contains(.code) { Self.append(piece, to: result, room: room) } else { result.append(piece) }
         }
         return result
+    }
+
+    /// Appends `piece`, which has a fill behind it, with room on its sides: after it, its last character's kern; before it,
+    /// the character before's.
+    private static func append(_ piece: NSAttributedString, to result: NSMutableAttributedString, room: CGFloat) {
+        let start = result.length
+        result.append(piece)
+        guard result.length > start else { return }
+        result.addAttribute(.kern, value: room * 2, toCharacterAt: result.length - 1)
+        if start > 0 { result.addAttribute(.kern, value: room * 2, toCharacterAt: start - 1) }
     }
 
     /// `font` in a bold weight (semibold unless `heavy`). A weight trait on a descriptor resolves only for the system

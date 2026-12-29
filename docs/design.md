@@ -686,11 +686,20 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   a live session's composer, a failed first run's prompt). `draft.save {draft, target, text, at}` creates one (the
   key is the client's id for its prompt box, so saves racing the first never make two), saves its text, or, empty,
   deletes it; a save typed (`at`) before the kept one loses, and the reply carries the kept draft. A draft exists only
-  while it has text (at most 256 KiB, `DraftTooLarge`) or images. `draft.retarget` changes a new session's choices,
+  while it has text (at most 256 KiB as the agent gets it, `DraftTooLarge`) or images. `draft.retarget` changes a new session's choices,
   checked as a new one is. The box serializes these changes separately from text saves, including changes while
   a save or image creates the draft. A text edit follows the host's target unless a local choice is pending.
   The box won't submit with an unconfirmed change. New-session drafts are in the session list's `drafts`; a session's in its entry's `draft`.
   A message sent from a session's box ends its draft; a session's draft goes with it.
+- **References** (`session/message_text.rs`): a message as the user composes it is `MessageText`, a list of parts, each
+  `{text}` or `{reference}`, so a reference is always saved, synced, and sent with the text around it. A reference is a sum type by
+  `kind`; the one kind is `{kind: "file", path}`, a file by its path from the checkout's top folder. Drafts have it, and so do the requests that send a
+  message. pi takes and keeps only text, so where a message goes to pi the daemon writes each reference into it: `[file:
+  cli/src/main.rs]`, as pi.nvim does, which the pi package's `file-references` rule explains to agents. From there on it's text: in the
+  queue, in matching a send to pi's message, and in pi's file. The same module finds references in a text again: when a queued
+  message is opened for editing, and for a user's message item and a queue entry, whose `references: [{written, reference}]` say what in
+  their text is one. The apps never know how one is written. A path's own brackets may nest (`app/[id]/page.tsx`); pi.nvim's references to
+  lines (`, line: 3`) stay text.
 - **Images** (`session/attachments.rs`): a draft's `images` are `[{id, mime_type, size}]` in order, each a file in
   the state folder's `attachments/<draft key>/<id>` (owner-only). `draft.attach {draft, image, target, mime_type,
   data, at}` adds one (base64; PNG, JPEG, GIF, or WebP, what pi takes; at most 20 MB and 10 per draft, refused typed
@@ -1584,7 +1593,7 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
   or a new message), which resumes them all. A run stopped during a tool ends that turn as any other (`toolUse`), so the
   extension reads the stop from the run's signal. Saving or cancelling an edit isn't a send. A hand-off pi never delivered
   (an abort right after it) runs with pi's next run.
-- **Editing** (as pi-queue-steer does): `queue.edit` loads a message into the session's prompt box (its draft, so every
+- **Editing** (as pi-queue-steer does): `queue.edit` loads a message into the session's prompt box (its draft, its references with it, so every
   device's box shows it), keeping what the box had. It stays in its place, and its lane is held from it on: the messages
   before it in its lane still go (steers: but for the pause below), it and those after it wait, so nothing overtakes it.
   A steer being edited holds the follow-ups too (steers go first); a follow-up being edited doesn't hold steers. Sending the box (`session.send`, ↩
@@ -1687,6 +1696,7 @@ arrive out of request order.
 | `session.replace_flag {kind, with?}` | `{}`; every session flagged with `kind`, archived ones too, gets `with` and keeps its note, or is cleared without `with`: the user removes the kind |
 | `models.list {session}`, `{chat}`, `{target}`, or `{settings: "models"}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"); for `settings`, what the Assistant can use, with the global profiles. The first list in a project takes seconds |
 | `commands.list {session}`, `{chat}`, or `{target}` | `{commands: [{name, description?, kind}]}`: what the prompt box offers after a `/`, `name` as it's inserted and `kind` one of `command`, `prompt`, `skill`; a live session's from its pi, otherwise what a session there would have. The first list in a project takes seconds. See "Commands" |
+| `files.list {session}`, `{chat}`, or `{target}` | `{kind: "files", root, files, truncated}`: the files of the checkout the session has or will have, from its top folder `root`: tracked and untracked, never ignored, at most 50,000; for a worker not made yet, those of the branch it starts from. `{kind: "no_checkout"}` outside Git. What the explorer shows, and the prompt box offers after an `@`. See "Files in the prompt" |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
@@ -1718,8 +1728,7 @@ arrive out of request order.
 | `comments.send {preview}` | `{}` once the session took every draft on the preview, as one message from the user; refused, the drafts kept, when it isn't running or there are none |
 | `session.file_review {session, question}` | `{files: [{path, language?, diff}]}`: the diffs of the files a question would change, in its subject's order, highlighted. `diff` is `{kind: "files", blocks, old, new}` (a diff) or `{kind: "hunks", hunks: [{removed, added}]}`, each side highlighted code. Refused when the question isn't open or isn't about a change. See "Code highlighting" |
 | `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as one of `session.file_review`'s files: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
-| `session.files {session}` | `{root, files, truncated}`: the files of the session's checkout, from its top folder `root`: tracked and untracked, never ignored, at most 50,000. Refused outside a Git checkout, as the next three are |
-| `session.file {session, path, preview?}` | `{path, content}`: one of them, highlighted. `content` is `{kind: "text", language?, shown, more}` (`shown` is highlighted code; `more` counts the lines a `preview` left out: it has at most 1,000 lines and 256 KB of text) or `{kind: "unavailable", reason}`: `binary`, `too_large` (over 2 MB, or over 8 MB as a reply even without highlighting: a client's connection drops on a message over 16 MiB), `missing`, `outside` (its symlinks lead out of the checkout), or `unreadable`. A highlighted file over 8 MB as a reply comes plain. See "Code highlighting" |
+| `session.file {session, path, preview?}` | `{path, content}`: one file of the session's checkout, by its path from the top folder, highlighted. Refused outside a Git checkout, as the next two are. `content` is `{kind: "text", language?, shown, more}` (`shown` is highlighted code; `more` counts the lines a `preview` left out: it has at most 1,000 lines and 256 KB of text) or `{kind: "unavailable", reason}`: `binary`, `too_large` (over 2 MB, or over 8 MB as a reply even without highlighting: a client's connection drops on a message over 16 MiB), `missing`, `outside` (its symlinks lead out of the checkout), or `unreadable`. A highlighted file over 8 MB as a reply comes plain. See "Code highlighting" |
 | `session.changes {session}` | `{root, unstaged, staged, truncated}`: the checkout's uncommitted changes, each `{path, status}`: `added`, `modified`, `deleted`, `untracked`, or `conflicted` (listed once, unstaged). A rename is a deletion and an addition. At most 50,000 in all |
 | `session.change_diff {session, path, scope, preview?}` | `{path, content}`, as `session.file`, `shown` a diff (as `session.file_review`'s `files`). `scope` is `unstaged` (the index against the working tree; a conflicted file, `HEAD`), `staged` (`HEAD` against the index), or `uncommitted` (`HEAD` against the working tree). Without `preview` it has every unchanged line, for the client to fold; with it, those within 3 lines of a change. A file without such changes has no `changed` block |
 | `code.highlight {language?, code}` | `{language?, text, runs?}`: `code` highlighted; `language` is the one the name resolved to, absent when the code came back plain. See "Code highlighting" |
@@ -1849,7 +1858,7 @@ that happens in the session changes it. No reply, tool result, or message an age
 
 #### Search
 
-**What's searched** is what the user and the agents said, as it reads on screen: a message's Markdown without its marks,
+**What's searched** is what the user and the agents said, as it reads on screen, but for a file's chip, which is found by its whole path: a message's Markdown without its marks,
 link addresses, and diagrams' sources, a chat's time stamps, or pi's notes about images (`cli/src/search/`). Tool calls,
 their output, thinking, and summaries aren't: they'd bury the messages.
 
@@ -1888,7 +1897,7 @@ be read; a file whose checkout is still there offers Resume, and its session tak
 
 **Find in Session** (⌘F, `app.find_in_session`; Find in the session's menu on touch) opens a bar right over the
 prompt box of the conversation in front, or over a stopped session's Resume, in the room the conversation leaves it, so it covers no message (`FindBar`, its state `ConversationFind`): the text, "3 of 12", and the buttons around the
-current match. The host counts the matches over the whole conversation, a chat's earlier sessions included
+current match. A file's chip matches by what it shows. The host counts the matches over the whole conversation, a chat's earlier sessions included
 (`conversation.find`), so what isn't loaded counts; going to one loads the pages back to it first. It takes the text as
 typed, in any case. It starts at the newest match, since a conversation opens at its end, so ↩ goes up and ⇧↩ down; ⌘G and
 ⇧⌘G are Find Next and Find Previous. Esc closes it wherever the focus is, and ⌘W does before it closes the panel or the
@@ -1960,7 +1969,7 @@ keys are logged (`prompt` category) when app logging is on.
 extension commands, prompt templates, and skills, each with its description and kind, filtered by name as the user types
 (`CommandQuery`, over the text before the caret, so a `/` typed in front of a written message works too). The list is above the box and as wide
 as it, on every device, never past its screen's top (`promptArea`), and over the conversation: it moves nothing. In the expanded box,
-which has nothing above it, it's right under the first line, where the command is typed. The caret stays in
+which has nothing above it, it's right under the line that's typed on, or right over it when it doesn't fit under and there's more room above. The caret stays in
 the text. ↑ and ↓ move the selection, ↩ and ⇥ choose, Esc closes the list until another `/`; a click or a tap chooses, with the
 on-screen keyboard left up. Choosing puts `/name ` in place of what's typed, as one step to undo. With the whole name typed, ↩
 sends. While it shows its keys come before the keymap's (`ActionHandler.promptSuggestions`, one of the `OverlayKeys`).
@@ -1975,12 +1984,26 @@ sends. While it shows its keys come before the keymap's (`ActionHandler.promptSu
   got ("Fix login", then "Use the task skill."), in the view, the search index, and what agents read of a conversation
   (`session/skill_request.rs`; `pi/tests/fixtures/skill-requests.json` has the cases it and the extension share).
 
+**Files in the prompt:** an `@` that starts a word lists the checkout's files the same way, wherever it is in the message (`FileQuery`):
+at its start, or after a space, a line break, or an opening bracket or quote, so an address doesn't. They're found by name and path as in the explorer
+(`FileSearch`), off the main thread: ↩ or ⇥ pressed before what's typed is ranked chooses from the result, never from the rows still shown. Choosing
+puts a chip in place of what's typed.
+
+- **What it lists** is `files.list` (`project/files.rs`, `daemon/files.rs`), asked at each `@`. A session in a new worker gets its base branch's files as the
+  project last fetched them, since the worker starts from that branch and not from what's in the project's folder. Without that branch there, the remote's
+  default branch's, else the folder's own.
+- **A chip** (`Reference`) shows a file's folder and name, `session/queue.rs`; its tooltip has the whole path. A click or a tap opens the file in
+  the Inspector while the session is live. By keyboard, Files opens any file by its name.
+- **In the conversation** the same chip is text (`ReferenceText`), so it wraps, and is selected, copied, and found with the words around it. A
+  copy has what the agent got. `MarkdownDocument` puts it in: the text is parsed with one character in place of each reference, so nothing in
+  a path reads as Markdown, and in code it stays as written. A message still on its way is drawn from its parts, and a copy of it has the path.
+
 The text is a native view of Piton's own (`Session/PromptText/`: an `NSTextView` in a scroll view on the Mac, a `UITextView`
 on iOS, both TextKit 2). It keeps its caret, selection, and scroll position while the focus is elsewhere, and SwiftUI's focus
 follows it. After any change the caret is in view, also once the box has grown for the new text, until the user scrolls. A
 text from outside (another device's, a queued message opened, the box emptied as it's sent) replaces everything, with the caret
-at its end and a new undo history. It can hold chips (`PromptChip`): one character that shows a symbol and a label and stands for
-a text, which the draft and other apps' pastes get; a copy pasted into a prompt box is a chip again. Nothing puts chips in it yet.
+at its end and a new undo history. Its text is a `MessageText`, and a reference in it is a chip: one character that shows a symbol and
+a label. Other apps' pastes get what it points at, a file's path; a copy pasted into a prompt box is a chip again.
 On iOS it edits attributed text, since the keyboard's paste suggestion offers an image only to a view that does, with the
 formatting commands off; everything typed, pasted, or dropped is kept plain.
 

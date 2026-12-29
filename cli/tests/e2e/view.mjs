@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { asParts, liveSession, newSession, piton, pitonArgs, plainOf, testEnv, writeConfig } from "./config.mjs";
 import { answering, picking, said } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -204,14 +204,14 @@ function viewClient(ctx, name, device = "mac") {
     };
     c.req = async (type, args = {}) => {
         const id = `${name}-${++c.n}`;
-        sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+        sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
         const reply = await c.wait((m) => m.type === "reply" && m.id === id);
         if (!reply.ok) throw new Error(`${type}: ${reply.error}`);
         return reply.data;
     };
     c.reqRaw = async (type, args = {}) => {
         const id = `${name}-${++c.n}`;
-        sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+        sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
         return c.wait((m) => m.type === "reply" && m.id === id);
     };
     c.close = () => sock.end();
@@ -812,9 +812,9 @@ const tests = {
         const submitted = await c.reqRaw("session.create", { draft: "mine", expected: saved.draft.target });
         assert.equal(submitted.ok, false);
         const kept = await c.req("sessions.list");
-        assert.deepEqual([kept.sessions.length, kept.drafts.map((d) => d.text)], [0, ["typed by the user"]]);
+        assert.deepEqual([kept.sessions.length, kept.drafts.map((d) => plainOf(d.text))], [0, ["typed by the user"]]);
         await c.wait((m) => m.type === "sessions" && m.drafts.length === 1);
-        const listed = c.lines.filter((m) => m.type === "sessions").flatMap((m) => m.drafts.map((d) => d.text));
+        const listed = c.lines.filter((m) => m.type === "sessions").flatMap((m) => m.drafts.map((d) => plainOf(d.text)));
         assert.ok(!listed.includes("given directly"), "the direct prompt was never listed");
         c.close();
         },
@@ -830,7 +830,7 @@ const tests = {
         const lists = c.lines.filter((m) => m.type === "sessions");
         const first = of(lists.find(of));
         assert.equal(first.item?.id, item.id);
-        assert.equal(first.draft?.text, "/task #12 Fix login", "its prompt is its own draft until it's sent");
+        assert.equal(plainOf(first.draft?.text), "/task #12 Fix login", "its prompt is its own draft until it's sent");
         assert.ok(lists.every((m) => m.drafts.length === 0), "no list had it as a new session's draft");
         c.close();
     },
@@ -1250,13 +1250,69 @@ const tests = {
         c.close();
     },
 
+    "a file referenced in a message: the agent gets its path, the conversation and an edited queue entry the reference": {
+        setup: { queue: true },
+        async run(ctx) {
+        const c = viewClient(ctx, "phone");
+        mkdirSync(join(ctx.ws, "src/auth"), { recursive: true });
+        writeFileSync(join(ctx.ws, "src/auth/login.rs"), "");
+        // Before a session runs there, its files are the source's.
+        const { files } = await c.req("files.list", { target: newSession(ctx.ws) });
+        assert.ok(files.includes("src/auth/login.rs"));
+        const reference = { kind: "file", path: "src/auth/login.rs" };
+        const composed = [{ text: "Fix " }, { reference }];
+        const written = "[file: src/auth/login.rs]";
+        const sent = `Fix ${written}`;
+        const references = [{ written, reference }];
+
+        const { session } = await c.req("session.create", { target: newSession(ctx.ws), text: composed, title: "refs" });
+        const key = session.key;
+        const entry = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+        for (let i = 0; i < 400 && (await entry()).state !== "live"; i++) await sleep(50);
+        await c.req("session.watch", { session: key });
+        const users = () => c.model(key).items.filter((i) => i.type === "user").map((i) => i.content[0]);
+        const ran = () => c.model(key).items.filter((i) => i.type === "run").length;
+        await c.wait(() => users().length === 1 && ran() === 1, 20000);
+        assert.deepEqual(users()[0], { type: "text", text: sent, references });
+        assert.ok(readFileSync((await entry()).pi_file, "utf8").includes(sent), "pi has it as text");
+
+        // A draft keeps it, and so does a queued message opened in the box that had the draft.
+        const box = { kind: "session", session: key };
+        const saved = await c.req("draft.save", { draft: "box-refs", target: box, text: composed, at: Date.now() });
+        assert.deepEqual(saved.draft.text, composed);
+        await c.req("session.send", { session: key, message_id: "r-slow", text: "slow 60" });
+        await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
+        await c.req("session.send", { session: key, message_id: "r-queued", text: composed, mode: "follow_up" });
+        const queue = () => c.model(key).state?.queue.messages ?? [];
+        await c.wait(() => queue().length === 1);
+        assert.deepEqual([queue()[0].text, queue()[0].references], [sent, references]);
+        await c.req("draft.save", { draft: "box-refs", target: box, text: composed, at: Date.now() });
+        const opened = await c.req("queue.edit", { session: key, message: queue()[0].id, draft: "box-refs" });
+        assert.deepEqual(opened.draft.text, composed);
+        const edited = await c.req("session.send", { session: key, message_id: "r-edit", text: [{ reference }, { text: " first" }] });
+        assert.deepEqual(edited.draft.text, composed, "the box gets back what it had");
+        await c.wait(() => users().length === 3, 20000);
+        assert.deepEqual(users()[2], { type: "text", text: `${written} first`, references });
+
+        // Read back from pi's file.
+        await c.req("session.stop", { session: key });
+        const again = viewClient(ctx, "mac");
+        for (let i = 0; i < 400 && (await entry()).state !== "stopped"; i++) await sleep(50);
+        await again.req("session.watch", { session: key });
+        await again.wait(() => again.model(key).items.length > 0);
+        assert.deepEqual(again.model(key).items.find((i) => i.type === "user").content[0].references, references);
+        again.close();
+        c.close();
+        },
+    },
+
     async "a session's checkout is browsed: its files, one file, its changes, and a change's diff"(ctx) {
         const c = viewClient(ctx, "phone");
         const key = await settled(c, ctx.ws);
         writeFileSync(join(ctx.ws, "browsed.rs"), "fn a() {}\n");
         execFileSync("git", ["-C", ctx.ws, "add", "browsed.rs"]);
         writeFileSync(join(ctx.ws, "browsed.rs"), "fn b() {}\n");
-        const { files, truncated } = await c.req("session.files", { session: key });
+        const { files, truncated } = await c.req("files.list", { session: key });
         assert.ok(files.includes("browsed.rs"));
         assert.equal(truncated, false);
         const { content: file } = await c.req("session.file", { session: key, path: "browsed.rs", preview: true });
@@ -1429,7 +1485,7 @@ const tests = {
         // An image alone makes a draft: listed with the draft, fetched by id.
         const { draft } = await c.req("draft.attach", { draft: "img-1", image: "a1", target, mime_type: "image/png", data: png, at: 1 });
         assert.equal(draft.images[0].id, "a1", "the client's id names the image");
-        assert.equal(draft.text, "");
+        assert.equal(plainOf(draft.text), "");
         assert.deepEqual(draft.images.map((i) => i.mime_type), ["image/png"]);
         assert.equal((await c.req("sessions.list")).drafts[0].images.length, 1);
         const fetched = await c.req("draft.image", { draft: "img-1", image: draft.images[0].id });
@@ -2417,7 +2473,7 @@ const tests = {
         const notCheckout = await save(join(ctx.root, "group"));
         assert.match(notCheckout.error, /isn't a git checkout/);
         const ok = await save(join(ctx.root, "group", "inner"));
-        assert.equal(ok.data.draft.text, "hi");
+        assert.equal(plainOf(ok.data.draft.text), "hi");
         // Workers and the folders that hold them aren't offered.
         mkdirSync(join(ctx.root, "group", "inner.workers", "w", ".git"), { recursive: true });
         const listed = (await c.req("workspaces.tree")).roots[0].children[0].children.map((n) => n.name);
@@ -2446,15 +2502,15 @@ const tests = {
         const save = (client, text, at, target = newSession(ctx.ws)) =>
             client.req("draft.save", { draft: draftKey, target, text, at });
         const first = await save(c0, "half a thought", 1);
-        assert.equal(first.draft.text, "half a thought");
+        assert.equal(plainOf(first.draft.text), "half a thought");
         // A save racing the first one with the same id updates it, never makes a second.
         await save(c0, "a whole thought", 2);
         const listed = await c0.req("sessions.list");
-        assert.deepEqual(listed.drafts.map((d) => [d.key, d.text]), [[draftKey, "a whole thought"]]);
+        assert.deepEqual(listed.drafts.map((d) => [d.key, plainOf(d.text)]), [[draftKey, "a whole thought"]]);
         assert.equal(listed.sessions.length, 0, "a draft isn't a session");
         // An older save loses and gets the kept draft back.
         const older = await save(c0, "stale", 1);
-        assert.equal(older.draft.text, "a whole thought");
+        assert.equal(plainOf(older.draft.text), "a whole thought");
         assert.equal((await c0.reqRaw("draft.save", { draft: draftKey, target: newSession(ctx.ws), text: "x".repeat(256 * 1024 + 1), at: 3 })).ok, false, "bounded");
         // Emptied, it's gone; typed again, it's back.
         assert.equal((await save(c0, "", 4)).draft, undefined);
@@ -2482,13 +2538,13 @@ const tests = {
             throw new Error(`session ${key} never ${what}: ${JSON.stringify(await entry(key))}`);
         };
         const kept = (await c.req("sessions.list")).drafts;
-        assert.deepEqual(kept.map((d) => d.text), ["a whole thought"], "the draft survives a restart");
+        assert.deepEqual(kept.map((d) => plainOf(d.text)), ["a whole thought"], "the draft survives a restart");
 
         // Submitting with no title model: the session is created, the title step fails, and the prompt stays with it.
         const { session: draft } = await c.req("session.create", { draft: draftKey, expected:kept[0].target });
         const failed = await until(draft.key, (e) => e.state === "failed", "failed");
         assert.deepEqual([failed.run, failed.step, failed.error.kind], ["first", "title", "title"]);
-        assert.deepEqual([failed.draft.key, failed.draft.text], [draftKey, "a whole thought"]);
+        assert.deepEqual([failed.draft.key, plainOf(failed.draft.text)], [draftKey, "a whole thought"]);
         assert.equal((await c.req("sessions.list")).drafts.length, 0, "the draft is the session's now");
         assert.ok(failed.message.length > 0);
         // Clearing a failed run's prompt clears only its text: the session and its error stay.
@@ -2509,7 +2565,7 @@ const tests = {
         // A live session's composer keeps a draft too; sending the message ends it.
         const composer = { kind: "session", session: draft.key };
         await c.req("draft.save", { draft: "composer-e2e", target: composer, text: "next thing", at: 20 });
-        assert.equal((await entry(draft.key)).draft.text, "next thing");
+        assert.equal(plainOf((await entry(draft.key)).draft.text), "next thing");
         await c.req("session.send", { session: draft.key, message_id: "m-composer", text: "next thing" });
         await c.wait(() => c.model(draft.key).items.filter((i) => i.type === "assistant" && !i.streaming).length >= 2, 20000);
         assert.equal((await entry(draft.key)).draft, undefined, "sent: the composer's draft is gone");
@@ -2547,7 +2603,7 @@ const tests = {
             await sleep(50);
         }
         assert.deepEqual([after.state, after.pi_file], ["live", file], JSON.stringify(after));
-        assert.deepEqual([after.draft?.key, after.draft?.text], ["composer-kept", "half a reply"], JSON.stringify(after));
+        assert.deepEqual([after.draft?.key, plainOf(after.draft?.text)], ["composer-kept", "half a reply"], JSON.stringify(after));
         // Stopped by hand, it stays stopped across a restart.
         await restored.req("session.stop", { session: draft.key });
         for (let i = 0; i < 400; i++) {
@@ -2912,7 +2968,7 @@ const tests = {
             ["source", "host", "faux/faux-2", "high"]);
         const opposite = await start([ctx.ws, "--new-worker", "--sandbox", "--prompt", "override", "--draft"]);
         assert.equal(opposite.code, 0, opposite.err);
-        const override = (await c.req("sessions.list")).drafts.find(d => d.text === "override");
+        const override = (await c.req("sessions.list")).drafts.find(d => plainOf(d.text) === "override");
         assert.deepEqual([override.target.checkout.kind, override.target.runtime], ["new_worker", "sandbox"]);
         await c.req("draft.save", { draft: override.key, target: override.target, text: "", at: Date.now() + 1000 });
         for (const flags of [["--source", "--new-worker"], ["--host", "--sandbox"]]) {
@@ -2921,7 +2977,7 @@ const tests = {
         const file = cli.pi_file;
         assert.ok(file);
         assert.deepEqual(
-            (await c.req("sessions.list")).drafts.map((d) => d.text),
+            (await c.req("sessions.list")).drafts.map((d) => plainOf(d.text)),
             ["later"],
             "the draft is listed for the apps",
         );
@@ -2974,7 +3030,7 @@ const tests = {
             // Opened in the prompt box, which had text: the box shows it, and it's held there.
             await c.req("draft.save", { draft: "box-1", target: { kind: "session", session: key }, text: "half-written", at: Date.now() });
             const opened = await c.req("queue.edit", { session: key, message: id(steers), draft: "box-1" });
-            assert.equal(opened.draft.text, steers);
+            assert.equal(plainOf(opened.draft.text), steers);
             await c.wait(() => queue().find((m) => m.text === steers)?.state === "editing");
             const busy = await c.req("queue.remove", { session: key, message: id(steers) });
             assert.equal(busy.refused.code, "being_edited");
@@ -2994,7 +3050,7 @@ const tests = {
             // Without the box's key, as a box sends a text-only message: the box gets its text back under its own key.
             const sent = await c.req("session.send", { session: key, message_id: "q-edit", text: "steers, edited", mode: "follow_up" });
             assert.equal(sent.disposition, "edited", JSON.stringify(sent));
-            assert.equal(sent.draft?.text, "half-written", "the box gets back what it had");
+            assert.equal(plainOf(sent.draft?.text), "half-written", "the box gets back what it had");
             assert.equal(sent.draft?.key, "box-1");
             await c.wait(() => queue().length === 0 && users().some(([t]) => t === "a follow-up") && c.model(key).state?.status === "idle", 30000);
             assert.deepEqual(users().slice(-3), [

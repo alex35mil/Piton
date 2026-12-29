@@ -15,19 +15,19 @@ use std::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::Value;
 
-use super::{MessageRef, Role, Said, Words, texts};
+use super::{MessageRef, References, Role, Said, Words, texts};
 
 /// The index's file in the daemon's state folder.
 pub const FILE: &str = "search.db";
 
 /// The version of the schema and of what's put in it: raise it with either, and every index is built again.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, modified INTEGER NOT NULL,
     read_to INTEGER NOT NULL, leaf TEXT, name TEXT);
 CREATE TABLE messages (id INTEGER PRIMARY KEY, file INTEGER NOT NULL, role TEXT NOT NULL, at INTEGER NOT NULL,
-    text TEXT NOT NULL);
+    text TEXT NOT NULL, title TEXT);
 CREATE INDEX messages_file ON messages (file);
 CREATE VIRTUAL TABLE words USING fts5 (text, content='messages', content_rowid='id',
     tokenize='unicode61 remove_diacritics 2');
@@ -220,7 +220,7 @@ impl Index {
         file: &Path,
         known: Option<i64>,
         read: &Read,
-        said: &[Said],
+        messages: &[Indexing],
         keep: Keep,
     ) -> Result<(), IndexError> {
         let path = &self.path;
@@ -248,9 +248,15 @@ impl Index {
                 }
             }
             let mut insert =
-                tx.prepare_cached("INSERT INTO messages (file, role, at, text) VALUES (?1, ?2, ?3, ?4)")?;
-            for said in said {
-                insert.execute(params![id, role_name(said.message.role), said.message.at, said.text])?;
+                tx.prepare_cached("INSERT INTO messages (file, role, at, text, title) VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            for Indexing { said, title } in messages {
+                insert.execute(params![
+                    id,
+                    role_name(said.message.role),
+                    said.message.at,
+                    said.text,
+                    title
+                ])?;
             }
             Ok(())
         };
@@ -314,7 +320,7 @@ impl Reader {
         self.conn
             .prepare(
                 "SELECT files.path, messages.role, messages.at, highlight(words, 0, ?3, ?4), \
-                 coalesce(files.name, (SELECT text FROM messages AS first WHERE first.file = files.id \
+                 coalesce(files.name, (SELECT first.title FROM messages AS first WHERE first.file = files.id \
                  AND first.role = 'user' ORDER BY first.id LIMIT 1)) FROM words JOIN messages ON messages.id = words.rowid JOIN files ON files.id = messages.file \
                  WHERE words MATCH ?1 ORDER BY messages.at DESC, messages.id DESC LIMIT ?2",
             )
@@ -334,7 +340,7 @@ impl Reader {
                                 at: row.get(2)?,
                             },
                             text: excerpt(&row.get::<_, String>(3)?),
-                            title: row.get::<_, Option<String>>(4)?.as_deref().and_then(first_line),
+                            title: row.get(4)?,
                         })
                     },
                 )
@@ -564,8 +570,15 @@ fn branch(entries: &[Value]) -> Vec<&Value> {
     branch
 }
 
+/// A message as it's put in the index.
+struct Indexing {
+    said: Said,
+    /// What names a conversation that starts with it, as its chips read: a user's message has one.
+    title: Option<String>,
+}
+
 /// The messages among `entries` that are searched.
-fn messages<'a>(entries: impl Iterator<Item = &'a Value>, of: FileOf) -> Vec<Said> {
+fn messages<'a>(entries: impl Iterator<Item = &'a Value>, of: FileOf) -> Vec<Indexing> {
     entries
         .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("message"))
         .filter_map(|entry| {
@@ -586,10 +599,15 @@ fn messages<'a>(entries: impl Iterator<Item = &'a Value>, of: FileOf) -> Vec<Sai
                         })
                         .collect();
                     let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
-                    Said::new(MessageRef { role: Role::User, at }, &typed)
+                    let message = MessageRef { role: Role::User, at };
+                    Some(Indexing {
+                        said: Said::new(message, &typed, References::Targets)?,
+                        title: Said::new(message, &typed, References::Labels).and_then(|said| first_line(&said.text)),
+                    })
                 }
                 ("assistant", FileOf::Session | FileOf::Chat) => {
-                    Said::new(MessageRef { role: Role::Agent, at }, &content)
+                    let said = Said::new(MessageRef { role: Role::Agent, at }, &content, References::Targets)?;
+                    Some(Indexing { said, title: None })
                 }
                 _ => None,
             }
@@ -743,6 +761,20 @@ mod tests {
         append(&a, &line("4", Some("3"), "user", "beta", 4));
         f.index.update(&a, FileOf::Session).unwrap();
         assert_eq!(title(&f).as_deref(), Some("Login"));
+    }
+
+    /// A file in a message is found by its whole path, and names the conversation as its chip reads.
+    #[test]
+    fn a_referenced_file_is_found_by_its_path_and_titled_by_its_label() {
+        let mut f = Fixture::new();
+        let a = f.file("a.jsonl");
+        append(&a, &line("1", None, "user", "Fix [file: cli/src/session/queue.rs]", 1));
+        f.index.update(&a, FileOf::Session).unwrap();
+        let hits = Reader::open(&f.file(FILE))
+            .unwrap()
+            .search(&Words::new("cli/src/session/queue.rs").unwrap(), 1)
+            .unwrap();
+        assert_eq!(hits[0].title.as_deref(), Some("Fix session/queue.rs"));
     }
 
     #[test]

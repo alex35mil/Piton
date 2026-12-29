@@ -629,7 +629,7 @@ impl Daemon {
             .create_own_session(
                 CreateRequest::Direct {
                     target: Box::new(target),
-                    text,
+                    text: session::message_text::MessageText::read(&text),
                     title,
                 },
                 caller,
@@ -672,7 +672,14 @@ impl Daemon {
         };
         let first = unused.then_some(choice);
         let chat = self
-            .start_in_parent_chat(project, parent, text, None, first, by)
+            .start_in_parent_chat(
+                project,
+                parent,
+                session::message_text::MessageText::read(&text),
+                None,
+                first,
+                by,
+            )
             .await?;
         if unused && let Err(e) = lock(&self.state).set_chat_gates(chat, gates) {
             crate::log!("chat {chat}: can't keep the gates it was started with: {e}");

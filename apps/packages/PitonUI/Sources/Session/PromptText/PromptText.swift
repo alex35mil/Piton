@@ -15,11 +15,11 @@ enum PromptTextHeight: Equatable {
 ///
 /// The view is `editor`'s: another `PromptText` with the same editor takes it over as it is, its undo history included.
 ///
-/// `text` is the text with each chip as the text it stands for. A `text` set from outside replaces everything in the view,
+/// A `text` set from outside replaces everything in the view,
 /// its caret at the end.
 struct PromptText: View {
     let placeholder: String
-    @Binding var text: String
+    @Binding var text: MessageText
     let state: PromptState
     let height: PromptTextHeight
     let editor: PromptEditor
@@ -73,6 +73,8 @@ struct PromptTextActions {
     let press: @MainActor (KeyChord) -> Bool
     /// The user changed the text, or the caret moved: what's before it is the editor's (`PromptEditor.beforeCaret`).
     let caret: @MainActor (PromptCaretChange) -> Void
+    /// What a click on a chip opens, and where its tooltip shows.
+    let references: ReferenceOffer
 }
 
 /// Why what's before a prompt's caret may be another text.
@@ -84,7 +86,7 @@ enum PromptCaretChange {
 
 private struct NativePromptText {
     let placeholder: String
-    @Binding var text: String
+    @Binding var text: MessageText
     let style: PromptTextStyle
     let height: PromptTextHeight
     let editor: PromptEditor

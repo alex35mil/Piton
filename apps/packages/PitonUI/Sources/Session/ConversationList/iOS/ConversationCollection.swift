@@ -163,8 +163,9 @@
 
     /// The list's collection view: it says when its size changes (its first frame, a rotation, the keyboard), which
     /// moves no rows by itself.
-    final class ConversationCollectionView: UICollectionView, OffersQuotes {
+    final class ConversationCollectionView: UICollectionView, OffersQuotes, OffersReferences {
         var quoting: QuoteOffer?
+        var references: ReferenceOffer?
         var sized: (() -> Void)?
         private var size: CGSize = .zero
 

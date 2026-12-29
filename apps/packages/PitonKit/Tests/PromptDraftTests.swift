@@ -8,7 +8,7 @@ import Testing
 @MainActor
 private final class FakeHost {
     var drafts: [String: Draft] = [:]
-    var saves: [(key: String, text: String)] = []
+    var saves: [(key: String, text: MessageText)] = []
     /// While set, saves wait here until released.
     var gate: CheckedContinuation<Void, Never>?
     var holding = false
@@ -22,7 +22,7 @@ private final class FakeHost {
         if let refusing { throw Connection.RequestError.refused(refusing) }
     }
 
-    func save(_ key: String, _ target: DraftTarget, _ text: String, _ at: UInt64) async throws -> Draft? {
+    func save(_ key: String, _ target: DraftTarget, _ text: MessageText, _ at: UInt64) async throws -> Draft? {
         saves.append((key, text))
         if holding { await withCheckedContinuation { gate = $0 } }
         if failing { throw Connection.RequestError.unconfirmed }
@@ -44,15 +44,17 @@ private final class FakeHost {
     }
 }
 
-private func makeDraft(_ key: String, _ text: String, _ at: UInt64) throws -> Draft {
+private func makeDraft(_ key: String, _ text: MessageText, _ at: UInt64) throws -> Draft {
     try JSON.object([
-        "key": .string(key), "text": .string(text), "updated_at": .integer(Int64(at)),
+        "key": .string(key), "text": text.json, "updated_at": .integer(Int64(at)),
         "target": .object(["kind": .string("session"), "session": .integer(1)]),
     ]).decode(Draft.self)
 }
 
 @MainActor
-private func box(_ host: FakeHost, existing: String? = nil, clock: @escaping @MainActor () -> UInt64) -> PromptDraft {
+private func box(_ host: FakeHost, existing: MessageText? = nil, clock: @escaping @MainActor () -> UInt64)
+    -> PromptDraft
+{
     PromptDraft(
         target: .session(1), key: "k", existing: existing, save: host.save, sendTarget: host.retarget, now: clock)
 }
@@ -95,7 +97,7 @@ private func ticking() -> @MainActor () -> UInt64 {
         target: stale.target, key: "k", existing: "old",
         save: { key, _, text, at in
             try JSON.object([
-                "key": .string(key), "text": .string(text), "updated_at": .integer(Int64(at)),
+                "key": .string(key), "text": text.json, "updated_at": .integer(Int64(at)),
                 "target": remote.target.json,
             ]).decode(Draft.self)
         }, sendTarget: host.retarget)

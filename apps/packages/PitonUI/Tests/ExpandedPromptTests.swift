@@ -15,13 +15,13 @@
                 var shown = true
                 var firstPrompt = false
                 var editing = false
-                var sent: [String] = []
+                var sent: [MessageText] = []
                 var cancelled = 0
                 let actions: ActionHandler
                 let draft: PromptDraft
                 let images: DraftImages
 
-                init(_ text: String = "", images attached: [DraftImage] = []) {
+                init(_ text: MessageText = "", images attached: [DraftImage] = []) {
                     actions = handler()
                     draft = PromptDraft(target: .session(7), save: { _, _, _, _ in nil }, sendTarget: { _, _ in })
                     draft.edit(text)
@@ -114,7 +114,8 @@
                 let box = Box("see ")
                 let (window, text) = try await showing(box)
                 let small = try #require(text.enclosingScrollView).frame.height
-                text.insert([.chip(PromptChip(label: "a.swift", systemImage: "doc", text: "Sources/a.swift"))])
+                let file = Reference.file(path: "Sources/a.swift")
+                text.insert(MessageText([.reference(file)]))
                 text.breakUndoCoalescing()
                 text.setSelectedRange(NSRange(location: 1, length: 3))
                 await toggle(box, window)
@@ -127,13 +128,14 @@
 
                 text.setSelectedRange(NSRange(location: 5, length: 0))
                 text.insertText(" now", replacementRange: text.selectedRange())
-                #expect(box.draft.text == "see Sources/a.swift now")
+                let now = MessageText([.text("see "), .reference(file), .text(" now")])
+                #expect(box.draft.text == now)
                 await toggle(box, window)
                 #expect(box.actions.expandedPrompt == nil)
                 #expect(window.promptText === text && window.firstResponder === text)
                 #expect(text.selectedRange() == NSRange(location: 9, length: 0))
                 #expect(text.enclosingScrollView?.frame.height == small)
-                #expect(box.draft.text == "see Sources/a.swift now")
+                #expect(box.draft.text == now)
                 while text.undoManager?.canUndo == true { text.undoManager?.undo() }
                 #expect(box.draft.text == "see ", "what was done in both places is undone in one")
                 #expect(text.undoManager?.canRedo == true)
@@ -141,7 +143,7 @@
 
             /// Past half of the text, and at its end, which its last lines stay in view of.
             @Test func aTextScrolledAwayFromItsCaretKeepsItsTopLine() async throws {
-                let box = Box(Self.long)
+                let box = Box(MessageText(Self.long))
                 let (window, text) = try await showing(box)
                 text.scrolled()
                 text.scroll(CGPoint(x: 0, y: 1000))
@@ -166,7 +168,7 @@
 
             /// Scrolled to and then clicked in, the text keeps the caret in view, not the line that was at the top.
             @Test func aCaretPlacedAfterScrollingStaysInView() async throws {
-                let box = Box(Self.long)
+                let box = Box(MessageText(Self.long))
                 let (window, text) = try await showing(box)
                 await toggle(box, window)
                 text.scrolled()
@@ -269,7 +271,7 @@
             }
 
             @Test func aTextThatFitsShowsFromItsTop() async throws {
-                let box = Box((1...20).map { "line \($0)" }.joined(separator: "\n"))
+                let box = Box(MessageText((1...20).map { "line \($0)" }.joined(separator: "\n")))
                 let (window, text) = try await showing(box)
                 #expect(try #require(text.enclosingScrollView).contentView.bounds.minY > 0)
                 await toggle(box, window)
@@ -325,7 +327,33 @@
                 #expect(!text.isEditable)
                 box.draft.follow("from another device")
                 await window.settle()
-                #expect(text.string == box.draft.text)
+                #expect(MessageText(text.string) == box.draft.text)
+            }
+
+            /// Where the `/` and `@` list goes beside: the caret's line as it's scrolled to.
+            @Test func theCaretsLineIsWhereItShows() async throws {
+                let box = Box(MessageText(Self.long))
+                let (window, text) = try await showing(box)
+                await toggle(box, window)
+                let height = try #require(text.enclosingScrollView).frame.height
+                let last = try #require(text.caretLine)
+                #expect(last.lowerBound > height - 60 && last.upperBound <= height + 1, "the last line, at the bottom")
+                text.setSelectedRange(NSRange(location: 0, length: 0))
+                text.scroll(.zero)
+                let first = try #require(text.caretLine)
+                #expect(first.lowerBound < 5 && first.upperBound > 10)
+            }
+
+            /// A chip's file opens over the window as the expanded prompt is, which goes back first.
+            @Test func openingAFilePutsItBack() async throws {
+                let box = Box("draft")
+                let (window, text) = try await showing(box)
+                await toggle(box, window)
+                let offer = try #require(text.actions?.references)
+                offer.open(.file(path: "a.swift"))
+                #expect(box.actions.expandedPrompt != nil, "nothing opens: no session is live")
+                box.actions.show(.file(path: "a.swift"), of: 7)
+                #expect(box.actions.expandedPrompt == nil && box.actions.inspector?.file?.path == "a.swift")
             }
 
             @Test func itGoesWithItsScreen() async throws {
@@ -349,7 +377,7 @@
                 #expect(actions.canQuote)
                 actions.quote(try #require(Quote([.text("said")])))
                 await window.settle()
-                #expect(text.string == "Hi\n> said\n\n" && box.draft.text == text.string)
+                #expect(text.string == "Hi\n> said\n\n" && box.draft.text == MessageText(text.string))
                 #expect(window.firstResponder === text)
             }
 

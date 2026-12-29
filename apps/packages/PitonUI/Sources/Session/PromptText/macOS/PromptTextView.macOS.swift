@@ -97,12 +97,12 @@
 
         var actions: PromptTextActions?
         /// The user changed the text.
-        var changed: (String) -> Void = { _ in }
+        var changed: (MessageText) -> Void = { _ in }
         private var anchor = PromptTextAnchor.caret
 
         private var style: PromptTextStyle?
         /// The text as the box has it: another one replaces what's here.
-        private var shown = ""
+        private var shown = MessageText()
         /// Its own: the window's would undo in it what was done elsewhere, and keep changes to a text that's gone.
         private let undoing = UndoManager()
 
@@ -144,7 +144,7 @@
             if accessibilityLabel() != placeholder { setAccessibilityLabel(placeholder) }
         }
 
-        func show(_ text: String, style: PromptTextStyle) {
+        func show(_ text: MessageText, style: PromptTextStyle) {
             if style != self.style { restyle(style) }
             guard text != shown else { return }
             shown = text
@@ -152,7 +152,7 @@
                 inputContext?.discardMarkedText()
                 unmarkText()
             }
-            textStorage?.setAttributedString(PromptRun.attributed([.text(text)], style: style))
+            textStorage?.setAttributedString(text.attributed(style))
             undoing.removeAllActions()
             setSelectedRange(NSRange(location: textStorage?.length ?? 0, length: 0))
             anchor = .caret
@@ -216,6 +216,12 @@
             return caret.midY >= visibleRect.minY && caret.midY <= visibleRect.maxY
         }
 
+        var caretLine: ClosedRange<CGFloat>? {
+            place(of: NSMaxRange(selectedRange())).map {
+                $0.minY - visibleRect.minY...$0.maxY - visibleRect.minY
+            }
+        }
+
         /// Where the line `character` is in goes, as tall as it.
         private func place(of character: Int) -> CGRect? {
             guard let manager = textLayoutManager,
@@ -244,26 +250,25 @@
             return window.makeFirstResponder(self)
         }
 
-        func insert(_ runs: [PromptRun]) {
+        func insert(_ text: MessageText) {
             guard isEditable, let style else { return }
-            insertText(PromptRun.attributed(runs, style: style), replacementRange: selectedRange())
+            insertText(text.attributed(style), replacementRange: selectedRange())
         }
 
         var beforeCaret: String? {
             let selection = selectedRange()
             guard let textStorage, selection.length == 0, !hasMarkedText() else { return nil }
-            return PromptRun.plain(
-                PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: selection.location)))
+            return (textStorage.string as NSString).substring(to: selection.location)
         }
 
-        func complete(last length: Int, with text: String) {
+        func complete(last length: Int, with text: MessageText) {
             let caret = selectedRange().location
             guard isEditable, let style, let textStorage, length <= caret else { return }
-            let text = PromptRun.completion(text, before: textStorage, at: caret)
+            let text = text.completing(textStorage, at: caret)
             // Its own step: what was typed comes back, and what's typed next isn't undone with it.
             breakUndoCoalescing()
             insertText(
-                PromptRun.attributed([.text(text)], style: style),
+                text.attributed(style),
                 replacementRange: NSRange(location: caret - length, length: length))
             breakUndoCoalescing()
         }
@@ -278,8 +283,7 @@
         private func textChanged() {
             anchor = .caret
             guard let textStorage else { return }
-            shown = PromptRun.plain(
-                PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: textStorage.length)))
+            shown = MessageText(of: textStorage)
             changed(shown)
             actions?.caret(.typed)
             showCaret()
@@ -295,6 +299,30 @@
             if !stillSelecting { actions?.caret(.moved) }
         }
 
+        // MARK: The pointer over a chip
+
+        private func chip(under event: NSEvent) -> HitReference? {
+            reference(under: event) { index, storage in
+                storage.attribute(.pitonChip, at: index, effectiveRange: nil) as? Reference
+            }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            press(chip(under: event), event, offer: actions?.references) {
+                super.mouseDown(with: event)
+                return NSApp.currentEvent
+            }
+        }
+
+        private let tooltip = ReferenceTooltip()
+
+        override func mouseMoved(with event: NSEvent) {
+            super.mouseMoved(with: event)
+            let chip = chip(under: event)
+            if let chip, actions?.references.canOpen(chip.reference) == true { NSCursor.pointingHand.set() }
+            tooltip.hover(chip, in: self, offer: actions?.references)
+        }
+
         // MARK: Keys the keymap left
 
         override func insertNewline(_ sender: Any?) { actions?.submit() }
@@ -305,16 +333,16 @@
 
         // MARK: Copy, paste, and drops
 
-        private static let runsType = NSPasteboard.PasteboardType(PromptRun.pasteboardType)
+        private static let runsType = NSPasteboard.PasteboardType(MessageText.pasteboardType)
 
         override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [Self.runsType, .string] }
 
         override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
             guard let textStorage, selectedRange().length > 0 else { return false }
-            let runs = PromptRun.runs(of: textStorage, in: selectedRange())
+            let copied = MessageText(of: textStorage, in: selectedRange())
             pboard.declareTypes([Self.runsType, .string], owner: nil)
-            if let data = PromptRun.encoded(runs) { pboard.setData(data, forType: Self.runsType) }
-            return pboard.setString(PromptRun.plain(runs), forType: .string)
+            if let data = copied.encoded { pboard.setData(data, forType: Self.runsType) }
+            return pboard.setString(copied.plain, forType: .string)
         }
 
         override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
@@ -329,8 +357,8 @@
                 actions?.attach(images)
                 return true
             }
-            if let runs = PromptRun.decoded(pboard.data(forType: Self.runsType)) {
-                insert(runs)
+            if let copied = MessageText(copied: pboard.data(forType: Self.runsType)) {
+                insert(copied)
                 return true
             }
             return super.readSelection(from: pboard, type: .string)
