@@ -361,11 +361,7 @@
             _ = actions.press(KeyChord(.tab))
             #expect(model.overflows)
             let scroll = try #require(window.contentView.flatMap(Self.scroll))
-            for _ in 0..<60 {
-                model.press(.scroll(1))
-                await window.settle()
-            }
-            let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
+            let end = try await scrollToEnd(model, in: scroll, limit: 60)
             #expect(abs(scroll.contentView.bounds.minY - end) < 2, "\(scroll.contentView.bounds.minY) of \(end)")
         }
 
@@ -407,12 +403,35 @@
             #expect(model.overflows)
             #expect(
                 (scroll.documentView?.frame.width ?? .infinity) <= scroll.contentView.bounds.width, "nothing sideways")
-            for _ in 0..<(30 * files) {
-                model.press(.scroll(1))
-                await window.settle()
-            }
-            let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
+            let end = try await scrollToEnd(model, in: scroll, limit: 30 * files)
             #expect(end > CGFloat(800 * files) && abs(scroll.contentView.bounds.minY - end) < 2)
+        }
+
+        /// Animation is off. Wait for each key to move the viewport before the next; don't issue another
+        /// screenful of keys once it reaches the bottom. A missing document or a stuck scroll is a failure.
+        private func scrollToEnd(_ model: QuestionCardModel, in scroll: NSScrollView, limit: Int) async throws
+            -> CGFloat
+        {
+            let document = try #require(scroll.documentView)
+            func bottom() -> CGFloat { document.frame.height - scroll.contentView.bounds.height }
+            try #require(bottom() > scroll.contentView.bounds.minY + 2)
+            for _ in 0..<limit {
+                let before = scroll.contentView.bounds.minY
+                model.press(.scroll(1))
+                let deadline = ContinuousClock.now + .seconds(2)
+                var passes = 0
+                repeat {
+                    passes += 1
+                    try await Task.sleep(for: .milliseconds(5))
+                    scroll.window?.contentView?.layoutSubtreeIfNeeded()
+                } while scroll.contentView.bounds.minY <= before && (passes < 8 || ContinuousClock.now < deadline)
+                try #require(scroll.contentView.bounds.minY > before, "stuck at \(before) of \(bottom())")
+                // SwiftUI receives the new geometry after the clip view moves.
+                scroll.window?.contentView?.layoutSubtreeIfNeeded()
+                await Task.yield()
+                if abs(scroll.contentView.bounds.minY - bottom()) < 2 { break }
+            }
+            return bottom()
         }
 
         private final class Sized { var height: CGFloat = 0 }

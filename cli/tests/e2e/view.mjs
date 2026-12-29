@@ -1,12 +1,12 @@
 // End-to-end tests of the `view` protocol (native clients) against real pi with the faux extension.
 // Usage (in cli/): cargo build && node tests/e2e/view.mjs, or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
+import { runCases, startDaemon, withDaemon } from "./cases.mjs";
 import { asParts, liveSession, newSession, piton, pitonArgs, plainOf, testEnv, writeConfig } from "./config.mjs";
 import { answering, picking, said } from "./questions.mjs";
 
@@ -89,12 +89,54 @@ async function settled(c, project, options) {
     return key;
 }
 
+/// The user's first text part in each message, with the references the client would draw.
+const userParts = (c, key) => c.model(key).items.filter((item) => item.type === "user").map((item) => item.content[0]);
+
+async function referencedSession(c, project, title, composed, sent, references) {
+    const key = await settled(c, project, { title, prompt: composed });
+    await c.wait(() => c.model(key).items.some((item) => item.type === "run"), 20000);
+    assert.equal(c.model(key).items.filter((item) => item.type === "run").length, 1);
+    assert.deepEqual(userParts(c, key), [{ type: "text", text: sent, references }]);
+    const entry = (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+    const lines = readFileSync(entry.pi_file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const user = lines.find((line) => line.message?.role === "user");
+    assert.equal(user.message.content[0].text, sent, "pi has the whole message as text");
+    return key;
+}
+
+/// Keep a real streaming turn open while the user queues and edits the next message.
+async function queueReference(c, key, composed, sent, references) {
+    await c.req("session.send", { session: key, message_id: "slow", text: "slow 60" });
+    await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
+    await c.req("session.send", { session: key, message_id: "queued", text: composed, mode: "follow_up" });
+    const queue = () => c.model(key).state?.queue.messages ?? [];
+    await c.wait(() => queue().length === 1);
+    const [queued] = queue();
+    assert.deepEqual([queued.text, queued.references], [sent, references]);
+    return queued;
+}
+
+async function stopAndWait(c, key) {
+    await c.req("sessions.subscribe");
+    await c.req("session.stop", { session: key });
+    await c.wait((m) => m.type === "sessions" && m.sessions.some((s) => s.key === key && s.state === "stopped"), 20000);
+}
+
+/// A fresh client must reconstruct the whole reference from the persisted session, not a live snapshot.
+async function checkStoppedReference(ctx, c, key, sent, references) {
+    await stopAndWait(c, key);
+    const again = viewClient(ctx, "mac");
+    await again.req("session.watch", { session: key });
+    await again.wait(() => userParts(again, key).length > 0);
+    assert.deepEqual(userParts(again, key)[0], { type: "text", text: sent, references });
+    again.close();
+}
+
 /// `options.roots: false` leaves `roots` out of the config, as for a user who hasn't set any. The daemon's
 /// state folder is its socket's, and the sandbox closes it: it's apart from the projects and pi's agent folder, as a
 /// sandboxed launch (a title run, a new worker's Git) needs. pi's settings load the faux extension, so a title run (which
 /// loads only the model's provider extension) finds the faux model.
-function setup(options = {}) {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-view-")));
+function setup(dir, options = {}) {
     // Native apps start sessions only in checkouts under a root.
     const root = join(dir, "Projects");
     const ws = join(root, "ws");
@@ -123,17 +165,6 @@ function setup(options = {}) {
         },
     });
     return { dir, root, ws, state, socket, config, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40", ...(options.overlap ? { PITON_FAUX_OVERLAP: options.overlap } : {}) }) };
-}
-
-async function startDaemon(ctx) {
-    const d = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    d.stderr.on("data", (c) => (err += c));
-    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
-    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
-    d.exited = new Promise((r) => d.on("exit", (code) => r(code)));
-    d.err = () => err;
-    return d;
 }
 
 /// The dialogs `piton attach` in the workspace gets, and its answers to them: what pi.nvim does with a question.
@@ -1253,154 +1284,111 @@ const tests = {
     "a file referenced in a message: the agent gets its path, the conversation and an edited queue entry the reference": {
         setup: { queue: true },
         async run(ctx) {
-        const c = viewClient(ctx, "phone");
-        mkdirSync(join(ctx.ws, "src/auth"), { recursive: true });
-        writeFileSync(join(ctx.ws, "src/auth/login.rs"), "");
-        // Before a session runs there, its files are the source's.
-        const { files } = await c.req("files.list", { target: newSession(ctx.ws) });
-        assert.ok(files.includes("src/auth/login.rs"));
-        const reference = { kind: "file", path: "src/auth/login.rs" };
-        const composed = [{ text: "Fix " }, { reference }];
-        const written = "[file: src/auth/login.rs]";
-        const sent = `Fix ${written}`;
-        const references = [{ written, reference }];
+            const c = viewClient(ctx, "phone");
+            mkdirSync(join(ctx.ws, "src/auth"), { recursive: true });
+            writeFileSync(join(ctx.ws, "src/auth/login.rs"), "");
+            // Before a session runs there, its files are the source's.
+            const { files } = await c.req("files.list", { target: newSession(ctx.ws) });
+            assert.ok(files.includes("src/auth/login.rs"));
+            const reference = { kind: "file", path: "src/auth/login.rs" };
+            const composed = [{ text: "Fix " }, { reference }];
+            const written = "[file: src/auth/login.rs]";
+            const sent = `Fix ${written}`;
+            const references = [{ written, reference }];
 
-        const { session } = await c.req("session.create", { target: newSession(ctx.ws), text: composed, title: "refs" });
-        const key = session.key;
-        const entry = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
-        for (let i = 0; i < 400 && (await entry()).state !== "live"; i++) await sleep(50);
-        await c.req("session.watch", { session: key });
-        const users = () => c.model(key).items.filter((i) => i.type === "user").map((i) => i.content[0]);
-        const ran = () => c.model(key).items.filter((i) => i.type === "run").length;
-        await c.wait(() => users().length === 1 && ran() === 1, 20000);
-        assert.deepEqual(users()[0], { type: "text", text: sent, references });
-        assert.ok(readFileSync((await entry()).pi_file, "utf8").includes(sent), "pi has it as text");
+            const key = await referencedSession(c, ctx.ws, "refs", composed, sent, references);
+            const users = () => userParts(c, key);
 
-        // A draft keeps it, and so does a queued message opened in the box that had the draft.
-        const box = { kind: "session", session: key };
-        const saved = await c.req("draft.save", { draft: "box-refs", target: box, text: composed, at: Date.now() });
-        assert.deepEqual(saved.draft.text, composed);
-        await c.req("session.send", { session: key, message_id: "r-slow", text: "slow 60" });
-        await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
-        await c.req("session.send", { session: key, message_id: "r-queued", text: composed, mode: "follow_up" });
-        const queue = () => c.model(key).state?.queue.messages ?? [];
-        await c.wait(() => queue().length === 1);
-        assert.deepEqual([queue()[0].text, queue()[0].references], [sent, references]);
-        await c.req("draft.save", { draft: "box-refs", target: box, text: composed, at: Date.now() });
-        const opened = await c.req("queue.edit", { session: key, message: queue()[0].id, draft: "box-refs" });
-        assert.deepEqual(opened.draft.text, composed);
-        const edited = await c.req("session.send", { session: key, message_id: "r-edit", text: [{ reference }, { text: " first" }] });
-        assert.deepEqual(edited.draft.text, composed, "the box gets back what it had");
-        await c.wait(() => users().length === 3, 20000);
-        assert.deepEqual(users()[2], { type: "text", text: `${written} first`, references });
+            // A draft keeps it, and so does a queued message opened in the box that had the draft.
+            const box = { kind: "session", session: key };
+            const saved = await c.req("draft.save", { draft: "box-refs", target: box, text: composed, at: Date.now() });
+            assert.deepEqual(saved.draft.text, composed);
+            const queued = await queueReference(c, key, composed, sent, references);
+            await c.req("draft.save", { draft: "box-refs", target: box, text: composed, at: Date.now() });
+            const opened = await c.req("queue.edit", { session: key, message: queued.id, draft: "box-refs" });
+            assert.deepEqual(opened.draft.text, composed);
+            const edited = await c.req("session.send", { session: key, message_id: "r-edit", text: [{ reference }, { text: " first" }] });
+            assert.deepEqual(edited.draft.text, composed, "the box gets back what it had");
+            await c.wait(() => users().length === 3, 20000);
+            assert.deepEqual(users()[2], { type: "text", text: `${written} first`, references });
 
-        // Read back from pi's file.
-        await c.req("session.stop", { session: key });
-        const again = viewClient(ctx, "mac");
-        for (let i = 0; i < 400 && (await entry()).state !== "stopped"; i++) await sleep(50);
-        await again.req("session.watch", { session: key });
-        await again.wait(() => again.model(key).items.length > 0);
-        assert.deepEqual(again.model(key).items.find((i) => i.type === "user").content[0].references, references);
-        again.close();
-        c.close();
+            // Read back from pi's file.
+            await checkStoppedReference(ctx, c, key, sent, references);
+            c.close();
         },
     },
 
     "a session referenced in a message: the agent gets its address, and a deleted one is found nowhere": {
         setup: { queue: true },
         async run(ctx) {
-        const c = viewClient(ctx, "phone");
-        const other = await settled(c, ctx.ws);
-        await c.req("session.rename", { session: other, title: "Fix login" });
-        const key = await settled(c, ctx.ws);
-        const addresses = async (place) => (await c.req("agents.list", place)).agents.map((a) => a.address);
-        const agent = { kind: "session", session: other };
-        const own = { kind: "session", session: key };
-        const listed = (await c.req("agents.list", { session: key })).agents.find((a) => a.address.session === other);
-        assert.deepEqual([listed.name, listed.kind], ["Fix login", "thread"]);
-        assert.ok(!(await addresses({ session: key })).some((a) => a.session === key), "not the box's own");
-        const offered = await addresses({ target: newSession(ctx.ws) });
-        for (const address of [agent, own]) assert.ok(offered.some((a) => a.session === address.session));
-        const chat = offered.find((a) => a.kind === "chat");
-        assert.ok(!(await addresses({ chat: chat.chat })).some((a) => a.chat === chat.chat));
+            const c = viewClient(ctx, "phone");
+            const other = await settled(c, ctx.ws);
+            await c.req("session.rename", { session: other, title: "Fix login" });
+            const key = await settled(c, ctx.ws);
+            const addresses = async (place) => (await c.req("agents.list", place)).agents.map((a) => a.address);
+            const agent = { kind: "session", session: other };
+            const own = { kind: "session", session: key };
+            const listed = (await c.req("agents.list", { session: key })).agents.find((a) => a.address.session === other);
+            assert.deepEqual([listed.name, listed.kind], ["Fix login", "thread"]);
+            assert.ok(!(await addresses({ session: key })).some((a) => a.session === key), "not the box's own");
+            const offered = await addresses({ target: newSession(ctx.ws) });
+            for (const address of [agent, own]) assert.ok(offered.some((a) => a.session === address.session));
+            const chat = offered.find((a) => a.kind === "chat");
+            assert.ok(!(await addresses({ chat: chat.chat })).some((a) => a.chat === chat.chat));
 
-        const reference = { kind: "agent", agent, name: listed.name };
-        const composed = [{ text: "Ask " }, { reference }];
-        const written = `[agent: Fix login, session:${other}]`;
-        const references = [{ written, reference }];
-        const saved = await c.req("draft.save", { draft: "box-agents", target: own, text: composed, at: Date.now() });
-        assert.deepEqual(saved.draft.text, composed);
-        await c.req("session.send", { session: key, message_id: "a-slow", text: "slow 60" });
-        await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
-        await c.req("session.send", { session: key, message_id: "a-queued", text: composed, mode: "follow_up" });
-        const queue = () => c.model(key).state?.queue.messages ?? [];
-        await c.wait(() => queue().length === 1);
-        assert.deepEqual([queue()[0].text, queue()[0].references], [`Ask ${written}`, references]);
-        const opened = await c.req("queue.edit", { session: key, message: queue()[0].id, draft: "box-agents" });
-        assert.deepEqual(opened.draft.text, composed);
-        await c.req("session.send", { session: key, message_id: "a-edit", text: [...composed, { text: " now" }] });
-        const sent = () => c.model(key).items.filter((i) => i.type === "user").map((i) => i.content[0]).at(-1);
-        await c.wait(() => sent()?.text === `Ask ${written} now`, 20000);
-        assert.deepEqual(sent().references, references);
+            const reference = { kind: "agent", agent, name: listed.name };
+            const composed = [{ text: "Ask " }, { reference }];
+            const written = `[agent: Fix login, session:${other}]`;
+            const references = [{ written, reference }];
+            const saved = await c.req("draft.save", { draft: "box-agents", target: own, text: composed, at: Date.now() });
+            assert.deepEqual(saved.draft.text, composed);
+            const queued = await queueReference(c, key, composed, `Ask ${written}`, references);
+            const opened = await c.req("queue.edit", { session: key, message: queued.id, draft: "box-agents" });
+            assert.deepEqual(opened.draft.text, composed);
+            await c.req("session.send", { session: key, message_id: "a-edit", text: [...composed, { text: " now" }] });
+            await c.wait(() => userParts(c, key).length === 3, 20000);
+            assert.deepEqual(userParts(c, key)[2], { type: "text", text: `Ask ${written} now`, references });
 
-        assert.deepEqual((await c.req("agent.find", { agent })).found.place, { kind: "session" });
-        const stopped = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === other)?.state === "stopped";
-        await c.req("session.stop", { session: other });
-        for (let i = 0; i < 400 && !(await stopped()); i++) await sleep(50);
-        await c.req("session.delete", { session: other });
-        assert.equal((await c.req("agent.find", { agent })).found, null);
-        c.close();
+            assert.deepEqual((await c.req("agent.find", { agent })).found.place, { kind: "session" });
+            await stopAndWait(c, other);
+            await c.req("session.delete", { session: other });
+            assert.equal((await c.req("agent.find", { agent })).found, null);
+            assert.ok(!(await addresses({ session: key })).some((a) => a.session === other));
+            c.close();
         },
     },
 
     "a long paste: the agent gets it whole, and the conversation, an edited queue entry, and pi's file have it as one block": {
         setup: { queue: true },
         async run(ctx) {
-        const c = viewClient(ctx, "phone");
-        // It has a fence, a pasted block, and a file reference of its own.
-        const text = 'export function open(path: string): string {\n    return read(path)\n}\n// ```text pasted\n// [file: a.rs]\n// ```\n';
-        const content = { kind: "code", language: "typescript" };
-        const block = "````typescript pasted\n" + text + "\n````";
-        const sent = "Why?\n" + block + "\nThanks";
-        const references = [{ written: block, reference: { kind: "paste", text, content } }];
-        const composed = [{ text: "Why?" }, { reference: { kind: "paste", text } }, { text: "Thanks" }];
+            const c = viewClient(ctx, "phone");
+            // It has a fence, a pasted block, and a file reference of its own.
+            const text = 'export function open(path: string): string {\n    return read(path)\n}\n// ```text pasted\n// [file: a.rs]\n// ```\n';
+            const content = { kind: "code", language: "typescript" };
+            const block = "````typescript pasted\n" + text + "\n````";
+            const sent = "Why?\n" + block + "\nThanks";
+            const references = [{ written: block, reference: { kind: "paste", text, content } }];
+            const composed = [{ text: "Why?" }, { reference: { kind: "paste", text } }, { text: "Thanks" }];
 
-        const { session } = await c.req("session.create", { target: newSession(ctx.ws), text: composed, title: "pastes" });
-        const key = session.key;
-        const entry = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
-        for (let i = 0; i < 400 && (await entry()).state !== "live"; i++) await sleep(50);
-        await c.req("session.watch", { session: key });
-        const users = () => c.model(key).items.filter((i) => i.type === "user").map((i) => i.content[0]);
-        await c.wait(() => users().length === 1 && c.model(key).items.some((i) => i.type === "run"), 20000);
-        assert.deepEqual(users()[0], { type: "text", text: sent, references });
+            const key = await referencedSession(c, ctx.ws, "pastes", composed, sent, references);
+            const users = () => userParts(c, key);
 
-        const box = { kind: "session", session: key };
-        const saved = await c.req("draft.save", { draft: "box-paste", target: box, text: composed, at: Date.now() });
-        assert.deepEqual(saved.draft.text[1], { reference: { kind: "paste", text, content } });
-        const over = [{ reference: { kind: "paste", text: "a".repeat(256 * 1024) } }];
-        const refused = await c.reqRaw("draft.save", { draft: "box-paste", target: box, text: over, at: Date.now() });
-        assert.equal(refused.ok, false, "the limit counts it");
+            const box = { kind: "session", session: key };
+            const saved = await c.req("draft.save", { draft: "box-paste", target: box, text: composed, at: Date.now() });
+            assert.deepEqual(saved.draft.text, [{ text: "Why?" }, { reference: { kind: "paste", text, content } }, { text: "Thanks" }]);
+            const over = [{ reference: { kind: "paste", text: "a".repeat(256 * 1024) } }];
+            const refused = await c.reqRaw("draft.save", { draft: "box-paste", target: box, text: over, at: Date.now() });
+            assert.equal(refused.ok, false, "the limit counts it");
 
-        await c.req("session.send", { session: key, message_id: "p-slow", text: "slow 60" });
-        await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
-        await c.req("session.send", { session: key, message_id: "p-queued", text: composed, mode: "follow_up" });
-        const queue = () => c.model(key).state?.queue.messages ?? [];
-        await c.wait(() => queue().length === 1);
-        assert.deepEqual([queue()[0].text, queue()[0].references], [sent, references]);
-        const opened = await c.req("queue.edit", { session: key, message: queue()[0].id, draft: "box-paste" });
-        assert.deepEqual(opened.draft.text, [{ text: "Why?\n" }, { reference: { kind: "paste", text, content } }, { text: "\nThanks" }]);
-        await c.req("session.send", { session: key, message_id: "p-edit", text: opened.draft.text });
-        await c.wait(() => users().length === 3, 20000);
-        assert.deepEqual(users()[2], { type: "text", text: sent, references });
+            const queued = await queueReference(c, key, composed, sent, references);
+            const opened = await c.req("queue.edit", { session: key, message: queued.id, draft: "box-paste" });
+            assert.deepEqual(opened.draft.text, [{ text: "Why?\n" }, { reference: { kind: "paste", text, content } }, { text: "\nThanks" }]);
+            await c.req("session.send", { session: key, message_id: "p-edit", text: opened.draft.text });
+            await c.wait(() => users().length === 3, 20000);
+            assert.deepEqual(users()[2], { type: "text", text: sent, references });
 
-        await c.req("session.stop", { session: key });
-        const again = viewClient(ctx, "mac");
-        for (let i = 0; i < 400 && (await entry()).state !== "stopped"; i++) await sleep(50);
-        await again.req("session.watch", { session: key });
-        await again.wait(() => again.model(key).items.length > 0);
-        assert.deepEqual(again.model(key).items.find((i) => i.type === "user").content[0].references, references);
-        again.close();
-        c.close();
+            await checkStoppedReference(ctx, c, key, sent, references);
+            c.close();
         },
     },
 
@@ -1701,8 +1689,14 @@ const tests = {
         a.close();
         // Something happens while the client is away.
         const other = viewClient(ctx, "other");
+        await other.req("session.watch", { session: key });
         await other.req("session.send", { session: key, message_id: "m1", text: "while away" });
-        await sleep(1500);
+        await other.wait(() => {
+            // The new user item can arrive before the working state. Wait for this turn's reply and idle.
+            const { items, state } = other.model(key);
+            return state?.status === "idle" && items.some((item) =>
+                item.type === "assistant" && !item.streaming && item.content[0].text === "echo: while away");
+        }, 20000);
         const b = viewClient(ctx, "b");
         await b.req("session.watch", { session: key, from: { view, seq: lastSeq } });
         const catchUp = await b.wait((m) => m.type === "catch_up" && m.session === key);
@@ -3545,26 +3539,7 @@ const tests = {
     },
 };
 
-const only = process.argv.slice(2);
-let failed = 0;
-for (const [name, test] of Object.entries(tests)) {
-    if (only.length && !only.some((o) => name.includes(o))) continue;
-    // A test is a function, or `{ setup, run }` when it needs a different config.
+await runCases(tests, (test, dir) => {
     const { setup: options, run } = typeof test === "function" ? { run: test } : test;
-    const ctx = setup(options);
-    // A test that restarts the daemon replaces `ctx.daemon`.
-    ctx.daemon = await startDaemon(ctx);
-    const t = Date.now();
-    console.log(`run  ${name}`);
-    try {
-        await run(ctx);
-        console.log(`ok   ${name} (${Date.now() - t} ms)`);
-    } catch (e) {
-        failed++;
-        console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 25).join("\n     ")}\n     daemon: ${ctx.daemon.err().slice(-1500)}`);
-    } finally {
-        ctx.daemon.kill("SIGTERM");
-        await ctx.daemon.exited;
-    }
-}
-process.exit(failed ? 1 : 0);
+    return withDaemon(setup(dir, options), run);
+});

@@ -3,12 +3,13 @@
 // checks (writable fnox files, the keychain) are unit tests.
 // Usage (in cli/): cargo build && node tests/e2e/fnox.mjs [test-name...], or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
+import { statesOf } from "./questions.mjs";
+import { runCases, withDaemon } from "./cases.mjs";
 import { asParts, liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -18,8 +19,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /// `fnox`: the `[integrations.fnox]` table. `files`: the workspace's files, which steer the fake fnox. `project`: the global
 /// `config.toml`. `mise`: run mise for the workspace's environment (its `mise.toml` in `files`).
-function setup({ fnox = { enabled: true, command: [fakeFnox] }, files = {}, project = {}, mise = false } = {}) {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-fnox-")));
+function setup(dir, { fnox = { enabled: true, command: [fakeFnox] }, files = {}, project = {}, mise = false } = {}) {
     const projects = join(dir, "Projects");
     const ws = join(projects, "ws");
     const agent = join(dir, "agent");
@@ -49,17 +49,6 @@ function setup({ fnox = { enabled: true, command: [fakeFnox] }, files = {}, proj
     });
     delete env.PITON_WORKSPACE_MARKER;
     return { dir, ws, socket, env };
-}
-
-async function startDaemon(ctx) {
-    const d = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    d.stderr.on("data", (c) => (err += c));
-    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
-    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
-    d.exited = new Promise((r) => d.on("exit", (code) => r(code)));
-    d.err = () => err;
-    return d;
 }
 
 /// A view client (the apps' protocol): requests, replies, pushed lines, and the session model they build.
@@ -165,13 +154,21 @@ function agentLine(socket, token, request) {
     });
 }
 
-/// Runs the faux `env` tool in `session` and returns what pi's environment held.
 /// A live host session in `ctx.ws` through the creation route, its first prompt `prompt`, watched by `c`: its key.
 async function live(c, ctx, prompt = "env") {
     const session = await liveSession(c, ctx.ws, { prompt });
     assert.equal(session.state, "live", JSON.stringify(session));
     await c.req("session.watch", { session: session.key });
     return session.key;
+}
+
+/// The last assistant item precedes the daemon's transition to idle. Neither the item alone nor an earlier
+/// idle snapshot means a refresh can restart this session yet.
+async function idleSession(c, ctx) {
+    const key = await live(c, ctx, "hello");
+    await c.wait(() => c.items(key).some((i) => i.type === "assistant" && !i.streaming)
+        && statesOf(c, key).at(-1)?.status === "idle", 20000);
+    return key;
 }
 
 /// pi's environment, from the `env` tool the session's first prompt called.
@@ -266,8 +263,7 @@ const tests = {
         writeFileSync(join(ctx.dir, "fake-fnox-daemon"), "");
         const c = viewClient(ctx, "mac");
         await c.req("sessions.subscribe");
-        const key = await live(c, ctx, "hello");
-        await c.wait(() => c.items(key).some((i) => i.type === "assistant" && !i.streaming), 20000);
+        const key = await idleSession(c, ctx);
         const listing = await c.req("credentials.list");
         assert.equal(listing.state, "ready");
         assert.deepEqual(listing.secrets, [{ secret: "GITHUB_TOKEN", sessions: [key] }]);
@@ -326,8 +322,7 @@ const tests = {
     async "credentials: a restart whose launch fails is reported as failed"(ctx) {
         const c = viewClient(ctx, "mac");
         await c.req("sessions.subscribe");
-        const key = await live(c, ctx, "hello");
-        await c.wait(() => c.items(key).some((i) => i.type === "assistant" && !i.streaming), 20000);
+        const key = await idleSession(c, ctx);
         // fnox's config breaks after the session started: its relaunch is refused.
         writeFileSync(join(ctx.ws, "fake-fnox-broken"), "");
         const reply = await c.req("credentials.refresh", { secrets: { kind: "all" } });
@@ -404,8 +399,6 @@ const enabledButMissing = {
     },
 };
 
-const only = process.argv.slice(2);
-let failed = 0;
 const suites = [
     [tests, {}],
     [keychainExposed, { project: { sandbox: { filesystem: { "~/Library/Keychains": "read" } } } }],
@@ -415,25 +408,11 @@ const suites = [
     ],
     [enabledButMissing, { fnox: { enabled: true, command: ["piton-no-such-fnox"] } }],
 ];
+const cases = {};
 for (const [suite, options] of suites) {
-    for (const [name, fn] of Object.entries(suite)) {
-        if (only.length && !only.some((o) => name.includes(o))) continue;
-        const ctx = setup(options);
-        const daemon = await startDaemon(ctx);
-        const t = Date.now();
-        console.log(`run  ${name}`);
-        try {
-            await fn(ctx, daemon);
-            console.log(`ok   ${name} (${Date.now() - t} ms)`);
-        } catch (e) {
-            failed++;
-            console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 4).join("\n     ")}\n     daemon: ${daemon.err().slice(-800)}`);
-        } finally {
-            if (daemon.exitCode === null) {
-                daemon.kill("SIGTERM");
-                await daemon.exited;
-            }
-        }
+    for (const [name, run] of Object.entries(suite)) {
+        assert.ok(!Object.hasOwn(cases, name), `duplicate fnox case: ${name}`);
+        cases[name] = { run, options };
     }
 }
-process.exit(failed ? 1 : 0);
+await runCases(cases, ({ run, options }, dir) => withDaemon(setup(dir, options), run));

@@ -55,6 +55,7 @@ const LINES = [
 ];
 
 const { limit, idle, command } = parse(process.argv.slice(2));
+const start = performance.now();
 /// The tests that started and didn't finish, in the order they started.
 const unfinished = new Set();
 /// How many test processes' runs started and didn't finish (XCTest's suites each count).
@@ -107,6 +108,9 @@ child.on("exit", (code, signal) => {
     const exit = () => {
         if (ending) return;
         const status = code ?? 128 + constants.signals[signal];
+        if (command[1]?.startsWith("tests/e2e/")) {
+            console.log(`timed ${command[1]} (${Math.round(performance.now() - start)} ms)`);
+        }
         if (openRuns === 0) process.exit(status);
         console.error("\nbounded: a test process ended before its tests finished: a test may have ended it.");
         sayUnfinished();

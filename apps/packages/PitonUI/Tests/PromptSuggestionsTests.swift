@@ -105,23 +105,36 @@
 
             private static let queue = Reference.file(path: "src/queue.rs")
 
-            /// Types, and waits for the files that match.
-            private func search(_ string: String, _ box: Box, in text: PromptTextView, _ window: KeyWindow) async {
+            /// Ranking runs off the main actor. While it's underway the previous rows can still be shown.
+            private func search(
+                _ string: String, _ box: Box, in text: PromptTextView, _ window: KeyWindow, expecting rows: [String]
+            ) async {
                 await type(string, in: text, window)
-                for _ in 0..<100 where box.suggestions.content == .loading("Searching…") {
+                let deadline = ContinuousClock.now + .seconds(1)
+                while box.rows != rows && ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+                await window.settle()
+                #expect(box.rows == rows)
+            }
+
+            /// With no results, keep observing through the interval in which late rows might take the keys.
+            private func noMatch(_ string: String, _ box: Box, in text: PromptTextView, _ window: KeyWindow) async {
+                await type(string, in: text, window)
+                for _ in 0..<100 {
+                    guard case .loading? = box.suggestions.content else { break }
                     try? await Task.sleep(for: .milliseconds(5))
                 }
                 try? await Task.sleep(for: .milliseconds(50))
                 await window.settle()
+                #expect(box.suggestions.content == nil)
             }
 
             @Test func anAtListsTheFilesAndReturnPutsAChipInItsPlace() async throws {
                 let box = Box()
                 let (window, text) = try await showing(box)
-                await search("Fix @", box, in: text, window)
-                #expect(box.rows == ["> README.md", "queue.rs", "mod.rs"])
-                await search("que", box, in: text, window)
-                #expect(box.rows == ["> queue.rs"])
+                await search("Fix @", box, in: text, window, expecting: ["> README.md", "queue.rs", "mod.rs"])
+                await search("que", box, in: text, window, expecting: ["> queue.rs"])
                 #expect(await press(.return, box, window))
                 #expect(box.text == MessageText([.text("Fix "), .reference(Self.queue), .text(" ")]))
                 #expect(text.selectedRange().location == 6 && box.rows.isEmpty && box.sent == 0)
@@ -129,7 +142,7 @@
                 #expect(box.text == "Fix @que", "choosing is a step of its own")
                 text.undoManager?.redo()
                 // Another right after it.
-                await search("@mod", box, in: text, window)
+                await search("@mod", box, in: text, window, expecting: ["> mod.rs"])
                 #expect(await press(.tab, box, window))
                 #expect(box.text.plain == "Fix src/queue.rs src/session/mod.rs ")
             }
@@ -141,10 +154,10 @@
                     ListedAgent(address: .chat(4), kind: .parentChat, name: "Offline", state: .stopped),
                 ]
                 let (window, text) = try await showing(box)
-                await search("Ask @", box, in: text, window)
-                #expect(box.rows == ["> #12 Fix login", "README.md", "queue.rs", "mod.rs", "Offline"])
-                await search("login", box, in: text, window)
-                #expect(box.rows == ["> #12 Fix login"])
+                await search(
+                    "Ask @", box, in: text, window,
+                    expecting: ["> #12 Fix login", "README.md", "queue.rs", "mod.rs", "Offline"])
+                await search("login", box, in: text, window, expecting: ["> #12 Fix login"])
                 #expect(await press(.return, box, window))
                 let login = Reference.agent(.session(87), name: "#12 Fix login")
                 #expect(box.text == MessageText([.text("Ask "), .reference(login), .text(" ")]))
@@ -155,7 +168,7 @@
             @Test func aReturnBeforeTheRankingChoosesFromItsResult() async throws {
                 let box = Box()
                 let (window, text) = try await showing(box)
-                await search("@", box, in: text, window)
+                await search("@", box, in: text, window, expecting: ["> README.md", "queue.rs", "mod.rs"])
                 for character in "que" { text.insertText(String(character), replacementRange: text.selectedRange()) }
                 #expect(box.suggestions.press(KeyChord(.return)))
                 for _ in 0..<200 where box.text == "@que" { try? await Task.sleep(for: .milliseconds(5)) }
@@ -165,12 +178,11 @@
             @Test func anAddressOrNoMatchLeavesTheKeys() async throws {
                 let box = Box()
                 let (window, text) = try await showing(box)
-                await search("me@que", box, in: text, window)
+                await noMatch("me@que", box, in: text, window)
                 #expect(box.actions.activeOverlayKeys == nil)
-                await search(" @zzz", box, in: text, window)
-                #expect(box.suggestions.content == nil && box.actions.activeOverlayKeys == nil)
-                await search("z", box, in: text, window)
-                #expect(box.suggestions.content == nil)
+                await noMatch(" @zzz", box, in: text, window)
+                #expect(box.actions.activeOverlayKeys == nil)
+                await noMatch("z", box, in: text, window)
             }
 
             @Test func itCompletesInFrontOfAWrittenMessage() async throws {
