@@ -44,8 +44,7 @@ Only when the user says the Task is done:
 
 1. When the Task is working on a branch with no PR, ask to discard it, then call `discard_task_part`. It reports any commits it drops.
 2. Call `set_stage` with `shipped`. On `stop`, report the reason; else run its `next`.
-3. Run its `mutation`, then its `closeIssue` call when present, and run the `afterDone` report.
-4. Call `inspect_session_analysis`. When it returns `enabled`, read [session analysis](../session-analysis.md).
+3. Call `inspect_session_analysis`. When it returns `enabled`, read [session analysis](../session-analysis.md).
 
 ## Drop a part
 

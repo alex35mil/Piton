@@ -9,6 +9,9 @@ use super::{INTENT_HOLDS_MS, Lifecycle, TrackerItemStatus};
 /// How long after a publish the tracker is checked (ms). An automation that a push, a pull request, or a close sets off has
 /// had its turn by then.
 pub const CHECKED_AFTER_MS: u64 = INTENT_HOLDS_MS;
+/// How long after a publish a check still takes what it finds for an automation's doing (ms). One that comes later (the Mac
+/// slept, or the daemon was stopped) may find what someone did meanwhile.
+const AUTOMATIONS_WITHIN_MS: u64 = 5 * 60_000;
 
 /// Where an entity's Status stands with the tracker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,13 +76,13 @@ impl Publication {
             Publication::Published { .. } if same => Seen::Publication(Publication::Settled),
             Publication::Published {
                 attempt: Attempt::First,
-                ..
-            } => Seen::Publication(Publication::Owed {
+                at: written,
+            } if at < written.saturating_add(AUTOMATIONS_WITHIN_MS) => Seen::Publication(Publication::Owed {
                 attempt: Attempt::PutBack,
                 problem: None,
             }),
             Publication::Published {
-                attempt: Attempt::PutBack,
+                attempt: Attempt::First | Attempt::PutBack,
                 ..
             }
             | Publication::Settled => match status {
@@ -143,6 +146,24 @@ mod tests {
         assert_eq!(
             published(Attempt::PutBack).seen(&status(Lifecycle::Done), review, late),
             Seen::Finished(Finish::Shipped)
+        );
+    }
+
+    #[test]
+    fn a_check_that_comes_late_takes_what_it_finds_for_someone_s_decision() {
+        let published = Publication::Published {
+            at: 1_000,
+            attempt: Attempt::First,
+        };
+        let late = 1_000 + AUTOMATIONS_WITHIN_MS;
+        let review = Lifecycle::InReview;
+        assert_eq!(
+            published.seen(&status(Lifecycle::Canceled), review, late),
+            Seen::Finished(Finish::Canceled)
+        );
+        assert_eq!(
+            published.seen(&status(Lifecycle::Todo), review, late),
+            Seen::Publication(Publication::Settled)
         );
     }
 

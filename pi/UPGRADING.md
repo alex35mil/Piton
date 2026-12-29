@@ -1,5 +1,15 @@
 # Upgrading
 
+## Stage replaces Phase and the Status writes
+
+Piton's daemon keeps each Task's and Epic's stage and writes the tracker's Status from it, so update `piton`, the package, and the apps together, with no workflow session running.
+
+- **Tools:** `set_stage` replaces `set_activity` and `prepare_lifecycle_mutation`. `start_task`, `start_epic`, `submit_task`, `ship_task`, and `reopen_task_in_parts` return no Status write. `publish_plan` leaves the work in Planning.
+- **Permissions:** if your settings name workflow tools, allow `set_stage` for the task and epic skills.
+- **Token:** the daemon writes Status with the token of the tracker's MCP server, which must be allowed to change Project items (GitHub) or issues and Projects (Linear).
+
+No `.piton` artifact or settings migration is needed.
+
 ## Skills as commands
 
 `/<skill> <text>` and `/skill:<name> <text>` now reach the agent as your text and "Use the <name> skill.", with the message's images; the skill's own text no longer goes into the message. The workflows' `/task`, `/epic`, `/pr`, `/project-setup`, `/backlog`, and `/todo` work this way instead of as registered commands, which pi gives no images. An extension command or prompt template of a skill's name wins for `/<name>`; `/skill:<name>` always means the skill.

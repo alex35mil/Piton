@@ -347,8 +347,19 @@ impl Tx<'_> {
             Keeping::Changed(new) => {
                 let before = self.lifecycle(entity)?;
                 write(&new)?;
-                self.log(&subject, &change(new.value), new.source, new.at)?;
-                self.pull_request_moved(entity, repository, number)?;
+                let change = change(new.value);
+                self.log(&subject, &change, new.source, new.at)?;
+                match change {
+                    // The merge itself, never its checks later: the work may have been reopened since.
+                    Change::PullState {
+                        state: PullState::Merged,
+                    } => self.pull_request_merged(entity, repository, number)?,
+                    Change::PullState {
+                        state: PullState::Open | PullState::Draft | PullState::Closed,
+                    }
+                    | Change::Checks { .. }
+                    | Change::Status { .. } => {}
+                }
                 self.followed(entity, before)?;
                 None
             }
@@ -595,18 +606,14 @@ impl Tx<'_> {
         })
     }
 
-    /// An entity's pull request changed state: one that merged with the whole work (a whole Task's, a parent's umbrella
-    /// branch's) ships it, whoever merged it. A merged part doesn't: more may follow.
-    fn pull_request_moved(&self, entity: i64, repository: &Repository, number: u64) -> Result<()> {
+    /// An entity's pull request merged: one with the whole work (a whole Task's, a parent's umbrella branch's) ships it, whoever
+    /// merged it. A part doesn't: more may follow.
+    fn pull_request_merged(&self, entity: i64, repository: &Repository, number: u64) -> Result<()> {
         let Some(latest) = self.latest_pull_request(entity)? else {
             return Ok(());
         };
-        let merged = match latest.state.map(|kept| kept.value) {
-            Some(PullState::Merged) => true,
-            Some(PullState::Open | PullState::Draft | PullState::Closed) | None => false,
-        };
         let whole = latest.part.is_none() && latest.number == number && latest.repository == *repository;
-        if merged && whole && self.workflow_entity_by_id(entity)?.stage.is_some() {
+        if whole && self.workflow_entity_by_id(entity)?.stage.is_some() {
             self.move_stage(entity, StageEvent::Shipped)?;
         }
         Ok(())
@@ -3323,13 +3330,15 @@ mod tests {
                     Stage::Ready { .. }
                 )),
             }
-            // Work that's reopened stays open: only the merge itself ships it.
+            // Work that's reopened stays open: only the merge itself ships it, not its checks read later.
             state
                 .move_stage(source, &facts.directory, StageEvent::Implementing)
                 .unwrap();
-            state
-                .read_pull_requests(&repository, [(number, PullState::Merged, None)], 5)
-                .unwrap();
+            for (checks, at) in [(None, 5), (Some(Checks::Passing), 6)] {
+                state
+                    .read_pull_requests(&repository, [(number, PullState::Merged, checks)], at)
+                    .unwrap();
+            }
             assert_eq!(state.session_stage(session).unwrap().unwrap().0, Stage::Implementing);
         }
     }

@@ -370,7 +370,7 @@ export async function recordClosedPart(
         partComment: comment,
         ...reported,
         plan: partsPlanStep(roles, recorded.status),
-        next: "Post partComment when it's post (a workflow publication, sent without approval) and report an unposted one, then follow plan. Then ask the user: another part, or is the Task done? 'More' runs start_next_task_part; 'done' sets Done with prepare_lifecycle_mutation.",
+        next: "Post partComment when it's post (a workflow publication, sent without approval) and report an unposted one, then follow plan. Then ask the user: another part, or is the Task done? 'More' runs start_next_task_part; 'done' calls set_stage with shipped and runs its next.",
     }
 }
 
