@@ -926,7 +926,7 @@ The `view` protocol's requests:
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
 - `chat.set_gates {chat, gates}` → the chat's view: a parent's chat's gates from now on ("Gates"), kept until the user
   changes them; its sessions read them. A parent's chat's entry and `chat.open` carry its gates (its own, else the
-  configured defaults). The Assistant's and a project's chat drive no work of their own, so they have none: no `gates` in
+  configured defaults with `ship` waiting). The Assistant's and a project's chat drive no work of their own, so they have none: no `gates` in
   their entry, `chat.set_gates` refused (`no_gates`), and their session follows the configured defaults.
 - `chat.choose {chat, models}` → the chat's view. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
   its chain) is `{kind: "own", choice}`, a whole choice as `session.choose`'s, kept until the user changes it, or
@@ -1041,7 +1041,8 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   converts its Task into one, or records its Task as a parent Task (its accepted plan lists subtasks). It's the session
   whose workflow tool recorded it (`workflow_entity_started` or `_changed`), never another one with the item. The
   session's owner is the chat, its pi file the chain's first link, and the models it runs with and its gates the chat's
-  own (gates the user already set for the chat stay). Its worker is the parent's from then on, whatever it was made for
+  own (gates the user already set for the chat stay; the session's `ship` doesn't come along, since it wasn't chosen for
+  the parent: it waits). Its worker is the parent's from then on, whatever it was made for
   (its `workers` row's item), so deleting it retires the chat. It leaves the session list, and the group shows the
   chat. pi decides whether it's a chat's session at load, so it restarts on its file
   (`StopReason::Restart`) once the session is idle, waiting up to 30 minutes for a run to end; a stopped session
@@ -1086,7 +1087,9 @@ no agent request chooses it. The Assistant has no project and gets no tool (`not
 - **Created** through the route as `Caller::Agent {starter}`: the project is the starter's project (no roots check),
   the session is standalone and listed, `started_by: chat {chat}` or `session {session}`, and its gates are the
   starter's choice, not bounded by its own. An Epic's or a parent Task's item starts its own chat (`start_in_parent_chat`), which, when it has no
-  session yet, takes the chosen gates as its own and the chosen models for its first session. Nothing takes focus:
+  session yet, takes the chosen gates as its own and the chosen models for its first session. A gate the user didn't name
+  stays as the chat has it, else it's the project's default, with `ship` waiting; a chat already in use keeps its gates,
+  and the question shows those (`parent_gates`). Nothing takes focus:
   the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports to the user. Only a parent's
   chat is a parent of what it starts; a session started by the project's chat or by another session has none, and its
   starter hears only that it couldn't start ("Failed starts" above).
@@ -1319,12 +1322,16 @@ user there) or `false` (goes on without asking), as the plan gate label marks an
   project's defaults.
 - **Changed only by the user.** `session.set_gates` from the apps. A parent's chat keeps its own (`Chat.gates`, saved
   apart from its chain so no chain save undoes a change); none follows the configured defaults until `chat.set_gates`.
+  A parent's `ship` is whether it completes without asking once all its Tasks are closed, its umbrella merge included,
+  and no default turns it off (`Gates::for_parent`): it waits until the user turns it off in that parent's chat, or names
+  it when asking an agent to start the parent.
   A chat's internal session reads its chat's (the Assistant's and a project's, the configured defaults). Nothing on the agent channel changes them: a session's agent can't raise its own.
   What a chat gives the sessions it starts is the starter's choice, not bounded by the chat's own (#731).
 - **Read by the workflow** through `facts.gates`, live. The pi package's gate decision (`integrations/gate.ts`) takes
   them with the item's label: a plan whose issue carries the plan gate label waits whatever the session says, otherwise
   the session's mode decides (`inspect_gate`, `inspect_delivery_gate`, and the replies of `start_task`,
-  `publish_plan`, and `submit_task`). Each passed gate is recorded on the entity with who passed it: `user`, or
+  `publish_plan`, and `submit_task`). A parent's `ship` follows the session's gates only in that parent's own chat (the
+  facts' `owner`); any other session's weren't chosen for it, so there it waits. Each passed gate is recorded on the entity with who passed it: `user`, or
   `session` when the session's gate didn't wait (`approvals`).
 - **Not gates:** a parent's Task list acceptance, conflict resolution (the agent asks only when it needs a decision),
   questions that need the user's input, and every message to people.
@@ -2718,7 +2725,8 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   (`session::SentBy`), and a message from the user makes the run theirs.
 - **Why it needs the user** (`user_request` on `agent.sock`, `session/user_request.rs`): the agent says so with `request_user
   {reason, headline, context?}` (`decision`, `approval`, `blocked`, `review`), and the workflow where the work waits: a
-  Task's plan, submit, and ship gates, and a parent's plan once its review ends. A session has one, the last said. It's
+  Task's plan, submit, and ship gates, a parent's plan once its review ends, and a parent whose Tasks are all closed,
+  ready to complete. A session has one, the last said. It's
   told when the run settles, and goes when the user sends something, when the run goes on into another, or when the
   workflow passes the gate in the same run ("ship it" submits and ships). It asks nothing, waits for nothing, and
   approves nothing. A question that a few concrete answers settle at once is the `ask` tool's ("Forms" under "The channel

@@ -59,7 +59,7 @@ An unsubmitted Task stops here: the merge stays local, and [submission](./submis
    - **Record it.** Call `prepare_merge_resolution_comment` with the summary and run its returned `mutation` unchanged.
    - **In Review.** Return native Status to In Review with `prepare_lifecycle_mutation` and clear native Phase when configured ([Phase](../phase.md#fresh-native-facts)).
 
-Merging the new head follows the `ship` gate: `inspect_delivery_gate` with `ship`. When the comment's outcome is uncertain, read the PR's comments for its marker before retrying.
+Merging a Task's new head follows the `ship` gate: `inspect_delivery_gate` with `ship`. A parent's completion is already approved: ship its new head without checking again. When the comment's outcome is uncertain, read the PR's comments for its marker before retrying.
 
 ## Merge the base into an umbrella branch
 

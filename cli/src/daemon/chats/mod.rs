@@ -49,8 +49,8 @@ pub struct ChatView {
     pub session: Option<SessionEntry>,
     pub settings: Settings,
     pub memory: MemorySize,
-    /// A parent's chat's gates: which wait for the user in the work it drives (the ones the user chose, else the
-    /// configured defaults). None for the Assistant's and a project's chat.
+    /// A parent's chat's gates: which wait for the user in the parent's own work (the ones the user chose, else what a
+    /// parent takes from the configured defaults). None for the Assistant's and a project's chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gates: Option<Gates>,
     /// The models its sessions run with: its own or the configured default, and what that default is now.
@@ -90,10 +90,10 @@ impl ChatDefaults {
     }
 }
 
-/// A parent's chat's gates: its own, else the `default`. The other chats have none.
-fn gates_over(chat: &Chat, default: impl FnOnce() -> Gates) -> Option<Gates> {
+/// A parent's chat's gates: its own, else what a parent takes from the configured `default`. The other chats have none.
+pub(in crate::daemon) fn gates_over(chat: &Chat, default: impl FnOnce() -> Gates) -> Option<Gates> {
     match chat.scope {
-        ChatScope::Parent { .. } => Some(chat.gates.unwrap_or_else(default)),
+        ChatScope::Parent { .. } => Some(chat.gates.unwrap_or_else(|| default().for_parent())),
         ChatScope::App | ChatScope::Project { .. } => None,
     }
 }
@@ -278,8 +278,8 @@ impl Daemon {
         scope.settings(&table)
     }
 
-    /// The gates a parent's chat drives its work with: the ones the user chose, else the defaults its scope's
-    /// configuration gives. None for the Assistant's and a project's chat: they drive no work of their own, so they have no
+    /// The gates of a parent's own work: the ones the user chose in its chat, else what a parent takes from the defaults
+    /// its scope's configuration gives (`Gates::for_parent`). None for the Assistant's and a project's chat: they drive no work of their own, so they have no
     /// gates to choose (their session follows the configured defaults, `chat_session_gates`).
     fn chat_gates(&self, chat: &Chat) -> Option<Gates> {
         gates_over(chat, || self.default_gates(&chat.scope))

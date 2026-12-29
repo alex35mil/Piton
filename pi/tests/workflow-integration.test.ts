@@ -41,7 +41,8 @@ const renderEntityProviderBody = (ctx: { cwd: string }, input: Parameters<typeof
 
 import { verifyMarkdownProjection } from "../workflows/extensions/integrations/publication/projection.ts"
 import { initializeEntity, initializeLocalTask } from "../workflows/extensions/init/entity.ts"
-import { relations, setSessionGates } from "../extensions/__lib/agent.ts"
+import { DEFAULT_GATES, type FactOwner, gateFactsOf, relations, setSessionGates } from "../extensions/__lib/agent.ts"
+import { deliveryWait } from "../workflows/extensions/integrations/gate.ts"
 import { setNewsReporter } from "../workflows/extensions/__lib/user-news.ts"
 import { setWaitReporter, type UserWait } from "../workflows/extensions/__lib/user-wait.ts"
 import { type EntityStatus, readEntityStatus, startEntity } from "../workflows/extensions/__lib/entity.ts"
@@ -1656,6 +1657,16 @@ describe("workflow integration configuration", () => {
         }
     })
 
+    it("names the parent a session's gates belong to only in that parent's chat", () => {
+        const parentOf = (owner: FactOwner) => gateFactsOf({ gates: DEFAULT_GATES, owner }).parent
+        const item = { id: "github:alex/example#7", title: "Rollout" }
+        assert.equal(parentOf({ kind: "chat", chat: 1, scope: { kind: "parent", source: "/r", item } }), item.id)
+        assert.equal(parentOf({ kind: "chat", chat: 1, scope: { kind: "project", source: "/r" } }), undefined)
+        assert.equal(parentOf({ kind: "chat", chat: 1, scope: { kind: "app" } }), undefined)
+        assert.equal(parentOf({ kind: "thread", chat: 1, source: "/r" }), undefined)
+        assert.equal(parentOf({ kind: "standalone" }), undefined)
+    })
+
     it("decides submitting and shipping from the session's gates, for a Task and a parent", async () => {
         const cwd = temporaryProject()
         try {
@@ -1696,22 +1707,36 @@ describe("workflow integration configuration", () => {
                 ).details
             const waits: (UserWait | undefined)[] = []
             setWaitReporter(async (wait) => void waits.push(wait))
-            // Today's behavior: both wait, and the user hears it.
+            const item = "github:alex/example#7"
+            // Today's behavior: both wait, and the user hears it: a parent's ship is its completion.
+            setSessionGates({ plan: false, submit: true, ship: true }, item)
             for (const dir of [work, epic])
                 for (const gate of ["submit", "ship"] as const)
                     assert.deepEqual(await inspect(dir, gate), { gate: "awaitApproval", by: "session" })
-            assert.deepEqual(waits.splice(0), ["submit", "ship", "submit", "ship"])
+            assert.deepEqual(waits.splice(0), ["submit", "ship", "submit", "complete"])
             // "Ship on your own": each gate follows its own mode.
-            setSessionGates({ plan: false, submit: false, ship: true })
+            setSessionGates({ plan: false, submit: false, ship: true }, item)
             for (const dir of [work, epic]) {
                 assert.deepEqual(await inspect(dir, "submit"), { gate: "continue", by: "session" })
                 assert.deepEqual(await inspect(dir, "ship"), { gate: "awaitApproval", by: "session" })
             }
-            setSessionGates({ plan: false, submit: false, ship: false })
+            setSessionGates({ plan: false, submit: false, ship: false }, item)
             waits.length = 0
             for (const dir of [work, epic])
                 assert.deepEqual(await inspect(dir, "ship"), { gate: "continue", by: "session" })
             assert.deepEqual(waits, [], "a gate that doesn't wait says nothing")
+            // Only the parent's own chat turns its ship off: a session's gates, or another parent's, don't.
+            for (const parent of [undefined, "github:alex/example#8"] as const) {
+                setSessionGates({ plan: false, submit: false, ship: false }, parent)
+                assert.deepEqual(await inspect(epic, "ship"), { gate: "awaitApproval", by: "parent" })
+                assert.deepEqual(await inspect(epic, "submit"), { gate: "continue", by: "session" })
+                assert.deepEqual(await inspect(work, "ship"), { gate: "continue", by: "session" })
+            }
+            assert.deepEqual(waits.splice(0), ["complete", "complete"])
+            // With an umbrella branch, completing it merges.
+            const status = await readEntityStatus(path.resolve(cwd, epic))
+            if (status.entity !== "epic") assert.fail("not an Epic")
+            assert.equal(deliveryWait({ ...status, umbrella: { name: "7-epic" } }, "ship"), "completeUmbrella")
         } finally {
             setSessionGates(undefined)
             setWaitReporter(undefined)

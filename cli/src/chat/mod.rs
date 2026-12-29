@@ -282,7 +282,8 @@ pub struct Chat {
     /// relations don't record yet, whose record decides once there is one. None for the Assistant's and a project's chat,
     /// and for a parent's chat saved from its record. Saved apart from the rest (`State::set_chat_parent_kind`).
     pub parent_kind: Option<ParentKind>,
-    /// The gates the user set for it; none while it follows the configured defaults. Saved apart from the rest
+    /// Its own gates: the ones the user set, or it was started with; none while it follows the configured defaults (but
+    /// their ship, `Gates::for_parent`). Saved apart from the rest
     /// (`State::set_chat_gates`), so a save of the chain never undoes the user's change.
     pub gates: Option<crate::session::gates::Gates>,
     /// The models its sessions run with: the configured default, or its own, kept across its sessions (a rotation's, a
@@ -313,6 +314,11 @@ pub enum ChainChange {
 }
 
 impl Chat {
+    /// Whether it has been used: it has a session, or a conversation. Listed or opened alone, it hasn't.
+    pub fn used(&self) -> bool {
+        self.session.is_some() || !self.chain.is_empty()
+    }
+
     /// The current link: the last one, while it isn't closed.
     pub fn current(&self) -> Option<&ChainLink> {
         self.chain.last().filter(|link| link.ended_at.is_none())

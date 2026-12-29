@@ -21,7 +21,7 @@ Phase is optional: a GitHub Project field, or Linear label groups, chosen at [se
 | Confirmed completion or cancellation | Done, Canceled | absent |
 
 - A direct-path Task goes from Planning straight to Execution once it chose the path.
-- An Epic stays in Planning until the user accepts it, then moves to Execution; its explicit completion goes from In Progress straight to Done. A Task whose plan [waits for approval](./planning.md#plan-approval) also stays in Planning.
+- An Epic stays in Planning until the user accepts it, then moves to Execution; its [completion](./plan-tasks.md#completing-a-parent) without an umbrella branch goes from In Progress straight to Done. A Task whose plan [waits for approval](./planning.md#plan-approval) also stays in Planning.
 - **In Review** starts only after real submission: a created or recovered reviewable PR, or published revisions. A local commit is not submission.
 - **A failed Phase write** is reported in one line, and work continues; the next change or resume reconciles it.
 - Provider automation can change Status, such as GitHub moving pushed work back to In Progress. Don't configure automation or infer Phase from Status.
