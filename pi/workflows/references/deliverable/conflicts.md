@@ -24,16 +24,16 @@ The branch takes one ordinary merge commit of the target. History isn't rewritte
 ## Plan the resolution
 
 1. **Learn why the target changed.** List the target commits that touch a conflicting file: `git log <branch>..origin/<target> -- <files>`. For each, read its PR, the linked issues, the published plan, and any merge-resolution comments, following the [MCP boundary](../core.md#mcp-boundary).
-2. **Check scope.** When resolving would change planned behavior, ask the user first; their answer is a [chat decision](../planning.md#changing-a-plan).
+2. **Ask only for a decision:** when resolving would change planned behavior, or both sides can't be kept and nothing recorded says which one wins. The user's answer is a [chat decision](../planning.md#changing-a-plan).
 3. **Plan.** Call `set_activity` with `implementing` once, which also returns a submitted Task to In Progress. Write a plain-words resolution plan:
    - each conflicting file, what each side changed, and how each conflict is kept or combined;
    - a **Target changes to keep** section: for each of those commits, its SHA and PR, the fix or behavior that must survive, and how the resolution keeps it. A commit without a PR is described from its diff and message.
 4. **Review the plan.** Call the review tool with `phase: "conflict-plan"` and the plan as `resolution`. Follow [review](../review.md) until it approves; the merge review requires an approved resolution plan.
-5. **Present** the reviewed plan in chat; no file is written. Accepting it authorizes only the local merge commit.
+5. **Report** the reviewed resolution in one line and go on in the same run. The approved review allows the local merge commit; don't ask the user to accept it.
 
 ## Resolve
 
-When the resolution is part of shipping, call `take_merge_turn` first, since presenting the plan passed the turn on. On `waiting`, end the run. With the turn, fetch the target. When it moved since the approved plan, review the plan again with `conflict-plan` before merging: the merge review accepts only that round's target. An unchanged resolution keeps the user's acceptance; present a changed one.
+When the resolution is part of shipping, call `take_merge_turn` first; it changes nothing when this run already has the turn. On `waiting`, end the run. With the turn, fetch the target. When it moved since the approved plan, review the plan again with `conflict-plan` before merging: the merge review accepts only that round's target. The user's earlier decisions still hold; ask only when the new target needs another one.
 
 1. **Merge** on the branch: `git merge --no-ff --no-commit origin/<target>`. Git stops before committing, even when it or rerere resolves everything.
 2. **Apply** the approved resolution and stage only the conflicted paths.
@@ -46,7 +46,7 @@ When the resolution needs a different approach than the approved plan, run `git 
 
 1. Call the review tool with `phase: "conflict-merge"` and the checks run in Resolve step 3, each with its result, as `checks`. It reviews the merge commit's `git show --remerge-diff` against the newest approved resolution plan.
 2. Amend the unpushed merge commit for corrections within the approved plan. Rerun verification and the merge review after each one.
-3. A correction outside the approved plan goes back to planning. Approving the revised plan also approves `git reset --keep <first-parent>` on the unpushed branch, then the merge runs again.
+3. A correction outside the approved plan goes back to planning. Once the revised plan's review approves, run `git reset --keep <first-parent>` on the unpushed branch, then merge again.
 4. A change that doesn't touch the resolution, such as a reviewer's suggestion elsewhere, may be its own commit after the merge review approves. Verify it; it needs no merge review. Name it in the push summary.
 
 ## Push and record
