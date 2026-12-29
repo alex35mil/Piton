@@ -1126,6 +1126,80 @@ export function updateSource(session: SessionChannel, branch: string, signal?: A
     )
 }
 
+// The merge queue (`cli/src/agent/merge_queue.rs`): agents that ship into the same branch take turns.
+
+/** The workflow tool that asks for the turn: the one the notice names once it's offered. */
+export type MergeTurnAskedBy = "submit_task" | "ship_task" | "prepare_integration_merge" | "take_merge_turn"
+
+export interface MergeTurnRequest {
+    /** The workflow entity's directory, absolute. */
+    directory: string
+    /** `<owner>/<repo>` on the forge. */
+    repository: string
+    /** The branch it merges into. */
+    target: string
+    asked_by: MergeTurnAskedBy
+}
+
+/** The turn, or how many are ahead and the agent that has it. */
+export type MergeTurn = { state: "yours" } | { state: "waiting"; ahead: number; first: string }
+
+type MergeTurnLine =
+    | { type: "merge_turn_yours" }
+    | { type: "merge_turn_waiting"; ahead: number; first: string }
+    | { type: "merge_queue_left"; was: boolean }
+    | { type: "merge_turn_failed"; message: string }
+    | { type: "ended" }
+
+/** Asks for the turn to merge: joins the line for the target, or keeps the place it has. */
+export function askMergeTurn(
+    session: SessionChannel,
+    request: MergeTurnRequest,
+    signal?: AbortSignal,
+): Promise<MergeTurn> {
+    return send<MergeTurnLine, MergeTurn>(
+        session,
+        { type: "merge_turn", op: { kind: "ask", ...request } },
+        (line) => {
+            switch (line.type) {
+                case "merge_turn_yours":
+                    return { done: { state: "yours" } }
+                case "merge_turn_waiting":
+                    return { done: { state: "waiting", ahead: line.ahead, first: line.first } }
+                case "merge_queue_left":
+                    throw new Error("piton's daemon answered another request")
+                case "merge_turn_failed":
+                    throw new Error(`the merge queue: ${line.message}`)
+                case "ended":
+                    throw new Error("the session ended")
+            }
+        },
+        signal,
+    )
+}
+
+/** The entity at `directory` merged, or doesn't ship after all: it leaves the line. Whether it was in one. */
+export function leaveMergeQueue(session: SessionChannel, directory: string, signal?: AbortSignal): Promise<boolean> {
+    return send<MergeTurnLine, boolean>(
+        session,
+        { type: "merge_turn", op: { kind: "leave", directory } },
+        (line) => {
+            switch (line.type) {
+                case "merge_queue_left":
+                    return { done: line.was }
+                case "merge_turn_yours":
+                case "merge_turn_waiting":
+                    throw new Error("piton's daemon answered another request")
+                case "merge_turn_failed":
+                    throw new Error(`the merge queue: ${line.message}`)
+                case "ended":
+                    throw new Error("the session ended")
+            }
+        },
+        signal,
+    )
+}
+
 // Sessions a chat's agent starts for the user (`cli/src/agent/session_starts.rs`): the daemon resolves the work and
 // its settings, checks the chat's limit, and asks the user as `[sessions.permissions] start_session` says.
 

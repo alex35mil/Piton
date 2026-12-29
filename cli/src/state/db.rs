@@ -173,6 +173,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
     "DELETE FROM app_runs; DELETE FROM app_run_host_answers;",
     // 32: a draft's text is its parts (JSON `session::message_text::MessageText`), so it can have references.
     "UPDATE drafts SET text = CASE text WHEN '' THEN '[]' ELSE json_array(json_object('text', text)) END;",
+    // 33: the merge queues (`state/merge_queue.rs`): for each branch agents ship into, who's in line, in order (JSON
+    // `merge_queue::Queue`).
+    "CREATE TABLE merge_queues (repository TEXT NOT NULL, branch TEXT NOT NULL, entries TEXT NOT NULL, \
+     PRIMARY KEY (repository, branch));",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

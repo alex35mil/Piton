@@ -184,8 +184,8 @@ impl Daemon {
         let set_up = source.join(crate::config::PITON_DIR).is_dir();
         let workflows = match (resolved.workflows, set_up) {
             (Ok(crate::config::Workflows::Off { .. }), _) => WorkflowsState::Off,
-            (Ok(crate::config::Workflows::On), false) => WorkflowsState::NotSetUp,
-            (Ok(crate::config::Workflows::On), true) => WorkflowsState::Ready,
+            (Ok(crate::config::Workflows::On { .. }), false) => WorkflowsState::NotSetUp,
+            (Ok(crate::config::Workflows::On { .. }), true) => WorkflowsState::Ready,
             (Err(e), _) => return Err(RouteError::Project { message: e.to_string() }),
         };
         let role_on = |on: bool| match on {

@@ -13,7 +13,9 @@ every new file.
   requests, kept state), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
   and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
-  the loop limit, and a child's events), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
+  the loop limit, and a child's events), `merge_queue` (agents that ship into the same branch take turns: who's in line and
+  who has the turn; `daemon/merge_queue.rs` the operations and the notice, `agent/merge_queue.rs` the request,
+  `state/merge_queue.rs` the table), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
   starts with, in `cli/seeds/`), `processes` (what a command or a pi started: its tree of processes, their memory, stopping
   them, and the ones that wouldn't end; `daemon/processes.rs` follows them and tells the user, `agent/processes.rs` is the
   agent's stop, `state/processes.rs` the table), `app_runs` (a project's app running from one checkout: its state machine, the

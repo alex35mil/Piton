@@ -1320,6 +1320,32 @@ threads are no one's parent.
   cards after the queue, marked "waiting" until pi is handed them, then "arriving" (or "waits for you" while held); the
   delivered item replaces them, above any follow-up still waiting when it went between turns.
 
+### The merge queue
+
+Agents that ship into the same branch take turns (`merge_queue/`, `daemon/merge_queue.rs`, `agent/merge_queue.rs`,
+`state/merge_queue.rs`, the workflows' `__lib/merge-turn.ts`). Without it, each took the target in and ran its checks
+while the others could still merge, so every merge made all the other runs useless (#1049).
+
+- **One line per target:** a forge repository and a branch, across every session of the daemon. An entry is a workflow
+  entity (its source and directory) with the agent that ships it (a `Recipient`), in the order they asked, and is
+  `waiting`, `offered {at}`, or `holding`. Only the first is ever offered the turn or holds it, and every change goes
+  through `Queue`'s operations. `merge_queues` (migration 33) keeps each line as one JSON value.
+- **On the channel:** `merge_turn {op}`, pi's process only. `{kind: "ask", directory, repository, target, asked_by}`
+  joins the line or keeps the place in it, and answers `{type: "merge_turn_yours"}` or `{type: "merge_turn_waiting",
+  ahead, first}`; `{kind: "leave", directory}` answers `{type: "merge_queue_left", was}`; a failure is
+  `{type: "merge_turn_failed", message}`, and then nothing merges.
+- **The turn comes before the check.** The shipping steps ask for it before they look at the target, and a waiting agent
+  ends its run instead of holding a tool call open: a session can wait for hours, and it isn't working meanwhile.
+- **Waking the next:** the first in line is offered the turn with a notice from "Merge queue" (sender `merge_queue`, kind
+  `merge_turn`, shown as any notice), delivered and woken for as every message is. It names the tool to call again.
+- **The turn passes on** when the entity merged or left, when its agent's run ended or its pi did, and when an offer
+  isn't taken within 10 minutes (`OFFER_MS`). An agent whose session is deleted or archived leaves the line at once. At the
+  daemon's start the first in line is offered the turn again, since its run ended with the daemon.
+- **A question keeps the turn,** however long it's open. The merge call may be waiting on a permission prompt after the
+  target was checked: with the turn gone, a late approval would merge onto a target nobody checked. Passing it on would
+  also have each agent check, ask, and lose the turn in a circle.
+- **The target is still checked before every merge** (`__lib/target.ts`): a merge from outside the line moves it too.
+
 ### Gates
 
 A session's gates say which of the workflow's approval points wait for the user (`session/gates.rs`): `plan` (a Task's
@@ -3692,8 +3718,8 @@ file or placement rules involved.
   - `[rules]`: switches for the pi package's base rules, by name (`code-structure = false`); the nearer value per name.
     Only the pi package knows its rules, so the resolver doesn't check names; the rules extension reports one that
     matches none.
-  - `[workflows]`: `enabled`, any file at any level, the nearest value wins. It resolves to `on` (no level sets it,
-    or the nearest sets `true`) or `off` with the file whose `false` decided it. A launch loads the workflows only
+  - `[workflows]`: `enabled` and `merge_queue`, any file at any level, the nearest value of each wins. It resolves to `on`
+    (no level sets `enabled`, or the nearest sets `true`) with `merge_queue` (`true` unless the nearest says `false`), or `off` with the file whose `false` decided it. A launch loads the workflows only
     when it's on ("Launching pi"); `piton config check` prints it. It's independent of `[workflows.tracker]` and `[workflows.forge]`: on
     without either, the workflows load so `/project-setup` can add them.
   - `[workflows.tracker]` and `[workflows.forge]`: each the nearest table, whole. Both are optional; `provider = "none"` turns one off,
@@ -4221,6 +4247,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `session_start`, `session_start_permission` | pi (a project's or parent's chat) | as `[sessions.permissions]` says, unless the chat is allowed | once |
 | `session_retry` | pi (the agent whose failed start it is to retry) | no | — |
 | `message_send` | pi | no | — |
+| `merge_turn` | pi | no (a turn approves no merge) | — |
 | `process_stop` | pi | no | — |
 | `preview_show` | pi | no (the user opens it, or doesn't) | — |
 | `preview_pick` | pi | yes, and it approves nothing | — |

@@ -285,6 +285,17 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         Authorized::UserNews { session, news } => {
             send(&mut write, &super::user_news::serve(&daemon, session, news)).await;
         }
+        Authorized::MergeTurn { session, op } => {
+            // The state database and the records: off the runtime. A turn given to a closed connection passes on with its
+            // agent's run.
+            let answer = {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || super::merge_queue::serve(&daemon, session, op)).await
+            };
+            let answer = answer
+                .unwrap_or_else(|e| super::merge_queue::MergeTurnResponse::MergeTurnFailed { message: e.to_string() });
+            send(&mut write, &answer).await;
+        }
         Authorized::ProcessStop { session, pid } => {
             send(&mut write, &super::processes::stop(&daemon, session, pid).await).await;
         }

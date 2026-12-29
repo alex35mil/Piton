@@ -200,8 +200,11 @@ export interface RoleFiles {
     append: FileValue<string>[]
 }
 
-/** Whether a workspace uses workflows: on unless the nearest `[workflows] enabled = false` (in `path`) turns them off. */
-export type ResolvedWorkflows = { state: "on" } | { state: "off"; path: string }
+/**
+ * Whether a workspace uses workflows: on, with whether its agents take turns to merge (`[workflows] merge_queue`), unless
+ * the nearest `[workflows] enabled = false` (in `path`) turns them off.
+ */
+export type ResolvedWorkflows = { state: "on"; merge_queue: boolean } | { state: "off"; path: string }
 
 /** `piton config resolve --global`: the global tier's settings for the pi package, from `config.host.toml`. */
 export interface GlobalSettings {

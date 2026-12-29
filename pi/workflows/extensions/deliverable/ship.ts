@@ -7,6 +7,7 @@ import * as project from "../../../extensions/__lib/project.js"
 import { prDelivery, readEntityStatus, requireDelivery, resolveEntityDirectory } from "../__lib/entity.js"
 import { assertArtifactPersistencePrepared, assertWorkerArtifactsLinked } from "../__lib/project-config.js"
 import type { ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
+import { mergeQueue, releaseMergeTurn, takeMergeTurn, type Waiting } from "../__lib/merge-turn.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
 import { activityWrites, missingLabelFacts } from "../integrations/activity.js"
 import { reportPullState } from "../integrations/kept-state.js"
@@ -24,7 +25,8 @@ import { sourceUpdateStep } from "./source-update.js"
 
 // `ship_task`: merge the delivery's PR and finish, in one step. It needs only the PR read, so a finish-only "ship it"
 // on submitted work needs no resume reading list (#71). Every check stays: the merge decision checks the recorded PR,
-// head, base, and the local branch's commit; no merge is returned while the target has commits the branch lacks and
+// head, base, and the local branch's commit; the target is looked at only with the turn to merge into it
+// (`../__lib/merge-turn.ts`), which passes on once the PR merged; no merge is returned while the target has commits the branch lacks and
 // nobody accepted (`../__lib/target.ts`); Done follows only a read showing the PR merged; cleanup takes that read.
 
 export const ShipTaskSchema = Type.Object(
@@ -44,7 +46,7 @@ export const ShipTaskSchema = Type.Object(
 export const ShipTaskValidator = compile(ShipTaskSchema)
 const ReadsValidator = compile(Type.Object({ pullRequest: EvidenceSchema }, { additionalProperties: false }))
 
-export type ShipTask = ReadRequired<"pullRequest"> | TargetMoved | Stop | Ready
+export type ShipTask = ReadRequired<"pullRequest"> | Waiting | TargetMoved | Stop | Ready
 
 export async function shipTask(
     cwd: string,
@@ -70,6 +72,7 @@ export async function shipTask(
             reason: "the PR isn't recorded here: find it with find_pull_request, or submit first",
         }
     const number = saved.value.number
+    const queue = mergeQueue(root)
     const read = {
         tool: getMcpToolName(context.scope.mcpServer, "pull_request_read", tools),
         arguments: { method: "get", ...context.scope.repository, pullNumber: number },
@@ -101,6 +104,17 @@ export async function shipTask(
         case "blocked":
             return { state: "stop", reason: decision.reason }
         case "merge-needed": {
+            const turn = await takeMergeTurn(
+                queue,
+                { directory, repository: context.scope.repository, target: delivery.target },
+                "ship_task",
+            )
+            switch (turn.state) {
+                case "waiting":
+                    return turn
+                case "yours":
+                    break
+            }
             const target = checkTarget(root, {
                 branch: delivery.branch,
                 target: delivery.target,
@@ -129,6 +143,8 @@ export async function shipTask(
             break
     }
 
+    // Before anything that can fail or take long: the next agent waits for it.
+    await releaseMergeTurn(queue, directory)
     // The read shows the merge: the daemon keeps the PR merged at once, and the ship gate was passed.
     await reportPullState(directory, context.scope.repository, number, "merged")
     const by = await recordApproval(directory, "ship")

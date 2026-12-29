@@ -663,13 +663,21 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
   ```toml
   [workflows]
   enabled = false           # no workflow commands, skills, tools, rule, or Project Policies
+  merge_queue = false       # agents that ship into the same branch don't take turns
   ```
 
   It doesn't depend on `[workflows.tracker]` or `[workflows.forge]`: with workflows on and neither set, `/project-setup` is how a project
   gets them. An invalid value loads the workflows and the session reports the error. `piton config check` prints
-  `workflows: on` or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
+  `workflows: on`, `workflows: on, merge queue off`, or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
   applies to the next session; a running one drops the workflow rule and Project Policies on its next run but keeps
   the workflow tools until it restarts. The Assistant never loads them.
+- **The merge queue:** agents that ship Tasks and Epics into the same branch take turns, one line per target branch. The
+  one with the turn takes the branch's new commits in, runs the checks they affect, and merges; the others run nothing,
+  end their run, and are woken when it's their turn. The turn passes on when its agent merges, ends its run without
+  merging, or stops, and when an offered turn isn't taken within 10 minutes. A question or permission prompt you haven't
+  answered keeps it, so the others wait for you. The line survives a restart of the daemon. `[workflows] merge_queue =
+  false`, at any level, turns it off (the nearest value wins, and unset is on); it applies at once. Merges made outside
+  the queue, such as on GitHub, make the agent with the turn check again.
 - **Project Policies:** `POLICIES.md` in any `.piton/` level, and `POLICIES.local.md` beside it for your own, never
   committed; every one is combined, farthest first.
 
