@@ -84,8 +84,14 @@ private struct KeyDispatch: ViewModifier {
                 monitor = nil
                 guard let window else { return }
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
-                    guard let self, let window, let handler = self.handler, let chord = KeyEquivalents.chord(event)
-                    else { return event }
+                    guard let self, let window, let handler = self.handler else { return event }
+                    // Here, not in a monitor of its own: AppKit calls a window's monitors in no order it promises.
+                    if event.window === window,
+                        MainActor.assumeIsolated({ handler.pressImages(ImageKey(event)) })
+                    {
+                        return nil
+                    }
+                    guard let chord = KeyEquivalents.chord(event) else { return event }
                     // The window itself, or a sheet on it (a sheet on a sheet too): a modal's Esc and ⌘W arrive in
                     // the sheet's window.
                     var owner = event.window
@@ -101,6 +107,11 @@ private struct KeyDispatch: ViewModifier {
                             if handler.activeOverlayKeys?.press(chord) == true || handler.pressInPicker(chord) {
                                 return true
                             }
+                        }
+                        // Esc and ⌘W put an expanded prompt back first.
+                        if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)), handler.shrinkPrompt()
+                        {
+                            return true
                         }
                         // In the floating panel's box, Esc cancels an edit of a queued message before it closes the panel.
                         if chord == KeyChord(.escape), !composing, handler.screenUncovered,
@@ -194,7 +205,7 @@ private struct KeyDispatch: ViewModifier {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
                     ModalKeyButtons(
-                        modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeFindBar)
+                        modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeBeforeModal)
                     if let keys = handler.activeOverlayKeys {
                         // Esc is registered above, once: of two, only the first would run.
                         ForEach(keys.chords.filter { $0 != KeyChord(.escape) }, id: \.self) { chord in
@@ -204,6 +215,9 @@ private struct KeyDispatch: ViewModifier {
                                 .accessibilityHidden(true)
                         }
                     }
+                } else if handler.expandedPrompt != nil {
+                    ModalKeyButtons(
+                        modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeBeforeModal)
                 } else if handler.finding {
                     // ⌘W closes the find bar, as on the Mac.
                     Button("") { _ = handler.closeFindBar() }
@@ -227,8 +241,10 @@ private struct KeyDispatch: ViewModifier {
                     .accessibilityHidden(true)
                 }
                 if handler.modals.isEmpty, let keys = handler.activeOverlayKeys {
-                    // The flag's note being edited over the prompt box, a comment on the mockup, an area with the focus.
-                    ForEach(keys.chords, id: \.self) { chord in
+                    // The flag's note being edited over the prompt box, its suggestions, a comment on the mockup, an area with
+                    // the focus. Esc over an expanded prompt is registered above, and asks these first.
+                    let chords = keys.chords.filter { handler.expandedPrompt == nil || $0 != KeyChord(.escape) }
+                    ForEach(chords, id: \.self) { chord in
                         Button("") { _ = handler.activeOverlayKeys?.press(chord) }
                             .keyboardShortcut(KeyEquivalents.shortcut(chord))
                             .opacity(0)

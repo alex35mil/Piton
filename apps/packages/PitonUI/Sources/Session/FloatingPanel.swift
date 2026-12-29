@@ -115,12 +115,12 @@ struct FloatingPanel: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .pitonTooltip(help("Switch Session", .switchSession), tap: .containerTaps)
+            .pitonTooltip(actions.help("Switch Session", .switchSession), tap: .containerTaps)
             Spacer()
             if let target = title.target { HeadingMenu(target: target) }
             Button("Open in Window", systemImage: "arrow.up.forward.app") { actions.openFloatingInWindow() }
                 .buttonStyle(PitonButton(.glyph, role: .quiet))
-                .pitonTooltip(help("Open in Window", .openFloatingInWindow), tap: .containerTaps)
+                .pitonTooltip(actions.help("Open in Window", .openFloatingInWindow), tap: .containerTaps)
             Button("Close", systemImage: "xmark") { actions.closeFloating() }
                 .buttonStyle(PitonButton(.glyph, role: .quiet))
                 // Its symbol on the padding line, in line with the box's edge; its hit room reaches past it.
@@ -157,11 +157,5 @@ struct FloatingPanel: View {
                 project: past.project.map(SessionHeading.projectName), text: past.title,
                 target: .past(past))
         }
-    }
-
-    /// A button's tooltip: its title, and the key that does it in the panel.
-    private func help(_ title: String, _ action: AppAction) -> String {
-        let chord = actions.keymap.menuChord(for: action, on: [.app, .floatingPanel])
-        return chord.map { "\(title) (\(KeyEquivalents.display($0)))" } ?? title
     }
 }

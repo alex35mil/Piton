@@ -586,7 +586,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(!stack.closeTop())
 }
 
-/// ⇧⌘↩ opens in the window what the floating panel shows; ⌘T is the same session picker as the window's, whose rows ↩
+/// ⇧⌘↩ opens in the window what the floating panel shows, but in its prompt box, which it expands; ⌘T is the same session picker as the window's, whose rows ↩
 /// shows and ⌘↩ opens in the panel. ⇧⌘P opens the project's chat from anywhere.
 @Test func theFloatingPanelsKeys() throws {
     for device in ClientDevice.allCases {
@@ -594,7 +594,9 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         let floating: [KeymapContext] = [.app, .floatingPanel, .conversation, .prompt]
         #expect(keymap.resolve(try seq("command+t"), on: floating) == .action(.switchSession))
         #expect(keymap.resolve(try seq("command+t"), on: window) == .action(.switchSession))
-        #expect(keymap.resolve(try seq("shift+command+return"), on: floating) == .action(.openFloatingInWindow))
+        #expect(keymap.resolve(try seq("shift+command+return"), on: floating) == .action(.toggleFullWindowPrompt))
+        #expect(
+            keymap.resolve(try seq("shift+command+return"), on: floating.dropLast()) == .action(.openFloatingInWindow))
         #expect(
             keymap.resolve(try seq("shift+command+return"), on: window) != .action(.openFloatingInWindow))
         let rows = KeymapContext.sessionPicker.path
