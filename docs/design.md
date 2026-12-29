@@ -1145,7 +1145,9 @@ chat extension registers there:
   unless it's unread or flagged (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
   title, the draft and host marks, its status dot, and when it last moved (`SessionCard`), with its flag's line under it. ⌘T tags it `Thread`.
 
-**In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the Assistant; each project's first
+**In the apps** (`Chats/` in PitonKit and PitonUI): the Assistant is a button beside New Session (`AssistantButton`), since it's in no project: in the accent while it's open in the
+window, with a dot while it's unread and one while it works, needs the user, or failed; its tooltip says its state, when it last moved, and its
+flag, and its menu is a chat's. In the sidebar each project's first
 row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
 its symbol, a parent's kind tag before the title, its name, its session's status dot until it's stopped, with a parent's stage on a second line (starting and
 failed too), a parent's reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
@@ -1828,7 +1830,28 @@ agents' messages. A message's code blocks, and diagrams, which share their panel
 their fill. A queued message, which has no fill, keeps its dashed outline, and a question's card its own, which says
 whether it has the keys.
 
-**Chats in the list.** The Assistant is the list's first row, above every project. Each project's first row is its
+**What the list shows** is one value (`SessionListContent` in PitonKit): the projects, their rows, what's folded, and what a filter
+leaves. The list draws it and the keys go through its `order`, so they can't disagree.
+
+**The filter** (`SessionFilter`; `ActionHandler.sessionFilter` is the window's). A criterion is one value of one filter: Project,
+Agent, Stage, Flag, Unread, Draft, or Last Activity. A row has a set of them (`SessionListFacts`), and stays when it has one of the chosen in
+every filter that has any, and every word of the text in its title, project, worker, reference, flag and note, or its parents' names. What
+a row can't have hides it: a session not created yet has no agent, so any Agent value does. Agent is what the agent does, whatever word the
+card shows; Stage is the stage the daemon sends. The chosen values are kept on the device (`SessionFilterPreferences`), the text isn't.
+While it's on:
+
+- a parent that doesn't match stays over a child that does, dimmed; the keys pass it by and no count has it;
+- stopped sessions that match show without the fold, and each project's header has how many of its rows show;
+- the open session keeps its row, with a dashed outline, when it stops matching, until another opens or the filter changes;
+- a line under the field says how many show, and how many of the hidden are unread or need input.
+
+**The filter's field** is a state machine (`SessionFilterInput`): text, or the values of the filter whose name is typed (three letters of
+it), to check with the keys. Enter takes the row it's on, until Tab or a click changed a check: then it only closes. Shift-Tab right after Tab takes
+that back, by the values there were before it; elsewhere it unchecks the row it's on and goes up. The field's keys come before the window's while it has
+the caret (`OverlayKeys`), and the sidebar is the focused area then. The typed list and the button's dialog open beside the sidebar
+(`WindowMenu`'s `beside`), so what they leave stays in sight; on the iPhone, under the field and in a sheet.
+
+**Chats in the list.** Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or
 parent Task's chat in it has a session.
 
@@ -2511,7 +2534,7 @@ open, else the selected session or chat: ↩ closes it and runs the entry. Its r
 
 A chat has the same heading on the Mac, with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
 title bar (`.windowStyle(.hiddenTitleBar)`): each column draws its own top row at one height (`WindowHeader`), which
-drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds New Session
+drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds the Assistant, New Session,
 and the sidebar's toggle; the detail's is a session's or chat's heading (another screen's is empty); while the sidebar is
 hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row.
 In the main window both rows keep what's under them `space.s` apart, so the first message isn't against the title.
@@ -3373,7 +3396,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Focus Left, Right, Up, and Down (⌃⇧ with an arrow) go to the nearest area by where they are on screen (`FocusMap`): a view takes part by
   `.focusArea(_:)`, which measures it, so nothing lists which is beside which. The mockup's is all the panel's room for the page, whatever
   size that has. Only what's in front takes part. An area with the focus has its plain keys (`AreaKeys`): ↑ and ↓ go
-  through what it has, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar or the
+  through what it has, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar (but its filter's field) or the
   widgets is the first responder then: the window's key handling has every key, and typing goes to the prompt box.
 - **The outlined card and widget** (`ActionHandler.outlinedRow`, `outlinedWidget`, drawn by `tileFocus`) are where the keys are in the sidebar
   and the widgets. The card is apart from the open session (`selected`): moving it opens nothing. Each starts anew as its area gets
@@ -3405,9 +3428,9 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Flag Session ⌃F (F for flag; it takes macOS's Emacs-style "move right" from text fields, as → does the same), Stop Session ⇧⌘⌫ (the live session in front:
-  the floating panel's, else the one selected, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Search Sessions ⇧⌘F, Find in Session ⌘F, Find Next ⌘G, Find Previous ⇧⌘G (in a prompt box that's Gates unless matches are marked; in `find_bar`, ↩ goes up and ⇧↩ down; Esc closes it or clears the marks), Session Actions ⌘K (as ⌘K in a picker lists the selected
+  the floating panel's, else the one selected, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Search Sessions ⇧⌘F, Filter Sidebar ⌥⌘F, Find in Session ⌘F, Find Next ⌘G, Find Previous ⇧⌘G (in a prompt box that's Gates unless matches are marked; in `find_bar`, ↩ goes up and ⇧↩ down; Esc closes it or clears the marks), Session Actions ⌘K (as ⌘K in a picker lists the selected
   row's), Open Floating Chat ⌘J,
-  Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, and Workstream Chat have no key:
+  Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, Clear Sidebar Filter, and Workstream Chat have no key:
   the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks). Each
   kind of flag has an action too, `app.flag_session_as.<key>`, with no key: the only action name with a part of the user's
   (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone opens the panel as

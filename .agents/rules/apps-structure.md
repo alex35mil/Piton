@@ -24,7 +24,9 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`,
     `Explorer/` (a session's checkout as trees, and its state, and finding files by name or path, `FileSearch`): each feature's models.
     A question as the user answers it (its rows, steps, and highlighted row) is `Sessions/OpenQuestion`,
-    over what's filled in, `Sessions/QuestionForm`; PitonUI's `Session/QuestionCard` draws every question, with
+    over what's filled in, `Sessions/QuestionForm`; what the session list shows, and the order the keys go through it, is
+    `Sessions/SessionListContent`, what narrows it `Sessions/SessionFilter` (its values, matching, and counts), and its field's states and keys
+    `Sessions/SessionFilterInput`, drawn by PitonUI's `SessionList/SessionFilterField` (with `SessionFilterModel`) and `SessionFilterMenu`; PitonUI's `Session/QuestionCard` draws every question, with
     `QuestionCardModel` (its keys, timing, and sending), `QuestionContent`, and `QuestionRows`.
   - `Keyboard/` also has the areas the focus moves between by direction, and which is nearest (`FocusArea`).
   - `Search/`: Find in a conversation (`ConversationFind`: what's looked for, the matches, and the current one), where a search's
@@ -51,7 +53,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Components/` and `Theme/`: the component library and theme (`.agents/rules/apps-ui.md`).
   - `Session/`, `SessionList/`, `NewSession/`, `Settings/`, `Onboarding/`, `Actions/`, `Inspector/` (the full-window
     view, `InspectorFrame` every kind shares, and each kind's content), `Explorer/` (the panel, its keys, and its menu entries), `Chats/` (a chat's sidebar row and its
-    parent group, the chat's screen and its history's dividers, the memory editor): the feature folders, matching PitonKit's where both packages have the feature.
+    parent group, the Assistant's button over the sidebar, the chat's screen and its history's dividers, the memory editor): the feature folders, matching PitonKit's where both packages have the feature.
     A chat's list and messages are the store's (`Sessions/Store.swift`) until the chat has models of its own. What the
     window's detail and the floating panel show is one type (`SessionScreen`, `Actions/ActionHandler.swift`), and opening
     one is the handler's; the panel's view is `Session/FloatingPanel`. What the actions open over the screen in front
