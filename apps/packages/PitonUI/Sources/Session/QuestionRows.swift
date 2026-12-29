@@ -235,7 +235,8 @@ struct QuestionRow: View {
 }
 
 /// A form's answers with keys: buttons, each with its key, placed as a dialog's (`PitonDialog`): at the trailing edge, the
-/// one that says no first and the form's own last. The one \u{21A9} presses now is filled.
+/// one that says no first and the form's own last. The one \u{21A9} presses now is filled, or the form's own, with its key,
+/// where \u{21A9} chooses a field.
 struct FormAnswers: View {
     let rows: [OpenQuestion.Row]
     let model: QuestionCardModel
@@ -283,14 +284,28 @@ struct FormAnswers: View {
         }
     }
 
-    private func submits(_ row: OpenQuestion.Row) -> Bool { model.open.submitRow == row.id }
+    private func submits(_ row: OpenQuestion.Row) -> Bool {
+        switch model.open.arrangement {
+        case .form(.choosesRow): model.open.sendRow == row.id
+        case .form(.sends), .list: model.open.submitRow == row.id
+        }
+    }
+
+    /// The key that presses the filled button.
+    private var submitKey: (action: AppAction, path: [KeymapContext]) {
+        switch model.open.arrangement {
+        case .form(.choosesRow): (.sendQuestion, actions.path)
+        // In a text it's what sends the prompt box.
+        case .form(.sends), .list:
+            model.open.isTyping ? (.sendOrSteer, KeymapContext.prompt.path) : (.chooseQuestionRow, actions.path)
+        }
+    }
 
     private func key(_ row: OpenQuestion.Row) -> String? {
         guard model.hasKeys else { return nil }
         let shortcut: (action: AppAction, path: [KeymapContext])? =
             if submits(row) {
-                // In a text it's what sends the prompt box.
-                model.open.isTyping ? (.sendOrSteer, KeymapContext.prompt.path) : (.chooseQuestionRow, actions.path)
+                submitKey
             } else if model.open.refusalRow == row.id {
                 (.refuseQuestion, actions.path)
             } else {

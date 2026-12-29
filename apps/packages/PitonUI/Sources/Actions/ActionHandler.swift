@@ -1047,6 +1047,7 @@ public final class ActionHandler {
         case .selectNextQuestionField: return canPress(.field(1))
         case .selectPreviousQuestionField: return canPress(.field(-1))
         case .refuseQuestion: return canPress(.refuse)
+        case .sendQuestion: return canPress(.send)
         case .chooseQuestionRow: return canPress(.submit)
         case .toggleQuestionRow: return canPress(.toggle)
         case .stepIntoQuestionRow: return canPress(.sideways(1))
@@ -1161,6 +1162,7 @@ public final class ActionHandler {
         case .selectNextQuestionField: answering?.press(.field(1))
         case .selectPreviousQuestionField: answering?.press(.field(-1))
         case .refuseQuestion: answering?.press(.refuse)
+        case .sendQuestion: answering?.press(.send)
         case .chooseQuestionRow: answering?.press(.submit)
         case .toggleQuestionRow: answering?.press(.toggle)
         case .stepIntoQuestionRow: answering?.press(.sideways(1))
@@ -1932,7 +1934,10 @@ public final class ActionHandler {
     /// still takes the key, so it never falls through to a menu item the keymap gave another meaning.
     func press(_ chord: KeyChord) -> SequenceMatcher.Outcome {
         guard dispatching else { return .passThrough }
-        if pending == nil, let answering, answering.open.isTyping, menu == nil, let (key, action) = textKey(chord) {
+        // What sends the question wins over the prompt box's keys: in some forms those only go to the next field.
+        if pending == nil, let answering, answering.open.isTyping, menu == nil,
+            keymap.resolve(KeySequence(chord), on: path) != .action(.sendQuestion), let (key, action) = textKey(chord)
+        {
             switch key {
             case .submit: answering.press(.submit)
             // Not through `perform`: the action is the prompt box's, which isn't on the question's path.

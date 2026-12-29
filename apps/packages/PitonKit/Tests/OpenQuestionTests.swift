@@ -185,7 +185,7 @@ extension OpenQuestion {
                     "required": false}],
                  "answers": [{"label": "Send", "answer": "send"}, {"label": "Dismiss", "answer": "dismiss"}]}
                 """))
-        #expect(open.arrangement == .form && open.isTyping)
+        #expect(open.arrangement == .form(.sends) && open.isTyping)
         #expect(open.takesNewline == multiline)
         #expect(open.numbered.isEmpty)
         open.move(by: 1)
@@ -209,7 +209,97 @@ extension OpenQuestion {
     open.move(by: 1)
     #expect(open.toggleRow() == .stays)
     #expect(open.form.chosen("f") == ["x", "y"])
-    #expect(open.submit() == .answer(QuestionAnswer(.send, fields: ["f": .chosen(["x", "y"])])))
+    let both = QuestionAnswer(.send, fields: ["f": .chosen(["x", "y"])])
+    #expect(open.submit() == .answer(both))
+    #expect(open.send() == .answer(both), "⌘↩ sends every form")
+}
+
+/// In a form with a field that opens a step, ↩ chooses the field the keys are on and never sends; ⌘↩ sends from any.
+@Test func returnGoesIntoAStepAndCommandReturnSends() throws {
+    var open = OpenQuestion(
+        try made(
+            """
+            {"id": "n", "class": "input", "title": "Set up", "asker": {"kind": "agent"}, "waiting": 0,
+             "fields": [
+                {"id": "name", "label": "Name", "kind": "text", "value": "a", "multiline": false, "required": true},
+                {"id": "tags", "label": "Tags", "kind": "choices", "chosen": [], "options": [
+                    {"id": "x", "label": "X", "recommended": false}]},
+                {"id": "size", "label": "Size", "kind": "choice", "own": true, "chosen": {"option": "s"}, "options": [
+                    {"id": "s", "label": "S", "recommended": false}, {"id": "m", "label": "M", "recommended": false}]}],
+             "answers": [{"label": "Send", "answer": "send"}, {"label": "Skip", "answer": "dismiss"}]}
+            """))
+    #expect(open.arrangement == .form(.choosesRow))
+    #expect(open.sendRow == .answer(.send) && open.submitRow == nil)
+    #expect(open.isTyping && open.submit() == .stays)
+    #expect(open.highlightedRow?.label == "X", "on from the text")
+    #expect(open.submit() == .stays)
+    #expect(open.form.chosen("tags") == ["x"])
+    open.move(by: 1)
+    #expect(open.submit() == .stays)
+    #expect(open.step == .options(.init("size")))
+    #expect(open.sendRow == nil && open.send() == .stays, "nothing to send in a list")
+    _ = try open.choose("M")
+    #expect(open.step == nil && open.highlightedRow?.label == "Size")
+    let answer = QuestionAnswer(
+        .send, fields: ["name": .text("a"), "tags": .chosen(["x"]), "size": .picked(.option("m"))])
+    #expect(open.send() == .answer(answer))
+    open.move(by: 1)
+    #expect(open.isTyping && open.send() == .answer(answer), "from a text too")
+}
+
+/// A box that reveals a field with a step: ↩ never sends, before the box is ticked and after.
+@Test func aRevealedStepCountsFromTheStart() throws {
+    var open = OpenQuestion(
+        try made(
+            """
+            {"id": "r", "class": "input", "title": "Labels", "asker": {"kind": "agent"}, "waiting": 0,
+             "fields": [{"id": "f", "label": "", "kind": "choices", "chosen": [], "options": [
+                {"id": "x", "label": "X", "recommended": false, "reveals": {"fields": [
+                    {"id": "names", "label": "", "kind": "settings", "settings": [
+                        {"id": "done", "label": "Done", "own": false, "chosen": {"option": "d"},
+                         "options": [{"id": "d", "label": "Done", "recommended": false}]}]}]}}]}],
+             "answers": [{"label": "Send", "answer": "send"}]}
+            """))
+    #expect(open.arrangement == .form(.choosesRow))
+    #expect(open.submit() == .stays, "it ticks the box")
+    #expect(open.arrangement == .form(.choosesRow))
+    open.move(by: 1)
+    #expect(open.highlightedRow?.label == "Done")
+    #expect(open.submit() == .stays && open.step != nil, "into its step")
+    #expect(open.back() == true)
+    guard case .answer = open.send() else {
+        Issue.record("not an answer")
+        return
+    }
+}
+
+/// A short choice becomes a switch once it's answered; ↩ doesn't come to send then.
+@Test func answeringEveryChoiceKeepsReturnFromSending() throws {
+    let choice = { (id: String) in
+        """
+        {"id": "\(id)", "label": "\(id)", "kind": "choice", "own": false, "options": [
+            {"id": "y", "label": "Yes", "recommended": false}, {"id": "n", "label": "No", "recommended": false}]}
+        """
+    }
+    var open = OpenQuestion(
+        try made(
+            """
+            {"id": "s", "class": "input", "title": "Two", "asker": {"kind": "agent"}, "waiting": 0,
+             "fields": [\(choice("A")), \(choice("B"))],
+             "answers": [{"label": "Send", "answer": "send"}]}
+            """))
+    for label in ["A", "B"] {
+        #expect(open.highlightedRow?.label == label)
+        #expect(open.submit() == .stays && open.step != nil)
+        #expect(open.submit() == .stays && open.step == nil)
+        if label == "A" { open.move(by: 1) }
+    }
+    #expect(open.form.picked("B") == .option("y"))
+    #expect(open.submit() == .stays, "it flips the switch")
+    #expect(open.form.picked("B") == .option("n"))
+    #expect(
+        open.send()
+            == .answer(QuestionAnswer(.send, fields: ["A": .picked(.option("y")), "B": .picked(.option("n"))])))
 }
 
 /// A sign-in opens on its page: ↩ opens it and goes on to what's pasted back, which ↩ sends.
@@ -224,6 +314,7 @@ extension OpenQuestion {
     open.move(by: -1)
     #expect(open.highlighted == .link)
     #expect(open.submitRow == .link)
+    #expect(open.send() == .answer(pasted), "⌘↩ does")
     #expect(open.submit() == .open("https://example.com/start"), "↩ on the page never sends")
     open.move(by: -1)
     #expect(open.toggleRow() == .open("https://example.com/start"), "Space opens it too")
@@ -276,7 +367,7 @@ extension OpenQuestion {
     _ = try open.choose("In review")
     #expect(open.labels == ["Something else…"])
     #expect(open.back() == true)
-    guard case .answer(let answer) = open.submit() else {
+    guard case .answer(let answer) = open.send() else {
         Issue.record("not an answer")
         return
     }
@@ -297,14 +388,14 @@ extension OpenQuestion {
         """)
     var open = OpenQuestion(setup)
     #expect(open.highlightedRow?.label == "Done")
-    #expect(open.submit() == .stays)
+    #expect(open.send() == .stays)
     #expect(open.step == nil && open.highlightedRow?.label == "In review")
     #expect(open.highlightedRow?.control == .value(nil))
-    #expect(open.submit() == .stays)
+    #expect(open.send() == .stays)
     #expect(open.labels == ["Review"])
     #expect(open.submit() == .stays)
     #expect(open.step == nil)
-    guard case .answer = open.submit() else {
+    guard case .answer = open.send() else {
         Issue.record("not an answer")
         return
     }
