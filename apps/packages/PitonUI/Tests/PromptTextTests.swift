@@ -261,11 +261,9 @@
             @Test func aChipIsOneCharacter() async throws {
                 let box = Box("see ")
                 let (window, text) = try await showing(box)
-                let editor = PromptEditor()
-                editor.view = text
                 let line = text.enclosingScrollView?.frame.height
-                editor.insert(Self.chip)
-                editor.insert(" now")
+                text.insert([.chip(Self.chip)])
+                text.insert([.text(" now")])
                 await window.settle()
                 #expect(box.draft.text == "see Sources/main.swift now")
                 #expect(text.textStorage?.length == 9, "one character among the text")

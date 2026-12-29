@@ -115,6 +115,7 @@
     "prompt.send_or_steer",
     "prompt.send_or_follow_up",
     "prompt.insert_newline",
+    "prompt.toggle_full_window",
     "prompt.edit_last_queued",
     "prompt.cancel_edit",
     "conversation.scroll_line_up",
@@ -514,6 +515,10 @@
     "prompt.insert_newline": {
       "context": "prompt",
       "description": "Breaks the line in the prompt box, and in a question's text."
+    },
+    "prompt.toggle_full_window": {
+      "context": "prompt",
+      "description": "Opens the prompt box over the whole window, for a long draft, or puts it back."
     },
     "prompt.edit_last_queued": {
       "context": "prompt",

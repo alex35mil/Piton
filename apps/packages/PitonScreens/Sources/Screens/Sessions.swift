@@ -94,6 +94,17 @@ let sessionScreens: [Screen] = [
     session(
         "commands-failed", "The commands that didn't load", Fixtures.Session.idle, data: Fixtures.commandsFailed,
         steps: ["type /", "wait 300"]),
+    session("long-draft", "A long draft in the prompt box", Fixtures.Session.working, data: Fixtures.longDraft),
+    session(
+        "prompt-expanded", "A long draft in the prompt box, open over the whole window", Fixtures.Session.working,
+        data: Fixtures.longDraft, steps: ["key shift+command+return"]),
+    session(
+        "prompt-expanded-images", "The same with images, the first one selected", Fixtures.Session.working,
+        data: Fixtures.longDraftWithImages, steps: ["key shift+command+return", "key shift+command+i"]),
+    session(
+        "prompt-expanded-commands", "The commands after a / in the expanded prompt, under the line",
+        Fixtures.Session.idle,
+        steps: ["key shift+command+return", "type /", "wait 300", "key down"]),
     session("stopped", "A stopped session", Fixtures.Session.stopped),
     session(
         "find", "Find over the prompt box, with matches", Fixtures.Session.idle,

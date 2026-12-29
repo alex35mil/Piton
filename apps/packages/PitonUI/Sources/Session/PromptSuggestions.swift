@@ -158,13 +158,22 @@ final class PromptSuggestions: OverlayKeys {
     }
 }
 
-/// The suggestions over their box: right above it, as wide as it, no higher than its screen's top. `active`: the box takes input
-/// and has the keys.
+/// Where a box's suggestions show.
+enum PromptSuggestionsEdge: Equatable {
+    /// Right above the box, no higher than its screen's top.
+    case aboveBox
+    /// Over the box's own text, this far under its top: a box that fills the window has nothing above it.
+    case inBox(CGFloat)
+}
+
+/// The suggestions over their box, as wide as it. `active`: the box takes input and has the keys.
 struct PromptSuggestionsLayer: ViewModifier {
     let model: PromptSuggestions
+    var edge = PromptSuggestionsEdge.aboveBox
     let active: Bool
     /// The room above the box on its screen (`promptArea`).
     @State private var room: CGFloat = .infinity
+    @State private var height: CGFloat = .infinity
     @Environment(\.theme) private var theme
     @Environment(ActionHandler.self) private var actions
 
@@ -175,15 +184,21 @@ struct PromptSuggestionsLayer: ViewModifier {
         content
             .overlay(alignment: .top) {
                 if let shown {
-                    PitonSuggestions(
-                        content: shown, room: room - gap * 2, showsSelection: showsSelection,
-                        choose: { model.choose($0) }
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                    // Its bottom at the box's top: it grows upward from there.
-                    .frame(height: 0, alignment: .bottom)
-                    .offset(y: -gap)
+                    switch edge {
+                    case .aboveBox:
+                        list(shown, room: room - gap * 2)
+                            // Its bottom at the box's top: it grows upward from there.
+                            .frame(height: 0, alignment: .bottom)
+                            .offset(y: -gap)
+                    case .inBox(let top):
+                        list(shown, room: height - top - gap * 2).padding(.top, top + gap)
+                    }
                 }
+            }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                height = $0
             }
             .onGeometryChange(for: CGFloat.self) { box in
                 box.bounds(of: .promptArea).map { -$0.minY } ?? .infinity
@@ -198,6 +213,13 @@ struct PromptSuggestionsLayer: ViewModifier {
                 }
             }
             .onDisappear { if actions.promptSuggestions === model { actions.promptSuggestions = nil } }
+    }
+
+    private func list(_ shown: SuggestionContent, room: CGFloat) -> some View {
+        PitonSuggestions(
+            content: shown, room: room, showsSelection: showsSelection, choose: { model.choose($0) }
+        )
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Touch-only, nothing moves the selection.

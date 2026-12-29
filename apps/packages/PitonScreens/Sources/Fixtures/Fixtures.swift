@@ -131,6 +131,39 @@ enum Fixtures {
         return data
     }()
 
+    /// `app`, with a long draft in the working session's prompt box.
+    static let longDraft = draft([:])
+
+    /// The same, with two images: their data isn't there, so they're empty tiles.
+    static let longDraftWithImages = draft([
+        "images": [
+            ["id": "a", "mime_type": "image/png", "size": 1], ["id": "b", "mime_type": "image/png", "size": 1],
+        ]
+    ])
+
+    /// `app`, with a long draft in the working session's prompt box, and `fields` in it.
+    private static func draft(_ fields: [String: JSON]) -> FixtureData {
+        var data = app()
+        guard case .object(var line) = data.sessions, let sessions = line["sessions"]?.array else {
+            preconditionFailure("the sessions line has no sessions")
+        }
+        line["sessions"] = .array(
+            sessions.map { session in
+                guard case .object(var entry) = session, entry["key"] == .integer(Int64(Session.working)) else {
+                    return session
+                }
+                let draft: [String: JSON] = [
+                    "key": "draft-22", "text": .string(Conversation.notes), "updated_at": 4,
+                ]
+                entry["draft"] = .object(draft.merging(fields) { $1 })
+                return .object(entry)
+            })
+        data.sessions = .object(line)
+        // Nothing to draw, rather than a request with no answer.
+        data.held.insert("draft.image")
+        return data
+    }
+
     /// A Piton nothing was started in.
     static var nothing: FixtureData {
         FixtureData(
