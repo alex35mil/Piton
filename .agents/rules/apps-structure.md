@@ -75,6 +75,9 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     as a suffix (`MessageRowView.macOS.swift`, `MessageRowView.iOS.swift`): a Swift package's target can't hold two files
     of one name. A new kind of row is a `RowBuilder` extension from parts `RowNode` has; a new kind of part goes in
     `RowNode`, `RowPlacer`, and each platform's row view.
+  - `Session/PromptText/`: a prompt box's editable text (`PromptText`), what the box asks of it (`PromptEditor`), and the chips
+    it can hold (`PromptChip`), with each platform's `PromptTextView` in `macOS/` and `iOS/`. Other text fields are
+    `PitonTextField`.
   - `Shared/`: views and view behavior several features use that aren't components (`ScrollGlider`: smooth keyboard
     scrolling of any scroll view; `KeyScroller`: that for a SwiftUI one).
 - **SwiftUI and AppKit/UIKit.** Where code lives and what it imports say which framework it uses; no name prefix says
@@ -88,7 +91,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     AppKit-only code in `macOS/`, UIKit-only code in `iOS/` (named by the OS, as `#if os(...)` and the app targets
     are). One SwiftUI file at the folder's edge hosts it
     (`NSViewRepresentable`, `UIViewRepresentable`); nothing else in the folder is SwiftUI. Today that's the
-    conversation history (`Session/ConversationList/`). It reuses the components' AppKit/UIKit views (the spinner, the
+    prompt's text (`Session/PromptText/`) and the conversation history (`Session/ConversationList/`), which reuses the components' AppKit/UIKit views (the spinner, the
     text view, code blocks); views only it uses stay in the folder.
   - **Names say what a thing is, never its framework.** An AppKit/UIKit view takes the `View` suffix (`SpinnerView`,
     `RowLineView`) or its role (`CopyButton`). `Piton…` names a component of the design system. `Platform…` is only for

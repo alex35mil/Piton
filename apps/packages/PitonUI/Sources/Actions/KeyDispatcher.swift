@@ -140,11 +140,6 @@ private struct KeyDispatch: ViewModifier {
                         guard event.window === window, !(composing && handler.leavesToComposition(chord)) else {
                             return false
                         }
-                        // Keys on their way to the prompt box: the next one waits its turn behind them.
-                        if let box = handler.typingBox, box.isHolding {
-                            box.hold(event, in: window)
-                            return true
-                        }
                         // ↩ held since before the question appeared (sending a message) never answers it.
                         if event.isARepeat, chord.key == .return, handler.answering != nil { return true }
                         switch handler.press(chord) {
@@ -157,12 +152,12 @@ private struct KeyDispatch: ViewModifier {
             }
 
             /// Text typed or pasted while nothing that's typed in has the focus (text selected in the conversation, a
-            /// widget) goes to the prompt box in front, the caret with it.
+            /// widget) goes to the prompt box in front, the caret with it: the box has the focus by the time the event goes
+            /// on. True when the box can't have it: the key is dropped.
             private func typeInBox(_ event: NSEvent, in window: NSWindow) -> Bool {
                 if let editor = window.firstResponder as? NSTextView, editor.isEditable { return false }
                 guard PromptTyping.types(event), let box = handler?.typingBox else { return false }
-                box.hold(event, in: window)
-                return true
+                return !box.takeFocus()
             }
 
             override func removeFromSuperview() {

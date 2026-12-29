@@ -252,8 +252,7 @@ extension View {
 
 #if os(macOS)
     /// A view behind the field that watches the window's scroll events while it's in a window. An event over it scrolls
-    /// the text view's clip under the pointer: the field editor's, there while the field is edited (on the Mac an
-    /// enabled prompt box always is). An unedited field has no field editor and draws its text from the top.
+    /// the text view's clip under the pointer: the field editor's, there while the field is edited. An unedited field has no field editor and draws its text from the top.
     private struct OverflowScroll: NSViewRepresentable {
         func makeNSView(context: Context) -> MonitorView { MonitorView() }
         func updateNSView(_ view: MonitorView, context: Context) {}

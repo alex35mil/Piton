@@ -100,14 +100,8 @@ struct PromptBox<Leading: View>: View {
     @State private var closedNote: BoxNote?
     @State private var saving: Task<Void, Never>?
     @FocusState private var focused: Bool
-    /// The caret or selection in the text: kept while focus is away (a select's menu), and put back when it returns,
-    /// so a field taking focus again doesn't select all its text.
-    @State private var selection: TextSelection?
-    @State private var kept: TextSelection?
-    #if os(macOS)
-        /// Puts the focus and the caret back (`takeFocus`), until it's done or something else does.
-        @State private var restoring: Task<Void, Never>?
-    #endif
+    /// The text's view, for what it's asked directly.
+    @State private var editor = PromptEditor()
     /// The images selected by keyboard (`prompt.select_images`): while there's one, the keys are the selection's.
     @State private var imageSelection: ImageSelection?
     /// The attached images as fetched, for their thumbnails and the viewer.
@@ -121,10 +115,6 @@ struct PromptBox<Leading: View>: View {
         @Environment(\.controlActiveState) private var windowState
         /// What's typed elsewhere in the window comes here (`ActionHandler.typingBox`).
         @State private var typing = PromptTyping()
-    #else
-        /// Pasting into the text (`ImagePasteHandler`): installed on the field's text view as it takes focus. Its text
-        /// view holds it weakly, so the box keeps it.
-        @State private var imagePaste = ImagePasteHandler()
     #endif
 
     init(
@@ -178,7 +168,7 @@ struct PromptBox<Leading: View>: View {
         .onChange(of: actions.promptRequests.editQueued) {
             if focused, case .live(_, _, _, _, let editLast?) = send { editLast() }
         }
-        // Whether ↑ opens a queued message: the keys read it before the text field sees the key.
+        // Whether ↑ opens a queued message: the keys read it before the text sees the key.
         .onChange(of: upEdits, initial: true) { _, edits in
             if focused, actions.promptBox.editable != edits { actions.promptBox.editable = edits }
         }
@@ -265,7 +255,7 @@ struct PromptBox<Leading: View>: View {
         }
         .onDisappear { saveNow() }
         #if os(macOS)
-            .modifier(TakesTyping(typing: typing, enabled: state == .enabled, takeCaret: takeCaret))
+            .modifier(TakesTyping(typing: typing, enabled: state == .enabled, takeFocus: takeTyping))
             .onAppear { takeFocus() }
             .onChange(of: state) { takeFocus() }
             // The Inspector over the window's box, or a modal: the box gives up focus, so typing never reaches it hidden,
@@ -360,51 +350,23 @@ struct PromptBox<Leading: View>: View {
     }
 
     private var text: some View {
-        TextField(
-            placeholder, text: Binding(get: { draft.text }, set: { edit($0) }),
-            selection: Binding(get: { selection }, set: { select($0) }), axis: .vertical
+        PromptText(
+            placeholder: placeholder, text: Binding(get: { draft.text }, set: { edit($0) }), state: state,
+            lines: Int(theme.number("prompt.lines.max")), editor: editor,
+            actions: PromptTextActions(
+                // The keymap's `steer` (↩) and `follow_up` (⌥↩) take Return first (`promptRequests.send`); this is for a
+                // Return no binding took.
+                submit: { submit(.steer) },
+                attach: { [images] pasted in Task { await images.add(pasted) } },
+                press: { [actions] chord in
+                    switch actions.press(chord) {
+                    case .passThrough: false
+                    case .run, .pending, .cancelled, .off: true
+                    }
+                })
         )
-        .lineLimit(1...Int(theme.number("prompt.lines.max")))
-        // Past its line limit, the trackpad and the mouse wheel scroll the text, not the conversation.
-        .scrollsOverflow()
-        .textFieldStyle(.plain)
-        .font(theme.typography.content())
-        .foregroundStyle(state == .enabled ? theme.text : theme.dim)
         .focused($focused)
         .disabled(state == .disabled)
-        // Return on a hardware keyboard (Mac, iPad) sends: the keymap's `steer` (↩) and `follow_up` (⌥↩) take it first
-        // (`promptRequests.send`); this is the field's own submit, for a Return no binding took. The on-screen keyboard's
-        // Return keeps inserting a newline.
-        .onSubmit { submit(.steer) }
-        // On iPad a focused field sees ⇥ before the window's shortcuts: it goes to the question, when there's one.
-        .tabNavigation { chord in
-            switch actions.press(chord) {
-            case .passThrough: false
-            case .run, .pending, .cancelled, .off: true
-            }
-        }
-        // Paste with only an image on the pasteboard attaches it; a pasteboard with text pastes the text into the field.
-        // On the Mac ⌘V is the Edit menu's key equivalent, which never reaches a key handler: a window key monitor sees
-        // it first (`ImagePasteMonitor`), while the box has focus. On iOS every Paste (the edit menu's, ⌘V, the
-        // keyboard's suggestion) goes to the field's text view, which takes only text: the paste handler takes images
-        // out (`ImagePasteHandler`), installed on that view once it has focus.
-        #if os(macOS)
-            .background(
-                ImagePasteMonitor(active: focused && state == .enabled) { pasted in
-                    Task { await images.add(pasted) }
-                })
-        #else
-            .onChange(of: focused) { _, now in
-                guard now else { return }
-                Task {
-                    // The field is the first responder by the next turn.
-                    guard focused, let view = UIResponder.current as? UITextView else { return }
-                    imagePaste.paste = { [images] pasted in Task { await images.add(pasted) } }
-                    imagePaste.install(on: view)
-                }
-            }
-            .onChange(of: state, initial: true) { _, now in imagePaste.enabled = now == .enabled }
-        #endif
         // In line with the controls' text below it; off the box's top edge as before when it's first.
         .padding(.horizontal, theme.space.xs)
         .padding(.top, images.isEmpty ? theme.space.xs : 0)
@@ -486,58 +448,9 @@ struct PromptBox<Leading: View>: View {
         }
     }
 
-    /// The text's caret or selection is `value` now, as its field says.
-    private func select(_ value: TextSelection?) {
-        guard ownSelection(value) else { return }
-        selection = value
-        #if os(macOS)
-            keepCaret()
-        #endif
-    }
-
     #if os(macOS)
-        /// Keeps the caret the text has with the focus: what's put back when it returns. (Losing focus clears `selection`.)
-        /// From each change as the field says it: of two keys in one frame, `onChange(of: selection)` hears of the first alone.
-        /// Kept once the field still has focus a moment later, as it is then: as it loses focus to a click elsewhere, AppKit
-        /// first reports a caret at the start while the field still counts as focused (checked in a probe), and keeping
-        /// that put the caret at the start when focus came back.
-        private func keepCaret() {
-            Task {
-                await Task.yield()
-                // Until it's put back, what's selected is all the text, as the field takes the focus.
-                guard focused, restoring == nil, !typing.isHolding, let selection else { return }
-                kept = selection
-            }
-        }
-    #endif
-
-    /// Whether `value` is the box's own caret. On the Mac a vertical field takes any text view's selection change in the
-    /// window as its own (checked in a probe): a message's text view, which reports one each time its text is set (as the
-    /// conversation scrolls), moved the box's caret to that message's location. So a selection is kept only when it's
-    /// the field editor's, the first responder's. None (focus leaving) is always kept.
-    private func ownSelection(_ value: TextSelection?) -> Bool {
-        #if os(macOS)
-            guard let value else { return true }
-            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor,
-                case .selection(let range) = value.indices
-            else { return false }
-            // Against the editor's own text, not the draft's: as a letter is typed, the caret comes before the draft has
-            // the letter (the first letter typed landed after the caret). A range past the editor's text is another
-            // text's (a message's): converting it would trap (it crashed opening a session), so it's turned down first.
-            let text = editor.string
-            guard range.upperBound <= text.endIndex,
-                let lower = String.Index(range.lowerBound, within: text.utf16),
-                let upper = String.Index(range.upperBound, within: text.utf16)
-            else { return false }
-            return NSRange(lower..<upper, in: text) == editor.selectedRange()
-        #else
-            return true
-        #endif
-    }
-
-    #if os(macOS)
-        /// Whether another text field in the key window is being edited: its field editor is the first responder while
-        /// this box doesn't have focus.
+        /// Whether another text in the key window is being edited: it's the first responder while this box doesn't have
+        /// focus.
         private var otherFieldEditing: Bool {
             guard !focused, let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return false }
             return editor.isEditable
@@ -556,60 +469,22 @@ struct PromptBox<Leading: View>: View {
         /// one it's in), and neither the question over it, a flag's note, nor an open find bar has the keys.
         private var mayFocus: Bool { actions.promptMayFocus(in: inModal) }
 
-        /// The caret in the text, where it was, for keys pressed elsewhere: true once the field has it.
-        private func takeCaret(in window: NSWindow) async -> Bool {
-            // The only one that puts it back from here on: `takeFocus` leaves it alone while keys are held.
-            restoring?.cancel()
-            restoring = nil
-            let caret = kept
+        /// Gives the text the focus for a key pressed elsewhere, which goes on to it; false when it can't have it.
+        private func takeTyping() -> Bool {
             // From another area, which keeps the box from it.
             actions.returnToPrompt()
-            focused = true
-            for _ in 0..<50 {
-                try? await Task.sleep(for: .milliseconds(4))
-                guard mayFocus else { return false }
-                guard focused, let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { continue }
-                // Taking focus selects all the text, and what's typed next would replace it.
-                editor.setSelectedRange(Self.range(of: caret, in: editor.string))
-                return true
-            }
-            return false
-        }
-
-        /// `caret` in `text`, or its end: a caret kept from another text (another device's took its place) isn't in it.
-        private static func range(of caret: TextSelection?, in text: String) -> NSRange {
-            guard case .selection(let range)? = caret?.indices, range.upperBound <= text.endIndex,
-                let lower = String.Index(range.lowerBound, within: text.utf16),
-                let upper = String.Index(range.upperBound, within: text.utf16)
-            else { return NSRange(location: (text as NSString).length, length: 0) }
-            return NSRange(lower..<upper, in: text)
+            return mayFocus && editor.takeFocus()
         }
 
         /// An enabled box takes focus while it may (`mayFocus`); a disabled one, or one under the Inspector, a modal, or a
         /// question with the keys, gives it up.
         private func takeFocus() {
-            restoring?.cancel()
-            restoring = nil
             switch state {
             case .enabled where mayFocus:
-                // Keys typed elsewhere are bringing the caret (`takeCaret`): put back a second time, it would land among them.
-                guard !typing.isHolding else { return }
-                // After the modal's own focus has gone: a field that's joining the window can't take it yet.
-                let caret = kept
-                restoring = Task {
+                // After the modal's own focus has gone, and unless a question that came with the box took the keys meanwhile.
+                Task {
                     await Task.yield()
-                    // A question may have come with the box, and taken the keys meanwhile.
-                    guard !Task.isCancelled else { return }
-                    guard mayFocus else {
-                        restoring = nil
-                        return
-                    }
-                    focused = true
-                    // Taking focus selects all the text: the caret goes back where it was (at the end the first time).
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                    selection = caret ?? TextSelection(insertionPoint: draft.text.endIndex)
-                    restoring = nil
+                    if state == .enabled, mayFocus { focused = true }
                 }
             case .enabled, .disabled:
                 focused = false

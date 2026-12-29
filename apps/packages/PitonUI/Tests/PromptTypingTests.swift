@@ -88,30 +88,30 @@
             @Test func theKeysReachTheBoxInOrder() async throws {
                 let actions = handler()
                 let draft = PromptDraft(target: .session(7), save: { _, _, _, _ in nil }, sendTarget: { _, _ in })
-                draft.edit("say ")
+                draft.edit("say now")
                 let window = await KeyWindow.showing(
                     PromptBox(
                         store: actions.store, draft: draft, images: DraftImages(store: actions.store, draft: draft),
                         placeholder: "Message",
                         send: .live(working: false, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
                     ) { EmptyView() }
-                    .environment(actions), size: CGSize(width: 600, height: 200))
-                func editor() -> NSTextView? { window.firstResponder as? NSTextView }
-                #expect(editor()?.string == "say " && editor()?.selectedRange().location == 4)
+                    .keyDispatch(actions).environment(actions), size: CGSize(width: 600, height: 200))
+                let text = try #require(window.promptText)
+                #expect(window.firstResponder === text && text.selectedRange().location == 7)
+                text.setSelectedRange(NSRange(location: 4, length: 0))
 
                 // As when text is selected in the conversation: the box has lost the focus.
                 window.makeFirstResponder(nil)
                 await window.settle()
+                #expect(window.firstResponder !== text)
                 actions.focused = .conversation
-                #expect(editor() == nil)
-                let box = try #require(actions.typingBox)
-                box.replay = { events in for event in events { window.sendEvent(event) } }
-                for letter in ["h", "i", "!"] { box.hold(try key(letter, in: window), in: window) }
-                #expect(box.isHolding)
+                #expect(actions.typingBox?.takeFocus() == true)
+                // The key goes on to the window, which gives it to what has the focus by now.
+                for letter in ["h", "i", " "] { window.sendEvent(try key(letter, in: window)) }
                 await window.settle()
-                #expect(!box.isHolding)
-                #expect(editor()?.string == "say hi!")
-                #expect(draft.text == "say hi!")
+                #expect(window.firstResponder === text)
+                #expect(text.string == "say hi now")
+                #expect(draft.text == "say hi now")
             }
         }
     }

@@ -1919,11 +1919,8 @@ scrolls. The draft's images show as thumbnails above the text, each with a remov
 added with + (on the Mac the system file picker, several at once; on iOS a menu first: Photo Library, the system's
 photo picker, which needs no access to the library, or Files), by pasting, or by dropping image files on the box. Paste
 (⌘V; on iOS also the edit menu's and the keyboard's paste suggestion) attaches the pasteboard's images only when it
-holds no text: one with text pastes the text into the field, plain. On the Mac copied image files attach whatever else
-the pasteboard holds. On iOS a paste delegate on the field's own text view takes images out of a paste
-(`ImagePasteHandler`); the suggestion offers an image only to a text view that edits attributed text, so the field does
-while the pasteboard holds images and no text. The prompt has no text view of its own yet, so this reaches into
-SwiftUI's. An image's bytes decide its type (`AttachableImage.convert`): PNG, JPEG, GIF, and WebP go as they are, another format
+holds no text: one with text pastes the text, plain. On the Mac copied image files attach whatever else
+the pasteboard holds. An image's bytes decide its type (`AttachableImage.convert`): PNG, JPEG, GIF, and WebP go as they are, another format
 (HEIC, TIFF) converts first, an opaque one to JPEG and one with transparency to PNG. An image over the host's 20 MB
 limit (a large camera photo once converted) is scaled down until it fits; one within it goes at full size,
 and pi resizes it as its settings say. Send takes images without text. A click on an attached image opens the box's
@@ -1932,10 +1929,19 @@ By keyboard, Select Images (⇧⌘I) selects the first image (an accent outline)
 selection, ⌘A selects all, d, ⌫, or ⌦ remove what's selected, and Space opens the cursor's image in the viewer
 (`ImageSelection.press`). The viewer fetches a draft's images as it does a session's (`ImageLibrary`, by
 `ImageSource`). While there's a selection
-its keys come first: on the Mac a window key monitor (`ImageKeyMonitor`) takes them before the text field, which keeps
+its keys come first: on the Mac a window key monitor (`ImageKeyMonitor`) takes them before the keymap and the text, which keeps
 its focus. Esc, any other key, removing the last image, a click in the box, a menu or modal opening, or the box losing
 focus ends the selection, and the keys are the text's (or whatever has them) again. The
 keys are logged (`prompt` category) when app logging is on.
+
+The text is a native view of Piton's own (`Session/PromptText/`: an `NSTextView` in a scroll view on the Mac, a `UITextView`
+on iOS, both TextKit 2). It keeps its caret, selection, and scroll position while the focus is elsewhere, and SwiftUI's focus
+follows it. After any change the caret is in view, also once the box has grown for the new text, until the user scrolls. A
+text from outside (another device's, a queued message opened, the box emptied as it's sent) replaces everything, with the caret
+at its end and a new undo history. It can hold chips (`PromptChip`): one character that shows a symbol and a label and stands for
+a text, which the draft and other apps' pastes get; a copy pasted into a prompt box is a chip again. Nothing puts chips in it yet.
+On iOS it edits attributed text, since the keyboard's paste suggestion offers an image only to a view that does, with the
+formatting commands off; everything typed, pasted, or dropped is kept plain.
 
 The box floats over the conversation's bottom with nothing behind it but the screen's canvas, so
 the conversation shows through around it. A band behind it, tinted or frosted, never matched the canvas and its grid
@@ -2072,9 +2078,8 @@ scroll over a prompt that fits goes on to the conversation.
 what's typed or pasted next goes to the prompt box in front, the caret with it, where the caret was. Where the focus is
 decides (`KeymapContext.typing`): a context's typing is its own (`here`: a picker's search, a question's reason), the
 box's (`prompt`), or no one's (`nowhere`: a question's rows, the Inspector). A new area that's typed in (a terminal, a browser) says `here`.
-The keymap comes first, and ↩, ⇥, ⌫, Esc, the arrows, and shortcuts other than ⌘V stay where they were pressed. The keys that
-arrive before the box has the caret are held and sent again in order, so an input method, a dead key, and pasted images
-work as if they were pressed in the box.
+The keymap comes first, and ↩, ⇥, ⌫, Esc, the arrows, and shortcuts other than ⌘V stay where they were pressed. The box takes
+the focus before the key goes on, so an input method, a dead key, and pasted images work as if they were pressed in the box.
 
 **The question over the box** (`QuestionCard`, #321). What a session asks ("A question on the wire") shows as one card between
 the conversation and the prompt box, the same for every kind:
@@ -2823,8 +2828,7 @@ task boxes, quote bars, rules, table lines (an outline, a line under each row, a
 once), and inline code's rounded fill (`markdown.code.background`, room on its sides, a selection showing through) are
 drawn around it, so a copy has only the text as written (table cells tab-separated). On the Mac, a message's text view
 takes the keyboard only once some of its text is selected (a drag, a double-click), so a plain click leaves the prompt
-box's focus and scroll alone; the prompt box keeps only its own field editor's caret, since a window's text views'
-selection changes all reach it. Code blocks and tables too wide for the message keep their own views inside the text and scroll
+box's focus alone. Code blocks and tables too wide for the message keep their own views inside the text and scroll
 sideways: a selection that crosses one takes it whole, and its copy has the block's code or rows. Code blocks are
 highlighted by the core once they're complete (code still streaming stays plain), each with its language and a copy
 button. A complete `mermaid` fence is drawn as a diagram (flowchart, state, sequence, class, ER, and XY chart) in the
