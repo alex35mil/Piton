@@ -41,8 +41,7 @@ struct CommandPalette: View {
                 keywords: [action.context.title],
                 actions: [
                     PickerAction(.runCommand) { [weak handler] in
-                        handler?.palette = nil
-                        handler?.perform(action, on: path)
+                        handler?.runFromPalette(action, on: path)
                     }
                 ])
         }

@@ -35,6 +35,11 @@ final class PromptBoxLink {
         /// Gives the box's text the focus, its caret where it was; false when it can't have it.
         var takeFocus: () -> Bool = { false }
 
+        /// The keys of the box's image selection, while there's one and the box has the keys: it sees each before the keymap, the
+        /// menus, and the text (which would take ⌫, ⌘A, and the arrows). True when it took the key; any other key ends the
+        /// selection and goes on.
+        var pressImages: ((ImageKey) -> Bool)?
+
         /// Whether a key types text, or pastes: what goes to the box. Not ↩, ⇥, ⌫, Esc, the arrows, or a shortcut.
         static func types(_ event: NSEvent) -> Bool {
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])

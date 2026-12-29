@@ -509,6 +509,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Breaks the line in the prompt box, and in a question's text.",
     ),
     (
+        "prompt.toggle_full_window",
+        "Opens the prompt box over the whole window, for a long draft, or puts it back.",
+    ),
+    (
         "prompt.edit_last_queued",
         "In an empty box: opens the queued message closest to it for editing.",
     ),

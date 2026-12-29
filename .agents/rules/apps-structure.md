@@ -83,7 +83,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   - `Session/PromptText/`: a prompt box's editable text (`PromptText`), what the box asks of it (`PromptEditor`), and the chips
     it can hold (`PromptChip`), with each platform's `PromptTextView` in `macOS/` and `iOS/`. Other text fields are
     `PitonTextField`. How the window reaches a prompt box for what comes from elsewhere (a quote, typing) is
-    `Session/PromptBoxLink`.
+    `Session/PromptBoxLink`. A box opened over the whole window is `Session/ExpandedPrompt`: the handler holds it, and
+    `Session/PromptBox` draws its content in either place.
   - `Shared/`: views and view behavior several features use that aren't components (`ScrollGlider`: smooth keyboard
     scrolling of any scroll view; `KeyScroller`: that for a SwiftUI one).
 - **SwiftUI and AppKit/UIKit.** Where code lives and what it imports say which framework it uses; no name prefix says
