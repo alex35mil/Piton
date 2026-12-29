@@ -34,6 +34,7 @@ struct SessionListView: View {
 
     public var body: some View {
         let outlined = actions.outlinedRow
+        let content = actions.sessionList
         ScrollViewReader { proxy in
             container {
                 if let app = store.appChat {
@@ -46,18 +47,15 @@ struct SessionListView: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
-                ForEach(store.projects) { project in
+                ForEach(content.projects) { project in
                     // An ordinary, nonselectable header row: native Section chrome adds another divider and its own
                     // platform-dependent spacing on top of ours.
-                    ProjectHeader(project: project) { anchor in projectMenu(project, anchor) }
+                    ProjectHeader(project: project.group) { anchor in projectMenu(project.group, anchor) }
                         .listRowStyle()
                         .selectionDisabled()
-                    // The project's chat, its threads under it (a stopped one is in History once it's read, unless it's
-                    // flagged).
-                    ForEach(project.chatLines(\.showsUnderChat)) { line in groupLine(line) }
+                    ForEach(project.chatLines) { line in groupLine(line) }
                     ForEach(project.drafts) { draft in draftRow(draft) }
-                    let stopped = project.sessions.filter(\.folds)
-                    ForEach(actions.shownRows(in: project)) { projectRow in
+                    ForEach(project.rows) { projectRow in
                         switch projectRow {
                         case .session(let session): row(session)
                         case .group(let group):
@@ -65,12 +63,9 @@ struct SessionListView: View {
                             ForEach(group.lines) { line in groupLine(line) }
                         }
                     }
-                    if !stopped.isEmpty {
-                        StoppedToggle(
-                            count: stopped.count, unread: stopped.count(where: \.unread),
-                            unfolded: actions.unfoldedProjects.contains(project.path)
-                        ) {
-                            actions.toggleStopped(in: project.path)
+                    if let fold = project.fold {
+                        StoppedToggle(count: fold.count, unread: fold.unread, unfolded: fold.unfolded) {
+                            actions.toggleStopped(in: project.group.path)
                         }
                         .listRowStyle()
                         .selectionDisabled()
@@ -139,26 +134,8 @@ struct SessionListView: View {
 
     /// What the list scrolls to for a row: its `ForEach`'s id.
     private func rowID(_ row: SessionScreen) -> String? {
-        switch row {
-        case .session(let key): return ProjectRow.id(ofSession: key)
-        case .newSession(let prompt): return prompt.id
-        case .chat(let chat):
-            if chat == store.appChat?.chat { return Self.appChatID }
-            for project in store.projects {
-                let grouped = project.rows.flatMap { row in
-                    switch row {
-                    case .session: [GroupLine]()
-                    case .group(let group): group.lines
-                    }
-                }
-                let line = (project.chatLines(\.showsUnderChat) + grouped).first { line in
-                    line.listRow.map { $0.isSame(as: row) } ?? false
-                }
-                if let line { return line.id }
-            }
-            return nil
-        case .past: return nil
-        }
+        if let app = store.appChat, row == .chat(app.chat) { return Self.appChatID }
+        return row.listRow.flatMap(actions.sessionList.id)
     }
 
     /// The Assistant's row, which is in no `ForEach`.
@@ -188,43 +165,23 @@ struct SessionListView: View {
         #endif
     }
 
-    /// A row's identity in the native list: a session, a chat, or a draft.
-    enum RowKey: Hashable {
-        case session(SessionKey)
-        case chat(ChatID)
-        case draft(String)
-    }
-
     /// iPhone uses List selection to navigate the split view: it's `selected` itself, so a selection made elsewhere (the
     /// new-session picker, History, a submitted prompt) navigates too. On the Mac, plain buttons update our selection
     /// without opting into the native blue row highlight; the card's border is the selection indicator.
-    private var nativeSelection: Binding<RowKey?>? {
+    private var nativeSelection: Binding<SessionListRow?>? {
         #if os(macOS)
             nil
         #else
             Binding(
-                get: {
-                    switch selected {
-                    case .session(let key)?: .session(key)
-                    case .chat(let chat)?: .chat(chat)
-                    case .newSession(let prompt)?: .draft(prompt.id)
-                    case .past?, nil: nil
-                    }
-                },
+                get: { selected?.listRow },
                 set: { key in
-                    switch key {
-                    case .session(let session)?: selected = .session(session)
-                    case .chat(let chat)?: selected = .chat(chat)
-                    case .draft(let key)?:
-                        // The open prompt's own row keeps its unsaved state; another draft opens from the host's copy.
-                        if case .newSession(let prompt)? = selected, prompt.id == key { return }
-                        if let draft = store.drafts.first(where: { $0.key == key }),
-                            let prompt = NewPrompt(draft: draft)
-                        {
-                            selected = .newSession(prompt)
-                        }
-                    case nil: selected = nil
+                    guard let key else {
+                        selected = nil
+                        return
                     }
+                    // The open prompt's own row keeps its unsaved state; another draft opens from the host's copy.
+                    guard key != selected?.listRow, let screen = actions.screen(of: key) else { return }
+                    selected = screen
                 })
         #endif
     }
@@ -243,7 +200,7 @@ struct SessionListView: View {
                 }
                 .buttonStyle(.plain)
             #else
-                DraftCard(draft: draft, selected: isSelected, cards: cards).tag(RowKey.draft(draft.key))
+                DraftCard(draft: draft, selected: isSelected, cards: cards).tag(SessionListRow.draft(draft.key))
             #endif
         }
         .modifier(RowOutline(row: NewPrompt(draft: draft).map(SessionScreen.newSession)))
@@ -333,7 +290,7 @@ struct SessionListView: View {
                 }
                 .buttonStyle(.plain)
             #else
-                ChatRow(chat: chat, selected: chatSelection == chat.chat).tag(RowKey.chat(chat.chat))
+                ChatRow(chat: chat, selected: chatSelection == chat.chat).tag(SessionListRow.chat(chat.chat))
             #endif
         }
         .modifier(RowOutline(row: .chat(chat.chat)))
@@ -355,7 +312,7 @@ struct SessionListView: View {
                 .accessibilityAddTraits(selection == session.key ? .isSelected : [])
             #else
                 SessionCard(session: session, selected: selection == session.key, cards: cards)
-                    .tag(RowKey.session(session.key))
+                    .tag(SessionListRow.session(session.key))
             #endif
         }
         .modifier(RowOutline(row: .session(session.key)))
@@ -546,27 +503,5 @@ struct StatusDot: View {
             }
         case .creating, .failed, .stopped, .deleting, .deleteFailed, .clearFailed: .dot
         }
-    }
-}
-
-extension SessionEntry {
-    var isStopped: Bool {
-        switch state {
-        case .stopped: true
-        case .creating, .live, .failed, .deleting, .deleteFailed, .clearFailed: false
-        }
-    }
-
-    /// Whether it's behind its project's fold of stopped sessions: not while it's flagged, to come back to.
-    var folds: Bool { isStopped && flag == nil }
-
-    /// Whether a thread is listed under its project's chat: a stopped one only while it's unread or flagged, then it's in
-    /// History.
-    var showsUnderChat: Bool { !isStopped || unread || flag != nil }
-
-    /// The title, else its prompt's first line, else "New session".
-    var displayTitle: String {
-        if let title { return title }
-        return draft?.text.firstLine ?? "New session"
     }
 }

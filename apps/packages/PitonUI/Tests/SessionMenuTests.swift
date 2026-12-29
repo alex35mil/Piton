@@ -136,10 +136,10 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     actions.store.sessions = [
         try stoppedSession(["key": .integer(1)]), try stoppedSession(["key": .integer(2), "flag": flag]),
     ]
-    let project = try #require(actions.store.projects.first)
-    #expect(actions.shownRows(in: project).flatMap(\.sessions).map(\.key) == [2])
-    actions.toggleStopped(in: project.path)
-    #expect(actions.shownRows(in: project).flatMap(\.sessions).map(\.key) == [2, 1])
+    #expect(actions.sessionList.order == [.session(2)])
+    #expect(actions.sessionList.projects.first?.fold?.count == 1)
+    actions.toggleStopped(in: try #require(actions.store.projects.first).path)
+    #expect(actions.sessionList.order == [.session(2), .session(1)])
     #expect(try !stoppedSession(atSource).showsUnderChat)
     #expect(try stoppedSession(atSource.merging(["flag": flag]) { $1 }).showsUnderChat)
 }

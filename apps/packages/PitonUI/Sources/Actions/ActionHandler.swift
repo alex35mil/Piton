@@ -2160,33 +2160,22 @@ public final class ActionHandler {
         matcher.cancel()
     }
 
-    /// The rows the session list shows, in its order: the Assistant, then in each project its chat, its drafts, then
-    /// its rows (a group's chat before its sessions), its stopped ones only while it's unfolded.
+    /// What the session list shows.
+    var sessionList: SessionListContent { SessionListContent(store.projects, unfolded: unfoldedProjects) }
+
+    /// The rows the session list opens, in its order: the Assistant, then the projects'.
     private var sessionOrder: [SessionScreen] {
         let app = store.appChat.map { [SessionScreen.chat($0.chat)] } ?? []
-        return app
-            + store.projects.flatMap { project in
-                // The project's chat, then its threads the list shows (`showsUnderChat`).
-                let chat = project.chatLines(\.showsUnderChat).compactMap(\.listRow)
-                let drafts = project.drafts.compactMap { draft in NewPrompt(draft: draft).map(SessionScreen.newSession)
-                }
-                let rows = shownRows(in: project).flatMap(\.listRows)
-                return chat + drafts + rows
-            }
+        return app + sessionList.order.compactMap(screen(of:))
     }
 
-    /// A project's rows the list shows, top to bottom: its stopped sessions only while it's unfolded, in a group too, but
-    /// the flagged ones always; a group with none of its sessions shown is left out.
-    func shownRows(in project: ProjectGroup) -> [ProjectRow] {
-        let unfolded = unfoldedProjects.contains(project.path)
-        let shown = { (session: SessionEntry) in !session.folds || unfolded }
-        return project.rows.compactMap { row -> ProjectRow? in
-            switch row {
-            case .session(let session):
-                return shown(session) ? row : nil
-            case .group(let group):
-                return group.filtered(shown).map(ProjectRow.group)
-            }
+    /// The screen a row of the session list opens; none for a draft the host no longer has.
+    func screen(of row: SessionListRow) -> SessionScreen? {
+        switch row {
+        case .session(let key): .session(key)
+        case .chat(let chat): .chat(chat)
+        case .draft(let key):
+            store.drafts.first { $0.key == key }.flatMap(NewPrompt.init(draft:)).map(SessionScreen.newSession)
         }
     }
 
@@ -2240,36 +2229,15 @@ extension ReviewPanelAction {
     }
 }
 
-extension ProjectRow {
-    /// The list rows it shows, top to bottom: a session; a group's chat, then its sessions and nested groups.
-    var listRows: [SessionScreen] {
+extension SessionScreen {
+    /// Its row in the session list; none for a conversation the list doesn't have.
+    var listRow: SessionListRow? {
         switch self {
-        case .session(let session): [.session(session.key)]
-        case .group(let group): group.listRows
+        case .session(let key): .session(key)
+        case .chat(let chat): .chat(chat)
+        case .newSession(let prompt): .draft(prompt.id)
+        case .past: nil
         }
-    }
-}
-
-extension GroupLine {
-    /// The row it selects; none for a parent's header, which selects nothing.
-    var listRow: SessionScreen? {
-        switch item {
-        case .projectChat(let chat), .chat(let chat, _): .chat(chat.chat)
-        case .session(let session): .session(session.key)
-        case .header: nil
-        }
-    }
-}
-
-extension GroupedSessions {
-    var listRows: [SessionScreen] {
-        (chat.map { [SessionScreen.chat($0.chat)] } ?? [])
-            + children.flatMap { child -> [SessionScreen] in
-                switch child {
-                case .session(let session): [.session(session.key)]
-                case .group(let group): group.listRows
-                }
-            }
     }
 }
 
