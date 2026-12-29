@@ -72,10 +72,14 @@ enum MarkdownEmbed {
     case code(MarkdownCode)
     case diagram(MarkdownDiagram)
 
-    /// The language of what a copy of it gives; nil when its fence has none.
+    /// The language of what a copy of it gives, empty when its fence has none; nil for text that isn't code.
     var language: String? {
         switch self {
-        case .code(let code): code.language
+        case .code(let code):
+            switch code.kind {
+            case .code: code.language ?? ""
+            case .text: nil
+            }
         case .diagram: MarkdownDiagram.language
         }
     }
@@ -113,7 +117,8 @@ struct MarkdownEmbeds: Equatable {
     let sources: Set<String>
     /// The long code blocks (by code) that are open, in a message whose code folds.
     let openCode: Set<String>
-    let make: @MainActor (MarkdownEmbed) -> Block
+    /// Makes a block for a width.
+    let make: @MainActor (MarkdownEmbed, CGFloat) -> Block
 
     static func == (a: MarkdownEmbeds, b: MarkdownEmbeds) -> Bool {
         a.id == b.id && a.sources == b.sources && a.openCode == b.openCode
@@ -486,10 +491,10 @@ private struct MarkdownBuilder {
     /// Code or a diagram, drawn by its own view as wide as the message's room.
     private mutating func embed(_ item: MarkdownEmbed, context: Context, before: CGFloat) {
         let available = max(width - context.indent, 1)
-        let block = embeds.make(item)
+        let block = embeds.make(item, available)
         embed(
             block.content, size: CGSize(width: available, height: block.height), unfolded: block.unfolded,
-            copy: item.copy, text: item.text, code: item.language ?? "", context: context, before: before)
+            copy: item.copy, text: item.text, code: item.language, context: context, before: before)
     }
 
     private mutating func paragraph(

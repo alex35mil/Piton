@@ -352,7 +352,7 @@
                 let offer = try #require(text.actions?.references)
                 offer.open(.file(path: "a.swift"))
                 #expect(box.actions.expandedPrompt != nil, "nothing opens: no session is live")
-                box.actions.show(.file(path: "a.swift"), of: 7)
+                box.actions.showFile("a.swift", of: 7)
                 #expect(box.actions.expandedPrompt == nil && box.actions.inspector?.file?.path == "a.swift")
             }
 

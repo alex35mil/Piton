@@ -77,11 +77,17 @@ final class RowLayouts {
             switch match {
             case .text: break
             case .embedded(let block, _, _, let share):
-                guard let code = block.text, fold.codes.contains(code), !fold.fold.openCode.contains(code) else {
-                    break
-                }
-                let lines = CGFloat(code.split(separator: "\n", omittingEmptySubsequences: false).count)
-                if Int((share * lines).rounded()) >= CodeFold.shown { return (fold.message, code) }
+                guard let code = fold.codes.first(where: { $0.code == block.text }),
+                    !fold.fold.openCode.contains(code.code)
+                else { break }
+                let line = Int((share * CGFloat(code.lineCount)).rounded())
+                // Lines that wrap take more room than theirs: only the first surely shows.
+                let shown =
+                    switch code.kind {
+                    case .code: CodeFold.shown
+                    case .text: 1
+                    }
+                if line >= shown { return (fold.message, code.code) }
             }
             // A line that starts above the cut shows whole: the cut is after one. In a block it may be cut through.
             let source = layout(row, width: width).parts.lazy.compactMap { part -> RowTextSource? in

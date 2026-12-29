@@ -21,8 +21,9 @@ pub fn shown(role: Role, markdown: &str, references: References) -> String {
         },
     };
     let name = |found: &WrittenReference| match references {
-        References::Labels => found.reference.label().to_string(),
+        References::Shown => found.reference.in_conversation(),
         References::Targets => found.reference.target().to_string(),
+        References::Labels => found.reference.label(),
     };
     let as_written = |found: &WrittenReference| found.written.clone();
     let mut text = String::with_capacity(marked.text.len());
@@ -76,7 +77,7 @@ pub fn shown(role: Role, markdown: &str, references: References) -> String {
     text.trim().to_string()
 }
 
-/// A Markdown text with one character in place of each reference, so nothing in a path reads as Markdown. PitonKit's
+/// A Markdown text with one character in place of each reference, so nothing in a path or a paste reads as Markdown. PitonKit's
 /// `MarkdownDocument` does the same.
 struct Marked<'a> {
     text: Cow<'a, str>,
@@ -85,7 +86,9 @@ struct Marked<'a> {
 
 impl<'a> Marked<'a> {
     fn new(markdown: &'a str) -> Self {
-        let references = written_in(markdown);
+        let mut references = written_in(markdown);
+        // A paste can have another reference's text in it.
+        references.sort_by_key(|found| std::cmp::Reverse(found.written.len()));
         let mut text = Cow::Borrowed(markdown);
         for (index, found) in references.iter().enumerate() {
             text = Cow::Owned(text.replace(&found.written, &Self::mark(index)));
@@ -141,7 +144,18 @@ mod tests {
     use super::*;
 
     fn shown(role: Role, markdown: &str) -> String {
-        super::shown(role, markdown, References::Labels)
+        super::shown(role, markdown, References::Shown)
+    }
+
+    #[test]
+    fn a_paste_is_its_text_and_a_title_has_its_length() {
+        let lines = "**not** [file: a/b/c.rs] bold\n".repeat(11);
+        let markdown = format!("See [file: a/b/c.rs]\n```text pasted\n{lines}\n```\nplease");
+        assert_eq!(shown(Role::User, &markdown), format!("See b/c.rs\n{lines}\nplease"));
+        assert_eq!(
+            super::shown(Role::User, &markdown, References::Labels),
+            "See b/c.rs\nPasted 11 lines\nplease"
+        );
     }
 
     #[test]

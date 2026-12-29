@@ -1045,7 +1045,7 @@ public final class ActionHandler {
         // (The floating panel's box counts: it's the screen in front.)
         case .openGates, .openModels, .changeModel, .changeThinking, .attachImages, .selectImages:
             return screenUncovered
-        case .toggleFullWindowPrompt: return screenUncovered && menu == nil
+        case .toggleFullWindowPrompt, .openPaste: return screenUncovered && menu == nil
         case .changeCheckout, .changeRuntime:
             guard case .newSession = inFront else { return false }
             return screenUncovered
@@ -1175,6 +1175,7 @@ public final class ActionHandler {
         case .changeRuntime: promptRequests.runtime += 1
         case .attachImages: promptRequests.images += 1
         case .selectImages: promptRequests.focusImages += 1
+        case .openPaste: promptRequests.openPaste += 1
         case .toggleFullWindowPrompt:
             if expandedPrompt == nil { promptRequests.expand += 1 } else { closeExpandedPrompt() }
         case .editLastQueued: promptRequests.editQueued += 1
@@ -1556,38 +1557,47 @@ public final class ActionHandler {
         if inspector == nil { explorer = nil } else { explorer?.place = .behind }
     }
 
-    /// What the references in `session`'s messages and prompt box do; nil for a box whose session isn't made yet.
-    func references(of session: SessionKey?) -> ReferenceOffer {
+    /// What the references in `session`'s messages and prompt box do; nil for a box whose session isn't made yet. `unfold` puts
+    /// a paste's text in the box in its chip's place: only a box has chips for pastes, a message shows their text.
+    func references(of session: SessionKey?, unfold: (@MainActor (Paste) -> Void)? = nil) -> ReferenceOffer {
         ReferenceOffer(
             canOpen: { [weak self] reference in
-                guard let self, let session else { return false }
-                return canOpen(reference, of: session)
+                switch reference {
+                case .file: self?.canOpenFiles(of: session) ?? false
+                case .paste: unfold != nil
+                }
             },
             open: { [weak self] reference in
-                if let session { self?.open(reference, of: session) }
+                switch reference {
+                case .file(let path):
+                    if let self, let session, canOpenFiles(of: session) { showFile(path, of: session) }
+                case .paste(let paste):
+                    if let unfold { self?.show(paste, unfold: unfold) }
+                }
             },
             actions: { [weak self] in self })
     }
 
-    /// Whether what `reference` points at can be shown: a file, while its session is live, as the explorer's are.
-    private func canOpen(_ reference: Reference, of session: SessionKey) -> Bool {
-        switch reference {
-        case .file: store.link == .connected && store.entry(session)?.live != nil
-        }
+    /// Whether `session`'s files can be shown: while it's live, as the explorer's are.
+    private func canOpenFiles(of session: SessionKey?) -> Bool {
+        store.link == .connected && session.flatMap(store.entry)?.live != nil
     }
 
-    /// Shows what `reference` points at.
-    func open(_ reference: Reference, of session: SessionKey) {
-        guard canOpen(reference, of: session) else { return }
-        show(reference, of: session)
+    /// Shows the file at `path` in `session`'s checkout.
+    func showFile(_ path: String, of session: SessionKey) {
+        // Over the window as the expanded prompt is, which it would open under.
+        closeExpandedPrompt()
+        inspect(.file(InspectedFile(path: path, scope: .uncommitted, page: .text)), of: session)
     }
 
-    func show(_ reference: Reference, of session: SessionKey) {
-        switch reference {
-        case .file(let path):
-            // Over the window as the expanded prompt is, which it would open under.
-            closeExpandedPrompt()
-            inspect(.file(InspectedFile(path: path, scope: .uncommitted, page: .text)), of: session)
+    /// Shows a prompt box's `paste` in the window's dialog.
+    func show(_ paste: Paste, unfold: @escaping @MainActor (Paste) -> Void) {
+        tooltip = nil
+        showDialog { close in
+            PasteDialog(paste: paste, close: close) {
+                close()
+                unfold(paste)
+            }
         }
     }
 
@@ -2350,6 +2360,8 @@ struct PromptRequests: Equatable {
     var runtime = 0
     var images = 0
     var focusImages = 0
+    /// The box shows the paste closest to its caret.
+    var openPaste = 0
     /// The box opens over the whole window.
     var expand = 0
     /// The box sends: as a steer or a follow-up while the agent works, a message when it's idle.

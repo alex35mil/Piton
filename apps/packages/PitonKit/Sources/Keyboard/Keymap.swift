@@ -633,6 +633,7 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.g, [.shift, .command])), .action(.openGates)),
                 (KeySequence(KeyChord(.u, [.shift, .command])), .action(.attachImages)),
                 (KeySequence(KeyChord(.i, [.shift, .command])), .action(.selectImages)),
+                (KeySequence(KeyChord(.e, [.shift, .command])), .action(.openPaste)),
                 // ↩ sends (steering while the agent works), ⌥↩ follows up; ⇧↩ breaks the line.
                 (KeySequence(KeyChord(.return)), .action(.sendOrSteer)),
                 (KeySequence(KeyChord(.return, [.option])), .action(.sendOrFollowUp)),

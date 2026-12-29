@@ -37,6 +37,7 @@ Nothing outside [`workflows/`](workflows/) imports from it (`tests/package-bound
 - [**skill-commands**](extensions/skill-commands/) — `/<skill> <text>` and `/skill:<name> <text>` reach the agent as the text and "Use the <name> skill.", with the message's images
 - [**starts**](extensions/starts/) — `start_session` and `request_start_permission`: any session (but the Assistant) starts work the user asked for through piton's daemon, which asks the user; `retry_session` retries one that couldn't start
 - [**status**](extensions/status/) — runtime and rate-limit status entries for pi.nvim
+- [**template-pastes**](extensions/template-pastes/) — a long paste in a message for a prompt template reaches the agent whole, instead of split into arguments
 - [**user-news**](extensions/user-news/) — `tell_user`: the agent has important news that needs nothing from the user, and piton's daemon tells the user's devices
 - [**user-request**](extensions/user-request/) — `request_user`: the agent says why it stops for the user, and piton's daemon tells the user's devices
 - [**web-search**](extensions/web-search/) — `web_search` tool via Brave Search API

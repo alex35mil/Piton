@@ -3,6 +3,7 @@
 //! shows the same thing and the apps carry no grammars. Tree-sitter's grammars do the parsing ([`highlight`]);
 //! [`diff`] maps two whole versions' runs onto their changed lines, so a hunk never starts inside a comment or string.
 
+mod detect;
 mod diff;
 mod highlight;
 mod packed;
@@ -14,6 +15,7 @@ use serde::Serialize;
 #[cfg(test)]
 pub use self::diff::Block;
 pub use self::{
+    detect::{Detected, detect},
     diff::{CONTEXT_LINES, Diff, Mark, diff},
     highlight::{MAX_INPUT, highlight},
 };

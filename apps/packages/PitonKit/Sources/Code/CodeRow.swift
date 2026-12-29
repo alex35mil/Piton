@@ -32,6 +32,13 @@ public enum CodeRow: Sendable, Hashable {
 
     private static func omitted(_ more: Int) -> [CodeRow] { more > 0 ? [.omitted(lines: more)] : [] }
 
+    /// `text`'s lines as they are, with nothing highlighted.
+    public static func plain(_ text: String) -> [CodeRow] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map {
+            .line(CodeLine(runs: [CodeRun(text: String($0))], number: nil, change: .none))
+        }
+    }
+
     /// Code's lines, numbered from 1 when `numbered`.
     public static func lines(_ code: HighlightedCode, numbered: Bool = false) -> [CodeRow] {
         code.lines.enumerated().map { index, runs in

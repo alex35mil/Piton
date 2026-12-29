@@ -263,13 +263,16 @@
 
         func complete(last length: Int, with text: MessageText) {
             let caret = selectedRange().location
-            guard isEditable, let style, let textStorage, length <= caret else { return }
-            let text = text.completing(textStorage, at: caret)
-            // Its own step: what was typed comes back, and what's typed next isn't undone with it.
+            guard let textStorage, length <= caret else { return }
+            put(text.completing(textStorage, at: caret), in: NSRange(location: caret - length, length: length))
+        }
+
+        /// Puts `text` in place of `range`, the caret after it.
+        func put(_ text: MessageText, in range: NSRange) {
+            guard isEditable, let style else { return }
+            // Its own step: what was there comes back, and what's typed next isn't undone with it.
             breakUndoCoalescing()
-            insertText(
-                text.attributed(style),
-                replacementRange: NSRange(location: caret - length, length: length))
+            insertText(text.attributed(style), replacementRange: range)
             breakUndoCoalescing()
         }
 
@@ -308,6 +311,7 @@
         }
 
         override func mouseDown(with event: NSEvent) {
+            tooltip.clicked()
             press(chip(under: event), event, offer: actions?.references) {
                 super.mouseDown(with: event)
                 return NSApp.currentEvent
@@ -349,7 +353,8 @@
             [Self.runsType, .fileURL, .string, .png, .tiff]
         }
 
-        /// A paste or a drop: images are the box's, a copy from a prompt box keeps its chips, and any other text comes plain.
+        /// A paste or a drop: images are the box's, a copy from a prompt box keeps its chips, and any other text comes plain,
+        /// a long one as a chip.
         override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
             guard isEditable else { return false }
             let images = AttachableImages.read(pboard)
@@ -359,6 +364,10 @@
             }
             if let copied = MessageText(copied: pboard.data(forType: Self.runsType)) {
                 insert(copied)
+                return true
+            }
+            if let text = pboard.string(forType: .string), Paste(long: text) != nil {
+                put(MessageText(pasted: text), in: selectedRange())
                 return true
             }
             return super.readSelection(from: pboard, type: .string)

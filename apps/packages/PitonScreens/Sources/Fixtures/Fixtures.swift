@@ -133,18 +133,35 @@ enum Fixtures {
 
     /// `app`, with files referenced in the working session: in a sent message, a queued one, and the prompt box's draft. What's
     /// sent there stays on its way.
-    static let references: FixtureData = {
+    static let references = referring(
+        Conversation.references, queued: "Then \(Conversation.tests.written).", of: [Conversation.tests],
+        draft: MessageText([
+            .text("Is "), .reference(Conversation.row.reference), .text(" the only one that needs "),
+            .reference(Conversation.tests.reference), .text("?"),
+        ]))
+
+    /// `app`, with long pastes in the same places: code and text in a sent message, text in a queued one, and both in the draft.
+    static let pastes = referring(
+        Conversation.pastes, queued: "Same here:\n\(Conversation.pastedLog.written)", of: [Conversation.pastedLog],
+        draft: MessageText([
+            .text("This fails: "), .reference(Conversation.pastedLog.reference), .text(" since "),
+            .reference(Conversation.pastedCode.reference), .text(" changed."),
+        ]))
+
+    private static func referring(
+        _ items: [JSON], queued: String, of references: [WrittenReference], draft: MessageText
+    ) -> FixtureData {
         var data = app()
         data.watched[Session.working] = [
             snapshot(
-                Session.working, "Paint titles by state", .working, Conversation.references,
+                Session.working, "Paint titles by state", .working, items,
                 state: [
                     "run": ["verb": "Cooking spaghetti", "doing": .null],
                     "queue": [
                         "messages": [
                             [
-                                "id": 1, "lane": "follow_up", "text": .string("Then \(Conversation.tests.written)."),
-                                "references": [Conversation.tests.json], "images": [], "state": "waiting",
+                                "id": 1, "lane": "follow_up", "text": .string(queued),
+                                "references": .array(references.map(\.json)), "images": [], "state": "waiting",
                                 "sendable": true,
                             ]
                         ]
@@ -157,18 +174,14 @@ enum Fixtures {
                     guard case .object(var fields) = session, session["key"] == .integer(Int64(Session.working)) else {
                         return session
                     }
-                    let text = MessageText([
-                        .text("Is "), .reference(Conversation.row.reference), .text(" the only one that needs "),
-                        .reference(Conversation.tests.reference), .text("?"),
-                    ])
-                    fields["draft"] = ["key": "box-22", "text": text.json, "updated_at": 4]
+                    fields["draft"] = ["key": "box-22", "text": draft.json, "updated_at": 4]
                     return .object(fields)
                 })
             data.sessions = .object(list)
         }
         data.held.insert("session.send")
         return data
-    }()
+    }
 
     /// `app`, with a long draft in the working session's prompt box.
     static let longDraft = draft([:])
@@ -759,6 +772,63 @@ enum Fixtures {
             return [
                 .object(user),
                 LongConversation.assistant(id: 2, text: "I'll read both first.", calls: [], streaming: false),
+            ]
+        }()
+
+        /// Long pastes, as the daemon writes them.
+        static let pastedCode = pasted(
+            """
+            struct RowTitle: View {
+                let session: SessionEntry
+                @Environment(\\.theme) private var theme
+
+                var body: some View {
+                    Text(session.title)
+                        .foregroundStyle(color)
+                        .lineLimit(1)
+                }
+
+                /// The state's color; a finished session has the text's own.
+                private var color: Color {
+                    switch session.state {
+                    case .working: theme.accent
+                    case .failed: theme.danger.fg
+                    case .done: theme.text
+                    }
+                }
+            }
+            """, "swift", ["kind": "code", "language": "swift"])
+        static let pastedLog = pasted(
+            """
+            The build on the other Mac stops here, after a clean checkout and with the same tools. It worked yesterday, before the \
+            theme's change went in.
+
+            """
+                + (1...14).map { "12:04:\($0 + 10) step \($0) of 14 finished, nothing to report" }.joined(
+                    separator: "\n"),
+            "text", ["kind": "text"])
+
+        private static func pasted(_ text: String, _ info: String, _ content: JSON) -> WrittenReference {
+            let reference: JSON = ["kind": "paste", "text": .string(text), "content": content]
+            guard let paste = try? reference.decode(Reference.self) else { preconditionFailure("no paste") }
+            return WrittenReference(written: "```\(info) pasted\n\(text)\n```", reference: paste)
+        }
+
+        static let pastes: [JSON] = {
+            let text = "Why is the title gray?\n\(pastedCode.written)\nThe log says **nothing**:\n\(pastedLog.written)"
+            guard case .object(var user) = LongConversation.user(id: 1, text: text) else { return [] }
+            // An app never says what a paste is taken for, so its own JSON lacks it.
+            let code: JSON = [
+                "written": .string(pastedCode.written),
+                "reference": [
+                    "kind": "paste", "text": .string(pastedCode.reference.target),
+                    "content": ["kind": "code", "language": "swift"],
+                ],
+            ]
+            user["content"] = [["type": "text", "text": .string(text), "references": [code, pastedLog.json]]]
+            return [
+                .object(user),
+                LongConversation.assistant(id: 2, text: "I'll look at the state first.", calls: [], streaming: false),
             ]
         }()
 

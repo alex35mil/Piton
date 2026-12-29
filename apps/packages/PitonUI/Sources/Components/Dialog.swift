@@ -24,7 +24,7 @@ struct DialogSubject {
 /// of files, sections of rows), and its buttons: the dismissing one, then the actions, the primary one filled and
 /// answering ↩. Focus starts on the primary action, or in the content (`focus`). The content sits on the overlay
 /// surface (`surfaceLevel`), so a section in it outlines its panel. A `footer` (a switch about the whole question) stays
-/// under a hairline while the content scrolls. Present it with `.modalDialog`, which joins the
+/// under a hairline while the content scrolls, by ↑ ↓ and Page Up and Page Down too. Present it with `.modalDialog`, which joins the
 /// window's modal stack, so Esc and ⌘W cancel, as every modal does. A click on the scrim cancels.
 struct PitonDialog<Content: View, Footer: View>: View {
     let title: String
@@ -37,6 +37,7 @@ struct PitonDialog<Content: View, Footer: View>: View {
     let footer: Footer
     let cancel: DialogCancel
     @FocusState private var focused: String?
+    @State private var scrollKeys = FittedScrollKeys()
     @Environment(\.theme) private var theme
 
     init(
@@ -81,7 +82,7 @@ struct PitonDialog<Content: View, Footer: View>: View {
                         .foregroundStyle(theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                FittedScroll(min: 0, max: theme.length("overlay.width") * 0.6) {
+                FittedScroll(min: 0, max: theme.length("overlay.width") * 0.6, keys: scrollKeys) {
                     content
                         .environment(\.surfaceLevel, .overlay)
                 }
@@ -111,6 +112,9 @@ struct PitonDialog<Content: View, Footer: View>: View {
             .pitonShape(.m, fill: theme.color("overlay.background"), border: theme.color("overlay.border.color"))
             .shadow(color: .black.opacity(0.25), radius: 24, y: 8)
             .padding(theme.space.l)
+        }
+        .onKeyPress(keys: FittedScrollKeys.keys, phases: [.down, .repeat]) { press in
+            scrollKeys.press(press.key) ? .handled : .ignored
         }
         .task {
             switch focus {

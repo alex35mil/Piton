@@ -405,6 +405,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     case attachImages
     /// The prompt box's images, by keyboard: the first one selected, to move over and delete.
     case selectImages
+    /// The long pasted text closest to the prompt box's caret, in a dialog.
+    case openPaste
     /// The prompt box over the whole window, for a long draft, or back in its place.
     case toggleFullWindowPrompt
     /// Sends the prompt box: a steer while the agent works, a message when it's idle.
@@ -530,7 +532,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .selectNextTab, .selectPreviousTab, .openPromptInWorker, .runCommand, .runSessionAction,
             .openSearchResult, .openModels,
             .openGates, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
-            .sendOrSteer, .sendOrFollowUp, .insertNewline, .toggleFullWindowPrompt, .editLastQueued, .cancelEdit,
+            .openPaste, .sendOrSteer, .sendOrFollowUp, .insertNewline, .toggleFullWindowPrompt, .editLastQueued,
+            .cancelEdit,
             .scrollLineUp, .scrollLineDown,
             .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse,
             .toggleMessage, .quoteSelection,
@@ -630,6 +633,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .changeRuntime: "new_session_prompt.change_runtime"
         case .attachImages: "prompt.attach_images"
         case .selectImages: "prompt.select_images"
+        case .openPaste: "prompt.open_paste"
         case .sendOrSteer: "prompt.send_or_steer"
         case .sendOrFollowUp: "prompt.send_or_follow_up"
         case .insertNewline: "prompt.insert_newline"
@@ -794,6 +798,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .changeRuntime: "Change Runtime…"
         case .attachImages: "Attach Images…"
         case .selectImages: "Select Images"
+        case .openPaste: "Open Paste"
         case .sendOrSteer: "Send or Steer"
         case .sendOrFollowUp: "Send or Follow Up"
         case .insertNewline: "Insert New Line"
@@ -892,7 +897,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
             .runCommand,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
-            .selectImages, .toggleFullWindowPrompt, .sendQuestion,
+            .selectImages, .openPaste, .toggleFullWindowPrompt, .sendQuestion,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
             .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
@@ -944,7 +949,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .selectPreviousTab, .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel,
             .changeThinking,
             .changeCheckout, .changeRuntime, .attachImages,
-            .selectImages, .toggleFullWindowPrompt, .sendQuestion,
+            .selectImages, .openPaste, .toggleFullWindowPrompt, .sendQuestion,
             .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
             .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
             .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
@@ -994,7 +999,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
             .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
-            .selectImages, .toggleFullWindowPrompt, .sendQuestion,
+            .selectImages, .openPaste, .toggleFullWindowPrompt, .sendQuestion,
             .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
             .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
             .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
@@ -1050,7 +1055,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .flipQuestionSwitch, .chooseQuestionRow, .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow,
             .toggleQuestionDetails, .chooseQuestionRow1, .chooseQuestionRow2, .chooseQuestionRow3, .chooseQuestionRow4,
             .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8, .chooseQuestionRow9,
-            .changeRuntime, .attachImages, .selectImages, .toggleFullWindowPrompt, .sendQuestion, .sendOrSteer,
+            .changeRuntime, .attachImages, .selectImages, .openPaste, .toggleFullWindowPrompt, .sendQuestion,
+            .sendOrSteer,
             .sendOrFollowUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .toggleMessage, .closeDiagram, .toggleDiagramView,
             .copyDiagram, .closeFile,

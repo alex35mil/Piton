@@ -10,7 +10,7 @@ every new file.
 
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
-  requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
+  requests, kept state), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
   and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
@@ -71,7 +71,7 @@ every new file.
   limits, and the message an agent gets), `daemon/preview_comments.rs` (keeping, sending, and taking them back), `state/preview_comments.rs`
   (the table); what a comment points at is `target.rs`, a concept of its own.
 - **A user's message** is composed as `session/message_text.rs` (`MessageText`: text with typed references): the only place that writes a
-  reference as the text the agent gets, and finds it again. Another kind of reference is a variant of its `Reference`. The checkout whose files a
+  reference (a file, a long paste) as the text the agent gets, and finds it again. Another kind of reference is a variant of its `Reference`. The checkout whose files a
   prompt box offers is `daemon/files.rs`, over `project/files.rs`.
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,

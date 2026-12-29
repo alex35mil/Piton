@@ -6,34 +6,44 @@ import Foundation
 public enum Reference: Codable, Sendable, Hashable {
     /// A file of the session's checkout, by its path from the checkout's top folder.
     case file(path: String)
+    /// A long text they pasted, which the agent gets whole.
+    case paste(Paste)
 
-    /// What its chip shows: a file's folder and name. The core's `Reference::label` is the same.
+    /// What its chip shows: a file's folder and name, or how long a paste is. The core's `Reference::label` is the same.
     public var label: String {
         switch self {
         case .file(let path):
             path.split(separator: "/", omittingEmptySubsequences: false).suffix(2).joined(separator: "/")
+        case .paste(let paste): paste.label
         }
     }
 
-    /// All of what it points at, in words: a file's whole path.
+    /// All of what it points at, in words: a file's whole path, a paste's text.
     public var target: String {
         switch self {
         case .file(let path): path
+        case .paste(let paste): paste.text
         }
     }
 
     var json: JSON {
         switch self {
         case .file(let path): .object(["kind": .string("file"), "path": .string(path)])
+        case .paste(let paste): .object(["kind": .string("paste"), "text": .string(paste.text)])
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case kind, path }
+    private enum CodingKeys: String, CodingKey { case kind, path, text, content }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(String.self, forKey: .kind) {
         case "file": self = .file(path: try c.decode(String.self, forKey: .path))
+        case "paste":
+            self = .paste(
+                Paste(
+                    text: try c.decode(String.self, forKey: .text),
+                    content: try c.decodeIfPresent(Paste.Content.self, forKey: .content)))
         case let kind: throw UnknownVariant(kind: "reference", value: kind)
         }
     }
@@ -44,8 +54,71 @@ public enum Reference: Codable, Sendable, Hashable {
         case .file(let path):
             try c.encode("file", forKey: .kind)
             try c.encode(path, forKey: .path)
+        case .paste(let paste):
+            try c.encode("paste", forKey: .kind)
+            try c.encode(paste.text, forKey: .text)
         }
     }
+}
+
+/// A pasted text, exactly as it was.
+public struct Paste: Sendable, Hashable {
+    /// What the core takes the text for. It decides how the text shows, and never what it is.
+    public enum Content: Decodable, Sendable, Hashable {
+        case text
+        /// Code, in this language when it's one the core knows.
+        case code(language: String?)
+
+        private enum CodingKeys: String, CodingKey { case kind, language }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            switch try c.decode(String.self, forKey: .kind) {
+            case "text": self = .text
+            case "code": self = .code(language: try c.decodeIfPresent(String.self, forKey: .language))
+            case let kind: throw UnknownVariant(kind: "paste's content", value: kind)
+            }
+        }
+    }
+
+    public let text: String
+    /// Nil until the core said.
+    public let content: Content?
+
+    public init(text: String, content: Content? = nil) {
+        self.text = text
+        self.content = content
+    }
+
+    /// The most lines, and the most characters, a pasted text has without being a chip: as in pi's own editor.
+    static let mostLines = 10
+    static let mostCharacters = 1000
+
+    /// `text` as a chip, when it's long enough for one.
+    public init?(long text: String) {
+        guard Self.lines(text) > Self.mostLines || text.unicodeScalars.count > Self.mostCharacters else { return nil }
+        self.init(text: text)
+    }
+
+    /// How long it is: its lines, or its characters when it has few of those. The core's `Paste::label` is the same.
+    public var label: String {
+        let lines = Self.lines(text)
+        let (count, unit) =
+            lines > Self.mostLines ? (lines, "lines") : (text.unicodeScalars.count, "characters")
+        return "Pasted \(count.formatted(.number.locale(Locale(identifier: "en_US")))) \(unit)"
+    }
+
+    /// By scalars: a Windows line ending is one `Character`, which isn't a line break to `String`'s own.
+    private static func lines(_ text: String) -> Int {
+        let scalars = text.unicodeScalars
+        guard let last = scalars.last else { return 0 }
+        return scalars.count { $0 == "\n" } + (last == "\n" ? 0 : 1)
+    }
+
+    /// The same text is the same paste: what it's taken for follows from it, and may not be known yet.
+    public static func == (a: Paste, b: Paste) -> Bool { a.text == b.text }
+
+    public func hash(into hasher: inout Hasher) { hasher.combine(text) }
 }
 
 /// Text with references at their places. How the agent gets a reference is the core's to say.

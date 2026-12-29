@@ -1306,6 +1306,57 @@ const tests = {
         },
     },
 
+    "a long paste: the agent gets it whole, and the conversation, an edited queue entry, and pi's file have it as one block": {
+        setup: { queue: true },
+        async run(ctx) {
+        const c = viewClient(ctx, "phone");
+        // It has a fence, a pasted block, and a file reference of its own.
+        const text = 'export function open(path: string): string {\n    return read(path)\n}\n// ```text pasted\n// [file: a.rs]\n// ```\n';
+        const content = { kind: "code", language: "typescript" };
+        const block = "````typescript pasted\n" + text + "\n````";
+        const sent = "Why?\n" + block + "\nThanks";
+        const references = [{ written: block, reference: { kind: "paste", text, content } }];
+        const composed = [{ text: "Why?" }, { reference: { kind: "paste", text } }, { text: "Thanks" }];
+
+        const { session } = await c.req("session.create", { target: newSession(ctx.ws), text: composed, title: "pastes" });
+        const key = session.key;
+        const entry = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+        for (let i = 0; i < 400 && (await entry()).state !== "live"; i++) await sleep(50);
+        await c.req("session.watch", { session: key });
+        const users = () => c.model(key).items.filter((i) => i.type === "user").map((i) => i.content[0]);
+        await c.wait(() => users().length === 1 && c.model(key).items.some((i) => i.type === "run"), 20000);
+        assert.deepEqual(users()[0], { type: "text", text: sent, references });
+
+        const box = { kind: "session", session: key };
+        const saved = await c.req("draft.save", { draft: "box-paste", target: box, text: composed, at: Date.now() });
+        assert.deepEqual(saved.draft.text[1], { reference: { kind: "paste", text, content } });
+        const over = [{ reference: { kind: "paste", text: "a".repeat(256 * 1024) } }];
+        const refused = await c.reqRaw("draft.save", { draft: "box-paste", target: box, text: over, at: Date.now() });
+        assert.equal(refused.ok, false, "the limit counts it");
+
+        await c.req("session.send", { session: key, message_id: "p-slow", text: "slow 60" });
+        await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
+        await c.req("session.send", { session: key, message_id: "p-queued", text: composed, mode: "follow_up" });
+        const queue = () => c.model(key).state?.queue.messages ?? [];
+        await c.wait(() => queue().length === 1);
+        assert.deepEqual([queue()[0].text, queue()[0].references], [sent, references]);
+        const opened = await c.req("queue.edit", { session: key, message: queue()[0].id, draft: "box-paste" });
+        assert.deepEqual(opened.draft.text, [{ text: "Why?\n" }, { reference: { kind: "paste", text, content } }, { text: "\nThanks" }]);
+        await c.req("session.send", { session: key, message_id: "p-edit", text: opened.draft.text });
+        await c.wait(() => users().length === 3, 20000);
+        assert.deepEqual(users()[2], { type: "text", text: sent, references });
+
+        await c.req("session.stop", { session: key });
+        const again = viewClient(ctx, "mac");
+        for (let i = 0; i < 400 && (await entry()).state !== "stopped"; i++) await sleep(50);
+        await again.req("session.watch", { session: key });
+        await again.wait(() => again.model(key).items.length > 0);
+        assert.deepEqual(again.model(key).items.find((i) => i.type === "user").content[0].references, references);
+        again.close();
+        c.close();
+        },
+    },
+
     async "a session's checkout is browsed: its files, one file, its changes, and a change's diff"(ctx) {
         const c = viewClient(ctx, "phone");
         const key = await settled(c, ctx.ws);
