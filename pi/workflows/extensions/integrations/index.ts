@@ -1225,7 +1225,7 @@ async function cancelWithoutItem(cwd: string, entityDir: string, roles: ReturnTy
     }
 }
 
-/** Where a lifecycle written by itself leaves the work: submitted work is done, and finished work closed. */
+/** Where a lifecycle written by itself leaves the work: submitted work is ready, and finished work closed. */
 async function lifecycleStage(directory: string, lifecycle: LifecycleState): Promise<KeptStateReport> {
     switch (lifecycle) {
         case "backlog":
@@ -1241,7 +1241,7 @@ async function lifecycleStage(directory: string, lifecycle: LifecycleState): Pro
 }
 
 /**
- * The agent reported its result and asks whether to submit it: the work is done, when its final review finished.
+ * The agent reported its result and asks whether to submit it: the work is ready, when its final review finished.
  * Without one the reply says why it isn't, and the gate's answer stands.
  */
 async function deliveryStage(

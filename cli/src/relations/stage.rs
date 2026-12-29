@@ -168,7 +168,7 @@ mod tests {
     };
 
     #[test]
-    fn a_run_after_done_goes_back_to_working_only_when_it_changed_the_work() {
+    fn a_run_after_ready_goes_back_to_working_only_when_it_changed_the_work() {
         let settled = |bytes: &str| StageEvent::Settled {
             shipped: shipped(bytes),
         };

@@ -1268,7 +1268,7 @@ export interface Kept<T> {
 }
 
 export type Lifecycle = "backlog" | "todo" | "in_progress" | "in_review" | "done" | "canceled"
-/** Where a workflow step moves an entity's stage (`StageRequest`): `done` once its result is reviewed and reported. */
+/** Where a workflow step moves an entity's stage (`StageRequest`): `ready` once its result is reviewed and reported. */
 export type StageTarget =
     | { stage: "planning" }
     | { stage: "working" }

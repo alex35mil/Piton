@@ -775,9 +775,9 @@ await runTests({
         c.close();
     },
 
-    // The list shows the Phase of a session's work: the steps move it, and after Done only a run that changed the work puts it
+    // The list shows the Phase of a session's work: the steps move it, and after Ready only a run that changed the work puts it
     // back to Working (#793).
-    async "a session's Phase follows its work: a change after Done is Working again, a question isn't"(ctx) {
+    async "a session's Phase follows its work: a change after Ready is Working again, a question isn't"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
         await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));

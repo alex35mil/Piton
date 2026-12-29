@@ -153,7 +153,7 @@ const desiredProperties = {
     credentialEnv,
     tracker: Type.Union([GitHubTrackerSchema, LinearTrackerSchema], {
         description:
-            "The complete tracker to save, with the desired `labels` (including the current keep and retired lists) and, on Linear, the desired `phase` groups",
+            "The complete tracker to save, with the desired `labels` (including the current keep and retired lists)",
     }),
     remap: Type.Optional(
         Type.Union([Type.Array(GitHubRemapSchema), Type.Array(LinearRemapSchema)], {
