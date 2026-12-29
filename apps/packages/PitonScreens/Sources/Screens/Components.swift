@@ -67,6 +67,40 @@ private struct Fields: View {
     }
 }
 
+/// A prompt's text with chips among it, and none; and a disabled one.
+private struct PromptTexts: View {
+    @Environment(\.theme) private var theme
+    @State private var chips = "Compare "
+    @State private var empty = ""
+    @State private var editor = PromptEditor()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: theme.space.l) {
+            text($chips, .enabled, editor)
+            text($empty, .enabled, PromptEditor())
+            text(.constant("Sent, and waiting for its session."), .disabled, PromptEditor())
+        }
+        .frame(maxWidth: 420)
+        .onAppear {
+            editor.insert(PromptChip(label: "Row.swift", systemImage: "doc", text: "Sources/Row.swift"))
+            editor.insert(" with ")
+            editor.insert(PromptChip(label: "RowTests.swift", systemImage: "doc", text: "Tests/RowTests.swift"))
+            editor.insert(", then ask ")
+            editor.insert(PromptChip(label: "Keep the reading spot", systemImage: "bubble", text: "session 7"))
+            editor.insert(" what's left.")
+        }
+    }
+
+    private func text(_ text: Binding<String>, _ state: PromptState, _ editor: PromptEditor) -> some View {
+        PromptText(
+            placeholder: "Message", text: text, state: state, lines: 10, editor: editor,
+            actions: PromptTextActions(submit: {}, attach: { _ in }, press: { _ in false })
+        )
+        .padding(theme.space.m)
+        .pitonShape(.m, fill: theme.raised, border: theme.color("prompt.border.color"))
+    }
+}
+
 /// Segmented switches on every surface: with two options and with more, disabled, and with a switch inside an option.
 private struct SegmentedSwitches: View {
     @Environment(\.theme) private var theme
@@ -115,6 +149,9 @@ private struct SegmentedSwitches: View {
 let componentScreens: [Screen] = [
     component("buttons", "Every kind of button in every role", .mac(1100, 320)) { _ in Buttons() },
     component("fields", "Text fields, a select, and a switch", .both(400, 320, phone: 320)) { _ in Fields() },
+    component("prompt-text", "A prompt's text with chips, empty, and disabled", .both(460, 280, phone: 320)) { _ in
+        PromptTexts()
+    },
     component("segmented", "Segmented switches on every surface", .both(400, 520, phone: 520)) { _ in
         SegmentedSwitches()
     },

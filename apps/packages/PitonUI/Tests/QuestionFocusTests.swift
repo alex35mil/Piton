@@ -111,8 +111,8 @@
                 let window = await showing(actions, asked)
                 asked.question = try QuestionCardTests.command(id: "a")
                 await window.settle()
-                let field = try #require(window.fields.first)
-                window.makeFirstResponder(field)
+                let text = try #require(window.promptText)
+                window.makeFirstResponder(text)
                 await window.settle()
                 #expect(asked.cards["a"]?.hasKeys == true)
                 #expect(!(window.firstResponder is NSTextView))
@@ -141,8 +141,8 @@
                 #expect(!(window.firstResponder is NSTextView))
             }
 
-            /// A click in the box gives it the keys, and the caret. Beside its text: a text field tracks the mouse in a loop
-            /// of its own, which ended the test process.
+            /// A click in the box gives it the keys, and the caret. Beside its text: a text view tracks the mouse in a loop
+            /// of its own.
             @Test func aClickInTheBoxTakesTheKeys() async throws {
                 let actions = handler()
                 let asked = Asked()
@@ -150,8 +150,8 @@
                 asked.question = try QuestionCardTests.command(id: "a")
                 await window.settle()
                 #expect(asked.cards["a"]?.hasKeys == true)
-                let field = try #require(window.fields.first)
-                let point = field.convert(CGPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+                let text = try #require(window.promptText)
+                let point = text.convert(CGPoint(x: text.bounds.midX, y: text.bounds.midY), to: nil)
                     .applying(CGAffineTransform(translationX: 0, y: -28))
                 func event(_ type: NSEvent.EventType) throws -> NSEvent {
                     try #require(
