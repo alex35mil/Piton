@@ -17,7 +17,7 @@ Call `ship_task` and run its `next`; follow the [repository merge contract](../i
 2. Call `ship_task` again with what `then` names. Only a merged read returns the rest: Done, the unblocked report, `cleanup_delivery_branch`, `update_source_branch`, and `inspect_session_analysis`. When that returns `enabled`, read [session analysis](../session-analysis.md). A part gets `record_task_part` instead of Done and cleanup ([parts](./parts.md)).
 3. A failed unblocked read, cleanup, or source update is reported in one line and doesn't undo the merge or Done.
 
-On `waiting` or `targetMoved`, follow its `then`. A notice from "Merge queue" says it's this one's turn: call the tool it names. It continues the shipping already approved. When GitHub rejects the merge for conflicts, stop and read [conflict resolution](./conflicts.md).
+On `waiting` or `targetMoved`, follow its `then`. A notice from "Merge queue" says it's this one's turn: call the tool it names. It continues the shipping already approved. When GitHub rejects the merge for conflicts, read [conflict resolution](./conflicts.md).
 
 ## When something blocks
 
