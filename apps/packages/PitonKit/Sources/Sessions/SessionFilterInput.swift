@@ -197,6 +197,7 @@ public struct SessionFilterInput: Sendable, Hashable {
     /// Closes the open list: what's checked stays, the text that opened it goes.
     public mutating func close() {
         typed = ""
+        asText = false
         list = nil
     }
 
