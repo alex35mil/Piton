@@ -518,6 +518,25 @@ impl Tx<'_> {
         Ok(true)
     }
 
+    /// How far the work on `item` is in `source`: worked out from its entity's stage and latest pull request once it
+    /// started there, else the tracker's Status as last known.
+    fn item_status(
+        &self,
+        entity: Option<&WorkflowEntityRow>,
+        item: &TrackerItemView,
+    ) -> Result<Option<TrackerItemStatus>> {
+        let Some((entity, stage)) = entity.and_then(|row| row.stage.as_ref().map(|stage| (row, stage))) else {
+            return Ok(item.status.as_ref().map(|kept| kept.value.clone()));
+        };
+        let stage: Stage = self.decode("entity stage", stage)?;
+        let pull = self.latest_pull_request(entity.id)?;
+        // A pull request is recorded as it's opened: one whose state nobody reported yet is open.
+        let pull = pull.map(|pull| pull.state.map_or(PullState::Open, |kept| kept.value));
+        Ok(Some(TrackerItemStatus::Lifecycle {
+            lifecycle: stage.lifecycle(pull),
+        }))
+    }
+
     /// An entity's latest recorded pull request.
     fn latest_pull_request(&self, entity: i64) -> Result<Option<RecordedPullRequest>> {
         Ok(self.pull_request_views(entity)?.pop().map(recorded))
@@ -1345,7 +1364,17 @@ impl State {
         Ok(Some((item, kind)))
     }
 
-    /// An item with its kept Status and Phase; none when the relations never saw it.
+    /// How far the work on `item` is in `source` ([`ChildRecord::status`]); none when nothing says.
+    pub fn item_status(&self, source: &Path, item: &TrackerItemId) -> Result<Option<TrackerItemStatus>> {
+        let Some(view) = self.tracker_item(item)? else {
+            return Ok(None);
+        };
+        let tx = self.transaction()?;
+        let entity = tx.workflow_entity_by_tracker_item(source, item)?;
+        tx.item_status(entity.as_ref(), &view)
+    }
+
+    /// An item with its kept Status; none when the relations never saw it.
     pub fn tracker_item(&self, item: &TrackerItemId) -> Result<Option<TrackerItemView>> {
         let tx = self.transaction()?;
         match tx.tracker_item_view(&item.to_string()) {
@@ -1461,17 +1490,21 @@ impl State {
             return Ok(None);
         };
         let pull_requests = tx.pull_request_views(row.id)?.into_iter().map(recorded).collect();
+        let status = tx.item_status(Some(&row), &tx.tracker_item_view(&item.to_string())?)?;
         let mut children = Vec::new();
         for child in tx.children(row.id)? {
             let Some(item) = child.tracker_item.as_deref() else {
                 continue;
             };
+            let item = tx.tracker_item_view(item)?;
             children.push(ChildRecord {
-                item: tx.tracker_item_view(item)?,
+                status: tx.item_status(Some(&child), &item)?,
+                item,
                 pull_request: tx.latest_pull_request(child.id)?,
             });
         }
         Ok(Some(WorkRecord {
+            status,
             plan: row.plan,
             pull_requests,
             children,
@@ -1495,7 +1528,9 @@ impl State {
         ids.iter()
             .map(|id| {
                 let item = tx.tracker_item_view(id)?;
-                let pull_requests = match tx.workflow_entity_by_tracker_item(source, &item.item.id)? {
+                let entity = tx.workflow_entity_by_tracker_item(source, &item.item.id)?;
+                let status = tx.item_status(entity.as_ref(), &item)?;
+                let pull_requests = match entity {
                     Some(row) => tx.pull_request_views(row.id)?.into_iter().map(recorded).collect(),
                     None => Vec::new(),
                 };
@@ -1521,6 +1556,7 @@ impl State {
                 };
                 Ok(SessionTrackerItem {
                     item,
+                    status,
                     pull_requests,
                     changed_at,
                 })
@@ -1608,13 +1644,14 @@ impl State {
                 .filter_map(|child| child.tracker_item.as_deref())
                 .map(|child| tx.tracker_item_id(child))
                 .collect::<Result<Vec<_>>>()?;
+            let status = tx.item_status(Some(&row), &view)?;
             parents.push(ParentRecord {
                 item: view.item.id,
                 reference: view.item.reference,
                 title: view.item.title,
                 kind,
                 children,
-                status: view.status.map(|kept| kept.value),
+                status,
             });
         }
         Ok(parents)
@@ -2886,7 +2923,6 @@ mod tests {
     /// its facts. A local Task's session finds it too, and a session's newest entity is the one it works on.
     #[test]
     fn a_session_follows_its_entity_s_stage() {
-        use crate::relations::stage::Outcome;
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
         let source = Path::new(SOURCE);
@@ -2917,9 +2953,40 @@ mod tests {
             Stage::Planning,
             "the newest"
         );
-        let closed = StageEvent::Closed { outcome: Outcome::Done };
-        assert!(state.move_session_stage(2, closed.clone()).unwrap());
-        assert!(!state.move_session_stage(2, closed).unwrap(), "nothing changed");
+        let status = |state: &State| state.item_status(source, &id(41)).unwrap();
+        let lifecycle = |lifecycle| Some(TrackerItemStatus::Lifecycle { lifecycle });
+        assert_eq!(
+            status(&state),
+            lifecycle(Lifecycle::InProgress),
+            "nothing was read from the tracker"
+        );
+        state
+            .move_session_stage(
+                2,
+                StageEvent::Reported {
+                    content: crate::relations::stage::ReadyContent::Unread,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            status(&state),
+            lifecycle(Lifecycle::InProgress),
+            "ready, no pull request"
+        );
+        state
+            .record_pull_request(source, Path::new("tasks/41-t"), &pull(9, None), 310)
+            .unwrap();
+        assert_eq!(
+            status(&state),
+            lifecycle(Lifecycle::InReview),
+            "its pull request is open"
+        );
+        assert!(state.move_session_stage(2, StageEvent::Shipped).unwrap());
+        assert_eq!(status(&state), lifecycle(Lifecycle::Done));
+        assert!(
+            !state.move_session_stage(2, StageEvent::Shipped).unwrap(),
+            "nothing changed"
+        );
         assert_eq!(state.session_stage(1).unwrap().unwrap().0, Stage::Implementing);
 
         assert!(

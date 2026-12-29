@@ -17,7 +17,6 @@ use crate::{
         Lifecycle, PullRequestFacts, PullRequestView, RelationError, RelationRefusal, Repository, Source, TrackerItem,
         TrackerItemId, TrackerItemStatus, TrackerItemView, WorkflowEntityFacts, WorkflowEntityOwner, WorkflowEntityRef,
         WorkflowEntityShape, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
-        stage::Outcome,
     },
     session::{SessionKey, context::PullState},
 };
@@ -33,6 +32,14 @@ pub enum StageRequest {
     Closed {
         outcome: Outcome,
     },
+}
+
+/// How a tool says the work finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Done,
+    Canceled,
 }
 
 /// A started entity's facts as a request carries them; `directory` is absolute.

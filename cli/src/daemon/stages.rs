@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use super::{Daemon, lock};
 use crate::{
-    agent::relations::StageRequest,
+    agent::relations::{Outcome, StageRequest},
     project::shipped::ShippedContent,
     relations::{
         RelationError, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState, WorkflowEntityView,
@@ -34,7 +34,10 @@ impl Daemon {
         let event = match to {
             StageRequest::Planning => StageEvent::Planning,
             StageRequest::Implementing => StageEvent::Implementing,
-            StageRequest::Closed { outcome } => StageEvent::Closed { outcome },
+            StageRequest::Closed { outcome } => match outcome {
+                Outcome::Done => StageEvent::Shipped,
+                Outcome::Canceled => StageEvent::Canceled,
+            },
             StageRequest::Ready => {
                 let by = WorkflowEntityRef::Directory {
                     directory: directory.to_path_buf(),
@@ -72,7 +75,9 @@ impl Daemon {
             let kept = lock(&daemon.state).session_stage(key);
             let shape = match kept {
                 Ok(Some((Stage::Ready { .. }, shape))) => shape,
-                Ok(Some((Stage::Planning | Stage::Implementing | Stage::Closed { .. }, _)) | None) => return,
+                Ok(Some((Stage::Planning | Stage::Implementing | Stage::Shipped | Stage::Canceled, _)) | None) => {
+                    return;
+                }
                 Err(e) => return crate::log!("session {key}: can't read its work's stage: {e}"),
             };
             let Some(shipped) = shipped(&checkout, &shape) else {

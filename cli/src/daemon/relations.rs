@@ -214,6 +214,11 @@ impl super::Daemon {
         }
     }
 
+    /// How far the work on `item` is in `source`: by its stage once it started there, else the tracker's last-known Status.
+    pub(super) fn item_status(&self, source: &Path, item: &TrackerItemId) -> Option<TrackerItemStatus> {
+        logged(source, "item status", lock(&self.state).item_status(source, item))
+    }
+
     /// `source`'s Epics and parent Tasks with their children, for the session list's groups.
     pub(super) fn parents(&self, source: &Path) -> Vec<ParentRecord> {
         logged(source, "parents", lock(&self.state).parents(source).map(Some)).unwrap_or_default()

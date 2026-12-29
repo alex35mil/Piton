@@ -200,6 +200,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
        WHERE t.position = (SELECT MAX(position) FROM session_tracker_items WHERE session = t.session); \
      DELETE FROM state_changes WHERE json_extract(change, '$.kind') = 'phase'; \
      ALTER TABLE tracker_items DROP COLUMN phase;",
+    // 35: finished work's stage says how it finished: `shipped` or `canceled`, in place of `closed` with an outcome.
+    "UPDATE workflow_entities SET stage = CASE json_extract(stage, '$.outcome') \
+       WHEN 'done' THEN '{\"stage\":\"shipped\"}' ELSE '{\"stage\":\"canceled\"}' END \
+     WHERE json_extract(stage, '$.stage') = 'closed';",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -751,7 +755,7 @@ mod tests {
     /// its plan was published, and each session works on its latest item's entity.
     #[test]
     fn migrates_version_33_entities_to_their_stage() {
-        use crate::relations::stage::{Outcome, ReadyContent, Stage};
+        use crate::relations::stage::{ReadyContent, Stage};
         let dir = tempfile::tempdir().unwrap();
         let path = db(&dir);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -762,15 +766,14 @@ mod tests {
         let unread = || Stage::Ready {
             content: ReadyContent::Unread,
         };
-        let closed = |outcome| Stage::Closed { outcome };
         // Its item's lifecycle and Phase as kept (none: never kept), whether its plan was published, and its stage.
         let cases: [(Option<&str>, Option<&str>, bool, Stage); 9] = [
             (Some("in_progress"), Some("planning"), true, Stage::Planning),
             (Some("in_progress"), Some("execution"), true, Stage::Implementing),
             (Some("in_progress"), Some("self_review"), true, unread()),
             (Some("in_review"), None, true, unread()),
-            (Some("done"), None, true, closed(Outcome::Done)),
-            (Some("canceled"), Some("execution"), true, closed(Outcome::Canceled)),
+            (Some("done"), None, true, Stage::Shipped),
+            (Some("canceled"), Some("execution"), true, Stage::Canceled),
             (Some("in_progress"), None, true, Stage::Implementing),
             (Some("in_progress"), None, false, Stage::Planning),
             (None, None, false, Stage::Planning),

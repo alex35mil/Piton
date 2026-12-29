@@ -4264,7 +4264,7 @@ mod tests {
                 None,
             )
             .map(|entry| SessionEntry {
-                phase: Some(crate::relations::Phase::Ready),
+                phase: Some(crate::relations::ShownStage::Ready),
                 ..entry
             });
             let failed_resume = SessionEntry::of(
@@ -4465,7 +4465,7 @@ mod tests {
                                 title: "Add a context panel".into(),
                                 url: Some("https://github.com/me/app/issues/514".into()),
                                 status: Some("In Progress".into()),
-                                phase: Some(crate::relations::Phase::Implementing),
+                                phase: Some(crate::relations::ShownStage::Implementing),
                             },
                             plan: Some("https://github.com/me/app/issues/514#issuecomment-1".into()),
                             pull_request: None,

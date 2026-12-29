@@ -1,12 +1,13 @@
-//! Where a started workflow entity's work stands ([`Stage`]), what moves it ([`StageEvent`]), and the [`Phase`] the user
-//! sees. The stage is Piton's own, kept on the entity; the Phase is derived from it and whether the agent runs, and never
-//! stored. The tracker knows neither.
+//! Where a started workflow entity's work stands ([`Stage`]), what moves it ([`StageEvent`]), when the user sees it
+//! ([`ShownStage`]), and the tracker's Status worked out from it ([`Stage::lifecycle`]). The stage is Piton's own, kept on
+//! the entity; the rest is derived and never stored.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     project::shipped::{Comparison, ShippedContent},
-    session::SessionStatus,
+    relations::Lifecycle,
+    session::{SessionStatus, context::PullState},
 };
 
 /// Where the work stands.
@@ -19,8 +20,10 @@ pub enum Stage {
     Implementing,
     /// The result is reviewed and reported.
     Ready { content: ReadyContent },
-    /// The entity is finished: later runs change nothing.
-    Closed { outcome: Outcome },
+    /// Merged, or a parent completed: later runs change nothing.
+    Shipped,
+    /// Given up: later runs change nothing.
+    Canceled,
 }
 
 /// What the branch would ship when the work was reported as ready, to tell a later change from a question.
@@ -35,14 +38,6 @@ pub enum ReadyContent {
     Unread,
 }
 
-/// How an entity finished.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    Done,
-    Canceled,
-}
-
 /// What moves a stage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StageEvent {
@@ -51,13 +46,20 @@ pub enum StageEvent {
     /// Its implementation begins or goes on.
     Implementing,
     /// Its result is reviewed and reported.
-    Reported { content: ReadyContent },
-    /// It shipped, completed, or was canceled.
-    Closed { outcome: Outcome },
+    Reported {
+        content: ReadyContent,
+    },
+    /// It shipped, or completed.
+    Shipped,
+    Canceled,
     /// Its session launched, with what the branch would ship then.
-    Launched { shipped: ShippedContent },
+    Launched {
+        shipped: ShippedContent,
+    },
     /// A run of its session settled, with what the branch would ship then.
-    Settled { shipped: ShippedContent },
+    Settled {
+        shipped: ShippedContent,
+    },
 }
 
 /// A result can't be reported for an entity that already finished: it's reopened first ([`StageEvent::Implementing`]).
@@ -71,11 +73,12 @@ impl Stage {
         match (self, event) {
             (_, StageEvent::Planning) => Ok(Stage::Planning),
             (_, StageEvent::Implementing) => Ok(Stage::Implementing),
-            (_, StageEvent::Closed { outcome }) => Ok(Stage::Closed { outcome }),
+            (_, StageEvent::Shipped) => Ok(Stage::Shipped),
+            (_, StageEvent::Canceled) => Ok(Stage::Canceled),
             (Stage::Planning | Stage::Implementing | Stage::Ready { .. }, StageEvent::Reported { content }) => {
                 Ok(Stage::Ready { content })
             }
-            (Stage::Closed { .. }, StageEvent::Reported { .. }) => Err(Finished),
+            (Stage::Shipped | Stage::Canceled, StageEvent::Reported { .. }) => Err(Finished),
             (
                 Stage::Ready {
                     content: ReadyContent::Unread,
@@ -102,49 +105,61 @@ impl Stage {
             (
                 stage @ (Stage::Planning
                 | Stage::Implementing
-                | Stage::Closed { .. }
+                | Stage::Shipped
+                | Stage::Canceled
                 | Stage::Ready {
                     content: ReadyContent::Recorded { .. },
                 }),
                 StageEvent::Launched { .. },
             )
-            | (stage @ (Stage::Planning | Stage::Implementing | Stage::Closed { .. }), StageEvent::Settled { .. }) => {
-                Ok(stage)
-            }
+            | (
+                stage @ (Stage::Planning | Stage::Implementing | Stage::Shipped | Stage::Canceled),
+                StageEvent::Settled { .. },
+            ) => Ok(stage),
+        }
+    }
+
+    /// What the tracker's Status should say of work at this stage, whose latest pull request is in `pull`'s state (none:
+    /// it has none). Ready work is in review while its pull request is open.
+    pub fn lifecycle(&self, pull: Option<PullState>) -> Lifecycle {
+        match self {
+            Stage::Planning | Stage::Implementing => Lifecycle::InProgress,
+            Stage::Ready { .. } => match pull {
+                Some(PullState::Open | PullState::Draft) => Lifecycle::InReview,
+                Some(PullState::Merged | PullState::Closed) | None => Lifecycle::InProgress,
+            },
+            Stage::Shipped => Lifecycle::Done,
+            Stage::Canceled => Lifecycle::Canceled,
+        }
+    }
+
+    /// The stage the user sees while the session on it is at `status` (none: no pi runs). Canceled work shows none.
+    /// Neither does Ready or Shipped work while the agent runs: whether the run changes it is known once it settles.
+    pub fn shown(&self, status: Option<SessionStatus>) -> Option<ShownStage> {
+        let stopped = |stage| match status {
+            Some(SessionStatus::Working | SessionStatus::NeedsInput) => None,
+            Some(SessionStatus::Idle | SessionStatus::Stopping) | None => Some(stage),
+        };
+        match self {
+            Stage::Planning => Some(ShownStage::Planning),
+            Stage::Implementing => Some(ShownStage::Implementing),
+            Stage::Ready { .. } => stopped(ShownStage::Ready),
+            Stage::Shipped => stopped(ShownStage::Shipped),
+            Stage::Canceled => None,
         }
     }
 }
 
-/// The state of the agent's work, as the user sees it.
+/// A stage as the user sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Phase {
+pub enum ShownStage {
     Planning,
     Implementing,
     /// The result is reported, not shipped yet.
     Ready,
     /// Merged, or a parent completed.
     Shipped,
-}
-
-impl Phase {
-    /// The Phase of work at `stage` whose session is at `status` (none: no pi runs). Canceled work has none. Neither
-    /// has finished work while the agent runs: whether the run changes it is known once it settles.
-    pub fn of(stage: &Stage, status: Option<SessionStatus>) -> Option<Phase> {
-        let finished = |phase| match status {
-            Some(SessionStatus::Working | SessionStatus::NeedsInput) => None,
-            Some(SessionStatus::Idle | SessionStatus::Stopping) | None => Some(phase),
-        };
-        match stage {
-            Stage::Planning => Some(Phase::Planning),
-            Stage::Implementing => Some(Phase::Implementing),
-            Stage::Ready { .. } => finished(Phase::Ready),
-            Stage::Closed { outcome: Outcome::Done } => finished(Phase::Shipped),
-            Stage::Closed {
-                outcome: Outcome::Canceled,
-            } => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -184,8 +199,7 @@ mod tests {
             "until reported"
         );
         assert_eq!(Stage::Planning.next(settled("2")), Ok(Stage::Planning));
-        let closed = Stage::Closed { outcome: Outcome::Done };
-        assert_eq!(closed.clone().next(settled("2")), Ok(closed));
+        assert_eq!(Stage::Shipped.next(settled("2")), Ok(Stage::Shipped));
     }
 
     #[test]
@@ -208,11 +222,10 @@ mod tests {
         let report = || StageEvent::Reported {
             content: ReadyContent::Unread,
         };
-        for outcome in [Outcome::Done, Outcome::Canceled] {
-            let closed = Stage::Closed { outcome };
-            assert_eq!(closed.clone().next(report()), Err(Finished));
+        for finished in [Stage::Shipped, Stage::Canceled] {
+            assert_eq!(finished.clone().next(report()), Err(Finished));
             assert_eq!(
-                closed.next(StageEvent::Implementing).unwrap().next(report()),
+                finished.next(StageEvent::Implementing).unwrap().next(report()),
                 Ok(UNREAD)
             );
         }
@@ -224,16 +237,32 @@ mod tests {
     #[test]
     fn finished_work_shows_ready_or_shipped_only_once_the_agent_stopped() {
         use SessionStatus::*;
-        let closed = |outcome| Stage::Closed { outcome };
-        for (stage, phase) in [(ready("1"), Phase::Ready), (closed(Outcome::Done), Phase::Shipped)] {
-            assert_eq!(Phase::of(&stage, Some(Working)), None);
-            assert_eq!(Phase::of(&stage, Some(Idle)), Some(phase));
-            assert_eq!(Phase::of(&stage, None), Some(phase));
+        for (stage, shown) in [(ready("1"), ShownStage::Ready), (Stage::Shipped, ShownStage::Shipped)] {
+            assert_eq!(stage.shown(Some(Working)), None);
+            assert_eq!(stage.shown(Some(Idle)), Some(shown));
+            assert_eq!(stage.shown(None), Some(shown));
         }
         for status in [Some(Working), Some(Idle), None] {
-            assert_eq!(Phase::of(&Stage::Planning, status), Some(Phase::Planning));
-            assert_eq!(Phase::of(&Stage::Implementing, status), Some(Phase::Implementing));
-            assert_eq!(Phase::of(&closed(Outcome::Canceled), status), None);
+            assert_eq!(Stage::Planning.shown(status), Some(ShownStage::Planning));
+            assert_eq!(Stage::Implementing.shown(status), Some(ShownStage::Implementing));
+            assert_eq!(Stage::Canceled.shown(status), None);
+        }
+    }
+
+    #[test]
+    fn the_status_follows_the_stage_and_only_ready_work_the_pull_request() {
+        use PullState::*;
+        for pull in [None, Some(Open), Some(Draft), Some(Merged), Some(Closed)] {
+            assert_eq!(Stage::Planning.lifecycle(pull), Lifecycle::InProgress);
+            assert_eq!(Stage::Implementing.lifecycle(pull), Lifecycle::InProgress);
+            assert_eq!(Stage::Shipped.lifecycle(pull), Lifecycle::Done);
+            assert_eq!(Stage::Canceled.lifecycle(pull), Lifecycle::Canceled);
+        }
+        for pull in [Open, Draft] {
+            assert_eq!(ready("1").lifecycle(Some(pull)), Lifecycle::InReview);
+        }
+        for pull in [None, Some(Merged), Some(Closed)] {
+            assert_eq!(ready("1").lifecycle(pull), Lifecycle::InProgress);
         }
     }
 }

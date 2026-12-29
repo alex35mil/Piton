@@ -681,9 +681,9 @@ impl Daemon {
                     | session::ListedState::ClearFailed { .. } => {}
                 }
                 entry.phase = match entry.kind {
-                    session::SessionKind::Session => stages
-                        .get(&r.key)
-                        .and_then(|stage| crate::relations::Phase::of(stage, entry.state.status())),
+                    session::SessionKind::Session => {
+                        stages.get(&r.key).and_then(|stage| stage.shown(entry.state.status()))
+                    }
                     session::SessionKind::Thread | session::SessionKind::Chat => None,
                 };
                 Some(entry)

@@ -8,7 +8,7 @@
 //!   requests.
 //! - [`state`]: last-known Status, PR state, and checks, with their source and time, and when a new value
 //!   replaces what's kept.
-//! - [`stage`]: where a started entity's work stands, and the Phase the user sees.
+//! - [`stage`]: where a started entity's work stands, what the user sees of it, and the Status worked out from it.
 //! - [`refusal`]: why a request was refused.
 //! - [`work`]: what the daemon's readers take from them: a work item's base, its plan, pull requests, and children,
 //!   the items a session took up, the parents.
@@ -22,7 +22,7 @@ pub mod workflow_entity;
 
 pub use self::{
     refusal::{RelationError, RelationRefusal},
-    stage::Phase,
+    stage::ShownStage,
     state::{Change, INTENT_HOLDS_MS, ItemRead, Keeping, Kept, KeptItem, Lifecycle, Source, TrackerItemStatus, keep},
     tracker_item::{TrackerItem, TrackerItemId, TrackerItemView},
     work::{ChildRecord, ParentKind, ParentRecord, RecordedPullRequest, SessionTrackerItem, WorkBase, WorkRecord},
