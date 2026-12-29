@@ -184,7 +184,8 @@ extension Question.Field {
         }
     }
 
-    fileprivate var options: [Question.Option] {
+    /// Every option it has, chosen or not; a settings field's are all of its settings'.
+    var options: [Question.Option] {
         switch input {
         case .choice(let choice): choice.options
         case .choices(let options, _): options

@@ -586,7 +586,8 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.return, [.shift])), .action(.findNext)),
             ]),
         // The question's, while it has the keys. The ones that type (digits, R, D) only while none of its fields is typed
-        // in; there, ↩ and ⇧↩ are the prompt box's below, so a text is sent and broken the same way in both.
+        // in; there, ↩ and ⇧↩ are the prompt box's below, so a text is sent and broken the same way in both. ⌘↩ sends
+        // from any field, also where ↩ opens one.
         KeymapBlock(
             context: [.conversation, .question],
             values: [
@@ -594,6 +595,7 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.tab, [.shift])), .action(.selectPreviousQuestionField)),
                 (KeySequence(KeyChord(.down)), .action(.selectNextQuestionRow)),
                 (KeySequence(KeyChord(.up)), .action(.selectPreviousQuestionRow)),
+                (KeySequence(KeyChord(.return, [.command])), .action(.sendQuestion)),
                 (KeySequence(KeyChord(.c, [.control])), .action(.refuseQuestion)),
                 (KeySequence(KeyChord(.escape)), .action(.goBackInQuestion)),
                 (KeySequence(KeyChord(.up, [.shift])), .action(.scrollQuestionUp)),

@@ -2148,8 +2148,10 @@ the conversation and the prompt box, the same for every kind:
   in place and the rest scrolls. The card is never taller than the room above the box; when the title and the answers
   alone don't fit there, all of it scrolls. Red is only for losing work.
 - **Two arrangements** (`OpenQuestion` in PitonKit, over `QuestionForm`). A **form** (text, boxes, settings) is fields over buttons, placed
-  as a dialog's (at the trailing edge, the one that says no first, the form's own last): the keys move over the fields only, and ↩ sends from any of them; with something missing it goes there instead, and opens
-  its options when it's already there. A **list** (an approval, a question that's one choice, a choice's options) is rows to choose
+  as a dialog's (at the trailing edge, the one that says no first, the form's own last): the keys move over the fields only, and ↩ sends from any of them, as ⌘↩ does; with something missing it goes there instead, and opens
+  its options when it's already there. When a field opens a step (settings, or a choice that isn't a switch as the question arrives), ↩
+  chooses the field instead (into its step, or ticked, or from a text on to the next), and only ⌘↩ sends: ↩ on a row with a chevron must
+  never send the rest. That comes from the fields asked, not the rows shown, so it doesn't change as the form is filled in (`OpenQuestion.ReturnKey`). A **list** (an approval, a question that's one choice, a choice's options) is rows to choose
   from, its answers numbered: ↩, a click, or the number chooses one. The first field or answer is selected as it opens, or
   the chosen or recommended option. So ↩ alone gives an approval's first answer, also one that loses work, which is red.
 - **Fields:** a choice of two or three short options is a switch; any other is a row with its value, whose options open in a step
@@ -2159,7 +2161,7 @@ the conversation and the prompt box, the same for every kind:
 - **Keys** (the Mac, an iPad with a keyboard): Space ticks a box, flips a switch, or opens a row's list, and never answers; →
   goes into a list and ← back out; R flips the one switch from any row; ⌃C gives the answer that says no, from a step or a text too; Esc goes back a step.
   In a text, what sends and what breaks the line are the prompt box's own bindings (`ActionHandler.textKey`), so
-  rebinding them changes both. The buttons and a line under the answers show the keys that work now. By touch the first
+  rebinding them changes both; ⌘↩ (`question.send`) wins over them. The buttons and a line under the answers show the keys that work now. By touch the first
   answer and the refusal are large buttons, and while the on-screen keyboard is up the rest fold into More Answers.
 - **It takes the keys as it appears, unless the box holds text or images,** so it never interrupts writing; then ⇥ or a click
   moves them there. The box gives up its focus, as under the Inspector, and gets it back with a click or the last answer
@@ -3328,7 +3330,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B, opening or folding a long message ⇧⌘D, quoting the selected text ⌘'. ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
   Answer Question ⇥ there too, only while the session asks something; in `question`, the rows ↑ and ↓ or ⇧⇥ and ⇥,
-  Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page
+  Send Answer ⌘↩, Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page
   Down); in `question_rows`, Send or Choose ↩, Toggle or Open Space, Open and Leave List → and ←, and the answers by
   number, 1 to 9.
   In `picker`, Show Actions ⌘K, Show Menu ⇧⌘K, and Change Project ⌘O. In `session_picker`, Show ↩ and Open

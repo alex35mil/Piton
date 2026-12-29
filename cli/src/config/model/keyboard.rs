@@ -566,6 +566,7 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "question.select_previous_field",
         "Selects the question's previous field or answer, out of a text of several lines too.",
     ),
+    ("question.send", "Sends the question's form from any of its fields."),
     (
         "question.refuse",
         "Gives the question's answer that says no: Deny, Skip, or Dismiss.",
@@ -583,7 +584,7 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
     ("question.scroll_down", "Scrolls what the question is about down."),
     (
         "question_rows.choose",
-        "Sends the question's form, or chooses the selected answer.",
+        "Sends the question's form, or chooses the selected answer. In a form with a field that opens a list, chooses the selected field.",
     ),
     (
         "question_rows.toggle",

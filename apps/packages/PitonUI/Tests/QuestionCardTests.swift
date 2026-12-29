@@ -1,9 +1,9 @@
 #if os(macOS)
     import AppKit
-    import PitonKit
     import SwiftUI
     import Testing
 
+    @testable import PitonKit
     @testable import PitonUI
 
     /// A question's card: its keys through the keymap, when it takes them, and how tall it is.
@@ -189,6 +189,54 @@
             #expect(!card.isSending)
             card.text(.reason).wrappedValue = "Not yet"
             #expect(actions.press(KeyChord(.return)) == .run(.sendOrSteer))
+            #expect(card.isSending)
+        }
+
+        /// A form with a field that opens a step: \u{21A9} goes into it, and \u{2318}\u{21A9} sends, from a text too and
+        /// also when it's what sends the prompt box.
+        @Test(arguments: [false, true]) func commandReturnSendsAFormWithSteps(boxSendsOnIt: Bool) throws {
+            let options = JSON.array(
+                ["S", "M"].map {
+                    .object(["id": .string($0), "label": .string($0), "recommended": .bool(false)])
+                })
+            let question = try JSON.object([
+                "id": .string("n"), "class": .string("input"), "title": .string("Set up"),
+                "asker": .object(["kind": .string("agent")]), "waiting": .integer(0),
+                "fields": .array([
+                    .object([
+                        "id": .string("size"), "label": .string("Size"), "kind": .string("choice"),
+                        "own": .bool(true), "chosen": .object(["option": .string("S")]), "options": options,
+                    ]),
+                    .object([
+                        "id": .string("name"), "label": .string("Name"), "kind": .string("text"),
+                        "value": .string("a"), "multiline": .bool(false), "required": .bool(false),
+                    ]),
+                ]),
+                "answers": .array([.object(["label": .string("Send"), "answer": .string("send")])]),
+            ]).decode(Question.self)
+            let actions = handler()
+            if boxSendsOnIt {
+                let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                    .appending(path: "../../PitonKit/Tests/Fixtures/daemon.json")
+                let line = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: fixture))
+                guard case .object(var state)? = line["state"] else { throw CancellationError() }
+                state["keyboard_shortcuts"] = .array([
+                    .object([
+                        "context": .array([.string("prompt")]),
+                        "bindings": .object(["command+return": .string("prompt.send_or_steer")]),
+                    ])
+                ])
+                actions.store.daemon = try JSON.object(state).decode(DaemonState.self)
+                #expect(actions.textKey(KeyChord(.return, [.command]))?.key == .submit)
+            }
+            let card = card(question, actions, clock: Clock(), boxIsEmpty: true)
+            #expect(actions.press(KeyChord(.return)) == .run(.chooseQuestionRow))
+            #expect(card.open.step == .options(.init("size")) && !card.isSending)
+            _ = actions.press(KeyChord(.return))
+            #expect(card.open.step == nil && !card.isSending)
+            _ = actions.press(KeyChord(.tab))
+            #expect(card.open.isTyping)
+            #expect(actions.press(KeyChord(.return, [.command])) == .run(.sendQuestion))
             #expect(card.isSending)
         }
 
