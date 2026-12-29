@@ -444,7 +444,7 @@ describe("blocked-by relations", () => {
     })
 
     it("reads and writes Linear issue relations and Project dependencies in the right direction", async () => {
-        const root = repo("linear")
+        const root = fs.realpathSync(repo("linear"))
         try {
             const issue = (identifier: string, name: string, type: string) => ({
                 id: `uuid-${identifier}`,
@@ -517,6 +517,7 @@ describe("blocked-by relations", () => {
                     deleted.push(variables.id)
                     return { issueRelationDelete: { success: true } }
                 }
+                if (!query.includes("elations(")) return { project: projects[String(variables.id)] }
                 const inverse = query.includes("inverseRelations")
                 const connection = inverse ? "inverseRelations" : "relations"
                 if (query.includes("issue(id")) {
@@ -551,6 +552,40 @@ describe("blocked-by relations", () => {
                     [[{ project: "a" }, { kind: "board", lifecycle: "done" }]],
                 ],
             )
+            // A Project is kept without a reference, and read back as a Project.
+            const directory = (name: string) => {
+                const made = path.join(root, ".piton/.local", name)
+                fs.mkdirSync(made, { recursive: true })
+                return made
+            }
+            const [epic, local] = [directory("epics/c"), directory("tasks/local")]
+            await relations(root).workflowEntityStarted("new", {
+                directory: epic,
+                owner: { kind: "tracked", item: { id: "linear:project:c", title: "Project c" } },
+                shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+                workflow: {},
+            })
+            await relations(root).workflowEntityStarted("new", {
+                directory: local,
+                owner: { kind: "local", title: "local" },
+                shape: { kind: "task", branch: { name: "local", start: "main", target: "main" } },
+                workflow: {},
+            })
+            await readBlockers(root, { project: "c" }, options)
+            const kept = await relations(root).blockers({ kind: "directory", directory: epic })
+            assert.deepEqual(kept, [
+                {
+                    kind: "tracker_item",
+                    item: { id: "linear:project:b", title: "Project b", url: "https://linear.app/x/project/b" },
+                    hold: "waits",
+                },
+            ])
+            const onProject = { item: { task: local }, blocker: { project: "b" } }
+            assert.deepEqual(await addBlocker(root, onProject, options), { state: "added" })
+            const own = await readBlockers(root, { task: local }, options)
+            assert.deepEqual(own.state === "blocked" && own.open.map((b) => b.item), [{ project: "b" }])
+            assert.deepEqual(await removeBlocker(root, onProject, options), { state: "removed" })
+
             const blockedByA = await readBlockedItems(root, { project: "a" }, options)
             assert.deepEqual(
                 blockedByA.stillBlocked.map(({ item, open }) => [item.item, open.map((blocker) => blocker.item)]),

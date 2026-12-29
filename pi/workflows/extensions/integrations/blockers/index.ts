@@ -5,7 +5,7 @@ import * as project from "../../../../extensions/__lib/project.js"
 import type { BlockerView, TrackerItem, TrackerItemId } from "../../../../extensions/__lib/agent.js"
 import { LINEAR_IDENTIFIER_PATTERN, type LifecycleState, PROJECT_LOCAL_ROOT } from "../../__lib/domain.js"
 import { resolveEntityDirectory } from "../../__lib/entity.js"
-import { entityRelations } from "../../__lib/entity-record.js"
+import { entityRelations, parseItemId } from "../../__lib/entity-record.js"
 import { loadIntegrationRoles, requireTracker, type TrackerConfig } from "../config.js"
 import { type KeptStateReport, report } from "../kept-state.js"
 import type { EntityTracker } from "../records.js"
@@ -214,10 +214,16 @@ function blockersRead(read: RelatedItem[], kept: BlockerView[] | undefined): Blo
     return waived.length ? { state: "waived", waived, closed } : { state: "clear", closed }
 }
 
+function keptAddress({ id, reference }: TrackerItem): WorkItemInput | null {
+    const item = parseItemId(id)
+    if (item.provider === "linear" && item.resource === "project") return { project: item.id }
+    return reference ? { issue: reference } : null
+}
+
 /** A tracker item that blocks a local Task, as the daemon keeps it: open by its last check. */
 const keptItem = (item: TrackerItem): RelatedItem => ({
     id: item.id,
-    item: item.reference ? { issue: item.reference } : null,
+    item: keptAddress(item),
     reference: item.reference ?? item.title,
     title: item.title,
     url: item.url ?? "",

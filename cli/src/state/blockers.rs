@@ -100,31 +100,34 @@ impl Tx<'_> {
         })
     }
 
-    /// Whether a blocker is finished: by its stage once it started in `source`, else by the tracker's Status as last known.
-    /// None when neither says.
-    fn blocker_finished(&self, source: &Path, blocker: &BlockerKey) -> Result<Option<bool>> {
-        let status = match blocker {
+    /// Whether a blocker is finished: by its stage once it started in `source`, else by the tracker: `closed` are the items it
+    /// has closed itself with no Status that says so, and the rest go by their Status as last known.
+    fn blocker_finished(&self, source: &Path, blocker: &BlockerKey, closed: &[TrackerItemId]) -> Result<bool> {
+        let (entity, tracker) = match blocker {
             BlockerKey::TrackerItem { item } => {
+                let status = self.tracker_item_view(&item.to_string())?.status;
+                let by_status = status.and_then(|kept| finished(&kept.value)).unwrap_or(false);
                 let entity = self.workflow_entity_by_tracker_item(source, item)?;
-                self.item_status(entity.as_ref(), &self.tracker_item_view(&item.to_string())?)?
+                (entity.map(|row| row.id), closed.contains(item) || by_status)
             }
-            BlockerKey::Task { entity } => self
-                .lifecycle(*entity)?
-                .map(|lifecycle| TrackerItemStatus::Lifecycle { lifecycle }),
+            BlockerKey::Task { entity } => (Some(*entity), false),
         };
-        Ok(status.as_ref().and_then(finished))
+        let started = match entity {
+            Some(entity) => self.lifecycle(entity)?,
+            None => None,
+        };
+        let by_stage = started.and_then(|lifecycle| finished(&TrackerItemStatus::Lifecycle { lifecycle }));
+        Ok(by_stage.unwrap_or(tracker))
     }
 
     /// Keeps a blocker's facts and Status as a tool just read them on the tracker. Whether it still blocks: Piton's own stage
     /// goes before the tracker's Status, which may be about to follow it.
     fn read_blocker(&self, source: &Path, read: &ItemBlocker, at: u64) -> Result<bool> {
         self.put_tracker_item(&read.item)?;
-        let started = match self.workflow_entity_by_tracker_item(source, &read.item.id)? {
-            Some(row) => self.lifecycle(row.id)?,
-            None => None,
+        let key = BlockerKey::TrackerItem {
+            item: read.item.id.clone(),
         };
-        let by_status = |lifecycle| finished(&TrackerItemStatus::Lifecycle { lifecycle }).unwrap_or(false);
-        let now = match read.standing {
+        let closed: &[TrackerItemId] = match read.standing {
             Standing::Status { lifecycle } => {
                 let status = Kept {
                     value: TrackerItemStatus::Lifecycle { lifecycle },
@@ -132,12 +135,18 @@ impl Tx<'_> {
                     at,
                 };
                 self.keep_tracker_item(&read.item.id, "status", status, |status| Change::Status { status })?;
-                by_status(lifecycle)
+                &[]
             }
-            Standing::Open => false,
-            Standing::Closed => true,
+            Standing::Open => {
+                self.forget_status(&read.item.id)?;
+                &[]
+            }
+            Standing::Closed => {
+                self.forget_status(&read.item.id)?;
+                std::slice::from_ref(&read.item.id)
+            }
         };
-        Ok(!started.map_or(now, by_status))
+        Ok(!self.blocker_finished(source, &key, closed)?)
     }
 
     fn shown_blocker(&self, blocker: &BlockerKey) -> Result<ShownBlocker> {
@@ -282,7 +291,7 @@ impl Tx<'_> {
                             .workflow_entity_by_directory(source, directory)?
                             .ok_or(RelationRefusal::UnknownWorkflowEntity)?;
                         let key = self.blocker_key(&blocker)?;
-                        let open = self.blocker_finished(source, &key)? != Some(true);
+                        let open = !self.blocker_finished(source, &key, &[])?;
                         (key, open)
                     }
                 };
@@ -360,11 +369,7 @@ impl State {
         for row in tx.blocked_entities(source)? {
             let mut names = Vec::new();
             for (blocker, hold) in tx.blockers(row.id)? {
-                let natively = match &blocker {
-                    BlockerKey::TrackerItem { item } => closed.contains(item),
-                    BlockerKey::Task { .. } => false,
-                };
-                if !tx.blocker_finished(source, &blocker)?.unwrap_or(natively) {
+                if !tx.blocker_finished(source, &blocker, closed)? {
                     continue;
                 }
                 tx.drop_blocker(row.id, &blocker)?;
@@ -568,13 +573,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
         started(&state);
-        change(&state, &of(1), &read(&[(2, Standing::Open), (3, TODO)]));
-        assert_eq!(
-            state.take_unblocked(source(), &[id(2), id(3)]).unwrap(),
-            [],
-            "3 has a Status, which decides"
-        );
+        // 2 was on the board, then taken off it and closed; 3 was Done there, then taken off and reopened.
+        change(&state, &of(1), &read(&[(2, TODO)]));
+        let done = Some(TrackerItemStatus::Lifecycle {
+            lifecycle: Lifecycle::Done,
+        });
+        state.read_tracker_item(source(), &item(3), done, 11).unwrap();
+        change(&state, &of(1), &read(&[(2, TODO), (3, Standing::Open)]));
+        assert_eq!(state.take_unblocked(source(), &[]).unwrap(), []);
+        assert_eq!(kept(&state, &of(1)).len(), 2);
+        state.read_tracker_item(source(), &item(2), None, 12).unwrap();
+        assert_eq!(state.take_unblocked(source(), &[id(2)]).unwrap(), [], "3 is left");
         assert_eq!(kept(&state, &of(1)), [("#3 Item 3".into(), Hold::Waits)]);
+        assert_eq!(state.take_unblocked(source(), &[id(3)]).unwrap().len(), 1);
     }
 
     #[test]

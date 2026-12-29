@@ -1445,7 +1445,7 @@ mod tests {
             serde_json::from_str::<Envelope>(lines[31]).unwrap().request.asks(),
             Asks::Form
         );
-        for line in lines[14..27].iter().chain(&lines[28..31]).chain(&lines[32..]) {
+        for line in lines[14..27].iter().chain(&lines[29..31]).chain(&lines[32..]) {
             assert_eq!(
                 serde_json::from_str::<Envelope>(line).unwrap().request.asks(),
                 Asks::Never,

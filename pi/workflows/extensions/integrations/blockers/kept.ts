@@ -2,12 +2,18 @@ import * as path from "node:path"
 
 import { type Static, Type } from "typebox"
 
-import type { BlockerChange, BlockerView, ItemBlocker, Lifecycle } from "../../../../extensions/__lib/agent.js"
+import type {
+    BlockerChange,
+    BlockerView,
+    ItemBlocker,
+    Lifecycle,
+    TrackerItemId,
+} from "../../../../extensions/__lib/agent.js"
 import * as project from "../../../../extensions/__lib/project.js"
 import { compile } from "../../../../extensions/__lib/schema.js"
 import { type LifecycleState, PROJECT_LOCAL_ROOT } from "../../__lib/domain.js"
 import { resolveEntityDirectory } from "../../__lib/entity.js"
-import { entityRelations, trackerItemFacts } from "../../__lib/entity-record.js"
+import { entityRelations, parseItemId, trackerItemFacts } from "../../__lib/entity-record.js"
 import { type KeptStateReport, report } from "../kept-state.js"
 import type { RelatedItem, WorkItem } from "./index.js"
 
@@ -50,10 +56,21 @@ function standing({ progress }: RelatedItem): ItemBlocker["standing"] {
     }
 }
 
+/** A Linear Project has no reference, as everywhere in Piton: its name is its title. */
 export const itemBlocker = (related: RelatedItem): ItemBlocker => ({
-    item: trackerItemFacts(related.id, related.title, related.reference, related.url),
+    item: trackerItemFacts(
+        related.id,
+        related.title,
+        isProject(related.id) ? undefined : related.reference,
+        related.url,
+    ),
     standing: standing(related),
 })
+
+function isProject(id: TrackerItemId): boolean {
+    const item = parseItemId(id)
+    return item.provider === "linear" && item.resource === "project"
+}
 
 /** The directory of the started entity in this source that's on tracker item `item`, or undefined. */
 export async function startedAt(root: string, item: WorkItem): Promise<string | undefined> {

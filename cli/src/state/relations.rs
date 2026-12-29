@@ -153,6 +153,17 @@ impl Tx<'_> {
         Ok(())
     }
 
+    /// The tracker shows no Status for `item` any more (it's off the board): an old one would say how far it is.
+    pub(super) fn forget_status(&self, item: &TrackerItemId) -> Result<()> {
+        self.tx
+            .execute(
+                "UPDATE tracker_items SET status = NULL WHERE id = ?1",
+                params![item.to_string()],
+            )
+            .map_err(|e| self.sql(e))?;
+        Ok(())
+    }
+
     fn workflow_entity_where(&self, filter: &str, values: impl rusqlite::Params) -> Result<Option<WorkflowEntityRow>> {
         self.tx
             .query_row(
@@ -1449,6 +1460,8 @@ impl State {
                 Some(entity) => read.held = read.held.max(tx.tracker_said(entity, &status, at)?),
                 None => read.status = kept.changed(),
             }
+        } else {
+            tx.forget_status(&item.id)?;
         }
         tx.commit()?;
         Ok(read)
