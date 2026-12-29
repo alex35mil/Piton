@@ -19,6 +19,8 @@ extension NSAttributedString.Key {
     static let pitonParagraph = NSAttributedString.Key("piton.paragraph")
     /// What a copy gives for this character instead of itself: an embedded block's text (a code block's code).
     static let pitonCopy = NSAttributedString.Key("piton.copy")
+    /// Lines of code, or an embedded block whose text is code: the language, empty when there's none (`QuotedText`).
+    static let pitonCode = NSAttributedString.Key("piton.code")
     /// A code line's gutter and band (`CodeLineMark`), on its first character.
     static let pitonCodeLine = NSAttributedString.Key("piton.code-line")
 }

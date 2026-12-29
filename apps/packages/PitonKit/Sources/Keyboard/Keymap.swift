@@ -566,6 +566,8 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.b, [.option, .command])), .action(.scrollToBottom)),
                 // As a question's details, whose context is inside this one.
                 (KeySequence(KeyChord(.d, [.shift, .command])), .action(.toggleMessage)),
+                // The quote mark's key.
+                (KeySequence(KeyChord(.quote, [.command])), .action(.quoteSelection)),
                 // Only while the session asks something: otherwise ⇥ is the box's.
                 (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
             ]),

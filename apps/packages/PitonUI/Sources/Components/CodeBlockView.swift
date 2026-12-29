@@ -183,7 +183,8 @@ final class CodeBody: PlatformView {
                 }
             }
         let source = CodeText(
-            rows: rows, style: look.code, inset: look.pad, minWidth: 0, trailing: look.pad, vertical: look.pad)
+            rows: rows, style: look.code, inset: look.pad, minWidth: 0, trailing: look.pad, vertical: look.pad,
+            language: code.language)
         // Its whole size, room above and below included (the state keeps the text's own).
         let size = state.size(source, proposal: .unspecified, view: text) ?? .zero
         fitted = size

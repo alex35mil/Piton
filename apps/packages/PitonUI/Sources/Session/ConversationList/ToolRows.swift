@@ -257,8 +257,10 @@ extension RowBuilder {
         if lines > 0 {
             shown = text.split(separator: "\n", omittingEmptySubsequences: false).prefix(lines).joined(separator: "\n")
         }
-        return .plain(
-            PlainText(text: style.line(shown, font: style.output, color: color ?? style.secondary), wraps: true))
+        let output = NSMutableAttributedString(
+            attributedString: style.line(shown, font: style.output, color: color ?? style.secondary))
+        output.addAttribute(.pitonCode, value: "", range: NSRange(location: 0, length: output.length))
+        return .plain(PlainText(text: output, wraps: true))
     }
 
     private func readBlock(_ call: ToolDisplay, path: String) -> RowNode {

@@ -18,27 +18,27 @@
                 charactersIgnoringModifiers: ignoring ?? text, isARepeat: false, keyCode: 0))
     }
 
-    /// What's typed while nothing that's typed in has the focus goes to the prompt box in front (`PromptTyping`).
+    /// What's typed while nothing that's typed in has the focus goes to the prompt box in front (`PromptBoxLink`).
     @MainActor
-    struct PromptTypingTests {
+    struct PromptBoxLinkTests {
         /// Text and Paste go to the box; the keys that move, edit, or run something stay where they were pressed.
         @Test func onlyTextAndPasteGoToTheBox() throws {
-            for text in ["a", "A", "é", "й", "1", " ", "?"] { #expect(PromptTyping.types(try key(text)), "\(text)") }
-            #expect(PromptTyping.types(try key("å", .option, ignoring: "a")))
-            #expect(PromptTyping.types(try key("", .option, ignoring: "e")), "a dead key")
-            #expect(PromptTyping.types(try key("v", .command)))
-            #expect(!PromptTyping.types(try key("c", .command)), "Copy is the selection's")
-            #expect(!PromptTyping.types(try key("V", [.command, .shift])))
-            #expect(!PromptTyping.types(try key("a", .control)))
+            for text in ["a", "A", "é", "й", "1", " ", "?"] { #expect(PromptBoxLink.types(try key(text)), "\(text)") }
+            #expect(PromptBoxLink.types(try key("å", .option, ignoring: "a")))
+            #expect(PromptBoxLink.types(try key("", .option, ignoring: "e")), "a dead key")
+            #expect(PromptBoxLink.types(try key("v", .command)))
+            #expect(!PromptBoxLink.types(try key("c", .command)), "Copy is the selection's")
+            #expect(!PromptBoxLink.types(try key("V", [.command, .shift])))
+            #expect(!PromptBoxLink.types(try key("a", .control)))
             for text in ["\r", "\t", "\u{1B}", "\u{7F}", "\u{F700}", "\u{F704}"] {
-                #expect(!PromptTyping.types(try key(text)), "\(text.unicodeScalars.map(\.value))")
+                #expect(!PromptBoxLink.types(try key(text)), "\(text.unicodeScalars.map(\.value))")
             }
         }
 
         /// Where the focus is decides who takes it: a new area says so in `KeymapContext.typing`.
         @Test func theFocusDecidesWhoTakesTyping() {
             let actions = handler()
-            let box = PromptTyping()
+            let box = PromptBoxLink()
             box.enabled = true
             actions.register(box: box)
             for context in [KeymapContext.app, .conversation, .sessionList, .prompt] {
@@ -56,7 +56,7 @@
             actions.modals.push(chat) {}
             #expect(actions.typingBox == nil, "a modal is in front")
             actions.floatingModal = chat
-            let floating = PromptTyping()
+            let floating = PromptBoxLink()
             floating.modal = chat
             floating.enabled = true
             actions.register(box: floating)
@@ -68,7 +68,7 @@
         /// While a question has the keys, its letters and digits are answers, not text for the box.
         @Test func aQuestionWithTheKeysKeepsThem() throws {
             let actions = handler()
-            let box = PromptTyping()
+            let box = PromptBoxLink()
             box.enabled = true
             actions.register(box: box)
             let card = QuestionCardModel(
