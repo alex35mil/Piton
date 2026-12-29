@@ -812,12 +812,12 @@ delete` refuses without `--force`. Archived, it's in the project's History with 
 ### Status
 
 A session's card, an Epic's row, ⌘T, and the Work widget say how it's doing in a word: where its work stands, else what its agent is
-doing. The dot and its color say whether the agent runs, waits for you, or is stopped.
+doing. The mark beside it says whether the agent runs, needs you, or is idle (a pause mark).
 
 | Key | Word | When |
 | --- | --- | --- |
 | `starting` | Starting | a new session for an issue, until its workflow starts |
-| `planning` | Planning | until you approve the plan, or the work starts without one |
+| `planning` | Planning | until the agent starts building |
 | `implementing` | Implementing | implementation, reviews, fixes, conflicts |
 | `ready` | Ready | the result is reviewed and reported |
 | `shipped` | Shipped | merged, or an Epic completed |

@@ -4312,8 +4312,9 @@ own, for every workflow entity, with or without a tracker, and the tracker's Sta
   shows the newest one's.
 - **Starting** is no stage and never kept: a session for a tracker item shows it during its first run, until it has an entity
   (`Daemon::starting`). A daemon restart in between forgets it, and the session says Working.
-- **Steps move it,** so no agent has to remember it: the start, the plan passing its gate, the delivery gate asked after a
-  finished final review, submission, shipping, and a parent's cancellation of a child. `set_stage` is the one an agent calls itself.
+- **Steps move it:** the start, the delivery gate asked after a finished final review, submission, shipping, and a parent's
+  cancellation of a child. An agent calls `set_stage` itself when it begins to build: a published plan stays in Planning, even one
+  that needs no approval, since it may wait for other work.
 - **A merge ships it.** When the pull request for the whole work (a whole Task's, a parent's umbrella branch's) becomes merged,
   as a tool reports or a live read finds, the entity is shipped. A merged part leaves the Task ready.
 - **Status from the stage** (`Stage::lifecycle`): Planning and Implementing are In Progress; Ready is In Review while the

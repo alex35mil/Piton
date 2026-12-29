@@ -15,6 +15,7 @@ Never write the Status of started work yourself. The steps move the stage, and S
 | `set_stage` with `canceled` | none shown | Canceled |
 
 - **Ready needs a finished final review.** Without one, `inspect_delivery_gate` answers `notReady` and `set_stage` stops, with the reason: finish the review and call it again.
+- **A plan that's ready but can't be built yet,** because it waits for other work, stays in Planning: call `set_stage` with `implementing` only when you begin.
 - **After Ready,** a run that changes the work's files makes the stage Implementing again until the changed result is reported and `inspect_delivery_gate` called again. Answering a question, committing, or merging the target cleanly doesn't.
 - **An Epic or a parent Task** is Implementing from the user's acceptance until it ships or [completes](./plan-tasks.md#completing-a-parent). A plan that [waits for approval](./planning.md#plan-approval) stays in Planning.
 - **Submitted work under correction:** call `set_stage` with `implementing` before the first edit.

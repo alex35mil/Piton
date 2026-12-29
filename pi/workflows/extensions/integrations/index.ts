@@ -288,17 +288,9 @@ export default function (pi: ExtensionAPI): void {
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const input = parse(PublishPlanValidator, params)
             const result = await publishPlan(ctx.cwd, input, tools, { projectTrusted: ctx.isProjectTrusted() })
-            if (result.state === "ready" && result.facts?.gate) {
-                await tellGate("plan", result.facts.gate)
-                // A plan that waits for nobody: its implementation begins.
-                switch (result.facts.gate.gate) {
-                    case "continue":
-                        await reportStage(entityDirectory(ctx.cwd, input.entityDir), { stage: "implementing" })
-                        break
-                    case "awaitApproval":
-                        break
-                }
-            }
+            // The work stays in Planning, also when the plan waits for nobody: it may still wait for something else, and
+            // `set_stage` says when its implementation begins.
+            if (result.state === "ready" && result.facts?.gate) await tellGate("plan", result.facts.gate)
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })

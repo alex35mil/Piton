@@ -43,6 +43,7 @@ import { type EntityStatus, readEntityStatus, startEntity } from "../workflows/e
 import { fakeDaemon, writeEntityStatus } from "./fake-daemon.ts"
 import { linearPriorityNumber } from "../workflows/extensions/integrations/records.ts"
 
+import { MCP_TOOL_CATALOG_EVENT } from "../extensions/__lib/mcp.ts"
 import { fixtureToolName, workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 import { githubReads } from "./workflow-issue-reads-fixture.ts"
 
@@ -1506,6 +1507,46 @@ describe("workflow integration configuration", () => {
             assert.deepEqual((await inspect(work, ["Kind: Feature"])).details, { gate: "awaitApproval", by: "session" })
             setSessionGates({ plan: false, submit: false, ship: false })
             assert.equal(((await inspect(work, ["Gate: Plan"])).details as { by: string }).by, "label")
+        } finally {
+            setSessionGates(undefined)
+            fs.rmSync(cwd, { recursive: true, force: true })
+        }
+    })
+
+    it("leaves published work in Planning, also when its plan waits for nobody", async () => {
+        const cwd = temporaryProject()
+        try {
+            prepareWorkflowProject(cwd, config())
+            prepareArtifactPersistence(cwd)
+            const entityDir = await writeGitHubTaskEntity(cwd)
+            fs.writeFileSync(
+                path.join(cwd, entityDir, "plan.md"),
+                "# Plan\n\n## Overview\n\nDo it.\n\n## Steps\n\nOne.\n",
+            )
+            setSessionGates({ plan: false, submit: false, ship: false })
+            type Tool = Parameters<ExtensionAPI["registerTool"]>[0]
+            const tools = new Map<string, Tool>()
+            registerIntegrations({
+                events: {
+                    on: (event: string, hear: (data: unknown) => void) => {
+                        if (event === MCP_TOOL_CATALOG_EVENT) hear(mcpTools)
+                        return () => {}
+                    },
+                },
+                on: () => {},
+                registerCommand: () => {},
+                registerTool: (tool: Tool) => tools.set(tool.name, tool),
+            } as unknown as ExtensionAPI)
+            const ctx = withToolExecution({ cwd, isProjectTrusted: () => true } as ExtensionContext)
+            const stage = () => fakeDaemon.source(cwd).entity(path.join(cwd, entityDir))?.stage
+            const before = stage()
+            const published = await tools.get("publish_plan")!.execute("p", { entityDir }, undefined, undefined, ctx)
+            assert.deepEqual((published.details as { facts?: unknown }).facts, {
+                gate: { gate: "continue", by: "session" },
+            })
+            assert.deepEqual(stage(), before)
+            await tools.get("set_stage")!.execute("s", { entityDir, stage: "implementing" }, undefined, undefined, ctx)
+            assert.deepEqual(stage(), { stage: "implementing" }, "once the agent begins")
         } finally {
             setSessionGates(undefined)
             fs.rmSync(cwd, { recursive: true, force: true })
