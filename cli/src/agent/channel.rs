@@ -1438,14 +1438,14 @@ mod tests {
             ]
         );
         assert_eq!(
-            serde_json::from_str::<Envelope>(lines[26]).unwrap().request.asks(),
+            serde_json::from_str::<Envelope>(lines[27]).unwrap().request.asks(),
             Asks::Form
         );
         assert_eq!(
-            serde_json::from_str::<Envelope>(lines[30]).unwrap().request.asks(),
+            serde_json::from_str::<Envelope>(lines[31]).unwrap().request.asks(),
             Asks::Form
         );
-        for line in lines[14..26].iter().chain(&lines[28..30]).chain(&lines[31..]) {
+        for line in lines[14..27].iter().chain(&lines[28..31]).chain(&lines[32..]) {
             assert_eq!(
                 serde_json::from_str::<Envelope>(line).unwrap().request.asks(),
                 Asks::Never,
