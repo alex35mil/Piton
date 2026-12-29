@@ -552,6 +552,6 @@ extension SessionEntry {
     /// The title, else its prompt's first line, else "New session".
     var displayTitle: String {
         if let title { return title }
-        return draft.flatMap { $0.text.split(separator: "\n").first.map(String.init) } ?? "New session"
+        return draft?.text.firstLine ?? "New session"
     }
 }

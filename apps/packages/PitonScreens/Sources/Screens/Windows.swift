@@ -45,5 +45,8 @@ let windowScreens: [Screen] = [
     window(
         "file", "A file, over the whole window", session: Fixtures.Session.idle,
         steps: ["key command+e", "type Row.swift", "key return"]),
+    window(
+        "references", "Files in messages and the prompt box", session: Fixtures.Session.working,
+        data: Fixtures.references),
     window("changes", "The checkout's changes", session: Fixtures.Session.idle, steps: ["key command+d"]),
 ]

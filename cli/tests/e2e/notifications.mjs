@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 
 import { http2Post, serve } from "../../../relay/src/node.ts";
 import { Relay } from "../../../relay/src/relay.ts";
-import { configHome, liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { asParts, configHome, liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 import { picking } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -156,7 +156,7 @@ function viewClient(ctx, name, device) {
                     clearTimeout(late);
                     res(reply);
                 });
-                sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+                sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
             }),
         req: async (type, args) => {
             const reply = await c.reqRaw(type, args);

@@ -75,10 +75,10 @@ actor FixtureDaemon: Transport {
             "session.mark_unread", "session.rename", "devices.register", "devices.unregister":
             return [:]
         case "draft.save":
-            guard case .string(let text)? = request["text"], !text.isEmpty else { return [:] }
+            guard let text = request["text"], text.array?.isEmpty == false else { return [:] }
             return [
                 "draft": [
-                    "key": request["draft"] ?? .null, "target": request["target"] ?? .null, "text": .string(text),
+                    "key": request["draft"] ?? .null, "target": request["target"] ?? .null, "text": text,
                     "updated_at": request["at"] ?? .null,
                 ]
             ]

@@ -36,7 +36,7 @@ use crate::{
     relations::ParentKind,
     session::{
         self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand,
-        gates::Gates, lock,
+        gates::Gates, lock, message_text::MessageText,
     },
 };
 
@@ -524,7 +524,7 @@ impl Daemon {
         self: &Arc<Self>,
         id: ChatId,
         message_id: String,
-        text: String,
+        text: MessageText,
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
     ) -> Result<Value> {
@@ -539,7 +539,7 @@ impl Daemon {
         self: &Arc<Self>,
         id: ChatId,
         message_id: String,
-        text: String,
+        text: MessageText,
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
         first: Option<crate::pi::models::ModelChoice>,
@@ -558,7 +558,7 @@ impl Daemon {
             watcher: 0,
             command: ViewCommand::Send {
                 message: message_id,
-                text,
+                text: text.written(),
                 images,
                 mode,
                 from: by.into(),
@@ -644,7 +644,7 @@ impl Daemon {
     async fn start_chat_session(
         self: &Arc<Self>,
         chat: &Chat,
-        text: String,
+        text: MessageText,
         draft: Option<session::DraftKey>,
         choice: Option<crate::pi::models::ModelChoice>,
         started_by: session::StartedBy,
@@ -706,7 +706,7 @@ impl Daemon {
     }
 
     /// Where a chat's session runs: the project, the checkout, the runtime, and the item a new worker is named from.
-    async fn chat_placement(
+    pub(in crate::daemon) async fn chat_placement(
         self: &Arc<Self>,
         scope: &ChatScope,
     ) -> Result<(

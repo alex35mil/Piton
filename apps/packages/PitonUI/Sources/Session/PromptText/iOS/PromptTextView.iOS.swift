@@ -18,14 +18,14 @@
 
         var actions: PromptTextActions?
         /// The user changed the text.
-        var changed: (String) -> Void = { _ in }
+        var changed: (MessageText) -> Void = { _ in }
         /// Whether the caret is brought back into view as the box grows, shrinks, or wraps its text anew: since the text
         /// last changed, until the user scrolls.
         private var followsCaret = true
 
         private var style: PromptTextStyle?
         /// The text as the box has it: another one replaces what's here.
-        private var shown = ""
+        private var shown = MessageText()
         private var laidOut: CGSize = .zero
 
         private func configure() {
@@ -43,8 +43,9 @@
             // No formatting panel, nor its button on the iPad keyboard.
             textFormattingConfiguration = nil
             pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [
-                PromptRun.pasteboardType, UTType.text.identifier, UTType.image.identifier,
+                MessageText.pasteboardType, UTType.text.identifier, UTType.image.identifier,
             ])
+            addGestureRecognizer(chipTap)
         }
 
         // MARK: What it shows
@@ -53,12 +54,12 @@
             if accessibilityLabel != placeholder { accessibilityLabel = placeholder }
         }
 
-        func show(_ text: String, style: PromptTextStyle) {
+        func show(_ text: MessageText, style: PromptTextStyle) {
             if style != self.style { restyle(style) }
             guard text != shown else { return }
             shown = text
             if markedTextRange != nil { unmarkText() }
-            attributedText = PromptRun.attributed([.text(text)], style: style)
+            attributedText = text.attributed(style)
             typingAttributes = style.attributes
             undoManager?.removeAllActions()
             selectedRange = NSRange(location: textStorage.length, length: 0)
@@ -117,36 +118,34 @@
 
         func takeFocus() -> Bool { becomeFirstResponder() }
 
-        func insert(_ runs: [PromptRun]) {
+        func insert(_ text: MessageText) {
             guard isEditable, let style else { return }
-            let hasChips = runs.contains { run in
-                switch run {
+            let hasChips = text.parts.contains { part in
+                switch part {
                 case .text: false
-                case .chip: true
+                case .reference: true
                 }
             }
             // Plain text as typed: undone with the system's own steps.
-            guard hasChips else { return insertText(PromptRun.plain(runs)) }
+            guard hasChips else { return insertText(text.plain) }
             if markedTextRange != nil { unmarkText() }
-            let text = PromptRun.attributed(runs, style: style)
+            let text = text.attributed(style)
             let range = selectedRange
             replace(range, with: text, selecting: NSRange(location: range.location + text.length, length: 0))
         }
 
         var beforeCaret: String? {
             guard selectedRange.length == 0, markedTextRange == nil else { return nil }
-            return PromptRun.plain(
-                PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: selectedRange.location)))
+            return (textStorage.string as NSString).substring(to: selectedRange.location)
         }
 
-        func complete(last length: Int, with text: String) {
+        func complete(last length: Int, with text: MessageText) {
             let caret = selectedRange.location
             guard isEditable, let style, length <= caret else { return }
-            let text = PromptRun.completion(text, before: textStorage, at: caret)
+            let text = text.completing(textStorage, at: caret).attributed(style)
             let range = NSRange(location: caret - length, length: length)
             replace(
-                range, with: PromptRun.attributed([.text(text)], style: style),
-                selecting: NSRange(location: range.location + text.utf16.count, length: 0))
+                range, with: text, selecting: NSRange(location: range.location + text.length, length: 0))
         }
 
         /// Puts `text` in place of `range`, undone as one step.
@@ -167,8 +166,7 @@
         func textViewDidChange(_ textView: UITextView) {
             // Text being composed is the input method's to style.
             if markedTextRange == nil { style?.clean(textStorage) }
-            shown = PromptRun.plain(
-                PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: textStorage.length)))
+            shown = MessageText(of: textStorage)
             followsCaret = true
             changed(shown)
             actions?.caret(.typed)
@@ -179,6 +177,35 @@
         func textViewDidChangeSelection(_ textView: UITextView) {
             if let style, markedTextRange == nil { typingAttributes = style.attributes }
             actions?.caret(.moved)
+        }
+
+        // MARK: A tap on a chip
+
+        /// Opens what the chip points at. It begins only there, so every other tap is the text's.
+        private lazy var chipTap = UITapGestureRecognizer(target: self, action: #selector(tapChip))
+
+        private func chip(at point: CGPoint) -> Reference? {
+            guard let position = closestPosition(to: point) else { return nil }
+            let index = offset(from: beginningOfDocument, to: position)
+            for candidate in [index, index - 1] where candidate >= 0 && candidate < textStorage.length {
+                guard
+                    let reference = textStorage.attribute(.pitonChip, at: candidate, effectiveRange: nil) as? Reference,
+                    let start = self.position(from: beginningOfDocument, offset: candidate),
+                    let end = self.position(from: start, offset: 1), let range = textRange(from: start, to: end),
+                    firstRect(for: range).contains(point)
+                else { continue }
+                return reference
+            }
+            return nil
+        }
+
+        override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard recognizer === chipTap else { return super.gestureRecognizerShouldBegin(recognizer) }
+            return chip(at: recognizer.location(in: self)).map { actions?.references.canOpen($0) ?? false } ?? false
+        }
+
+        @objc private func tapChip() {
+            if let reference = chip(at: chipTap.location(in: self)) { actions?.references.open(reference) }
         }
 
         // MARK: Keys
@@ -221,9 +248,9 @@
 
         override func copy(_ sender: Any?) {
             guard selectedRange.length > 0 else { return }
-            let runs = PromptRun.runs(of: textStorage, in: selectedRange)
-            var item: [String: Any] = [UTType.utf8PlainText.identifier: PromptRun.plain(runs)]
-            item[PromptRun.pasteboardType] = PromptRun.encoded(runs)
+            let copied = MessageText(of: textStorage, in: selectedRange)
+            var item: [String: Any] = [UTType.utf8PlainText.identifier: copied.plain]
+            item[MessageText.pasteboardType] = copied.encoded
             UIPasteboard.general.items = [item]
         }
 
@@ -245,18 +272,18 @@
             guard isEditable else { return }
             let items = itemProviders.compactMap(PastedItem.init)
             Task {
-                var runs: [PromptRun] = []
+                var parts: [MessageText.Part] = []
                 var images: [(mimeType: String, data: Data)] = []
                 for item in items {
                     switch await item.read() {
-                    case .runs(let found)?: runs += found
+                    case .message(let found)?: parts += found.parts
                     case .image(let found)?: images.append(found)
                     case nil: break
                     }
                 }
                 guard isEditable else { return }
-                if !runs.isEmpty {
-                    insert(runs)
+                if !parts.isEmpty {
+                    insert(MessageText(parts))
                 } else if !images.isEmpty {
                     actions?.attach(images)
                 }
@@ -285,19 +312,19 @@
     /// One item of a paste or a drop, by what's taken from it.
     @MainActor
     private enum PastedItem {
-        case runs(NSItemProvider)
+        case message(NSItemProvider)
         case text(NSItemProvider)
         case image(NSItemProvider)
 
         enum Content {
-            case runs([PromptRun])
+            case message(MessageText)
             case image((mimeType: String, data: Data))
         }
 
         /// An item that's both text and an image is text.
         init?(_ provider: NSItemProvider) {
-            if provider.hasItemConformingToTypeIdentifier(PromptRun.pasteboardType) {
-                self = .runs(provider)
+            if provider.hasItemConformingToTypeIdentifier(MessageText.pasteboardType) {
+                self = .message(provider)
             } else if provider.canLoadObject(ofClass: String.self) {
                 self = .text(provider)
             } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
@@ -310,13 +337,13 @@
         /// Nil when it can't be loaded.
         func read() async -> Content? {
             switch self {
-            case .runs(let provider):
-                return PromptRun.decoded(await Self.data(provider, PromptRun.pasteboardType)).map(Content.runs)
+            case .message(let provider):
+                return MessageText(copied: await Self.data(provider, MessageText.pasteboardType)).map(Content.message)
             case .text(let provider):
                 let text: String? = await withCheckedContinuation { done in
                     _ = provider.loadObject(ofClass: String.self) { text, _ in done.resume(returning: text) }
                 }
-                return text.map { .runs([.text($0)]) }
+                return text.map { .message(MessageText($0)) }
             case .image(let provider):
                 return await Self.data(provider, UTType.image.identifier)
                     .flatMap { AttachableImages.taken($0, type: nil) }.map(Content.image)

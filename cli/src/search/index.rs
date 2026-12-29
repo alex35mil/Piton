@@ -15,13 +15,13 @@ use std::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::Value;
 
-use super::{MessageRef, Role, Said, Words, texts};
+use super::{MessageRef, References, Role, Said, Words, texts};
 
 /// The index's file in the daemon's state folder.
 pub const FILE: &str = "search.db";
 
 /// The version of the schema and of what's put in it: raise it with either, and every index is built again.
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, modified INTEGER NOT NULL,
@@ -586,10 +586,10 @@ fn messages<'a>(entries: impl Iterator<Item = &'a Value>, of: FileOf) -> Vec<Sai
                         })
                         .collect();
                     let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
-                    Said::new(MessageRef { role: Role::User, at }, &typed)
+                    Said::new(MessageRef { role: Role::User, at }, &typed, References::Targets)
                 }
                 ("assistant", FileOf::Session | FileOf::Chat) => {
-                    Said::new(MessageRef { role: Role::Agent, at }, &content)
+                    Said::new(MessageRef { role: Role::Agent, at }, &content, References::Targets)
                 }
                 _ => None,
             }

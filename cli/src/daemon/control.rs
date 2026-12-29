@@ -21,7 +21,11 @@ impl Daemon {
                 Ok(super::Created::TrustNeeded(needed)) => ControlResponse::TrustNeeded { needed },
                 Err(e) => ControlResponse::Error { message: e.to_string() },
             },
-            ControlRequest::Draft { target, text } => match self.new_draft(target, text, super::Caller::Cli) {
+            ControlRequest::Draft { target, text } => match self.new_draft(
+                target,
+                crate::session::message_text::MessageText::read(&text),
+                super::Caller::Cli,
+            ) {
                 Ok(draft) => ControlResponse::Drafted { draft },
                 Err(e) => ControlResponse::Error { message: e.to_string() },
             },

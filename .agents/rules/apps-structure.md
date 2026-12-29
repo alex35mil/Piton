@@ -18,10 +18,11 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     app belongs to (`Instance`: the installed one or Piton Dev, with its socket and the app's own folders).
   - `Protocol/`: the `view` protocol's wire types, one file per area (`Sessions`, `Projects`, `Items`, `State`,
     `Changes`, `Incoming`, `Questions`, `Settings`, `Workspaces`, `Tracker`, `Creation`, `Requests`, `Code`, `Files`, `Chats`,
-    `Notifications`, `Flags`, `Previews`, `Targets`, `SessionSearch`, `AppRuns`, `Commands`). They mirror the daemon's
+    `Notifications`, `Flags`, `Previews`, `Targets`, `SessionSearch`, `AppRuns`, `Commands`, `MessageText`: a message as it's composed, with its
+    references). They mirror the daemon's
     protocol files and change with them, so they stay here rather than in each feature's folder.
   - `Sessions/`, `Drafts/`, `NewSession/`, `Picker/`, `Settings/`, `Theme/`, `Logging/`, `Keyboard/`, `Inspector/`,
-    `Explorer/` (a session's checkout as trees, and its state): each feature's models.
+    `Explorer/` (a session's checkout as trees, and its state, and finding files by name or path, `FileSearch`): each feature's models.
     A question as the user answers it (its rows, steps, and highlighted row) is `Sessions/OpenQuestion`,
     over what's filled in, `Sessions/QuestionForm`; PitonUI's `Session/QuestionCard` draws every question, with
     `QuestionCardModel` (its keys, timing, and sending), `QuestionContent`, and `QuestionRows`.
@@ -33,7 +34,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     (`PreviewSize`), a preview's comments in groups seen from the shown page, with the pick the agent waits for (`PreviewComments`), and
     whether they're beside the page or below it (`PreviewCommentsPlace`).
   - `Suggestions/`: what a prompt box offers to complete what's typed: the rows and their selection (`SuggestionList`), and when the
-    text before the caret asks for commands (`CommandQuery`). PitonUI's `Session/PromptSuggestions` is the box's side: loading, keys,
+    text before the caret asks for commands (`CommandQuery`) or files (`FileQuery`). PitonUI's `Session/PromptSuggestions` is the box's side: loading, ranking, keys,
     choosing; its look is the `PitonSuggestions` component.
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
     (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,
@@ -44,7 +45,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     surface that shows code; its view is PitonUI's `PitonCode` component.
   - `Markdown/`: Markdown as blocks (`MarkdownDocument`), parsed by segment so a growing message parses only what
     changed; its view is PitonUI's `PitonMarkdown` component. Text as a Markdown quote is `Quote`; what a text view's selection
-    gives it is PitonUI's `Components/QuotedText`.
+    gives it is PitonUI's `Components/QuotedText`. References in a user's message are `MarkdownReferences`; how a text view draws one, its
+    click, and its tooltip are PitonUI's `Components/ReferenceText`.
 - **PitonUI:**
   - `Components/` and `Theme/`: the component library and theme (`.agents/rules/apps-ui.md`).
   - `Session/`, `SessionList/`, `NewSession/`, `Settings/`, `Onboarding/`, `Actions/`, `Inspector/` (the full-window
@@ -80,8 +82,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     as a suffix (`MessageRowView.macOS.swift`, `MessageRowView.iOS.swift`): a Swift package's target can't hold two files
     of one name. A new kind of row is a `RowBuilder` extension from parts `RowNode` has; a new kind of part goes in
     `RowNode`, `RowPlacer`, and each platform's row view.
-  - `Session/PromptText/`: a prompt box's editable text (`PromptText`), what the box asks of it (`PromptEditor`), and the chips
-    it can hold (`PromptChip`), with each platform's `PromptTextView` in `macOS/` and `iOS/`. Other text fields are
+  - `Session/PromptText/`: a prompt box's editable text (`PromptText`), what the box asks of it (`PromptEditor`), and its
+    references as chips (`PromptChip`), with each platform's `PromptTextView` in `macOS/` and `iOS/`. Other text fields are
     `PitonTextField`. How the window reaches a prompt box for what comes from elsewhere (a quote, typing) is
     `Session/PromptBoxLink`.
   - `Shared/`: views and view behavior several features use that aren't components (`ScrollGlider`: smooth keyboard

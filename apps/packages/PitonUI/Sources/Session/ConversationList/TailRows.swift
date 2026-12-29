@@ -89,7 +89,7 @@ extension RowBuilder {
             menu = entries
         }
         return userCard(
-            header: header, message: pending.message.text, markdown: pending.markdown, tone: .pending,
+            header: header, message: pending.message.text.plain, markdown: pending.markdown, tone: .pending,
             refusal: status?.refusal,
             images: pending.imageSources, row: row, accent: style.dim, fill: 0.03, menu: menu,
             key: "pending.\(pending.id)")
@@ -136,7 +136,7 @@ extension RowBuilder {
             }
             parts.append(
                 queuedShape(
-                    "queued.pending.\(pending.id)", header: header, message: pending.message.text,
+                    "queued.pending.\(pending.id)", header: header, message: pending.message.text.plain,
                     markdown: pending.markdown,
                     refusal: status?.refusal,
                     images: pending.imageSources, row: row, menu: menu, opacity: 1))

@@ -20,6 +20,7 @@ mod defaults;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod failed_starts;
+mod files;
 mod flags;
 mod limits;
 mod lookup;

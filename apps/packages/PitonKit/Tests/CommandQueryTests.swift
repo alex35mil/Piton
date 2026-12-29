@@ -26,7 +26,7 @@ private let commands = [
     #expect(try names("/skill:") == ["/skill:review"])
     #expect(try names("/usr/bin") == [])
     let row = try #require(CommandQuery(before: "/con")?.matches(in: commands).first)
-    #expect(row.detail == "Show context usage" && row.kind == "Command")
+    #expect(row.detail == .prose("Show context usage") && row.kind == "Command")
     #expect(String(row.matched.map { row.title[$0] }) == "con")
 }
 

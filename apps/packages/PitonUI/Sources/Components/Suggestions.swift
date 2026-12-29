@@ -50,11 +50,12 @@ struct PitonSuggestions: View {
                         Button {
                             choose(row)
                         } label: {
+                            let detail = Self.detail(row)
                             PitonRow(
-                                row.title, subtitle: row.detail, accessories: [.text(row.kind)],
+                                row.title, subtitle: detail?.text, accessories: [.text(row.kind)],
                                 selected: showsSelection && row.id == list.selected.id, highlight: row.matched
                             )
-                            .subtitleCut(.tail)
+                            .subtitleCut(detail?.cut ?? .tail)
                             .text(.menu)
                         }
                         .buttonStyle(.plain)
@@ -68,6 +69,15 @@ struct PitonSuggestions: View {
         }
         .onChange(of: list.selected.title) { _, title in
             if showsSelection { AccessibilityNotification.Announcement(title).post() }
+        }
+    }
+
+    /// What a row says under its title, and where that's cut when it's too long.
+    private static func detail(_ row: Suggestion) -> (text: String, cut: Text.TruncationMode)? {
+        switch row.detail {
+        case .prose(let text)?: (text, .tail)
+        case .path(let path)?: (path, .middle)
+        case nil: nil
         }
     }
 

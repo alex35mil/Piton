@@ -559,7 +559,7 @@
                 let model = QuestionCardModel(
                     question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
                     boxIsEmpty: { false }, layout: { .keys })
-                var sent: [String] = []
+                var sent: [MessageText] = []
                 let window = await KeyWindow.showing(
                     VStack {
                         QuestionCard(model: model, question: question, room: 500, diffs: { throw CancellationError() })

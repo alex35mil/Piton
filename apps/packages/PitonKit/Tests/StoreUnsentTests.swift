@@ -58,7 +58,7 @@ private final class HostedImages: @unchecked Sendable {
 
 private func draftJSON(_ key: String, _ images: [String]) -> JSON {
     .object([
-        "key": .string(key), "text": .string(""), "updated_at": .integer(1),
+        "key": .string(key), "text": MessageText("").json, "updated_at": .integer(1),
         "target": .object(["kind": .string("session"), "session": .integer(1)]),
         "images": .array(
             images.map { .object(["id": .string($0), "mime_type": .string("image/png"), "size": .integer(1)]) }),
@@ -278,7 +278,7 @@ private func image(_ id: String, draft: String = "box") -> UnsentImage {
     try await until { store.unsentWork.isEmpty && fake.last != nil }
     let transport = try #require(fake.last)
     let saves = await transport.received.filter { $0.type == "draft.save" }
-    #expect(saves.map { $0.json["text"]?.string } == [""])
+    #expect(saves.map { $0.json["text"] } == [.array([])])
     #expect(await transport.count("session.send") == 0)
 }
 

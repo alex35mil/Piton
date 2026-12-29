@@ -28,6 +28,21 @@ func symbolImage(_ name: String, size: CGFloat, color: PlatformColor, weight: Sy
     return made
 }
 
+extension PlatformImage {
+    /// An image `draw` makes, from its top-left corner, sharp at any scale.
+    static func drawn(_ size: CGSize, _ draw: @escaping (CGContext) -> Void) -> PlatformImage {
+        #if os(macOS)
+            NSImage(size: size, flipped: true) { _ in
+                guard let context = NSGraphicsContext.current?.cgContext else { return false }
+                draw(context)
+                return true
+            }
+        #else
+            UIGraphicsImageRenderer(size: size).image { draw($0.cgContext) }
+        #endif
+    }
+}
+
 /// What a symbol image is made from.
 private struct SymbolKey: Hashable {
     let name: String

@@ -17,12 +17,12 @@ enum PromptState: Equatable {
 /// What a prompt box's send does: a new or failed session's first prompt, or a live session's message.
 enum PromptSend {
     /// The first prompt: a new session's submit, or a failed first run's retry.
-    case first((String) -> Void)
+    case first((MessageText) -> Void)
     /// A live session's message: `working` shows Steer (Follow up in its menu) and Abort instead of Send. `editing` is
     /// the queued message open in the box, sent back to the queue as edited. `editLast` opens the queued message closest
     /// to the box (↑ in an empty box), when there is one.
     case live(
-        working: Bool, send: (SendMode, String) -> Void, abort: () -> Void, editing: QueueEditing?,
+        working: Bool, send: (SendMode, MessageText) -> Void, abort: () -> Void, editing: QueueEditing?,
         editLast: (() -> Void)?)
 }
 
@@ -90,7 +90,7 @@ private struct BoxNoteView: View {
 /// it up. iOS keeps the keyboard down until a tap.
 struct PromptBox<Leading: View>: View {
     let store: Store
-    /// Whose box it is: what it offers after a `/` is listed for it.
+    /// Whose box it is: what it offers after a `/` or an `@` is listed for it.
     let place: PromptPlace
     let draft: PromptDraft
     let images: DraftImages
@@ -137,7 +137,7 @@ struct PromptBox<Leading: View>: View {
         let editor = PromptEditor()
         _editor = State(initialValue: editor)
         _suggestions = State(
-            initialValue: PromptSuggestions(editor: editor) { try await store.commands(for: place) })
+            initialValue: PromptSuggestions(editor: editor, source: .init(store: store, place: place)))
     }
 
     var body: some View {
@@ -164,8 +164,8 @@ struct PromptBox<Leading: View>: View {
         .pitonShape(.m, fill: theme.raised, border: theme.color("prompt.border.color"))
         // Over the conversation's last lines, just above the box: it moves nothing.
         .overlay(alignment: .top) { noteLayer }
-        .onChange(of: place) { _, place in suggestions.list { try await store.commands(for: place) } }
-        // Another text from outside: what was typed of a command may be gone.
+        .onChange(of: place) { _, place in suggestions.list(from: .init(store: store, place: place)) }
+        // Another text from outside: what was typed of a command or a file may be gone.
         .onChange(of: draft.text) { suggestions.moved() }
         // Once it's over, the same note can show again.
         .onChange(of: note) { _, now in if now == nil { closedNote = nil } }
@@ -387,13 +387,22 @@ struct PromptBox<Leading: View>: View {
                     case .typed: suggestions.typed()
                     case .moved: suggestions.moved()
                     }
-                })
+                },
+                references: actions.references(of: session))
         )
         .focused($focused)
         .disabled(state == .disabled)
         // In line with the controls' text below it; off the box's top edge as before when it's first.
         .padding(.horizontal, theme.space.xs)
         .padding(.top, images.isEmpty ? theme.space.xs : 0)
+    }
+
+    /// The session it's for, once it's made.
+    private var session: SessionKey? {
+        switch draft.target {
+        case .session(let key): key
+        case .newSession: nil
+        }
     }
 
     /// What the box has to say: an image change that didn't happen, the host's refusal of the text, or that another
@@ -450,7 +459,7 @@ struct PromptBox<Leading: View>: View {
         case .live: break
         case .first: if !images.waiting.isEmpty { return true }
         }
-        return draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty
+        return draft.text.isBlank && images.isEmpty
     }
 
     @ViewBuilder private var buttons: some View {
@@ -516,7 +525,7 @@ struct PromptBox<Leading: View>: View {
         }
     #endif
 
-    private func edit(_ text: String) {
+    private func edit(_ text: MessageText) {
         draft.edit(text)
         saving?.cancel()
         let draft = draft
@@ -537,7 +546,7 @@ struct PromptBox<Leading: View>: View {
 
     /// Sends the box: while the agent works as `mode` (a steer or a follow-up); when it's idle, as a message.
     private func submit(_ mode: SendMode) {
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = draft.text.trimmed
         guard state == .enabled, !empty else { return }
         saving?.cancel()
         saving = nil

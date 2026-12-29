@@ -425,7 +425,7 @@ async fn start_live(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                         choice: Some(Box::new(choice)),
                         gates: None,
                     }),
-                    text: prompt.clone(),
+                    text: crate::session::message_text::MessageText::read(prompt),
                     title: Some(title.clone()),
                 });
                 let message = match crate::commands::control(&instance.socket(), request).await {

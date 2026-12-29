@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::SessionKey;
+use super::{SessionKey, message_text::MessageText};
 use crate::{launch::SessionRuntime, pi::models::ModelChoice, relations::TrackerItem};
 
 /// A draft's identity: a UUID the client makes when its prompt box opens, so saves racing the first one never make two.
@@ -69,7 +69,7 @@ pub enum DraftTarget {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Draft {
     pub key: DraftKey,
-    pub text: String,
+    pub text: MessageText,
     /// The images attached, in order (`session::attachments`): sent with the text.
     #[serde(default)]
     pub images: Vec<super::attachments::Attachment>,

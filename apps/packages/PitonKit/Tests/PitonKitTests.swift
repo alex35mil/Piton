@@ -651,7 +651,7 @@ private let decoder = JSONDecoder()
         ],
         drafts: [
             try JSON.object([
-                "key": .string("d1"), "text": .string("later"), "updated_at": .integer(9),
+                "key": .string("d1"), "text": MessageText("later").json, "updated_at": .integer(9),
                 "target": .object([
                     "kind": .string("new_session"), "project": .string("/p/new"),
                     "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
@@ -836,7 +836,7 @@ private let decoder = JSONDecoder()
     }
     let draft = { (key: String, at: Int64) throws -> Draft in
         try JSON.object([
-            "key": .string(key), "text": .string("later"), "updated_at": .integer(at),
+            "key": .string(key), "text": MessageText("later").json, "updated_at": .integer(at),
             "target": .object([
                 "kind": .string("new_session"), "project": .string("/p/new"),
                 "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
@@ -845,7 +845,7 @@ private let decoder = JSONDecoder()
         ]).decode(Draft.self)
     }
     let boxDraft = try JSON.object([
-        "key": .string("box"), "text": .string("typing"), "updated_at": .integer(999),
+        "key": .string("box"), "text": MessageText("typing").json, "updated_at": .integer(999),
         "target": .object(["kind": .string("session"), "session": .integer(1)]),
     ]).decode(Draft.self)
     let picked = Store.switchable(

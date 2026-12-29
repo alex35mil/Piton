@@ -146,7 +146,7 @@ private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
 
 @Test @MainActor func aReplyGoesWhereItsNotificationSaysAndSaysWhatCameOfIt() async throws {
     let fake = daemon { type, json in
-        if json["text"]?.string == "no" { return .refused("it stopped") }
+        if json["text"] == MessageText("no").json { return .refused("it stopped") }
         // A chat's reply names the session that took the message.
         return .ok(type == "chat.send" ? .object(["session": .integer(7)]) : .object([:]))
     }
