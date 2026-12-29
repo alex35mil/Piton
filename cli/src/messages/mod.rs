@@ -6,6 +6,7 @@
 //! message from the user, new ones are held ([`Pairs`]). See "Messages between agents" in docs/design.md.
 
 pub mod agents;
+pub mod conversation;
 pub mod events;
 
 use serde::{Deserialize, Serialize};
@@ -387,6 +388,34 @@ pub enum MessageRefusal {
     Empty,
     #[error("{message}")]
     Failed { message: String },
+}
+
+/// Why an [`AgentAddress`] names no agent the asking one can reach, to write to it or to read its conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddressRefusal {
+    /// Another project's, or no project's (the Assistant).
+    OtherProject {
+        agent: String,
+    },
+    ToSelf,
+    NoSuchAgent {
+        agent: String,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+// `From` here is a message's sender.
+impl std::convert::From<AddressRefusal> for MessageRefusal {
+    fn from(refusal: AddressRefusal) -> MessageRefusal {
+        match refusal {
+            AddressRefusal::OtherProject { agent } => MessageRefusal::OtherProject { agent },
+            AddressRefusal::ToSelf => MessageRefusal::ToSelf,
+            AddressRefusal::NoSuchAgent { agent } => MessageRefusal::NoSuchAgent { agent },
+            AddressRefusal::Failed { message } => MessageRefusal::Failed { message },
+        }
+    }
 }
 
 /// The messages handed to a recipient's pi at once, as one custom message: `text` for the model, `details` for the

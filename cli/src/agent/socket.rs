@@ -318,6 +318,17 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             });
             send(&mut write, &answer).await;
         }
+        Authorized::AgentConversation { session, op } => {
+            // Reads pi's files: off the runtime.
+            let answer = {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || super::agent_conversations::serve(&daemon, session, op)).await
+            };
+            let answer = answer.unwrap_or_else(|e| {
+                crate::messages::conversation::ConversationRefusal::Failed { message: e.to_string() }.into()
+            });
+            send(&mut write, &answer).await;
+        }
     }
 }
 

@@ -4,6 +4,8 @@
 // in the message; the daemon takes it out wherever it shows or matches what the user typed (`cli/src/chat/stamp.rs`).
 // Both read the format from the cases in `pi/tests/fixtures/chat-stamps.json`: change it in all three together.
 
+import { localTime } from "../__lib/time.js"
+
 /** What an `input` event carries that decides whether it's stamped. */
 export interface StampInput {
     text: string
@@ -33,7 +35,7 @@ export function stamps(input: StampInput): boolean {
 
 /**
  * `text` with its stamp: sent at `now`, after a last message at `last` (none: the first message), both Unix ms. The
- * stamp leads the message, except on a slash command (`/skill:name`, a prompt template), which pi expands after the
+ * stamp leads the message, except on a slash command (a prompt template), which pi expands after the
  * `input` handlers by its leading `/`: there it's the last line, so it lands in the command's arguments.
  */
 export function stamped(text: string, now: Date, last: number | undefined): string {
@@ -45,15 +47,6 @@ export function stamped(text: string, now: Date, last: number | undefined): stri
 export function stamp(now: Date, last: number | undefined): string {
     const gap = last === undefined ? "first message" : `${gapText(now.getTime() - last)} since the last message`
     return `[${localTime(now)}, ${gap}]`
-}
-
-/** `YYYY-MM-DD HH:MM ±HH:MM`, in this process's time zone. */
-export function localTime(at: Date): string {
-    const pad = (n: number) => String(n).padStart(2, "0")
-    const offset = -at.getTimezoneOffset()
-    const sign = offset >= 0 ? "+" : "-"
-    const zone = `${sign}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`
-    return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())} ${zone}`
 }
 
 const MINUTE = 60_000

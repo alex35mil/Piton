@@ -33,6 +33,10 @@
             self.tap = tap
             tooltipText = tooltip
             actions = context.actions
+            // A line that takes clicks is a button, named by its labels.
+            setAccessibilityElement(tap != nil)
+            setAccessibilityRole(tap == nil ? .group : .button)
+            setAccessibilityLabel(tap == nil ? nil : LineItem.spoken(items.map(\.item)))
             // The last show's views, to reuse by kind: a line shown again as a tool streams changes what its views
             // show instead of making them anew (a spinner keeps its animation).
             var spare = Dictionary(grouping: views, by: \.kind).mapValues { $0.map(\.view) }
@@ -258,6 +262,12 @@
                 return
             }
             super.mouseUp(with: event)
+        }
+
+        override func accessibilityPerformPress() -> Bool {
+            guard let tap else { return false }
+            tap()
+            return true
         }
 
         override func resetCursorRects() {

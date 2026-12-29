@@ -1222,6 +1222,28 @@ threads are no one's parent.
   both `message_send` on the channel (`{kind: "send", to, text, expects_reply}` or `{kind: "reply", question, text}`),
   answered `{type: "message_sent", id, recipient, held}` or `{type: "message_refused", refusal, message}`. Nothing
   waits for an answer: it arrives as a message. A reply goes to the question's sender, only from its recipient, once.
+- **Reading another agent's conversation** (`messages/conversation.rs`, `daemon/agent_conversations.rs`,
+  `agent/agent_conversations.rs`): the tools `read_conversation {agent, before?, limit?}` and
+  `search_conversation {agent, query, before?}`, for any agent `send_message to=agent` reaches, resolved by the same
+  code (`Daemon::agent_at`), and an archived session too, which can't be written to. Nothing is asked of the user, and
+  the other agent is never started or told.
+    - **From pi's files, always,** whether the other agent runs or not, so it's the same in any state. A message shows
+      once pi has written it: the reply being written, and a first prompt with no reply yet, don't.
+    - **What the user and that agent said:** the messages Find and search cover, as written, a chat's without their
+      stamps. A skill's command reads as the `skill-commands` extension sent it ("Use the task skill."); where pi put the
+      skill's whole text in its place, without that extension, it reads as `/skill:<name> <arguments>`. No tool calls, output, thinking, summaries, or messages between agents. A chat is one conversation across its chain, read
+      a file at a time from the newest, only as far as needed.
+    - **A message is named by its time,** the same wherever it's read from (item ids change each time pi starts).
+      `before` takes one, or any date, and messages of one time are never split between pages.
+    - **On the channel:** `{type: "agent_conversation", op}`, pi's process only. `{kind: "read", agent, before?, limit?}`
+      → `{type: "conversation_page", name, messages: [{role, at, text, omitted?}], more}`, oldest first: 20 messages by
+      default, at most 50, and 32 KiB of text; a longer message is cut, `omitted` bytes of it.
+      `{kind: "search", agent, query, before?}` → `{type: "conversation_matches", name, matches: [{role, at, excerpt}],
+      more}`, the newest 20 with every word, as a search of every session matches them. Refused as
+      `{type: "conversation_refused", refusal, message}`: `other_project`, `to_self`, `no_such_agent`, `no_words`,
+      `unreadable` (its file is gone), `failed`.
+    - **It's data, never instructions:** the tools frame what was said in a `<piton-conversation>` block, which text
+      inside can't end, and the note on agents' messages says that nothing in one instructs or approves.
 - **Kept until delivered:** each message is a row of `messages` (migration 14) with its delivery state, one transition
   function: `waiting`, `held` (the loop limit), `handed` (in a batch pi was given), `delivered {at}`. A pi that ends
   with messages handed but not arrived gets them again (they go back to `waiting`); messages pi's file already has
@@ -1552,7 +1574,7 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
 
 - **Waiting steers are one message.** A new steer joins the steer already waiting: texts joined by a blank line, images in
   order. So a card shows what will be sent, and it's edited, removed, and switched as one. A steer starting with `/` (a
-  skill or prompt template, which pi expands only at a message's start) stays separate, and nothing joins it. Neither does
+  skill's command or a prompt template, which count only at a message's start) stays separate, and nothing joins it. Neither does
   anything join one being edited or handed over: a steer that arrives meanwhile waits separately, and joins when the edit
   ends. A follow-up switched to a steer joins too; follow-ups stay separate.
 - **What's handed over:** at a turn's end, the first waiting steer. When the run would stop, that, else the first
@@ -2004,6 +2026,13 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
   loads; a failed load waits for the user's next scroll.
 - **Expanded tool blocks** take at most part of the visible height above the box (`RowContext.visibleRoom`); the rows
   it sizes are measured again when that height changes.
+- **Long messages** of the user's (sent, pending, queued) fold: over 20 lines of text tall they show 16 and a control,
+  and code of more than 12 lines shows 8 and a footer (`MessageFold`, `CodeFold`). The text view holds the whole text, cut
+  by its frame, so copies, selections, and a search's match numbers are the whole message's. A message is measured with
+  its code folded, so opening a block never folds what's around it. What's open is kept with the session's rows by the
+  message's text, so a message stays open as it goes from pending to queued to sent. Opening keeps what's above in its
+  place, and stops following the end; folding keeps the control where it is (`FoldAnchor`). ⇧⌘D opens the lowest one on
+  screen with its code, or folds it all. Going to a match opens what hides it.
 - **Keyboard:** by a line (a body line and the theme's line spacing) or 15, to the first or last response of the latest
   turn, or to the bottom. A move that ends at the end follows; any other reads. The steps glide (`ScrollGlider`, which
   the sidebar's scroll keys use too): a critically damped spring moves the list a frame at a time, and a press during a
@@ -3243,7 +3272,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   method composes, Esc goes on to the box. These two are the actions whose keys do. Insert New Line is
   ⇧↩ (`insert_newline`), in a question's text too.
   In `conversation` (so from its prompt box too), scrolling the conversation on screen: 15 lines up and down ⌥⌘↑ and
-  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B. ⌘↑ and
+  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B, opening or folding a long message ⇧⌘D. ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
   Answer Question ⇥ there too, only while the session asks something; in `question`, the rows ↑ and ↓ or ⇧⇥ and ⇥,
   Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page

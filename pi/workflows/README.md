@@ -14,6 +14,8 @@ Optional, per project: Piton's daemon loads this folder (`--extension <package>/
 
 ## Commands
 
+Each is a skill, sent as a command: the agent gets the text, its images, and which skill to use ([skill commands](../extensions/skill-commands/)).
+
 ```text
 /project-setup [preferences]
 /epic <idea or existing Epic>
@@ -47,7 +49,7 @@ See [incoming PR handling](references/pr/incoming.md).
 
 ## Setup
 
-Run `/project-setup`, invoke `/skill:project-setup`, or ask the agent to help set up project workflows. In a Piton session it's a few prefilled forms: change what's wrong, approve what's created at the tracker, and save every file at once. Leaving keeps your answers. In a pi that Piton didn't launch, the agent asks in the conversation. Setup never stages files. It supports:
+Send `/project-setup`, or ask the agent to help set up project workflows. In a Piton session it's a few prefilled forms: change what's wrong, approve what's created at the tracker, and save every file at once. Leaving keeps your answers. In a pi that Piton didn't launch, the agent asks in the conversation. Setup never stages files. It supports:
 
 - one branch format for every entity: `identifier-title`, `username/identifier-title`, or Linear's own naming;
 - the tracker and forge, each optional, with official MCP registration (`provider = "none"` turns one off);

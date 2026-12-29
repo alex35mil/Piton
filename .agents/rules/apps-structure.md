@@ -64,7 +64,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     platforms share, one concept per file: `ConversationList` (the SwiftUI view `SessionView` hosts),
     `ConversationListController` (the list's rows, heights, and place, over either platform's view through
     `ConversationListView`), `ConversationRows` (a session's rows and what's kept for them), `PartViews` (a row's views
-    of one kind, by part), `RowContext` (the rows' own state), `RowNode` (a row as a tree of
+    of one kind, by part), `RowContext` (the rows' own state), `MessageFolds` (which of the user's long messages, and
+    code in them, are open, and what a fold is as it's built and placed), `RowNode` (a row as a tree of
     parts), `RowBuilder` (the dispatch from a row to its tree, and parts several kinds share) with one extension file
     per kind of row (`MessageRows`, `ToolRows`, `HistoryRows`, `TailRows`), `RowPlacer` (placing a tree at a width),
     `TextMeasurer`, `RowLayout`, `RowMatches` (what a search marks in the rows), `RowStyle` (the theme's fonts and colors for rows), `RowSurface` and `RowMeasures`

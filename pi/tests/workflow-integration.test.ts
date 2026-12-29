@@ -537,63 +537,6 @@ describe("workflow integration configuration", () => {
         )
     })
 
-    it("keeps Backlog and Todo command intake external-only", async () => {
-        const cwd = temporaryProject()
-        let sent = ""
-        const notices: string[] = []
-        type Command = {
-            description: string
-            handler: (args: string, ctx: unknown) => Promise<void>
-        }
-        const commands = new Map<string, Command>()
-        const tools: string[] = []
-        const pi = {
-            events: { on: () => () => {} },
-            on: () => {},
-            registerCommand: (name: string, command: Command) => commands.set(name, command),
-            registerTool: (tool: { name: string }) => tools.push(tool.name),
-            sendUserMessage: (message: string) => {
-                sent = message
-            },
-        } as unknown as ExtensionAPI
-        try {
-            registerIntegrations(pi)
-            assert.ok(commands.has("backlog"))
-            assert.ok(commands.has("todo"))
-            for (const tool of [
-                "verify_artifact_projection",
-                "render_provider_body",
-                "prepare_tracker_publication",
-                "record_tracker_publication",
-                "recover_tracker_publication",
-            ])
-                assert.ok(tools.includes(tool), tool)
-            assert.equal(tools.includes("finalize_linear_branch"), false)
-            assert.equal(
-                commands.get("backlog")!.description,
-                "Add potential work to the configured external Backlog without initializing workflow work",
-            )
-            assert.equal(
-                commands.get("todo")!.description,
-                "Add queued work to the configured external Todo queue without initializing workflow work",
-            )
-            const context = {
-                cwd,
-                ui: { notify: (message: string) => notices.push(message) },
-            }
-            await commands.get("backlog")!.handler("", context)
-            await commands.get("todo")!.handler("", context)
-            assert.deepEqual(notices, ["Usage: /backlog <potential work>", "Usage: /todo <queued work>"])
-            await commands.get("backlog")!.handler("Capture a potential idea", context)
-            assert.match(sent, /Use the backlog skill.*external Backlog intake, not Epic or Task initialization/)
-            await commands.get("todo")!.handler("Queue committed work", context)
-            assert.match(sent, /Use the todo skill.*external Todo intake, not Epic or Task initialization/)
-            assert.equal(fs.existsSync(path.join(cwd, ".piton")), false)
-        } finally {
-            fs.rmSync(cwd, { recursive: true, force: true })
-        }
-    })
-
     it("loads each integration role as on or off", async () => {
         const cwd = temporaryProject()
         try {

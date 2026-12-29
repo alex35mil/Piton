@@ -14,6 +14,7 @@ const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const rootPackage = join(root, "../pi");
 const queueExt = join(rootPackage, "extensions/queue/index.ts");
+const skillCommandsExt = join(rootPackage, "extensions/skill-commands/index.ts");
 const askExt = join(rootPackage, "extensions/ask/index.ts");
 const previewsExt = join(rootPackage, "extensions/previews/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -113,6 +114,7 @@ function setup(options = {}) {
             ...(options.approvals ? { approvals: { timeout: options.approvals } } : {}),
             // `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
             pi: { args: ["-e", ext, "-e", askExt, "-e", previewsExt, ...(options.queue ? ["-e", queueExt] : []),
+                ...(options.skills ? ["-e", skillCommandsExt] : []),
                 ...(options.permissions ? ["-e", join(rootPackage, "extensions/permissions/index.ts")] : []),
                 ...(options.overlap ? ["--no-extensions", "-e", join(rootPackage, "extensions/status/index.ts")] : []),
                 "--model", "faux/faux-1"] },
@@ -1327,6 +1329,43 @@ const tests = {
         c.close();
     },
 
+    "a skill's command: the agent gets its text, its images, and which skill to use, sent or queued": {
+        setup: { queue: true, skills: true },
+        async run(ctx) {
+            const skill = join(ctx.env.PI_CODING_AGENT_DIR, "skills/probe");
+            mkdirSync(skill, { recursive: true });
+            writeFileSync(join(skill, "SKILL.md"), "---\nname: probe\ndescription: A probe.\n---\n\nTHE WHOLE SKILL\n");
+            const c = viewClient(ctx, "mac");
+            const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000001449444154789c63f8cfc0c000c20cffffffff0f001fee05fbb0b897c90000000049454e44ae426082", "hex").toString("base64");
+            const key = await settled(c, ctx.ws);
+            const box = { kind: "session", session: key };
+            const send = async (id, text) => {
+                await c.req("draft.attach", { draft: id, image: `i-${id}`, target: box, mime_type: "image/png", data: png, at: Date.now() });
+                await c.req("session.send", { session: key, message_id: id, text, draft: id });
+            };
+            const users = () => c.model(key).items.filter((i) => i.type === "user").slice(1);
+            const shown = (item) => [item.content.find((b) => b.type === "text").text, item.content.filter((b) => b.type === "image").length];
+            const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+            await send("s1", "/probe fix this");
+            await c.wait(() => users().length === 1, 20000);
+            assert.deepEqual(shown(users()[0]), ["fix this\n\nUse the probe skill.", 1]);
+            await idle();
+            await send("s2", "/skill:probe");
+            await c.wait(() => users().length === 2, 20000);
+            assert.deepEqual(shown(users()[1]), ["Use the probe skill.", 1]);
+            await idle();
+            // Sent while the agent works: the queue shows it as typed, and it's changed when it's handed over.
+            await c.req("session.send", { session: key, message_id: "s3", text: "slow 60" });
+            await c.wait(() => c.model(key).state?.status === "working", 20000);
+            await send("s4", "/skill:probe and this");
+            await c.wait(() => c.model(key).state?.queue?.messages?.some((m) => m.text === "/skill:probe and this"), 20000);
+            await c.wait(() => users().length === 4, 30000);
+            assert.deepEqual(shown(users()[3]), ["and this\n\nUse the probe skill.", 1]);
+            assert.ok(!JSON.stringify(users()).includes("THE WHOLE SKILL"));
+            c.close();
+        },
+    },
+
     async "draft images: kept with the draft, sent with its message, gone with it"(ctx) {
         const c = viewClient(ctx, "mac");
         // A 2×2 RGB PNG.
@@ -1935,6 +1974,74 @@ const tests = {
         d.close();
     },
 
+    async "an agent reads and searches another session's conversation, running, stopped, and archived, without starting it"(ctx) {
+        // With an origin, so the other session has a worker, to be deleted.
+        const git = (...args) => execFileSync("git", args, { stdio: "pipe" });
+        const origin = join(ctx.dir, "origin.git");
+        git("init", "-q", "--bare", "-b", "main", origin);
+        git("-C", ctx.ws, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+        git("-C", ctx.ws, "remote", "add", "origin", origin);
+        git("-C", ctx.ws, "push", "-q", "-u", "origin", "main");
+        git("-C", ctx.ws, "remote", "set-head", "origin", "main");
+        const c = viewClient(ctx, "mac");
+        const reader = await settled(c, ctx.ws, { prompt: "env", title: "Reader" });
+        const call = c.model(reader).items.find((i) => i.type === "tool");
+        const { token, relay } = JSON.parse((await c.req("session.tool_output", { session: reader, call_id: call.call_id })).content[0].text);
+        const ask = (op) => agentRequest(relay, token, { type: "agent_conversation", op });
+        const other = await settled(c, ctx.ws, { prompt: "The zeppelin decision", title: "Zeppelins", checkout: "new_worker" });
+        await c.req("session.send", { session: other, message_id: "second", text: "And the airship one" });
+        await c.wait(() => c.model(other).state?.status === "idle" && c.model(other).items.filter((i) => i.type === "run").length === 2, 20000);
+        const agent = { kind: "session", session: other };
+        const users = (page) => page.messages.filter((m) => m.role === "user").map((m) => m.text);
+        const check = async (when) => {
+            const page = await ask({ kind: "read", agent });
+            assert.equal(page.type, "conversation_page", `${when}: ${JSON.stringify(page)}`);
+            assert.equal(page.name, "Zeppelins");
+            assert.deepEqual(users(page), ["The zeppelin decision", "And the airship one"], when);
+            assert.ok(page.messages.some((m) => m.role === "agent"), when);
+            assert.equal(page.more, false);
+            // A message at a time, back to the start: the same conversation.
+            const read = [];
+            let next = { more: true };
+            while (next.more) {
+                next = await ask({ kind: "read", agent, limit: 1, before: read[0]?.at });
+                read.unshift(...next.messages);
+                assert.ok(read.length <= page.messages.length, when);
+            }
+            assert.deepEqual(read, page.messages, when);
+            const found = await ask({ kind: "search", agent, query: "decision ZEP" });
+            assert.equal(found.type, "conversation_matches", JSON.stringify(found));
+            const match = found.matches.find((m) => m.role === "user");
+            assert.deepEqual([match.at, match.excerpt], [page.messages[0].at, "The zeppelin decision"], when);
+        };
+        await check("running");
+        await c.req("session.stop", { session: other });
+        const state = async (key) => (await c.req("sessions.list")).sessions.find((s) => s.key === key)?.state;
+        for (let i = 0; i < 200 && (await state(other)) !== "stopped"; i++) await sleep(50);
+        await check("stopped");
+        assert.equal(await state(other), "stopped", "reading it starts nothing");
+
+        // The project's chat, which nobody opened yet, has nothing; the others are refused as a message to them is.
+        assert.deepEqual((await ask({ kind: "read", agent: { kind: "project" } })).messages, []);
+        const refusal = async (op) => (await ask(op)).refusal?.kind;
+        assert.equal(await refusal({ kind: "read", agent: { kind: "session", session: reader } }), "to_self");
+        assert.equal(await refusal({ kind: "read", agent: { kind: "session", session: 1 } }), "no_such_agent");
+        assert.equal(await refusal({ kind: "search", agent, query: "*" }), "no_words");
+        const assistant = (await c.req("chat.open", { scope: { kind: "app" } })).chat;
+        assert.equal(await refusal({ kind: "read", agent: { kind: "chat", chat: assistant } }), "other_project");
+
+        // Its worker deleted, it's archived: it can be read, and not written to.
+        const worker = (await c.req("sessions.list")).sessions.find((s) => s.key === other).workspace;
+        const { seen } = await c.req("worker.delete_check", { path: worker });
+        await c.req("worker.delete", { path: worker, seen });
+        for (let i = 0; i < 400 && (await state(other)) !== undefined; i++) await sleep(50);
+        assert.equal(await state(other), undefined, "archived");
+        await check("archived");
+        const sent = await agentRequest(relay, token, { type: "message_send", kind: "send", to: { kind: "agent", agent }, text: "x" });
+        assert.equal(sent.refusal?.kind, "recipient_gone", JSON.stringify(sent));
+        c.close();
+    },
+
     async "search in a chat: its earlier files' messages are found and paged to, stopped and running"(ctx) {
         mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
         writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[sessions.defaults]\nruntime = "host"\n');
@@ -2021,6 +2128,19 @@ const tests = {
             }
             await c.req("session.unwatch", { session: key });
         };
+        // Another agent reads both files as the one conversation, a message at a time too.
+        const agent = { kind: "chat", chat };
+        const reading = await settled(c, ctx.ws, { prompt: "env", title: "Reader" });
+        const env = c.model(reading).items.find((i) => i.type === "tool");
+        const pi = JSON.parse((await c.req("session.tool_output", { session: reading, call_id: env.call_id })).content[0].text);
+        const ask = (op) => agentRequest(pi.relay, pi.token, { type: "agent_conversation", op });
+        const whole = await ask({ kind: "read", agent });
+        assert.equal(whole.name, "Epic 40", JSON.stringify(whole));
+        assert.deepEqual(whole.messages.filter((m) => m.role === "user").map((m) => m.text), ["The zeppelin before", "The zeppelin after"]);
+        const first = await ask({ kind: "read", agent, before: whole.messages[1].at, limit: 1 });
+        assert.deepEqual([first.messages, first.more], [[whole.messages[0]], false]);
+        const matched = await ask({ kind: "search", agent, query: "zeppelin" });
+        assert.deepEqual(matched.matches.filter((m) => m.role === "user").map((m) => m.excerpt), ["The zeppelin after", "The zeppelin before"]);
         await check("stopped");
         assert.equal(await session("stopped"), key, "reading it starts nothing");
         await c.req("chat.send", { chat, message_id: "b", text: "again" });

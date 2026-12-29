@@ -22,6 +22,7 @@ import { registerShowMockupTool, SHOW_MOCKUP_TOOL } from "../extensions/previews
 import { registerStopProcessTool, STOP_PROCESS_TOOL } from "../extensions/processes/index.ts"
 import { registerUserNewsTool, USER_NEWS_TOOL } from "../extensions/user-news/index.ts"
 import { registerUserRequestTool, USER_REQUEST_TOOL } from "../extensions/user-request/index.ts"
+import { CONVERSATION_TOOLS, registerConversationTools } from "../extensions/messages/conversation.ts"
 import { MESSAGE_TOOLS, registerMessageTools } from "../extensions/messages/index.ts"
 import { registerSubscriptionTools, SUBSCRIPTION_TOOLS, Subscriptions } from "../extensions/messages/subscriptions.ts"
 import { registerWorkerTools } from "../extensions/workers/index.ts"
@@ -52,6 +53,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerStartTools(pi, { kind: "session", socket: "/nowhere", token: "t" }, { kind: "standalone" })
     registerProtectedTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerMessageTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerConversationTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerStopProcessTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerShowMockupTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerPickVariantTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
@@ -115,6 +117,7 @@ describe("every registered tool's schema", () => {
             ...HISTORY_TOOLS,
             ...START_TOOLS,
             ...MESSAGE_TOOLS,
+            ...CONVERSATION_TOOLS,
             ...SUBSCRIPTION_TOOLS,
             USER_REQUEST_TOOL,
             USER_NEWS_TOOL,

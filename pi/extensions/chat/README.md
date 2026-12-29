@@ -7,7 +7,7 @@ safety net. Starting sessions is the [starts](../starts/) extension's. Its setti
 `docs/daemon.md`); its requests go over the session's channel (`__lib/agent.ts`, `cli/src/agent/chats.rs`).
 
 - **Stamp** (`stamp.ts`, every chat with `timestamps`): an `input` transform puts `[2026-12-14 15:20 +03:00, 2 h since the
-  last message]` on its own line before the user's message (after it on a slash command, so pi still expands it). Never
+  last message]` on its own line before the user's message (after it on a prompt template, so pi still expands it; a skill's command is changed to its text first). Never
   in the system prompt, so the cached prompt stays. What the queue extension takes is stamped when it's handed over.
   The gap reaches back to the previous session in a rotated session's first message.
 - **Carry-over** (`carry-over.ts`, rotating chats): at a session's first run, a visible `piton-chat-carry-over` message

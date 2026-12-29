@@ -36,15 +36,18 @@ pub struct Said {
 }
 
 impl Said {
-    /// The message with pi's `content` as the user typed it or the agent wrote it; `None` when it shows no text. The
-    /// blocks are joined as the apps join them.
+    /// The message with pi's `content` as the user typed it or the agent wrote it; `None` when it shows no text.
     pub fn new(message: MessageRef, content: &[&str]) -> Option<Said> {
-        let markdown = match message.role {
-            Role::User => content.join("\n"),
-            Role::Agent => content.join("\n\n"),
-        };
-        let text = text::shown(message.role, &markdown);
+        let text = text::shown(message.role, &markdown(message.role, content));
         (!text.is_empty()).then_some(Said { message, text })
+    }
+}
+
+/// A `role`'s message of these text blocks as one text, joined as the apps join them.
+pub fn markdown(role: Role, content: &[&str]) -> String {
+    match role {
+        Role::User => content.join("\n"),
+        Role::Agent => content.join("\n\n"),
     }
 }
 
