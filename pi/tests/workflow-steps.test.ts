@@ -816,7 +816,8 @@ describe("workflow step tools", () => {
                 // For review only: no turn, and the moved target is shipping's to check.
                 const asked = queue.asked.length
                 assert.equal(asked, 3)
-                assert.equal((await submitTask(f.root, input, tools)).state, "ready")
+                const submitted = await submitTask(f.root, input, tools)
+                assert.ok(submitted.state === "ready" && submitted.then?.includes("inspect_delivery_gate"))
                 assert.equal(queue.asked.length, asked)
             } finally {
                 setSessionGates(undefined)

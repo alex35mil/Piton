@@ -371,11 +371,32 @@ export function openBrowser(
     })
 }
 
-let gatesOverride: Gates | undefined
+/** The gates a session's workflow follows, and whose they are. */
+export interface GateFacts {
+    gates: Gates
+    /** The Epic or parent Task whose chat the session is: the gates are that parent's own. Absent in any other session. */
+    parent?: TrackerItemId
+}
 
-/** Replaces the session's gates with a test's; `undefined` restores the session's own. */
-export function setSessionGates(gates: Gates | undefined): void {
-    gatesOverride = gates
+let gatesOverride: GateFacts | undefined
+
+/** Replaces the session's gates (in `parent`'s chat, when given) with a test's; `undefined` restores the session's own. */
+export function setSessionGates(gates: Gates | undefined, parent?: TrackerItemId): void {
+    gatesOverride = gates && { gates, ...(parent === undefined ? {} : { parent }) }
+}
+
+/** The gates in a session's facts, with the parent whose chat it is, when it's one. */
+export function gateFactsOf({ gates, owner }: Pick<Facts, "gates" | "owner">): GateFacts {
+    const agent = chatAgentOf(owner)
+    if (agent === undefined) return { gates }
+    switch (agent.kind) {
+        case "parent":
+            return { gates, parent: agent.item.id }
+        case "app":
+        case "project":
+        case "thread":
+            return { gates }
+    }
 }
 
 /**
@@ -383,13 +404,18 @@ export function setSessionGates(gates: Gates | undefined): void {
  * answer in a session, today's behavior outside one. Rejects when the daemon can't be asked.
  */
 export async function sessionGates(env: NodeJS.ProcessEnv = process.env): Promise<Gates> {
+    return (await gateFacts(env)).gates
+}
+
+/** The session's gates as `sessionGates` reads them, with the parent they belong to. */
+export async function gateFacts(env: NodeJS.ProcessEnv = process.env): Promise<GateFacts> {
     if (gatesOverride) return gatesOverride
     const current = channel(env)
     switch (current.kind) {
         case "noSession":
-            return DEFAULT_GATES
+            return { gates: DEFAULT_GATES }
         case "session":
-            return (await facts(current)).gates
+            return gateFactsOf(await facts(current))
     }
 }
 
@@ -1820,6 +1846,8 @@ export interface AgentEntry {
     kind: "project_chat" | "parent_chat" | "thread" | "session"
     name: string
     item?: TrackerItem
+    /** The name of the worker its session is in. */
+    worker?: string
     state: "working" | "idle" | "stopped"
 }
 

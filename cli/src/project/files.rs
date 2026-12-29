@@ -1,4 +1,5 @@
-//! A checkout's files as the apps browse them: which there are (Git's tracked and untracked ones, never ignored), and
+//! A checkout's files as the apps browse them: which there are (Git's tracked and untracked ones, never ignored; for a
+//! worker not made yet, those of the branch it starts from), and
 //! one file's highlighted text. Everything is read on the host with the daemon's read-only Git ([`super::git`]), and a
 //! working file only after its symlinks resolve inside the checkout, so a path an agent wrote never shows a file outside
 //! it. The checkout's changes are [`super::changes`].
@@ -34,13 +35,27 @@ pub enum CheckoutError {
     Git(String),
 }
 
-/// A checkout's files, relative to its top folder, sorted.
+/// The checkout whose files are listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListedCheckout {
+    /// The one this folder is in.
+    Existing(PathBuf),
+    /// A worker of `source` that isn't made yet, which will start from `base`; without one, from the default branch.
+    NewWorker { source: PathBuf, base: Option<String> },
+}
+
+/// A checkout's files, relative to its top folder, in Git's order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Files {
-    pub root: PathBuf,
-    pub files: Vec<String>,
-    /// There were more than a listing holds.
-    pub truncated: bool,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Listing {
+    Files {
+        root: PathBuf,
+        files: Vec<String>,
+        /// There were more than a listing holds.
+        truncated: bool,
+    },
+    /// The folder isn't in a Git checkout.
+    NoCheckout,
 }
 
 /// How much of a file or a diff is asked for.
@@ -93,21 +108,52 @@ pub(super) fn root(workspace: &Path) -> Result<PathBuf, CheckoutError> {
         .map_err(CheckoutError::NotACheckout)
 }
 
-/// The files of the checkout `workspace` is in.
-pub fn list(workspace: &Path) -> Result<Files, CheckoutError> {
-    let root = root(workspace)?;
-    let names = |args: &[&str]| -> Result<BTreeSet<String>, CheckoutError> {
-        Ok(entries(&git::bytes(&root, args).map_err(CheckoutError::Git)?).collect())
+pub fn list(checkout: &ListedCheckout) -> Result<Listing, CheckoutError> {
+    let (ListedCheckout::Existing(folder) | ListedCheckout::NewWorker { source: folder, .. }) = checkout;
+    let root = match root(folder) {
+        Ok(root) => root,
+        Err(CheckoutError::NotACheckout(_)) => return Ok(Listing::NoCheckout),
+        Err(e @ CheckoutError::Git(_)) => return Err(e),
     };
-    let deleted = names(&["ls-files", "-z", "--deleted"])?;
-    let mut files: Vec<String> = names(&["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?
-        .into_iter()
-        // A nested repository is listed as its folder.
-        .filter(|path| !path.ends_with('/') && !deleted.contains(path))
-        .collect();
+    let branch = match checkout {
+        ListedCheckout::Existing(_) => None,
+        ListedCheckout::NewWorker { base, .. } => fetched_branch(&root, base.as_deref()),
+    };
+    let mut files = match branch {
+        Some(branch) => {
+            let tree = git::bytes(&root, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", &branch]);
+            entries(&tree.map_err(CheckoutError::Git)?).collect()
+        }
+        None => working_files(&root)?,
+    };
     let truncated = files.len() > MAX_FILES;
     files.truncate(MAX_FILES);
-    Ok(Files { root, files, truncated })
+    Ok(Listing::Files { root, files, truncated })
+}
+
+/// The remote's `base`, else its default branch, as the checkout at `root` last fetched it: the source gets an umbrella
+/// branch only once something shipped into it.
+fn fetched_branch(root: &Path, base: Option<&str>) -> Option<String> {
+    [base.map(str::to_string), super::diff::default_branch(root)]
+        .into_iter()
+        .flatten()
+        .map(|branch| format!("refs/remotes/origin/{branch}"))
+        .find(|branch| git::read(root, &["rev-parse", "--verify", "--quiet", branch]).is_ok())
+}
+
+/// The files in the checkout at `root` now.
+fn working_files(root: &Path) -> Result<Vec<String>, CheckoutError> {
+    let names = |args: &[&str]| -> Result<BTreeSet<String>, CheckoutError> {
+        Ok(entries(&git::bytes(root, args).map_err(CheckoutError::Git)?).collect())
+    };
+    let deleted = names(&["ls-files", "-z", "--deleted"])?;
+    Ok(
+        names(&["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?
+            .into_iter()
+            // A nested repository is listed as its folder.
+            .filter(|path| !path.ends_with('/') && !deleted.contains(path))
+            .collect(),
+    )
 }
 
 /// The entries of Git's NUL-separated output.
@@ -276,15 +322,71 @@ mod tests {
         std::fs::write(dir.path().join(".gitignore"), "*.log\n").unwrap();
         git::read(dir.path(), &["add", "src", "gone.txt"]).unwrap();
         std::fs::remove_file(dir.path().join("gone.txt")).unwrap();
-        let files = list(&dir.path().join("src")).unwrap();
-        assert_eq!(files.files, [".gitignore", "new.txt", "src/déjà vu/a b.rs"]);
-        assert!(!files.truncated);
+        let folder = ListedCheckout::Existing(dir.path().join("src"));
+        assert_eq!(listed(&folder), [".gitignore", "new.txt", "src/déjà vu/a b.rs"]);
+    }
+
+    fn listed(checkout: &ListedCheckout) -> Vec<String> {
+        match list(checkout).unwrap() {
+            Listing::Files { files, truncated, .. } => {
+                assert!(!truncated);
+                files
+            }
+            Listing::NoCheckout => panic!("no checkout"),
+        }
     }
 
     #[test]
-    fn a_folder_outside_git_is_typed() {
+    fn a_new_worker_has_the_files_of_the_branch_it_starts_from() {
+        let dir = checkout();
+        let commit = |name: &str| {
+            std::fs::write(dir.path().join(name), "x\n").unwrap();
+            git::read(dir.path(), &["add", name]).unwrap();
+            let author = [
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@b",
+                "-c",
+                "commit.gpgsign=false",
+            ];
+            git::read(dir.path(), &[&author[..], &["commit", "-q", "-m", name]].concat()).unwrap();
+        };
+        let worker = |base: Option<&str>| {
+            listed(&ListedCheckout::NewWorker {
+                source: dir.path().into(),
+                base: base.map(str::to_string),
+            })
+        };
+        commit("a.rs");
+        std::fs::write(dir.path().join("untracked"), "x").unwrap();
+        assert_eq!(worker(None), ["a.rs", "untracked"], "no remote: the source's own");
+        let fetched = |branch: &str| {
+            git::read(
+                dir.path(),
+                &["update-ref", &format!("refs/remotes/origin/{branch}"), "HEAD"],
+            )
+            .unwrap();
+        };
+        fetched("main");
+        git::read(
+            dir.path(),
+            &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
+        )
+        .unwrap();
+        commit("b.rs");
+        fetched("21-rollout");
+        commit("c.rs");
+        assert_eq!(worker(None), ["a.rs"]);
+        assert_eq!(worker(Some("21-rollout")), ["a.rs", "b.rs"]);
+        assert_eq!(worker(Some("never-fetched")), ["a.rs"], "the default branch's");
+    }
+
+    #[test]
+    fn a_folder_outside_git_lists_none() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(list(dir.path()), Err(CheckoutError::NotACheckout(_))));
+        let folder = ListedCheckout::Existing(dir.path().into());
+        assert_eq!(list(&folder), Ok(Listing::NoCheckout));
     }
 
     #[test]

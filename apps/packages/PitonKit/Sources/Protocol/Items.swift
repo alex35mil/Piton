@@ -311,6 +311,12 @@ public struct UserItem: Codable, Sendable, Hashable {
 
     public var blocks: [ContentBlock] { ContentBlock.blocks(of: content) }
 
+    /// The references in its text blocks.
+    public var references: [WrittenReference] {
+        guard case .array(let blocks) = content else { return [] }
+        return blocks.flatMap { (try? $0["references"]?.decode([WrittenReference].self)) ?? [] }
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, timestamp, content, delivery
         case messageID = "message_id"

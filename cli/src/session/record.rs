@@ -253,7 +253,7 @@ fn is_zero(n: &usize) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ListedDraft {
     pub key: super::DraftKey,
-    pub text: String,
+    pub text: super::message_text::MessageText,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<super::attachments::Attachment>,
     pub updated_at: u64,
@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(SessionEntry::of(&archived, None, None, None), None);
         let draft = ListedDraft {
             key: crate::session::DraftKey::parse("d1").unwrap(),
-            text: "hi".into(),
+            text: crate::session::message_text::MessageText::plain("hi"),
             images: Vec::new(),
             updated_at: 3,
         };

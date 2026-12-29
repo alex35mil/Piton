@@ -20,6 +20,7 @@ mod lifts;
 pub mod limits;
 mod live;
 pub mod mcp_servers;
+pub mod message_text;
 mod network;
 mod notice;
 mod prompts;

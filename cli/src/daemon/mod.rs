@@ -20,6 +20,7 @@ mod defaults;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod failed_starts;
+mod files;
 mod flags;
 mod limits;
 mod lookup;
@@ -74,7 +75,7 @@ pub use self::{
         Projects, TrackerState, WorkflowsState,
     },
     restart::Restarted,
-    search::{ResultPlace, SearchResult, SearchResults},
+    search::{FoundSession, ResultPlace, SearchResult, SearchResults},
     worker_deletions::{
         DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
         SeenContents, SeenWorker, SessionFate, SessionNow,

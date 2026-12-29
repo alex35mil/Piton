@@ -3,7 +3,6 @@ import "./host-runtime.ts"
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { createEventBus, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent"
-import { Type } from "typebox"
 
 import { APP_RUN_TOOLS, registerAppRunTools } from "../extensions/app-runs/index.ts"
 import { registerChat } from "../extensions/chat/index.ts"
@@ -27,10 +26,8 @@ import { CONVERSATION_TOOLS, registerConversationTools } from "../extensions/mes
 import { MESSAGE_TOOLS, registerMessageTools } from "../extensions/messages/index.ts"
 import { registerSubscriptionTools, SUBSCRIPTION_TOOLS, Subscriptions } from "../extensions/messages/subscriptions.ts"
 import { registerWorkerTools } from "../extensions/workers/index.ts"
-import { claudeCodeSchema } from "./claude-code-schema-fixture.ts"
+import { assertToolSchema } from "./claude-code-schema-fixture.ts"
 import { codingFactories, workflowFactories } from "./workflow-tools-fixture.ts"
-
-const json = (value: unknown) => JSON.parse(JSON.stringify(value))
 
 /**
  * Every tool the pi package registers, the workers extension's, the start tools, and the protected-file tools as in a
@@ -94,19 +91,7 @@ describe("every registered tool's schema", () => {
         assert.ok(tools.length > 0)
         const names = tools.map((t) => t.name)
         assert.equal(new Set(names).size, names.length, "unique names")
-        for (const tool of tools) {
-            assert.match(tool.name, /^[A-Za-z0-9_-]{1,50}$/, tool.name)
-            assert.ok(Type.IsObject(tool.parameters), `${tool.name}: an object root`)
-            for (const key of ["anyOf", "oneOf", "allOf"]) assert.ok(!(key in tool.parameters), `${tool.name}: ${key}`)
-            const checkChoices = (value: unknown, at: string): void => {
-                if (!value || typeof value !== "object") return
-                assert.notEqual(typeof (value as Record<string, unknown>).const, "string", `${at}: use a string enum`)
-                for (const [key, child] of Object.entries(value)) checkChoices(child, `${at}.${key}`)
-            }
-            checkChoices(json(tool.parameters), tool.name)
-            const schema = json(tool.parameters)
-            assert.deepEqual(claudeCodeSchema(structuredClone(schema)), schema, `${tool.name}: kept by the bridge`)
-        }
+        for (const tool of tools) assertToolSchema(tool)
     })
 
     it("includes the worker tools, one per operation", async () => {

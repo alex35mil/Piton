@@ -19,7 +19,8 @@ import UniformTypeIdentifiers
 /// By keyboard (`prompt.select_images`, ⇧⌘I): the first image is selected (`selection`); ← and → move, ⇧← and ⇧→ extend, ⌘A
 /// selects all, d, ⌫, or ⌦ remove what's selected, and Space opens the cursor's image in the viewer
 /// (`ImageSelection.press`). Esc, or any other key, ends it and the text has the keys again, as does removing the last
-/// image. The keys reach the selection whatever has SwiftUI's focus: the box routes them (`ImageKeys`) while there's one.
+/// image. The keys reach the selection whatever has SwiftUI's focus: the window's key handling gives them
+/// to the box first while there's one (`PromptBoxLink.pressImages`).
 struct AttachmentsRow: View {
     let images: DraftImages
     /// The attached images as fetched: the box's, which the viewer shows too.
@@ -225,68 +226,25 @@ enum AttachableImages {
 }
 
 #if os(macOS)
-    /// The keys of a prompt box's image selection, while there's one (`active`): a local key monitor sees them before the
-    /// keymap, the menus, and the text (which would take ⌫, ⌘A, and the arrows). A key the selection takes goes no further;
-    /// any other key ends the selection (`press` says so) and goes on to the text.
-    struct ImageKeyMonitor: NSViewRepresentable {
-        let active: Bool
-        let press: (ImageKey) -> Bool
-
-        func makeNSView(context: Context) -> MonitorView {
-            let view = MonitorView()
-            update(view)
-            return view
-        }
-
-        func updateNSView(_ view: MonitorView, context: Context) { update(view) }
-
-        private func update(_ view: MonitorView) {
-            view.active = active
-            view.press = press
-        }
-
-        /// The key an event is, for the selection.
-        static func key(_ event: NSEvent) -> ImageKey {
+    extension ImageKey {
+        /// The key an event is, for a prompt box's image selection.
+        init(_ event: NSEvent) {
             let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
             switch (event.keyCode, modifiers) {
-            case (123, []): return .left
-            case (124, []): return .right
-            case (123, .shift): return .shiftLeft
-            case (124, .shift): return .shiftRight
+            case (123, []): self = .left
+            case (124, []): self = .right
+            case (123, .shift): self = .shiftLeft
+            case (124, .shift): self = .shiftRight
             // ⌫ and ⌦ (forward delete).
-            case (51, []), (117, []): return .remove
-            case (53, []): return .escape
-            case (49, []): return .preview
-            default: break
-            }
-            switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
-            case ("a", .command): return .selectAll
-            case ("d", []): return .remove
-            default: return .other
-            }
-        }
-
-        final class MonitorView: NSView {
-            var active = false
-            var press: (ImageKey) -> Bool = { _ in false }
-            private var monitor: Any?
-
-            override func viewDidMoveToWindow() {
-                super.viewDidMoveToWindow()
-                if let monitor { NSEvent.removeMonitor(monitor) }
-                monitor = nil
-                guard let window else { return }
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
-                    guard let self, self.active, event.window === window else { return event }
-                    let handled = MainActor.assumeIsolated { self.press(ImageKeyMonitor.key(event)) }
-                    return handled ? nil : event
+            case (51, []), (117, []): self = .remove
+            case (53, []): self = .escape
+            case (49, []): self = .preview
+            default:
+                switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
+                case ("a", .command): self = .selectAll
+                case ("d", []): self = .remove
+                default: self = .other
                 }
-            }
-
-            override func removeFromSuperview() {
-                if let monitor { NSEvent.removeMonitor(monitor) }
-                monitor = nil
-                super.removeFromSuperview()
             }
         }
     }

@@ -1,3 +1,7 @@
+import assert from "node:assert/strict"
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
+import { Type } from "typebox"
+
 /**
  * Test-only compatibility fixture from earendil-works/pi-claude-code (MIT),
  * src/transcript.ts at 70abb65186592ca788b29b3db22c3160d629c41f.
@@ -32,4 +36,19 @@ export function claudeCodeSchema(schema: unknown): Record<string, unknown> {
     if (normalized.type === "object" && (!normalized.properties || typeof normalized.properties !== "object"))
         normalized.properties = {}
     return normalized
+}
+
+/** The same checks for the standalone workflow registration and the whole package. */
+export function assertToolSchema(tool: ToolDefinition) {
+    const schema = JSON.parse(JSON.stringify(tool.parameters))
+    assert.match(tool.name, /^[A-Za-z0-9_-]{1,50}$/, tool.name)
+    assert.ok(Type.IsObject(tool.parameters), `${tool.name}: an object root`)
+    for (const key of ["anyOf", "oneOf", "allOf"]) assert.ok(!(key in tool.parameters), `${tool.name}: ${key}`)
+    const checkChoices = (value: unknown, at: string): void => {
+        if (!value || typeof value !== "object") return
+        assert.notEqual(typeof (value as Record<string, unknown>).const, "string", `${at}: use a string enum`)
+        for (const [key, child] of Object.entries(value)) checkChoices(child, `${at}.${key}`)
+    }
+    checkChoices(schema, tool.name)
+    assert.deepEqual(claudeCodeSchema(structuredClone(schema)), schema, `${tool.name}: kept by the bridge`)
 }

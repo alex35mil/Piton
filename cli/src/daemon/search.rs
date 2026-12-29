@@ -23,6 +23,7 @@ use serde::Serialize;
 use super::{Daemon, chats::chat_name};
 use crate::{
     chat::{Chat, ChatId, ChatScope, Place as ChatPlace},
+    messages::Recipient,
     search::{
         MessageRef, Words,
         index::{FILE, FileOf, Hit, Index, IndexError, Indexed, Reader},
@@ -69,7 +70,7 @@ pub struct SearchResult {
     pub text: String,
 }
 
-/// Where the apps find a result's session.
+/// Where the apps find a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResultPlace {
@@ -206,7 +207,7 @@ impl Daemon {
 
     /// `hits` with where each is; one whose session was deleted since it was indexed is left out.
     fn results(&self, hits: Vec<Hit>) -> Vec<SearchResult> {
-        let mut sessions: HashMap<PathBuf, Option<Found>> = HashMap::new();
+        let mut sessions: HashMap<PathBuf, Option<FoundSession>> = HashMap::new();
         hits.into_iter()
             .filter_map(|hit| {
                 let found = sessions
@@ -225,8 +226,20 @@ impl Daemon {
             .collect()
     }
 
+    /// Where the apps find the agent a message references: its session, or the one its chat is read through. None once it
+    /// was deleted.
+    pub fn find_agent(&self, agent: Recipient) -> Option<FoundSession> {
+        match agent {
+            Recipient::Session { session } => self.records.get(session).map(|record| FoundSession::session(&record)),
+            Recipient::Chat { chat } => {
+                let chat = self.chat(chat).ok()?;
+                FoundSession::chat(&chat, &self.records.all())
+            }
+        }
+    }
+
     /// Whose conversation `file` is now.
-    fn found(&self, file: &Path) -> Option<Found> {
+    fn found(&self, file: &Path) -> Option<FoundSession> {
         let chat = {
             let state = lock(&self.state);
             match state.chat_with_file(file) {
@@ -239,10 +252,10 @@ impl Daemon {
             }
         };
         if let Some(chat) = chat {
-            return Found::chat(&chat, &self.records.all());
+            return FoundSession::chat(&chat, &self.records.all());
         }
         if let Some(record) = self.records.with_file(file) {
-            return Some(Found::session(&record));
+            return Some(FoundSession::session(&record));
         }
         let mut files = lock(&self.search.files);
         let unrecorded = files.unrecorded.get(file)?.clone();
@@ -250,7 +263,7 @@ impl Daemon {
             .keys
             .entry(file.to_path_buf())
             .or_insert_with(|| self.next_key.fetch_add(1, Ordering::Relaxed));
-        Some(Found {
+        Some(FoundSession {
             session,
             place: ResultPlace::File {
                 file: file.to_path_buf(),
@@ -310,18 +323,21 @@ impl Daemon {
     }
 }
 
-/// A file's session as a result shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Found {
-    session: SessionKey,
-    place: ResultPlace,
-    title: Option<String>,
-    project: Option<PathBuf>,
+/// A session, and where the apps find it: a search result's, or a referenced agent's (`agent.find`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FoundSession {
+    pub session: SessionKey,
+    pub place: ResultPlace,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The project's source checkout; none for the Assistant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<PathBuf>,
 }
 
-impl Found {
-    fn session(record: &Record) -> Found {
-        Found {
+impl FoundSession {
+    fn session(record: &Record) -> FoundSession {
+        FoundSession {
             session: record.key,
             place: match archived(record) {
                 true => ResultPlace::Archived,
@@ -334,7 +350,7 @@ impl Found {
 
     /// A chat's, read through its session (`records` has every session's): its current one, else its last. Only to be
     /// read while its worker is gone, also when the chat is listed again but has no new session yet.
-    fn chat(chat: &Chat, records: &[Record]) -> Option<Found> {
+    fn chat(chat: &Chat, records: &[Record]) -> Option<FoundSession> {
         let own = |record: &&Record| match record.owner {
             Owner::Chat { chat: owner } => owner == chat.id,
             Owner::Standalone => false,
@@ -347,7 +363,7 @@ impl Found {
             (ChatPlace::Listed, false) => ResultPlace::Chat { chat: chat.id },
             (ChatPlace::InHistory { .. }, _) | (ChatPlace::Listed, true) => ResultPlace::Archived,
         };
-        Some(Found {
+        Some(FoundSession {
             session: session.key,
             place,
             title: Some(chat_name(&chat.scope)),
@@ -538,8 +554,8 @@ mod tests {
     fn a_session_opens_in_the_list_until_its_worker_is_deleted() {
         let listed = record(1, Owner::Standalone, stopped());
         assert_eq!(listed.kind(), SessionKind::Thread);
-        assert_eq!(Found::session(&listed).place, ResultPlace::Session);
-        let archived = Found::session(&record(1, Owner::Standalone, deleted()));
+        assert_eq!(FoundSession::session(&listed).place, ResultPlace::Session);
+        let archived = FoundSession::session(&record(1, Owner::Standalone, deleted()));
         assert_eq!(archived.place, ResultPlace::Archived);
         assert_eq!(archived.title.as_deref(), Some("Login"));
     }
@@ -548,8 +564,9 @@ mod tests {
     fn a_chat_opens_as_itself_while_its_session_can_run() {
         let owner = Owner::Chat { chat: 3 };
         let other = record(9, Owner::Chat { chat: 4 }, stopped());
-        let found =
-            |chat: Chat, records: &[Record]| Found::chat(&chat, records).map(|found| (found.session, found.place));
+        let found = |chat: Chat, records: &[Record]| {
+            FoundSession::chat(&chat, records).map(|found| (found.session, found.place))
+        };
         let running = [record(1, owner, stopped()), other.clone()];
         assert_eq!(
             found(chat(Some(1), ChatPlace::Listed), &running),

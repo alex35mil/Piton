@@ -1,22 +1,21 @@
 // End-to-end tests of the merge queue (`cli/src/daemon/merge_queue.rs`) with the debug daemon and real pi (the faux
 // model, on the host): agents that ship into the same branch take turns, and whoever is next is woken by a notice.
 // Usage (in cli/): cargo build && node tests/e2e/merge-queue.mjs [test-name...], or `mise run cli:test:sockets`.
-import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import net from "node:net";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { runCases, startDaemon, withDaemon } from "./cases.mjs";
+import { asParts, liveSession, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const queueExt = join(root, "../pi/extensions/queue/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function setup() {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-merge-")));
+function setup(dir) {
     const projects = join(dir, "Projects");
     const ws = join(projects, "ws");
     const agent = join(dir, "agent");
@@ -39,17 +38,6 @@ function setup() {
     return { dir, ws, socket, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "400" }) };
 }
 
-async function startDaemon(ctx) {
-    const daemon = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    daemon.stderr.on("data", (c) => (err += c));
-    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
-    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
-    daemon.exited = new Promise((r) => daemon.on("exit", r));
-    daemon.err = () => err;
-    return daemon;
-}
-
 function viewClient(ctx) {
     const sock = net.connect(ctx.socket);
     const replies = new Map();
@@ -70,7 +58,7 @@ function viewClient(ctx) {
             const id = `c-${++n}`;
             const late = setTimeout(() => rej(new Error(`no reply to ${type}`)), 20_000);
             replies.set(id, (r) => (clearTimeout(late), res(r)));
-            sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+            sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
         });
     return {
         reqRaw,
@@ -155,7 +143,7 @@ const arrived = (ctx) =>
     );
 
 const tests = {
-    async "one of seven has the turn, and each merge wakes only the next"(ctx, d, c) {
+    async "one of seven has the turn, and each merge wakes only the next"(ctx, c) {
         const agents = [];
         for (let n = 1; n <= 7; n++) agents.push(await agent(ctx, c, n));
         const answers = await Promise.all(agents.map((a) => a.ask()));
@@ -176,12 +164,12 @@ const tests = {
         await agents[line[6]].leave();
         assert.equal(sql(ctx, "SELECT COUNT(*) FROM merge_queues"), "0");
     },
-    async "each target has its own line"(ctx, d, c) {
+    async "each target has its own line"(ctx, c) {
         const [a, b] = [await agent(ctx, c, 1), await agent(ctx, c, 2, "epic")];
         assert.equal((await a.ask()).type, "merge_turn_yours");
         assert.equal((await b.ask()).type, "merge_turn_yours");
     },
-    async "a run that ends without a merge passes the turn on, and a waiting one keeps its place"(ctx, d, c) {
+    async "a run that ends without a merge passes the turn on, and a waiting one keeps its place"(ctx, c) {
         const [a, b, e] = [await agent(ctx, c, 1), await agent(ctx, c, 2), await agent(ctx, c, 3)];
         for (const each of [a, b, e]) await each.ask();
         await b.run("hello");
@@ -191,7 +179,7 @@ const tests = {
         await toldIs(ctx, [b.key]);
         assert.equal((await a.ask()).ahead, 2, "at the end of the line");
     },
-    async "an open question keeps the turn until it's answered and the run ends"(ctx, d, c) {
+    async "an open question keeps the turn until it's answered and the run ends"(ctx, c) {
         const [a, b] = [await agent(ctx, c, 1), await agent(ctx, c, 2)];
         await a.ask();
         await b.ask();
@@ -202,7 +190,7 @@ const tests = {
         await c.req("session.stop", { session: a.key });
         await toldIs(ctx, [b.key]);
     },
-    async "a stopped agent is resumed for its turn"(ctx, d, c) {
+    async "a stopped agent is resumed for its turn"(ctx, c) {
         const [a, b] = [await agent(ctx, c, 1), await agent(ctx, c, 2)];
         await a.ask();
         await b.ask();
@@ -213,7 +201,7 @@ const tests = {
         await arrived(ctx);
         assert.equal((await entryOf(c, b.key)).state, "live");
     },
-    async "a deleted session leaves the line"(ctx, d, c) {
+    async "a deleted session leaves the line"(ctx, c) {
         const [a, b, e] = [await agent(ctx, c, 1), await agent(ctx, c, 2), await agent(ctx, c, 3)];
         for (const each of [a, b, e]) await each.ask();
         await c.req("session.stop", { session: b.key });
@@ -229,12 +217,12 @@ const tests = {
         await until(async () => (await c.reqRaw("session.delete", { session: e.key })).ok, "it's deleted");
         await toldIs(ctx, [e.key, f.key]);
     },
-    async "a restart of the daemon keeps the line and offers the turn again"(ctx, d, c) {
+    async "a restart of the daemon keeps the line and offers the turn again"(ctx, c) {
         const [a, b] = [await agent(ctx, c, 1), await agent(ctx, c, 2)];
         await a.ask();
         await b.ask();
-        d.kill("SIGTERM");
-        await d.exited;
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
         ctx.daemon = await startDaemon(ctx);
         await toldIs(ctx, [a.key]);
         const entries = JSON.parse(sql(ctx, "SELECT entries FROM merge_queues"));
@@ -245,23 +233,13 @@ const tests = {
     },
 };
 
-const only = process.argv.slice(2);
-let failures = 0;
-for (const [name, test] of Object.entries(tests)) {
-    if (only.length && !only.includes(name)) continue;
-    const ctx = setup();
-    ctx.daemon = await startDaemon(ctx);
-    const c = viewClient(ctx);
-    try {
-        await test(ctx, ctx.daemon, c);
-        console.log(`ok   ${name}`);
-    } catch (e) {
-        failures++;
-        console.log(`FAIL ${name}\n${e.stack}\n--- daemon ---\n${ctx.daemon.err().split("\n").slice(-40).join("\n")}`);
-    } finally {
-        c.close();
-        ctx.daemon.kill("SIGTERM");
-        await ctx.daemon.exited;
-    }
-}
-process.exit(failures ? 1 : 0);
+await runCases(tests, (run, dir) =>
+    withDaemon(setup(dir), async (ctx) => {
+        const c = viewClient(ctx);
+        try {
+            await run(ctx, c);
+        } finally {
+            c.close();
+        }
+    }),
+);

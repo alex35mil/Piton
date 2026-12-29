@@ -322,6 +322,16 @@ struct SearchBrowserTests {
         #expect(search.reading != nil, "tapped again")
     }
 
+    /// A chip in a message being read: its session is under the search view, which goes once there's one to show.
+    @Test func aReferencedSessionLeavesTheSearch() async throws {
+        try await open()
+        defer { actions.store.stop() }
+        actions.show(nil, named: "Fix login")
+        #expect(actions.searchingSessions && actions.dialog != nil, "it's gone")
+        actions.show(FoundSession(session: 9, place: .session, title: nil, project: nil), named: "Fix login")
+        #expect(!actions.searchingSessions && actions.selected == .session(9))
+    }
+
     @Test func nothingFoundReadsNothing() async throws {
         try await open()
         defer { actions.store.stop() }

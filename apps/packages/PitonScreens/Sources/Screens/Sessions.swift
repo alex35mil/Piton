@@ -94,6 +94,44 @@ let sessionScreens: [Screen] = [
     session(
         "commands-failed", "The commands that didn't load", Fixtures.Session.idle, data: Fixtures.commandsFailed,
         steps: ["type /", "wait 300"]),
+    session(
+        "mentions", "The files and sessions after an @, the second selected", Fixtures.Session.idle,
+        steps: ["type Fix @", "wait 300", "key down"]),
+    session(
+        "mentions-filtered", "The files and sessions matching what's typed", Fixtures.Session.idle,
+        steps: ["type Fix @se", "wait 300"]),
+    session(
+        "references", "Files and sessions in a sent message, a queued one, and the prompt box",
+        Fixtures.Session.working,
+        data: Fixtures.references),
+    session(
+        "references-pending", "A message with files and a session on its way", Fixtures.Session.working,
+        data: Fixtures.references,
+        steps: ["key return", "wait 300"]),
+    session(
+        "pastes", "Long pastes in a sent message, a queued one, and the prompt box", Fixtures.Session.working,
+        data: Fixtures.pastes),
+    session(
+        "pastes-pending", "A message with long pastes on its way", Fixtures.Session.working, data: Fixtures.pastes,
+        steps: ["key return", "wait 300"]),
+    session(
+        "paste-open", "The paste closest to the caret, opened from the prompt box", Fixtures.Session.working,
+        data: Fixtures.pastes, steps: ["key shift+command+e", "wait 300"]),
+    session("long-draft", "A long draft in the prompt box", Fixtures.Session.working, data: Fixtures.longDraft),
+    session(
+        "prompt-expanded", "A long draft in the prompt box, open over the whole window", Fixtures.Session.working,
+        data: Fixtures.longDraft, steps: ["key shift+command+return"]),
+    session(
+        "prompt-expanded-images", "The same with images, the first one selected", Fixtures.Session.working,
+        data: Fixtures.longDraftWithImages, steps: ["key shift+command+return", "key shift+command+i"]),
+    session(
+        "prompt-expanded-commands", "The commands after a / in the expanded prompt, under the line",
+        Fixtures.Session.idle,
+        steps: ["key shift+command+return", "type /", "wait 300", "key down"]),
+    session(
+        "prompt-expanded-files", "The files after an @ at a long draft's end in the expanded prompt, beside the line",
+        Fixtures.Session.working, data: Fixtures.longDraft,
+        steps: ["key shift+command+return", "type  @", "wait 300", "key down"]),
     session("stopped", "A stopped session", Fixtures.Session.stopped),
     session(
         "find", "Find over the prompt box, with matches", Fixtures.Session.idle,

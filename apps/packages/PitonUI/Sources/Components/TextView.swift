@@ -351,6 +351,22 @@ final class TextState<Source: TextSource> {
         override func mouseMoved(with event: NSEvent) {
             super.mouseMoved(with: event)
             setCursor(at: event)
+            tooltip.hover(reference(under: event, ReferenceText.reference), in: self, offer: references)
+        }
+
+        private let tooltip = ReferenceTooltip()
+
+        override func mouseDown(with event: NSEvent) {
+            press(reference(under: event, ReferenceText.reference), event, offer: references) {
+                super.mouseDown(with: event)
+                return NSApp.currentEvent
+            }
+        }
+
+        /// A reference's link is only its look (`ReferenceText.run`): the press opened it.
+        override func clicked(onLink link: Any, at charIndex: Int) {
+            guard let storage = textStorage, ReferenceText.reference(at: charIndex, in: storage) == nil else { return }
+            super.clicked(onLink: link, at: charIndex)
         }
 
         override func cursorUpdate(with event: NSEvent) {
@@ -372,18 +388,13 @@ final class TextState<Source: TextSource> {
             return link(at: point) ? .pointingHand : .iBeam
         }
 
-        /// Whether `point` is on a link's text: inside the glyphs of the character there, not just nearest to it.
+        /// Whether `point` is on a link's text.
         private func link(at point: NSPoint) -> Bool {
-            guard let storage = textStorage, storage.length > 0 else { return false }
-            let index = characterIndexForInsertion(at: point)
-            for candidate in [index, index - 1] where candidate >= 0 && candidate < storage.length {
-                guard storage.attribute(.link, at: candidate, effectiveRange: nil) != nil else { continue }
-                let rect = firstRect(forCharacterRange: NSRange(location: candidate, length: 1), actualRange: nil)
-                guard let window else { return false }
-                let local = convert(window.convertFromScreen(rect), from: nil)
-                if local.insetBy(dx: -1, dy: -2).contains(point) { return true }
-            }
-            return false
+            guard let storage = textStorage, let index = character(under: point)?.index,
+                storage.attribute(.link, at: index, effectiveRange: nil) != nil
+            else { return false }
+            // A reference that can't be opened now is only text.
+            return ReferenceText.reference(at: index, in: storage).map { references?.canOpen($0) ?? false } ?? true
         }
     }
 #else
@@ -457,6 +468,25 @@ final class TextState<Source: TextSource> {
                 self?.selectionQuoting?()
             }
             return UIMenu(children: [quote] + suggestedActions)
+        }
+
+        /// A tap on a reference opens what it points at, not its link.
+        func textView(
+            _ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction
+        ) -> UIAction? {
+            guard let reference = ReferenceText.reference(at: textItem.range.location, in: textStorage) else {
+                return defaultAction
+            }
+            guard let references, references.canOpen(reference) else { return nil }
+            return UIAction { _ in references.open(reference) }
+        }
+
+        /// Nor is there a menu for its link.
+        func textView(
+            _ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu
+        ) -> UITextItem.MenuConfiguration? {
+            ReferenceText.reference(at: textItem.range.location, in: textStorage) == nil
+                ? UITextItem.MenuConfiguration(menu: defaultMenu) : nil
         }
 
         func replace(from offset: Int, with tail: NSAttributedString) {

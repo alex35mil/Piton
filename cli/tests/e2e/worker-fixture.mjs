@@ -2,13 +2,14 @@
 // test's configuration, a view client that answers worker questions, the agent channel, and the loop that runs each test
 // against a daemon of its own.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { asParts, liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { startDaemon, withDaemon } from "./cases.mjs";
 import { answering } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -16,8 +17,7 @@ const ext = join(root, "tests/fixtures/faux-extension.ts");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" }).toString().trim();
 
-function setup() {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-worker-")));
+function setup(dir) {
     const agent = join(dir, "agent");
     mkdirSync(agent);
     // Source checkout with an origin, workflow artifacts, sandbox grants, and a skipped editor index.
@@ -61,16 +61,6 @@ function setup() {
     return { dir, source, log, env };
 }
 
-async function startDaemon(ctx) {
-    const d = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    d.stderr.on("data", (c) => (err += c));
-    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
-    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
-    d.exited = new Promise((r) => d.on("exit", (code) => r(code)));
-    return d;
-}
-
 export function cli(ctx, args, cwd) {
     return new Promise((res) => {
         const p = spawn(piton, pitonArgs(ctx.dir, args), { env: ctx.env, cwd: cwd ?? ctx.source, stdio: ["ignore", "pipe", "pipe"] });
@@ -104,8 +94,12 @@ export function viewClient(socketPath) {
         const hit = c.lines.find(pred);
         if (hit) return Promise.resolve(hit);
         return new Promise((res, rej) => {
-            c.waiters.push({ pred, resolve: res });
-            setTimeout(() => rej(new Error(`timeout; last ${JSON.stringify(c.lines.slice(-3)).slice(0, 600)}`)), ms);
+            const timer = setTimeout(() => {
+                c.waiters.splice(c.waiters.indexOf(waiter), 1);
+                rej(new Error(`timeout; last ${JSON.stringify(c.lines.slice(-3)).slice(0, 600)}`));
+            }, ms);
+            const waiter = { pred, resolve: (msg) => { clearTimeout(timer); res(msg); } };
+            c.waiters.push(waiter);
         });
     };
     c.waitNew = (pred, ms) => {
@@ -114,7 +108,7 @@ export function viewClient(socketPath) {
     };
     c.reqRaw = async (type, args = {}) => {
         const id = `t-${++c.n}`;
-        sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+        sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
         return c.wait((m) => m.type === "reply" && m.id === id);
     };
     c.req = async (type, args = {}) => {
@@ -179,30 +173,36 @@ export async function piSession(c, workspace, checkout = "source", runtime = "ho
 }
 
 
-/// Runs each test against a fresh source checkout and a daemon of its own; exits 1 when any failed.
+/// Each worker test gets its own daemon and source. A restart never overlaps the previous process.
+export async function runWorker(test, dir) {
+    await withDaemon(setup(dir), async (ctx) => {
+        ctx.restart = async (meanwhile, signal = "SIGTERM") => {
+            ctx.daemon.kill(signal);
+            await ctx.daemon.exited;
+            meanwhile?.();
+            ctx.daemon = await startDaemon(ctx);
+        };
+        await test(ctx);
+    });
+}
+
+/// The host, app-run and browser suites stay serial.
 export async function runTests(tests) {
     let failed = 0;
-    for (const [name, fn] of Object.entries(tests)) {
-        const ctx = setup();
-        let daemon = await startDaemon(ctx);
-        /// Stops the daemon with `signal`, runs `meanwhile`, and starts it again.
-        ctx.restart = async (meanwhile, signal = "SIGTERM") => {
-            daemon.kill(signal);
-            await daemon.exited;
-            meanwhile?.();
-            daemon = await startDaemon(ctx);
-        };
+    for (const [name, test] of Object.entries(tests)) {
         console.log(`run  ${name}`);
+        const start = performance.now();
+        const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-worker-")));
         try {
-            await fn(ctx);
-            console.log(`ok   ${name}`);
-        } catch (e) {
+            await runWorker(test, dir);
+        } catch (error) {
             failed++;
-            console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 6).join("\n     ")}`);
+            console.error(`FAIL ${name}\n     ${error.stack}`);
+            continue;
         } finally {
-            daemon.kill("SIGTERM");
-            await daemon.exited;
+            rmSync(dir, { recursive: true, force: true });
         }
+        console.log(`ok   ${name} (${Math.round(performance.now() - start)} ms)`);
     }
     process.exit(failed ? 1 : 0);
 }

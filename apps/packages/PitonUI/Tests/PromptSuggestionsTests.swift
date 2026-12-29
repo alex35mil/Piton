@@ -7,23 +7,30 @@
     @testable import PitonUI
 
     extension FieldTypingTests {
-        /// What a prompt box offers after a `/`, over the box's real text and with the window's keys.
+        /// What a prompt box offers after a `/` and an `@`, over the box's real text and with the window's keys.
         @MainActor @Suite struct PromptSuggesting {
             @MainActor @Observable final class Box {
                 let actions = handler()
                 let editor = PromptEditor()
-                var text = ""
+                var text: MessageText = ""
                 var sent = 0
                 var active = true
                 var failure: String?
-                @ObservationIgnored private(set) lazy var suggestions = PromptSuggestions(editor: editor) {
-                    [unowned self] in
-                    if let failure { throw Connection.RequestError.refused(failure) }
-                    return [
-                        PromptCommand(name: "review", kind: .prompt), PromptCommand(name: "task", kind: .skill),
-                        PromptCommand(name: "todo", kind: .skill),
-                    ]
-                }
+                @ObservationIgnored private(set) lazy var suggestions = PromptSuggestions(
+                    editor: editor,
+                    source: .init(
+                        commands: { [unowned self] in
+                            if let failure { throw Connection.RequestError.refused(failure) }
+                            return [
+                                PromptCommand(name: "review", kind: .prompt), PromptCommand(name: "task", kind: .skill),
+                                PromptCommand(name: "todo", kind: .skill),
+                            ]
+                        },
+                        references: { [unowned self] in
+                            ReferenceChoices(
+                                files: ["README.md", "src/queue.rs", "src/session/mod.rs"], agents: agents)
+                        }))
+                var agents: [ListedAgent] = []
 
                 /// The rows it shows, the selected one marked.
                 var rows: [String] {
@@ -40,7 +47,8 @@
                     VStack {
                         Spacer(minLength: 0)
                         PromptText(
-                            placeholder: "Message", text: $box.text, state: .enabled, lines: 5, editor: box.editor,
+                            placeholder: "Message", text: $box.text, state: .enabled, height: .lines(5),
+                            editor: box.editor,
                             actions: PromptTextActions(
                                 submit: { box.sent += 1 }, attach: { _ in }, press: { _ in false },
                                 caret: { change in
@@ -48,7 +56,7 @@
                                     case .typed: box.suggestions.typed()
                                     case .moved: box.suggestions.moved()
                                     }
-                                })
+                                }, references: box.actions.references(of: nil))
                         )
                         .modifier(PromptSuggestionsLayer(model: box.suggestions, active: box.active))
                     }
@@ -93,6 +101,88 @@
                 #expect(window.firstResponder === text)
                 text.undoManager?.undo()
                 #expect(box.text == "/t", "choosing is a step of its own")
+            }
+
+            private static let queue = Reference.file(path: "src/queue.rs")
+
+            /// Ranking runs off the main actor. While it's underway the previous rows can still be shown.
+            private func search(
+                _ string: String, _ box: Box, in text: PromptTextView, _ window: KeyWindow, expecting rows: [String]
+            ) async {
+                await type(string, in: text, window)
+                let deadline = ContinuousClock.now + .seconds(1)
+                while box.rows != rows && ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+                await window.settle()
+                #expect(box.rows == rows)
+            }
+
+            /// With no results, keep observing through the interval in which late rows might take the keys.
+            private func noMatch(_ string: String, _ box: Box, in text: PromptTextView, _ window: KeyWindow) async {
+                await type(string, in: text, window)
+                for _ in 0..<100 {
+                    guard case .loading? = box.suggestions.content else { break }
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+                await window.settle()
+                #expect(box.suggestions.content == nil)
+            }
+
+            @Test func anAtListsTheFilesAndReturnPutsAChipInItsPlace() async throws {
+                let box = Box()
+                let (window, text) = try await showing(box)
+                await search("Fix @", box, in: text, window, expecting: ["> README.md", "queue.rs", "mod.rs"])
+                await search("que", box, in: text, window, expecting: ["> queue.rs"])
+                #expect(await press(.return, box, window))
+                #expect(box.text == MessageText([.text("Fix "), .reference(Self.queue), .text(" ")]))
+                #expect(text.selectedRange().location == 6 && box.rows.isEmpty && box.sent == 0)
+                text.undoManager?.undo()
+                #expect(box.text == "Fix @que", "choosing is a step of its own")
+                text.undoManager?.redo()
+                // Another right after it.
+                await search("@mod", box, in: text, window, expecting: ["> mod.rs"])
+                #expect(await press(.tab, box, window))
+                #expect(box.text.plain == "Fix src/queue.rs src/session/mod.rs ")
+            }
+
+            @Test func anAtListsTheSessionsTooAndPutsTheChosenOnesChip() async throws {
+                let box = Box()
+                box.agents = [
+                    ListedAgent(address: .session(87), kind: .session, name: "#12 Fix login", state: .working),
+                    ListedAgent(address: .chat(4), kind: .parentChat, name: "Offline", state: .stopped),
+                ]
+                let (window, text) = try await showing(box)
+                await search(
+                    "Ask @", box, in: text, window,
+                    expecting: ["> #12 Fix login", "README.md", "queue.rs", "mod.rs", "Offline"])
+                await search("login", box, in: text, window, expecting: ["> #12 Fix login"])
+                #expect(await press(.return, box, window))
+                let login = Reference.agent(.session(87), name: "#12 Fix login")
+                #expect(box.text == MessageText([.text("Ask "), .reference(login), .text(" ")]))
+                #expect(box.text.plain == "Ask #12 Fix login ")
+            }
+
+            /// Pressed before the files are ranked, ↩ waits for what was typed, not taking an earlier row nor sending.
+            @Test func aReturnBeforeTheRankingChoosesFromItsResult() async throws {
+                let box = Box()
+                let (window, text) = try await showing(box)
+                await search("@", box, in: text, window, expecting: ["> README.md", "queue.rs", "mod.rs"])
+                for character in "que" { text.insertText(String(character), replacementRange: text.selectedRange()) }
+                #expect(box.suggestions.press(KeyChord(.return)))
+                for _ in 0..<200 where box.text == "@que" { try? await Task.sleep(for: .milliseconds(5)) }
+                #expect(box.text == MessageText([.reference(Self.queue), .text(" ")]) && box.sent == 0)
+            }
+
+            @Test func anAddressOrNoMatchLeavesTheKeys() async throws {
+                let box = Box()
+                let (window, text) = try await showing(box)
+                await noMatch("me@que", box, in: text, window)
+                #expect(box.actions.activeOverlayKeys == nil)
+                await noMatch(" @zzz", box, in: text, window)
+                #expect(box.actions.activeOverlayKeys == nil)
+                await noMatch("z", box, in: text, window)
             }
 
             @Test func itCompletesInFrontOfAWrittenMessage() async throws {

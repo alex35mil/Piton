@@ -137,6 +137,9 @@ public final class ActionHandler {
     var promptBox = PromptBoxState()
     /// What the prompt box with the focus offers over itself (`PromptSuggestionsLayer`), while it shows.
     var promptSuggestions: PromptSuggestions?
+    /// The prompt box that's open over the whole window, while one is: a layer of the window, not a modal, so what can run is
+    /// decided as with the box in its screen (`perform` closes it for what isn't the prompt's).
+    private(set) var expandedPrompt: ExpandedPrompt?
     /// The conversation's keys: the last thing asked for, which the conversation on screen does.
     private(set) var conversationRequest: ConversationRequest?
     /// The questions on screen: the window's, and the floating panel's over it.
@@ -194,9 +197,10 @@ public final class ActionHandler {
 
     /// Whether the screen a view is in (`inModal`: the modal it's inside, nil for the window's own) is in front: nothing
     /// is open over it. The window's own screen isn't while the floating panel or the Inspector is open, or the Review Panel
-    /// covers it.
+    /// covers it. No screen is while a prompt is expanded: only that prompt.
     func isFront(_ inModal: UUID?) -> Bool {
-        modals.isClear(above: inModal) && (inModal != nil || (inspector == nil && !reviewPanelCovers))
+        if let expandedPrompt { return inModal == expandedPrompt.place && screenUncovered }
+        return modals.isClear(above: inModal) && (inModal != nil || (inspector == nil && !reviewPanelCovers))
     }
 
     init(store: Store) {
@@ -251,7 +255,7 @@ public final class ActionHandler {
     /// `path` with `find` innermost while the conversation in front has matches looked for or marked, wherever the focus
     /// is: its Esc clears them. Not while a queued message is edited, whose Esc comes first.
     private func finding(_ path: [KeymapContext]) -> [KeymapContext] {
-        guard finderInFront != nil, !path.contains(.find) else { return path }
+        guard finderInFront != nil, expandedPrompt == nil, !path.contains(.find) else { return path }
         if path.contains(.prompt), promptBox.editing { return path }
         return path + [.find]
     }
@@ -262,16 +266,18 @@ public final class ActionHandler {
     /// The flag's note being typed over the prompt box in front: what's typed is its text, so neither a question nor the
     /// prompt box has the keys.
     private var typedNote: FlagNoteEdit? {
-        guard let editingNote, editingNote.focused, screenUncovered, editingNote.session == sessionInFront?.key else {
-            return nil
-        }
+        guard let editingNote, editingNote.focused, expandedPrompt == nil, screenUncovered,
+            editingNote.session == sessionInFront?.key
+        else { return nil }
         return editingNote
     }
 
     /// Whether the prompt box in front may have the focus: its area has it, and no question has the keys, no flag's note is
     /// being typed, and no find bar is open.
     var promptHasKeys: Bool {
-        focusedArea(in: frontModal) == .prompt && answering == nil && typedNote == nil && !finding
+        // Over all of those.
+        if expandedPrompt != nil { return true }
+        return focusedArea(in: frontModal) == .prompt && answering == nil && typedNote == nil && !finding
     }
 
     /// Whether the prompt box of the screen inside `modal` may have the focus now: that screen is in front, and the keys are its
@@ -319,11 +325,29 @@ public final class ActionHandler {
         focus(.prompt, in: frontModal)
     }
 
+    /// Opens a prompt box over the whole window, with the keys.
+    func expand(_ prompt: ExpandedPrompt) {
+        returnToPrompt()
+        expandedPrompt = prompt
+    }
+
+    /// Puts the expanded prompt, if there's one, back in its screen.
+    func closeExpandedPrompt() { if expandedPrompt != nil { expandedPrompt = nil } }
+
+    /// Esc and ⌘W: they put an expanded prompt back before anything under it has them (a queued message's edit, the find bar, the
+    /// floating panel). Whether there was one, with nothing over it.
+    func shrinkPrompt() -> Bool {
+        guard expandedPrompt != nil, screenUncovered else { return false }
+        closeExpandedPrompt()
+        return true
+    }
+
     /// Nothing is asked at `place` any more.
     func noQuestion(at place: QuestionPlace) { if questionFocus.contains(place) { questionFocus.remove(place) } }
 
     func register(box: PromptBoxLink) {
-        boxes.removeAll { $0 === box }
+        // One for each text: a box drawn in another place (`ExpandedPrompt`) has another link there.
+        boxes.removeAll { $0 === box || $0.editor === box.editor }
         // iOS's never say they're gone (`LinksPromptBox`).
         #if os(iOS)
             boxes.removeAll { $0.editor?.isOnScreen != true }
@@ -342,6 +366,13 @@ public final class ActionHandler {
         case .here, .nowhere: return nil
         }
     }
+
+    #if os(macOS)
+        /// A key while images are selected in a prompt box: the selection's before anything else's. Whether it took it.
+        func pressImages(_ key: ImageKey) -> Bool {
+            boxes.last { $0.pressImages != nil }?.pressImages?(key) ?? false
+        }
+    #endif
 
     // MARK: Quoting
 
@@ -734,11 +765,14 @@ public final class ActionHandler {
         }
     }
 
-    /// The screen of a search's result: its session's, or, when the session list doesn't have it, the conversation's own.
-    private func screen(of result: SearchResult) -> SessionScreen {
+    private func screen(of result: SearchResult) -> SessionScreen { screen(of: result.found, named: "Untitled") }
+
+    /// The screen of a session the daemon found: its own, or, when the session list doesn't have it, its conversation's, called
+    /// `name` when it has no title.
+    private func screen(of result: FoundSession, named name: String) -> SessionScreen {
         let past = { (stopped: StoppedConversation) in
             PastConversation(
-                session: result.session, title: result.title ?? "Untitled", project: result.project, stopped: stopped)
+                session: result.session, title: result.title ?? name, project: result.project, stopped: stopped)
         }
         switch result.place {
         case .session: return .session(result.session)
@@ -1014,6 +1048,7 @@ public final class ActionHandler {
         // (The floating panel's box counts: it's the screen in front.)
         case .openGates, .openModels, .changeModel, .changeThinking, .attachImages, .selectImages:
             return screenUncovered
+        case .toggleFullWindowPrompt, .openPaste: return screenUncovered && menu == nil
         case .changeCheckout, .changeRuntime:
             guard case .newSession = inFront else { return false }
             return screenUncovered
@@ -1073,6 +1108,7 @@ public final class ActionHandler {
 
     func perform(_ action: AppAction, on path: [KeymapContext]) {
         guard canRun(action, on: path) else { return }
+        if !Self.keepsPromptExpanded(action) { closeExpandedPrompt() }
         switch action {
         case .startSession:
             picking = PickerStart(goal: .defaults, start: .projects(selected: shownProject))
@@ -1142,6 +1178,9 @@ public final class ActionHandler {
         case .changeRuntime: promptRequests.runtime += 1
         case .attachImages: promptRequests.images += 1
         case .selectImages: promptRequests.focusImages += 1
+        case .openPaste: promptRequests.openPaste += 1
+        case .toggleFullWindowPrompt:
+            if expandedPrompt == nil { promptRequests.expand += 1 } else { closeExpandedPrompt() }
         case .editLastQueued: promptRequests.editQueued += 1
         case .cancelEdit: promptRequests.cancelEdit += 1
         case .sendOrSteer: promptRequests.send = PromptRequests.Send(mode: .steer, count: promptRequests.send.count + 1)
@@ -1490,7 +1529,7 @@ public final class ActionHandler {
             return
         }
         let source = Explorer.Source(
-            files: { [store] in try await store.files(selection) },
+            files: { [store] in try await store.files(of: selection) },
             changes: { [store] in try await store.changes(selection) })
         show(Explorer(mode: mode, source: source), of: selection)
     }
@@ -1519,6 +1558,85 @@ public final class ActionHandler {
     /// Closes the explorer on screen: over the Inspector, back to the file, keeping its place for the next time.
     func closeExplorer() {
         if inspector == nil { explorer = nil } else { explorer?.place = .behind }
+    }
+
+    /// What the references in `session`'s messages and prompt box do; nil for a box whose session isn't made yet. `unfold` puts
+    /// a paste's text in the box in its chip's place: only a box has chips for pastes, a message shows their text.
+    func references(of session: SessionKey?, unfold: (@MainActor (Paste) -> Void)? = nil) -> ReferenceOffer {
+        ReferenceOffer(
+            canOpen: { [weak self] reference in
+                self?.canOpen(reference, of: session, unfold: unfold) ?? false
+            },
+            open: { [weak self] reference in
+                guard let self, canOpen(reference, of: session, unfold: unfold) else { return }
+                show(reference, of: session, unfold: unfold)
+            },
+            actions: { [weak self] in self })
+    }
+
+    /// Whether what `reference` points at can be shown: a file, while its session is live, as the explorer's are; another
+    /// agent, any time; a paste, in the box that has it.
+    private func canOpen(
+        _ reference: Reference, of session: SessionKey?, unfold: (@MainActor (Paste) -> Void)?
+    ) -> Bool {
+        switch reference {
+        case .file: store.link == .connected && session.flatMap { store.entry($0) }?.live != nil
+        case .agent: store.link == .connected
+        case .paste: unfold != nil
+        }
+    }
+
+    /// Shows what `reference` points at.
+    func show(_ reference: Reference, of session: SessionKey?, unfold: (@MainActor (Paste) -> Void)? = nil) {
+        switch reference {
+        case .file(let path):
+            guard let session else { return }
+            // Over the window as the expanded prompt is, which it would open under.
+            closeExpandedPrompt()
+            inspect(.file(InspectedFile(path: path, scope: .uncommitted, page: .text)), of: session)
+        case .agent(let agent, let name):
+            if let listed = listedScreen(of: agent) { return bringUp(listed) }
+            let store = store
+            run("Session didn't open") { [weak self] in
+                let found = try await store.find(agent)
+                self?.show(found, named: name)
+            }
+        case .paste(let paste):
+            guard let unfold else { return }
+            tooltip = nil
+            showDialog { close in
+                PasteDialog(paste: paste, close: close) {
+                    close()
+                    unfold(paste)
+                }
+            }
+        }
+    }
+
+    /// Shows a referenced agent the session list doesn't have, as the daemon `found` it; nil: it was deleted.
+    func show(_ found: FoundSession?, named name: String) {
+        if let found {
+            bringUp(screen(of: found, named: name))
+        } else {
+            reportFailure("Session is gone", message: "“\(name)” was deleted, with its conversation.")
+        }
+    }
+
+    /// The screen of an agent the session list has.
+    private func listedScreen(of agent: AgentAddress) -> SessionScreen? {
+        switch agent {
+        case .chat(let chat): store.chat(chat).map { .chat($0.chat) }
+        case .session(let key): store.entry(key).map { screen(of: $0.key) }
+        }
+    }
+
+    /// Shows `screen` where the user is, with what covers it out of the way: the search view, an expanded prompt, and, in the
+    /// window, the Inspector.
+    private func bringUp(_ screen: SessionScreen) {
+        closeSearch()
+        closeExpandedPrompt()
+        show(screen)
+        if floating == nil { inspector = nil }
     }
 
     /// Opens `subject` of the session in front in the Inspector.
@@ -1571,6 +1689,12 @@ public final class ActionHandler {
     }
 
     func canRun(_ action: AppAction) -> Bool { canRun(action, on: path) }
+
+    /// Whether an expanded prompt stays open as `action` runs: the prompt's own, and what opens a picker of actions over it or
+    /// works in one. Any other is about the window under it.
+    private static func keepsPromptExpanded(_ action: AppAction) -> Bool {
+        action == .openCommandPalette || action.context.isWithin(.prompt) || action.context.isWithin(.picker)
+    }
 
     /// Asks before Clear Context, then clears: the chat starts a new session, the last exchanges carried over. A running
     /// chat refuses it until its run is done; the reason shows in the window's dialog.
@@ -1874,6 +1998,17 @@ public final class ActionHandler {
         pickers.removeAll { $0.id == id }
     }
 
+    /// Runs a command chosen in the palette, which closes first: off the window's modals now, not once its view goes, so what
+    /// needs the screen under it uncovered (the prompt box's actions) runs too.
+    func runFromPalette(_ action: AppAction, on path: [KeymapContext]) {
+        if palette != nil, let open = pickers.last {
+            modals.remove(open.id)
+            unregister(picker: open.id)
+        }
+        palette = nil
+        perform(action, on: path)
+    }
+
     /// A key while a picker is on top, before the modal stack and the keymap: Esc closes its menu, else steps back,
     /// else closes it; ⌘W closes its menu, else closes it; any other key runs what it's bound to on the picker's page and
     /// selected row (`PickerModel.boundAction`). A bound action the row doesn't have takes the key and does nothing,
@@ -1918,8 +2053,11 @@ public final class ActionHandler {
     /// Esc before it closes the topmost modal: the keys of what's open over the window, or of a flag's note being typed in
     /// the floating panel, then the panel's own. Whether something took it.
     func escapeBeforeModal() -> Bool {
-        activeOverlayKeys?.press(KeyChord(.escape)) == true || escapeInFloatingPanel()
+        activeOverlayKeys?.press(KeyChord(.escape)) == true || shrinkPrompt() || escapeInFloatingPanel()
     }
+
+    /// ⌘W before it closes the topmost modal, or the window: an expanded prompt, then the find bar in front.
+    func closeBeforeModal() -> Bool { shrinkPrompt() || closeFindBar() }
 
     /// Esc inside the floating panel, before it closes the panel: a step back in its question, or its find bar closing
     /// or a result's marks going.
@@ -1943,8 +2081,8 @@ public final class ActionHandler {
         let path = path
         var taken = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
         taken.formUnion(activeOverlayKeys?.chords ?? [])
-        // Esc in the floating panel is registered with its modal's (`ModalKeyButtons`).
-        if !modals.isEmpty { taken.insert(KeyChord(.escape)) }
+        // Esc in the floating panel and an expanded prompt is registered with theirs (`ModalKeyButtons`).
+        if !modals.isEmpty || expandedPrompt != nil { taken.insert(KeyChord(.escape)) }
         let bound = keymap.active(on: path).filter { binding in
             guard case .action(let action) = binding.binding, action.passesThroughWhenUnavailable else { return true }
             return canRun(action, on: path)
@@ -2184,7 +2322,7 @@ struct WatchedConversation: Hashable {
 struct NewPrompt: Hashable, Identifiable {
     let id: String
     var session: NewSession
-    var text: String
+    var text: MessageText
     /// Whether the host has it as a draft already (opened from the sidebar), or it's new (its text, like an item's
     /// prompt, is saved once the user types or submits).
     let saved: Bool
@@ -2199,7 +2337,7 @@ struct NewPrompt: Hashable, Identifiable {
         return prompt
     }
 
-    init(session: NewSession, text: String = "", sending: ChosenPrompt.Sending = .afterEditing) {
+    init(session: NewSession, text: MessageText = "", sending: ChosenPrompt.Sending = .afterEditing) {
         self.id = UUID().uuidString
         self.session = session
         self.text = text
@@ -2209,7 +2347,7 @@ struct NewPrompt: Hashable, Identifiable {
 
     /// A prompt the new-session flow chose.
     init(_ chosen: ChosenPrompt) {
-        self.init(session: chosen.session, text: chosen.text, sending: chosen.sending)
+        self.init(session: chosen.session, text: MessageText(chosen.text), sending: chosen.sending)
     }
 
     /// A saved new-session draft.
@@ -2260,6 +2398,10 @@ struct PromptRequests: Equatable {
     var runtime = 0
     var images = 0
     var focusImages = 0
+    /// The box shows the paste closest to its caret.
+    var openPaste = 0
+    /// The box opens over the whole window.
+    var expand = 0
     /// The box sends: as a steer or a follow-up while the agent works, a message when it's idle.
     var send = Send(mode: .steer, count: 0)
     /// The box opens the queued message closest to it.
@@ -2354,7 +2496,7 @@ private struct ModalKeys: ViewModifier {
             content.background {
                 if let handler {
                     ModalKeyButtons(
-                        modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeFindBar)
+                        modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeBeforeModal)
                 }
             }
         #else

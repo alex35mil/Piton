@@ -4,11 +4,11 @@ import Testing
 @testable import PitonKit
 
 private func message(_ id: String, session: SessionKey = 1) -> Store.Outgoing {
-    Store.Outgoing(id: id, session: session, text: id, mode: .prompt, draft: nil, images: [])
+    Store.Outgoing(id: id, session: session, text: MessageText(id), mode: .prompt, draft: nil, images: [])
 }
 
 private func text(_ key: String, _ text: String, at: UInt64, session: SessionKey = 1) -> UnsavedDraft {
-    UnsavedDraft(key: key, target: .session(session), text: text, at: at)
+    UnsavedDraft(key: key, target: .session(session), text: MessageText(text), at: at)
 }
 
 private func image(_ id: String, draft: String = "box") -> UnsentImage {

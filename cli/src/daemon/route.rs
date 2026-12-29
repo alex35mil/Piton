@@ -64,7 +64,7 @@ pub enum CreateRequest {
     },
     Direct {
         target: Box<super::drafts::TargetRequest>,
-        text: String,
+        text: session::message_text::MessageText,
         /// The session's title; else the tracker item's, else one generated from the first prompt.
         #[serde(default)]
         title: Option<String>,
@@ -877,7 +877,7 @@ impl Daemon {
             }
         };
         let draft = prompt.draft();
-        if draft.text.trim().is_empty() && draft.images.is_empty() {
+        if draft.text.is_blank() && draft.images.is_empty() {
             return Err(RouteError::WrongState {
                 state: "draft",
                 message: "the first prompt is empty".into(),
@@ -1896,7 +1896,11 @@ impl Daemon {
 
     /// The title from the draft, made in the project's source checkout in the session's runtime.
     async fn title_step(&self, record: &Record) -> std::result::Result<(), StepError> {
-        let prompt = self.drafts.of_session(record.key).map(|d| d.text).unwrap_or_default();
+        let prompt = self
+            .drafts
+            .of_session(record.key)
+            .map(|d| d.text.written())
+            .unwrap_or_default();
         // A prompt of images only has nothing to title: the title model takes text.
         let title = match prompt.trim().is_empty() {
             true => crate::pi::title::Title::named("Images"),
@@ -2038,7 +2042,7 @@ impl Daemon {
                 .map_err(|e| StepError::Prompt { message: e.to_string() })?,
             None => Vec::new(),
         };
-        let text = draft.map(|d| d.text).unwrap_or_default();
+        let text = draft.map(|d| d.text.written()).unwrap_or_default();
         let handle = self.session(record.key).ok_or_else(|| StepError::Prompt {
             message: "pi isn't running".into(),
         })?;
@@ -2357,9 +2361,9 @@ mod tests {
         assert!(matches!(
             parse(serde_json::json!({
                 "target": {"kind": "new_session", "project": "/p", "checkout": {"kind": "new_worker"}},
-                "text": "hi"
+                "text": [{"text": "hi"}]
             })),
-            CreateRequest::Direct { text, title: None, .. } if text == "hi"
+            CreateRequest::Direct { text, title: None, .. } if text.written() == "hi"
         ));
         assert!(serde_json::from_value::<CreateRequest>(serde_json::json!({"draft": "a/b"})).is_err());
     }

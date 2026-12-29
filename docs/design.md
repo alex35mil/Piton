@@ -686,11 +686,34 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   a live session's composer, a failed first run's prompt). `draft.save {draft, target, text, at}` creates one (the
   key is the client's id for its prompt box, so saves racing the first never make two), saves its text, or, empty,
   deletes it; a save typed (`at`) before the kept one loses, and the reply carries the kept draft. A draft exists only
-  while it has text (at most 256 KiB, `DraftTooLarge`) or images. `draft.retarget` changes a new session's choices,
+  while it has text (at most 256 KiB as the agent gets it, `DraftTooLarge`) or images. `draft.retarget` changes a new session's choices,
   checked as a new one is. The box serializes these changes separately from text saves, including changes while
   a save or image creates the draft. A text edit follows the host's target unless a local choice is pending.
   The box won't submit with an unconfirmed change. New-session drafts are in the session list's `drafts`; a session's in its entry's `draft`.
   A message sent from a session's box ends its draft; a session's draft goes with it.
+- **References** (`session/message_text.rs`): a message as the user composes it is `MessageText`, a list of parts, each
+  `{text}` or `{reference}`, so a reference is always saved, synced, and sent with the text around it. A reference is a sum type by
+  `kind`: `{kind: "file", path}`, a file by its path from the checkout's top folder; `{kind: "agent", agent, name}`, another agent
+  of the project, `agent` its chat or session (`{kind: "session", session}`) and `name` what it was called when it was chosen; or `{kind: "paste", text}`, a long pasted text (below). Drafts have it, and so do the requests that send a
+  message. pi takes and keeps only text, so where a message goes to pi the daemon writes each reference into it: `[file:
+  cli/src/main.rs]`, as pi.nvim does, which the pi package's `file-references` rule explains to agents, and
+  `[agent: #12 Fix login, session:87]`, with the address that `send_message` and `read_conversation` take, which the messages extension's note
+  explains. From there on it's text: in the
+  queue, in matching a send to pi's message, and in pi's file. The same module finds references in a text again: when a queued
+  message is opened for editing, and for a user's message item and a queue entry, whose `references: [{written, reference}]` say what in
+  their text is one. The apps never know how one is written. A path's own brackets may nest (`app/[id]/page.tsx`); pi.nvim's references to
+  lines (`, line: 3`) stay text.
+- **Pastes** are written as a fenced block on lines of its own, a line break added where the text around one has none. The fence is longer than any run of
+  backticks in the text, so nothing in it ends the block, and the text stays exactly as pasted. The info string's last word is
+  `pasted`, which tells the block from one the user typed: `rust pasted` for code in a language the core knows, `pasted` for other
+  code, `text pasted` for the rest. What's inside, a file reference or another pasted block, is the paste's own. A draft's size
+  limit counts it as written.
+  - **Code or text** (`code/detect.rs`): the daemon adds `content` to the reference, `{kind: "text"}` or `{kind: "code", language?}`; an
+    app never says it. It's a guess for the block's look, and never changes the text. JSON is parsed whole. Otherwise the first 8 KB
+    are parsed with the highlighter's grammars, and the language with the least in errors wins, if it has declarations, calls,
+    and blocks. Lines of plain words make it text first, since prose about code can parse. YAML goes by its lines, and Markdown is text.
+  - **After a prompt template's name** pi splits a message into arguments, which would lose the paste's line breaks. The pi
+    package's `template-pastes` extension quotes each pasted block right before that, so it arrives whole.
 - **Images** (`session/attachments.rs`): a draft's `images` are `[{id, mime_type, size}]` in order, each a file in
   the state folder's `attachments/<draft key>/<id>` (owner-only). `draft.attach {draft, image, target, mime_type,
   data, at}` adds one (base64; PNG, JPEG, GIF, or WebP, what pi takes; at most 20 MB and 10 per draft, refused typed
@@ -914,7 +937,7 @@ The `view` protocol's requests:
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
 - `chat.set_gates {chat, gates}` → the chat's view: a parent's chat's gates from now on ("Gates"), kept until the user
   changes them; its sessions read them. A parent's chat's entry and `chat.open` carry its gates (its own, else the
-  configured defaults). The Assistant's and a project's chat drive no work of their own, so they have none: no `gates` in
+  configured defaults with `ship` waiting). The Assistant's and a project's chat drive no work of their own, so they have none: no `gates` in
   their entry, `chat.set_gates` refused (`no_gates`), and their session follows the configured defaults.
 - `chat.choose {chat, models}` → the chat's view. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
   its chain) is `{kind: "own", choice}`, a whole choice as `session.choose`'s, kept until the user changes it, or
@@ -1029,7 +1052,8 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   converts its Task into one, or records its Task as a parent Task (its accepted plan lists subtasks). It's the session
   whose workflow tool recorded it (`workflow_entity_started` or `_changed`), never another one with the item. The
   session's owner is the chat, its pi file the chain's first link, and the models it runs with and its gates the chat's
-  own (gates the user already set for the chat stay). Its worker is the parent's from then on, whatever it was made for
+  own (gates the user already set for the chat stay; the session's `ship` doesn't come along, since it wasn't chosen for
+  the parent: it waits). Its worker is the parent's from then on, whatever it was made for
   (its `workers` row's item), so deleting it retires the chat. It leaves the session list, and the group shows the
   chat. pi decides whether it's a chat's session at load, so it restarts on its file
   (`StopReason::Restart`) once the session is idle, waiting up to 30 minutes for a run to end; a stopped session
@@ -1074,7 +1098,9 @@ no agent request chooses it. The Assistant has no project and gets no tool (`not
 - **Created** through the route as `Caller::Agent {starter}`: the project is the starter's project (no roots check),
   the session is standalone and listed, `started_by: chat {chat}` or `session {session}`, and its gates are the
   starter's choice, not bounded by its own. An Epic's or a parent Task's item starts its own chat (`start_in_parent_chat`), which, when it has no
-  session yet, takes the chosen gates as its own and the chosen models for its first session. Nothing takes focus:
+  session yet, takes the chosen gates as its own and the chosen models for its first session. A gate the user didn't name
+  stays as the chat has it, else it's the project's default, with `ship` waiting; a chat already in use keeps its gates,
+  and the question shows those (`parent_gates`). Nothing takes focus:
   the answer is the session's entry or `{kind: "chat", chat}`, which the agent reports to the user. Only a parent's
   chat is a parent of what it starts; a session started by the project's chat or by another session has none, and its
   starter hears only that it couldn't start ("Failed starts" above).
@@ -1213,10 +1239,10 @@ threads are no one's parent.
   Refusals are typed: `no_parent`, `no_such_child`, `not_a_parent`, `other_project`, `to_self`, `no_such_agent`,
   `not_a_question`, `already_answered`, `recipient_gone`, `too_long` (64 KiB), `empty`.
 - **Listing agents** (`messages/agents.rs`, `Daemon::project_agents`): `{kind: "list_agents"}` on `message_send`
-  answers `{type: "agents", agents: [{address, kind, name, item?, state}]}`: the sender's project's chat, its listed
+  answers `{type: "agents", agents: [{address, kind, name, item?, worker?, state}]}`: the sender's project's chat, its listed
   parents' chats, and its threads and sessions that aren't archived, the sender left out, in that order then by name.
-  `kind` is `project_chat`, `parent_chat`, `thread`, or `session`; `state` is `working`, `idle`, or `stopped`. The
-  same list can serve the apps when the user references an agent in a prompt.
+  `kind` is `project_chat`, `parent_chat`, `thread`, or `session`; `state` is `working`, `idle`, or `stopped`. `worker`
+  is the name of the worker a session is in. The apps offer the same list when the user references an agent in a prompt (`agents.list`).
 - **The tools:** `send_message {to: parent | child | agent, child?, agent?, text, expects_reply?}` (`agent` written as
   `project`, `chat:<id>`, or `session:<key>`, as `list_agents {}` prints them) and `reply_to_message {id, text}`,
   both `message_send` on the channel (`{kind: "send", to, text, expects_reply}` or `{kind: "reply", question, text}`),
@@ -1303,7 +1329,7 @@ while the others could still merge, so every merge made all the other runs usele
 - **One line per target:** a forge repository and a branch, across every session of the daemon. An entry is a workflow
   entity (its source and directory) with the agent that ships it (a `Recipient`), in the order they asked, and is
   `waiting`, `offered {at}`, or `holding`. Only the first is ever offered the turn or holds it, and every change goes
-  through `Queue`'s operations. `merge_queues` (migration 32) keeps each line as one JSON value.
+  through `Queue`'s operations. `merge_queues` (migration 33) keeps each line as one JSON value.
 - **On the channel:** `merge_turn {op}`, pi's process only. `{kind: "ask", directory, repository, target, asked_by}`
   joins the line or keeps the place in it, and answers `{type: "merge_turn_yours"}` or `{type: "merge_turn_waiting",
   ahead, first}`; `{kind: "leave", directory}` answers `{type: "merge_queue_left", was}`; a failure is
@@ -1333,12 +1359,16 @@ user there) or `false` (goes on without asking), as the plan gate label marks an
   project's defaults.
 - **Changed only by the user.** `session.set_gates` from the apps. A parent's chat keeps its own (`Chat.gates`, saved
   apart from its chain so no chain save undoes a change); none follows the configured defaults until `chat.set_gates`.
+  A parent's `ship` is whether it completes without asking once all its Tasks are closed, its umbrella merge included,
+  and no default turns it off (`Gates::for_parent`): it waits until the user turns it off in that parent's chat, or names
+  it when asking an agent to start the parent.
   A chat's internal session reads its chat's (the Assistant's and a project's, the configured defaults). Nothing on the agent channel changes them: a session's agent can't raise its own.
   What a chat gives the sessions it starts is the starter's choice, not bounded by the chat's own (#731).
 - **Read by the workflow** through `facts.gates`, live. The pi package's gate decision (`integrations/gate.ts`) takes
   them with the item's label: a plan whose issue carries the plan gate label waits whatever the session says, otherwise
   the session's mode decides (`inspect_gate`, `inspect_delivery_gate`, and the replies of `start_task`,
-  `publish_plan`, and `submit_task`). Each passed gate is recorded on the entity with who passed it: `user`, or
+  `publish_plan`, and `submit_task`). A parent's `ship` follows the session's gates only in that parent's own chat (the
+  facts' `owner`); any other session's weren't chosen for it, so there it waits. Each passed gate is recorded on the entity with who passed it: `user`, or
   `session` when the session's gate didn't wait (`approvals`).
 - **Not gates:** a parent's Task list acceptance, conflict resolution (the agent asks only when it needs a decision),
   questions that need the user's input, and every message to people.
@@ -1610,7 +1640,7 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
   or a new message), which resumes them all. A run stopped during a tool ends that turn as any other (`toolUse`), so the
   extension reads the stop from the run's signal. Saving or cancelling an edit isn't a send. A hand-off pi never delivered
   (an abort right after it) runs with pi's next run.
-- **Editing** (as pi-queue-steer does): `queue.edit` loads a message into the session's prompt box (its draft, so every
+- **Editing** (as pi-queue-steer does): `queue.edit` loads a message into the session's prompt box (its draft, its references with it, so every
   device's box shows it), keeping what the box had. It stays in its place, and its lane is held from it on: the messages
   before it in its lane still go (steers: but for the pause below), it and those after it wait, so nothing overtakes it.
   A steer being edited holds the follow-ups too (steers go first); a follow-up being edited doesn't hold steers. Sending the box (`session.send`, ↩
@@ -1713,6 +1743,9 @@ arrive out of request order.
 | `session.replace_flag {kind, with?}` | `{}`; every session flagged with `kind`, archived ones too, gets `with` and keeps its note, or is cleared without `with`: the user removes the kind |
 | `models.list {session}`, `{chat}`, `{target}`, or `{settings: "models"}` | `{providers: [name], models: [{provider, id, name, thinking, default_thinking?}], default: {model?, thinking}, profiles?}`: what a session can use and starts with; a live session's from its pi, otherwise its project's (see "Models"); for `settings`, what the Assistant can use, with the global profiles. The first list in a project takes seconds |
 | `commands.list {session}`, `{chat}`, or `{target}` | `{commands: [{name, description?, kind}]}`: what the prompt box offers after a `/`, `name` as it's inserted and `kind` one of `command`, `prompt`, `skill`; a live session's from its pi, otherwise what a session there would have. The first list in a project takes seconds. See "Commands" |
+| `files.list {session}`, `{chat}`, or `{target}` | `{kind: "files", root, files, truncated}`: the files of the checkout the session has or will have, from its top folder `root`: tracked and untracked, never ignored, at most 50,000; for a worker not made yet, those of the branch it starts from. `{kind: "no_checkout"}` outside Git. What the explorer shows, and the prompt box offers after an `@`. See "Files and sessions in the prompt" |
+| `agents.list {session}`, `{chat}`, or `{target}` | `{agents: [{address, kind, name, item?, worker?, state}]}`: the project's agents a message in that prompt box can reference, its own left out. See "Listing agents" |
+| `agent.find {agent}` | `{found}`: `{session, place, title?, project?}`, where a referenced agent is found, as a search result says it (`place`: `session`, `chat`, or `archived`); null once it was deleted |
 | `session.choose {session, model?, thinking?, reviewer, titles?}` | `{}`; a complete model choice: a live session's pi takes model then level from its next turn and the record the reviewer (titles ignored); refused with pi's message when it doesn't take the model, before the rest. A failed first run's is saved for its retry. Refused in any other state |
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
@@ -1744,8 +1777,7 @@ arrive out of request order.
 | `comments.send {preview}` | `{}` once the session took every draft on the preview, as one message from the user; refused, the drafts kept, when it isn't running or there are none |
 | `session.file_review {session, question}` | `{files: [{path, language?, diff}]}`: the diffs of the files a question would change, in its subject's order, highlighted. `diff` is `{kind: "files", blocks, old, new}` (a diff) or `{kind: "hunks", hunks: [{removed, added}]}`, each side highlighted code. Refused when the question isn't open or isn't about a change. See "Code highlighting" |
 | `session.tool_diff {session, call_id}` | `{path, language?, diff}`, as one of `session.file_review`'s files: an `edit` or `write` call's diff, highlighted, against the file before the change. Refused for an unknown call or another tool. See "Code highlighting" |
-| `session.files {session}` | `{root, files, truncated}`: the files of the session's checkout, from its top folder `root`: tracked and untracked, never ignored, at most 50,000. Refused outside a Git checkout, as the next three are |
-| `session.file {session, path, preview?}` | `{path, content}`: one of them, highlighted. `content` is `{kind: "text", language?, shown, more}` (`shown` is highlighted code; `more` counts the lines a `preview` left out: it has at most 1,000 lines and 256 KB of text) or `{kind: "unavailable", reason}`: `binary`, `too_large` (over 2 MB, or over 8 MB as a reply even without highlighting: a client's connection drops on a message over 16 MiB), `missing`, `outside` (its symlinks lead out of the checkout), or `unreadable`. A highlighted file over 8 MB as a reply comes plain. See "Code highlighting" |
+| `session.file {session, path, preview?}` | `{path, content}`: one file of the session's checkout, by its path from the top folder, highlighted. Refused outside a Git checkout, as the next two are. `content` is `{kind: "text", language?, shown, more}` (`shown` is highlighted code; `more` counts the lines a `preview` left out: it has at most 1,000 lines and 256 KB of text) or `{kind: "unavailable", reason}`: `binary`, `too_large` (over 2 MB, or over 8 MB as a reply even without highlighting: a client's connection drops on a message over 16 MiB), `missing`, `outside` (its symlinks lead out of the checkout), or `unreadable`. A highlighted file over 8 MB as a reply comes plain. See "Code highlighting" |
 | `session.changes {session}` | `{root, unstaged, staged, truncated}`: the checkout's uncommitted changes, each `{path, status}`: `added`, `modified`, `deleted`, `untracked`, or `conflicted` (listed once, unstaged). A rename is a deletion and an addition. At most 50,000 in all |
 | `session.change_diff {session, path, scope, preview?}` | `{path, content}`, as `session.file`, `shown` a diff (as `session.file_review`'s `files`). `scope` is `unstaged` (the index against the working tree; a conflicted file, `HEAD`), `staged` (`HEAD` against the index), or `uncommitted` (`HEAD` against the working tree). Without `preview` it has every unchanged line, for the client to fold; with it, those within 3 lines of a change. A file without such changes has no `changed` block |
 | `code.highlight {language?, code}` | `{language?, text, runs?}`: `code` highlighted; `language` is the one the name resolved to, absent when the code came back plain. See "Code highlighting" |
@@ -1875,7 +1907,7 @@ that happens in the session changes it. No reply, tool result, or message an age
 
 #### Search
 
-**What's searched** is what the user and the agents said, as it reads on screen: a message's Markdown without its marks,
+**What's searched** is what the user and the agents said, as it reads on screen, but for a file's chip, which is found by its whole path: a message's Markdown without its marks,
 link addresses, and diagrams' sources, a chat's time stamps, or pi's notes about images (`cli/src/search/`). Tool calls,
 their output, thinking, and summaries aren't: they'd bury the messages.
 
@@ -1914,7 +1946,7 @@ be read; a file whose checkout is still there offers Resume, and its session tak
 
 **Find in Session** (⌘F, `app.find_in_session`; Find in the session's menu on touch) opens a bar right over the
 prompt box of the conversation in front, or over a stopped session's Resume, in the room the conversation leaves it, so it covers no message (`FindBar`, its state `ConversationFind`): the text, "3 of 12", and the buttons around the
-current match. The host counts the matches over the whole conversation, a chat's earlier sessions included
+current match. A file's chip matches by what it shows. The host counts the matches over the whole conversation, a chat's earlier sessions included
 (`conversation.find`), so what isn't loaded counts; going to one loads the pages back to it first. It takes the text as
 typed, in any case. It starts at the newest match, since a conversation opens at its end, so ↩ goes up and ⇧↩ down; ⌘G and
 ⇧⌘G are Find Next and Find Previous. Esc closes it wherever the focus is, and ⌘W does before it closes the panel or the
@@ -1977,15 +2009,16 @@ By keyboard, Select Images (⇧⌘I) selects the first image (an accent outline)
 selection, ⌘A selects all, d, ⌫, or ⌦ remove what's selected, and Space opens the cursor's image in the viewer
 (`ImageSelection.press`). The viewer fetches a draft's images as it does a session's (`ImageLibrary`, by
 `ImageSource`). While there's a selection
-its keys come first: on the Mac a window key monitor (`ImageKeyMonitor`) takes them before the keymap and the text, which keeps
-its focus. Esc, any other key, removing the last image, a click in the box, a menu or modal opening, or the box losing
+its keys come first: on the Mac the window's key handling gives them to the box (`PromptBoxLink.pressImages`) before the keymap
+and the text, which keeps its focus. It's one key monitor for both: AppKit promises no order between two. Esc, any other key, removing the last image, a click in the box, a menu or modal opening, or the box losing
 focus ends the selection, and the keys are the text's (or whatever has them) again. The
 keys are logged (`prompt` category) when app logging is on.
 
 **Commands** (`Session/PromptSuggestions`, `PitonSuggestions`): a `/` typed at the start of a message lists what pi takes there:
 extension commands, prompt templates, and skills, each with its description and kind, filtered by name as the user types
 (`CommandQuery`, over the text before the caret, so a `/` typed in front of a written message works too). The list is above the box and as wide
-as it, on every device, never past its screen's top (`promptArea`), and over the conversation: it moves nothing. The caret stays in
+as it, on every device, never past its screen's top (`promptArea`), and over the conversation: it moves nothing. In the expanded box,
+which has nothing above it, it's right under the line that's typed on, or right over it when it doesn't fit under and there's more room above. The caret stays in
 the text. ↑ and ↓ move the selection, ↩ and ⇥ choose, Esc closes the list until another `/`; a click or a tap chooses, with the
 on-screen keyboard left up. Choosing puts `/name ` in place of what's typed, as one step to undo. With the whole name typed, ↩
 sends. While it shows its keys come before the keymap's (`ActionHandler.promptSuggestions`, one of the `OverlayKeys`).
@@ -2000,14 +2033,51 @@ sends. While it shows its keys come before the keymap's (`ActionHandler.promptSu
   got ("Fix login", then "Use the task skill."), in the view, the search index, and what agents read of a conversation
   (`session/skill_request.rs`; `pi/tests/fixtures/skill-requests.json` has the cases it and the extension share).
 
+**Long pastes:** a text over 10 lines or 1,000 characters, as in pi's own editor, pasted or dropped into the box, is a chip that says how long it
+is (`Paste`, "Pasted 42 lines"). A click, a tap, or Open Paste (⇧⌘E: the paste closest to the caret) shows the text in the window's dialog, where
+↩ or Edit as Text puts it in the box in the chip's place, one step to undo.
+
+- **In the conversation** a paste is a block between the texts around it (`MarkdownCode`): code as any code block, and other text in the
+  same panel, headed "text", with its long lines wrapped. Both fold over 12 lines. Find and the searches match its text; a title made from the
+  message has the chip's text. Until the daemon has a message, its pastes show as text.
+
+**Files and sessions in the prompt:** an `@` that starts a word lists the checkout's files and the project's other agents the same way, wherever it is in the message (`ReferenceQuery`):
+at its start, or after a space, a line break, or an opening bracket or quote, so an address doesn't. They're found by name and path as in the explorer
+(`FileSearch`), and agents by name, tracker item, and worker, all ranked together, best match first and an agent before a file that matches as
+well. With only `@` typed: the agents that run, the files, then the stopped agents. Ranking is off the main thread: ↩ or ⇥ pressed before what's typed is ranked chooses from the result, never from the rows still shown. Choosing
+puts a chip in place of what's typed.
+
+- **What it lists** is `files.list` (`project/files.rs`, `daemon/files.rs`), asked at each `@`. A session in a new worker gets its base branch's files as the
+  project last fetched them, since the worker starts from that branch and not from what's in the project's folder. Without that branch there, the remote's
+  default branch's, else the folder's own.
+- **The agents** are `agents.list` (`Daemon::prompt_agents`), those `list_agents` gives the box's own agent: chats, threads, and sessions, running or stopped, never
+  the box's own. The Assistant's box, of no project, has none.
+- **A chip** (`Reference`) shows a file's folder and name, `session/queue.rs`, or an agent's name, cut at 32 characters so it fits a phone's box; its tooltip has
+  the whole path or name. A click or a tap opens the file in the Inspector while the session is live. By keyboard, Files opens any file by its name.
+  An agent's opens its session or chat where the user is, in the floating panel while it's open, else in the window, closing the search view, an expanded prompt, and,
+  in the window, the Inspector over it. One the session list doesn't have is asked for (`agent.find`): a deleted worker's session opens as a conversation to read, and a deleted session says it's gone.
+- **In the conversation** the same chip is text (`ReferenceText`), so it wraps, and is selected, copied, and found with the words around it. A
+  copy has what the agent got. `MarkdownDocument` puts it in: the text is parsed with one character in place of each reference, so nothing in
+  a path reads as Markdown, and in code it stays as written. A message still on its way is drawn from its parts, and a copy of it has the path or the name.
+
 The text is a native view of Piton's own (`Session/PromptText/`: an `NSTextView` in a scroll view on the Mac, a `UITextView`
 on iOS, both TextKit 2). It keeps its caret, selection, and scroll position while the focus is elsewhere, and SwiftUI's focus
 follows it. After any change the caret is in view, also once the box has grown for the new text, until the user scrolls. A
 text from outside (another device's, a queued message opened, the box emptied as it's sent) replaces everything, with the caret
-at its end and a new undo history. It can hold chips (`PromptChip`): one character that shows a symbol and a label and stands for
-a text, which the draft and other apps' pastes get; a copy pasted into a prompt box is a chip again. Nothing puts chips in it yet.
+at its end and a new undo history. Its text is a `MessageText`, and a reference in it is a chip: one character that shows a symbol and
+a label. Other apps' pastes get what it points at, a file's path, an agent's name, or a paste's text; a copy pasted into a prompt box is a chip again.
 On iOS it edits attributed text, since the keyboard's paste suggestion offers an image only to a view that does, with the
 formatting commands off; everything typed, pasted, or dropped is kept plain.
+
+**Expanded,** for a long draft, the box is drawn over the whole window (`ExpandedPrompt`): the button at the top right of its text
+and Expand or Shrink Prompt (⇧⌘↩) open it and put it back, as Esc and ⌘W do. It's the same box: its images, text, and controls in a
+column as wide as the conversation's, the text with all the room left (on touch, above the on-screen keyboard; the iPhone's
+floating panel goes to its full height for it). `PromptBox` keeps one text view (`PromptEditor`), which goes to where the box is drawn
+(`PromptTextHost`) with its caret, selection, undo history, and chips; what the user had scrolled to stays at the top. The box in the
+screen hands what it's given to the one over the window, and closes it as it goes. Sending puts it back. It's a layer of the window as
+the Inspector is, not a modal: Esc and ⌘W are its before the find bar's, a queued message's edit's, or the floating panel's, and
+after an open menu's, the `/` list's, or an image selection's. An action of the window's (Switch Session, Files) puts it back and runs; the prompt's
+own and the command palette leave it (`ActionHandler.perform`). A question asked meanwhile shows its card once it's back.
 
 The box floats over the conversation's bottom with nothing behind it but the screen's canvas, so
 the conversation shows through around it. A band behind it, tinted or frosted, never matched the canvas and its grid
@@ -2700,7 +2770,8 @@ The daemon tells the user's devices what happens in a session they aren't lookin
   (`session::SentBy`), and a message from the user makes the run theirs.
 - **Why it needs the user** (`user_request` on `agent.sock`, `session/user_request.rs`): the agent says so with `request_user
   {reason, headline, context?}` (`decision`, `approval`, `blocked`, `review`), and the workflow where the work waits: a
-  Task's plan, submit, and ship gates, and a parent's plan once its review ends. A session has one, the last said. It's
+  Task's plan, submit, and ship gates, a parent's plan once its review ends, and a parent whose Tasks are all closed,
+  ready to complete. A session has one, the last said. It's
   told when the run settles, and goes when the user sends something, when the run goes on into another, or when the
   workflow passes the gate in the same run ("ship it" submits and ships). It asks nothing, waits for nothing, and
   approves nothing. A question that a few concrete answers settle at once is the `ask` tool's ("Forms" under "The channel
@@ -2767,7 +2838,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 **The apps' side** (PitonKit's `Notifications/`, the same on every platform; each app target's `Notifications.swift` has
 what only its delegate hears):
 
-- **Presence:** the session on screen while the app is in use. A phone or an iPad is in use while its scene is active; a
+- **Presence:** the session on screen while the app is in use: none while the search view or an expanded prompt covers it. A phone or an iPad is in use while its scene is active; a
   Mac while Piton is in front and had keyboard or mouse input in the last 2 minutes, since a window left open stays in front
   when its user walks away. Told on every change and on every connection, with the time since the last input once they
   left; quitting the Mac app tells it too.
@@ -3276,7 +3347,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **Contexts follow focus.** `app` is the window; views inside it add theirs while keyboard focus is inside them:
   `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘U open its
   model control and file picker as a click does, and Change Model and Change Thinking Level, unbound, open the model
-  control in Main's lists; Select Images ⇧⌘I focuses its images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
+  control in Main's lists; Select Images ⇧⌘I focuses its images; Expand or Shrink Prompt ⇧⌘↩). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
   Change Runtime ⇧⌘R). `find`, also under `conversation`, is on the path, innermost, while the find bar is open or a search result's words are marked, whatever has the focus, and `find_bar` inside it is the bar's field. `question`, under `conversation`, is the question's while it has the keys, and `question_rows` inside
   it while none of its text fields is typed in, so its keys can be letters and digits. Other
   contexts are the Inspector's, one for each kind it shows (`diagram`, `explorer` for a file, and `changes` for a question's: its own name is
@@ -3340,7 +3411,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   kind of flag has an action too, `app.flag_session_as.<key>`, with no key: the only action name with a part of the user's
   (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone opens the panel as
   Flag Session does. In
-  `floating_panel`, Open in Window ⇧⌘↩; Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md), with Send Comments ⌘↩ in `focused_review_panel`, so it never sends from the prompt box; Change Project ⌘O in the
+  `floating_panel`, Open in Window ⇧⌘↩ (in a prompt box the key expands the box, there and beside the Review Panel); Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md), with Send Comments ⌘↩ in `focused_review_panel`, so it never sends from the prompt box; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus unless it's moved, and a click in the list never takes it), through the rows the list shows: drafts and

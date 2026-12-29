@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::session::message_text::MessageText;
+
 /// A request on a `view` connection. Replies echo `id`: `{"type":"reply","id":..,"ok":true,"data":..}` or
 /// `{"type":"reply","id":..,"ok":false,"error":..}`. Pushed lines have no id: `sessions` (the session list, after
 /// `sessions.subscribe` and on every change), `snapshot`, and `change` (see crate::session's view). A `conversation.history` page is a reply's `data`, not a pushed line.
@@ -89,7 +91,7 @@ pub enum ViewRequest {
     DraftSave {
         draft: crate::session::DraftKey,
         target: crate::daemon::DraftTargetRequest,
-        text: String,
+        text: MessageText,
         at: u64,
     },
     /// Adds an image to a draft (`data` base64) as `image`, the client's id for it, creating the draft for `target` when
@@ -367,10 +369,19 @@ pub enum ViewRequest {
     /// An `edit` or `write` call's diff, highlighted (`session::file_change::FileDiff`), by its call id.
     #[serde(rename = "session.tool_diff")]
     SessionToolDiff { session: u64, call_id: String },
-    /// The files of the session's checkout (`project::files::Files`).
-    #[serde(rename = "session.files")]
-    SessionFiles { session: u64 },
-    /// One of its files, highlighted (`project::files::FileContent`), by its path from the checkout's top folder.
+    /// The files of the checkout a prompt box's session has or will have (`project::files::Listing`): what the explorer shows,
+    /// and what the box offers after an `@`.
+    #[serde(rename = "files.list")]
+    FilesList(PromptPlace),
+    /// The agents a message in a prompt box can reference, which it offers after an `@` too:
+    /// `{agents: [messages::agents::AgentEntry]}`.
+    #[serde(rename = "agents.list")]
+    AgentsList(PromptPlace),
+    /// Where the apps find a referenced agent the session list doesn't have: `{found: daemon::FoundSession}`, null once it was
+    /// deleted.
+    #[serde(rename = "agent.find")]
+    AgentFind { agent: crate::messages::Recipient },
+    /// One file of the session's checkout, highlighted (`project::files::FileContent`), by its path from the checkout's top folder.
     /// `preview`: only its first lines.
     #[serde(rename = "session.file")]
     SessionFile {
@@ -405,7 +416,7 @@ pub enum ViewRequest {
     SessionSend {
         session: u64,
         message_id: String,
-        text: String,
+        text: MessageText,
         #[serde(default)]
         mode: SendModeWire,
         /// The prompt box's draft: its images go with the message.
@@ -477,7 +488,7 @@ pub enum ViewRequest {
     ChatSend {
         chat: crate::chat::ChatId,
         message_id: String,
-        text: String,
+        text: MessageText,
         /// As in `session.send`; a rotation happens only before a prompt to an idle session.
         #[serde(default)]
         mode: SendModeWire,
@@ -812,6 +823,16 @@ mod tests {
         let request = parse(serde_json::json!({"id": 1, "type": "sessions.search", "query": "firewall signing"}));
         assert!(
             matches!(&request, ViewRequest::SessionsSearch { query } if query == "firewall signing"),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 2, "type": "agent.find", "agent": {"kind": "chat", "chat": 4}}));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::AgentFind {
+                    agent: crate::messages::Recipient::Chat { chat: 4 }
+                }
+            ),
             "{request:?}"
         );
         let request = parse(serde_json::json!({"id": 2, "type": "conversation.find", "session": 4, "text": "sign"}));

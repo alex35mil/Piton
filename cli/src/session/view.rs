@@ -37,6 +37,7 @@ use super::{
     entries,
     file_change::{Before, FileChange},
     mcp_servers::{self, McpServer, McpServerState},
+    message_text::{MessageText, written_in},
     queue::{Lane, MessageQueue, QueueState},
     runs::{Outcome, PastTurn, Run, Stop, Verbs},
     tool_call::{self, ToolAction, ToolKind},
@@ -270,7 +271,8 @@ fn carry_over(message: &Map<String, Value>) -> Option<CarryOverDetails> {
         .flatten()
         .and_then(|details| serde_json::from_value(details).ok())?;
     for exchange in &mut carried.exchanges {
-        exchange.user = Conversation::Chat.typed(&exchange.user);
+        // Lines of a summary: they show what a reference is called, with nothing to open.
+        exchange.user = MessageText::read(&Conversation::Chat.typed(&exchange.user)).shown();
     }
     Some(carried)
 }
@@ -456,10 +458,16 @@ impl Conversation {
         }
     }
 
-    /// A user message's `content` as the user typed it.
+    /// A user message's `content` as the user typed it, each text block with the references in it (`references`).
     fn typed_content(self, content: Value) -> Value {
         match content {
-            Value::String(text) => Value::String(self.typed(&text)),
+            Value::String(text) => {
+                let text = self.typed(&text);
+                match written_in(&text) {
+                    references if references.is_empty() => Value::String(text),
+                    references => json!([{"type": "text", "text": text, "references": references}]),
+                }
+            }
             Value::Array(blocks) => Value::Array(
                 blocks
                     .into_iter()
@@ -468,6 +476,10 @@ impl Conversation {
                             && let Some(Value::String(text)) = block.get_mut("text")
                         {
                             *text = self.typed(text);
+                            let references = written_in(text);
+                            if !references.is_empty() {
+                                block["references"] = json!(references);
+                            }
                         }
                         block
                     })
@@ -831,9 +843,8 @@ impl View {
         self.session_name.clone().or_else(|| {
             self.items.iter().find_map(|item| match item {
                 Item::User { content, .. } => {
-                    let text = text_of(content);
-                    let line = text.lines().find(|l| !l.trim().is_empty())?.trim();
-                    Some(shorten(line, 80))
+                    let line = MessageText::read(&text_of(content)).first_line()?;
+                    Some(shorten(&line, 80))
                 }
                 Item::Assistant { .. }
                 | Item::Tool { .. }
@@ -2757,7 +2768,7 @@ mod tests {
     fn hand_off(view: &mut View, boundary: super::super::queue::Boundary) -> Option<String> {
         use super::super::queue::{Ended, Next};
         match view.queue_mut().next(boundary, Ended::Normally) {
-            Next::HandOver(h) => Some(h.content.text),
+            Next::HandOver(h) => Some(h.text),
             Next::WaitForEdit | Next::Nothing => None,
         }
     }
@@ -3059,6 +3070,26 @@ mod tests {
                 json!(typed),
                 "rebuilt"
             );
+        }
+    }
+
+    /// A user's message says which references its text has, as blocks or a string, and its session is named by their labels.
+    #[test]
+    fn a_users_message_has_its_references() {
+        let sent = "Fix [file: cli/src/main.rs] now";
+        for content in [json!([{"type": "text", "text": sent}]), json!(sent)] {
+            let mut view = View::new(1);
+            apply_all(
+                &mut view,
+                vec![json!({"type":"message_end","message":{"role":"user","content":content,"timestamp":1}})],
+            );
+            assert_eq!(
+                view.snapshot(50)["items"][0]["content"],
+                json!([{"type": "text", "text": sent, "references": [
+                    {"written": "[file: cli/src/main.rs]", "reference": {"kind": "file", "path": "cli/src/main.rs"}},
+                ]}])
+            );
+            assert_eq!(view.title().as_deref(), Some("Fix src/main.rs now"));
         }
     }
 
@@ -4055,7 +4086,7 @@ mod tests {
         let image = view.next_image_id();
         view.queue_mut().add(
             super::super::queue::Lane::FollowUp,
-            "and then this".into(),
+            "and then this in [file: src/auth/login.rs]".into(),
             vec![super::super::queue::QueuedImage {
                 id: image,
                 mime_type: "image/png".into(),
@@ -4156,7 +4187,7 @@ mod tests {
             let typed = |key: &str, text: &str| {
                 Some(crate::session::ListedDraft {
                     key: crate::session::DraftKey::parse(key).unwrap(),
-                    text: text.into(),
+                    text: MessageText::read(text),
                     images: Vec::new(),
                     updated_at: 4,
                 })
@@ -4627,7 +4658,7 @@ mod tests {
                 "sessions.json",
                 json!({"type":"sessions","sessions":entries,"drafts":[crate::session::Draft {
                     key: crate::session::DraftKey::parse("new-1").unwrap(),
-                    text: "/task #12 Fix login ".into(),
+                    text: MessageText::read("/task #12 Fix login in [file: src/auth/login.rs] "),
                     images: vec![crate::session::attachments::Attachment {
                         id: "0f3a".into(),
                         mime_type: crate::session::attachments::ImageType::Png,
@@ -5531,6 +5562,61 @@ mod tests {
                             reading: false,
                         },
                         "matches": [crate::daemon::Match { item: 4, count: 2 }],
+                    })
+                    .to_string()
+                },
+            ),
+            (
+                // What a prompt box offers of the project's agents, a message that references two, and where one is found.
+                "agents.json",
+                {
+                    use crate::{
+                        daemon::{FoundSession, ResultPlace},
+                        messages::{
+                            Recipient,
+                            agents::{AgentEntry, AgentKind, AgentName, AgentState},
+                        },
+                        relations::TrackerItem,
+                    };
+                    let item = |reference: &str, title: &str| TrackerItem {
+                        id: format!("github:o/r{reference}").parse().unwrap(),
+                        reference: Some(reference.into()),
+                        title: title.into(),
+                        url: None,
+                    };
+                    let agent = |address, kind, name: &str, state| AgentEntry {
+                        address,
+                        kind,
+                        name: AgentName::of(name),
+                        item: None,
+                        worker: None,
+                        state,
+                    };
+                    let chat = |chat| Recipient::Chat { chat };
+                    let session = |session| Recipient::Session { session };
+                    let written = "Ask [agent: #12 Fix login, session:87] and [agent: Offline, chat:4]";
+                    json!({
+                        "agents": [
+                            agent(chat(1), AgentKind::ProjectChat, "kiddo's agent", AgentState::Idle),
+                            AgentEntry {
+                                item: Some(item("#9", "Offline")),
+                                ..agent(chat(4), AgentKind::ParentChat, "Offline", AgentState::Stopped)
+                            },
+                            agent(session(5), AgentKind::Thread, "Pricing", AgentState::Stopped),
+                            AgentEntry {
+                                item: Some(item("#12", "Fix login")),
+                                worker: Some("12-fix-login".into()),
+                                ..agent(session(87), AgentKind::Session, "#12 Fix login", AgentState::Working)
+                            },
+                        ],
+                        "composed": MessageText::read(written),
+                        "references": written_in(written),
+                        "found": FoundSession {
+                            session: 87,
+                            place: ResultPlace::Archived,
+                            title: Some("Fix login".into()),
+                            project: Some("/p/kiddo".into()),
+                        },
                     })
                     .to_string()
                 },

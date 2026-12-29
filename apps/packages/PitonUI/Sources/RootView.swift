@@ -185,7 +185,7 @@ public struct RootView: View {
             if let screen = floatingSheet {
                 FloatingPanel(store: store, screen: screen, presentation: .sheet)
                     .windowOverlays(store: store, isFront: true)
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.medium, .large], selection: floatingDetent)
                     .modalKeys()
             }
         }
@@ -296,6 +296,14 @@ public struct RootView: View {
         #endif
     }
 
+    /// The iPhone's sheet as the user has it, all of its height while a prompt is expanded in it.
+    @State private var sheetDetent = PresentationDetent.medium
+    private var floatingDetent: Binding<PresentationDetent> {
+        Binding(
+            get: { actions.expandedPrompt == nil ? sheetDetent : .large },
+            set: { if actions.expandedPrompt == nil { sheetDetent = $0 } })
+    }
+
     /// What the iPhone's sheet shows, while the floating panel is one.
     private var floatingSheet: SessionScreen? {
         switch PanelPresentation.current {
@@ -309,8 +317,8 @@ public struct RootView: View {
     private var onScreen: SessionKey? {
         switch mode {
         case .sessions:
-            // The search view covers them all, and nothing happens in a conversation that's only read.
-            if actions.searchingSessions { return nil }
+            // The search view and an expanded prompt cover them all, and nothing happens in a conversation that's only read.
+            if actions.searchingSessions || actions.expandedPrompt != nil { return nil }
             if case .past = actions.floating ?? actions.selected { return nil }
             return actions.session(of: actions.floating) ?? selection
         case .settings: return nil
@@ -320,6 +328,7 @@ public struct RootView: View {
     /// Shows the session a tapped notification is about.
     private func show(_ requested: NotificationReply.ShownSession) {
         mode = .sessions
+        actions.closeExpandedPrompt()
         actions.closeFloating()
         switch requested {
         case .session(let key): actions.select(key)

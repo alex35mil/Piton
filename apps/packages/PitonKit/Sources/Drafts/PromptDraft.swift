@@ -3,9 +3,9 @@ import Foundation
 /// A session's draft as the host has it, for its prompt box to follow: its key (the box that made it) and its text.
 public struct HostDraft: Sendable, Equatable {
     public let key: String
-    public let text: String
+    public let text: MessageText
 
-    public init(key: String, text: String) {
+    public init(key: String, text: MessageText) {
         self.key = key
         self.text = text
     }
@@ -39,7 +39,7 @@ public final class PromptDraft {
     /// What the draft is for. A new session's choices change it (`retarget`).
     public private(set) var target: DraftTarget
     /// The text in the box.
-    public private(set) var text: String
+    public private(set) var text: MessageText
     public private(set) var state: State
     /// Why the host refused the last save, to show. A save lost with the connection isn't one: the store sends it again
     /// after reconnecting, and the connection's state says what happened.
@@ -50,7 +50,7 @@ public final class PromptDraft {
     /// The text was replaced by a newer save from another device: the box shows it.
     public private(set) var replaced = false
 
-    private let save: @MainActor (String, DraftTarget, String, UInt64) async throws -> Draft?
+    private let save: @MainActor (String, DraftTarget, MessageText, UInt64) async throws -> Draft?
     private let now: @MainActor () -> UInt64
     private let sendTarget: @MainActor (String, DraftTarget) async throws -> Void
 
@@ -63,8 +63,8 @@ public final class PromptDraft {
 
     /// A box for `target` under `key`, showing `existing` (the host's draft text) when the host has it.
     public init(
-        target: DraftTarget, key: String = UUID().uuidString, existing: String? = nil,
-        save: @escaping @MainActor (String, DraftTarget, String, UInt64) async throws -> Draft?,
+        target: DraftTarget, key: String = UUID().uuidString, existing: MessageText? = nil,
+        save: @escaping @MainActor (String, DraftTarget, MessageText, UInt64) async throws -> Draft?,
         sendTarget: @escaping @MainActor (String, DraftTarget) async throws -> Void,
         now: @escaping @MainActor () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
     ) {
@@ -78,8 +78,9 @@ public final class PromptDraft {
     }
 
     /// A box that saves through `store`.
-    public convenience init(store: Store, target: DraftTarget, key: String = UUID().uuidString, existing: String? = nil)
-    {
+    public convenience init(
+        store: Store, target: DraftTarget, key: String = UUID().uuidString, existing: MessageText? = nil
+    ) {
         self.init(
             target: target, key: key, existing: existing,
             save: { key, target, text, at in try await store.saveDraft(key: key, target: target, text: text, at: at) },
@@ -95,7 +96,7 @@ public final class PromptDraft {
 
     /// The user typed: the box shows `text` now; `commit` saves it (after a pause, or right away). The text the box
     /// already shows isn't an edit.
-    public func edit(_ text: String) {
+    public func edit(_ text: MessageText) {
         guard text != self.text else { return }
         self.text = text
         replaced = false
@@ -215,7 +216,7 @@ public final class PromptDraft {
 
     /// The host's copy changed (another device saved, or the draft was sent or deleted): the box shows it unless text
     /// was typed here since the last save. A box whose typed text the host's copy matches shows the host's copy again.
-    public func follow(_ hostText: String?) {
+    public func follow(_ hostText: MessageText?) {
         switch state {
         case .saving:
             // The reply decides.

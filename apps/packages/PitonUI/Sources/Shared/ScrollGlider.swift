@@ -40,15 +40,24 @@ extension View {
 }
 
 extension EnvironmentValues {
-    /// Whether a key's scroll glides, unless Reduce Motion is on. A test turns it off: nothing animates while the display
-    /// sleeps.
-    @Entry var keyScrollAnimates = true
+    /// Whether a view that SwiftUI scrolls (by the keys, or to what's selected) glides there. A test turns it off: nothing
+    /// animates while the display sleeps.
+    @Entry var scrollAnimates = true
+}
+
+/// Scrolls a SwiftUI view in `scroll`: a short glide, or a jump. A nil animation isn't enough for the jump: a
+/// `ScrollViewReader`'s `scrollTo` glides all the same unless the transaction disables animations.
+@MainActor
+func withScrollAnimation(_ animates: Bool, _ scroll: () -> Void) {
+    var transaction = Transaction(animation: animates ? .easeOut(duration: 0.15) : nil)
+    transaction.disablesAnimations = !animates
+    withTransaction(transaction, scroll)
 }
 
 private struct ScrolledByKeys: ViewModifier {
     let request: KeyScroll
     let overflows: (Bool) -> Void
-    @Environment(\.keyScrollAnimates) private var animates
+    @Environment(\.scrollAnimates) private var animates
     @State private var position = ScrollPosition(edge: .top)
     @State private var shown = Shown()
 
@@ -75,7 +84,7 @@ private struct ScrolledByKeys: ViewModifier {
                 case .by(let direction):
                     let furthest = max(shown.content - shown.height, 0)
                     let step = max(shown.height * 0.7, 40) * CGFloat(direction)
-                    withAnimation(animates && !ScrollGlider.systemReducesMotion() ? .easeOut(duration: 0.15) : nil) {
+                    withScrollAnimation(animates && !ScrollGlider.systemReducesMotion()) {
                         position.scrollTo(y: min(max(shown.offset + step, 0), furthest))
                     }
                 }

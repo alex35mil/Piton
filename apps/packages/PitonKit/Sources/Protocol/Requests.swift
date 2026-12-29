@@ -37,7 +37,7 @@ public enum Request: Sendable, Hashable {
     case projectOpen(project: String)
     /// Saves a prompt box's text under its draft id: creates, saves, or (empty) deletes the draft. `at` is when it was
     /// typed (Unix ms).
-    case draftSave(key: String, target: DraftTarget, text: String, at: UInt64)
+    case draftSave(key: String, target: DraftTarget, text: MessageText, at: UInt64)
     /// Changes what a new session's draft is for.
     case draftRetarget(key: String, target: DraftTarget)
     /// Adds an image to a draft as `image` (this client's id for it), creating the draft for `target` when needed. Sent
@@ -125,8 +125,10 @@ public enum Request: Sendable, Hashable {
     /// An `edit` or `write` call's diff, highlighted, by its call id.
     case sessionToolDiff(SessionKey, callID: String)
     /// The files of the session's checkout.
-    case sessionFiles(SessionKey)
-    /// One of them, highlighted; `preview`: only its first lines.
+    case filesList(PromptPlace)
+    case agentsList(PromptPlace)
+    case agentFind(AgentAddress)
+    /// One of a session's, highlighted; `preview`: only its first lines.
     case sessionFile(SessionKey, path: String, preview: Bool)
     /// The checkout's unstaged and staged changes.
     case sessionChanges(SessionKey)
@@ -137,7 +139,7 @@ public enum Request: Sendable, Hashable {
     /// `messageID` is this client's id for the message: the daemon passes a message to pi once however often it's sent
     /// with the same id, so a send whose reply was lost can be repeated safely.
     /// A message; `draft` is the prompt box's draft, whose images go with it.
-    case sessionSend(SessionKey, messageID: String, text: String, mode: SendMode, draft: String?)
+    case sessionSend(SessionKey, messageID: String, text: MessageText, mode: SendMode, draft: String?)
     case sessionAbort(SessionKey)
     /// A change to a queued message (the state's `queue`).
     case queue(SessionKey, QueueChange)
@@ -154,7 +156,7 @@ public enum Request: Sendable, Hashable {
     /// Opens the chat of a scope: finds or saves it; no pi starts.
     case chatOpen(ChatScope)
     /// Sends a message to a chat: its session starts on the first one.
-    case chatSend(ChatID, messageID: String, text: String, mode: SendMode, draft: String?)
+    case chatSend(ChatID, messageID: String, text: MessageText, mode: SendMode, draft: String?)
     /// Stops a chat's session; the next message resumes it.
     case chatStop(ChatID)
     /// Clear Context: the Assistant's or a project's chat starts a new session now.
@@ -184,8 +186,9 @@ public enum Request: Sendable, Hashable {
     /// arrives (`Liveness.largeReply`).
     var hasLargeReply: Bool {
         switch self {
-        case .sessionImage, .draftImage, .previewPage, .sessionFiles, .sessionFile, .sessionChangeDiff: true
-        case .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry, .keyboardEdit,
+        case .sessionImage, .draftImage, .previewPage, .filesList, .sessionFile, .sessionChangeDiff: true
+        case .agentsList, .agentFind, .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry,
+            .keyboardEdit,
             .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
@@ -324,14 +327,14 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("chat.send")
             fields["chat"] = .integer(Int64(chat))
             fields["message_id"] = .string(messageID)
-            fields["text"] = .string(text)
+            fields["text"] = text.json
             fields["mode"] = .string(mode.rawValue)
             if let draft { fields["draft"] = .string(draft) }
         case .draftSave(let key, let target, let text, let at):
             fields["type"] = .string("draft.save")
             fields["draft"] = .string(key)
             fields["target"] = target.json
-            fields["text"] = .string(text)
+            fields["text"] = text.json
             fields["at"] = .integer(Int64(at))
         case .draftAttach(let key, let image, let target, let mimeType, let data, let at):
             fields["type"] = .string("draft.attach")
@@ -529,9 +532,15 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.tool_diff")
             session(key)
             fields["call_id"] = .string(callID)
-        case .sessionFiles(let key):
-            fields["type"] = .string("session.files")
-            session(key)
+        case .filesList(let place):
+            fields["type"] = .string("files.list")
+            fields[place.field.name] = place.field.value
+        case .agentsList(let place):
+            fields["type"] = .string("agents.list")
+            fields[place.field.name] = place.field.value
+        case .agentFind(let agent):
+            fields["type"] = .string("agent.find")
+            fields["agent"] = agent.json
         case .sessionFile(let key, let path, let preview):
             fields["type"] = .string("session.file")
             session(key)
@@ -554,7 +563,7 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.send")
             session(key)
             fields["message_id"] = .string(messageID)
-            fields["text"] = .string(text)
+            fields["text"] = text.json
             fields["mode"] = .string(mode.rawValue)
             if let draft { fields["draft"] = .string(draft) }
         case .chatStop(let chat):

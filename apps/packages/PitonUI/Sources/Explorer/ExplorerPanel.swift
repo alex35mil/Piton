@@ -295,7 +295,7 @@ struct ExplorerPanel: View {
     ) -> some View {
         let path = row.tree.path
         let folder = path.lastIndex(of: "/").map { String(path[..<$0]) }
-        let marks = Explorer.highlights(query, path: path)
+        let marks = FileSearch.highlights(query, path: path)
         func indices(_ offsets: [Int], in text: String) -> [String.Index] {
             offsets.map { text.index(text.startIndex, offsetBy: $0) }
         }

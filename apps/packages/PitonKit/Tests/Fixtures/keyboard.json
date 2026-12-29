@@ -112,9 +112,11 @@
     "new_session_prompt.change_runtime",
     "prompt.attach_images",
     "prompt.select_images",
+    "prompt.open_paste",
     "prompt.send_or_steer",
     "prompt.send_or_follow_up",
     "prompt.insert_newline",
+    "prompt.toggle_full_window",
     "prompt.edit_last_queued",
     "prompt.cancel_edit",
     "conversation.scroll_line_up",
@@ -503,6 +505,10 @@
       "context": "prompt",
       "description": "Selects the prompt box's images, to move over and delete."
     },
+    "prompt.open_paste": {
+      "context": "prompt",
+      "description": "Shows the long pasted text closest to the prompt box's caret, to read it or put it in the box as text."
+    },
     "prompt.send_or_steer": {
       "context": "prompt",
       "description": "Sends the prompt box: a steer while the agent works."
@@ -514,6 +520,10 @@
     "prompt.insert_newline": {
       "context": "prompt",
       "description": "Breaks the line in the prompt box, and in a question's text."
+    },
+    "prompt.toggle_full_window": {
+      "context": "prompt",
+      "description": "Opens the prompt box over the whole window, for a long draft, or puts it back."
     },
     "prompt.edit_last_queued": {
       "context": "prompt",

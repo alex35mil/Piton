@@ -58,7 +58,7 @@
             _ actions: ActionHandler, _ body: (NSView) async throws -> Void
         ) async throws {
             let host = NSHostingView(
-                rootView: Sidebar(actions: actions).environment(actions)
+                rootView: Sidebar(actions: actions).environment(actions).environment(\.scrollAnimates, false)
                     .environment(\.theme, Theme(Theme.builtIn, appearance: .dark)))
             let window = NSWindow(
                 contentRect: CGRect(x: 0, y: 0, width: 320, height: 700), styleMask: [.borderless], backing: .buffered,

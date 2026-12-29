@@ -20,4 +20,4 @@ A parent Task has no Task branch: never switch to one. Without an umbrella branc
 
 1. Read the `entity` record `resume_integration` returns, `brief.md`, `notes.md`, and `plan.md`, and its lifecycle and Priority fresh.
 2. Run `resume_integration`'s blocker step, then `process_plan_tasks` before any publication. With an umbrella branch, run `sync_umbrella_branch`.
-3. Summarize each subtask's state ([progress](../plan-tasks.md#progress-and-replanning)). When the user asks to complete it, follow [completing a parent](../plan-tasks.md#completing-a-parent).
+3. Summarize each subtask's state ([progress](../plan-tasks.md#progress-and-replanning)). When every subtask is closed, or the user asks to complete it, follow [completing a parent](../plan-tasks.md#completing-a-parent).

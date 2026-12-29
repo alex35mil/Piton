@@ -86,7 +86,7 @@ public struct UserDisplay: Sendable, Hashable, Identifiable {
         let blocks = item.blocks
         self.item = item
         text = blocks.text()
-        markdown = text.isEmpty ? nil : MarkdownDocument(text, streaming: false, breaks: .hard)
+        markdown = text.isEmpty ? nil : MarkdownDocument(text, references: item.references)
         images = blocks.images
     }
 

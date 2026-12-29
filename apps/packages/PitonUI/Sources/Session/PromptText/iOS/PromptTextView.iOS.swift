@@ -3,6 +3,51 @@
     import UIKit
     import UniformTypeIdentifiers
 
+    /// The place a prompt's text view is in on a screen: once in a window, it takes the view over from the place it was in.
+    /// Not as it's made: SwiftUI makes some it never shows. The focus SwiftUI gives it is the text's.
+    final class PromptTextHost: UIView {
+        let editor: PromptEditor
+        private let tookFocus: (@MainActor () -> Void)?
+        private var text: PromptTextView { editor.view }
+
+        init(_ editor: PromptEditor, tookFocus: (@MainActor () -> Void)?) {
+            self.editor = editor
+            self.tookFocus = tookFocus
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+        private var holdsText: Bool { text.superview === self }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, !holdsText else { return }
+            text.keepLine()
+            // In the same window it would keep the focus it had in the other place, and SwiftUI wouldn't hear that it's here now.
+            _ = text.resignFirstResponder()
+            addSubview(text)
+            setNeedsLayout()
+            giveFocus()
+        }
+
+        private func giveFocus() {
+            guard let tookFocus else { return }
+            guard editor.takeFocus() else { return }
+            // Once SwiftUI has put it on screen.
+            Task { tookFocus() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if holdsText, text.frame != bounds { text.frame = bounds }
+        }
+
+        override var canBecomeFirstResponder: Bool { holdsText && text.canBecomeFirstResponder }
+        override func becomeFirstResponder() -> Bool { holdsText && text.becomeFirstResponder() }
+        override func resignFirstResponder() -> Bool { holdsText ? text.resignFirstResponder() : true }
+    }
+
     /// A prompt's text on iOS: plain text and chips, laid out by TextKit 2.
     final class PromptTextView: UITextView, UITextViewDelegate, UITextDropDelegate {
         /// Made with no container, which is TextKit 2 (`TextKitView.make`).
@@ -18,14 +63,14 @@
 
         var actions: PromptTextActions?
         /// The user changed the text.
-        var changed: (String) -> Void = { _ in }
-        /// Whether the caret is brought back into view as the box grows, shrinks, or wraps its text anew: since the text
-        /// last changed, until the user scrolls.
-        private var followsCaret = true
+        var changed: (MessageText) -> Void = { _ in }
+        private var anchor = PromptTextAnchor.caret
+        /// What was selected as it was last told of.
+        private var selection = NSRange(location: 0, length: 0)
 
         private var style: PromptTextStyle?
         /// The text as the box has it: another one replaces what's here.
-        private var shown = ""
+        private var shown = MessageText()
         private var laidOut: CGSize = .zero
 
         private func configure() {
@@ -43,8 +88,9 @@
             // No formatting panel, nor its button on the iPad keyboard.
             textFormattingConfiguration = nil
             pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [
-                PromptRun.pasteboardType, UTType.text.identifier, UTType.image.identifier,
+                MessageText.pasteboardType, UTType.text.identifier, UTType.image.identifier,
             ])
+            addGestureRecognizer(chipTap)
         }
 
         // MARK: What it shows
@@ -53,16 +99,16 @@
             if accessibilityLabel != placeholder { accessibilityLabel = placeholder }
         }
 
-        func show(_ text: String, style: PromptTextStyle) {
+        func show(_ text: MessageText, style: PromptTextStyle) {
             if style != self.style { restyle(style) }
             guard text != shown else { return }
             shown = text
             if markedTextRange != nil { unmarkText() }
-            attributedText = PromptRun.attributed([.text(text)], style: style)
+            attributedText = text.attributed(style)
             typingAttributes = style.attributes
             undoManager?.removeAllActions()
             selectedRange = NSRange(location: textStorage.length, length: 0)
-            followsCaret = true
+            anchor = .caret
             showCaret()
         }
 
@@ -87,7 +133,54 @@
             super.layoutSubviews()
             guard bounds.size != laidOut else { return }
             laidOut = bounds.size
-            if followsCaret { showCaret() }
+            switch anchor {
+            case .caret: showCaret()
+            case .line(let character): show(lineOf: character)
+            case .scrolled: break
+            }
+        }
+
+        /// The place it was in can go before the next one takes it.
+        override func willMove(toWindow new: UIWindow?) {
+            super.willMove(toWindow: new)
+            if new == nil { keepLine() }
+        }
+
+        /// Going to another place, of another size, where what the user scrolled to stays at the top.
+        func keepLine() {
+            switch anchor {
+            case .scrolled where window != nil:
+                if showsCaret {
+                    anchor = .caret
+                    return
+                }
+                guard let first = closestPosition(to: CGPoint(x: Self.bleed, y: contentOffset.y + 1)) else { return }
+                anchor = .line(offset(from: beginningOfDocument, to: first))
+            // A line that's kept already stays the one, however often the box goes back and forth.
+            case .scrolled, .caret, .line: break
+            }
+        }
+
+        private var showsCaret: Bool {
+            guard let end = selectedTextRange?.end else { return false }
+            let caret = caretRect(for: end)
+            return caret.midY >= bounds.minY && caret.midY <= bounds.maxY
+        }
+
+        var caretLine: ClosedRange<CGFloat>? {
+            guard let end = selectedTextRange?.end else { return nil }
+            let caret = caretRect(for: end)
+            guard !caret.isNull, !caret.isInfinite else { return nil }
+            return caret.minY - contentOffset.y...caret.maxY - contentOffset.y
+        }
+
+        private func show(lineOf character: Int) {
+            guard bounds.height > 0, let start = position(from: beginningOfDocument, offset: character) else { return }
+            if let manager = textLayoutManager { manager.ensureLayout(for: manager.documentRange) }
+            let line = caretRect(for: start)
+            guard !line.isNull, !line.isInfinite else { return }
+            let furthest = max(contentSize.height - bounds.height, 0)
+            setContentOffset(CGPoint(x: 0, y: min(max(line.minY, 0), furthest)), animated: false)
         }
 
         private func showCaret() {
@@ -108,7 +201,7 @@
             if top != contentOffset.y { setContentOffset(CGPoint(x: 0, y: top), animated: false) }
         }
 
-        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { followsCaret = false }
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { anchor = .scrolled }
 
         // MARK: Changes
 
@@ -117,36 +210,36 @@
 
         func takeFocus() -> Bool { becomeFirstResponder() }
 
-        func insert(_ runs: [PromptRun]) {
-            guard isEditable, let style else { return }
-            let hasChips = runs.contains { run in
-                switch run {
+        func insert(_ text: MessageText) {
+            guard isEditable else { return }
+            let hasChips = text.parts.contains { part in
+                switch part {
                 case .text: false
-                case .chip: true
+                case .reference: true
                 }
             }
             // Plain text as typed: undone with the system's own steps.
-            guard hasChips else { return insertText(PromptRun.plain(runs)) }
+            guard hasChips else { return insertText(text.plain) }
             if markedTextRange != nil { unmarkText() }
-            let text = PromptRun.attributed(runs, style: style)
-            let range = selectedRange
-            replace(range, with: text, selecting: NSRange(location: range.location + text.length, length: 0))
+            put(text, in: selectedRange)
         }
 
         var beforeCaret: String? {
             guard selectedRange.length == 0, markedTextRange == nil else { return nil }
-            return PromptRun.plain(
-                PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: selectedRange.location)))
+            return (textStorage.string as NSString).substring(to: selectedRange.location)
         }
 
-        func complete(last length: Int, with text: String) {
+        func complete(last length: Int, with text: MessageText) {
             let caret = selectedRange.location
-            guard isEditable, let style, length <= caret else { return }
-            let text = PromptRun.completion(text, before: textStorage, at: caret)
-            let range = NSRange(location: caret - length, length: length)
-            replace(
-                range, with: PromptRun.attributed([.text(text)], style: style),
-                selecting: NSRange(location: range.location + text.utf16.count, length: 0))
+            guard length <= caret else { return }
+            put(text.completing(textStorage, at: caret), in: NSRange(location: caret - length, length: length))
+        }
+
+        /// Puts `text` in place of `range`, the caret after it.
+        func put(_ text: MessageText, in range: NSRange) {
+            guard isEditable, let style else { return }
+            let text = text.attributed(style)
+            replace(range, with: text, selecting: NSRange(location: range.location + text.length, length: 0))
         }
 
         /// Puts `text` in place of `range`, undone as one step.
@@ -167,18 +260,49 @@
         func textViewDidChange(_ textView: UITextView) {
             // Text being composed is the input method's to style.
             if markedTextRange == nil { style?.clean(textStorage) }
-            shown = PromptRun.plain(
-                PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: textStorage.length)))
-            followsCaret = true
+            shown = MessageText(of: textStorage)
+            anchor = .caret
             changed(shown)
             actions?.caret(.typed)
             showCaret()
         }
 
-        /// What's typed beside a chip is plain text, not more of the chip.
+        /// What's typed beside a chip is plain text, not more of the chip. A line that was kept is let go as the caret moves.
         func textViewDidChangeSelection(_ textView: UITextView) {
+            // It's told of the same selection too, as the view takes the focus.
+            if case .line = anchor, selectedRange != selection { anchor = .scrolled }
+            selection = selectedRange
             if let style, markedTextRange == nil { typingAttributes = style.attributes }
             actions?.caret(.moved)
+        }
+
+        // MARK: A tap on a chip
+
+        /// Opens what the chip points at. It begins only there, so every other tap is the text's.
+        private lazy var chipTap = UITapGestureRecognizer(target: self, action: #selector(tapChip))
+
+        private func chip(at point: CGPoint) -> Reference? {
+            guard let position = closestPosition(to: point) else { return nil }
+            let index = offset(from: beginningOfDocument, to: position)
+            for candidate in [index, index - 1] where candidate >= 0 && candidate < textStorage.length {
+                guard
+                    let reference = textStorage.attribute(.pitonChip, at: candidate, effectiveRange: nil) as? Reference,
+                    let start = self.position(from: beginningOfDocument, offset: candidate),
+                    let end = self.position(from: start, offset: 1), let range = textRange(from: start, to: end),
+                    firstRect(for: range).contains(point)
+                else { continue }
+                return reference
+            }
+            return nil
+        }
+
+        override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard recognizer === chipTap else { return super.gestureRecognizerShouldBegin(recognizer) }
+            return chip(at: recognizer.location(in: self)).map { actions?.references.canOpen($0) ?? false } ?? false
+        }
+
+        @objc private func tapChip() {
+            if let reference = chip(at: chipTap.location(in: self)) { actions?.references.open(reference) }
         }
 
         // MARK: Keys
@@ -221,9 +345,9 @@
 
         override func copy(_ sender: Any?) {
             guard selectedRange.length > 0 else { return }
-            let runs = PromptRun.runs(of: textStorage, in: selectedRange)
-            var item: [String: Any] = [UTType.utf8PlainText.identifier: PromptRun.plain(runs)]
-            item[PromptRun.pasteboardType] = PromptRun.encoded(runs)
+            let copied = MessageText(of: textStorage, in: selectedRange)
+            var item: [String: Any] = [UTType.utf8PlainText.identifier: copied.plain]
+            item[MessageText.pasteboardType] = copied.encoded
             UIPasteboard.general.items = [item]
         }
 
@@ -240,23 +364,23 @@
         }
 
         /// Every paste (the edit menu's, ⌘V, the keyboard's suggestion) and drop: a copy from a prompt box keeps its chips, any
-        /// other text comes plain, and images are the box's when nothing else in it was text.
+        /// other text comes plain, a long one as a chip, and images are the box's when nothing else in it was text.
         override func paste(itemProviders: [NSItemProvider]) {
             guard isEditable else { return }
             let items = itemProviders.compactMap(PastedItem.init)
             Task {
-                var runs: [PromptRun] = []
+                var parts: [MessageText.Part] = []
                 var images: [(mimeType: String, data: Data)] = []
                 for item in items {
                     switch await item.read() {
-                    case .runs(let found)?: runs += found
+                    case .message(let found)?: parts += found.parts
                     case .image(let found)?: images.append(found)
                     case nil: break
                     }
                 }
                 guard isEditable else { return }
-                if !runs.isEmpty {
-                    insert(runs)
+                if !parts.isEmpty {
+                    insert(MessageText(parts))
                 } else if !images.isEmpty {
                     actions?.attach(images)
                 }
@@ -285,19 +409,19 @@
     /// One item of a paste or a drop, by what's taken from it.
     @MainActor
     private enum PastedItem {
-        case runs(NSItemProvider)
+        case message(NSItemProvider)
         case text(NSItemProvider)
         case image(NSItemProvider)
 
         enum Content {
-            case runs([PromptRun])
+            case message(MessageText)
             case image((mimeType: String, data: Data))
         }
 
         /// An item that's both text and an image is text.
         init?(_ provider: NSItemProvider) {
-            if provider.hasItemConformingToTypeIdentifier(PromptRun.pasteboardType) {
-                self = .runs(provider)
+            if provider.hasItemConformingToTypeIdentifier(MessageText.pasteboardType) {
+                self = .message(provider)
             } else if provider.canLoadObject(ofClass: String.self) {
                 self = .text(provider)
             } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
@@ -310,13 +434,13 @@
         /// Nil when it can't be loaded.
         func read() async -> Content? {
             switch self {
-            case .runs(let provider):
-                return PromptRun.decoded(await Self.data(provider, PromptRun.pasteboardType)).map(Content.runs)
+            case .message(let provider):
+                return MessageText(copied: await Self.data(provider, MessageText.pasteboardType)).map(Content.message)
             case .text(let provider):
                 let text: String? = await withCheckedContinuation { done in
                     _ = provider.loadObject(ofClass: String.self) { text, _ in done.resume(returning: text) }
                 }
-                return text.map { .runs([.text($0)]) }
+                return text.map { .message(MessageText(pasted: $0)) }
             case .image(let provider):
                 return await Self.data(provider, UTType.image.identifier)
                     .flatMap { AttachableImages.taken($0, type: nil) }.map(Content.image)

@@ -234,7 +234,7 @@ final class ConversationListController: GlidingScroll {
     func toggleMessage() {
         guard case .framed = framing, let shown = shownFold(where: { _ in true })?.fold else { return }
         if shown.hidesSome {
-            session?.context.refold(shown.message, keeping: .above) { $0.openAll(codes: shown.codes) }
+            session?.context.refold(shown.message, keeping: .above) { $0.openAll(codes: shown.codes.map(\.code)) }
         } else {
             session?.context.refold(shown.message, keeping: .nearest) { $0.foldAll() }
         }

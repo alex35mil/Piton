@@ -31,7 +31,7 @@ public enum UnsentStorage: Sendable, Hashable {
 
 /// The file's contents: versioned, so a format change sets an older file aside instead of misreading it.
 private struct UnsentFile: Codable {
-    static let version = 1
+    static let version = 2
     let version: Int
     let entries: [UnsentEntry]
 }

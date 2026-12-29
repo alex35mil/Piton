@@ -29,7 +29,7 @@ pub(super) fn send(
     daemon: &Arc<Daemon>,
     chat: ChatId,
     message_id: String,
-    text: String,
+    text: crate::session::message_text::MessageText,
     mode: crate::session::SendMode,
     draft: Option<crate::session::DraftKey>,
 ) -> Handled {

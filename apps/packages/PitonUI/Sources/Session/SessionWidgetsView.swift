@@ -11,6 +11,7 @@ struct SessionWidgetsView: View {
     let store: Store
     let session: SessionKey
     @Environment(\.theme) private var theme
+    @Environment(\.scrollAnimates) private var scrollAnimates
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
@@ -19,7 +20,7 @@ struct SessionWidgetsView: View {
                 // The one the keys are on comes into view.
                 .onChange(of: actions.outlinedWidget) { _, widget in
                     guard let widget else { return }
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(widget) }
+                    withScrollAnimation(scrollAnimates) { proxy.scrollTo(widget) }
                 }
         }
     }

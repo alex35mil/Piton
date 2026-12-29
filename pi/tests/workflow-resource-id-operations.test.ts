@@ -9,6 +9,7 @@ import * as path from "node:path"
 import { describe, it } from "node:test"
 import { phaseValues } from "./workflow-phase-fixtures.ts"
 
+import { submitTask } from "../workflows/extensions/deliverable/submit.ts"
 import { setMergeQueue } from "../workflows/extensions/__lib/merge-turn.ts"
 import { prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
 import { beginPullRequestCreation, recordPullRequestCreation } from "../workflows/extensions/integrations/creation.ts"
@@ -910,6 +911,15 @@ describe("resource ID operations", () => {
             fs.writeFileSync(path.join(roundDir, "pass.json"), JSON.stringify({ kind: "review" }))
             fs.writeFileSync(path.join(roundDir, "outcome.json"), JSON.stringify({ exitCode: 0, signoff: "approved" }))
 
+            // Only completing the parent submits it, so shipping follows whatever the session's ship gate says.
+            setMergeQueue({
+                ask: async () => ({ state: "waiting", ahead: 1, first: "#1 Other" }),
+                leave: async () => true,
+            })
+            const submit = { entityDir: epicDir, reads: { issue: issueRead("Rollout", 9) } }
+            assert.equal((await submitTask(f.root, submit, mcpTools)).state, "waiting")
+            setMergeQueue(undefined)
+
             const begun = await beginPullRequestCreation(
                 f.root,
                 epicDir,
@@ -932,6 +942,15 @@ describe("resource ID operations", () => {
                 beginPullRequestCreation(f.root, epicDir, { evidence: issueRead("Rollout", 9) }, mcpTools),
                 /PR intent already exists/,
             )
+            // Submitted again before the create ran: the same create, then shipping with no gate in between.
+            fs.writeFileSync(path.join(epicDir, "result.md"), "## Overview\n\nDone.\n\n## Changes\n\nOne.\n")
+            const repeat = await submitTask(f.root, { entityDir: epicDir }, mcpTools)
+            assert.ok(repeat.state === "readRequired", JSON.stringify(repeat))
+            const { as: _as, list: _list, ...list } = repeat.reads[0]
+            const pullRequests = [{ ...list, response: [] }]
+            const again = await submitTask(f.root, { entityDir: epicDir, reads: { pullRequests } }, mcpTools)
+            assert.ok(again.state === "ready", JSON.stringify(again))
+            assert.ok(again.then?.includes("ship now") && !again.then.includes("inspect_delivery_gate"))
 
             const url = "https://github.com/alex/example/pull/12"
             const created = {

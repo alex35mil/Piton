@@ -581,7 +581,7 @@ struct IntegrationTests {
         #expect(users?.count == 2, "the first prompt, then the message, sent once")
 
         // Several messages written quickly reach pi in the order they were written.
-        for text in ["slow 20", "second", "third"] { store.send(session.key, text: text) }
+        for text in ["slow 20", "second", "third"] { store.send(session.key, text: MessageText(text)) }
         try await eventually(
             state: { "\(store.outbox)" },
             { store.outbox.isEmpty && store.models[session.key].flatMap(assistantText) == "echo: third" })

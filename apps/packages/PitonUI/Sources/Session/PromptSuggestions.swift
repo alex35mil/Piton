@@ -2,70 +2,129 @@ import PitonKit
 import SwiftUI
 
 /// What a prompt box offers for what's typed before the caret: the commands, after a `/` that starts the message
-/// (`CommandQuery`). It opens as that's typed, never for moving the caret there, and closes when the caret leaves it, a row is
-/// chosen, or Esc is pressed, which holds until another one is started. While it shows, it has ↑, ↓, ↩, ⇥, and Esc before the
-/// text and the keymap (`ActionHandler.promptSuggestions`); every other key is the text's.
+/// (`CommandQuery`), and the files and the project's other agents, after an `@` that starts a word (`ReferenceQuery`). It opens as
+/// that's typed, never for moving the caret there, and closes when the caret leaves it, a row is chosen, or Esc is pressed,
+/// which holds until another one is started. While it shows, it has ↑, ↓, ↩, ⇥, and Esc before the text and the keymap
+/// (`ActionHandler.promptSuggestions`); every other key is the text's.
 @MainActor @Observable
 final class PromptSuggestions: OverlayKeys {
-    private enum Phase: Equatable {
-        case closed
-        /// Esc, or a row chosen: closed while the same command is typed on.
-        case dismissed
-        case open(CommandQuery)
+    /// What's typed that it completes.
+    private enum Query: Equatable {
+        case command(CommandQuery)
+        case reference(ReferenceQuery)
+
+        init?(before text: String) {
+            if let command = CommandQuery(before: text) {
+                self = .command(command)
+            } else if let reference = ReferenceQuery(before: text) {
+                self = .reference(reference)
+            } else {
+                return nil
+            }
+        }
+
+        /// The end of the text before the caret that a chosen row takes the place of.
+        var typed: String {
+            switch self {
+            case .command(let query): "/" + query.name
+            case .reference(let query): "@" + query.text
+            }
+        }
     }
 
-    private enum Commands: Equatable {
+    private enum Phase: Equatable {
+        case closed
+        /// Esc, or a row chosen: closed while the same command or reference is typed on.
+        case dismissed
+        case open(Query)
+    }
+
+    /// Where a box's lists come from.
+    struct Source {
+        let commands: @MainActor () async throws -> [PromptCommand]
+        let references: @MainActor () async throws -> ReferenceChoices
+    }
+
+    /// What the host last listed: shown while a fresh list loads.
+    private enum Listed<Entries: Equatable>: Equatable {
         case none
-        case loaded([PromptCommand])
+        case loaded(Entries)
         case failed(String)
     }
 
+    /// The references that match what's typed: found off the main actor, a moment after it's typed.
+    private enum Ranking {
+        /// The rows are the open query's.
+        case done
+        /// Nothing matches this, nor will anything match more of it.
+        case nothing(ReferenceQuery)
+        /// The rows are still an earlier query's; `choosing`: the best one is chosen once they aren't (↩ or ⇥ came first).
+        case under(Task<Void, Never>, choosing: Bool)
+    }
+
     private var phase = Phase.closed
-    /// What the host last listed: shown while a fresh list loads.
-    private var commands = Commands.none
+    private var commands = Listed<[PromptCommand]>.none
+    private var references = Listed<ReferenceChoices>.none
     /// The rows for the open query, with the selection the keys move.
     private var list: SuggestionList?
+    private var ranking = Ranking.done
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private let editor: PromptEditor
-    @ObservationIgnored private var load: @MainActor () async throws -> [PromptCommand]
+    @ObservationIgnored private var source: Source
 
-    init(editor: PromptEditor, load: @escaping @MainActor () async throws -> [PromptCommand]) {
+    init(editor: PromptEditor, source: Source) {
         self.editor = editor
-        self.load = load
+        self.source = source
     }
 
     /// The box is another session's, or one that runs elsewhere: what was listed isn't its own.
-    func list(with load: @escaping @MainActor () async throws -> [PromptCommand]) {
-        self.load = load
+    func list(from source: Source) {
+        self.source = source
         loading?.cancel()
+        stopRanking()
         commands = .none
+        references = .none
         list = nil
         switch phase {
-        case .open: fetch()
+        case .open(let query): fetch(query)
         case .closed, .dismissed: break
         }
     }
 
     /// What it shows; nil when it's closed or nothing matches.
     var content: SuggestionContent? {
-        guard case .open = phase else { return nil }
-        return switch commands {
-        case .none: .loading("Loading commands…")
+        guard case .open(let query) = phase else { return nil }
+        return switch query {
+        case .command: content(commands, loading: "Loading commands…")
+        case .reference: content(references, loading: "Loading files and sessions…")
+        }
+    }
+
+    private func content<Entries>(_ listed: Listed<Entries>, loading: String) -> SuggestionContent? {
+        switch listed {
+        case .none: .loading(loading)
         case .failed(let message): .failed(message)
-        case .loaded: list.map(SuggestionContent.rows)
+        case .loaded:
+            switch (list, ranking) {
+            case (let list?, _): .rows(list)
+            case (nil, .under): .loading("Searching…")
+            case (nil, .done), (nil, .nothing): nil
+            }
         }
     }
 
     // MARK: What's typed
 
+    private var query: Query? { editor.beforeCaret.flatMap(Query.init(before:)) }
+
     /// The user changed the text.
     func typed() {
-        guard let query = editor.beforeCaret.flatMap(CommandQuery.init(before:)) else { return close() }
+        guard let query else { return close() }
         switch phase {
         case .dismissed: break
         case .closed:
             show(query)
-            fetch()
+            fetch(query)
         case .open: show(query)
         }
     }
@@ -73,70 +132,134 @@ final class PromptSuggestions: OverlayKeys {
     /// The caret moved, or the text was replaced from outside.
     func moved() {
         guard phase != .closed else { return }
-        guard let query = editor.beforeCaret.flatMap(CommandQuery.init(before:)) else { return close() }
+        guard let query else { return close() }
         switch phase {
         case .open(let shown) where shown != query: show(query)
         case .open, .dismissed, .closed: break
         }
     }
 
-    private func show(_ query: CommandQuery) {
+    private func show(_ query: Query) {
         phase = .open(query)
-        list = matches(query)
+        switch query {
+        case .command(let query):
+            stopRanking()
+            list =
+                switch commands {
+                case .loaded(let commands): SuggestionList(query.matches(in: commands))
+                case .none, .failed: nil
+                }
+        case .reference(let query):
+            switch ranking {
+            case .nothing(let shorter) where query.text.hasPrefix(shorter.text): break
+            case .nothing, .done, .under: rank(query)
+            }
+        }
     }
 
-    private func matches(_ query: CommandQuery) -> SuggestionList? {
-        switch commands {
-        case .loaded(let commands): SuggestionList(query.matches(in: commands))
-        case .none, .failed: nil
+    private func rank(_ query: ReferenceQuery) {
+        stopRanking()
+        guard case .loaded(let choices) = references else {
+            list = nil
+            return
         }
+        // Nothing to look for: the first ones, at once.
+        guard !query.text.isEmpty else {
+            list = query.matches(in: choices).flatMap(SuggestionList.init)
+            return
+        }
+        let search = Task.detached { query.matches(in: choices) }
+        let task = Task {
+            let rows = await withTaskCancellationHandler {
+                await search.value
+            } onCancel: {
+                search.cancel()
+            }
+            guard !Task.isCancelled, let rows else { return }
+            ranked(rows, for: query)
+        }
+        ranking = .under(task, choosing: false)
+    }
+
+    private func ranked(_ rows: [Suggestion], for query: ReferenceQuery) {
+        let chosen =
+            switch ranking {
+            case .under(_, let choosing): choosing
+            case .done, .nothing: false
+            }
+        ranking = rows.isEmpty ? .nothing(query) : .done
+        list = SuggestionList(rows)
+        if chosen, let list { choose(list.selected) }
+    }
+
+    private func stopRanking() {
+        if case .under(let task, _) = ranking { task.cancel() }
+        ranking = .done
     }
 
     private func close() {
         guard phase != .closed else { return }
+        stopRanking()
         phase = .closed
         list = nil
     }
 
     private func dismiss() {
+        stopRanking()
         phase = .dismissed
         list = nil
     }
 
-    private func fetch() {
+    private func fetch(_ query: Query) {
         loading?.cancel()
-        let load = load
+        let source = source
         loading = Task {
-            let answer: Commands
-            do {
-                answer = .loaded(try await load())
-            } catch {
-                answer = .failed("Commands didn't load: \(String(describing: error))")
+            switch query {
+            case .command:
+                let answer = await Self.answer("Commands didn't load", source.commands)
+                guard !Task.isCancelled, answer != commands else { return }
+                commands = answer
+            case .reference:
+                let answer = await Self.answer("Files and sessions didn't load", source.references)
+                guard !Task.isCancelled, answer != references else { return }
+                references = answer
+                stopRanking()
             }
-            guard !Task.isCancelled, answer != commands else { return }
-            commands = answer
-            if case .open(let query) = phase { list = matches(query) }
+            if case .open(let query) = phase { show(query) }
+        }
+    }
+
+    private static func answer<Entries>(
+        _ failure: String, _ load: @MainActor () async throws -> Entries
+    ) async -> Listed<Entries> {
+        do {
+            return .loaded(try await load())
+        } catch {
+            return .failed("\(failure): \(String(describing: error))")
         }
     }
 
     // MARK: Choosing
 
-    /// Puts the command in the box in place of what's typed of it, ready for its arguments.
+    /// Puts what the row stands for in the box in place of what's typed of it: a command, ready for its arguments, or a
+    /// reference's chip.
     func choose(_ row: Suggestion) {
         guard case .open(let query) = phase else { return }
         dismiss()
-        editor.complete(last: "/" + query.name, with: row.title)
+        editor.complete(last: query.typed, with: row.completion)
     }
 
     // MARK: Keys
 
     var chords: [KeyChord] {
-        switch content {
-        case .rows(let list):
-            [KeyChord(.up), KeyChord(.down), KeyChord(.tab), KeyChord(.escape)]
-                + (isWhole(list.selected) ? [] : [KeyChord(.return)])
-        case .loading, .failed: [KeyChord(.escape)]
-        case nil: []
+        let choosing = [KeyChord(.up), KeyChord(.down), KeyChord(.tab), KeyChord(.escape)]
+        switch (content, ranking) {
+        case (nil, _): return []
+        case (_, .under): return choosing + [KeyChord(.return)]
+        case (.rows(let list)?, .done), (.rows(let list)?, .nothing):
+            return choosing + (isWhole(list.selected) ? [] : [KeyChord(.return)])
+        case (.loading?, .done), (.failed?, .done), (.loading?, .nothing), (.failed?, .nothing):
+            return [KeyChord(.escape)]
         }
     }
 
@@ -146,25 +269,48 @@ final class PromptSuggestions: OverlayKeys {
         case KeyChord(.escape): dismiss()
         case KeyChord(.up): list?.move(by: -1)
         case KeyChord(.down): list?.move(by: 1)
-        default: if let list { choose(list.selected) }
+        default:
+            switch ranking {
+            case .under(let task, _): ranking = .under(task, choosing: true)
+            case .done, .nothing: if let list { choose(list.selected) }
+            }
         }
         return true
     }
 
-    /// Its whole name is typed: there's nothing to complete, and ↩ sends the message.
+    /// A command whose whole name is typed: there's nothing to complete, and ↩ sends the message.
     private func isWhole(_ row: Suggestion) -> Bool {
-        guard case .open(let query) = phase else { return false }
+        guard case .open(.command(let query)) = phase else { return false }
         return row.title == "/" + query.name
     }
 }
 
-/// The suggestions over their box: right above it, as wide as it, no higher than its screen's top. `active`: the box takes input
-/// and has the keys.
+extension PromptSuggestions.Source {
+    @MainActor
+    init(store: Store, place: PromptPlace) {
+        self.init(
+            commands: { try await store.commands(for: place) },
+            references: { try await store.references(for: place) })
+    }
+}
+
+/// Where a box's suggestions show.
+enum PromptSuggestionsEdge {
+    /// Right above the box, no higher than its screen's top.
+    case aboveBox
+    /// Over the box's own text, beside the line that's typed on, whose top and bottom in the box this gives: a box that fills
+    /// the window has nothing above it.
+    case inBox(line: @MainActor () -> ClosedRange<CGFloat>)
+}
+
+/// The suggestions over their box, as wide as it. `active`: the box takes input and has the keys.
 struct PromptSuggestionsLayer: ViewModifier {
     let model: PromptSuggestions
+    var edge = PromptSuggestionsEdge.aboveBox
     let active: Bool
     /// The room above the box on its screen (`promptArea`).
     @State private var room: CGFloat = .infinity
+    @State private var height: CGFloat = .infinity
     @Environment(\.theme) private var theme
     @Environment(ActionHandler.self) private var actions
 
@@ -175,15 +321,30 @@ struct PromptSuggestionsLayer: ViewModifier {
         content
             .overlay(alignment: .top) {
                 if let shown {
-                    PitonSuggestions(
-                        content: shown, room: room - gap * 2, showsSelection: showsSelection,
-                        choose: { model.choose($0) }
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                    // Its bottom at the box's top: it grows upward from there.
-                    .frame(height: 0, alignment: .bottom)
-                    .offset(y: -gap)
+                    switch edge {
+                    case .aboveBox:
+                        list(shown, room: room - gap * 2)
+                            // Its bottom at the box's top: it grows upward from there.
+                            .frame(height: 0, alignment: .bottom)
+                            .offset(y: -gap)
+                    case .inBox(let line):
+                        let line = line()
+                        let (over, under) = (line.lowerBound - gap * 2, height - line.upperBound - gap * 2)
+                        // Decided by the tallest it gets, so it stays on its side as what's typed leaves fewer rows.
+                        if under >= min(over, PitonSuggestions.tallest(theme)) {
+                            list(shown, room: under).padding(.top, line.upperBound + gap)
+                        } else {
+                            list(shown, room: over)
+                                .frame(height: 0, alignment: .bottom)
+                                .offset(y: line.lowerBound - gap)
+                        }
+                    }
                 }
+            }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                height = $0
             }
             .onGeometryChange(for: CGFloat.self) { box in
                 box.bounds(of: .promptArea).map { -$0.minY } ?? .infinity
@@ -198,6 +359,13 @@ struct PromptSuggestionsLayer: ViewModifier {
                 }
             }
             .onDisappear { if actions.promptSuggestions === model { actions.promptSuggestions = nil } }
+    }
+
+    private func list(_ shown: SuggestionContent, room: CGFloat) -> some View {
+        PitonSuggestions(
+            content: shown, room: room, showsSelection: showsSelection, choose: { model.choose($0) }
+        )
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Touch-only, nothing moves the selection.

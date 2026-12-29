@@ -27,7 +27,7 @@ const start = async (name) => {
     return key;
 };
 
-await suite.check("a new project on GitHub, every form sent as it opens", async () => {
+suite.check("a new project on GitHub, every form sent as it opens", async () => {
     const source = run.folder(project("setup-github"));
     const key = await start("setup-github");
     const titles = await through(key);
@@ -58,7 +58,7 @@ await suite.check("a new project on GitHub, every form sent as it opens", async 
     assert.ok(done(source));
 });
 
-await suite.check("a new project on Linear, with the one status that needs a choice", async () => {
+suite.check("a new project on Linear, with the one status that needs a choice", async () => {
     const source = run.folder(project("setup-linear"));
     const key = await start("setup-linear");
     const linear = { tools: { tracker: { option: "linear" }, forge: { option: "github" } } };
@@ -73,7 +73,7 @@ await suite.check("a new project on Linear, with the one status that needs a cho
     assert.match(readFileSync(join(source, ".piton/config.toml"), "utf8"), /in_review = "Review"/);
 });
 
-await suite.check("a missing server is registered with its own approval first", async () => {
+suite.check("a missing server is registered with its own approval first", async () => {
     const source = run.folder(project("setup-connect"));
     const key = await start("setup-connect");
     const titles = await through(key, { [TOOLS]: { tools: { tracker: { option: "github" }, forge: { option: "github" } } } });
@@ -82,7 +82,7 @@ await suite.check("a missing server is registered with its own approval first", 
     assert.ok(existsSync(join(source, ".piton/mcp.local.json")));
 });
 
-await suite.check("a failure halfway is gone on from, and nothing is made twice", async () => {
+suite.check("a failure halfway is gone on from, and nothing is made twice", async () => {
     const key = await start("setup-fails");
     assert.equal((await through(key)).at(-1), "Create this on GitHub?");
     await run.send(key, "again");
@@ -94,7 +94,7 @@ await suite.check("a failure halfway is gone on from, and nothing is made twice"
 });
 
 // A real session reloads for a new server. This one is told it did, and sent the command setup sends itself.
-await suite.check("after the reload, setup goes on by itself", async () => {
+suite.check("after the reload, setup goes on by itself", async () => {
     const key = await start("setup-adopt");
     await run.answer(key, run.question(key), "dismiss");
     for (let i = 0; i < 200 && run.status(key) !== "idle"; i++) await sleep(50);
@@ -106,5 +106,6 @@ await suite.check("after the reload, setup goes on by itself", async () => {
     assert.equal(JSON.parse(readFileSync(kept, "utf8")).reloading, undefined, "said once");
 });
 
+await suite.flush();
 await run.stop(suite.failed);
 process.exit(suite.failed ? 1 : 0);

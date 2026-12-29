@@ -172,6 +172,7 @@
             let clicked = Clicked()
             let host = try await clickable(Clickable(environment: try environment(failed("github")), clicked: clicked))
             defer { host.window?.orderOut(nil) }
+            let collapsed = host.fittingSize.height
             let row = host.bounds.height - 22
 
             try await click(host, x: 255, y: row)
@@ -179,8 +180,17 @@
             #expect(!clicked.extended, "the button's click is its own")
             try await click(host, x: 60, y: row)
             #expect(clicked.extended, "a row extends")
+            // The expanded form consumes the click itself. The binding can change before the next
+            // layout, so check both transitions and drive layout throughout the observation window.
+            host.layoutSubtreeIfNeeded()
+            try #require(host.fittingSize.height > collapsed)
             clicked.extended = false
-            try await Task.sleep(for: .milliseconds(400))
+            for _ in 0..<10 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            try #require(abs(host.fittingSize.height - collapsed) < 1)
+            try #require(abs(host.bounds.height - collapsed) < 1, "the window fits the collapsed form again")
             try await click(host, x: 50, y: 62)
             #expect(clicked.extended, "and so does a tag")
             #expect(clicked.acts == [.reconnect])

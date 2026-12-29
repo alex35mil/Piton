@@ -177,6 +177,6 @@ Changing the Task list needs another review and acceptance ([accepted Task list]
 
 ### Completing the Epic
 
-When the user explicitly resumes the Epic and asks to complete it, follow [completing a parent](../../references/plan-tasks.md#completing-a-parent). An Epic with an umbrella branch ships it there.
+When every Task is Done or Canceled, or the user asks to complete the Epic, follow [completing a parent](../../references/plan-tasks.md#completing-a-parent).
 
 Task work happens only on that Task's own branch, after its own start, with its own plan and review. Don't push, create a PR, merge, delete branches, or use a worktree without explicit approval of that exact operation or set.
