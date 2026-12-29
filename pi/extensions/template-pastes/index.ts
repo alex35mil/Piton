@@ -28,11 +28,23 @@ export function quotedPastes(text: string, templates: readonly string[]): string
     let end = 0
     for (const paste of pastes) {
         // pi puts one space between arguments: the block's own line breaks go inside the quotes.
-        quoted += `${text.slice(end, paste.start)} "\n${text.slice(paste.start, paste.end).replaceAll('"', '\\"')}\n"`
+        quoted += `${withoutOpenQuotes(text.slice(end, paste.start))} "\n${text.slice(paste.start, paste.end).replaceAll('"', '\\"')}\n"`
         end = paste.end
     }
     const rest = text.slice(end)
     return quoted + (/^\S/.test(rest) ? ` ${rest}` : rest)
+}
+
+/**
+ * Typed `text` with no quote left open at its end, which pi would close inside the paste after it: `'em`. pi opens one only at
+ * a word's start. The word goes in the other quotes, which pi takes off again.
+ */
+function withoutOpenQuotes(text: string): string {
+    return text.replace(/(?<=^|\s)(?:"(?:\\"|[^"])*"\S*|'(?:\\'|[^'])*'\S*|(["'])\S*)/g, (word, open?: string) => {
+        if (open === undefined) return word
+        const other = open === '"' ? "'" : '"'
+        return other + word.replaceAll(other, `\\${other}`) + other
+    })
 }
 
 /**

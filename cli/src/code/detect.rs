@@ -407,7 +407,7 @@ fn structures(language: Language) -> &'static [&'static str] {
         Language::Css => &["rule_set", "declaration", "media_statement", "import_statement"],
         Language::Toml => &["pair", "table", "table_array_element"],
         Language::Html => &["element", "script_element", "style_element", "doctype"],
-        // Not its commands: any words are one.
+        // Not its commands: any words are one. Nor its redirects: quoted lines start with one (`> yes`).
         Language::Bash => &[
             "variable_assignment",
             "function_definition",
@@ -415,7 +415,6 @@ fn structures(language: Language) -> &'static [&'static str] {
             "for_statement",
             "while_statement",
             "case_statement",
-            "redirected_statement",
             "simple_expansion",
             "expansion",
             "test_command",
@@ -525,6 +524,7 @@ mod tests {
              2026-12-29T12:00:09Z INFO session ended key=22",
             "milk\neggs\nbread\napples\nrice\ntea\ncoffee\nsalt\nbeans\noats\nhoney",
             "John Smith\nJane Doe\nAda Lovelace\nAlan Turing\nGrace Hopper\nKurt Goedel",
+            "> yes\n> not yet\n> after lunch\n\nok\n\n> and then?",
             "Total: 12\nOpen: 3\nClosed: 9\nOwner: Ada",
             "Name\tAge\nAda\t36\nAlan\t41\nGrace\t85",
             "Dear all,\nplease read this,\nthen sign it,\nand send it back;\nthanks",

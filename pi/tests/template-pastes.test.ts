@@ -54,6 +54,22 @@ describe("pasted blocks", () => {
         )
     })
 
+    it("stay whole after a quote that was never closed", async () => {
+        const block = "```javascript pasted\nlet c = 'x';\n    let d = \"y z\";\n```"
+        for (const typed of [
+            "get rid of 'em",
+            'why is "foo undefined',
+            `a "closed one" and 'an open`,
+            `both "'odd`,
+            "it's fine",
+        ]) {
+            const text = `/review ${typed}\n${block}\nthen '${block}`
+            const expanded = await expand(quotedPastes(text, ["review"]) ?? "", "$ARGUMENTS")
+            assert.ok(expanded.includes(`\n${block}\n`), expanded)
+            assert.ok(expanded.startsWith(typed.replaceAll('"closed one"', "closed one")), expanded)
+        }
+    })
+
     it("stay as they are in a message for no template", () => {
         const block = "```text pasted\nwords\n```"
         for (const text of [block, `/task ${block}`, `see /review ${block}`, "/review", "/review no paste"])
