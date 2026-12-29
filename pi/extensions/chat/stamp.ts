@@ -35,7 +35,7 @@ export function stamps(input: StampInput): boolean {
 
 /**
  * `text` with its stamp: sent at `now`, after a last message at `last` (none: the first message), both Unix ms. The
- * stamp leads the message, except on a slash command (`/skill:name`, a prompt template), which pi expands after the
+ * stamp leads the message, except on a slash command (a prompt template), which pi expands after the
  * `input` handlers by its leading `/`: there it's the last line, so it lands in the command's arguments.
  */
 export function stamped(text: string, now: Date, last: number | undefined): string {

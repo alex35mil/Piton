@@ -353,43 +353,6 @@ export default function (pi: ExtensionAPI): void {
         },
     })
 
-    for (const queue of [
-        {
-            command: "backlog",
-            label: "Backlog",
-            usage: "potential work",
-            skill: "backlog",
-            description: "Add potential work to the configured external Backlog",
-        },
-        {
-            command: "todo",
-            label: "Todo",
-            usage: "queued work",
-            skill: "todo",
-            description: "Add queued work to the configured external Todo queue",
-        },
-    ] as const) {
-        pi.registerCommand(queue.command, {
-            description: `${queue.description} without initializing workflow work`,
-            handler: async (args, ctx) => {
-                const request = args.trim()
-                if (!request) {
-                    ctx.ui.notify(`Usage: /${queue.command} <${queue.usage}>`, "error")
-                    return
-                }
-                pi.sendUserMessage(
-                    [
-                        `${queue.label} intake:`,
-                        "",
-                        request,
-                        "",
-                        `Use the ${queue.skill} skill. This is external ${queue.label} intake, not Epic or Task initialization.`,
-                    ].join("\n"),
-                )
-            },
-        })
-    }
-
     toolsApi.registerTool({
         name: "accept_plan_tasks",
         label: "accept_plan_tasks",

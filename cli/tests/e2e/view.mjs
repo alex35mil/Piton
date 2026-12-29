@@ -14,6 +14,7 @@ const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const rootPackage = join(root, "../pi");
 const queueExt = join(rootPackage, "extensions/queue/index.ts");
+const skillCommandsExt = join(rootPackage, "extensions/skill-commands/index.ts");
 const askExt = join(rootPackage, "extensions/ask/index.ts");
 const previewsExt = join(rootPackage, "extensions/previews/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -113,6 +114,7 @@ function setup(options = {}) {
             ...(options.approvals ? { approvals: { timeout: options.approvals } } : {}),
             // `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
             pi: { args: ["-e", ext, "-e", askExt, "-e", previewsExt, ...(options.queue ? ["-e", queueExt] : []),
+                ...(options.skills ? ["-e", skillCommandsExt] : []),
                 ...(options.permissions ? ["-e", join(rootPackage, "extensions/permissions/index.ts")] : []),
                 ...(options.overlap ? ["--no-extensions", "-e", join(rootPackage, "extensions/status/index.ts")] : []),
                 "--model", "faux/faux-1"] },
@@ -1325,6 +1327,43 @@ const tests = {
         assert.deepEqual(await c.req("draft.detach", { draft: "rep-1", image: "x2" }), {});
         assert.equal((await c.req("sessions.list")).drafts.length, 0);
         c.close();
+    },
+
+    "a skill's command: the agent gets its text, its images, and which skill to use, sent or queued": {
+        setup: { queue: true, skills: true },
+        async run(ctx) {
+            const skill = join(ctx.env.PI_CODING_AGENT_DIR, "skills/probe");
+            mkdirSync(skill, { recursive: true });
+            writeFileSync(join(skill, "SKILL.md"), "---\nname: probe\ndescription: A probe.\n---\n\nTHE WHOLE SKILL\n");
+            const c = viewClient(ctx, "mac");
+            const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000001449444154789c63f8cfc0c000c20cffffffff0f001fee05fbb0b897c90000000049454e44ae426082", "hex").toString("base64");
+            const key = await settled(c, ctx.ws);
+            const box = { kind: "session", session: key };
+            const send = async (id, text) => {
+                await c.req("draft.attach", { draft: id, image: `i-${id}`, target: box, mime_type: "image/png", data: png, at: Date.now() });
+                await c.req("session.send", { session: key, message_id: id, text, draft: id });
+            };
+            const users = () => c.model(key).items.filter((i) => i.type === "user").slice(1);
+            const shown = (item) => [item.content.find((b) => b.type === "text").text, item.content.filter((b) => b.type === "image").length];
+            const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+            await send("s1", "/probe fix this");
+            await c.wait(() => users().length === 1, 20000);
+            assert.deepEqual(shown(users()[0]), ["fix this\n\nUse the probe skill.", 1]);
+            await idle();
+            await send("s2", "/skill:probe");
+            await c.wait(() => users().length === 2, 20000);
+            assert.deepEqual(shown(users()[1]), ["Use the probe skill.", 1]);
+            await idle();
+            // Sent while the agent works: the queue shows it as typed, and it's changed when it's handed over.
+            await c.req("session.send", { session: key, message_id: "s3", text: "slow 60" });
+            await c.wait(() => c.model(key).state?.status === "working", 20000);
+            await send("s4", "/skill:probe and this");
+            await c.wait(() => c.model(key).state?.queue?.messages?.some((m) => m.text === "/skill:probe and this"), 20000);
+            await c.wait(() => users().length === 4, 30000);
+            assert.deepEqual(shown(users()[3]), ["and this\n\nUse the probe skill.", 1]);
+            assert.ok(!JSON.stringify(users()).includes("THE WHOLE SKILL"));
+            c.close();
+        },
     },
 
     async "draft images: kept with the draft, sent with its message, gone with it"(ctx) {

@@ -1574,7 +1574,7 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
 
 - **Waiting steers are one message.** A new steer joins the steer already waiting: texts joined by a blank line, images in
   order. So a card shows what will be sent, and it's edited, removed, and switched as one. A steer starting with `/` (a
-  skill or prompt template, which pi expands only at a message's start) stays separate, and nothing joins it. Neither does
+  skill's command or a prompt template, which count only at a message's start) stays separate, and nothing joins it. Neither does
   anything join one being edited or handed over: a steer that arrives meanwhile waits separately, and joins when the edit
   ends. A follow-up switched to a steer joins too; follow-ups stay separate.
 - **What's handed over:** at a turn's end, the first waiting steer. When the run would stop, that, else the first
