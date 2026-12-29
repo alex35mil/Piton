@@ -2103,12 +2103,22 @@ is open or another field (a question's pattern) is being edited; on iOS the keyb
 longer than the box's line limit scrolls with the trackpad and the mouse wheel while the pointer is over it, and a
 scroll over a prompt that fits goes on to the conversation.
 
-**Typing elsewhere goes to the box** (`PromptTyping`, on the Mac). Text selected in the conversation takes the focus, so ⌘C copies it;
+**Typing elsewhere goes to the box** (`PromptBoxLink`, on the Mac). Text selected in the conversation takes the focus, so ⌘C copies it;
 what's typed or pasted next goes to the prompt box in front, the caret with it, where the caret was. Where the focus is
 decides (`KeymapContext.typing`): a context's typing is its own (`here`: a picker's search, a question's reason), the
 box's (`prompt`), or no one's (`nowhere`: a question's rows, the Inspector). A new area that's typed in (a terminal, a browser) says `here`.
 The keymap comes first, and ↩, ⇥, ⌫, Esc, the arrows, and shortcuts other than ⌘V stay where they were pressed. The box takes
 the focus before the key goes on, so an input method, a dead key, and pasted images work as if they were pressed in the box.
+
+**Quoting a conversation** (`conversation.quote_selection`, ⌘'; Quote in the selection's menu on touch and in the Mac's
+right-click menu). The selected text goes to a prompt box as a Markdown quote (`Quote`): each line after `>`, inline code in
+its backticks, and a code block, or lines of one or of a tool's output, in a fence. The text marks its code (`pitonCode`,
+`QuotedText`). What's drawn and not text (list markers, table lines) isn't in it, as in a copy. The quote starts a line of
+its own after the caret, with an empty line after it, where the caret goes; what's selected in the box stays.
+`ActionHandler.quoteBox` picks the box: the conversation's own, so the floating panel's in the panel, which stays open. A
+conversation that's only read (in Search Sessions, or a stopped one) has none: the quote goes to the nearest box under it, and
+what's over that box closes. The Inspector and the Review Panel over the window stay, so there's no box under them. Without a
+box it isn't offered. The command palette leaves it out: its field takes the focus, which ends the selection.
 
 **The question over the box** (`QuestionCard`, #321). What a session asks ("A question on the wire") shows as one card between
 the conversation and the prompt box, the same for every kind:
@@ -3272,7 +3282,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   method composes, Esc goes on to the box. These two are the actions whose keys do. Insert New Line is
   ⇧↩ (`insert_newline`), in a question's text too.
   In `conversation` (so from its prompt box too), scrolling the conversation on screen: 15 lines up and down ⌥⌘↑ and
-  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B, opening or folding a long message ⇧⌘D. ⌘↑ and
+  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B, opening or folding a long message ⇧⌘D, quoting the selected text ⌘'. ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
   Answer Question ⇥ there too, only while the session asks something; in `question`, the rows ↑ and ↓ or ⇧⇥ and ⇥,
   Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page

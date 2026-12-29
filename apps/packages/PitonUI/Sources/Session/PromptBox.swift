@@ -111,10 +111,10 @@ struct PromptBox<Leading: View>: View {
     /// The modal it's inside (the floating panel's), or none: the window's own.
     @Environment(\.inModal) private var inModal
     @Environment(ImageViewerModel.self) private var viewer: ImageViewerModel?
+    /// What comes from elsewhere in the window: a quote, and on the Mac what's typed.
+    @State private var link = PromptBoxLink()
     #if os(macOS)
         @Environment(\.controlActiveState) private var windowState
-        /// What's typed elsewhere in the window comes here (`ActionHandler.typingBox`).
-        @State private var typing = PromptTyping()
     #endif
 
     init(
@@ -254,16 +254,19 @@ struct PromptBox<Leading: View>: View {
             return true
         }
         .onDisappear { saveNow() }
+        .modifier(LinksPromptBox(link: link, editor: editor, enabled: state == .enabled))
         #if os(macOS)
-            .modifier(TakesTyping(typing: typing, enabled: state == .enabled, takeFocus: takeTyping))
-            .onAppear { takeFocus() }
+            .onAppear {
+                link.takeFocus = takeTyping
+                takeFocus()
+            }
             .onChange(of: state) { takeFocus() }
             // The Inspector over the window's box, or a modal: the box gives up focus, so typing never reaches it hidden,
             // and takes it back when that closes.
             .onChange(of: actions.isFront(inModal)) { takeFocus() }
             // The question over the box takes the keys (⇥), as a flag's note being edited and the find bar do, and gives
             // them back. A message's text just selected brings them back from another area, and keeps its selection: what's typed
-            // comes here all the same (`PromptTyping`).
+            // comes here all the same (`PromptBoxLink`).
             .onChange(of: actions.promptHasKeys) { _, has in
                 if !has || !readsText { takeFocus() }
             }

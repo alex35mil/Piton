@@ -283,10 +283,12 @@ enum Fixtures {
     /// `app()`, whose search finds `results` with `words`.
     static func searching(_ results: [JSON], words: [String]) -> FixtureData {
         var data = app()
-        data.replies["sessions.search"] = [
-            "results": .array(results), "words": .array(words.map(JSON.string)), "more": false, "reading": false,
-        ]
+        data.replies["sessions.search"] = found(results, words: words)
         return data
+    }
+
+    private static func found(_ results: [JSON], words: [String]) -> JSON {
+        ["results": .array(results), "words": .array(words.map(JSON.string)), "more": false, "reading": false]
     }
 
     /// Messages of `Conversation.finished` in a stopped, a running, and a deleted worker's session, newest first.
@@ -315,6 +317,7 @@ enum Fixtures {
     // MARK: Answers
 
     private static let replies: [String: JSON] = [
+        "sessions.search": found(results, words: ["title", "state"]),
         "models.list": [
             "providers": ["anthropic", "openai"],
             "models": [

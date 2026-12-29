@@ -306,6 +306,24 @@ final class TextState<Source: TextSource> {
             return resigned
         }
 
+        /// The system's menu for the selected text, with Quote first where it's offered.
+        override func menu(for event: NSEvent) -> NSMenu? {
+            let menu = super.menu(for: event)
+            guard let menu, selectionQuoting != nil else { return menu }
+            let item = NSMenuItem(title: QuoteOffer.title, action: #selector(quoteSelection), keyEquivalent: "")
+            item.target = self
+            menu.insertItem(item, at: 0)
+            menu.insertItem(.separator(), at: 1)
+            return menu
+        }
+
+        @objc func quoteSelection() { selectionQuoting?() }
+
+        override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+            if item.action == #selector(quoteSelection) { return selectionQuoting != nil }
+            return super.validateUserInterfaceItem(item)
+        }
+
         override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
 
         override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
@@ -393,7 +411,7 @@ final class TextState<Source: TextSource> {
     }
 
     /// iOS's text view: read-only, selectable, transparent, not scrolling, laid out by TextKit 2.
-    final class TextKitView: UITextView {
+    final class TextKitView: UITextView, UITextViewDelegate {
         /// A text view on TextKit 2. Not `usingTextLayoutManager:`: on iOS it's a class factory, which makes a
         /// `UITextView`, not this subclass (its own properties were never set: the probe crashed reading them). A text
         /// view made with no container uses TextKit 2.
@@ -427,6 +445,18 @@ final class TextState<Source: TextSource> {
             // until something resized it; checked in a simulator probe).
             textContainer.heightTracksTextView = false
             textLayoutManager?.delegate = DecoratingLayout.shared
+            delegate = self
+        }
+
+        /// The system's menu for the selected text, with Quote first where it's offered.
+        func textView(
+            _ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            guard selectionQuoting != nil else { return nil }
+            let quote = UIAction(title: QuoteOffer.title, image: UIImage(systemName: "text.quote")) { [weak self] _ in
+                self?.selectionQuoting?()
+            }
+            return UIMenu(children: [quote] + suggestedActions)
         }
 
         func replace(from offset: Int, with tail: NSAttributedString) {
