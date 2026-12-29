@@ -7,20 +7,14 @@
 //! pattern, until a file that decides them changes: pi's settings, packages, extensions, and `models.json` in the agent
 //! directory, and the project's `.pi/settings.json` and `.pi/extensions/`.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Mutex,
-    time::{Duration, SystemTime},
-};
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use super::lookup::{self, Script, ScriptError};
 use crate::launch::oneoff;
 
 pub(super) const SCRIPT: &str = include_str!("../../../pi/extensions/__lib/providers.mjs");
-
-/// How long a lookup may take on its own (loading the user's extensions); a caller's deadline ends it sooner.
-const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The model a pattern names, and the extension that provides it (`None`: built into pi, or from `models.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -39,12 +33,9 @@ pub enum LookupError {
     /// No pattern, and pi's settings name no default model.
     #[error("pi has no default model: set one in pi, or select a title model in sessions.defaults.models")]
     NoDefaultModel,
-    /// pi's package folder wasn't found from the `pi` this launch runs.
-    #[error("pi's package folder wasn't found from {launcher}")]
-    NoPackage { launcher: String },
-    /// The lookup itself failed: `message` says how.
-    #[error("finding the model's provider failed: {message}")]
-    Failed { message: String },
+    /// The lookup itself failed.
+    #[error("finding the model's provider failed: {0}")]
+    Script(#[from] ScriptError),
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,6 +57,7 @@ enum Reply {
 pub struct Key {
     pub package: PathBuf,
     pub checkout: PathBuf,
+    pub agent_dir: PathBuf,
     pub runtime: crate::launch::SessionRuntime,
     pub project_trusted: bool,
     pub pattern: Option<String>,
@@ -82,70 +74,14 @@ pub fn watched(agent_dir: &Path, checkout: &Path) -> Vec<PathBuf> {
     files
 }
 
-type Stamps = Vec<(PathBuf, Option<SystemTime>)>;
+/// Lookups, each kept while its watched files are as they were: only an answer [`kept`].
+pub type Cache = lookup::Cache<Key, Result<Found, LookupError>>;
 
-/// One lookup's answer, with the state of its files when it was made.
-type Entry = (Key, Stamps, Result<Found, LookupError>);
-
-fn stamps(files: &[PathBuf]) -> Stamps {
-    files
-        .iter()
-        .map(|file| (file.clone(), std::fs::metadata(file).and_then(|m| m.modified()).ok()))
-        .collect()
-}
-
-/// Lookups, each kept while its watched files are as they were.
-#[derive(Debug, Default)]
-pub struct Cache {
-    entries: Mutex<Vec<Entry>>,
-}
-
-impl Cache {
-    /// The cached answer for `key`, when its files haven't changed.
-    pub fn get(&self, key: &Key, files: &[PathBuf]) -> Option<Result<Found, LookupError>> {
-        let now = stamps(files);
-        crate::session::lock(&self.entries)
-            .iter()
-            .find(|(k, seen, _)| k == key && *seen == now)
-            .map(|(_, _, answer)| answer.clone())
-    }
-
-    /// Keeps `answer` for `key` as of `files`' current state. Only a model's answer or pi's own refusal is kept: a
-    /// failed lookup is tried again next time.
-    pub fn put(&self, key: Key, files: &[PathBuf], answer: &Result<Found, LookupError>) {
-        match answer {
-            Ok(_) | Err(LookupError::UnknownModel { .. } | LookupError::NoDefaultModel) => {}
-            Err(LookupError::NoPackage { .. } | LookupError::Failed { .. }) => return,
-        }
-        let mut entries = crate::session::lock(&self.entries);
-        entries.retain(|(k, _, _)| *k != key);
-        entries.push((key, stamps(files), answer.clone()));
-    }
-}
-
-/// pi's package folder for the `pi` that `command` runs with `env`'s `PATH`.
-pub fn package(command: &str, env: &crate::launch::Env) -> Result<PathBuf, LookupError> {
-    let launcher = crate::launch::resolve_program(command, env);
-    super::catalog::package_folder(Path::new(&launcher)).ok_or(LookupError::NoPackage { launcher })
-}
-
-/// Node for `pi`'s launcher: the one next to it (a bundled one), else `env`'s `PATH`. Never a bare `node`, which the
-/// launch would look up in its own `PATH` and could find something else (a test harness, in a test).
-pub(super) fn node(command: &str, env: &crate::launch::Env) -> Result<String, LookupError> {
-    let launcher = crate::launch::resolve_program(command, env);
-    let beside = Path::new(&launcher)
-        .parent()
-        .map(|d| d.join("node"))
-        .filter(|n| n.is_file());
-    let node = match beside {
-        Some(node) => node.to_string_lossy().into_owned(),
-        None => crate::launch::resolve_program("node", env),
-    };
-    match node.contains('/') {
-        true => Ok(node),
-        false => Err(LookupError::Failed {
-            message: "node isn't on pi's PATH".into(),
-        }),
+/// Whether an answer holds for later lookups: a model's, or pi's own refusal. A failed lookup is tried again next time.
+pub fn kept(answer: &Result<Found, LookupError>) -> bool {
+    match answer {
+        Ok(_) | Err(LookupError::UnknownModel { .. } | LookupError::NoDefaultModel) => true,
+        Err(LookupError::Script(_)) => false,
     }
 }
 
@@ -177,7 +113,7 @@ pub async fn main_model(
     pattern: &str,
 ) -> Result<super::models::ModelRef, LookupError> {
     let command = &args[0];
-    let package = package(command, launch.env())?;
+    let package = lookup::package(command, launch.env())?;
     let request = Request::Main {
         pattern,
         args: &args[1..],
@@ -203,61 +139,28 @@ async fn probe(
     project_trusted: bool,
     request: Request<'_>,
 ) -> Result<Found, LookupError> {
-    let failed = |message: String| LookupError::Failed { message };
-    let mut argv = vec![
-        node(pi_command, launch.env())?,
-        "--input-type=module".into(),
-        "-e".into(),
-        SCRIPT.into(),
-        "--".into(),
-        package.to_string_lossy().into_owned(),
-        workspace.to_string_lossy().into_owned(),
-        match project_trusted {
-            true => "approve",
-            false => "no-approve",
-        }
-        .into(),
-    ];
-    let (pattern, input) = match request {
-        Request::Title(pattern) => {
-            argv.push("title".into());
-            (pattern, String::new())
-        }
-        Request::Main { pattern, args } => {
-            argv.push("main".into());
-            (
-                Some(pattern),
-                serde_json::to_string(args).expect("pi arguments are strings"),
-            )
-        }
+    let (purpose, pattern, input) = match request {
+        Request::Title(pattern) => ("title", pattern, String::new()),
+        Request::Main { pattern, args } => (
+            "main",
+            Some(pattern),
+            serde_json::to_string(args).expect("pi arguments are strings"),
+        ),
     };
-    argv.extend(pattern.map(str::to_owned));
-    let out = launch
-        .run(tokens, argv, workspace, &input, TIMEOUT)
-        .await
-        .map_err(|e| failed(e.to_string()))?;
-    if !out.status.success() {
-        let stderr = out.stderr.trim();
-        let line = stderr.lines().find(|l| l.contains("Error")).unwrap_or(stderr);
-        return Err(failed(line.to_string()));
-    }
-    parse(&out.stdout, pattern)
+    let script = Script {
+        source: SCRIPT,
+        args: std::iter::once(purpose).chain(pattern).map(str::to_owned).collect(),
+        input,
+    };
+    let out = lookup::run_script(launch, tokens, pi_command, package, workspace, project_trusted, script).await?;
+    parse(&out, pattern)
 }
 
 /// The line before the answer: anything above it is what extensions printed while they loaded.
 const MARKER: &str = "__PITON_PROVIDERS__";
 
 fn parse(stdout: &str, pattern: Option<&str>) -> Result<Found, LookupError> {
-    let unreadable = |why: String| LookupError::Failed {
-        message: format!(
-            "unreadable answer ({why}): {}",
-            stdout.trim().chars().take(200).collect::<String>()
-        ),
-    };
-    let (_, answer) = stdout
-        .rsplit_once(&format!("{MARKER}\n"))
-        .ok_or_else(|| unreadable("no answer line".into()))?;
-    let reply: Reply = serde_json::from_str(answer.trim()).map_err(|e| unreadable(e.to_string()))?;
+    let reply: Reply = lookup::answer(stdout, MARKER)?;
     match reply {
         Reply::Found { model, extension } => Ok(Found { model, extension }),
         Reply::UnknownModel { message } => Err(LookupError::UnknownModel {
@@ -304,7 +207,7 @@ mod tests {
             parse(&answer(r#"{"kind":"no_default_model"}"#), None),
             Err(LookupError::NoDefaultModel)
         );
-        assert!(matches!(parse("garbage", None), Err(LookupError::Failed { .. })));
+        assert!(matches!(parse("garbage", None), Err(LookupError::Script(_))));
     }
 
     /// The real pi on this machine, when one is installed, with a scratch agent directory whose settings load the faux
@@ -336,7 +239,7 @@ mod tests {
         let mut env: crate::launch::Env = std::env::vars().collect();
         env.insert("PI_CODING_AGENT_DIR".into(), agent.to_string_lossy().into_owned());
         env.insert("PI_OFFLINE".into(), "1".into());
-        let Ok(package) = package("pi", &env) else {
+        let Ok(package) = lookup::package("pi", &env) else {
             return;
         };
         let launch = oneoff::Launch::new(
@@ -352,6 +255,7 @@ mod tests {
         let look = |pattern: Option<&str>| Key {
             package: package.clone(),
             checkout: repo.clone(),
+            agent_dir: agent.clone(),
             runtime: crate::launch::SessionRuntime::Host,
             project_trusted: false,
             pattern: pattern.map(str::to_string),
@@ -373,16 +277,16 @@ mod tests {
         ));
     }
 
-    /// A cached answer holds until a watched file changes; a failed lookup isn't kept.
+    /// A new models.json (a provider the user just added) asks again; a failed lookup isn't kept.
     #[test]
-    fn the_cache_follows_its_files() {
+    fn a_lookup_follows_its_files() {
         let dir = tempfile::tempdir().unwrap();
         let agent = dir.path().join("agent");
         std::fs::create_dir_all(&agent).unwrap();
-        let files = watched(&agent, &dir.path().join("repo"));
         let key = Key {
             package: "/pi".into(),
             checkout: dir.path().join("repo"),
+            agent_dir: agent.clone(),
             runtime: crate::launch::SessionRuntime::Sandbox,
             project_trusted: false,
             pattern: Some("p".into()),
@@ -392,31 +296,17 @@ mod tests {
             model: crate::pi::models::ModelRef::new("a", "b"),
             extension: None,
         });
-        cache.put(key.clone(), &files, &found);
-        assert_eq!(cache.get(&key, &files), Some(found.clone()));
-        let other = Key {
-            pattern: Some("q".into()),
-            ..key.clone()
-        };
-        assert_eq!(cache.get(&other, &files), None);
+        cache.put(key.clone(), watched(&agent, &key.checkout), &found);
+        assert_eq!(cache.get(&key), Some(found.clone()));
         let host = Key {
             runtime: crate::launch::SessionRuntime::Host,
             ..key.clone()
         };
-        assert_eq!(cache.get(&host, &files), None, "a sandboxed lookup isn't a host one");
-
-        // A new models.json (a provider the user just added) invalidates it.
+        assert_eq!(cache.get(&host), None, "a sandboxed lookup isn't a host one");
         std::fs::write(agent.join("models.json"), "{}").unwrap();
-        assert_eq!(cache.get(&key, &files), None);
-        cache.put(key.clone(), &files, &found);
-        assert!(cache.get(&key, &files).is_some());
-        // So does a settings change, once its time differs.
-        let settings = agent.join("settings.json");
-        std::fs::write(&settings, "{}").unwrap();
-        assert_eq!(cache.get(&key, &files), None);
+        assert_eq!(cache.get(&key), None);
 
-        let failed = Err(LookupError::Failed { message: "x".into() });
-        cache.put(other.clone(), &files, &failed);
-        assert_eq!(cache.get(&other, &files), None);
+        assert!(kept(&found) && kept(&Err(LookupError::NoDefaultModel)));
+        assert!(!kept(&Err(ScriptError::failed("x").into())));
     }
 }

@@ -67,6 +67,8 @@ public enum Request: Sendable, Hashable {
     case sessionReplaceFlag(kind: String, with: String?)
     /// The models a session can use, and what it starts with.
     case modelsList(ModelsFor)
+    /// What a prompt box offers after a `/`.
+    case commandsList(PromptPlace)
     /// A complete model choice: a live session's pi takes it from its next turn; a failed first run's retry launches
     /// with it.
     case sessionChoose(SessionKey, ModelChoice)
@@ -189,7 +191,7 @@ public enum Request: Sendable, Hashable {
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .sessionMarkUnread,
             .sessionFlag, .sessionClearFlag, .sessionReplaceFlag,
-            .modelsList,
+            .modelsList, .commandsList,
             .sessionChoose, .sessionSetGates, .sessionMcpServer, .sessionAppRun,
             .sessionDelete,
             .sessionDeleteFile,
@@ -391,11 +393,12 @@ public enum Request: Sendable, Hashable {
         case .modelsList(let target):
             fields["type"] = .string("models.list")
             switch target {
-            case .session(let key): session(key)
-            case .chat(let chat): fields["chat"] = .integer(Int64(chat))
-            case .target(let target): fields["target"] = target.json
+            case .prompt(let place): fields[place.field.name] = place.field.value
             case .settings: fields["settings"] = .string("models")
             }
+        case .commandsList(let place):
+            fields["type"] = .string("commands.list")
+            fields[place.field.name] = place.field.value
         case .sessionChoose(let key, let choice):
             fields["type"] = .string("session.choose")
             session(key)

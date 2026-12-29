@@ -133,6 +133,22 @@
             replace(range, with: text, selecting: NSRange(location: range.location + text.length, length: 0))
         }
 
+        var beforeCaret: String? {
+            guard selectedRange.length == 0, markedTextRange == nil else { return nil }
+            return PromptRun.plain(
+                PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: selectedRange.location)))
+        }
+
+        func complete(last length: Int, with text: String) {
+            let caret = selectedRange.location
+            guard isEditable, let style, length <= caret else { return }
+            let text = PromptRun.completion(text, before: textStorage, at: caret)
+            let range = NSRange(location: caret - length, length: length)
+            replace(
+                range, with: PromptRun.attributed([.text(text)], style: style),
+                selecting: NSRange(location: range.location + text.utf16.count, length: 0))
+        }
+
         /// Puts `text` in place of `range`, undone as one step.
         private func replace(_ range: NSRange, with text: NSAttributedString, selecting selection: NSRange) {
             let old = textStorage.attributedSubstring(from: range)
@@ -155,12 +171,14 @@
                 PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: textStorage.length)))
             followsCaret = true
             changed(shown)
+            actions?.caret(.typed)
             showCaret()
         }
 
         /// What's typed beside a chip is plain text, not more of the chip.
         func textViewDidChangeSelection(_ textView: UITextView) {
             if let style, markedTextRange == nil { typingAttributes = style.attributes }
+            actions?.caret(.moved)
         }
 
         // MARK: Keys

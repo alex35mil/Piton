@@ -82,6 +82,18 @@ let sessionScreens: [Screen] = [
         "long-messages", "Long messages of the user's, folded: sent, with long code, and queued",
         Fixtures.Session.working, data: Fixtures.longMessages),
     session("empty", "A session with no messages", Fixtures.Session.empty),
+    session(
+        "commands", "The commands after a /, the third selected", Fixtures.Session.idle,
+        steps: ["type /", "wait 300", "key down", "key down"]),
+    session(
+        "commands-filtered", "The commands matching what's typed", Fixtures.Session.idle,
+        steps: ["type /re", "wait 300"]),
+    session(
+        "commands-loading", "The commands on their way", Fixtures.Session.idle, data: Fixtures.commandsLoading,
+        steps: ["type /", "wait 300"]),
+    session(
+        "commands-failed", "The commands that didn't load", Fixtures.Session.idle, data: Fixtures.commandsFailed,
+        steps: ["type /", "wait 300"]),
     session("stopped", "A stopped session", Fixtures.Session.stopped),
     session(
         "find", "Find over the prompt box, with matches", Fixtures.Session.idle,

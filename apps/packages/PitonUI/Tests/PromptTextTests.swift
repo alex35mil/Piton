@@ -41,7 +41,8 @@
                         TextField("Other", text: .constant(""))
                         Spacer(minLength: 0)
                         PromptBox(
-                            store: box.actions.store, draft: box.draft, images: box.images, placeholder: "Message",
+                            store: box.actions.store, place: .session(7), draft: box.draft, images: box.images,
+                            placeholder: "Message",
                             state: box.state,
                             send: .live(
                                 working: false, send: { _, text in box.sent.append(text) }, abort: {}, editing: nil,
@@ -209,7 +210,9 @@
             @Test func imagesAttachAndTextPastes() async throws {
                 let (_, text) = try await showing(Box())
                 var attached = 0
-                text.actions = PromptTextActions(submit: {}, attach: { attached += $0.count }, press: { _ in false })
+                text.actions = PromptTextActions(
+                    submit: {}, attach: { attached += $0.count }, press: { _ in false },
+                    caret: { _ in })
                 let png = png
                 #expect(text.readSelection(from: board { $0.setData(png, forType: .png) }, type: .png))
                 #expect(attached == 1 && text.string.isEmpty)

@@ -91,7 +91,8 @@
                 draft.edit("say now")
                 let window = await KeyWindow.showing(
                     PromptBox(
-                        store: actions.store, draft: draft, images: DraftImages(store: actions.store, draft: draft),
+                        store: actions.store, place: .session(7), draft: draft,
+                        images: DraftImages(store: actions.store, draft: draft),
                         placeholder: "Message",
                         send: .live(working: false, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
                     ) { EmptyView() }

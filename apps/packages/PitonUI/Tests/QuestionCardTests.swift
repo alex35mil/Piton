@@ -522,7 +522,7 @@
                     VStack {
                         QuestionCard(model: model, question: question, room: 500, diffs: { throw CancellationError() })
                         PromptBox(
-                            store: actions.store, draft: draft,
+                            store: actions.store, place: .session(7), draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
                             send: .live(
                                 working: true, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
@@ -564,7 +564,7 @@
                     VStack {
                         QuestionCard(model: model, question: question, room: 500, diffs: { throw CancellationError() })
                         PromptBox(
-                            store: actions.store, draft: draft,
+                            store: actions.store, place: .session(7), draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
                             send: .live(
                                 working: true, send: { _, text in sent.append(text) }, abort: {}, editing: nil,

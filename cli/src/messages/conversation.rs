@@ -4,9 +4,8 @@
 //! (`session::Message`). A message is named by its time, which stays the same wherever it's read from. The daemon finds
 //! the files (`daemon/agent_conversations.rs`).
 
-use std::{ops::ControlFlow, sync::LazyLock};
+use std::ops::ControlFlow;
 
-use regex_lite::Regex;
 use serde::Serialize;
 
 use super::AddressRefusal;
@@ -44,8 +43,7 @@ impl Spoken {
         let role = message.message.role;
         let written = markdown(role, &content);
         let text = match role {
-            Role::User => typed(written.trim()),
-            Role::Agent => written.trim().to_string(),
+            Role::User | Role::Agent => written.trim().to_string(),
         };
         (!text.is_empty()).then_some(Spoken {
             role,
@@ -63,25 +61,6 @@ impl Spoken {
             self.text.truncate(end);
         }
         self
-    }
-}
-
-/// What pi itself puts in place of `/skill:<name> <arguments>`: the skill's whole text, then the arguments. It's in
-/// conversations from before the `skill-commands` extension, which sends a line naming the skill instead, and from pi run
-/// without it.
-static SKILL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^<skill name="([^"]+)" location="[^"]+">\n(?s:.*?)\n</skill>(?:\n\n((?s:.+)))?$"#)
-        .expect("the skill block's pattern")
-});
-
-/// A user's message as they typed it: a skill by its command, not its text.
-fn typed(text: &str) -> String {
-    match SKILL.captures(text) {
-        Some(skill) => match skill.get(2) {
-            Some(arguments) => format!("/skill:{} {}", &skill[1], arguments.as_str()),
-            None => format!("/skill:{}", &skill[1]),
-        },
-        None => text.to_string(),
     }
 }
 
@@ -322,15 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn a_skill_reads_as_its_command_and_markdown_stays() {
-        let block =
-            "<skill name=\"task\" location=\"/s/SKILL.md\">\nReferences are relative to /s.\n\n# Task\n</skill>";
-        assert_eq!(typed(block), "/skill:task");
-        assert_eq!(
-            typed(&format!("{block}\n\n#12 Fix\nlogin")),
-            "/skill:task #12 Fix\nlogin"
-        );
-        assert_eq!(typed("about <skill name"), "about <skill name");
+    fn markdown_stays() {
         let said = page(&[&[message(Role::Agent, 1, "**one** `two`")]], None, 1);
         assert_eq!(said.messages[0].text, "**one** `two`");
     }

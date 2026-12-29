@@ -21,7 +21,7 @@ use super::{MessageRef, Role, Said, Words, texts};
 pub const FILE: &str = "search.db";
 
 /// The version of the schema and of what's put in it: raise it with either, and every index is built again.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, modified INTEGER NOT NULL,
@@ -573,9 +573,18 @@ fn messages<'a>(entries: impl Iterator<Item = &'a Value>, of: FileOf) -> Vec<Sai
             let at = message.get("timestamp").and_then(Value::as_i64)?;
             let content = texts(message.get("content")?);
             match (message.get("role").and_then(Value::as_str)?, of) {
-                ("user", FileOf::Session) => Said::new(MessageRef { role: Role::User, at }, &content),
-                ("user", FileOf::Chat) => {
-                    let typed: Vec<String> = content.into_iter().map(crate::chat::stamp::unstamped).collect();
+                // As the user typed it, which is what the conversation shows.
+                ("user", of) => {
+                    let typed: Vec<String> = content
+                        .into_iter()
+                        .map(|text| {
+                            let text = match of {
+                                FileOf::Session => text.to_string(),
+                                FileOf::Chat => crate::chat::stamp::unstamped(text),
+                            };
+                            crate::session::skill_request::typed(&text).into_owned()
+                        })
+                        .collect();
                     let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
                     Said::new(MessageRef { role: Role::User, at }, &typed)
                 }
@@ -781,6 +790,18 @@ mod tests {
         f.index.update(&a, FileOf::Chat).unwrap();
         assert_eq!(f.found("hello"), [(1, "hello".to_string())]);
         assert_eq!(f.found("first"), []);
+    }
+
+    /// A skill sent in a chat is found as it was typed, not by the line the agent got after the stamp.
+    #[test]
+    fn a_chats_skill_is_searched_by_its_command() {
+        let mut f = Fixture::new();
+        let a = f.file("a.jsonl");
+        let sent = "[2026-12-01 10:00 +01:00, first message]\nFix login\n\nUse the task skill.";
+        append(&a, &line("1", None, "user", sent, 1));
+        f.index.update(&a, FileOf::Chat).unwrap();
+        assert_eq!(f.found("task"), [(1, "/task Fix login".to_string())]);
+        assert_eq!(f.found("skill"), []);
     }
 
     #[test]

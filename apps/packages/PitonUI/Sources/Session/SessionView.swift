@@ -210,6 +210,7 @@ struct ConversationView: View {
         // height as room at its bottom. Following, the conversation stays at its end; scrolled up, it keeps what was just
         // above the box just above it as the box grows (`ConversationListController.place`).
         history
+            .promptArea()
             .background(GridBackground())
             // How far it's scrolled from its top, for the fade under the Mac's heading (`DetailHeading`).
             .preference(key: ScrolledFromTopKey.self, value: scrolledFromTop)
@@ -370,7 +371,7 @@ struct ConversationView: View {
             // reads away from the end. On the box's own surface and outline, quieter than the conversation's buttons. An
             // overlay of the box, so it takes no room.
             .overlay(alignment: bottomButton.alignment) {
-                if offersBottom, !isSearch {
+                if offersBottom, !isSearch, actions.promptSuggestions == nil {
                     let pad = theme.length("prompt.padding")
                     Button("Scroll to Bottom", systemImage: "arrow.down") { followAgain() }
                         .buttonStyle(PitonButton(prompt: .floatingIcon))
@@ -526,7 +527,7 @@ private struct LiveBox: View {
 
     var body: some View {
         PromptBox(
-            store: store, draft: draft, images: attachments,
+            store: store, place: .session(session), draft: draft, images: attachments,
             placeholder: isWorking ? "Steer or follow up…" : "Message",
             send: .live(
                 working: isWorking, send: { mode, text in send(mode, text) },

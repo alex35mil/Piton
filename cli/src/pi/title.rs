@@ -4,7 +4,10 @@
 
 use std::{path::Path, time::Duration};
 
-use super::providers::{self, Found, Key, LookupError};
+use super::{
+    lookup,
+    providers::{self, Found, Key, LookupError},
+};
 use crate::launch::{self, SessionRuntime, oneoff};
 
 /// What a title run needs from the daemon.
@@ -69,13 +72,6 @@ async fn within(
     let pi = &config.pi.command;
     let pi_program = pi.first().map(String::as_str).unwrap_or("pi");
     let project_trusted = state.pi_trusts();
-    let key = Key {
-        package: providers::package(pi_program, run.env())?,
-        checkout: workspace.checkout.clone(),
-        runtime,
-        project_trusted,
-        pattern,
-    };
     let agent_dir = launch::sandbox::agent_dir(
         run.env()
             .get("PI_CODING_AGENT_DIR")
@@ -84,14 +80,24 @@ async fn within(
         &config.paths.home,
         &workspace.path,
     );
-    let watched = providers::watched(&agent_dir, &workspace.checkout);
-    let found = match context.providers.get(&key, &watched) {
+    let key = Key {
+        package: lookup::package(pi_program, run.env()).map_err(LookupError::from)?,
+        checkout: workspace.checkout.clone(),
+        agent_dir: agent_dir.clone(),
+        runtime,
+        project_trusted,
+        pattern,
+    };
+    let found = match context.providers.get(&key) {
         Some(found) => found,
         None => {
             let started = std::time::Instant::now();
             let found = providers::lookup(&run, context.tokens, pi_program, &key).await;
             crate::debug!("title: provider lookup in {}ms", started.elapsed().as_millis());
-            context.providers.put(key, &watched, &found);
+            if providers::kept(&found) {
+                let watched = providers::watched(&agent_dir, &workspace.checkout);
+                context.providers.put(key, watched, &found);
+            }
             found
         }
     }?;

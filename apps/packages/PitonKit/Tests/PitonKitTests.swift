@@ -1256,8 +1256,9 @@ private let decoder = JSONDecoder()
             "choice": choice ?? .null, "gates": Gates.defaults.json,
         ]).decode(DraftTarget.self) == chosen.target)
     // Model requests: listing for a session or a target, and a complete choice (a live session's or a failed run's).
-    #expect(Request.modelsList(.session(3)).json(id: "m")["session"] == .integer(3))
-    #expect(Request.modelsList(.target(chosen.target)).json(id: "m")["target"]?["kind"]?.string == "new_session")
+    #expect(Request.modelsList(.prompt(.session(3))).json(id: "m")["session"] == .integer(3))
+    #expect(
+        Request.modelsList(.prompt(.target(chosen.target))).json(id: "m")["target"]?["kind"]?.string == "new_session")
     let choose = Request.sessionChoose(3, ModelChoice(thinking: .high)).json(id: "m")
     #expect(choose["type"]?.string == "session.choose")
     #expect(choose["thinking"]?.string == "high" && choose["model"] == nil)
@@ -1266,8 +1267,10 @@ private let decoder = JSONDecoder()
     #expect(exact["model"] == .object(["provider": .string("faux"), "id": .string("faux-1")]))
     #expect(exact["id"]?.string == "m", "the request's id, not the model's")
     // A chat's models: its list, its own choice, and following the default again.
-    #expect(Request.modelsList(.chat(4)).json(id: "m")["chat"] == .integer(4))
+    #expect(Request.modelsList(.prompt(.chat(4))).json(id: "m")["chat"] == .integer(4))
     #expect(Request.modelsList(.settings).json(id: "m")["settings"]?.string == "models")
+    let commands = Request.commandsList(.session(3)).json(id: "c")
+    #expect(commands["type"]?.string == "commands.list" && commands["session"] == .integer(3))
     let chatChoice = Request.chatChoose(4, .own(ModelChoice(thinking: .low))).json(id: "m")
     #expect(chatChoice["type"]?.string == "chat.choose" && chatChoice["chat"] == .integer(4))
     let own = chatChoice["models"]?["choice"]

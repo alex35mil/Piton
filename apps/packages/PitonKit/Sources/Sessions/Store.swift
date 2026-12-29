@@ -1595,11 +1595,16 @@ public final class Store {
     /// settings).
     private func project(of target: ModelsFor) -> String? {
         switch target {
-        case .target(.newSession(let session)): session.project
-        case .target(.session(let key)), .session(let key): entry(key)?.project
-        case .chat(let id): chat(id)?.scope.project
+        case .prompt(.target(.newSession(let session))): session.project
+        case .prompt(.target(.session(let key))), .prompt(.session(let key)): entry(key)?.project
+        case .prompt(.chat(let id)): chat(id)?.scope.project
         case .settings: nil
         }
+    }
+
+    /// The commands a prompt box offers after a `/`. Throws when the host can't list them.
+    public func commands(for place: PromptPlace) async throws -> [PromptCommand] {
+        try await read { try await $0.commands(for: place) }
     }
 
     /// A complete model choice: a live session's pi takes Main's model and level and the session its reviewer; a failed

@@ -1329,13 +1329,21 @@ const tests = {
         c.close();
     },
 
-    "a skill's command: the agent gets its text, its images, and which skill to use, sent or queued": {
+    "a skill's command: the agent gets its text, its images, and which skill to use, sent or queued; it shows as typed": {
         setup: { queue: true, skills: true },
         async run(ctx) {
             const skill = join(ctx.env.PI_CODING_AGENT_DIR, "skills/probe");
             mkdirSync(skill, { recursive: true });
             writeFileSync(join(skill, "SKILL.md"), "---\nname: probe\ndescription: A probe.\n---\n\nTHE WHOLE SKILL\n");
             const c = viewClient(ctx, "mac");
+            /// The texts of the user's messages as pi has them: what the agent got.
+            const got = (key) => {
+                const folder = join(ctx.env.PI_CODING_AGENT_DIR, "sessions");
+                const file = readdirSync(folder, { recursive: true }).find((f) => f.endsWith(".jsonl") && readFileSync(join(folder, f), "utf8").includes("probe skill"));
+                return readFileSync(join(folder, file), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+                    .filter((l) => l.message?.role === "user").slice(1)
+                    .map((l) => l.message.content.find((b) => b.type === "text").text);
+            };
             const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000001449444154789c63f8cfc0c000c20cffffffff0f001fee05fbb0b897c90000000049454e44ae426082", "hex").toString("base64");
             const key = await settled(c, ctx.ws);
             const box = { kind: "session", session: key };
@@ -1348,11 +1356,11 @@ const tests = {
             const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
             await send("s1", "/probe fix this");
             await c.wait(() => users().length === 1, 20000);
-            assert.deepEqual(shown(users()[0]), ["fix this\n\nUse the probe skill.", 1]);
+            assert.deepEqual(shown(users()[0]), ["/probe fix this", 1]);
             await idle();
             await send("s2", "/skill:probe");
             await c.wait(() => users().length === 2, 20000);
-            assert.deepEqual(shown(users()[1]), ["Use the probe skill.", 1]);
+            assert.deepEqual(shown(users()[1]), ["/probe", 1]);
             await idle();
             // Sent while the agent works: the queue shows it as typed, and it's changed when it's handed over.
             await c.req("session.send", { session: key, message_id: "s3", text: "slow 60" });
@@ -1360,8 +1368,55 @@ const tests = {
             await send("s4", "/skill:probe and this");
             await c.wait(() => c.model(key).state?.queue?.messages?.some((m) => m.text === "/skill:probe and this"), 20000);
             await c.wait(() => users().length === 4, 30000);
-            assert.deepEqual(shown(users()[3]), ["and this\n\nUse the probe skill.", 1]);
-            assert.ok(!JSON.stringify(users()).includes("THE WHOLE SKILL"));
+            assert.deepEqual(shown(users()[3]), ["/probe and this", 1]);
+            await idle();
+            assert.deepEqual(got(key), ["fix this\n\nUse the probe skill.", "Use the probe skill.", "slow 60", "and this\n\nUse the probe skill."]);
+            // Read from its file once it's stopped, and searched, the same.
+            await c.req("session.stop", { session: key });
+            const d = viewClient(ctx, "phone");
+            await d.req("session.watch", { session: key });
+            await d.wait(() => d.model(key)?.items?.filter((i) => i.type === "user").length === 5, 20000);
+            assert.deepEqual(d.model(key).items.filter((i) => i.type === "user").slice(1).map((i) => shown(i)[0]), ["/probe fix this", "/probe", "slow 60", "/probe and this"]);
+            let found = [];
+            for (let i = 0; i < 200 && !found.length; i++) {
+                found = (await d.req("sessions.search", { query: "/probe fix" })).results.filter((r) => r.role === "user");
+                if (!found.length) await sleep(50);
+            }
+            assert.match(found[0].text, /^\/probe fix this/);
+            d.close();
+            c.close();
+        },
+    },
+
+    "commands: a new session's are the ones its pi lists once it runs, skills by short names": {
+        setup: { queue: true, skills: true },
+        async run(ctx) {
+            const agent = ctx.env.PI_CODING_AGENT_DIR;
+            const skill = (folder, name) => {
+                mkdirSync(join(folder, name), { recursive: true });
+                writeFileSync(join(folder, name, "SKILL.md"), `---\nname: ${name}\ndescription: The ${name} skill.\n---\n\nbody\n`);
+            };
+            skill(join(agent, "skills"), "probe");
+            skill(join(agent, "skills"), "review");
+            mkdirSync(join(agent, "prompts"), { recursive: true });
+            writeFileSync(join(agent, "prompts/review.md"), "---\ndescription: The review prompt.\n---\n\nReview $ARGUMENTS\n");
+            const c = viewClient(ctx, "mac");
+            const target = newSession(ctx.ws);
+            const before = (await c.req("commands.list", { target })).commands;
+            const named = (name) => before.find((command) => command.name === name);
+            assert.deepEqual(named("probe"), { name: "probe", description: "The probe skill.", kind: "skill" });
+            assert.deepEqual(named("review"), { name: "review", description: "The review prompt.", kind: "prompt" });
+            assert.deepEqual(named("skill:review"), { name: "skill:review", description: "The review skill.", kind: "skill" });
+            assert.ok(!before.some((command) => command.name.startsWith("piton-")), JSON.stringify(before));
+            // Kept, until a skill is added.
+            const at = Date.now();
+            assert.deepEqual((await c.req("commands.list", { target })).commands, before);
+            assert.ok(Date.now() - at < 500, "from the cache");
+            skill(join(agent, "skills"), "added");
+            const now = (await c.req("commands.list", { target })).commands;
+            assert.ok(now.some((command) => command.name === "added"));
+            const key = await settled(c, ctx.ws);
+            assert.deepEqual((await c.req("commands.list", { session: key })).commands, now);
             c.close();
         },
     },

@@ -494,6 +494,12 @@ public actor Connection {
         try decode(try await send(.modelsList(target)), as: ModelList.self)
     }
 
+    /// The commands a prompt box offers after a `/`. Before a session runs, the host looks them up where its sessions run: the
+    /// first list in a project takes a few seconds.
+    public func commands(for place: PromptPlace) async throws -> [PromptCommand] {
+        try decode(try await send(.commandsList(place)), as: CommandList.self).commands
+    }
+
     public func choose(_ session: SessionKey, _ choice: ModelChoice) async throws {
         try await send(.sessionChoose(session, choice))
     }

@@ -30,7 +30,9 @@ every new file.
   (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`; the
   user's flags, whose keys are made from their names, in `flags.rs`.
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
-  from the repository root for model lists, main selections and titles. Keep caching and launches in Rust.
+  from the repository root for model lists, main selections and titles. Keep caching and launches in Rust. A lookup with pi's SDK before a session runs shares
+  `pi/lookup.rs` (running its script, and answers kept until their files change) and `daemon/lookup.rs` (the launch it runs in);
+  `pi/commands.rs`, with its own script, is what a prompt takes after a `/`.
 - **Entry points** expose those domains to one kind of caller and hold no model of their own: `daemon` (the running
   daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol; `apps/pushed.rs` the list and
   state a connection is sent as they change), `agent` (a sandboxed

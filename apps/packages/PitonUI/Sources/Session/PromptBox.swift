@@ -90,6 +90,8 @@ private struct BoxNoteView: View {
 /// it up. iOS keeps the keyboard down until a tap.
 struct PromptBox<Leading: View>: View {
     let store: Store
+    /// Whose box it is: what it offers after a `/` is listed for it.
+    let place: PromptPlace
     let draft: PromptDraft
     let images: DraftImages
     let placeholder: String
@@ -101,7 +103,9 @@ struct PromptBox<Leading: View>: View {
     @State private var saving: Task<Void, Never>?
     @FocusState private var focused: Bool
     /// The text's view, for what it's asked directly.
-    @State private var editor = PromptEditor()
+    @State private var editor: PromptEditor
+    /// What it offers for what's typed.
+    @State private var suggestions: PromptSuggestions
     /// The images selected by keyboard (`prompt.select_images`): while there's one, the keys are the selection's.
     @State private var imageSelection: ImageSelection?
     /// The attached images as fetched, for their thumbnails and the viewer.
@@ -118,10 +122,11 @@ struct PromptBox<Leading: View>: View {
     #endif
 
     init(
-        store: Store, draft: PromptDraft, images: DraftImages, placeholder: String, state: PromptState = .enabled,
-        send: PromptSend, @ViewBuilder leading: @escaping () -> Leading
+        store: Store, place: PromptPlace, draft: PromptDraft, images: DraftImages, placeholder: String,
+        state: PromptState = .enabled, send: PromptSend, @ViewBuilder leading: @escaping () -> Leading
     ) {
         self.store = store
+        self.place = place
         self.draft = draft
         self.images = images
         self.placeholder = placeholder
@@ -129,6 +134,10 @@ struct PromptBox<Leading: View>: View {
         self.send = send
         self.leading = leading
         _library = State(initialValue: ImageLibrary(store: store))
+        let editor = PromptEditor()
+        _editor = State(initialValue: editor)
+        _suggestions = State(
+            initialValue: PromptSuggestions(editor: editor) { try await store.commands(for: place) })
     }
 
     var body: some View {
@@ -155,6 +164,9 @@ struct PromptBox<Leading: View>: View {
         .pitonShape(.m, fill: theme.raised, border: theme.color("prompt.border.color"))
         // Over the conversation's last lines, just above the box: it moves nothing.
         .overlay(alignment: .top) { noteLayer }
+        .onChange(of: place) { _, place in suggestions.list { try await store.commands(for: place) } }
+        // Another text from outside: what was typed of a command may be gone.
+        .onChange(of: draft.text) { suggestions.moved() }
         // Once it's over, the same note can show again.
         .onChange(of: note) { _, now in if now == nil { closedNote = nil } }
         .contentShape(Rectangle())
@@ -253,6 +265,8 @@ struct PromptBox<Leading: View>: View {
             Task { await images.add(files) }
             return true
         }
+        // Outside the box's own shape and gestures, which end at its edge.
+        .modifier(PromptSuggestionsLayer(model: suggestions, active: state == .enabled && focused))
         .onDisappear { saveNow() }
         .modifier(LinksPromptBox(link: link, editor: editor, enabled: state == .enabled))
         #if os(macOS)
@@ -362,9 +376,16 @@ struct PromptBox<Leading: View>: View {
                 submit: { submit(.steer) },
                 attach: { [images] pasted in Task { await images.add(pasted) } },
                 press: { [actions] chord in
-                    switch actions.press(chord) {
+                    if actions.promptSuggestions?.press(chord) == true { return true }
+                    return switch actions.press(chord) {
                     case .passThrough: false
                     case .run, .pending, .cancelled, .off: true
+                    }
+                },
+                caret: { [suggestions] change in
+                    switch change {
+                    case .typed: suggestions.typed()
+                    case .moved: suggestions.moved()
                     }
                 })
         )

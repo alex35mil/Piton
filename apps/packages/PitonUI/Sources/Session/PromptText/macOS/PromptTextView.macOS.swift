@@ -159,6 +159,25 @@
             insertText(PromptRun.attributed(runs, style: style), replacementRange: selectedRange())
         }
 
+        var beforeCaret: String? {
+            let selection = selectedRange()
+            guard let textStorage, selection.length == 0, !hasMarkedText() else { return nil }
+            return PromptRun.plain(
+                PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: selection.location)))
+        }
+
+        func complete(last length: Int, with text: String) {
+            let caret = selectedRange().location
+            guard isEditable, let style, let textStorage, length <= caret else { return }
+            let text = PromptRun.completion(text, before: textStorage, at: caret)
+            // Its own step: what was typed comes back, and what's typed next isn't undone with it.
+            breakUndoCoalescing()
+            insertText(
+                PromptRun.attributed([.text(text)], style: style),
+                replacementRange: NSRange(location: caret - length, length: length))
+            breakUndoCoalescing()
+        }
+
         override func didChangeText() {
             // Text being composed is the input method's to style.
             if !hasMarkedText(), let textStorage { style?.clean(textStorage) }
@@ -172,6 +191,7 @@
             shown = PromptRun.plain(
                 PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: textStorage.length)))
             changed(shown)
+            actions?.caret(.typed)
             showCaret()
         }
 
@@ -181,6 +201,7 @@
         ) {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
             if let style { typingAttributes = style.attributes }
+            if !stillSelecting { actions?.caret(.moved) }
         }
 
         // MARK: Keys the keymap left
