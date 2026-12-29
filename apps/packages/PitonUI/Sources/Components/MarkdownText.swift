@@ -72,6 +72,14 @@ enum MarkdownEmbed {
     case code(MarkdownCode)
     case diagram(MarkdownDiagram)
 
+    /// The language of what a copy of it gives; nil when its fence has none.
+    var language: String? {
+        switch self {
+        case .code(let code): code.language
+        case .diagram: MarkdownDiagram.language
+        }
+    }
+
     /// What a copy of it gives: the code, or the diagram's source.
     var copy: String {
         switch self {
@@ -380,13 +388,14 @@ private struct MarkdownBuilder {
 
     /// A block drawn by its own view, as a paragraph of its own: its character takes the view's room, and a copy gives
     /// `copy` and a newline for it. `text`: what it shows, when that's text; `unfolded`: its height with all of that
-    /// showing.
+    /// showing; `code`: the language of `copy` when that's code, empty without one.
     private mutating func embed(
         _ content: EmbeddedBlock.Content, size: CGSize, unfolded: CGFloat, copy: String, text: String?,
-        context: Context, before: CGFloat
+        code: String? = nil, context: Context, before: CGFloat
     ) {
         var attributes = paragraphAttributes(font: style.body, context: context, before: before)
         attributes[.pitonCopy] = copy + "\n"
+        attributes[.pitonCode] = code
         attributes[.pitonParagraph] = ParagraphDecoration(
             bars: context.bars, line: style.line, lineWidth: style.lineWidth, barWidth: style.barWidth)
         output.append(
@@ -480,7 +489,7 @@ private struct MarkdownBuilder {
         let block = embeds.make(item)
         embed(
             block.content, size: CGSize(width: available, height: block.height), unfolded: block.unfolded,
-            copy: item.copy, text: item.text, context: context, before: before)
+            copy: item.copy, text: item.text, code: item.language ?? "", context: context, before: before)
     }
 
     private mutating func paragraph(

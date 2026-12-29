@@ -427,7 +427,8 @@ defaults:
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), `toggle_message` (⇧⌘D: opens
-  the lowest long message of yours on screen with its code, or folds them when nothing is folded), and `answer_question`
+  the lowest long message of yours on screen with its code, or folds them when nothing is folded), `quote_selection` (⌘':
+  puts the text selected in the conversation in its prompt box as a Markdown quote), and `answer_question`
   (⇥: moves the keys to the question the session asks).
 - **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
   (⇥ and ⇧⇥: out of a text of several lines too), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),

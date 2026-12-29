@@ -155,7 +155,7 @@ struct Driver {
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                     characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
             else { preconditionFailure("NSEvent couldn't make a key event") }
-            // Through the app's queue, as the window server's come: a key the app sends again (`PromptTyping`) goes in front of
+            // Through the app's queue, as the window server's come: a key the app sends again (`PromptBoxLink`) goes in front of
             // the ones waiting there.
             app.postEvent(event, atStart: false)
         }
