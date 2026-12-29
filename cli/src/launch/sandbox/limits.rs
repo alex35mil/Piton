@@ -85,6 +85,7 @@ mod tests {
             network,
             listen,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Lifts::Off,
         }
     }

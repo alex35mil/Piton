@@ -9,8 +9,15 @@ import { describe, it } from "node:test"
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent"
 
 import type { SandboxLimits } from "../extensions/__lib/agent.ts"
-import { type ControlledApp, OpenApps, type Shown, type ShownElement } from "../extensions/app-control/app.ts"
+import {
+    type ControlledApp,
+    OpenApps,
+    type Shown,
+    type ShownElement,
+    visiblePart,
+} from "../extensions/app-control/app.ts"
 import appControl from "../extensions/app-control/index.ts"
+import { PAGE_TOOLS } from "../extensions/app-control/page/open.ts"
 import { scrollDrags, shownOf, SimulatorApp, strokes } from "../extensions/app-control/simulator/app.ts"
 import { profile } from "../extensions/app-control/simulator/containment.ts"
 import {
@@ -37,6 +44,7 @@ const element = (name: string, x: number, y: number, more: Partial<ShownElement[
         bounds: { x, y, width: 40, height: 20 },
         ...more,
     } as ShownElement["target"],
+    visible: visiblePart({ x, y, width: 40, height: 20 }, { width: 400, height: 800 }),
     focused: false,
     selected: false,
     enabled: true,
@@ -59,9 +67,12 @@ class FakeApp implements ControlledApp {
 
     /** Why its elements can't be listed. */
     unlisted: string | undefined
+    /** How far it's scrolled. */
+    origin = { x: 0, y: 0 }
 
     shown = async (): Promise<Shown> => ({
         screen: { width: 400, height: 800 },
+        origin: this.origin,
         listing: this.unlisted
             ? { kind: "unavailable", why: this.unlisted }
             : { kind: "listed", elements: [...this.elements] },
@@ -115,6 +126,36 @@ describe("the tools over an open app", () => {
         assert.deepEqual(app.done, ["press 120,310 ×2 0s"])
         assert.match(pressed.text, /The screen changed[^]*"Saved"/)
         assert.deepEqual((pressed.details as { targets: unknown[] }).targets, [app.elements[0]!.target])
+    })
+
+    it("press an element where it's seen, and keep where it is in what's scrolled", async () => {
+        const app = new FakeApp([element("Save", 100, 1100)])
+        app.origin = { x: 0, y: 1000 }
+        // Its lower half is under something.
+        app.elements[0]!.visible = { x: 100, y: 100, width: 40, height: 10 }
+        const { call } = toolsOver(app)
+        const seen = await call("view_app")
+        assert.match(seen.text, /button "Save" at 100,100 40×10/)
+        const pressed = await call("press_in_app", { target: { ref: refOf(seen.text, "Save") } })
+        const placed = await call("press_in_app", { target: { x: 5, y: 7 } })
+        assert.deepEqual(app.done, ["press 120,105 ×1 0s", "press 5,7 ×1 0s"])
+        const targets = [pressed, placed].map(
+            ({ details }) => (details as { targets: { [key: string]: unknown }[] }).targets[0]!,
+        )
+        assert.deepEqual(targets[0]!.bounds, { x: 100, y: 1100, width: 40, height: 20 })
+        assert.deepEqual(targets[1], { kind: "position", on: "simulator", x: 5, y: 1007 })
+    })
+
+    it("say in words what a call was about and what came of it", async () => {
+        const app = new FakeApp([element("Name", 100, 100, { role: "textbox" })])
+        const { call } = toolsOver(app)
+        const ref = refOf((await call("view_app")).text, "Name")
+        const typed = await call("type_in_app", { text: "Ada", into: { ref } })
+        assert.deepEqual((typed.details as { view: unknown }).view, {
+            type: "words",
+            about: '"Ada" into textbox "Name"',
+            outcome: "nothing changed",
+        })
     })
 
     it("tell a picture's change from none at all, and an app that ended", async () => {
@@ -321,7 +362,7 @@ describe("opening an iOS app", () => {
         }
         assert.equal(registered("linux").size, 0)
         const tools = registered("darwin")
-        assert.deepEqual([...tools.keys()], [OPEN_IOS_APP_TOOL, ...APP_TOOLS])
+        assert.deepEqual([...tools.keys()], [OPEN_IOS_APP_TOOL, ...PAGE_TOOLS, ...APP_TOOLS])
         const open = (params: object) =>
             tools.get(OPEN_IOS_APP_TOOL)!.execute("c", params as never, undefined, undefined, {
                 cwd: os.tmpdir(),

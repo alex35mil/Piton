@@ -149,6 +149,8 @@ export function getMatchValue(tool: string, input: Record<string, unknown>): str
             return input.path as string | undefined
         case "fetch":
             return input.url as string | undefined
+        case "open_page":
+            return input.page as string | undefined
         case "grep":
         case "find":
         case "ls":

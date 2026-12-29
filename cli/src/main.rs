@@ -1,6 +1,7 @@
 mod agent;
 mod app_runs;
 mod apps;
+mod browser;
 mod chat;
 mod code;
 mod commands;

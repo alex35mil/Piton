@@ -8,6 +8,7 @@ import { Type } from "typebox"
 import { APP_RUN_TOOLS, registerAppRunTools } from "../extensions/app-runs/index.ts"
 import { registerChat } from "../extensions/chat/index.ts"
 import { ASK_TOOL, PICK_VARIANT_TOOL } from "../extensions/__lib/form.ts"
+import { PAGE_TOOLS } from "../extensions/app-control/page/open.ts"
 import { OPEN_IOS_APP_TOOL } from "../extensions/app-control/simulator/open.ts"
 import { APP_TOOLS } from "../extensions/app-control/tools.ts"
 import appControl from "../extensions/app-control/index.ts"
@@ -126,6 +127,7 @@ describe("every registered tool's schema", () => {
             SHOW_MOCKUP_TOOL,
             PICK_VARIANT_TOOL,
             OPEN_IOS_APP_TOOL,
+            ...PAGE_TOOLS,
             ...APP_TOOLS,
             ...APP_RUN_TOOLS,
         ])
