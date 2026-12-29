@@ -1306,6 +1306,53 @@ const tests = {
         },
     },
 
+    "a session referenced in a message: the agent gets its address, and a deleted one is found nowhere": {
+        setup: { queue: true },
+        async run(ctx) {
+        const c = viewClient(ctx, "phone");
+        const other = await settled(c, ctx.ws);
+        await c.req("session.rename", { session: other, title: "Fix login" });
+        const key = await settled(c, ctx.ws);
+        const addresses = async (place) => (await c.req("agents.list", place)).agents.map((a) => a.address);
+        const agent = { kind: "session", session: other };
+        const own = { kind: "session", session: key };
+        const listed = (await c.req("agents.list", { session: key })).agents.find((a) => a.address.session === other);
+        assert.deepEqual([listed.name, listed.kind], ["Fix login", "thread"]);
+        assert.ok(!(await addresses({ session: key })).some((a) => a.session === key), "not the box's own");
+        const offered = await addresses({ target: newSession(ctx.ws) });
+        for (const address of [agent, own]) assert.ok(offered.some((a) => a.session === address.session));
+        const chat = offered.find((a) => a.kind === "chat");
+        assert.ok(!(await addresses({ chat: chat.chat })).some((a) => a.chat === chat.chat));
+
+        const reference = { kind: "agent", agent, name: listed.name };
+        const composed = [{ text: "Ask " }, { reference }];
+        const written = `[agent: Fix login, session:${other}]`;
+        const references = [{ written, reference }];
+        const saved = await c.req("draft.save", { draft: "box-agents", target: own, text: composed, at: Date.now() });
+        assert.deepEqual(saved.draft.text, composed);
+        await c.req("session.send", { session: key, message_id: "a-slow", text: "slow 60" });
+        await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
+        await c.req("session.send", { session: key, message_id: "a-queued", text: composed, mode: "follow_up" });
+        const queue = () => c.model(key).state?.queue.messages ?? [];
+        await c.wait(() => queue().length === 1);
+        assert.deepEqual([queue()[0].text, queue()[0].references], [`Ask ${written}`, references]);
+        const opened = await c.req("queue.edit", { session: key, message: queue()[0].id, draft: "box-agents" });
+        assert.deepEqual(opened.draft.text, composed);
+        await c.req("session.send", { session: key, message_id: "a-edit", text: [...composed, { text: " now" }] });
+        const sent = () => c.model(key).items.filter((i) => i.type === "user").map((i) => i.content[0]).at(-1);
+        await c.wait(() => sent()?.text === `Ask ${written} now`, 20000);
+        assert.deepEqual(sent().references, references);
+
+        assert.deepEqual((await c.req("agent.find", { agent })).found.place, { kind: "session" });
+        const stopped = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === other)?.state === "stopped";
+        await c.req("session.stop", { session: other });
+        for (let i = 0; i < 400 && !(await stopped()); i++) await sleep(50);
+        await c.req("session.delete", { session: other });
+        assert.equal((await c.req("agent.find", { agent })).found, null);
+        c.close();
+        },
+    },
+
     async "a session's checkout is browsed: its files, one file, its changes, and a change's diff"(ctx) {
         const c = viewClient(ctx, "phone");
         const key = await settled(c, ctx.ws);

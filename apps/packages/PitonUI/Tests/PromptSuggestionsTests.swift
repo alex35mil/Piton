@@ -25,7 +25,12 @@
                                 PromptCommand(name: "review", kind: .prompt), PromptCommand(name: "task", kind: .skill),
                                 PromptCommand(name: "todo", kind: .skill),
                             ]
-                        }, files: { ["README.md", "src/queue.rs", "src/session/mod.rs"] }))
+                        },
+                        references: { [unowned self] in
+                            ReferenceChoices(
+                                files: ["README.md", "src/queue.rs", "src/session/mod.rs"], agents: agents)
+                        }))
+                var agents: [ListedAgent] = []
 
                 /// The rows it shows, the selected one marked.
                 var rows: [String] {
@@ -103,7 +108,7 @@
             /// Types, and waits for the files that match.
             private func search(_ string: String, _ box: Box, in text: PromptTextView, _ window: KeyWindow) async {
                 await type(string, in: text, window)
-                for _ in 0..<100 where box.suggestions.content == .loading("Searching files…") {
+                for _ in 0..<100 where box.suggestions.content == .loading("Searching…") {
                     try? await Task.sleep(for: .milliseconds(5))
                 }
                 try? await Task.sleep(for: .milliseconds(50))
@@ -127,6 +132,23 @@
                 await search("@mod", box, in: text, window)
                 #expect(await press(.tab, box, window))
                 #expect(box.text.plain == "Fix src/queue.rs src/session/mod.rs ")
+            }
+
+            @Test func anAtListsTheSessionsTooAndPutsTheChosenOnesChip() async throws {
+                let box = Box()
+                box.agents = [
+                    ListedAgent(address: .session(87), kind: .session, name: "#12 Fix login", state: .working),
+                    ListedAgent(address: .chat(4), kind: .parentChat, name: "Offline", state: .stopped),
+                ]
+                let (window, text) = try await showing(box)
+                await search("Ask @", box, in: text, window)
+                #expect(box.rows == ["> #12 Fix login", "README.md", "queue.rs", "mod.rs", "Offline"])
+                await search("login", box, in: text, window)
+                #expect(box.rows == ["> #12 Fix login"])
+                #expect(await press(.return, box, window))
+                let login = Reference.agent(.session(87), name: "#12 Fix login")
+                #expect(box.text == MessageText([.text("Ask "), .reference(login), .text(" ")]))
+                #expect(box.text.plain == "Ask #12 Fix login ")
             }
 
             /// Pressed before the files are ranked, ↩ waits for what was typed, not taking an earlier row nor sending.

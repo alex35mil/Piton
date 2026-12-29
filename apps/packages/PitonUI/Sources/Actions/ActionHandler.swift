@@ -765,11 +765,14 @@ public final class ActionHandler {
         }
     }
 
-    /// The screen of a search's result: its session's, or, when the session list doesn't have it, the conversation's own.
-    private func screen(of result: SearchResult) -> SessionScreen {
+    private func screen(of result: SearchResult) -> SessionScreen { screen(of: result.found, named: "Untitled") }
+
+    /// The screen of a session the daemon found: its own, or, when the session list doesn't have it, its conversation's, called
+    /// `name` when it has no title.
+    private func screen(of result: FoundSession, named name: String) -> SessionScreen {
         let past = { (stopped: StoppedConversation) in
             PastConversation(
-                session: result.session, title: result.title ?? "Untitled", project: result.project, stopped: stopped)
+                session: result.session, title: result.title ?? name, project: result.project, stopped: stopped)
         }
         switch result.place {
         case .session: return .session(result.session)
@@ -1560,35 +1563,70 @@ public final class ActionHandler {
     func references(of session: SessionKey?) -> ReferenceOffer {
         ReferenceOffer(
             canOpen: { [weak self] reference in
-                guard let self, let session else { return false }
-                return canOpen(reference, of: session)
+                self?.canOpen(reference, of: session) ?? false
             },
             open: { [weak self] reference in
-                if let session { self?.open(reference, of: session) }
+                self?.open(reference, of: session)
             },
             actions: { [weak self] in self })
     }
 
-    /// Whether what `reference` points at can be shown: a file, while its session is live, as the explorer's are.
-    private func canOpen(_ reference: Reference, of session: SessionKey) -> Bool {
+    /// Whether what `reference` points at can be shown: a file, while its session is live, as the explorer's are; another
+    /// agent, any time.
+    private func canOpen(_ reference: Reference, of session: SessionKey?) -> Bool {
         switch reference {
-        case .file: store.link == .connected && store.entry(session)?.live != nil
+        case .file: store.link == .connected && session.flatMap { store.entry($0) }?.live != nil
+        case .agent: store.link == .connected
         }
     }
 
     /// Shows what `reference` points at.
-    func open(_ reference: Reference, of session: SessionKey) {
+    func open(_ reference: Reference, of session: SessionKey?) {
         guard canOpen(reference, of: session) else { return }
         show(reference, of: session)
     }
 
-    func show(_ reference: Reference, of session: SessionKey) {
+    func show(_ reference: Reference, of session: SessionKey?) {
         switch reference {
         case .file(let path):
+            guard let session else { return }
             // Over the window as the expanded prompt is, which it would open under.
             closeExpandedPrompt()
             inspect(.file(InspectedFile(path: path, scope: .uncommitted, page: .text)), of: session)
+        case .agent(let agent, let name):
+            if let listed = listedScreen(of: agent) { return bringUp(listed) }
+            let store = store
+            run("Session didn't open") { [weak self] in
+                let found = try await store.find(agent)
+                self?.show(found, named: name)
+            }
         }
+    }
+
+    /// Shows a referenced agent the session list doesn't have, as the daemon `found` it; nil: it was deleted.
+    func show(_ found: FoundSession?, named name: String) {
+        if let found {
+            bringUp(screen(of: found, named: name))
+        } else {
+            reportFailure("Session is gone", message: "“\(name)” was deleted, with its conversation.")
+        }
+    }
+
+    /// The screen of an agent the session list has.
+    private func listedScreen(of agent: AgentAddress) -> SessionScreen? {
+        switch agent {
+        case .chat(let chat): store.chat(chat).map { .chat($0.chat) }
+        case .session(let key): store.entry(key).map { screen(of: $0.key) }
+        }
+    }
+
+    /// Shows `screen` where the user is, with what covers it out of the way: the search view, an expanded prompt, and, in the
+    /// window, the Inspector.
+    private func bringUp(_ screen: SessionScreen) {
+        closeSearch()
+        closeExpandedPrompt()
+        show(screen)
+        if floating == nil { inspector = nil }
     }
 
     /// Opens `subject` of the session in front in the Inspector.

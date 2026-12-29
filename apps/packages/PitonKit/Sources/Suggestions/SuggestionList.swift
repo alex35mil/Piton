@@ -9,7 +9,8 @@ public struct Suggestion: Identifiable, Sendable, Hashable {
         case path(String)
     }
 
-    public let id: String
+    /// What choosing it puts in the text, in place of what's typed.
+    public let completion: MessageText
     public let title: String
     public let detail: Detail?
     /// What it is, in a word.
@@ -17,8 +18,12 @@ public struct Suggestion: Identifiable, Sendable, Hashable {
     /// The title's characters the typed text matched.
     public let matched: [String.Index]
 
-    public init(id: String, title: String, detail: Detail? = nil, kind: String, matched: [String.Index] = []) {
-        self.id = id
+    public var id: MessageText { completion }
+
+    public init(
+        completion: MessageText, title: String, detail: Detail? = nil, kind: String, matched: [String.Index] = []
+    ) {
+        self.completion = completion
         self.title = title
         self.detail = detail
         self.kind = kind

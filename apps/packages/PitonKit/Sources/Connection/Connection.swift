@@ -685,6 +685,14 @@ public actor Connection {
         try decode(try await send(.filesList(place)), as: FileListing.self)
     }
 
+    public func agents(for place: PromptPlace) async throws -> [ListedAgent] {
+        try decode(try await send(.agentsList(place)), as: AgentList.self).agents
+    }
+
+    public func find(_ agent: AgentAddress) async throws -> FoundSession? {
+        try decode(try await send(.agentFind(agent)), as: FoundAgent.self).found
+    }
+
     public func file(_ session: SessionKey, path: String, preview: Bool) async throws -> FileContent<HighlightedCode> {
         try decode(
             try await send(.sessionFile(session, path: path, preview: preview)),
