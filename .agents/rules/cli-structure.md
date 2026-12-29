@@ -70,6 +70,9 @@ every new file.
   tables), `agent/previews.rs` (`preview_show`), `apps/previews.rs`. The user's comments on it: `previews/comments.rs` (their states and
   limits, and the message an agent gets), `daemon/preview_comments.rs` (keeping, sending, and taking them back), `state/preview_comments.rs`
   (the table); what a comment points at is `target.rs`, a concept of its own.
+  Where a workflow entity's work stands, and the Phase the user sees: `relations/stage.rs` (the stage, its events, the Phase),
+  `project/shipped.rs` (what a branch would ship, to tell a later change), `daemon/stages.rs` (moving it), `agent/relations.rs`
+  (the workflow tools' request).
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`
