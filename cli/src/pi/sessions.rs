@@ -273,8 +273,7 @@ fn first_line(content: &Value) -> Option<String> {
             .join("\n"),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => return None,
     };
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let line = MessageText::read(line).shown();
+    let line = MessageText::read(&text).first_line()?;
     Some(match line.chars().count() > 80 {
         true => format!("{}…", line.chars().take(79).collect::<String>()),
         false => line,

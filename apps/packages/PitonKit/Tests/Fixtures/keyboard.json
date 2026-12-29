@@ -112,6 +112,7 @@
     "new_session_prompt.change_runtime",
     "prompt.attach_images",
     "prompt.select_images",
+    "prompt.open_paste",
     "prompt.send_or_steer",
     "prompt.send_or_follow_up",
     "prompt.insert_newline",
@@ -503,6 +504,10 @@
     "prompt.select_images": {
       "context": "prompt",
       "description": "Selects the prompt box's images, to move over and delete."
+    },
+    "prompt.open_paste": {
+      "context": "prompt",
+      "description": "Shows the long pasted text closest to the prompt box's caret, to read it or put it in the box as text."
     },
     "prompt.send_or_steer": {
       "context": "prompt",

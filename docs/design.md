@@ -693,8 +693,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   A message sent from a session's box ends its draft; a session's draft goes with it.
 - **References** (`session/message_text.rs`): a message as the user composes it is `MessageText`, a list of parts, each
   `{text}` or `{reference}`, so a reference is always saved, synced, and sent with the text around it. A reference is a sum type by
-  `kind`: `{kind: "file", path}`, a file by its path from the checkout's top folder, or `{kind: "agent", agent, name}`, another agent
-  of the project, `agent` its chat or session (`{kind: "session", session}`) and `name` what it was called when it was chosen. Drafts have it, and so do the requests that send a
+  `kind`: `{kind: "file", path}`, a file by its path from the checkout's top folder; `{kind: "agent", agent, name}`, another agent
+  of the project, `agent` its chat or session (`{kind: "session", session}`) and `name` what it was called when it was chosen; or `{kind: "paste", text}`, a long pasted text (below). Drafts have it, and so do the requests that send a
   message. pi takes and keeps only text, so where a message goes to pi the daemon writes each reference into it: `[file:
   cli/src/main.rs]`, as pi.nvim does, which the pi package's `file-references` rule explains to agents, and
   `[agent: #12 Fix login, session:87]`, with the address that `send_message` and `read_conversation` take, which the messages extension's note
@@ -703,6 +703,17 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   message is opened for editing, and for a user's message item and a queue entry, whose `references: [{written, reference}]` say what in
   their text is one. The apps never know how one is written. A path's own brackets may nest (`app/[id]/page.tsx`); pi.nvim's references to
   lines (`, line: 3`) stay text.
+- **Pastes** are written as a fenced block on lines of its own, a line break added where the text around one has none. The fence is longer than any run of
+  backticks in the text, so nothing in it ends the block, and the text stays exactly as pasted. The info string's last word is
+  `pasted`, which tells the block from one the user typed: `rust pasted` for code in a language the core knows, `pasted` for other
+  code, `text pasted` for the rest. What's inside, a file reference or another pasted block, is the paste's own. A draft's size
+  limit counts it as written.
+  - **Code or text** (`code/detect.rs`): the daemon adds `content` to the reference, `{kind: "text"}` or `{kind: "code", language?}`; an
+    app never says it. It's a guess for the block's look, and never changes the text. JSON is parsed whole. Otherwise the first 8 KB
+    are parsed with the highlighter's grammars, and the language with the least in errors wins, if it has declarations, calls,
+    and blocks. Lines of plain words make it text first, since prose about code can parse. YAML goes by its lines, and Markdown is text.
+  - **After a prompt template's name** pi splits a message into arguments, which would lose the paste's line breaks. The pi
+    package's `template-pastes` extension quotes each pasted block right before that, so it arrives whole.
 - **Images** (`session/attachments.rs`): a draft's `images` are `[{id, mime_type, size}]` in order, each a file in
   the state folder's `attachments/<draft key>/<id>` (owner-only). `draft.attach {draft, image, target, mime_type,
   data, at}` adds one (base64; PNG, JPEG, GIF, or WebP, what pi takes; at most 20 MB and 10 per draft, refused typed
@@ -1996,6 +2007,14 @@ sends. While it shows its keys come before the keymap's (`ActionHandler.promptSu
   got ("Fix login", then "Use the task skill."), in the view, the search index, and what agents read of a conversation
   (`session/skill_request.rs`; `pi/tests/fixtures/skill-requests.json` has the cases it and the extension share).
 
+**Long pastes:** a text over 10 lines or 1,000 characters, as in pi's own editor, pasted or dropped into the box, is a chip that says how long it
+is (`Paste`, "Pasted 42 lines"). A click, a tap, or Open Paste (⇧⌘E: the paste closest to the caret) shows the text in the window's dialog, where
+↩ or Edit as Text puts it in the box in the chip's place, one step to undo.
+
+- **In the conversation** a paste is a block between the texts around it (`MarkdownCode`): code as any code block, and other text in the
+  same panel, headed "text", with its long lines wrapped. Both fold over 12 lines. Find and the searches match its text; a title made from the
+  message has the chip's text. Until the daemon has a message, its pastes show as text.
+
 **Files and sessions in the prompt:** an `@` that starts a word lists the checkout's files and the project's other agents the same way, wherever it is in the message (`ReferenceQuery`):
 at its start, or after a space, a line break, or an opening bracket or quote, so an address doesn't. They're found by name and path as in the explorer
 (`FileSearch`), and agents by name, tracker item, and worker, all ranked together, best match first and an agent before a file that matches as
@@ -2020,7 +2039,7 @@ on iOS, both TextKit 2). It keeps its caret, selection, and scroll position whil
 follows it. After any change the caret is in view, also once the box has grown for the new text, until the user scrolls. A
 text from outside (another device's, a queued message opened, the box emptied as it's sent) replaces everything, with the caret
 at its end and a new undo history. Its text is a `MessageText`, and a reference in it is a chip: one character that shows a symbol and
-a label. Other apps' pastes get what it points at, a file's path or an agent's name; a copy pasted into a prompt box is a chip again.
+a label. Other apps' pastes get what it points at, a file's path, an agent's name, or a paste's text; a copy pasted into a prompt box is a chip again.
 On iOS it edits attributed text, since the keyboard's paste suggestion offers an image only to a view that does, with the
 formatting commands off; everything typed, pasted, or dropped is kept plain.
 

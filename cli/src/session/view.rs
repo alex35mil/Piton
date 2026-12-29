@@ -843,9 +843,8 @@ impl View {
         self.session_name.clone().or_else(|| {
             self.items.iter().find_map(|item| match item {
                 Item::User { content, .. } => {
-                    let text = text_of(content);
-                    let line = text.lines().find(|l| !l.trim().is_empty())?.trim();
-                    Some(shorten(&MessageText::read(line).shown(), 80))
+                    let line = MessageText::read(&text_of(content)).first_line()?;
+                    Some(shorten(&line, 80))
                 }
                 Item::Assistant { .. }
                 | Item::Tool { .. }

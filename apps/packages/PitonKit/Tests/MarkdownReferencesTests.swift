@@ -37,6 +37,31 @@ private func runs(_ block: MarkdownBlock?) -> [String] {
     #expect(shown.count(where: { $0.hasPrefix("<") }) == 1, "the same path typed is text")
 }
 
+/// A paste is a block between the texts around it, and all in it is its own: Markdown, a reference the message has too.
+@Test func aPasteIsABlockOfItsOwn() {
+    let text = "# not a title\r\n\(written.written)\r\n```\r\n"
+    let block = "````text pasted\n\(text)\n````"
+    func document(_ content: Paste.Content?) -> MarkdownDocument {
+        let paste = WrittenReference(written: block, reference: .paste(Paste(text: text, content: content)))
+        return MarkdownDocument(
+            "- in \(written.written):\n\(block)\n**thanks**", references: [written, paste])
+    }
+    let shown = "# not a title\n\(written.written)\n```"
+    let blocks = document(.text).blocks
+    #expect(blocks.count == 3)
+    #expect(blocks[1] == .code(MarkdownCode(language: nil, code: shown, closed: true, kind: .text)))
+    #expect(runs(blocks[2]) == ["thanks"])
+    guard case .list(let list) = blocks[0] else { return #expect(Bool(false)) }
+    let item = runs(list.items.first?.blocks.first)
+    #expect(item.contains("<__auth__/login.rs|\(written.written)>"))
+    #expect(
+        document(.code(language: "rust")).blocks[1] == .code(MarkdownCode(language: "rust", code: shown, closed: true)))
+    #expect(document(.code(language: nil)).blocks[1] == .code(MarkdownCode(language: nil, code: shown, closed: true)))
+
+    let pending = MarkdownDocument(MessageText([.text("see"), .reference(.paste(Paste(text: text))), .text("ok")]))
+    #expect(pending.blocks.count == 3 && pending.blocks[1] == blocks[1])
+}
+
 /// The same place in two texts can stand for two references.
 @Test func anotherReferenceIsNotTheOneBefore() {
     let other = WrittenReference(written: "[file: b/c.rs]", reference: .file(path: "b/c.rs"))

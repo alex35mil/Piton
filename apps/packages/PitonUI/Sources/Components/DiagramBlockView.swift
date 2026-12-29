@@ -124,11 +124,12 @@ final class DiagramBlockView: PlatformView, EmbeddedBlockView {
     /// A diagram block's height on `page`: its header, the divider, and the diagram with room above and below, or its
     /// source's lines as a code block's.
     static func height(
-        _ diagram: MarkdownDiagram, drawn: MermaidDiagram, page: MarkdownDiagram.Page, look: CodeBlockLook
+        _ diagram: MarkdownDiagram, drawn: MermaidDiagram, page: MarkdownDiagram.Page, width: CGFloat,
+        look: CodeBlockLook
     ) -> CGFloat {
         switch page {
         case .drawing: look.height(page: drawn.size.height + look.pad * 2)
-        case .source: look.height(source(diagram))
+        case .source: look.height(source(diagram), width: width)
         }
     }
 

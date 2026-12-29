@@ -444,6 +444,7 @@ defaults:
 - **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's
   overview), `change_model` and `change_thinking` (no key: the
   model control straight in Main's model or thinking list), `attach_images` (⇧⌘U), `select_images` (⇧⌘I),
+  `open_paste` (⇧⌘E: shows the long pasted text closest to the caret, to read it or put it in the box as text),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
   works), `insert_newline` (⇧↩), `toggle_full_window` (⇧⌘↩: opens the box over the whole window for a long draft, or puts it back; Esc and ⌘W
   put it back too), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while

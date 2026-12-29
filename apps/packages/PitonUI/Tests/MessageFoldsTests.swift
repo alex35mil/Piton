@@ -97,7 +97,7 @@
             #expect(
                 layout.height
                     > CodeBlockLook.cached(theme: Self.style.theme, typography: Self.style.typography)
-                    .height(MarkdownCode(language: "sh", code: Self.lines(60, "code"), closed: true)))
+                    .height(MarkdownCode(language: "sh", code: Self.lines(60, "code"), closed: true), width: 600))
         }
 
         /// Long code folds on its own; opening it doesn't fold the message around it, and folding it again gives back the
@@ -118,6 +118,28 @@
             #expect(again.height == folded.height && again.folds.first?.isLong == false)
             #expect(try Self.user(2, "\(Self.fenced(CodeFold.most))").messages.count == 1)
             #expect(layouts.layout(try Self.user(2, Self.fenced(CodeFold.most)), width: 600).folds.isEmpty)
+        }
+
+        /// A pasted text folds as code does, its long lines wrapped: its block is as tall as what it draws.
+        @Test func aPastedTextWrapsAndFolds() throws {
+            let look = CodeBlockLook.cached(theme: Self.style.theme, typography: Self.style.typography)
+            let words = String(repeating: "some words that wrap ", count: 20)
+            let code = MarkdownCode(Paste(text: (1...14).map { "\($0) \(words)" }.joined(separator: "\r\n")))
+            #expect(code.kind == .text && code.lineCount == 14 && CodeFold.isLong(code))
+            let whole = look.height(code, width: 500)
+            #expect(
+                whole > look.height(code, width: 900)
+                    && whole > look.height(code, width: 500, fold: .init(isOpen: false, toggle: {})) * 3)
+            let view = CodeBlockView(code: code, look: look, highlighter: CodeHighlighter(store))
+            view.frame = CGRect(x: 0, y: 0, width: 500, height: whole)
+            view.layoutSubtreeIfNeeded()
+            let text = try #require(view.markedText)
+            #expect(text.string.contains("14 some words"))
+            #expect(abs(text.frame.height - look.page(in: view.bounds).height) <= 1)
+            #expect(text.frame.width < 500)
+            view.frame.size = CGSize(width: 900, height: look.height(code, width: 900))
+            view.layoutSubtreeIfNeeded()
+            #expect(abs(text.frame.height - look.page(in: view.bounds).height) <= 1, "at another width too")
         }
 
         /// Opening code in a folded message opens the message: past its cut, nothing more would show.

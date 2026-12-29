@@ -8,7 +8,10 @@ use std::{borrow::Cow, ops::Range, sync::LazyLock};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::messages::{Recipient, agents::AgentName};
+use crate::{
+    code::{self, Detected, Language},
+    messages::{Recipient, agents::AgentName},
+};
 
 /// Something the user points the agent at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +21,77 @@ pub enum Reference {
     File { path: FilePath },
     /// Another agent of the project, a session or a chat, by the name it had when the user chose it.
     Agent { agent: Recipient, name: AgentName },
+    /// A long text they pasted, which the agent gets whole.
+    Paste(Paste),
+}
+
+/// A pasted text, exactly as it was, and what it's taken for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "PastedText")]
+pub struct Paste {
+    text: String,
+    /// Follows from the text: a request's own is never read.
+    content: Detected,
+}
+
+#[derive(Deserialize)]
+struct PastedText {
+    text: String,
+}
+
+impl From<PastedText> for Paste {
+    fn from(PastedText { text }: PastedText) -> Self {
+        Paste {
+            content: code::detect(&text),
+            text,
+        }
+    }
+}
+
+/// The last word of a pasted block's info string, which tells it from a block the user typed.
+const PASTED: &str = "pasted";
+/// The word before it for text that isn't code. Code has its language there, or nothing.
+const TEXT: &str = "text";
+
+impl Paste {
+    /// A fenced block, its fence longer than any run of backticks in the text, so nothing in it ends the block.
+    /// `pi/extensions/template-pastes` finds it too: `pi/tests/fixtures/pasted-blocks.json` has the cases both check.
+    fn written(&self) -> String {
+        let fence = "`".repeat(longest_run(&self.text).max(2) + 1);
+        let info = match self.content {
+            Detected::Text => format!("{TEXT} {PASTED}"),
+            Detected::Code {
+                language: Some(language),
+            } => format!("{} {PASTED}", language.name()),
+            Detected::Code { language: None } => PASTED.to_string(),
+        };
+        format!("{fence}{info}\n{}\n{fence}", self.text)
+    }
+
+    /// How long it is: its lines, or its characters when it has few of those. The apps' `Paste.label` is the same.
+    fn label(&self) -> String {
+        match self.text.lines().count() {
+            lines if lines > 10 => format!("Pasted {} lines", grouped(lines)),
+            _ => format!("Pasted {} characters", grouped(self.text.chars().count())),
+        }
+    }
+}
+
+fn longest_run(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
+/// `number` with commas between its thousands.
+fn grouped(number: usize) -> String {
+    let digits = number.to_string();
+    let mut result = String::new();
+    for (at, digit) in digits.char_indices() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            result.push(',');
+        }
+        result.push(digit);
+    }
+    result
 }
 
 /// A path that fits on one line.
@@ -53,11 +127,20 @@ impl Reference {
         match self {
             Reference::File { path } => format!("{FILE}{}]", path.0),
             Reference::Agent { agent, name } => format!("{AGENT}{}, {}]", name.as_str(), agent.text()),
+            Reference::Paste(paste) => paste.written(),
         }
     }
 
-    /// What its chip shows: a file's folder and name, or an agent's name, cut when it's long. The apps' `Reference.label` is
-    /// the same.
+    /// Whether it's written on lines of its own.
+    fn place(&self) -> Place {
+        match self {
+            Reference::File { .. } | Reference::Agent { .. } => Place::Inline,
+            Reference::Paste(_) => Place::Block,
+        }
+    }
+
+    /// What its chip shows: a file's folder and name, an agent's name, cut when it's long, or how long a paste is. The apps'
+    /// `Reference.label` is the same.
     pub fn label(&self) -> Cow<'_, str> {
         match self {
             Reference::File { path } => match path.0.rmatch_indices('/').nth(1) {
@@ -68,16 +151,35 @@ impl Reference {
                 Some((at, _)) => Cow::Owned(format!("{}…", name.as_str()[..at].trim_end())),
                 None => Cow::Borrowed(name.as_str()),
             },
+            Reference::Paste(paste) => Cow::Owned(paste.label()),
         }
     }
 
-    /// All of what it points at, in words: a file's whole path, an agent's whole name.
+    /// What a sent message shows for it: a file's or an agent's chip, and a paste's text.
+    pub fn in_conversation(&self) -> Cow<'_, str> {
+        match self {
+            Reference::File { .. } | Reference::Agent { .. } => self.label(),
+            Reference::Paste(paste) => Cow::Borrowed(&paste.text),
+        }
+    }
+
+    /// All of what it points at, in words: a file's whole path, an agent's whole name, a paste's text.
     pub fn target(&self) -> &str {
         match self {
             Reference::File { path } => &path.0,
             Reference::Agent { name, .. } => name.as_str(),
+            Reference::Paste(paste) => &paste.text,
         }
     }
+}
+
+/// Where a reference is in the text the agent gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Among the words around it.
+    Inline,
+    /// On lines of its own.
+    Block,
 }
 
 /// The most characters of an agent's name a chip shows: a title can be longer than a phone's prompt box.
@@ -123,7 +225,7 @@ impl MessageText {
         vec![Part::Text(text.into())].into()
     }
 
-    /// The message whose [`written`](Self::written) text is `text`.
+    /// The message whose [`written`](Self::written) text is `text`: with the line breaks around a paste it had to be given.
     pub fn read(text: &str) -> Self {
         let mut message = MessageText::default();
         let mut end = 0;
@@ -146,20 +248,42 @@ impl MessageText {
 
     /// The text the agent gets.
     pub fn written(&self) -> String {
-        self.with(|reference| reference.written())
+        let mut written = String::new();
+        let mut before = Place::Inline;
+        for part in &self.0 {
+            let (text, place) = match part {
+                Part::Text(text) => (text.clone(), Place::Inline),
+                Part::Reference(reference) => (reference.written(), reference.place()),
+            };
+            let apart = written.is_empty() || written.ends_with('\n') || text.starts_with(['\n', '\r']);
+            match (before, place) {
+                (Place::Inline, Place::Inline) => {}
+                (Place::Block, _) | (_, Place::Block) if apart => {}
+                (Place::Block, _) | (_, Place::Block) => written.push('\n'),
+            }
+            written.push_str(&text);
+            before = place;
+        }
+        written
     }
 
-    /// The text as a line of a list shows it: each reference by its label.
+    /// The first line with something in it, as a list shows it: each reference by its label.
+    pub fn first_line(&self) -> Option<String> {
+        let shown = self.shown();
+        shown
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(str::to_string)
+    }
+
+    /// The text with each reference by its label.
     pub fn shown(&self) -> String {
-        self.with(|reference| reference.label().to_string())
-    }
-
-    fn with(&self, reference: impl Fn(&Reference) -> String) -> String {
         self.0
             .iter()
             .map(|part| match part {
                 Part::Text(text) => text.clone(),
-                Part::Reference(r) => reference(r),
+                Part::Reference(reference) => reference.label().into_owned(),
             })
             .collect()
     }
@@ -199,8 +323,71 @@ pub fn written_in(text: &str) -> Vec<WrittenReference> {
     references
 }
 
-/// Every reference in `text`, in order.
+/// Every reference in `text`, in order. What's inside a paste is the paste's own text.
 fn find(text: &str) -> Vec<(Range<usize>, Reference)> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    let within = |range: Range<usize>| {
+        find_inline(&text[range.clone()])
+            .into_iter()
+            .map(move |(at, reference)| (at.start + range.start..at.end + range.start, reference))
+    };
+    while let Some((range, paste)) = find_paste(text, from) {
+        found.extend(within(from..range.start));
+        from = range.end;
+        found.push((range, Reference::Paste(paste)));
+    }
+    found.extend(within(from..text.len()));
+    found
+}
+
+/// The first pasted block in `text` from `from` on. It starts a line, or follows a space: the `/task` it was sent with is put
+/// back before it.
+fn find_paste(text: &str, mut from: usize) -> Option<(Range<usize>, Paste)> {
+    while let Some(at) = text[from..].find("```") {
+        let start = from + at;
+        let fence = &text[start..start + text[start..].bytes().take_while(|b| *b == b'`').count()];
+        from = start + fence.len();
+        if !(start == 0 || text[..start].ends_with(['\n', ' '])) {
+            continue;
+        }
+        let (info, _) = text[from..].split_once('\n')?;
+        let Some(content) = pasted(info) else { continue };
+        let inside = from + info.len() + 1;
+        let closing = format!("\n{fence}");
+        let Some(end) = text[inside..]
+            .match_indices(&closing)
+            .map(|(at, _)| inside + at)
+            .find(|at| {
+                let rest = &text[at + closing.len()..];
+                rest.lines().next().is_none_or(|line| line.trim().is_empty())
+            })
+        else {
+            continue;
+        };
+        let paste = Paste {
+            text: text[inside..end].to_string(),
+            content,
+        };
+        return Some((start..end + closing.len(), paste));
+    }
+    None
+}
+
+/// What a pasted block's info string says it is; `None` for another block's.
+fn pasted(info: &str) -> Option<Detected> {
+    match info.split(' ').collect::<Vec<_>>()[..] {
+        [PASTED] => Some(Detected::Code { language: None }),
+        [TEXT, PASTED] => Some(Detected::Text),
+        [name, PASTED] => Some(Detected::Code {
+            language: Some(Language::from_name(name)?),
+        }),
+        _ => None,
+    }
+}
+
+/// Every reference among the words of `text`, in order.
+fn find_inline(text: &str) -> Vec<(Range<usize>, Reference)> {
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(at) = text[from..].find('[') {
@@ -308,6 +495,119 @@ mod tests {
             let message = MessageText::from(parts);
             assert_eq!(message.written(), written);
             assert_eq!(MessageText::read(written), message);
+        }
+    }
+
+    fn paste(text: &str) -> Part {
+        serde_json::from_value(json!({"reference": {"kind": "paste", "text": text}})).unwrap()
+    }
+
+    #[test]
+    fn a_paste_is_a_block_that_nothing_in_it_ends() {
+        let rust = "fn a() {\n    b();\n}";
+        for (text, written) in [
+            (rust, format!("```rust pasted\n{rust}\n```")),
+            ("some words\n", "```text pasted\nsome words\n\n```".to_string()),
+            (
+                "Use this fence of ticks:\n````\nx\n````\r\n",
+                "`````text pasted\nUse this fence of ticks:\n````\nx\n````\r\n\n`````".to_string(),
+            ),
+            (
+                "words, [file: a.rs], [agent: Fix login, session:87], and a paste of its own:\n```text pasted\nx\n```",
+                "````text pasted\nwords, [file: a.rs], [agent: Fix login, session:87], and a paste of its own:\n```text pasted\nx\n```\n````"
+                    .to_string(),
+            ),
+        ] {
+            let message = MessageText::from(vec![paste(text)]);
+            assert_eq!(message.written(), written);
+            assert_eq!(MessageText::read(&written), message, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_paste_is_on_lines_of_its_own() {
+        let message = MessageText::from(vec![
+            text("Fix "),
+            file("a.rs"),
+            paste("one two"),
+            paste("three four"),
+            text("now"),
+        ]);
+        let written = "Fix [file: a.rs]\n```text pasted\none two\n```\n```text pasted\nthree four\n```\nnow";
+        assert_eq!(message.written(), written);
+        let read = MessageText::read(written);
+        assert_eq!(read.written(), written, "no more line breaks the next time");
+        assert_eq!(
+            read,
+            vec![
+                text("Fix "),
+                file("a.rs"),
+                text("\n"),
+                paste("one two"),
+                text("\n"),
+                paste("three four"),
+                text("\nnow")
+            ]
+            .into()
+        );
+    }
+
+    #[test]
+    fn a_block_the_user_typed_stays_text() {
+        for written in [
+            "```rust\nfn a() {}\n```",
+            "```text pasted\nnever closed",
+            "```nothing pasted\nx\n```",
+            "a```text pasted\nx\n```",
+            "```text pasted",
+        ] {
+            assert_eq!(MessageText::read(written), MessageText::plain(written), "{written}");
+        }
+        let skill = MessageText::read("/task ```text pasted\nx\n```");
+        assert_eq!(skill, vec![text("/task "), paste("x")].into());
+    }
+
+    #[test]
+    fn a_paste_says_how_long_it_is() {
+        for (text, label) in [
+            ("a\n".repeat(11), "Pasted 11 lines"),
+            ("a\r\n".repeat(1_200), "Pasted 1,200 lines"),
+            ("é".repeat(1_001), "Pasted 1,001 characters"),
+        ] {
+            let message = MessageText::from(vec![Part::Text("See ".into()), paste(&text)]);
+            assert_eq!(message.shown(), format!("See {label}"));
+        }
+        let message = MessageText::from(vec![paste(&"a\n".repeat(11)), text("\nwhy?")]);
+        assert_eq!(message.first_line().as_deref(), Some("Pasted 11 lines"));
+    }
+
+    #[test]
+    fn the_core_says_what_a_paste_is() {
+        let sent = json!([{"reference": {"kind": "paste", "text": "{\"a\": 1}", "content": {"kind": "text"}}}]);
+        let kept = json!([{"reference": {"kind": "paste", "text": "{\"a\": 1}", "content": {"kind": "code", "language": "json"}}}]);
+        let message: MessageText = serde_json::from_value(sent).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), kept);
+    }
+
+    #[derive(Deserialize)]
+    struct PastedCase {
+        text: String,
+        pastes: Vec<String>,
+    }
+
+    #[test]
+    fn finds_the_blocks_the_pi_package_finds() {
+        let cases: Vec<PastedCase> =
+            serde_json::from_str(include_str!("../../../pi/tests/fixtures/pasted-blocks.json")).unwrap();
+        for PastedCase { text, pastes } in cases {
+            let found: Vec<String> = find(&text)
+                .into_iter()
+                .filter_map(|(range, reference)| match reference {
+                    Reference::Paste(_) => Some(text[range].to_string()),
+                    Reference::File { .. } | Reference::Agent { .. } => None,
+                })
+                .collect();
+            assert_eq!(found, pastes, "{text}");
         }
     }
 
