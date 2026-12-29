@@ -1230,8 +1230,8 @@ threads are no one's parent.
     - **From pi's files, always,** whether the other agent runs or not, so it's the same in any state. A message shows
       once pi has written it: the reply being written, and a first prompt with no reply yet, don't.
     - **What the user and that agent said:** the messages Find and search cover, as written, a chat's without their
-      stamps, and a skill's by its command (`/skill:<name> <arguments>`) instead of the text pi put in its place. No tool
-      calls, output, thinking, summaries, or messages between agents. A chat is one conversation across its chain, read
+      stamps. A skill's command reads as the `skill-commands` extension sent it ("Use the task skill."); where pi put the
+      skill's whole text in its place, without that extension, it reads as `/skill:<name> <arguments>`. No tool calls, output, thinking, summaries, or messages between agents. A chat is one conversation across its chain, read
       a file at a time from the newest, only as far as needed.
     - **A message is named by its time,** the same wherever it's read from (item ids change each time pi starts).
       `before` takes one, or any date, and messages of one time are never split between pages.

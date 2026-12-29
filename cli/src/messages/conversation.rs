@@ -66,7 +66,9 @@ impl Spoken {
     }
 }
 
-/// What pi puts in place of `/skill:<name> <arguments>`: the skill's whole text, then the arguments.
+/// What pi itself puts in place of `/skill:<name> <arguments>`: the skill's whole text, then the arguments. It's in
+/// conversations from before the `skill-commands` extension, which sends a line naming the skill instead, and from pi run
+/// without it.
 static SKILL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^<skill name="([^"]+)" location="[^"]+">\n(?s:.*?)\n</skill>(?:\n\n((?s:.+)))?$"#)
         .expect("the skill block's pattern")
