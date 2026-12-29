@@ -52,6 +52,11 @@
             }
             #expect(try label(.needsInput, .planning) == "Needs input")
             #expect(try label(.stopping, .implementing) == "Stopping")
+            #expect(try label(.idle, .blocked) == "Blocked")
+            for (stage, word) in [("blocked", "Blocked"), ("ready", "Stopped")] {
+                let stopped = try sessionEntry(["state": .string("stopped"), "stage": .string(stage)])
+                #expect(StatusLabels.builtIn.word(stopped) == word)
+            }
             #expect(try label(.working, nil) == "Working")
             #expect(try label(.idle, nil) == "Idle")
         }

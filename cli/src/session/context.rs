@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use super::{SessionStatus, limits::WindowNow};
-use crate::relations::{ShownStage, stage::Stage};
+use crate::relations::{BlockedBy, SessionWork, ShownStage};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct SessionContext {
@@ -48,6 +48,9 @@ pub struct Work {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CurrentItem {
     pub item: WorkItem,
+    /// The open blockers it waits for, while it's being planned or done.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocked_by: Vec<BlockedBy>,
     /// The published plan's page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
@@ -329,7 +332,7 @@ pub enum During {
 pub struct Facts {
     pub work: Option<Work>,
     /// Where the work stands; none for a session with no workflow entity.
-    pub stage: Option<Stage>,
+    pub session_work: Option<SessionWork>,
     pub diff: Option<crate::project::diff::Diff>,
     pub checked_at: Option<u64>,
     pub problems: Vec<Problem>,
@@ -351,7 +354,11 @@ impl Parts {
     pub fn context(&self) -> SessionContext {
         let mut work = self.facts.work.clone();
         if let Some(current) = work.as_mut().and_then(|work| work.current.as_mut()) {
-            current.item.stage = self.facts.stage.as_ref().and_then(|stage| stage.shown(self.status));
+            current.item.stage = self
+                .facts
+                .session_work
+                .as_ref()
+                .and_then(|work| work.shown(self.status));
         }
         SessionContext {
             work,
@@ -369,11 +376,12 @@ impl Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::relations::stage::Stage;
 
     /// The current item shows the work's stage, by whether the agent runs; work with no stage shows none.
     #[test]
     fn the_current_item_shows_its_stage() {
-        let shown = |stage, status| {
+        let shown = |stage: Option<Stage>, status| {
             let parts = Parts {
                 facts: Facts {
                     work: Some(Work {
@@ -385,6 +393,7 @@ mod tests {
                                 status: None,
                                 stage: None,
                             },
+                            blocked_by: Vec::new(),
                             plan: None,
                             pull_request: None,
                             children: Vec::new(),
@@ -392,7 +401,7 @@ mod tests {
                         branch: None,
                         history: None,
                     }),
-                    stage,
+                    session_work: stage.map(|stage| SessionWork { stage, blocked: false }),
                     ..Facts::default()
                 },
                 status: Some(status),

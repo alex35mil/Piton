@@ -4,7 +4,7 @@ import SwiftUI
 /// The session's widgets, one view each. Each takes its slice of the session's context and whether it's extended;
 /// `SessionWidgetsView` orders them and hides the ones with nothing to show.
 
-/// The current item and its inline PR, then the branch, Tasks and finally History. Extended adds the plan,
+/// The current item, what blocks it, and its inline PR, then the branch, Tasks and finally History. Extended adds the plan,
 /// checks and the rows under each summary.
 struct WorkWidget: View {
     let work: SessionContext.Work
@@ -64,6 +64,15 @@ struct WorkWidget: View {
         if let stage = current.item.stage {
             PitonWidgetDivider()
             PitonWidgetRow("Stage", symbol: .work(.stage)) { PitonChip(labels.word(stage)) }
+        }
+        if !current.blockedBy.isEmpty {
+            PitonWidgetDivider()
+            PitonWidgetRow("Blocked by", symbol: .work(.blocked))
+            ForEach(Array(current.blockedBy.enumerated()), id: \.offset) { _, blocker in
+                PitonWidgetRow(
+                    blocker.reference ?? blocker.title, detail: blocker.reference == nil ? nil : blocker.title,
+                    link: blocker.url, indent: true)
+            }
         }
         if extended, let plan = current.plan {
             PitonWidgetDivider()

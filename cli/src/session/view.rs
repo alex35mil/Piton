@@ -4467,6 +4467,11 @@ mod tests {
                                 status: Some("In Progress".into()),
                                 stage: Some(crate::relations::ShownStage::Implementing),
                             },
+                            blocked_by: vec![crate::relations::BlockedBy {
+                                reference: Some("#500".into()),
+                                title: "Keep the relations".into(),
+                                url: Some("https://github.com/me/app/issues/500".into()),
+                            }],
                             plan: Some("https://github.com/me/app/issues/514#issuecomment-1".into()),
                             pull_request: None,
                             children: vec![

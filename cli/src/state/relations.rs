@@ -28,7 +28,7 @@ use crate::{
     },
 };
 
-type Result<T> = std::result::Result<T, RelationError>;
+pub(super) type Result<T> = std::result::Result<T, RelationError>;
 
 /// What a `state_changes` row is about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,17 +70,17 @@ fn recorded(pull: PullRequestView) -> RecordedPullRequest {
 
 /// A `workflow_entities` row as stored.
 #[derive(Debug, Clone)]
-struct WorkflowEntityRow {
-    id: i64,
-    directory: Option<String>,
-    tracker_item: Option<String>,
-    title: Option<String>,
+pub(super) struct WorkflowEntityRow {
+    pub(super) id: i64,
+    pub(super) directory: Option<String>,
+    pub(super) tracker_item: Option<String>,
+    pub(super) title: Option<String>,
     parent: Option<i64>,
     shape: Option<String>,
     plan: Option<String>,
     workflow: Option<String>,
     revision: i64,
-    stage: Option<String>,
+    pub(super) stage: Option<String>,
 }
 
 const WORKFLOW_ENTITY_COLUMNS: &str =
@@ -104,8 +104,8 @@ impl WorkflowEntityRow {
 }
 
 /// The connection's operations for one transaction, with the database's path for errors.
-struct Tx<'a> {
-    tx: Transaction<'a>,
+pub(super) struct Tx<'a> {
+    pub(super) tx: Transaction<'a>,
     path: &'a Path,
 }
 
@@ -117,19 +117,19 @@ fn encoding(path: &Path, reason: String) -> StateError {
 }
 
 impl Tx<'_> {
-    fn sql(&self, e: rusqlite::Error) -> RelationError {
+    pub(super) fn sql(&self, e: rusqlite::Error) -> RelationError {
         sqlite(self.path, e).into()
     }
 
-    fn json<T: Serialize>(&self, value: &T) -> Result<String> {
+    pub(super) fn json<T: Serialize>(&self, value: &T) -> Result<String> {
         serde_json::to_string(value).map_err(|e| encoding(self.path, e.to_string()).into())
     }
 
-    fn decode<T: for<'de> Deserialize<'de>>(&self, what: &str, text: &str) -> Result<T> {
+    pub(super) fn decode<T: for<'de> Deserialize<'de>>(&self, what: &str, text: &str) -> Result<T> {
         serde_json::from_str(text).map_err(|e| encoding(self.path, format!("{what}: {e}")).into())
     }
 
-    fn tracker_item_id(&self, id: &str) -> Result<TrackerItemId> {
+    pub(super) fn tracker_item_id(&self, id: &str) -> Result<TrackerItemId> {
         TrackerItemId::parse(id).ok_or_else(|| encoding(self.path, format!("item ID {id:?}")).into())
     }
 
@@ -137,17 +137,28 @@ impl Tx<'_> {
         Repository::try_from(name).map_err(|reason| encoding(self.path, reason).into())
     }
 
-    fn commit(self) -> Result<()> {
+    pub(super) fn commit(self) -> Result<()> {
         self.tx.commit().map_err(|e| sqlite(self.path, e).into())
     }
 
     /// Saves an item's facts as last seen; a mention without a URL keeps the one known.
-    fn put_tracker_item(&self, item: &TrackerItem) -> Result<()> {
+    pub(super) fn put_tracker_item(&self, item: &TrackerItem) -> Result<()> {
         self.tx
             .execute(
                 "INSERT INTO tracker_items (id, reference, title, url) VALUES (?1, ?2, ?3, ?4) \
                  ON CONFLICT (id) DO UPDATE SET reference = ?2, title = ?3, url = COALESCE(?4, url)",
                 params![item.id.to_string(), item.reference, item.title, item.url],
+            )
+            .map_err(|e| self.sql(e))?;
+        Ok(())
+    }
+
+    /// The tracker shows no Status for `item` any more (it's off the board): an old one would say how far it is.
+    pub(super) fn forget_status(&self, item: &TrackerItemId) -> Result<()> {
+        self.tx
+            .execute(
+                "UPDATE tracker_items SET status = NULL WHERE id = ?1",
+                params![item.to_string()],
             )
             .map_err(|e| self.sql(e))?;
         Ok(())
@@ -164,19 +175,23 @@ impl Tx<'_> {
             .map_err(|e| self.sql(e))
     }
 
-    fn workflow_entity_by_id(&self, id: i64) -> Result<WorkflowEntityRow> {
+    pub(super) fn workflow_entity_by_id(&self, id: i64) -> Result<WorkflowEntityRow> {
         self.workflow_entity_where("id = ?1", params![id])?
             .ok_or_else(|| encoding(self.path, format!("entity {id} is missing")).into())
     }
 
-    fn workflow_entity_by_directory(&self, source: &Path, directory: &Path) -> Result<Option<WorkflowEntityRow>> {
+    pub(super) fn workflow_entity_by_directory(
+        &self,
+        source: &Path,
+        directory: &Path,
+    ) -> Result<Option<WorkflowEntityRow>> {
         self.workflow_entity_where(
             "source = ?1 AND directory = ?2",
             params![source.to_string_lossy(), directory.to_string_lossy()],
         )
     }
 
-    fn workflow_entity_by_tracker_item(
+    pub(super) fn workflow_entity_by_tracker_item(
         &self,
         source: &Path,
         item: &TrackerItemId,
@@ -187,7 +202,7 @@ impl Tx<'_> {
         )
     }
 
-    fn workflow_entity(&self, source: &Path, by: &WorkflowEntityRef) -> Result<WorkflowEntityRow> {
+    pub(super) fn workflow_entity(&self, source: &Path, by: &WorkflowEntityRef) -> Result<WorkflowEntityRow> {
         match by {
             WorkflowEntityRef::Directory { directory } => self.workflow_entity_by_directory(source, directory),
             WorkflowEntityRef::TrackerItem { item } => self.workflow_entity_by_tracker_item(source, item),
@@ -249,7 +264,7 @@ impl Tx<'_> {
 
     /// Keeps `new` in an item's `column` (`status`) when [`keep`] says so, logging a change. Answers what it
     /// did: when a held read's hold ends, for a read then to decide, and the value it changed to.
-    fn keep_tracker_item<T>(
+    pub(super) fn keep_tracker_item<T>(
         &self,
         item: &TrackerItemId,
         column: &str,
@@ -550,7 +565,7 @@ impl Tx<'_> {
     }
 
     /// The Status worked out for an entity from its stage and its latest pull request; none until it starts.
-    fn lifecycle(&self, entity: i64) -> Result<Option<Lifecycle>> {
+    pub(super) fn lifecycle(&self, entity: i64) -> Result<Option<Lifecycle>> {
         let Some(stage) = self.workflow_entity_by_id(entity)?.stage else {
             return Ok(None);
         };
@@ -649,7 +664,7 @@ impl Tx<'_> {
 
     /// How far the work on `item` is in `source`: worked out from its entity's stage and latest pull request once it
     /// started there, else the tracker's Status as last known.
-    fn item_status(
+    pub(super) fn item_status(
         &self,
         entity: Option<&WorkflowEntityRow>,
         item: &TrackerItemView,
@@ -698,7 +713,7 @@ impl Tx<'_> {
         Ok(())
     }
 
-    fn tracker_item_view(&self, id: &str) -> Result<TrackerItemView> {
+    pub(super) fn tracker_item_view(&self, id: &str) -> Result<TrackerItemView> {
         type ItemRow = (Option<String>, String, Option<String>, Option<String>);
         let row: Option<ItemRow> = self
             .tx
@@ -724,7 +739,7 @@ impl Tx<'_> {
         })
     }
 
-    fn pull_request_views(&self, entity: i64) -> Result<Vec<PullRequestView>> {
+    pub(super) fn pull_request_views(&self, entity: i64) -> Result<Vec<PullRequestView>> {
         let mut statement = self
             .tx
             .prepare(
@@ -871,7 +886,7 @@ impl Tx<'_> {
 }
 
 impl State {
-    fn transaction(&self) -> std::result::Result<Tx<'_>, StateError> {
+    pub(super) fn transaction(&self) -> std::result::Result<Tx<'_>, StateError> {
         let tx = self
             .conn()
             .unchecked_transaction()
@@ -953,11 +968,13 @@ impl State {
         let Some(row) = tx.session_entity(session)? else {
             return Ok(None);
         };
+        let blocked_by = tx.blocked_by(&row)?;
         let Some(title) = row.title else { return Ok(None) };
         let pull_requests = tx.pull_request_views(row.id)?.into_iter().map(recorded).collect();
         Ok(Some(LocalWork {
             title,
             work: WorkRecord {
+                blocked_by,
                 pull_requests,
                 ..WorkRecord::default()
             },
@@ -1443,6 +1460,8 @@ impl State {
                 Some(entity) => read.held = read.held.max(tx.tracker_said(entity, &status, at)?),
                 None => read.status = kept.changed(),
             }
+        } else {
+            tx.forget_status(&item.id)?;
         }
         tx.commit()?;
         Ok(read)
@@ -1768,6 +1787,7 @@ impl State {
         Ok(Some(WorkRecord {
             status,
             unpublished,
+            blocked_by: tx.blocked_by(&row)?,
             plan: row.plan,
             pull_requests,
             children,
@@ -1973,20 +1993,20 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::relations::{
         INTENT_HOLDS_MS, Lifecycle, WorkflowEntityKind,
         workflow_entity::{Branch, BranchRelation, ParentBranches},
     };
 
-    const SOURCE: &str = "/p/app";
+    pub(in crate::state) const SOURCE: &str = "/p/app";
 
-    fn open(dir: &tempfile::TempDir) -> State {
+    pub(in crate::state) fn open(dir: &tempfile::TempDir) -> State {
         State::open(&dir.path().join("piton.db")).unwrap()
     }
 
-    fn id(n: u64) -> TrackerItemId {
+    pub(in crate::state) fn id(n: u64) -> TrackerItemId {
         TrackerItemId::GitHub {
             owner: "o".into(),
             repo: "r".into(),
@@ -1994,7 +2014,7 @@ mod tests {
         }
     }
 
-    fn item(n: u64) -> TrackerItem {
+    pub(in crate::state) fn item(n: u64) -> TrackerItem {
         TrackerItem {
             id: id(n),
             reference: Some(format!("#{n}")),
@@ -2039,7 +2059,7 @@ mod tests {
         WorkflowEntityFacts { revision, ..facts }
     }
 
-    fn task(n: u64, parent: Option<u64>) -> WorkflowEntityFacts {
+    pub(in crate::state) fn task(n: u64, parent: Option<u64>) -> WorkflowEntityFacts {
         let start = parent.map_or("main".to_string(), |p| format!("{p}-e"));
         WorkflowEntityFacts {
             directory: match parent {
@@ -2061,7 +2081,7 @@ mod tests {
         }
     }
 
-    fn pull(n: u64, part: Option<&str>) -> PullRequestFacts {
+    pub(in crate::state) fn pull(n: u64, part: Option<&str>) -> PullRequestFacts {
         PullRequestFacts {
             repository: Repository::try_from("O/R".to_string()).unwrap(),
             number: n,

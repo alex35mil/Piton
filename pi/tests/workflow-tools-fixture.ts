@@ -72,6 +72,7 @@ export const expectedWorkflowTools = [
     "read_blockers",
     "read_blocked_items",
     "add_blocker",
+    "waive_blockers",
     "remove_blocker",
     "prepare_linear_issue_retirement",
     "inspect_task_design",

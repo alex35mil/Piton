@@ -12,6 +12,13 @@
             "status": "In Progress",
             "stage": "implementing"
           },
+          "blocked_by": [
+            {
+              "reference": "#500",
+              "title": "Keep the relations",
+              "url": "https://github.com/me/app/issues/500"
+            }
+          ],
           "plan": "https://github.com/me/app/issues/514#issuecomment-1",
           "children": [
             {

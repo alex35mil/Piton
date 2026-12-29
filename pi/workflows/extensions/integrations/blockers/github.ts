@@ -1,4 +1,5 @@
 import type { GitHubTracker } from "../config.js"
+import { githubItemId } from "../../__lib/entity-record.js"
 import { githubApi } from "../github/api.js"
 import {
     type BlockerOptions,
@@ -76,7 +77,9 @@ export function githubBlockers(cwd: string, tracker: GitHubTracker, options: Blo
     }
     const related = (node: IssueNode): RelatedItem => {
         const local = node.repository.nameWithOwner.toLowerCase() === repository.toLowerCase()
+        const [owner, repo] = node.repository.nameWithOwner.split("/")
         return {
+            id: githubItemId({ owner, repo }, node.number),
             item: local ? { issue: `#${node.number}` } : null,
             reference: local ? `#${node.number}` : `${node.repository.nameWithOwner}#${node.number}`,
             title: node.title,
@@ -115,6 +118,16 @@ export function githubBlockers(cwd: string, tracker: GitHubTracker, options: Blo
         } while (after)
         return nodes
     }
+    const read = async (item: WorkItem): Promise<RelatedItem> => {
+        const data: { repository: { issue: IssueNode | null } } = await graphql(
+            `query ($owner: String!, $repo: String!, $number: Int!, $statusField: String!) {
+                repository(owner: $owner, name: $repo) { issue(number: $number) { ${ISSUE_FIELDS} } }
+            }`,
+            { ...tracker.repository, number: issueNumber(item), statusField: tracker.fields.status.field },
+        )
+        if (!data.repository.issue) throw new Error(`issue #${issueNumber(item)} doesn't exist in ${repository}`)
+        return related(data.repository.issue)
+    }
     const nodeId = async (item: WorkItem): Promise<string> => {
         const data: { repository: { issue: { id: string } | null } } = await graphql(
             `
@@ -148,6 +161,7 @@ export function githubBlockers(cwd: string, tracker: GitHubTracker, options: Blo
     }
 
     return {
+        read,
         blockers: async (item) => (await relation(item, "blockedBy")).map(related),
         blocked: async (item) => (await relation(item, "blocking")).map(related),
         async add(item, blocker) {

@@ -40,6 +40,9 @@ let windowScreens: [Screen] = [
         "prompt-expanded-chat", "The floating panel's prompt box, open over the whole window",
         session: Fixtures.Session.idle, steps: ["key command+j", "key shift+command+return"]),
     window("session-picker", "The session picker", session: Fixtures.Session.idle, steps: ["key command+t"]),
+    window(
+        "session-picker-stages", "The session picker over sessions in every stage", data: Fixtures.stages,
+        steps: ["key command+t"]),
     window("session-actions", "A session's actions", session: Fixtures.Session.idle, steps: ["key command+k"]),
     window("project-picker", "New Session's projects", session: Fixtures.Session.idle, steps: ["key command+n"]),
     window(

@@ -2,14 +2,18 @@
 //! that launched, and a run that settled. After Ready, a settled run is compared with what the branch would ship then
 //! (`project/shipped.rs`): a run that changed the work puts it back to Implementing.
 
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
 
 use super::{Daemon, lock};
 use crate::{
     agent::relations::StageRequest,
     project::shipped::ShippedContent,
     relations::{
-        RelationError, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState, WorkflowEntityView,
+        RelationError, SessionWork, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState, WorkflowEntityView,
         stage::{ReadyContent, Stage, StageEvent},
     },
     session::{ListedState, Record, SessionKey, SessionStatus},
@@ -105,24 +109,44 @@ impl Daemon {
         });
     }
 
-    /// The stage of the work each session is on, for the session list.
-    pub(super) fn session_stages(&self) -> BTreeMap<SessionKey, Stage> {
-        match lock(&self.state).session_stages() {
+    /// The work each session is on, for the session list.
+    pub(super) fn session_works(&self) -> BTreeMap<SessionKey, SessionWork> {
+        let stages = match lock(&self.state).session_stages() {
             Ok(stages) => stages,
             Err(e) => {
                 crate::log!("relations: can't read the sessions' stages: {e}");
-                BTreeMap::new()
+                return BTreeMap::new();
             }
-        }
+        };
+        let blocked = self.blocked_sessions();
+        stages
+            .into_iter()
+            .map(|(key, stage)| {
+                let blocked = blocked.contains(&key);
+                (key, SessionWork { stage, blocked })
+            })
+            .collect()
     }
 
-    /// The stage of the work session `key` is on.
-    pub(super) fn session_stage(&self, key: SessionKey) -> Option<Stage> {
-        match lock(&self.state).session_stage(key) {
-            Ok(stage) => stage.map(|(stage, _)| stage),
+    /// The work session `key` is on.
+    pub(super) fn session_work(&self, key: SessionKey) -> Option<SessionWork> {
+        let stage = match lock(&self.state).session_stage(key) {
+            Ok(stage) => stage.map(|(stage, _)| stage)?,
             Err(e) => {
                 crate::log!("session {key}: can't read its work's stage: {e}");
-                None
+                return None;
+            }
+        };
+        let blocked = self.blocked_sessions().contains(&key);
+        Some(SessionWork { stage, blocked })
+    }
+
+    fn blocked_sessions(&self) -> BTreeSet<SessionKey> {
+        match lock(&self.state).blocked_sessions() {
+            Ok(sessions) => sessions,
+            Err(e) => {
+                crate::log!("relations: can't read which sessions' work waits: {e}");
+                BTreeSet::new()
             }
         }
     }

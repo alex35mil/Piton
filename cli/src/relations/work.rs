@@ -34,12 +34,24 @@ pub struct WorkRecord {
     pub status: Option<TrackerItemStatus>,
     /// Why that Status isn't on the tracker yet, when the last try to write it failed.
     pub unpublished: Option<String>,
+    /// The open blockers it waits for, while it's being planned or done.
+    pub blocked_by: Vec<BlockedBy>,
     /// The published plan's page (a GitHub issue comment, a Linear document).
     pub plan: Option<String>,
     /// Its own pull requests, in the order they were recorded.
     pub pull_requests: Vec<RecordedPullRequest>,
     /// An Epic's or a parent Task's children, planned and started, in plan order; none for a Task.
     pub children: Vec<ChildRecord>,
+}
+
+/// A blocker as the Work widget lists it; a local Task has only its title.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockedBy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// A local Task a session works on: it has no tracker item, so its title names it.

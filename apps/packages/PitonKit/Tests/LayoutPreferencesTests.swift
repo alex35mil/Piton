@@ -33,6 +33,7 @@ private func state(width: JSON, cards: JSON = .null, diff: JSON = .null) throws 
         "keyboard_shortcuts": .array([]), "session_flags": .array([]),
         "status_labels": .object([
             "starting": .string("Starting"), "planning": .string("Planning"), "implementing": .string("Implementing"),
+            "blocked": .string("Blocked"),
             "ready": .string("Ready"), "shipped": .string("Shipped"), "working": .string("Working"),
             "idle": .string("Idle"), "needs_input": .string("Needs input"), "stopping": .string("Stopping"),
             "stopped": .string("Stopped"),

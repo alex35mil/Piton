@@ -28,6 +28,7 @@ private func state(_ value: JSON) throws -> DaemonState {
         "keyboard_shortcuts": .array([]), "session_flags": .array([]), "settings_sections": .array([]),
         "status_labels": .object([
             "starting": .string("Starting"), "planning": .string("Planning"), "implementing": .string("Implementing"),
+            "blocked": .string("Blocked"),
             "ready": .string("Ready"), "shipped": .string("Shipped"), "working": .string("Working"),
             "idle": .string("Idle"), "needs_input": .string("Needs input"), "stopping": .string("Stopping"),
             "stopped": .string("Stopped"),

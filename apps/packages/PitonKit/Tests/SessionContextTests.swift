@@ -20,6 +20,7 @@ import Testing
     #expect(current?.item.reference == "#514")
     #expect(current?.item.status == "In Progress")
     #expect(current?.item.stage == .implementing)
+    #expect(current?.blockedBy.map(\.reference) == ["#500"])
     #expect(current?.pullRequest == nil, "grouped PRs only appear in History")
     #expect(current?.children.map(\.progress) == [.done, .open])
     #expect(current?.children.first?.pullRequest?.state == .merged, "a child carries its latest PR")

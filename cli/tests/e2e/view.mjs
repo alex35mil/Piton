@@ -2414,8 +2414,8 @@ const tests = {
                 { key: "on_hold", name: "On Hold", color: "gray", priority: "low" },
             ],
             status_labels: {
-                starting: "Starting", planning: "Planning", implementing: "Implementing", ready: "Ready", shipped: "Shipped",
-                working: "Working", idle: "Idle", needs_input: "Needs input", stopping: "Stopping", stopped: "Stopped",
+                starting: "Starting", planning: "Planning", implementing: "Implementing", blocked: "Blocked",
+                ready: "Ready", shipped: "Shipped", working: "Working", idle: "Idle", needs_input: "Needs input", stopping: "Stopping", stopped: "Stopped",
             },
         });
         c.close();
