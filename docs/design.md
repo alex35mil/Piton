@@ -2039,7 +2039,7 @@ is (`Paste`, "Pasted 42 lines"). A click, a tap, or Open Paste (⇧⌘E: the pas
 ↩ or Edit as Text puts it in the box in the chip's place, one step to undo.
 
 - **In the conversation** a paste is a block between the texts around it (`MarkdownCode`): code as any code block, and other text in the
-  same panel, headed "text", with its long lines wrapped. Both fold over 12 lines. Find and the searches match its text; a title made from the
+  same panel, headed "text", with its long lines wrapped. Both fold over 24 lines. Find and the searches match its text; a title made from the
   message has the chip's text. Until the daemon has a message, its pastes show as text.
 
 **Files and sessions in the prompt:** an `@` that starts a word lists the checkout's files and the project's other agents the same way, wherever it is in the message (`ReferenceQuery`):
@@ -2141,8 +2141,8 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
   loads; a failed load waits for the user's next scroll.
 - **Expanded tool blocks** take at most part of the visible height above the box (`RowContext.visibleRoom`); the rows
   it sizes are measured again when that height changes.
-- **Long messages** of the user's (sent, pending, queued) fold: over 20 lines of text tall they show 16 and a control,
-  and code of more than 12 lines shows 8 and a footer (`MessageFold`, `CodeFold`). The text view holds the whole text, cut
+- **Long messages** of the user's (sent, pending, queued) fold: over 40 lines of text tall they show 32 and a control,
+  and code of more than 24 lines shows 16 and a footer (`MessageFold`, `CodeFold`). The text view holds the whole text, cut
   by its frame, so copies, selections, and a search's match numbers are the whole message's. A message is measured with
   its code folded, so opening a block never folds what's around it. What's open is kept with the session's rows by the
   message's text, so a message stays open as it goes from pending to queued to sent. Opening keeps what's above in its
@@ -2229,7 +2229,7 @@ the focus before the key goes on, so an input method, a dead key, and pasted ima
 right-click menu). The selected text goes to a prompt box as a Markdown quote (`Quote`): each line after `>`, inline code in
 its backticks, and a code block, or lines of one or of a tool's output, in a fence. The text marks its code (`pitonCode`,
 `QuotedText`). What's drawn and not text (list markers, table lines) isn't in it, as in a copy. The quote starts a line of
-its own after the caret, with an empty line after it, where the caret goes; what's selected in the box stays.
+its own after the caret, with an empty line before it, unless it's the first, and after it, where the caret goes; what's selected in the box stays.
 `ActionHandler.quoteBox` picks the box: the conversation's own, so the floating panel's in the panel, which stays open. A
 conversation that's only read (in Search Sessions, or a stopped one) has none: the quote goes to the nearest box under it, and
 what's over that box closes. The Inspector and the Review Panel over the window stay, so there's no box under them. Without a

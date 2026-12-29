@@ -71,8 +71,8 @@ final class PromptEditor {
     /// Puts `text` at the caret, or in place of what's selected.
     func insert(_ text: MessageText) { view.insert(text) }
 
-    /// Puts `block` after the caret, or after what's selected, on lines of its own, with an empty line after it: the caret is on
-    /// the next.
+    /// Puts `block` after the caret, or after what's selected, on lines of its own, with an empty line before it, unless it's the
+    /// first, and after it: the caret is on the next.
     func insertBlock(_ block: String) {
         #if os(macOS)
             let caret = NSMaxRange(view.selectedRange())
@@ -83,6 +83,14 @@ final class PromptEditor {
             view.selectedRange = NSRange(location: caret, length: 0)
         #endif
         let before = (view.styledText.string as NSString).substring(to: caret)
-        insert(MessageText((before.isEmpty || before.hasSuffix("\n") ? "" : "\n") + block + "\n\n"))
+        let gap =
+            if before.isEmpty || before == "\n" || before.hasSuffix("\n\n") {
+                ""
+            } else if before.hasSuffix("\n") {
+                "\n"
+            } else {
+                "\n\n"
+            }
+        insert(MessageText(gap + block + "\n\n"))
     }
 }

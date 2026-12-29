@@ -391,7 +391,7 @@
                 #expect(actions.canQuote)
                 actions.quote(try #require(Quote([.text("said")])))
                 await window.settle()
-                #expect(text.string == "Hi\n> said\n\n" && box.draft.text == MessageText(text.string))
+                #expect(text.string == "Hi\n\n> said\n\n" && box.draft.text == MessageText(text.string))
                 #expect(window.firstResponder === text)
             }
 

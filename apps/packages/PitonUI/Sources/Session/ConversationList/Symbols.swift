@@ -28,6 +28,16 @@ func symbolImage(_ name: String, size: CGFloat, color: PlatformColor, weight: Sy
     return made
 }
 
+/// The agent's robot as an image, `size` points on its side.
+@MainActor
+func robotImage(size: CGFloat, color: PlatformColor) -> PlatformImage {
+    .drawn(CGSize(width: size, height: size)) { context in
+        context.addPath(RobotShape.cgPath(side: size))
+        context.setFillColor(color.cgColor)
+        context.fillPath(using: .evenOdd)
+    }
+}
+
 extension PlatformImage {
     /// An image `draw` makes, from its top-left corner, sharp at any scale.
     static func drawn(_ size: CGSize, _ draw: @escaping (CGContext) -> Void) -> PlatformImage {

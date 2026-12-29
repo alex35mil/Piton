@@ -165,7 +165,7 @@ struct PromptTextStyle: Equatable {
         let accent = theme.resolvedPlatformColor("color.accent.fg")
         let font = theme.typography.platformContent(.callout)
         let label = NSAttributedString(string: reference.label, attributes: [.font: font, .foregroundColor: accent])
-        let symbol = symbolImage(reference.systemImage, size: font.pointSize * 0.85, color: accent)
+        let symbol = reference.symbol(size: font.pointSize, color: accent)
         let height = floor(self.font.ascender - self.font.descender) - 2
         let padding = theme.space.xs
         let symbolRoom = symbol.map { $0.size.width + padding } ?? 0

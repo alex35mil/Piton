@@ -8,12 +8,13 @@ import SwiftUI
 #endif
 
 extension Reference {
-    /// The symbol its chip has before the label.
-    var systemImage: String {
+    /// The symbol its chip has before the label, beside text at `size` points.
+    @MainActor
+    func symbol(size: CGFloat, color: PlatformColor) -> PlatformImage? {
         switch self {
-        case .file: "doc"
-        case .agent: "bubble.left"
-        case .paste: "text.alignleft"
+        case .file: symbolImage("doc", size: size * 0.85, color: color)
+        case .agent: robotImage(size: size * 0.95, color: color)
+        case .paste: symbolImage("text.alignleft", size: size * 0.85, color: color)
         }
     }
 
@@ -74,7 +75,7 @@ enum ReferenceText {
             found.reference,
             fill: InlineCodeMark(fill: fill, radius: theme.corner(.s) * 0.75, room: room, font: font))
         let result = NSMutableAttributedString()
-        if let image = symbolImage(found.reference.systemImage, size: font.pointSize * 0.85, color: accent) {
+        if let image = found.reference.symbol(size: font.pointSize, color: accent) {
             // The room after it is the image's: a kern on an attachment's character isn't drawn.
             let size = CGSize(width: image.size.width + room, height: image.size.height)
             let symbol = NSTextAttachment()

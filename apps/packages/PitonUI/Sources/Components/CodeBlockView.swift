@@ -10,8 +10,8 @@ import SwiftUI
 /// A long code block's fold: folded, it shows its first lines, and a row under them opens it (`BlockFooter`).
 struct CodeFold {
     /// How many lines a folded block shows, and the most one has without folding.
-    static let shown = 8
-    static let most = 12
+    static let shown = 16
+    static let most = 24
 
     let isOpen: Bool
     let toggle: @MainActor () -> Void
