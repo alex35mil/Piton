@@ -154,7 +154,7 @@ extension RowBuilder {
                 let id = "\(key).\(message.id)"
                 let symbol: String =
                     switch message.kind {
-                    case .message, .question, .reply: "bubble.left.and.text.bubble.right"
+                    case .message, .question, .reply: "ipad.and.arrow.forward"
                     case .notice: "bell"
                     }
                 let kind: String =
