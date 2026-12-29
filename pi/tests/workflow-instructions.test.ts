@@ -309,6 +309,8 @@ describe("workflow guidance structure", () => {
             "prepare_integration_shipping",
             "prepare_integration_merge",
             "cleanup_delivery_branch",
+            "take_merge_turn",
+            "leave_merge_queue",
             "update_source_branch",
             "prepare_merge_resolution_comment",
             "inspect_delivery_gate",

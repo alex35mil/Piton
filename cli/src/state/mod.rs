@@ -9,6 +9,7 @@
 //! - [`workers`]: the workers the daemon made.
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
 //! - [`messages`]: messages between agents, kept until pi takes them.
+//! - [`merge_queue`]: who's in line to merge into each target.
 //! - [`devices`]: the user's devices that take notifications.
 //! - [`processes`]: the processes a session's command started that wouldn't end.
 //! - [`failed_starts`]: the sessions whose start failed: whether the user was told, or it was retried.
@@ -26,7 +27,7 @@
 //! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `app_runs` and
-//! `app_run_host_answers` (`crate::app_runs`).
+//! `app_run_host_answers` (`crate::app_runs`), and `merge_queues` (`crate::merge_queue`).
 
 mod app_runs;
 mod chats;
@@ -34,6 +35,7 @@ mod db;
 mod devices;
 mod failed_starts;
 mod flags;
+mod merge_queue;
 mod messages;
 mod preview_comments;
 mod previews;

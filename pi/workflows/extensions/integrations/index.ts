@@ -67,6 +67,7 @@ import { decideGate, type GateOutcome, labelMark } from "./gate.js"
 import { tellFinished } from "../__lib/user-news.js"
 import { goOn, type UserWait, waitForUser } from "../__lib/user-wait.js"
 import { DeliveryGateSchema } from "../__lib/domain.js"
+import { mergeQueue, releaseMergeTurn, takeMergeTurn, type Waiting } from "../__lib/merge-turn.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
 import type { Stop } from "../__lib/steps.js"
 import { sessionGates } from "../../../extensions/__lib/agent.js"
@@ -703,7 +704,7 @@ export default function (pi: ExtensionAPI): void {
             "prepare_integration_merge",
             "shippingMerge",
             shippingMerge,
-            "Check a fresh PR read against the recorded PR and the local branch: returns `shipping`, which is merge-needed with the squash-merge arguments pinned to the head, merged with the proof, targetMoved with the target's commits the branch must take in first, stop for the user, or blocked with the reason.",
+            "Check a fresh PR read against the recorded PR and the local branch: returns `shipping`, which is merge-needed with the squash-merge arguments pinned to the head, merged with the proof, waiting while others merge into the target first, targetMoved with the target's commits the branch must take in first, stop for the user, or blocked with the reason.",
         ],
         [
             "prepare_label_mutation",
@@ -939,21 +940,33 @@ function operationRole(operation: WorkflowContextInput["operation"]): "tracker" 
     }
 }
 
-/** What `prepare_integration_merge` answers: the merge decision, held back while the target must be settled first. */
-type ShippingMerge = GitHubMergeDecision | TargetMoved | Stop
+/** What `prepare_integration_merge` answers: the merge decision, held back while others merge first or the target must be settled. */
+type ShippingMerge = GitHubMergeDecision | Waiting | TargetMoved | Stop
 
-function shippingMergeOnto(
+async function shippingMergeOnto(
     decision: GitHubMergeDecision,
     root: string,
+    directory: string,
+    repository: { owner: string; repo: string },
     branch: string,
     target: string,
     accepted: string | undefined,
-): ShippingMerge {
+): Promise<ShippingMerge> {
+    const queue = mergeQueue(root)
     switch (decision.state) {
         case "blocked":
+            return decision
         case "merged":
+            await releaseMergeTurn(queue, directory)
             return decision
         case "merge-needed": {
+            const turn = await takeMergeTurn(queue, { directory, repository, target }, "prepare_integration_merge")
+            switch (turn.state) {
+                case "waiting":
+                    return turn
+                case "yours":
+                    break
+            }
             const check = checkTarget(root, { branch, target, accepted, before: "merge" })
             switch (check.state) {
                 case "settled":
@@ -1011,9 +1024,11 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
                       state: "blocked",
                       reason: "shipping requires locally recorded PR resource IDs; investigate and record the exact PR first",
                   }
-        shipping = shippingMergeOnto(
+        shipping = await shippingMergeOnto(
             decision,
             project.resolveRootDir(cwd),
+            context.directory,
+            context.scope.repository,
             delivery.branch,
             delivery.target,
             input.acceptedTarget,

@@ -1442,7 +1442,7 @@ impl Daemon {
     }
 
     /// Deletes a session for good: its record, its draft, and pi's file. Not while pi runs or its steps do.
-    pub async fn delete_session(&self, key: SessionKey) -> Result<()> {
+    pub async fn delete_session(self: &Arc<Self>, key: SessionKey) -> Result<()> {
         let _held = self.records.lock_of(key).lock_owned().await;
         let record = self.record(key)?;
         let refuse = |state: &'static str| RouteError::WrongState {
@@ -1488,6 +1488,7 @@ impl Daemon {
         }
         self.forget(key)?;
         crate::log!("session {key}: deleted");
+        self.merge_queue_agents_gone();
         Ok(())
     }
 

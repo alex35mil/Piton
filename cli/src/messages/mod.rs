@@ -205,8 +205,15 @@ fn names(item: &TrackerItem, reference: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Sender {
-    Agent { session: SessionKey, chat: Option<ChatId> },
-    Daemon { about: SessionKey },
+    Agent {
+        session: SessionKey,
+        chat: Option<ChatId>,
+    },
+    Daemon {
+        about: SessionKey,
+    },
+    /// The merge queue, about the turn of the recipient itself.
+    MergeQueue,
 }
 
 impl Sender {
@@ -215,7 +222,7 @@ impl Sender {
         match self {
             Sender::Agent { chat: Some(chat), .. } => Some(Recipient::Chat { chat: *chat }),
             Sender::Agent { session, chat: None } => Some(Recipient::Session { session: *session }),
-            Sender::Daemon { .. } => None,
+            Sender::Daemon { .. } | Sender::MergeQueue => None,
         }
     }
 }
@@ -232,6 +239,8 @@ pub enum MessageKind {
     Reply { to: MessageId },
     /// The daemon's report of a child's event.
     Notice { event: events::ChildEvent },
+    /// It's the recipient's turn to merge (`crate::merge_queue`).
+    MergeTurn,
 }
 
 /// Where a message is in its delivery. Changes only through [`Delivery::after`].
@@ -461,7 +470,7 @@ impl ShownMessage {
                 MessageKind::Message => ShownKind::Message,
                 MessageKind::Question => ShownKind::Question,
                 MessageKind::Reply { to } => ShownKind::Reply { to: *to },
-                MessageKind::Notice { .. } => ShownKind::Notice,
+                MessageKind::Notice { .. } | MessageKind::MergeTurn => ShownKind::Notice,
             },
             from: match &message.sender {
                 Sender::Agent { session, chat } => From {
@@ -472,6 +481,11 @@ impl ShownMessage {
                 Sender::Daemon { about } => From {
                     name: message.from.clone(),
                     session: Some(*about),
+                    chat: None,
+                },
+                Sender::MergeQueue => From {
+                    name: message.from.clone(),
+                    session: None,
                     chat: None,
                 },
             },
@@ -534,8 +548,8 @@ impl Batch {
                 Moment::BetweenTurns | Moment::RunEnd,
                 MessageKind::Message | MessageKind::Question | MessageKind::Reply { .. },
             )
-            | (Moment::RunEnd, MessageKind::Notice { .. }) => true,
-            (Moment::BetweenTurns, MessageKind::Notice { .. }) => false,
+            | (Moment::RunEnd, MessageKind::Notice { .. } | MessageKind::MergeTurn) => true,
+            (Moment::BetweenTurns, MessageKind::Notice { .. } | MessageKind::MergeTurn) => false,
         });
         if !goes {
             return None;

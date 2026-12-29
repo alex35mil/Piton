@@ -36,6 +36,7 @@ import { runUmbrellaPush, runUmbrellaSync, UmbrellaInputSchema, UmbrellaInputVal
 import { beginUserReview, endUserReview } from "./user-review.js"
 import { submitTask, SubmitTaskSchema, SubmitTaskValidator } from "./submit.js"
 import { shipTask, ShipTaskSchema, ShipTaskValidator } from "./ship.js"
+import { leaveQueue, MergeQueueSchema, MergeQueueValidator, takeTurn } from "./merge-queue.js"
 import { SOURCE_UPDATE_TOOL, SourceUpdateSchema, SourceUpdateValidator, updateSourceBranch } from "./source-update.js"
 
 const UserReviewInputSchema = Type.Object(
@@ -74,6 +75,27 @@ export default function (pi: ExtensionAPI): void {
         parameters: ShipTaskSchema,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
             return text(await shipTask(ctx.cwd, parse(ShipTaskValidator, params), catalog))
+        },
+    })
+
+    tools.registerTool({
+        name: "take_merge_turn",
+        label: "take_merge_turn",
+        description:
+            "Take the turn to merge into the delivery's target before a conflict resolution's merge and checks, when they're part of shipping: `yours`, or `waiting` with who's ahead. submit_task and ship_task take it themselves. Approves nothing.",
+        parameters: MergeQueueSchema,
+        async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            return text(await takeTurn(ctx.cwd, parse(MergeQueueValidator, params)))
+        },
+    })
+    tools.registerTool({
+        name: "leave_merge_queue",
+        label: "leave_merge_queue",
+        description:
+            "Take the delivery out of the merge queue when the user says not to ship after all. A merge, and a run that ends without one, pass the turn on by themselves.",
+        parameters: MergeQueueSchema,
+        async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+            return text(await leaveQueue(ctx.cwd, parse(MergeQueueValidator, params)))
         },
     })
 

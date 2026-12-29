@@ -171,6 +171,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 31: what starts a run is one part of its definition (`Launch`): a row that no longer decodes would keep every run a
     // killed daemon left from being ended. The answers for the old definitions are asked for again.
     "DELETE FROM app_runs; DELETE FROM app_run_host_answers;",
+    // 32: the merge queues (`state/merge_queue.rs`): for each branch agents ship into, who's in line, in order (JSON
+    // `merge_queue::Queue`).
+    "CREATE TABLE merge_queues (repository TEXT NOT NULL, branch TEXT NOT NULL, entries TEXT NOT NULL, \
+     PRIMARY KEY (repository, branch));",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

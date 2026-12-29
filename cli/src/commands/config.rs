@@ -261,7 +261,8 @@ fn workspace_protected(
 /// be read: the check reports that with the other parts' errors.
 fn workflows_line(resolved: &Resolved) -> Option<String> {
     match resolved.workflows.as_ref().ok()? {
-        crate::config::Workflows::On => Some("workflows: on".into()),
+        crate::config::Workflows::On { merge_queue: true } => Some("workflows: on".into()),
+        crate::config::Workflows::On { merge_queue: false } => Some("workflows: on, merge queue off".into()),
         crate::config::Workflows::Off { path } => Some(format!("workflows: off ({})", path.display())),
     }
 }
@@ -479,8 +480,11 @@ mod tests {
         let absent = serde_json::json!({"state": "off", "reason": "absent"});
         assert_eq!(json["workflows.tracker"]["ok"], absent);
         assert_eq!(resolved.part("workflows.tracker").unwrap().unwrap(), absent);
-        // Unset everywhere: workflows are on.
-        assert_eq!(json["workflows"]["ok"], serde_json::json!({"state": "on"}));
+        // Unset everywhere: workflows are on, and agents take turns to merge.
+        assert_eq!(
+            json["workflows"]["ok"],
+            serde_json::json!({"state": "on", "merge_queue": true})
+        );
         assert_eq!(workflows_line(&resolved).as_deref(), Some("workflows: on"));
         assert!(resolved.part("workflows.branches").unwrap().is_err());
         assert!(resolved.part("watch").is_none());

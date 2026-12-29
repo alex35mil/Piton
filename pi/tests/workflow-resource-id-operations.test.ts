@@ -9,6 +9,7 @@ import * as path from "node:path"
 import { describe, it } from "node:test"
 import { phaseValues } from "./workflow-phase-fixtures.ts"
 
+import { setMergeQueue } from "../workflows/extensions/__lib/merge-turn.ts"
 import { prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
 import { beginPullRequestCreation, recordPullRequestCreation } from "../workflows/extensions/integrations/creation.ts"
 import { buildIntegrationContext } from "../workflows/extensions/integrations/index.ts"
@@ -980,6 +981,31 @@ describe("resource ID operations", () => {
             const moved = await shipping()
             assert.ok(moved.state === "targetMoved" && moved.commit === commit, JSON.stringify(moved))
             assert.deepEqual(await shipping(commit), merge)
+            setMergeQueue({
+                ask: async () => ({ state: "waiting", ahead: 1, first: "#1 Other" }),
+                leave: async () => true,
+            })
+            assert.equal((await shipping(commit)).state, "waiting")
+            // With the turn, the target is checked before the merge; once merged, the turn passes on.
+            const asked: string[] = []
+            const left: string[] = []
+            setMergeQueue({
+                ask: async (request) => {
+                    asked.push(`${request.asked_by} ${request.target}`)
+                    return { state: "yours" }
+                },
+                leave: async (directory) => {
+                    left.push(fs.realpathSync(directory))
+                    return true
+                },
+            })
+            assert.equal((await shipping()).state, "targetMoved")
+            assert.deepEqual(await shipping(commit), merge)
+            assert.deepEqual([asked, left], [Array(2).fill("prepare_integration_merge main"), []])
+            Object.assign(read.response, { state: "closed", merged: true, merged_at: "2026-12-04T10:00:00Z" })
+            assert.equal((await shipping()).state, "merged")
+            assert.deepEqual(left, [fs.realpathSync(epicDir)])
+            assert.equal(asked.length, 2)
             // The intent must run from the umbrella branch to the base.
             await writeRawStatus(epicDir, {
                 ...(await readEntityStatus(epicDir)),
@@ -990,6 +1016,7 @@ describe("resource ID operations", () => {
             })
             await assert.rejects(() => readEntityStatus(epicDir), /from the umbrella branch to the base/)
         } finally {
+            setMergeQueue(undefined)
             f.cleanup()
         }
     })

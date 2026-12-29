@@ -1980,7 +1980,7 @@ fn project_value(project: Result<Resolved, crate::config::ConfigError>) -> Resul
     let tools = project.tools.map_err(|e| e.to_string())?;
     let mut workflows = json!({ "branches": file_value(&project.branches.map_err(|e| e.to_string())?) });
     workflows["enabled"] = match project.workflows.map_err(|e| e.to_string())? {
-        crate::config::Workflows::On => json!(true),
+        crate::config::Workflows::On { .. } => json!(true),
         crate::config::Workflows::Off { .. } => json!(false),
     };
     let mut sandbox_value = file_value(&sandbox);

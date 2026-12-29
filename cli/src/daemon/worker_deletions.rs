@@ -777,7 +777,7 @@ impl Daemon {
     /// The worker's files are gone: its sessions are archived or deleted, a parent's chat goes to its project's History,
     /// and then its deletion is over, so they're never listed as anything but deleting meanwhile. Done again after a
     /// restart, it changes nothing.
-    async fn worker_cleared(&self, deletion: &WorkerDeletion) {
+    async fn worker_cleared(self: &Arc<Self>, deletion: &WorkerDeletion) {
         if deletion.holds_worker() {
             let held = self.hold_worker_sessions(&deletion.source, &deletion.name).await;
             // The parent's work is done: its chat goes with the worker's sessions. One that went on elsewhere since stays;
@@ -790,6 +790,7 @@ impl Daemon {
             if let Some(chat) = retiring {
                 self.retire_chat(chat);
             }
+            self.merge_queue_agents_gone();
         }
         self.forget_deletion(&mut lock(&self.deletions), &deletion.aside);
         let _ = self.list_changed.send(());

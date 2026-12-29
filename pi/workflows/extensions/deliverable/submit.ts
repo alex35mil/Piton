@@ -7,6 +7,7 @@ import { compile, parse } from "../../../extensions/__lib/schema.js"
 import * as Git from "../../../extensions/__lib/git.js"
 import { getMcpToolName, mcpResponseValue, requireMcpTool, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
 import * as project from "../../../extensions/__lib/project.js"
+import { sessionGates } from "../../../extensions/__lib/agent.js"
 import {
     type Delivery,
     type EntityStatus,
@@ -16,6 +17,7 @@ import {
 } from "../__lib/entity.js"
 import { assertWorkerArtifactsLinked } from "../__lib/project-config.js"
 import type { Read, ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
+import { mergeQueue, takeMergeTurn, type Waiting } from "../__lib/merge-turn.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
 import { activityWrites, missingLabelFacts } from "../integrations/activity.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
@@ -29,8 +31,10 @@ import { resolveResourceIdsContext, type ProviderEvidence } from "../integration
 
 // `submit_task`: open the delivery's PR in one step. It saves the PR intent (after the checks the separate tools run:
 // a finished final review, no intent already, the forge), renders the body from the completion artifact, and returns
-// the push, the create with its record, and In Review with Phase cleared. Nothing is saved while the target has commits
-// the branch lacks and nobody accepted (`../__lib/target.ts`), so they're taken in before the only push. Committing
+// the push, the create with its record, and In Review with Phase cleared. When shipping follows at once, it first takes
+// the turn to merge (`../__lib/merge-turn.ts`), and nothing is saved while the target has commits the branch lacks and
+// nobody accepted (`../__lib/target.ts`), so they're taken in before the only push. When it doesn't, the target is
+// `ship_task`'s to check: it moves again before then. Without a merge queue every submission checks it. Committing
 // stays with the agent and the commit skill, before this call. Called again with the intent saved and no PR recorded,
 // it asks for the PRs on the intent's head and target and returns the same create (none), the found PR's record (one
 // that matches), or a stop.
@@ -45,6 +49,9 @@ export const SubmitTaskSchema = Type.Object(
                 pattern: "^[^\\r\\n]+$",
                 description: "A part's PR title: what this part does",
             }),
+        ),
+        shipNext: Type.Optional(
+            Type.Boolean({ description: "true when the user asked to ship: shipping follows at once" }),
         ),
         acceptedTarget: Type.Optional(AcceptedTargetSchema),
         labels: Type.Optional(Type.Unknown({ description: "Linear: { catalog, applied }, the issue's label facts" })),
@@ -63,7 +70,7 @@ const ReadsValidator = compile(
 )
 
 /** `issue` titles a new PR; `pullRequests` holds every page of the PRs on a saved intent's head and target. */
-export type SubmitTask = ReadRequired<"issue" | "pullRequests"> | TargetMoved | Stop | Ready
+export type SubmitTask = ReadRequired<"issue" | "pullRequests"> | Waiting | TargetMoved | Stop | Ready
 
 /** What follows a submission: the ship gate decides whether shipping waits for "ship it". */
 const AFTER_SUBMIT =
@@ -118,18 +125,32 @@ export async function submitTask(
     if (reads.length || also.length) return { state: "readRequired", reads, ...(also.length ? { also } : {}) }
 
     // Before the board writes, which report In Review to piton's daemon, and before the intent.
-    const target = checkTarget(root, {
-        branch: delivery.branch,
-        target: delivery.target,
-        accepted: input.acceptedTarget,
-        before: "submission",
-    })
-    switch (target.state) {
-        case "targetMoved":
-        case "stop":
-            return target
-        case "settled":
-            break
+    const queue = mergeQueue(root)
+    if (!queue || input.shipNext || !(await sessionGates()).ship) {
+        const turn = await takeMergeTurn(
+            queue,
+            { directory, repository: roles.forge.config.repository, target: delivery.target },
+            "submit_task",
+        )
+        switch (turn.state) {
+            case "waiting":
+                return turn
+            case "yours":
+                break
+        }
+        const target = checkTarget(root, {
+            branch: delivery.branch,
+            target: delivery.target,
+            accepted: input.acceptedTarget,
+            before: "submission",
+        })
+        switch (target.state) {
+            case "targetMoved":
+            case "stop":
+                return target
+            case "settled":
+                break
+        }
     }
 
     const board = await activityWrites(cwd, input.entityDir, "inReview", null, input.labels, tools)

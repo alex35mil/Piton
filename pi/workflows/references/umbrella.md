@@ -47,5 +47,5 @@ The parent ships its umbrella branch into its base like a Task ships its branch.
 Follow [submission](./deliverable/submission.md), then [shipping](./deliverable/shipping.md), with the parent's directory and these differences ([GitHub forge](./integrations/forge/github.md)):
 
 - **Submit** with `prepare_integration_pull_request`, `begin_resource_creation`, `render_provider_body`, `push_umbrella_branch`, the create, `record_resource_creation`, and `prepare_lifecycle_mutation` for In Review.
-- **Ship** with `prepare_integration_shipping`, `prepare_integration_merge`, and `prepare_lifecycle_mutation` for Done. When `shipping` is `targetMoved`, nothing can merge yet: follow its `then`.
+- **Ship** with `prepare_integration_shipping`, `prepare_integration_merge`, and `prepare_lifecycle_mutation` for Done. When `shipping` is `waiting` or `targetMoved`, nothing can merge yet: follow its `then`.
 - **After the merge,** GitHub may already have closed the issue: still confirm Done and clear Phase. Cleanup ends on the synchronized base and deletes only the local umbrella branch. Then call `update_source_branch` with the base.

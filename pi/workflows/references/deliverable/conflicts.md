@@ -33,6 +33,8 @@ The branch takes one ordinary merge commit of the target. History isn't rewritte
 
 ## Resolve
 
+When the resolution is part of shipping, call `take_merge_turn` first, since presenting the plan passed the turn on. On `waiting`, end the run. With the turn, fetch the target. When it moved since the approved plan, review the plan again with `conflict-plan` before merging: the merge review accepts only that round's target. An unchanged resolution keeps the user's acceptance; present a changed one.
+
 1. **Merge** in Execution (`set_activity`) on the branch: `git merge --no-ff --no-commit origin/<target>`. Git stops before committing, even when it or rerere resolves everything.
 2. **Apply** the approved resolution and stage only the conflicted paths.
 3. **Verify** the staged result with the plan and Project Policy verification.

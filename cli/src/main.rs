@@ -12,6 +12,7 @@ mod integrations;
 mod launch;
 mod logging;
 mod mcp;
+mod merge_queue;
 mod messages;
 mod notifications;
 mod pi;

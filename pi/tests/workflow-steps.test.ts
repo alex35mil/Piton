@@ -1,4 +1,5 @@
 import "./host-runtime.ts"
+import { writeConfig } from "./host-runtime.ts"
 import { writeProjectConfig } from "./config-fixture.ts"
 
 import assert from "node:assert/strict"
@@ -16,7 +17,9 @@ import {
     startEntity,
 } from "../workflows/extensions/__lib/entity.ts"
 import { fakeDaemon, writeEntityStatus } from "./fake-daemon.ts"
-import { setSessionGates } from "../extensions/__lib/agent.ts"
+import { type MergeTurnRequest, setSessionGates } from "../extensions/__lib/agent.ts"
+import { setMergeQueue } from "../workflows/extensions/__lib/merge-turn.ts"
+import { leaveQueue, takeTurn } from "../workflows/extensions/deliverable/merge-queue.ts"
 import { setWaitReporter, type UserWait, waitForUser } from "../workflows/extensions/__lib/user-wait.ts"
 import { acceptPlanTasks } from "../workflows/extensions/__lib/plan-task-acceptance.ts"
 import { loadProjectConfig, prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
@@ -763,7 +766,65 @@ describe("workflow step tools", () => {
         })
     })
 
+    /** The daemon's line as one agent sees it: `ahead` others are in it, and what was asked. */
+    function line(ahead: number) {
+        const queue = {
+            ahead,
+            asked: [] as MergeTurnRequest[],
+            left: [] as string[],
+            ask: async (request: MergeTurnRequest) => {
+                queue.asked.push(request)
+                return queue.ahead
+                    ? { state: "waiting" as const, ahead: queue.ahead, first: "#1 Other" }
+                    : { state: "yours" as const }
+            },
+            leave: async (directory: string) => {
+                queue.left.push(directory)
+                return true
+            },
+        }
+        setMergeQueue(queue)
+        return queue
+    }
+
     describe("submit_task", () => {
+        it("takes the turn and checks the target only when shipping follows, and waits before it saves anything", async () => {
+            const f = await fixture()
+            const origin = originFixture(f.root)
+            const queue = line(2)
+            try {
+                fs.writeFileSync(path.join(f.directory, "result.md"), "## Overview\n\nDone.\n\n## Changes\n\nOne.\n")
+                f.finalReview()
+                const issue = {
+                    tool: "mcp__github__issue_read",
+                    arguments: { method: "get", ...repository, issue_number: 23 },
+                    response: text({ number: 23, title: "Example", body: "Request." }),
+                }
+                const input = { entityDir: f.entityDir, reads: { issue } }
+                const before = await readEntityStatus(f.directory)
+                origin.moveMain("rename a type", writes("type.txt"))
+                const waiting = await submitTask(f.root, { ...input, shipNext: true }, tools)
+                assert.ok(waiting.state === "waiting" && waiting.ahead === 2, JSON.stringify(waiting))
+                assert.ok(waiting.then.includes("submit_task"))
+                assert.deepEqual(await readEntityStatus(f.directory), before)
+                queue.ahead = 0
+                assert.equal((await submitTask(f.root, { ...input, shipNext: true }, tools)).state, "targetMoved")
+                // A ship gate that doesn't wait ships next too.
+                setSessionGates({ plan: false, submit: false, ship: false })
+                assert.equal((await submitTask(f.root, input, tools)).state, "targetMoved")
+                setSessionGates(undefined)
+                // For review only: no turn, and the moved target is shipping's to check.
+                const asked = queue.asked.length
+                assert.equal(asked, 3)
+                assert.equal((await submitTask(f.root, input, tools)).state, "ready")
+                assert.equal(queue.asked.length, asked)
+            } finally {
+                setSessionGates(undefined)
+                setMergeQueue(undefined)
+                f.cleanup()
+            }
+        })
+
         it("returns no push and saves nothing while the target has commits the branch lacks, until they're taken in or accepted", async () => {
             for (const settle of ["takenIn", "accepted"] as const) {
                 const f = await fixture()
@@ -1181,6 +1242,85 @@ describe("workflow step tools", () => {
                     f.cleanup()
                 }
             })
+
+        for (const part of [false, true])
+            it(`looks at the target only with the turn, and passes it on once ${part ? "a part" : "the Task"} merged`, async () => {
+                const { f, pr, origin } = await submitted({ part })
+                const queue = line(1)
+                try {
+                    origin.moveMain("rename a type", writes("type.txt"))
+                    const input = { entityDir: f.entityDir, reads: { pullRequest: pr({}) } }
+                    const waiting = await shipTask(f.root, input, tools)
+                    assert.ok(waiting.state === "waiting" && waiting.first === "#1 Other", JSON.stringify(waiting))
+                    const directory = path.resolve(f.directory)
+                    assert.equal(fs.realpathSync(queue.asked[0].directory), fs.realpathSync(directory))
+                    assert.deepEqual(
+                        { ...queue.asked[0], directory: undefined },
+                        {
+                            directory: undefined,
+                            repository: "alex/example",
+                            target: "main",
+                            asked_by: "ship_task",
+                        },
+                    )
+                    queue.ahead = 0
+                    assert.equal((await shipTask(f.root, input, tools)).state, "targetMoved")
+                    assert.deepEqual(queue.left, [])
+                    const merged = pr({ merged: true, state: "closed", merged_at: "2026-12-04T10:00:00Z" })
+                    const done = await shipTask(f.root, { ...input, reads: { pullRequest: merged } }, tools)
+                    assert.equal(done.state, "ready")
+                    assert.deepEqual(queue.left, [queue.asked[0].directory])
+                    // Turned off in the project, nobody waits.
+                    queue.ahead = 1
+                    writeConfig(f.root, { "workflows.merge_queue": false })
+                    assert.equal((await shipTask(f.root, input, tools)).state, "targetMoved")
+                } finally {
+                    setMergeQueue(undefined)
+                    f.cleanup()
+                }
+            })
+
+        it("merges nothing when the daemon can't be asked, and finishes a merge it can't be told of", async () => {
+            const { f, pr } = await submitted()
+            const down = async () => {
+                throw new Error("can't reach piton's daemon")
+            }
+            setMergeQueue({ ask: down, leave: down })
+            try {
+                const ready = { entityDir: f.entityDir, commitTitle: "refactor: example (#7)" }
+                await assert.rejects(
+                    shipTask(f.root, { ...ready, reads: { pullRequest: pr({}) } }, tools),
+                    /can't reach/,
+                )
+                const merged = pr({ merged: true, state: "closed", merged_at: "2026-12-04T10:00:00Z" })
+                assert.equal(
+                    (await shipTask(f.root, { ...ready, reads: { pullRequest: merged } }, tools)).state,
+                    "ready",
+                )
+            } finally {
+                setMergeQueue(undefined)
+                f.cleanup()
+            }
+        })
+
+        it("takes the turn before a conflict's resolution, and gives up the place", async () => {
+            const { f } = await submitted()
+            const queue = line(1)
+            try {
+                const input = { entityDir: f.entityDir }
+                const waiting = await takeTurn(f.root, input)
+                assert.ok(waiting.state === "waiting" && waiting.then.includes("take_merge_turn"))
+                queue.ahead = 0
+                assert.equal((await takeTurn(f.root, input)).state, "yours")
+                assert.deepEqual(await leaveQueue(f.root, input), { state: "left" })
+                setMergeQueue(undefined)
+                assert.equal((await takeTurn(f.root, input)).state, "yours", "no queue outside a session")
+                assert.deepEqual(await leaveQueue(f.root, input), { state: "notInLine" })
+            } finally {
+                setMergeQueue(undefined)
+                f.cleanup()
+            }
+        })
 
         it("on Linear, names the label facts finishing needs before it's asked to finish", async () => {
             const { f, pr } = await submitted({ tracker: "linear" })
