@@ -85,6 +85,9 @@ let sessionScreens: [Screen] = [
     session(
         "long-messages", "Long messages of the user's, folded: sent, with long code, and queued",
         Fixtures.Session.working, data: Fixtures.longMessages),
+    session(
+        "agent-messages", "A message of each kind from other agents", Fixtures.Session.idle,
+        data: Fixtures.agentMessages),
     session("empty", "A session with no messages", Fixtures.Session.empty),
     session(
         "commands", "The commands after a /, the third selected", Fixtures.Session.idle,

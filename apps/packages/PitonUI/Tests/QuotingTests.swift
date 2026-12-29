@@ -35,10 +35,11 @@
 
             // MARK: In the box
 
-            /// On lines of its own after the caret, with an empty line after it.
+            /// On lines of its own after the caret, with an empty line after it, and before it unless it's the first.
             @Test(arguments: [
-                ("", 0, "> said\n\n"), ("Hi", 2, "Hi\n> said\n\n"), ("Hi\n", 3, "Hi\n> said\n\n"),
-                ("one two", 4, "one \n> said\n\ntwo"),
+                ("", 0, "> said\n\n"), ("Hi", 2, "Hi\n\n> said\n\n"), ("Hi\n", 3, "Hi\n\n> said\n\n"),
+                ("Hi\n\n", 4, "Hi\n\n> said\n\n"), ("\n", 1, "\n> said\n\n"),
+                ("one two", 4, "one \n\n> said\n\ntwo"),
             ])
             func itStartsItsOwnLine(before: String, caret: Int, after: String) {
                 let box = LinkedBox(before)
@@ -57,7 +58,7 @@
                 await box.window.settle()
                 box.text.setSelectedRange(NSRange(location: 0, length: 4))
                 box.link.insert(Self.quote)
-                #expect(box.text.string == "keep\n> said\n\n this")
+                #expect(box.text.string == "keep\n\n> said\n\n this")
                 box.text.undoManager?.undo()
                 #expect(box.text.string == "keep this")
             }
@@ -91,7 +92,7 @@
                 actions.modals.push(modal) {}
                 #expect(actions.canQuote)
                 actions.quote(Self.quote)
-                #expect(window.text.string == "Hi\n> said\n\n")
+                #expect(window.text.string == "Hi\n\n> said\n\n")
                 #expect(actions.floating == nil && actions.focusedArea(in: nil) == .prompt)
             }
 

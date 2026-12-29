@@ -5,8 +5,8 @@ import PitonKit
 struct MessageFold: Equatable {
     /// How many lines of its text a folded message shows, and the most it has without folding: the room between the two
     /// means a fold always hides something worth hiding.
-    static let shown = 16
-    static let most = 20
+    static let shown = 32
+    static let most = 40
 
     private(set) var isOpen = false
     /// Its open code blocks, by their code: two with the same code open together, as diagrams do by their source.
