@@ -18,7 +18,6 @@ import {
     resolveEntityDirectory,
     startEntity,
 } from "../__lib/entity.js"
-import { partsDoneRefusal } from "../__lib/parts.js"
 import { type EntityTracker, requireTrackerItem } from "./records.js"
 import type { PlanComment } from "./publication/plan-comment.js"
 import type { PlanDocument } from "./publication/plan-document.js"
@@ -46,13 +45,9 @@ import {
     planLinearLabelUpdate,
     selectedLabelNames,
 } from "./labels/selection.js"
-import { type LifecycleState, LifecycleStateSchema } from "../__lib/domain.js"
-import { type KeptStateReport, reportItemStatus } from "./kept-state.js"
 import { reportStage } from "./stage.js"
-import { readReviewCycle, unfinishedCycleReason } from "../__lib/review-rounds.js"
-import { type McpToolResolver, planLifecycleMutation, planPriorityMutation, trackerItem } from "./tracker-fields.js"
+import { type McpToolResolver, planPriorityMutation, trackerItem } from "./tracker-fields.js"
 import { decideGate, deliveryGate, deliveryWait, type GateOutcome, labelMark } from "./gate.js"
-import { tellFinished } from "../__lib/user-news.js"
 import { goOn, type UserWait, waitForUser } from "../__lib/user-wait.js"
 import { DeliveryGateSchema } from "../__lib/domain.js"
 import { mergeQueue, releaseMergeTurn, takeMergeTurn, type Waiting } from "../__lib/merge-turn.js"
@@ -76,7 +71,7 @@ import { pullRequestIssueReference } from "./forge/github/issue-link.js"
 import { renderProviderBody, verifyMarkdownProjection } from "./publication/projection.js"
 import { renderEntityProviderBody } from "./publication/provider-body.js"
 import { publishPlan, PublishPlanSchema, PublishPlanValidator } from "./publication/publish-plan.js"
-import { setActivity, SetActivitySchema, SetActivityValidator } from "./activity.js"
+import { reportReady, setStage, SetStageSchema, SetStageValidator } from "./set-stage.js"
 import { processPlanTasks, ProcessPlanTasksSchema, ProcessPlanTasksValidator } from "./plan-tasks/process.js"
 import { isResourceIdsKind, OperationResourceIdsMemo, readCachedResourceIds } from "./resource-ids/resource-ids.js"
 import { shippingReadDecision, resolveResourceIdsContext } from "./resource-ids/operations.js"
@@ -226,16 +221,6 @@ export const IntegrationContextSchema = Type.Union([
     ),
     Type.Object(
         {
-            operation: Type.Literal("lifecycleMutation"),
-            entityDir: Type.String({ minLength: 1 }),
-            lifecycle: Type.Union([LifecycleStateSchema], {
-                description: "The lifecycle to set: its configured Status is written",
-            }),
-        },
-        { additionalProperties: false },
-    ),
-    Type.Object(
-        {
             operation: Type.Literal("priorityMutation"),
             entityDir: Type.String({ minLength: 1 }),
             priority: Type.String({
@@ -318,13 +303,13 @@ export default function (pi: ExtensionAPI): void {
         },
     })
     toolsApi.registerTool({
-        name: "set_activity",
-        label: "set_activity",
+        name: "set_stage",
+        label: "set_stage",
         description:
-            "Say what the work is doing now: planning, or implementing (also reviews, fixes, conflicts). Returns the In Progress Status write, which also takes submitted work back from In Review.",
-        parameters: SetActivitySchema,
+            "Say where the work stands: planning; implementing (also reviews, fixes, conflicts, and corrections of submitted work); ready, once the final review of the reported result finished; shipped, to complete an Epic, a parent Task, or a Task in parts, or a Task the user merged while the forge is off; or canceled. Piton keeps it and writes the tracker's Status from it. Finishing returns the calls it leaves in `next`.",
+        parameters: SetStageSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
-            const result = await setActivity(ctx.cwd, parse(SetActivityValidator, params), tools)
+            const result = await setStage(ctx.cwd, parse(SetStageValidator, params), tools)
             await goOn()
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
@@ -584,19 +569,8 @@ export default function (pi: ExtensionAPI): void {
         },
     })
 
-    const [
-        merge,
-        ,
-        incoming,
-        inspect,
-        queue,
-        adopt,
-        shippingMerge,
-        lifecycleMutation,
-        priorityMutation,
-        labelMutation,
-        entity,
-    ] = IntegrationContextSchema.anyOf
+    const [merge, , incoming, inspect, queue, adopt, shippingMerge, priorityMutation, labelMutation, entity] =
+        IntegrationContextSchema.anyOf
     const registerContextTool = (
         name: string,
         operation: IntegrationContextInput["operation"],
@@ -620,12 +594,6 @@ export default function (pi: ExtensionAPI): void {
     }
     // Field writes say what they return; the context tools share one description.
     const fieldWrites = [
-        [
-            "prepare_lifecycle_mutation",
-            "lifecycleMutation",
-            lifecycleMutation,
-            "Set an entity's native lifecycle: returns `mutation`, the registered call that writes the configured Status (GitHub Project field, Linear issue or Project state), to run unchanged. Setting done on an Epic, a parent Task, or a Task in parts also returns its completion report (`afterDone`, and `partsCompletion` for a Task in parts, which has no `mutation` while blocked). Setting canceled on a GitHub issue also returns `closeIssue`, to run after it; on a local Task, or with the tracker off, it cancels the work in Piton and returns no call. Never executes a provider call.",
-        ],
         [
             "prepare_priority_mutation",
             "priorityMutation",
@@ -837,7 +805,6 @@ function persistsEntityArtifacts(operation: WorkflowContextInput["operation"]): 
         case "pullRequest":
         case "shippingRead":
         case "shippingMerge":
-        case "lifecycleMutation":
         case "priorityMutation":
         case "labelMutation":
             return true
@@ -850,7 +817,6 @@ function operationRole(operation: WorkflowContextInput["operation"]): "tracker" 
         case "queueIntake":
         case "adopt":
         case "artifactProjection":
-        case "lifecycleMutation":
         case "priorityMutation":
         case "labelMutation":
             return "tracker"
@@ -909,10 +875,6 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
     const entityDir = "entityDir" in input ? input.entityDir : undefined
     const role = operationRole(operation)
     const roles = loadIntegrationRoles(cwd)
-    if (input.operation === "lifecycleMutation" && input.lifecycle === "canceled") {
-        const canceled = await cancelWithoutItem(cwd, input.entityDir, roles)
-        if (canceled) return canceled
-    }
     const name = `${operation} context`
     const resolveTool: McpToolResolver = (server, mcpOperation) => getMcpToolName(server, mcpOperation, tools)
     const configuredTracker =
@@ -1051,20 +1013,6 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
         case "shippingMerge":
             // A forge operation already required the forge, so shipping always comes with an enabled forge.
             return { ...base(input.operation), shipping: shipping! }
-        case "lifecycleMutation": {
-            const write = lifecycleWrite(entity!.status, configuredTracker!, input.lifecycle, name, resolveTool)
-            // The Status this write sets is kept as intent now; a blocked Done has no write and nothing to keep.
-            const kept =
-                "mutation" in write
-                    ? {
-                          ...(await lifecycleStage(entityPath(cwd, entity!), input.lifecycle)),
-                          ...(await reportItemStatus(entityPath(cwd, entity!), entity!.status, input.lifecycle)),
-                      }
-                    : {}
-            // Both ways a parent completes end here: with an umbrella branch after its merge, without one at once.
-            if ("mutation" in write && input.lifecycle === "done") await tellFinished(entity!.status.entity)
-            return { ...base(input.operation), ...write, ...kept }
-        }
         case "priorityMutation":
             return {
                 ...base(input.operation),
@@ -1105,9 +1053,9 @@ function adoptionChecks(config: TrackerConfig, entity: "epic" | "task") {
 }
 
 /**
- * What follows a delivery's merge. A whole Task or umbrella goes to Done, the unblocking report (after Done, before
- * cleanup, so a failed cleanup can't skip it), and cleanup. A part goes to `record_task_part` and the user's choice of
- * another part or Done, which reports through `prepare_lifecycle_mutation`.
+ * What follows a delivery's merge. A whole Task or umbrella gets the unblocking report (before cleanup, so a
+ * failed cleanup can't skip it) and cleanup. A part goes to `record_task_part` and the user's choice of
+ * another part or finishing it, which reports through `set_stage`.
  */
 function afterShippedMerge(status: EntityStatus, tracker: TrackerConfig | undefined) {
     const finish = blockerStep("finish", tracker ? status.tracker : "trackerOff")
@@ -1118,139 +1066,9 @@ function afterShippedMerge(status: EntityStatus, tracker: TrackerConfig | undefi
             return {
                 afterMerge: {
                     tool: "record_task_part",
-                    then: "Don't set Done or run cleanup_delivery_branch. Record the part with record_task_part, post its partComment, republish the plan when its plan step says so, set native Status to In Progress, and ask the user: another part, or is the Task done? 'Ship it and finish' already answered done.",
+                    then: "Don't set the Task shipped or run cleanup_delivery_branch. Record the part with record_task_part, post its partComment, republish the plan when its plan step says so, and ask the user: another part, or is the Task done? 'Ship it and finish' already answered done.",
                 },
             }
-    }
-}
-
-/**
- * The Status write for a lifecycle target. Done completes a parent (an Epic or a parent Task) or a Task that ships in
- * parts, so its report comes with the write; a Task in parts must be between parts with a merged part, and gets no
- * write until it is. A whole Task's Done reports through shipping, and every other target carries no report.
- */
-function lifecycleWrite(
-    status: EntityStatus,
-    tracker: TrackerConfig,
-    lifecycle: LifecycleState,
-    operation: string,
-    resolveTool: McpToolResolver,
-) {
-    const mutation = () => planLifecycleMutation(tracker, trackerItem(status, operation), lifecycle, resolveTool)
-    switch (lifecycle) {
-        case "backlog":
-        case "todo":
-        case "inProgress":
-        case "inReview":
-            return { mutation: mutation() }
-        case "canceled": {
-            // The Status first, as a parent's cancellation writes it: closing the issue can set the board by itself.
-            const closeIssue = closeIssueCall(status, tracker, "not_planned", resolveTool)
-            return { mutation: mutation(), ...(closeIssue ? { closeIssue } : {}) }
-        }
-        case "done":
-            break
-    }
-    const completion = doneCompletion(status, tracker, resolveTool)
-    switch (completion.state) {
-        case "none":
-            return { mutation: mutation() }
-        case "report":
-            return { mutation: mutation(), ...completion.report }
-        case "blocked":
-            return { partsCompletion: { state: "blocked" as const, reason: completion.reason } }
-    }
-}
-
-/**
- * What completing an entity reports: a parent's unblocking report, or a Task in parts' completion, which must be
- * between parts with a merged part. A GitHub issue is also closed as completed, since no PR of a Task in parts closes
- * it. A whole Task completes through shipping and reports nothing here.
- */
-function doneCompletion(status: EntityStatus, tracker: TrackerConfig, resolveTool: McpToolResolver) {
-    switch (status.entity) {
-        case "epic":
-        case "parentTask":
-            return { state: "report" as const, report: { afterDone: blockerStep("finish", status.tracker) } }
-        case "task": {
-            const parts = status.parts
-            if (!parts) return { state: "none" as const }
-            const refusal = partsDoneRefusal(parts)
-            if (refusal) return { state: "blocked" as const, reason: refusal }
-            const record = status.tracker
-            const close = closeIssueCall(status, tracker, "completed", resolveTool)
-            return {
-                state: "report" as const,
-                report: {
-                    partsCompletion: {
-                        state: "ready" as const,
-                        ...(close ? { closeIssue: close } : {}),
-                        then: "Only when the user said the Task is done: run mutation, then closeIssue when present, then the afterDone report.",
-                    },
-                    afterDone: blockerStep("finish", record),
-                },
-            }
-        }
-    }
-}
-
-/** The call that closes an entity's GitHub issue. Linear's completed and canceled statuses close theirs. */
-function closeIssueCall(
-    status: EntityStatus,
-    tracker: TrackerConfig,
-    reason: "completed" | "not_planned",
-    resolveTool: McpToolResolver,
-) {
-    const record = status.tracker
-    switch (record.provider) {
-        case "github":
-            if (tracker.provider !== "github") return undefined
-            return {
-                tool: resolveTool(tracker.mcpServer, "issue_write"),
-                arguments: {
-                    method: "update",
-                    owner: record.repository.owner,
-                    repo: record.repository.repo,
-                    issue_number: record.external.issueNumber,
-                    state: "closed",
-                    state_reason: reason,
-                },
-            }
-        case "linear":
-        case "local":
-            return undefined
-    }
-}
-
-/**
- * Cancels work with no tracker item to write: a local Task, or any while the tracker is off. Its work is closed in Piton,
- * which is all there is to do. Nothing when the item's Status has to be written.
- */
-async function cancelWithoutItem(cwd: string, entityDir: string, roles: ReturnType<typeof loadIntegrationRoles>) {
-    assertArtifactPersistencePrepared(cwd)
-    assertWorkerArtifactsLinked(cwd)
-    const entity = await readWorkflowEntity(cwd, entityDir)
-    if (entity.status.tracker.provider !== "local" && roles.tracker.state === "on") return undefined
-    return {
-        state: "canceled" as const,
-        operation: "lifecycleMutation" as const,
-        reason: "there's no tracker item to write: the work is canceled in Piton",
-        ...(await reportStage(entityPath(cwd, entity), { stage: "closed", outcome: "canceled" })),
-    }
-}
-
-/** Where a lifecycle written by itself leaves the work: submitted work is ready, and finished work closed. */
-async function lifecycleStage(directory: string, lifecycle: LifecycleState): Promise<KeptStateReport> {
-    switch (lifecycle) {
-        case "backlog":
-        case "todo":
-        case "inProgress":
-            return {}
-        case "inReview":
-            return reportStage(directory, { stage: "ready" })
-        case "done":
-        case "canceled":
-            return reportStage(directory, { stage: "closed", outcome: lifecycle })
     }
 }
 
@@ -1261,20 +1079,12 @@ async function lifecycleStage(directory: string, lifecycle: LifecycleState): Pro
 async function deliveryStage(
     directory: string,
     gate: Static<typeof DeliveryGateSchema>,
-): Promise<KeptStateReport & { notReady?: string }> {
+): ReturnType<typeof reportReady> {
     switch (gate) {
         case "ship":
             return {}
-        case "submit": {
-            const cycle = readReviewCycle(directory, "final")
-            switch (cycle.state) {
-                case "none":
-                case "awaitingVerification":
-                    return { notReady: unfinishedCycleReason(cycle, "final") }
-                case "finished":
-                    return reportStage(directory, { stage: "ready" })
-            }
-        }
+        case "submit":
+            return reportReady(directory)
     }
 }
 

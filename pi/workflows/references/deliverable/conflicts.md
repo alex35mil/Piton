@@ -25,7 +25,7 @@ The branch takes one ordinary merge commit of the target. History isn't rewritte
 
 1. **Learn why the target changed.** List the target commits that touch a conflicting file: `git log <branch>..origin/<target> -- <files>`. For each, read its PR, the linked issues, the published plan, and any merge-resolution comments, following the [MCP boundary](../core.md#mcp-boundary).
 2. **Ask only for a decision:** when resolving would change planned behavior, or both sides can't be kept and nothing recorded says which one wins. The user's answer is a [chat decision](../planning.md#changing-a-plan).
-3. **Plan.** Call `set_activity` with `implementing` once, which also returns a submitted Task to In Progress. Write a plain-words resolution plan:
+3. **Plan.** Call `set_stage` with `implementing` once. Write a plain-words resolution plan:
    - each conflicting file, what each side changed, and how each conflict is kept or combined;
    - a **Target changes to keep** section: for each of those commits, its SHA and PR, the fix or behavior that must survive, and how the resolution keeps it. A commit without a PR is described from its diff and message.
 4. **Review the plan.** Call the review tool with `phase: "conflict-plan"` and the plan as `resolution`. Follow [review](../review.md) until it approves; the merge review requires an approved resolution plan.
@@ -53,13 +53,13 @@ When the resolution needs a different approach than the approved plan, run `git 
 
 An unsubmitted Task stops here: the merge stays local, and [submission](./submission.md) pushes it. When the merge changed behavior, run a new final review (`newReview`).
 
-**After a clean merge,** only push (step 2). There is no resolution to summarize or record, and the merge left Status alone. When a correction moved a submitted Task to In Progress, still return it to In Review.
+**After a clean merge,** only push (step 2). There is no resolution to summarize or record, and the merge left the stage alone. When a correction moved a submitted Task to Implementing, still call `set_stage` with `ready`.
 
 1. **Summarize** the resolution in plain words: it becomes the PR comment. On request, show `git show --remerge-diff <merge>`.
 2. **Push** the branch once, without force, so CI runs once: the stored Task branch with `git push origin <branch>`, or an umbrella branch with `push_umbrella_branch`.
 3. **Submitted Task only:**
    - **Record it.** Call `prepare_merge_resolution_comment` with the summary and run its returned `mutation` unchanged.
-   - **In Review.** Return native Status to In Review with `prepare_lifecycle_mutation`.
+   - **Ready.** Call `set_stage` with `ready`, which returns the item to In Review.
 
 Merging a Task's new head follows the `ship` gate: `inspect_delivery_gate` with `ship`. A parent's completion is already approved: ship its new head without checking again. When the comment's outcome is uncertain, read the PR's comments for its marker before retrying.
 

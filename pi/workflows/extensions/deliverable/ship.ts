@@ -9,7 +9,6 @@ import { assertArtifactPersistencePrepared, assertWorkerArtifactsLinked } from "
 import type { ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
 import { mergeQueue, releaseMergeTurn, takeMergeTurn, type Waiting } from "../__lib/merge-turn.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
-import { boardStatus } from "../integrations/activity.js"
 import { reportPullState } from "../integrations/kept-state.js"
 import { entityWorkItem } from "../integrations/blockers/index.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
@@ -144,18 +143,16 @@ export async function shipTask(
     await reportPullState(directory, context.scope.repository, number, "merged")
     const by = await recordApproval(directory, "ship")
     const shippedBy = by === "session" ? " Say the session's gates shipped it without asking." : ""
-    // Merged: Done, the unblocked report, cleanup, the user's checkout, session analysis. A part
-    // records itself instead of Done and cleanup.
+    // Merged: the unblocked report, cleanup, the user's checkout, session analysis. A part
+    // records itself instead of cleanup.
     const steps: Step[] = []
     switch (prDelivery(status)) {
         case "part": {
             steps.push({ tool: "record_task_part", arguments: { entityDir: input.entityDir, evidence } })
-            // In Progress, and ready until the user says what's next: another part, or the Task is finished.
-            const board = await boardStatus(cwd, input.entityDir, "inProgress", tools)
-            steps.push(...board.next, sourceUpdateStep(delivery.target))
+            // Ready until the user says what's next: another part, or the Task is finished.
+            steps.push(sourceUpdateStep(delivery.target))
             return {
                 ...(await reportStage(directory, { stage: "ready" })),
-                ...(await board.report()),
                 state: "ready",
                 next: steps,
                 then: `Post the part's partComment and republish the plan when record_task_part says so.${shippedBy} Then ask the user: another part, or is the Task done? 'Ship it and finish' already answered done.`,
@@ -164,8 +161,6 @@ export async function shipTask(
         case "whole":
             break
     }
-    const board = await boardStatus(cwd, input.entityDir, "done", tools)
-    steps.push(...board.next)
     const item = roles.tracker.state === "on" ? entityWorkItem(status.tracker) : undefined
     if (item) steps.push({ tool: "read_blocked_items", arguments: { item } })
     steps.push(
@@ -174,10 +169,9 @@ export async function shipTask(
         { tool: "inspect_session_analysis", arguments: {} },
     )
     return {
-        ...(await reportStage(directory, { stage: "closed", outcome: "done" })),
-        ...(await board.report()),
+        ...(await reportStage(directory, { stage: "shipped" })),
         state: "ready",
         next: steps,
-        then: `Report what shipped in one line, list the unblocked items, and when inspect_session_analysis returns enabled, read session analysis.${shippedBy} A failed read_blocked_items is reported in one line and the calls after it still run. A failed cleanup keeps the merge and Done: run the calls after it, report it, and retry cleanup alone.`,
+        then: `Report what shipped in one line, list the unblocked items, and when inspect_session_analysis returns enabled, read session analysis.${shippedBy} A failed read_blocked_items is reported in one line and the calls after it still run. A failed cleanup keeps the merge: run the calls after it, report it, and retry cleanup alone.`,
     }
 }

@@ -71,9 +71,9 @@ In a development install (the pi package running from a git checkout of Piton), 
 
 ```text
 Queue:       backlog | todo
-Local work:  inProgress
-Submitted:   inReview (external human review)
-Completed:   done
+Started:     inProgress (Planning, Implementing, and Ready with no open PR)
+Submitted:   inReview (Ready with its PR open)
+Completed:   done (Shipped)
 Canceled:    terminal unsuccessful status for queued or initialized work
 ```
 
@@ -92,11 +92,13 @@ The workflow asks you only for clarifications and decisions. It reports everythi
 
 **Reviews:** an independent reviewer blocks only on a defect that would ship or a broken stated requirement; everything else is a note. Each stage gets one review and, when it blocked, one pass that verifies the fixes. Anything still open comes to you as a one-line concern, not another round.
 
-**Phase and Status:**
+**Stage and Status:**
 
-- Status is the work's place on the tracker. Phase is the state of the agent's work: Planning, Implementing, Ready, or Shipped. Piton keeps it and shows it on the session's card, and nothing waits on it.
+- Stage is where the work stands: Planning, Implementing, Ready, or Shipped. Piton keeps it for every Task and Epic, with or without a tracker, and shows it on the session's card. Nothing waits on it.
+- The tracker's Status is worked out from it, and Piton writes it. Set Done or Canceled on the tracker yourself and the work is finished in Piton too; any other move stays until the next stage change. Work that hasn't started keeps the Status you give it.
+- A new session for an issue says Starting until its workflow starts.
 - While the agent runs on Ready or Shipped work, such as to answer you, the card says Working.
-- Ready means the result was reviewed and reported, and the agent stopped. When a later run changes the work, it's Implementing again until the agent reports the new result. See [Phase](references/phase.md).
+- Ready means the result was reviewed and reported, and the agent stopped. When a later run changes the work, it's Implementing again until the agent reports the new result. See [Stage](references/stage.md).
 
 **Submitting and shipping:**
 
@@ -158,7 +160,7 @@ Skills own entry routing, workflow sequence, and entity-specific decisions. Refe
 | Shared rules: tools, MCP boundary, recovery, approvals       | [Core](references/core.md)                                                                                                                                                        |
 | Intake values and Request cleanup                             | [Intake](references/intake.md)                                                                                                                                                    |
 | Artifacts, persistence, authority, policy precedence          | [Artifacts](references/artifacts.md)                                                                                                                                              |
-| The agent's Phase and what moves it                           | [Phase](references/phase.md)                                                                                                                                                      |
+| The work's stage and what moves it                            | [Stage](references/stage.md)                                                                                                                                                      |
 | Configuration files and permissions                           | [Setup](references/setup.md)                                                                                                                                                      |
 | Inquiry, direct path, and plans                               | [Planning](references/planning.md)                                                                                                                                                |
 | Review passes and finding adjudication                        | [Review](references/review.md)                                                                                                                                                    |
@@ -182,4 +184,4 @@ What the workflows use from the rest of Piton, and what happens when it's off or
 | Rules extension (`extensions/__lib/rules.ts`) | whether the `code-structure` rule is active, which adds code-layout checks to Task reviews | the checks are left out; reviews run without them |
 | Piton context (`extensions/piton-context`) | the Workflows and Project Policies parts of the `<piton>` system-prompt section | the parts aren't shown; the skills still load on `/task`, `/epic`, and the others, but the agent isn't told to use them |
 | Protected files (`extensions/__lib/protected.ts`) | project setup's writes to `.piton/` configuration, shown to the user as diffs | setup can't write configuration |
-| piton's daemon (`extensions/__lib/agent.ts`, `Relations`) | every entity's record: Kind, parent, tracker identity, branch, PR intent or parts, provider IDs, its PRs and planned children, compared by revision on every write; where its work stands, which its Phase comes from; the items' kept Status and PR state | outside a Piton session the workflow tools refuse, naming it (`piton start`, or one of the apps); nothing falls back to files |
+| piton's daemon (`extensions/__lib/agent.ts`, `Relations`) | every entity's record: Kind, parent, tracker identity, branch, PR intent or parts, provider IDs, its PRs and planned children, compared by revision on every write; its stage, which the Status is worked out from; the items' last-seen Status and PR state | outside a Piton session the workflow tools refuse, naming it (`piton start`, or one of the apps); nothing falls back to files |

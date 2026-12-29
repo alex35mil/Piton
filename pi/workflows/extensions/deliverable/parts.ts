@@ -40,7 +40,6 @@ import {
     type ResourceIdsScope,
 } from "../integrations/resource-ids/resource-ids.js"
 import { resolveResourceIdsContext } from "../integrations/resource-ids/operations.js"
-import { boardStatus } from "../integrations/activity.js"
 import { reportPullState } from "../integrations/kept-state.js"
 import { reportStage } from "../integrations/stage.js"
 
@@ -180,17 +179,13 @@ export async function reopenTaskInParts(
     const parts = partsFromMergedTask(status.branch.name, pullRequest, read.title)
     await saveEntity(entity, { ...rest, parts })
     const archive = archivePart(context, 1, status.branch.name)
-    // The work goes on: the shipped Task is back In Progress, whatever reopening its issue did to the board.
-    const board = await boardStatus(cwd, input.entityDir, "inProgress", tools)
     return {
         entity: path.basename(context.directory),
         state: "between" as const,
         shipped: { ...parts.shipped[0], archive },
         prefix: context.prefix,
         ...(await reportStage(context.directory, { stage: "implementing" })),
-        ...(await board.report()),
-        ...(board.next.length ? { mutation: board.next[0] } : {}),
-        next: "Run mutation, when there is one: it sets the issue back to In Progress. Start the next part with start_next_task_part. Work already committed on the Task's branch for it moves onto the new part branch with git cherry-pick. The part then needs its own result and final review; its PR takes partTitle.",
+        next: "Start the next part with start_next_task_part. Work already committed on the Task's branch for it moves onto the new part branch with git cherry-pick. The part then needs its own result and final review; its PR takes partTitle.",
     }
 }
 
@@ -375,7 +370,7 @@ export async function recordClosedPart(
         partComment: comment,
         ...reported,
         plan: partsPlanStep(roles, recorded.status),
-        next: "Post partComment when it's post (a workflow publication, sent without approval) and report an unposted one, then follow plan. Set native Status to In Progress, then ask the user: another part, or is the Task done? 'More' runs start_next_task_part; 'done' sets Done with prepare_lifecycle_mutation.",
+        next: "Post partComment when it's post (a workflow publication, sent without approval) and report an unposted one, then follow plan. Then ask the user: another part, or is the Task done? 'More' runs start_next_task_part; 'done' sets Done with prepare_lifecycle_mutation.",
     }
 }
 

@@ -19,9 +19,7 @@ import { assertWorkerArtifactsLinked } from "../__lib/project-config.js"
 import type { Read, ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
 import { mergeQueue, takeMergeTurn, type Waiting } from "../__lib/merge-turn.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
-import { type BoardStatus, boardStatus } from "../integrations/activity.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
-import type { KeptStateReport } from "../integrations/kept-state.js"
 import { beginPullRequestCreation, pendingPullRequestCreation } from "../integrations/creation.js"
 import { pullRequestListing } from "../integrations/forge/github/find-pull-request.js"
 import { renderEntityProviderBody } from "../integrations/publication/provider-body.js"
@@ -168,7 +166,6 @@ export async function submitTask(
         }
     }
 
-    const board = await boardStatus(cwd, input.entityDir, "inReview", tools)
     const body = await pullRequestBody(cwd, input.entityDir, directory)
     if (body === undefined)
         return { state: "stop", reason: "the completion artifact (result.md or report.md) is missing" }
@@ -190,9 +187,9 @@ export async function submitTask(
 
     const by = await recordApproval(directory, "submit")
     return {
-        ...(await reportSubmitted(board)),
+        ...(await reportStage(directory, { stage: "ready" })),
         state: "ready",
-        next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, begun.mutation, body), ...board.next],
+        next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, begun.mutation, body)],
         then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}${submittedBy(by)}. ${afterSubmit(input, delivery)}${input.acceptedTarget ? ` Pass ship_task the same acceptedTarget, ${input.acceptedTarget}.` : ""}`,
     }
 }
@@ -260,7 +257,6 @@ async function repeatSubmission(
             : []
     if (reads.length) return { state: "readRequired", reads }
 
-    const board = await boardStatus(cwd, input.entityDir, "inReview", tools)
     const listing = pullRequestListing(scope, listed, Git.run(cwd, ["rev-parse", `refs/heads/${scope.head}`]))
     switch (listing.state) {
         case "absent": {
@@ -269,15 +265,15 @@ async function repeatSubmission(
                 return { state: "stop", reason: "the completion artifact (result.md or report.md) is missing" }
             const create = await pendingPullRequestCreation(cwd, input.entityDir, tools)
             return {
-                ...(await reportSubmitted(board)),
+                ...(await reportStage(directory, { stage: "ready" })),
                 state: "ready",
-                next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, create, body), ...board.next],
+                next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, create, body)],
                 then: `No PR was opened yet, so this is the same create. Report the PR in one line with its URL. ${afterSubmit(input, delivery)}`,
             }
         }
         case "found":
             return {
-                ...(await reportSubmitted(board)),
+                ...(await reportStage(directory, { stage: "ready" })),
                 state: "ready",
                 next: [
                     {
@@ -285,7 +281,6 @@ async function repeatSubmission(
                         arguments: { method: "get", ...scope.repository, pullNumber: listing.pullRequest.number },
                         record: { tool: "record_resource_ids", arguments: { entityDir: input.entityDir } },
                     },
-                    ...board.next,
                 ],
                 then: `The PR was already open: report it in one line, ${listing.pullRequest.url}. ${afterSubmit(input, delivery)}`,
             }
@@ -300,11 +295,6 @@ async function repeatSubmission(
                     .join("; ")}`,
             }
     }
-}
-
-/** Tells piton's daemon the work is submitted, once every check has passed: its result is ready, and it's In Review. */
-async function reportSubmitted(board: BoardStatus): Promise<KeptStateReport> {
-    return { ...(await reportStage(board.directory, { stage: "ready" })), ...(await board.report()) }
 }
 
 /** The PR body, rendered from the completion artifact; undefined when there's none yet. */

@@ -136,12 +136,12 @@ const WHOLE_TASK: FixtureCall[][] = [
 
 const without = (name: string) => WHOLE_TASK.filter((turn) => !turn.some((c) => "tool" in c && c.tool === name))
 
-const activity = (target: string) =>
-    script("set_activity", `await tools.set_activity({entityDir: dir, activity: "${target}"})`, {
+const setStage = (target: string) =>
+    script("set_stage", `await tools.set_stage({entityDir: dir, stage: "${target}"})`, {
         entityDir: ".piton/.local/tasks/1-x",
-        activity: target,
+        stage: target,
     })
-/** The same lifecycle through the step tools: the start, Phase, publication, submission, and shipping as steps. */
+/** The same lifecycle through the step tools: the start, stage, publication, submission, and shipping as steps. */
 const STEP_TASK: FixtureCall[][] = [
     [{ tool: "read", args: { path: "/repo/pi/workflows/skills/epic/SKILL.md" }, result: "s".repeat(2048) }],
     [call("start_epic")],
@@ -158,7 +158,7 @@ const STEP_TASK: FixtureCall[][] = [
     [{ tool: "read", args: { path: "/repo/src/a.ts" } }],
     [review("plan")],
     [call("publish_plan")],
-    [activity("implementing")],
+    [setStage("implementing")],
     [{ tool: "edit", args: { path: "src/a.ts" } }],
     [review("final")],
     [call("submit_task")],

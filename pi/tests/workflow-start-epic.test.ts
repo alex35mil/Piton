@@ -169,22 +169,15 @@ describe("start_epic", () => {
                 (call.arguments.updated_field as { name?: string })?.name ?? call.arguments.method ?? "",
             ]),
             [
-                ["mcp__github__projects_write", "Status"],
                 ["mcp__github__issue_write", "update"],
                 ["read_blockers", ""],
             ],
         )
-        assert.deepEqual(result.next[1].arguments.assignees, ["alex"])
-        assert.deepEqual(result.next[1].arguments.labels, [kindLabelNames.epic])
+        assert.deepEqual(result.next[0].arguments.assignees, ["alex"])
+        assert.deepEqual(result.next[0].arguments.labels, [kindLabelNames.epic])
         // It's new work: the daemon makes this session the Epic's chat's.
         const started = fakeDaemon.source(cwd).requests.find((request) => request.type === "workflow_entity_started")
         assert.equal(started?.start, "new")
-        // Its In Progress is kept as intent at once.
-        const view = await entityRelations(path.join(cwd, result.directory)).byDirectory(
-            path.join(cwd, result.directory),
-        )
-        assert.ok(view.owner.kind === "tracked")
-        assert.deepEqual(view.owner.item.status?.value, { kind: "lifecycle", lifecycle: "in_progress" })
         const ids = JSON.stringify((await readEntity(path.join(cwd, result.directory))).resourceIds)
         assert.match(ids, /"itemId":\s*7012/, "the Project item ID is recorded")
     })
@@ -216,7 +209,7 @@ describe("start_epic", () => {
         const result = await start(cwd, { reads, convert: true, intake })
         assert.ok(result.state === "started", JSON.stringify(result))
         assert.equal(result.facts.origin, "converted")
-        assert.deepEqual(result.next[1].arguments.labels, [kindLabelNames.epic])
+        assert.deepEqual(result.next[0].arguments.labels, [kindLabelNames.epic])
         assert.equal(result.next.at(-1)?.tool, "read_blockers")
     })
 
@@ -269,14 +262,14 @@ describe("start_epic", () => {
                 (call) =>
                     (call.arguments.updated_field as { name?: string })?.name ?? call.arguments.method ?? call.tool,
             ),
-            ["add_project_item", "Priority", "Status", "read_blockers"],
+            ["add_project_item", "Priority", "read_blockers"],
         )
         // An In Progress item without its create evidence is still refused.
         const resumed = await start(repo(), { reads: adopted(13, "In Progress") })
         assert.equal(resumed.state, "stop")
     })
 
-    it("adopts a queued Linear Project with one save: In Progress, the lead, and its labels", async () => {
+    it("adopts a queued Linear Project with one save: the lead and its labels", async () => {
         const cwd = repo("linear")
         const project = (status: string) => ({
             tool: "mcp__linear__get_project",
@@ -321,7 +314,6 @@ describe("start_epic", () => {
         assert.equal(result.next[0].tool, "mcp__linear__save_project")
         assert.deepEqual(result.next[0].arguments, {
             id: "proj-uuid",
-            state: "In Progress",
             lead: "me",
             labels: ["customer"],
         })

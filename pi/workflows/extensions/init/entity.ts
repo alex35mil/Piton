@@ -458,7 +458,7 @@ export type LocalTaskInitialization = Static<typeof LocalTaskInitializationSchem
 
 /**
  * Initializes a standalone Task with no tracker item, whether or not a tracker is configured. Its creation date
- * names it (`<YYYYMMDD>-<slug>`); it has no Phase and records no Resource IDs. Every tracker step refuses for it.
+ * names it (`<YYYYMMDD>-<slug>`); it records no Resource IDs. Every tracker step refuses for it.
  */
 export async function initializeLocalTask(
     input: LocalTaskInitialization,

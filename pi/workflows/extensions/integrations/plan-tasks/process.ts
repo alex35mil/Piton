@@ -150,7 +150,7 @@ export async function processPlanTasks(
     }
 }
 
-/** Tells piton's daemon that the parent cancels these Tasks: their Status, and a started one's work is closed. */
+/** Tells piton's daemon that the parent cancels these Tasks: a started one's work is canceled. */
 async function reportCanceled(parent: string, markers: string[]): Promise<KeptStateReport> {
     if (!markers.length) return {}
     return report(async () => {
@@ -158,11 +158,9 @@ async function reportCanceled(parent: string, markers: string[]): Promise<KeptSt
         const { children } = await client.byDirectory(parent)
         for (const child of children) {
             if (!child.reference || !markers.includes(child.reference)) continue
-            await client.trackerItemStatus(child.id, "canceled")
             if (child.directory)
                 await reportStage(path.join(sourceOf(parent), PROJECT_LOCAL_ROOT, child.directory), {
-                    stage: "closed",
-                    outcome: "canceled",
+                    stage: "canceled",
                 })
         }
     })
