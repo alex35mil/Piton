@@ -69,6 +69,8 @@ public enum WorkStage: String, Decodable, Sendable, Hashable {
     case starting
     case planning
     case implementing
+    /// Planned or half done, its agent stopped, and other work has to finish first.
+    case blocked
     case ready
     /// Merged, or a parent completed.
     case shipped

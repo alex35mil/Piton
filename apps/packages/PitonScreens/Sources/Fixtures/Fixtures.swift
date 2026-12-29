@@ -144,10 +144,10 @@ enum Fixtures {
     static let stages: FixtureData = {
         var data = nothing
         let live: [(String, SessionStatus)] = [("runs", .working), ("stopped", .idle)]
-        let shown = [WorkStage.starting, .planning, .implementing, .ready, .shipped].flatMap { stage in
+        let shown = [WorkStage.starting, .planning, .implementing, .blocked, .ready, .shipped].flatMap { stage in
             live.compactMap { agent, status -> (String, [String: JSON])? in
-                // The daemon never sends Ready or Shipped while the agent runs.
-                if stage == .ready || stage == .shipped, status == .working { return nil }
+                // The daemon never sends Blocked, Ready, or Shipped while the agent runs.
+                if [.blocked, .ready, .shipped].contains(stage), status == .working { return nil }
                 // Starting is only a run's.
                 if stage == .starting, status == .idle { return nil }
                 return (
@@ -160,6 +160,7 @@ enum Fixtures {
             ("Planning, with a question", Self.live(.needsInput, ["stage": "planning"])),
             ("Implementing, being stopped", Self.live(.stopping, ["stage": "implementing"])),
             ("Ready, no pi runs", ["state": "stopped", "stage": "ready"]),
+            ("Blocked, no pi runs", ["state": "stopped", "stage": "blocked"]),
             ("Ready or no workflow, the agent runs", Self.live(.working)),
             ("No workflow, the agent stopped", Self.live(.idle)),
         ]
@@ -295,8 +296,9 @@ enum Fixtures {
     /// Piton's word for each status, or `all` for every one.
     private static func statusLabels(all: String? = nil) -> JSON {
         let own = [
-            "starting": "Starting", "planning": "Planning", "implementing": "Implementing", "ready": "Ready",
-            "shipped": "Shipped", "working": "Working", "idle": "Idle", "needs_input": "Needs input",
+            "starting": "Starting", "planning": "Planning", "implementing": "Implementing",
+            "blocked": "Blocked", "ready": "Ready", "shipped": "Shipped", "working": "Working", "idle": "Idle",
+            "needs_input": "Needs input",
             "stopping": "Stopping", "stopped": "Stopped",
         ]
         return .object(own.mapValues { .string(all ?? $0) })
@@ -322,6 +324,7 @@ enum Fixtures {
         let epics: [(String, [String: JSON])] = [
             ("Rework the login, end to end, on every platform", Self.live(.working, ["stage": "implementing"])),
             ("Speed up search", ["state": "stopped", "stage": "implementing"]),
+            ("Share the importer", Self.live(.idle, ["stage": "blocked"])),
             ("Move the docs", Self.live(.idle, ["stage": "shipped"])),
             ("Never ran", [:]),
         ]

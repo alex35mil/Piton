@@ -4251,6 +4251,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `session_retry` | pi (the agent whose failed start it is to retry) | no | — |
 | `message_send` | pi | no | — |
 | `merge_turn` | pi | no (a turn approves no merge) | — |
+| `workflow_entity_blockers` | pi | no | — |
 | `process_stop` | pi | no | — |
 | `preview_show` | pi | no (the user opens it, or doesn't) | — |
 | `preview_pick` | pi | yes, and it approves nothing | — |
@@ -4295,6 +4296,10 @@ outside a Piton session they refuse.
 - `workflow_entity_stage {directory, to}` moves an entity's stage ("Stage" below): `to` is `{stage: "planning"}`,
   `implementing`, `ready` (its result is reviewed and reported), `shipped`, or `canceled`. `ready` on a finished entity is
   refused (`finished`): reopening it sets `implementing` first.
+- `workflow_entity_blockers {of, change?}` answers an entity's open blockers (`{type: "blockers", blockers}`), after a change:
+  `{kind: "read", blockers}` (the tracker's relations as just read, each an item with its Status or whether it's closed),
+  `add` or `remove` of one, or `waive` ("Blockers" below). `of` names the entity as `relations` does; one that hasn't started
+  has none.
 - `pull_request_state {repository, number, state}`: the state a tool just set, kept at once as the tool's intent with the
   session and time; a live read later confirms or corrects it, and every change is logged (`state_changes`). The forge stays
   the truth. A tool reports as it prepares its write, so a read in the next minute that differs (one that ran before the write
@@ -4312,6 +4317,8 @@ own, for every workflow entity, with or without a tracker, and the tracker's Sta
   shows the newest one's.
 - **Starting** is no stage and never kept: a session for a tracker item shows it during its first run, until it has an entity
   (`Daemon::starting`). A daemon restart in between forgets it, and the session says Working.
+- **Blocked** is no stage either: Planning or Implementing work that waits for other work shows it while its agent is stopped,
+  in place of Stopped too (`SessionWork::shown`).
 - **Steps move it:** the start, the delivery gate asked after a finished final review, submission, shipping, and a parent's
   cancellation of a child. An agent calls `set_stage` itself when it begins to build: a published plan stays in Planning, even one
   that needs no approval, since it may wait for other work.
@@ -4348,6 +4355,28 @@ own, for every workflow entity, with or without a tracker, and the tracker's Sta
 - **Where it shows:** a session's list entry (`stage`), whose card shows it in place of Working and Idle while the dot and
   color still say whether the agent runs; an Epic's or a parent Task's chat's row, on a second line; the session picker; and the Work
   widget, a local Task's by its title. Another chat's session and a thread have none in the list.
+
+**Blockers** (`relations/blocker.rs`, `state/blockers.rs`, `daemon/blockers.rs`). What has to finish before a started entity's
+work goes on.
+
+- **What's kept.** `workflow_entity_blockers` (migration 36) has each started entity's open blockers: a tracker item, or a local
+  Task's entity, each with whether the entity waits for it or the user waived it. One that finished is dropped, so an entity is
+  blocked exactly when it has one it waits for.
+- **Whose relations they are.** Between two tracker items, the tracker's: the workflow tools write them there and report every
+  read, which replaces the kept ones and keeps their waivers. With a local Task on either side, Piton's alone; a read leaves those.
+  What blocks a queued item stays on the tracker until it starts and `read_blockers` runs.
+- **Finished** means Done or Canceled, by the blocker's stage once it started here, else by the tracker's Status; off the board,
+  that the tracker itself has it closed.
+- **Telling the agent.** Whenever something in the relations changed, the finished blockers are dropped. Work in Planning or
+  Implementing that waited and now doesn't gets a notice (kind `unblocked`, from "Piton") to its newest session that takes
+  messages, an Epic's to its chat, and it wakes as for any message. So does work whose last relation another agent removed. The
+  notice approves nothing: work that waits for the user has its agent tell them.
+- **The check.** At start and every five minutes, only for projects where work waits, one live read asks for the blockers'
+  Statuses and the open pull requests recorded for the ones started here, since a merge or a close made elsewhere reaches the
+  daemon no other way. It's kept as any live read is. An item that's gone is skipped.
+- **"Continue anyway"** (`waive_blockers`) waives the blockers open then. A new one blocks again.
+- **Not covered:** a relation removed on the tracker by hand, and a blocker in another repository, are noticed at the agent's next
+  `read_blockers`.
 
 Directories are absolute and must be under the session's source's `.piton/.local/epics/` or `tasks/` (a worker's
 link included); tracker items are stable IDs. Workflow entity requests answer `{type: "relations", workflow_entity}`
