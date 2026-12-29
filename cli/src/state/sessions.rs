@@ -101,6 +101,12 @@ impl State {
                     params![key as i64],
                 )
             })
+            .and_then(|_| {
+                conn.execute(
+                    "DELETE FROM session_workflow_entities WHERE session = ?1",
+                    params![key as i64],
+                )
+            })
             .and_then(|_| conn.execute("DELETE FROM failed_starts WHERE session = ?1", params![key as i64]))
             .and_then(|_| conn.execute("DELETE FROM session_flags WHERE session = ?1", params![key as i64]))
             .and_then(|_| {

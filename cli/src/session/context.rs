@@ -5,7 +5,8 @@
 
 use serde::Serialize;
 
-use super::limits::WindowNow;
+use super::{SessionStatus, limits::WindowNow};
+use crate::relations::{Phase, stage::Stage};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct SessionContext {
@@ -21,7 +22,7 @@ pub struct SessionContext {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub app_runs: Vec<crate::app_runs::ShownAppRun>,
     pub environment: Environment,
-    /// Unix ms of the newest live read that confirmed the current item's kept Status, Phase, or its pull requests'
+    /// Unix ms of the newest live read that confirmed the current item's kept Status or its pull requests'
     /// state; absent while only workflow tools reported them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<u64>,
@@ -138,9 +139,9 @@ pub struct WorkItem {
     /// The tracker's Status name (live).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// The workflow Phase, when the tracker shows one (live).
+    /// The state of the agent's work on it, for a workflow entity ([`Parts::context`] fills it).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub phase: Option<String>,
+    pub phase: Option<Phase>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -318,6 +319,8 @@ pub struct Problem {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Facts {
     pub work: Option<Work>,
+    /// Where the work stands; none for a session with no workflow entity.
+    pub stage: Option<Stage>,
     pub diff: Option<crate::project::diff::Diff>,
     pub checked_at: Option<u64>,
     pub problems: Vec<Problem>,
@@ -327,6 +330,8 @@ pub struct Facts {
 #[derive(Debug, Clone, Default)]
 pub struct Parts {
     pub facts: Facts,
+    /// The session's status, which the Phase follows.
+    pub status: Option<SessionStatus>,
     pub stats: Option<ContextUse>,
     pub limits: Option<LimitsUse>,
     pub app_runs: Vec<crate::app_runs::ShownAppRun>,
@@ -335,8 +340,16 @@ pub struct Parts {
 
 impl Parts {
     pub fn context(&self) -> SessionContext {
+        let mut work = self.facts.work.clone();
+        if let Some(current) = work.as_mut().and_then(|work| work.current.as_mut()) {
+            current.item.phase = self
+                .facts
+                .stage
+                .as_ref()
+                .and_then(|stage| Phase::of(stage, self.status));
+        }
         SessionContext {
-            work: self.facts.work.clone(),
+            work,
             diff: self.facts.diff.clone(),
             context: self.stats.clone(),
             limits: self.limits.clone(),
@@ -351,6 +364,43 @@ impl Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The current item's Phase follows the work's stage and whether the agent runs; with no stage it has none.
+    #[test]
+    fn the_current_item_shows_its_phase() {
+        use crate::relations::stage::Outcome;
+        let phase = |stage, status| {
+            let parts = Parts {
+                facts: Facts {
+                    work: Some(Work {
+                        current: Some(CurrentItem {
+                            item: WorkItem {
+                                reference: None,
+                                title: "T".into(),
+                                url: None,
+                                status: None,
+                                phase: None,
+                            },
+                            plan: None,
+                            pull_request: None,
+                            children: Vec::new(),
+                        }),
+                        branch: None,
+                        history: None,
+                    }),
+                    stage,
+                    ..Facts::default()
+                },
+                status: Some(status),
+                ..Parts::default()
+            };
+            parts.context().work.unwrap().current.unwrap().item.phase
+        };
+        let done = || Some(Stage::Closed { outcome: Outcome::Done });
+        assert_eq!(phase(done(), SessionStatus::Idle), Some(Phase::Done));
+        assert_eq!(phase(done(), SessionStatus::Working), Some(Phase::Working));
+        assert_eq!(phase(None, SessionStatus::Working), None);
+    }
 
     /// pi 1.5.2's `get_session_stats` data, as its RPC docs show it; right after a compaction its tokens are null.
     #[test]

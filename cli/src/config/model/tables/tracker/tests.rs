@@ -30,20 +30,7 @@ fn github() -> Value {
         "labels": {"groups": {"kind": kind_github()}},
         "fields": {
             "status": {"field": "Status", "values": status()},
-            "phase": {"field": "Phase", "values": {"planning": "Planning", "execution": "Execution", "self_review": "Self-Review"}},
             "priority": {"scope": "project", "field": "Priority", "values": ["High", "Low"]},
-        },
-    })
-}
-
-fn phase_group(prefix: &str) -> Value {
-    json!({
-        "scope": "team",
-        "group": label(&format!("{prefix} Phase")),
-        "values": {
-            "planning": label(&format!("{prefix} Planning")),
-            "execution": label(&format!("{prefix} Execution")),
-            "self_review": label(&format!("{prefix} Self-Review")),
         },
     })
 }
@@ -53,7 +40,6 @@ fn linear() -> Value {
         "provider": "linear",
         "mcp_server": "linear",
         "team": "ENG",
-        "phase": {"issues": phase_group("Issue"), "projects": phase_group("Project")},
         "statuses": {"issues": status(), "projects": status()},
     })
 }
@@ -167,11 +153,7 @@ fn mapped_options_and_fields_are_distinct() {
     assert_eq!(key, "workflows.tracker.fields.status.values");
     assert!(reason.contains("\"Todo\""), "{reason}");
     assert_eq!(
-        refused(with(github(), "/fields/phase/values/execution", json!("Planning"))).0,
-        "workflows.tracker.fields.phase.values"
-    );
-    assert_eq!(
-        refused(with(github(), "/fields/phase/field", json!("Status"))).0,
+        refused(with(github(), "/fields/priority/field", json!("Status"))).0,
         "workflows.tracker.fields"
     );
     // An issue-scoped Priority isn't a Project field.
@@ -326,26 +308,23 @@ fn managed_names_are_unique_where_items_see_them() {
         refused(long).0,
         "workflows.tracker.labels.groups.kind.values.epic.description"
     );
-    // Linear: Phase labels count, per catalog; a reserved name is refused.
-    let clash = with(
-        linear(),
-        "/phase/projects/values/planning/name",
-        json!("Project Execution"),
-    );
+    // Linear: names are unique per catalog, and a group's values count only in the catalogs of the items it applies to.
+    let group = |items: &[&str], name: &str| json!({"applies_to": items, "cardinality": "zeroOrMore", "scope": "team", "values": {"x": label(name)}});
+    let groups = |one: Value, two: Value| with(linear(), "/labels", json!({"groups": {"one": one, "two": two}}));
     assert_eq!(
-        refused(clash).0,
-        "workflows.tracker.phase.projects.values.execution.name"
+        refused(groups(
+            group(&["epic"], "Same"),
+            group(&["epic", "deliverable"], "same")
+        ))
+        .0,
+        "workflows.tracker.labels.groups.two.values.x.name"
     );
-    let same_name_other_catalog = with(linear(), "/phase/projects/group/name", json!("Issue Phase"));
-    assert!(validate_table("workflows.tracker", &same_name_other_catalog).is_ok());
-    let reserved = with(linear(), "/phase/issues/group/name", json!("Status"));
-    assert_eq!(refused(reserved).0, "workflows.tracker.phase.issues.group.name");
-    // A Linear group's values count only in the catalogs of the items it applies to.
-    let epic_only = json!({"applies_to": ["epic"], "cardinality": "zeroOrMore", "scope": "team", "values": {"x": label("Issue Planning")}});
+    let reserved = groups(group(&["epic"], "Status"), group(&["epic"], "Other"));
+    assert_eq!(refused(reserved).0, "workflows.tracker.labels.groups.one.values.x.name");
     assert!(
         validate_table(
             "workflows.tracker",
-            &with(linear(), "/labels", json!({"groups": {"area": epic_only}}))
+            &groups(group(&["epic"], "Same"), group(&["deliverable"], "Same"))
         )
         .is_ok()
     );
@@ -395,9 +374,12 @@ fn keep_and_retired_lists_name_unmanaged_labels_once() {
         refused(linear_lists(json!([entry("issue", "team"), entry("issue", "team")]))).0,
         "workflows.tracker.labels.unmanaged.keep[1]"
     );
+    let area = json!({"applies_to": ["deliverable"], "cardinality": "zeroOrMore", "scope": "team", "values": {"x": label("a")}});
     assert_eq!(
-        refused(linear_lists(
-            json!([{"name": "Issue Planning", "catalog": "issue", "scope": "team"}])
+        refused(with(
+            linear_lists(json!([entry("issue", "team")])),
+            "/labels/groups",
+            json!({"area": area})
         ))
         .0,
         "workflows.tracker.labels.unmanaged.keep[0]"

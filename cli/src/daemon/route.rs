@@ -622,6 +622,7 @@ impl Daemon {
             .map(|(key, handle)| (*key, handle.snapshot().info()))
             .collect();
         let current = self.current_tracker_items();
+        let stages = self.session_stages();
         let unread = self.unread_sessions();
         let mut flags = self.shown_flags();
         let previews = self.preview_marks();
@@ -679,6 +680,12 @@ impl Daemon {
                     | session::ListedState::DeleteFailed { .. }
                     | session::ListedState::ClearFailed { .. } => {}
                 }
+                entry.phase = match entry.kind {
+                    session::SessionKind::Session => stages
+                        .get(&r.key)
+                        .and_then(|stage| crate::relations::Phase::of(stage, entry.state.status())),
+                    session::SessionKind::Thread | session::SessionKind::Chat => None,
+                };
                 Some(entry)
             })
             .collect()

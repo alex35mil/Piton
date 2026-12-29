@@ -1,0 +1,130 @@
+//! Where workflow entities' work stands (`relations/stage.rs`), as the daemon moves it: a workflow tool's step, a session
+//! that launched, and a run that settled. After Done, a settled run is compared with what the branch would ship then
+//! (`project/shipped.rs`): a run that changed the work puts it back to Working.
+
+use std::{collections::BTreeMap, path::Path, sync::Arc};
+
+use super::{Daemon, lock};
+use crate::{
+    agent::relations::StageRequest,
+    project::shipped::ShippedContent,
+    relations::{
+        RelationError, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState, WorkflowEntityView,
+        stage::{DoneContent, Stage, StageEvent},
+    },
+    session::{SessionKey, SessionStatus},
+};
+
+/// When a session's checkout is compared with what was done.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Compared {
+    Launched,
+    Settled,
+}
+
+impl Daemon {
+    /// A workflow tool's step moved the entity at `directory`, worked on in `checkout`.
+    pub fn workflow_entity_stage(
+        &self,
+        source: &Path,
+        directory: &Path,
+        checkout: &Path,
+        to: StageRequest,
+    ) -> Result<WorkflowEntityView, RelationError> {
+        let event = match to {
+            StageRequest::Planning => StageEvent::Planning,
+            StageRequest::Working => StageEvent::Working,
+            StageRequest::Closed { outcome } => StageEvent::Closed { outcome },
+            StageRequest::Done => {
+                let by = WorkflowEntityRef::Directory {
+                    directory: directory.to_path_buf(),
+                };
+                let view = lock(&self.state).workflow_entity_relations(source, &by)?;
+                let shipped = match &view.state {
+                    WorkflowEntityState::Started { shape, .. } => shipped(checkout, shape),
+                    WorkflowEntityState::Planned => None,
+                };
+                StageEvent::Reported {
+                    content: match shipped {
+                        Some(shipped) => DoneContent::Recorded { shipped },
+                        None => DoneContent::Unread,
+                    },
+                }
+            }
+        };
+        lock(&self.state).move_stage(source, directory, event)
+    }
+
+    /// Session `key` went to `status`: when its run ended, what it did to the work decides whether it's still done.
+    pub(super) fn stage_status(self: &Arc<Self>, key: SessionKey, status: SessionStatus) {
+        match status {
+            SessionStatus::Idle | SessionStatus::Stopping => self.compare_done(key, Compared::Settled),
+            SessionStatus::Working | SessionStatus::NeedsInput => {}
+        }
+    }
+
+    /// Compares session `key`'s checkout with what its entity had done, off the async runtime. Only Done work is read.
+    pub(super) fn compare_done(self: &Arc<Self>, key: SessionKey, when: Compared) {
+        let Some(record) = self.records.get(key) else { return };
+        let Some(checkout) = record.workspace() else { return };
+        let daemon = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let kept = lock(&daemon.state).session_stage(key);
+            let shape = match kept {
+                Ok(Some((Stage::Done { .. }, shape))) => shape,
+                Ok(Some((Stage::Planning | Stage::Working | Stage::Closed { .. }, _)) | None) => return,
+                Err(e) => return crate::log!("session {key}: can't read its work's stage: {e}"),
+            };
+            let Some(shipped) = shipped(&checkout, &shape) else {
+                return;
+            };
+            let event = match when {
+                Compared::Launched => StageEvent::Launched { shipped },
+                Compared::Settled => StageEvent::Settled { shipped },
+            };
+            let moved = lock(&daemon.state).move_session_stage(key, event);
+            match moved {
+                Ok(true) => daemon.relations_changed(&record.project),
+                Ok(false) => {}
+                Err(e) => crate::log!("session {key}: can't keep its work's stage: {e}"),
+            }
+        });
+    }
+
+    /// The stage of the work each session is on, for the session list.
+    pub(super) fn session_stages(&self) -> BTreeMap<SessionKey, Stage> {
+        match lock(&self.state).session_stages() {
+            Ok(stages) => stages,
+            Err(e) => {
+                crate::log!("relations: can't read the sessions' stages: {e}");
+                BTreeMap::new()
+            }
+        }
+    }
+
+    /// The stage of the work session `key` is on.
+    pub(super) fn session_stage(&self, key: SessionKey) -> Option<Stage> {
+        match lock(&self.state).session_stage(key) {
+            Ok(stage) => stage.map(|(stage, _)| stage),
+            Err(e) => {
+                crate::log!("session {key}: can't read its work's stage: {e}");
+                None
+            }
+        }
+    }
+}
+
+/// What `checkout` would ship for an entity of `shape`. None, logged, when it can't be read: the stage then stays.
+fn shipped(checkout: &Path, shape: &WorkflowEntityShape) -> Option<ShippedContent> {
+    let base = match shape {
+        WorkflowEntityShape::Task { branch } => &branch.target,
+        WorkflowEntityShape::Epic { branches } | WorkflowEntityShape::ParentTask { branches } => &branches.base,
+    };
+    match ShippedContent::read(checkout, base) {
+        Ok(shipped) => Some(shipped),
+        Err(e) => {
+            crate::log!("{}: can't read what it would ship: {e}", checkout.display());
+            None
+        }
+    }
+}

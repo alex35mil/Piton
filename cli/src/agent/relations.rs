@@ -11,13 +11,26 @@ use super::{facts::FactRelation, protected::lexical};
 use crate::{
     daemon::Daemon,
     relations::{
-        Lifecycle, Phase, PullRequestFacts, PullRequestView, RelationError, RelationRefusal, Repository, Source,
-        TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkflowEntityFacts, WorkflowEntityOwner,
-        WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView,
-        WorkflowState,
+        Lifecycle, PullRequestFacts, PullRequestView, RelationError, RelationRefusal, Repository, Source, TrackerItem,
+        TrackerItemId, TrackerItemStatus, TrackerItemView, WorkflowEntityFacts, WorkflowEntityOwner, WorkflowEntityRef,
+        WorkflowEntityShape, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        stage::Outcome,
     },
     session::{SessionKey, context::PullState},
 };
+
+/// Where a workflow tool's step moves an entity's stage. The daemon reads what the branch would ship itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StageRequest {
+    Planning,
+    Working,
+    /// Its result is reviewed and reported.
+    Done,
+    Closed {
+        outcome: Outcome,
+    },
+}
 
 /// A started entity's facts as a request carries them; `directory` is absolute.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -91,9 +104,9 @@ pub enum RelationRequest {
         item: TrackerItemId,
         status: Lifecycle,
     },
-    TrackerItemPhase {
-        item: TrackerItemId,
-        phase: Option<Phase>,
+    WorkflowEntityStage {
+        directory: PathBuf,
+        to: StageRequest,
     },
     PullRequestState {
         repository: Repository,
@@ -203,7 +216,7 @@ pub fn serve(daemon: &std::sync::Arc<Daemon>, session: SessionKey, request: Rela
         | RelationRequest::PullRequestRecorded { .. }
         | RelationRequest::PullRequestForgotten { .. }
         | RelationRequest::TrackerItemStatus { .. }
-        | RelationRequest::TrackerItemPhase { .. }
+        | RelationRequest::WorkflowEntityStage { .. }
         | RelationRequest::PullRequestState { .. } => Effect::Records,
         RelationRequest::Relations { .. } | RelationRequest::WorkflowEntities => Effect::Reads,
     };
@@ -322,10 +335,14 @@ fn answer(
                 Err(e) => e.into(),
             }
         }
-        RelationRequest::TrackerItemPhase { item, phase } => match daemon.tracker_item_phase(&item, phase, intent) {
-            Ok(tracker_item) => RelationAnswer::TrackerItem { tracker_item },
-            Err(e) => e.into(),
-        },
+        RelationRequest::WorkflowEntityStage { directory, to } => {
+            match checkouts.workflow_entity_directory(&directory) {
+                Ok(directory) => {
+                    workflow_entity(daemon.workflow_entity_stage(&source, &directory, &checkouts.checkout, to))
+                }
+                Err(refusal) => refused(refusal),
+            }
+        }
         RelationRequest::PullRequestState {
             repository,
             number,

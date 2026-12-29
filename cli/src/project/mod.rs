@@ -14,6 +14,7 @@ mod leftovers;
 pub mod name;
 mod pr_review;
 pub mod remote;
+pub mod shipped;
 pub mod tools;
 pub mod update;
 mod worker;

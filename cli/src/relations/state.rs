@@ -1,4 +1,4 @@
-//! Last-known state: an item's Status and Phase and a pull request's state and checks, each kept with where it came
+//! Last-known state: an item's Status and a pull request's state and checks, each kept with where it came
 //! from ([`Source`]: a workflow tool's intent, or a live read) and when ([`Kept`]). [`keep`] decides whether a new value
 //! replaces what's kept and whether that's a change for the log. The tracker and forge stay the truth, and an intent is
 //! only what a tool just set. A tool reports its intent as it prepares the write, so a read soon after may not see the
@@ -29,23 +29,6 @@ pub enum Lifecycle {
 pub enum TrackerItemStatus {
     Lifecycle { lifecycle: Lifecycle },
     Unmapped { name: String },
-}
-
-/// The workflow Phase an In Progress item shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Phase {
-    Planning,
-    Execution,
-    SelfReview,
-}
-
-/// What a live read found about an item's Phase: the tracker shows one (or none), or the read doesn't cover Phase (a
-/// tracker or board without it), so what's kept stays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PhaseRead {
-    Read(Option<Phase>),
-    Unread,
 }
 
 /// Where a kept value came from.
@@ -148,7 +131,6 @@ pub fn keep<T: PartialEq>(kept: Option<&Kept<T>>, new: Kept<T>) -> Keeping<T> {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
     Status { status: TrackerItemStatus },
-    Phase { phase: Option<Phase> },
     PullState { state: PullState },
     Checks { checks: Option<Checks> },
 }
@@ -194,9 +176,8 @@ mod tests {
         );
     }
 
-    /// #679: `start_task` reported Planning (43.8 s) as it prepared the board write; a read at 45 s, before the write
-    /// landed, found none and the Work widget dropped Planning until the next read. The intent now holds against it; a read
-    /// that finds the same confirms it; a minute on, a read that still differs wins.
+    /// #679: a tool reports a value as it prepares the board write; a read before the write lands finds the old one. The
+    /// intent holds against it; a read that finds the same confirms it; a minute on, a read that still differs wins.
     #[test]
     fn an_intent_holds_against_a_read_before_its_write_lands() {
         let intent = kept(1, Source::Intent { session: 3 }, 43_847);

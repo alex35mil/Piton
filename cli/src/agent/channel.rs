@@ -558,10 +558,10 @@ pub enum Request {
         item: crate::relations::TrackerItemId,
         status: crate::relations::Lifecycle,
     },
-    /// A workflow tool set an item's Phase, or cleared it (`null`).
-    TrackerItemPhase {
-        item: crate::relations::TrackerItemId,
-        phase: Option<crate::relations::Phase>,
+    /// Where an entity's work stands now, as a workflow tool's step moved it.
+    WorkflowEntityStage {
+        directory: std::path::PathBuf,
+        to: super::relations::StageRequest,
     },
     /// A workflow tool set a pull request's state: opened, merged, closed.
     PullRequestState {
@@ -636,7 +636,7 @@ impl Request {
             Request::PullRequestRecorded { .. } => "pull_request_recorded",
             Request::PullRequestForgotten { .. } => "pull_request_forgotten",
             Request::TrackerItemStatus { .. } => "tracker_item_status",
-            Request::TrackerItemPhase { .. } => "tracker_item_phase",
+            Request::WorkflowEntityStage { .. } => "workflow_entity_stage",
             Request::PullRequestState { .. } => "pull_request_state",
             Request::Relations { .. } => "relations",
             Request::WorkflowEntities {} => "workflow_entities",
@@ -698,7 +698,7 @@ impl Request {
             | Request::PullRequestRecorded { .. }
             | Request::PullRequestForgotten { .. }
             | Request::TrackerItemStatus { .. }
-            | Request::TrackerItemPhase { .. }
+            | Request::WorkflowEntityStage { .. }
             | Request::PullRequestState { .. }
             | Request::Relations { .. }
             | Request::WorkflowEntities {} => Asks::Never,
@@ -1060,9 +1060,9 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             session,
             request: super::relations::RelationRequest::TrackerItemStatus { item, status },
         }),
-        (Request::TrackerItemPhase { item, phase }, Caller::Pi { session }) => Ok(Authorized::Relation {
+        (Request::WorkflowEntityStage { directory, to }, Caller::Pi { session }) => Ok(Authorized::Relation {
             session,
-            request: super::relations::RelationRequest::TrackerItemPhase { item, phase },
+            request: super::relations::RelationRequest::WorkflowEntityStage { directory, to },
         }),
         (
             Request::PullRequestState {
@@ -1121,7 +1121,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::PullRequestRecorded { .. }
             | Request::PullRequestForgotten { .. }
             | Request::TrackerItemStatus { .. }
-            | Request::TrackerItemPhase { .. }
+            | Request::WorkflowEntityStage { .. }
             | Request::PullRequestState { .. }
             | Request::Relations { .. }
             | Request::WorkflowEntities {}),
@@ -1342,7 +1342,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"pull_request_recorded","directory":"/p/.piton/.local/tasks/1-x","repository":"o/r","number":2,"url":"https://u","head":"1-x","target":"main","part":{"title":"First"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_forgotten","directory":"/p/.piton/.local/tasks/1-x","repository":"o/r","number":2}}"#,
             r#"{"token":"t","request":{"type":"tracker_item_status","item":"github:o/r#1","status":"in_review"}}"#,
-            r#"{"token":"t","request":{"type":"tracker_item_phase","item":"github:o/r#1","phase":null}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p/.piton/.local/tasks/1-x","to":{"stage":"closed","outcome":"done"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"merged"}}"#,
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entities"}}"#,
@@ -1525,11 +1525,12 @@ mod tests {
             r#"{"token":"t","request":{"type":"lifts","x":1}}"#,
             // A form says whose it is.
             r#"{"token":"t","request":{"type":"form","form":{"title":"x","asker":"agent"}}}"#,
-            // Relations: an ID that isn't one, a lifecycle, Phase, or state that doesn't exist, a stray field, a
+            // Relations: an ID that isn't one, a lifecycle, stage, or state that doesn't exist, a stray field, a
             // repository without its owner, a local Epic's shape with a Task's field.
             r#"{"token":"t","request":{"type":"tracker_item_status","item":"pr:12","status":"done"}}"#,
             r#"{"token":"t","request":{"type":"tracker_item_status","item":"github:o/r#1","status":"shipped"}}"#,
-            r#"{"token":"t","request":{"type":"tracker_item_phase","item":"github:o/r#1","phase":"testing"}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p","to":{"stage":"testing"}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p","to":{"stage":"closed"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"approved"}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"r","number":2,"state":"open"}}"#,
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"},"x":1}}"#,

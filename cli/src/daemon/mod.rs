@@ -40,6 +40,7 @@ mod search;
 mod session_starts;
 mod socket;
 mod source_updates;
+mod stages;
 mod titles;
 mod tracker;
 mod watch;
@@ -884,7 +885,10 @@ impl Daemon {
                 Box::new(move |key, status| {
                     if let Some(daemon) = daemon.upgrade() {
                         // Off the session's task: it reads the state database and the records.
-                        tokio::spawn(async move { daemon.messages_status(key, status) });
+                        tokio::spawn(async move {
+                            daemon.messages_status(key, status);
+                            daemon.stage_status(key, status);
+                        });
                     }
                 })
             },
@@ -1017,6 +1021,7 @@ impl Daemon {
         );
         lock(&self.limits).launched(key, limits_scopes);
         lock(&self.sessions).insert(key, handle.clone());
+        self.compare_done(key, stages::Compared::Launched);
         self.tell_survivors(key);
         let _ = self.list_changed.send(());
         // Keep-awake follows live sessions, not only working ones.

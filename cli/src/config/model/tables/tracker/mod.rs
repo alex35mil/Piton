@@ -1,4 +1,4 @@
-//! `[workflows.tracker]`: where workflow items live (a GitHub Project or a Linear team), how lifecycle, Priority, and Phase map
+//! `[workflows.tracker]`: where workflow items live (a GitHub Project or a Linear team), how lifecycle and Priority map
 //! to the tracker's own fields, and the label groups workflows apply. Off when missing, or with `provider = "none"`.
 //!
 //! Keys are snake_case; the keys of `labels.groups` and of each group's `values` are names, kept as written.
@@ -8,7 +8,7 @@ pub mod labels;
 use serde::{Deserialize, Serialize};
 use toml::{Spanned, de::DeValue};
 
-use self::labels::{GitHubLabels, LabelDefinition, LinearLabels, LinearPhaseLabels, LinearScope};
+use self::labels::{GitHubLabels, LinearLabels};
 use super::{
     ReadError, Table,
     integration::{GitHubProvider, Line, McpServerName, Number, Providers, Repository, RoleTable, Text, read_provider},
@@ -29,7 +29,7 @@ pub enum TrackerProvider {
 impl Providers for TrackerProvider {
     const TABLE: Table = Table::Tracker;
     const NAMES: &'static [&'static str] = &["github", "linear"];
-    const ROLE: &'static str = "Where workflow items (Epics and Tasks) live, how their lifecycle, Priority, and Phase map to the \
+    const ROLE: &'static str = "Where workflow items (Epics and Tasks) live, how their lifecycle and Priority map to the \
                                 tracker's fields, and the label groups workflows apply.";
 
     fn read(provider: &str, value: Spanned<DeValue<'_>>) -> Option<Result<Self, ReadError>> {
@@ -94,9 +94,6 @@ pub enum OwnerType {
 pub struct GitHubFields {
     /// The single-select field that holds an item's lifecycle.
     pub status: StatusField,
-    /// Visibility only; without it, workflows track no Phase.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub phase: Option<PhaseField>,
     /// The field that holds an item's Priority.
     pub priority: PriorityField,
 }
@@ -142,27 +139,6 @@ impl StatusValues {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PhaseField {
-    /// The field's name on the Project.
-    pub field: Text,
-    /// The option for each Phase.
-    pub values: PhaseValues,
-}
-
-/// The Phase option for each Phase.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PhaseValues {
-    /// Writing the plan.
-    pub planning: Text,
-    /// Implementing it.
-    pub execution: Text,
-    /// Reviewing the result before submitting.
-    pub self_review: Text,
-}
-
 /// Priority: a field of the issue or of the Project item, with its options from most to least urgent.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -194,20 +170,8 @@ impl GitHubTracker {
             "Status values",
             self.fields.status.values.names(),
         )?;
-        if let Some(phase) = &self.fields.phase {
-            distinct(
-                &fields.name("phase").name("values"),
-                "Phase values",
-                [
-                    &phase.values.planning,
-                    &phase.values.execution,
-                    &phase.values.self_review,
-                ],
-            )?;
-        }
         self.fields.priority.check(&fields.name("priority"))?;
         let mut project_fields = vec![&self.fields.status.field];
-        project_fields.extend(self.fields.phase.as_ref().map(|phase| &phase.field));
         match self.fields.priority.scope {
             PriorityScope::Project => project_fields.push(&self.fields.priority.field),
             PriorityScope::Issue => {}
@@ -251,9 +215,6 @@ pub struct LinearTracker {
     pub mcp_server: McpServerName,
     /// The team's name, key, or ID.
     pub team: Text,
-    /// Phase label groups; without them, workflows track no Phase.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub phase: Option<LinearPhase>,
     /// Managed labels; applied only when configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<LinearLabels>,
@@ -276,28 +237,6 @@ pub struct LinearStatuses {
     pub projects: StatusValues,
 }
 
-/// One single-select label group per item type, with one label per Phase.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LinearPhase {
-    /// The Phase labels of issues (Tasks).
-    pub issues: LinearPhaseGroup,
-    /// The Phase labels of Projects (Epics).
-    pub projects: LinearPhaseGroup,
-}
-
-/// A Phase label group and its labels.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LinearPhaseGroup {
-    /// Where the labels live: `workspace` or `team`.
-    pub scope: LinearScope,
-    /// The label group.
-    pub group: LabelDefinition,
-    /// The label for each Phase.
-    pub values: LinearPhaseLabels,
-}
-
 impl LinearTracker {
     fn check(&self, key: &Key) -> Result<(), Issue> {
         let statuses = key.name("statuses");
@@ -311,7 +250,7 @@ impl LinearTracker {
             "Project Status values",
             self.statuses.projects.names(),
         )?;
-        labels::check_linear(self.labels.as_ref(), self.phase.as_ref(), key)
+        labels::check_linear(self.labels.as_ref(), &key.name("labels"))
     }
 }
 

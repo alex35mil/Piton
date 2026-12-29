@@ -49,15 +49,21 @@ pub enum DiffError {
     Git(String),
 }
 
-/// The changes in `checkout` against `origin/<base>`.
-pub fn read(checkout: &Path, base: &str) -> Result<Diff, DiffError> {
+/// The commit `checkout`'s work is measured against: the merge base of `HEAD` and `origin/<base>`.
+pub(super) fn merge_base(checkout: &Path, base: &str) -> Result<String, DiffError> {
     let remote = format!("origin/{base}");
     // While a merge isn't committed, its files are in the working tree but not in `HEAD`'s history: with the commit being
     // merged in, the merge base is the one the merge commit will have, so the base's own changes aren't the branch's.
     let merging = git::read(checkout, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok();
-    let mut merge_base = vec!["merge-base", &remote, "HEAD"];
-    merge_base.extend(merging.as_deref());
-    let merge_base = git::read(checkout, &merge_base).map_err(|_| DiffError::NoBase { base: base.to_string() })?;
+    let mut args = vec!["merge-base", &remote, "HEAD"];
+    args.extend(merging.as_deref());
+    git::read(checkout, &args).map_err(|_| DiffError::NoBase { base: base.to_string() })
+}
+
+/// The changes in `checkout` against `origin/<base>`.
+pub fn read(checkout: &Path, base: &str) -> Result<Diff, DiffError> {
+    let remote = format!("origin/{base}");
+    let merge_base = merge_base(checkout, base)?;
     // The working tree (staged and unstaged together) against the merge base: what's committed and what isn't.
     let numstat = git::read(checkout, &["diff", "--numstat", "--no-renames", &merge_base]).map_err(DiffError::Git)?;
     let mut files = parse_numstat(&numstat);

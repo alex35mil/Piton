@@ -147,6 +147,21 @@ pub enum ListedState {
     ClearFailed { message: String },
 }
 
+impl ListedState {
+    /// Its pi's status; none when no pi runs.
+    pub fn status(&self) -> Option<super::SessionStatus> {
+        match self {
+            ListedState::Live { live } => Some(live.status),
+            ListedState::Creating { .. }
+            | ListedState::Failed { .. }
+            | ListedState::Stopped
+            | ListedState::Deleting
+            | ListedState::DeleteFailed { .. }
+            | ListedState::ClearFailed { .. } => None,
+        }
+    }
+}
+
 /// The step a creating session runs, with what it says about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
@@ -215,6 +230,10 @@ pub struct SessionEntry {
     pub item: Option<TrackerItem>,
     #[serde(flatten)]
     pub state: ListedState,
+    /// The state of the agent's work, for a session on a workflow entity: the card's word, in place of its status. Absent
+    /// for a chat's session, a thread, one with no entity, and canceled work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<crate::relations::Phase>,
     /// The model and thinking level a first run launches with, until it launched (a live session's are its view's);
     /// absent when nothing was chosen (pi's defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -340,6 +359,7 @@ impl SessionEntry {
             updated_at: record.updated_at,
             message_at: record.message_at,
             // The daemon's to know: `daemon/route.rs` fills them.
+            phase: None,
             messages_waiting: 0,
             unread: false,
             flag: None,

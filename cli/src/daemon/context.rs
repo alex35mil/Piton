@@ -506,6 +506,7 @@ impl Daemon {
                 base,
                 diff,
                 names,
+                stage: daemon.session_stage(key),
             }
         })
         .await
@@ -574,7 +575,7 @@ impl Daemon {
         }
     }
 
-    /// Keeps what a live read found: each item's facts, Status, and Phase, its part PRs (the ones the relations don't
+    /// Keeps what a live read found: each item's facts and Status, its part PRs (the ones the relations don't
     /// have become its Task's parts), and each recorded pull request's state and checks. A role that failed found
     /// nothing, so what's kept stays.
     fn keep_read(self: &Arc<Self>, local: &Local, live: crate::tracker::live::Live, at: u64) -> Option<u64> {
@@ -588,7 +589,7 @@ impl Daemon {
                 url: state.url.or(item.url),
                 ..item
             };
-            held = held.max(self.tracker_item_read(&local.source, &facts, state.status, state.phase, at));
+            held = held.max(self.tracker_item_read(&local.source, &facts, state.status, at));
         }
         if let Some((repository, pulls)) = live.pulls {
             held = held.max(self.pull_requests_read(
@@ -621,6 +622,44 @@ impl Daemon {
             if schedule {
                 daemon.schedule_read(key);
             }
+        });
+    }
+
+    /// `session`'s tool reported a Status for `item` as it prepared the write. Once the report stops holding, the tracker
+    /// is read once, watched or not: a write that never landed is corrected without an app open on the session. A read
+    /// that confirmed it meanwhile leaves nothing to do.
+    pub(super) fn confirm_status(
+        self: &Arc<Self>,
+        session: SessionKey,
+        source: &std::path::Path,
+        item: &TrackerItemId,
+    ) {
+        let wait = Duration::from_millis(crate::relations::INTENT_HOLDS_MS + RECHECK_MARGIN_MS);
+        let (daemon, source, item) = (self.clone(), source.to_path_buf(), item.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            let Some(view) = daemon.kept_tracker_item(&item) else {
+                return;
+            };
+            match view.status.map(|kept| kept.source) {
+                Some(Source::Intent { .. }) => {}
+                Some(Source::Read) | None => return,
+            }
+            let Some(workspace) = daemon.records.get(session).and_then(|record| record.workspace()) else {
+                return;
+            };
+            let read = daemon.read_live(&workspace, std::slice::from_ref(&item), &[]).await;
+            for (id, state) in read.live.items {
+                if id != item {
+                    continue;
+                }
+                let facts = TrackerItem {
+                    url: state.url.or(view.item.url.clone()),
+                    ..view.item.clone()
+                };
+                daemon.tracker_item_read(&source, &facts, state.status, read.last.at);
+            }
+            daemon.relations_changed(&source);
         });
     }
 
@@ -665,6 +704,7 @@ struct Local {
     base: Option<String>,
     diff: Option<crate::project::diff::Diff>,
     names: Option<Names>,
+    stage: Option<crate::relations::stage::Stage>,
 }
 
 impl Local {
@@ -707,7 +747,6 @@ impl Local {
                     item: self.kept.clone().unwrap_or_else(|| TrackerItemView {
                         item: item.clone(),
                         status: None,
-                        phase: None,
                     }),
                     pull_requests,
                     changed_at: None,
@@ -730,6 +769,7 @@ impl Local {
         };
         Facts {
             work,
+            stage: self.stage,
             // Nothing would ship: no Diff widget.
             diff: self.diff.filter(|d| d.files > 0),
             checked_at,
@@ -738,8 +778,7 @@ impl Local {
     }
 }
 
-/// When the tracker or forge last confirmed what the current item shows: the newest read among its Status, Phase, and
-/// its own pull requests' state and checks. None while only intents are kept.
+/// When the tracker or forge last confirmed what the current item shows: the newest read among its Status and its own pull requests' state and checks. None while only intents are kept.
 fn checked_at(kept: Option<&TrackerItemView>, work: Option<&WorkRecord>) -> Option<u64> {
     fn read<T>(kept: Option<&Kept<T>>) -> Option<u64> {
         kept.and_then(|kept| match kept.source {
@@ -747,9 +786,7 @@ fn checked_at(kept: Option<&TrackerItemView>, work: Option<&WorkRecord>) -> Opti
             Source::Intent { .. } => None,
         })
     }
-    let item = kept
-        .into_iter()
-        .flat_map(|view| [read(view.status.as_ref()), read(view.phase.as_ref())]);
+    let item = kept.into_iter().map(|view| read(view.status.as_ref()));
     let pulls = work
         .into_iter()
         .flat_map(|work| &work.pull_requests)
@@ -785,7 +822,7 @@ fn finished(status: Option<&Kept<TrackerItemStatus>>) -> Option<Lifecycle> {
     }
 }
 
-/// The current item in full: its kept Status and Phase as the tracker names them, its plan, its inline PR, and
+/// The current item in full: its kept Status as the tracker names it, its plan, its inline PR, and
 /// a parent's children with their Status and latest pull request.
 fn current_item(
     item: &TrackerItem,
@@ -794,9 +831,9 @@ fn current_item(
     inline: Option<PullRequest>,
     names: Option<&Names>,
 ) -> CurrentItem {
-    let (url, status, phase) = match kept {
-        Some(view) => (view.item.url, view.status, view.phase),
-        None => (item.url.clone(), None, None),
+    let (url, status) = match kept {
+        Some(view) => (view.item.url, view.status),
+        None => (item.url.clone(), None),
     };
     let record = record.unwrap_or_default();
     CurrentItem {
@@ -805,7 +842,8 @@ fn current_item(
             title: item.title.clone(),
             url,
             status: status_name(names, &item.id, status.as_ref()),
-            phase: names.and_then(|names| phase.and_then(|kept| kept.value).and_then(|phase| names.phase(phase))),
+            // The session's to know: it follows whether the agent runs (`session/context.rs`).
+            phase: None,
         },
         plan: record.plan,
         pull_request: inline,
@@ -965,7 +1003,7 @@ fn branch_row(branch: Option<String>, base: Option<String>) -> Option<BranchRow>
 mod tests {
     use super::*;
     use crate::{
-        relations::{ChildRecord, Phase, Repository},
+        relations::{ChildRecord, Repository},
         session::context::{Checks, PullState},
     };
 
@@ -1014,7 +1052,6 @@ mod tests {
                 ..item(n)
             },
             status: lifecycle.map(|lifecycle| kept(TrackerItemStatus::Lifecycle { lifecycle })),
-            phase: None,
         }
     }
 
@@ -1042,20 +1079,18 @@ mod tests {
             base: Some("main".into()),
             diff: None,
             names: Some(crate::tracker::live::tests::names()),
+            stage: None,
         }
     }
 
-    /// The current item shows what's kept: the Status and Phase as the tracker names them (an unmapped Status as
+    /// The current item shows what's kept: the Status as the tracker names it (an unmapped Status as
     /// found), the item's URL as last seen, its own PRs' state and checks, and a parent's children in plan order with
     /// their progress and latest PR. Nothing kept yet shows none.
     #[test]
     fn the_current_item_shows_the_kept_state_by_the_trackers_names() {
         let names = crate::tracker::live::tests::names();
         let names = Some(&names);
-        let kept_view = TrackerItemView {
-            phase: Some(kept(Some(Phase::SelfReview))),
-            ..view(514, Some(Lifecycle::InProgress))
-        };
+        let kept_view = view(514, Some(Lifecycle::InProgress));
         let record = WorkRecord {
             plan: Some("https://plan".into()),
             pull_requests: vec![pull(563, PullState::Open)],
@@ -1092,7 +1127,6 @@ mod tests {
         assert_eq!(work.history, None);
         let current = work.current.unwrap();
         assert_eq!(current.item.status.as_deref(), Some("In Progress"));
-        assert_eq!(current.item.phase.as_deref(), Some("Self-Review"));
         assert_eq!(
             current.item.url.as_deref(),
             Some("https://github.com/me/app/issues/514")
@@ -1127,19 +1161,14 @@ mod tests {
 
         let unmapped = TrackerItemView {
             status: Some(kept(TrackerItemStatus::Unmapped { name: "Blocked".into() })),
-            phase: Some(kept(None)),
             ..kept_view
         };
         let current = current_item(&item(514), Some(unmapped), None, None, names);
         assert_eq!(current.item.status.as_deref(), Some("Blocked"));
-        assert_eq!(current.item.phase, None);
         assert!(current.pull_request.is_none() && current.children.is_empty());
 
         let nothing = current_item(&item(514), None, None, None, names);
-        assert_eq!(
-            (nothing.item.status, nothing.item.phase, nothing.item.url),
-            (None, None, None)
-        );
+        assert_eq!((nothing.item.status, nothing.item.url), (None, None));
     }
 
     #[test]
@@ -1304,7 +1333,7 @@ mod tests {
         assert_eq!(nothing.facts(vec![]).work, None);
     }
 
-    /// The header's age is the newest read among the current item's Status, Phase, and own PRs' state and checks;
+    /// The header's age is the newest read among the current item's Status and own PRs' state and checks;
     /// intents don't count. The live read covers the current item, its children, its own PRs, and each child's latest.
     #[test]
     fn the_age_is_the_last_read_and_the_live_read_covers_the_children() {
@@ -1315,11 +1344,6 @@ mod tests {
                 },
                 900,
             )),
-            phase: Some(Kept {
-                value: Some(Phase::Execution),
-                source: Source::Read,
-                at: 300,
-            }),
             ..view(514, None)
         };
         let mut own = pull(563, PullState::Open);
@@ -1344,11 +1368,8 @@ mod tests {
             ],
         };
         assert_eq!(checked_at(Some(&kept_view), Some(&record)), Some(400));
-        let intents_only = TrackerItemView {
-            phase: None,
-            ..kept_view.clone()
-        };
-        assert_eq!(checked_at(Some(&intents_only), None), None);
+        assert_eq!(checked_at(Some(&kept_view), None), None, "only an intent");
+        assert_eq!(checked_at(Some(&view(514, Some(Lifecycle::Done))), None), Some(1));
 
         let scoped = Local {
             kept: Some(kept_view),
