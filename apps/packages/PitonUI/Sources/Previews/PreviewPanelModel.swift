@@ -9,6 +9,8 @@ final class PreviewPanelModel {
     /// The shown page's HTML.
     enum Page: Equatable {
         case loading
+        /// Another revision took this page's place by itself: this one stays on screen until the other is read.
+        case replacing(PreviewPageRef, Data)
         /// Here, and `painted` once its web view shows it.
         case loaded(PreviewPageRef, Data, painted: Bool)
         case failed(String)
@@ -32,10 +34,12 @@ final class PreviewPanelModel {
             // There's no page to have it.
             case .failed: pageLeft()
             // The next page takes the focus over.
-            case .loading, .loaded: break
+            case .loading, .replacing, .loaded: break
             }
         }
     }
+    /// How the page comes on screen.
+    private(set) var entrance = PageView.Entrance.fading
     /// The mockup can't have the keyboard focus any more, or gives it back.
     @ObservationIgnored var pageLeft: @MainActor () -> Void = {}
     /// What the page is laid out at, as the view last had it.
@@ -90,7 +94,8 @@ final class PreviewPanelModel {
                 answer: { try await store.answer(session, question: $0.id, with: $1) }))
     }
 
-    /// Reads the session's previews: as it opens, and whenever the list says there's something new.
+    /// Reads the session's previews: as it opens, and whenever there may be something new for the user to see
+    /// (`ActionHandler.previewsLookedAt`). A new revision may take the shown one's place.
     func refresh() {
         listing?.cancel()
         listing = Task {
@@ -99,7 +104,8 @@ final class PreviewPanelModel {
             guard !Task.isCancelled else { return }
             switch read {
             case .success(let previews):
-                change { $0.loaded(previews) }
+                panel.loaded(previews, commenting: commenting.isActive)
+                readPage(.byItself)
                 for preview in previews { commenting.listed(preview.comments, of: preview.id) }
             case .failure(let error): change { $0.failed(String(describing: error)) }
             }
@@ -120,7 +126,7 @@ final class PreviewPanelModel {
         switch panel.state {
         case .showing:
             reading = nil
-            readPage()
+            readPage(.asked)
         case .loading, .failed, .gone: refresh()
         }
     }
@@ -134,13 +140,21 @@ final class PreviewPanelModel {
     /// Changes what the panel shows, and reads the page when it's another.
     func change(_ change: (inout PreviewPanel) -> Void) {
         change(&panel)
-        readPage()
+        readPage(.asked)
     }
 
     /// The shown page couldn't be shown, though its HTML is here.
     func pageFailed(_ why: String) { page = .failed(why) }
 
-    private func readPage() {
+    /// Why another page is shown.
+    private enum Turn {
+        /// The user went there: the last one goes at once, as its name does.
+        case asked
+        /// A new revision came: the last one stays until it's here, so nothing flashes.
+        case byItself
+    }
+
+    private func readPage(_ turn: Turn) {
         guard let wanted = panel.shown?.page else {
             reading?.task.cancel()
             reading = nil
@@ -150,7 +164,14 @@ final class PreviewPanelModel {
         }
         guard reading?.page != wanted else { return }
         reading?.task.cancel()
-        page = .loading
+        switch (turn, page) {
+        case (.byItself, .loaded(let last, let html, _)), (.byItself, .replacing(let last, let html)):
+            page = .replacing(last, html)
+            entrance = .overLast
+        case (.byItself, .loading), (.byItself, .failed), (.asked, _):
+            page = .loading
+            entrance = loads == 0 ? .fading : .atOnce
+        }
         let task = Task {
             let read: Page
             do { read = .loaded(wanted, try await host.html(wanted), painted: false) } catch {
@@ -169,7 +190,7 @@ final class PreviewPanelModel {
         case .failed, .gone: false
         case .showing:
             switch page {
-            case .loading: true
+            case .loading, .replacing: true
             case .loaded(_, _, let painted): !painted
             case .failed: false
             }
@@ -183,7 +204,7 @@ final class PreviewPanelModel {
         switch page {
         case .loaded(let ref, let html, _) where reader != nil: page = .loaded(ref, html, painted: true)
         // A web view that goes does so for another page, or with the panel.
-        case .loaded, .loading, .failed: break
+        case .loaded, .replacing, .loading, .failed: break
         }
         commenting.pageChanged(reader)
         pins = [:]
@@ -249,7 +270,7 @@ final class PreviewPanelModel {
     /// Whether there's a page that can have the keyboard focus, or one on its way.
     var hasMockup: Bool {
         switch (panel.shown, page) {
-        case (.some, .loading), (.some, .loaded): true
+        case (.some, .loading), (.some, .replacing), (.some, .loaded): true
         case (.some, .failed), (nil, _): false
         }
     }

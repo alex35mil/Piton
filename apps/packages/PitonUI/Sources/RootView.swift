@@ -278,8 +278,10 @@ public struct RootView: View {
                 .frame(maxWidth: covers ? .infinity : actions.reviewPanelBeside.map { CGFloat($0.panel) })
                 .padding(.top, covers ? 0 : actions.reviewPanelTop)
                 .ignoresSafeArea(.container, edges: panelIgnores(covers: covers))
-                // The agent showed something more, or it was opened on another device.
-                .onChange(of: store.entry(model.panel.session)?.previews) { model.refresh() }
+                // The agent showed something more, it was opened on another device, or the user is back at it.
+                .onChange(of: actions.previewsLookedAt, initial: true) { _, previews in
+                    if previews != nil { model.refresh() }
+                }
                 .id(model.panel.session)
                 // It slides as one: without this, what loads on the way is at its final place at once, ahead of the panel.
                 .geometryGroup()

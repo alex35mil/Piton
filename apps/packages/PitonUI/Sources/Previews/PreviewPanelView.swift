@@ -22,7 +22,7 @@ struct PreviewPanelView: View {
             switch panel.state {
             // The sizes hold the row's place: the page's area doesn't move as the mockups come.
             case .loading: choices(nil)
-            case .showing(let shown): choices(shown)
+            case .showing(let shown, _): choices(shown)
             case .failed, .gone: EmptyView()
             }
             PitonDivider()
@@ -230,7 +230,8 @@ struct PreviewPanelView: View {
             switch model.page {
             case .loading: Color.clear
             case .failed(let why): failure("The mockup didn't load", why)
-            case .loaded(let page, let html, _): mockup(page, html)
+            // One view for both: the last page is on screen until the next one is.
+            case .replacing(let page, let html), .loaded(let page, let html, _): mockup(page, html)
             }
         }
     }
@@ -252,7 +253,7 @@ struct PreviewPanelView: View {
                 width: max(geometry.size.width - 2 * inset, 0), height: max(geometry.size.height - 2 * inset, 0))
             let fit = panel.size.fit(in: room)
             PageView(
-                page: page, html: html, fit: fit, fadesIn: model.loads == 0,
+                page: page, html: html, fit: fit, entrance: model.entrance,
                 focused: Binding(
                     get: { actions.mockupHoldsFocus }, set: { actions.mockupFocusChanged($0) }),
                 failed: model.pageFailed,

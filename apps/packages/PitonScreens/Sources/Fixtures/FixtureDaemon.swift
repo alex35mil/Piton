@@ -18,6 +18,13 @@ struct FixtureData: Sendable {
     var held: Set<String> = []
     /// The mockups' HTML, by their variant's place.
     var pages: [String] = []
+    /// What the agent does with the comments once they're sent: the `sessions` line and the `previews.list` answer from then on.
+    var answered: Answered?
+
+    struct Answered: Sendable {
+        let sessions: JSON
+        let previews: JSON
+    }
 }
 
 /// A daemon on the other end of a `Store`'s connection, in this process, so a screen goes through the app's own store and
@@ -62,6 +69,11 @@ actor FixtureDaemon: Transport {
         case "session.watch":
             guard let key = request["session"]?.uint64 else { return }
             for line in data.watched[SessionKey(key)] ?? [] { push(line) }
+        case "comments.send":
+            guard let answered = data.answered else { return }
+            data.sessions = answered.sessions
+            data.replies["previews.list"] = answered.previews
+            push(data.sessions)
         default: break
         }
     }
