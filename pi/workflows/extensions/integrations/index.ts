@@ -624,7 +624,7 @@ export default function (pi: ExtensionAPI): void {
             "prepare_lifecycle_mutation",
             "lifecycleMutation",
             lifecycleMutation,
-            "Set an entity's native lifecycle: returns `mutation`, the registered call that writes the configured Status (GitHub Project field, Linear issue or Project state), to run unchanged. Setting done on an Epic, a parent Task, or a Task in parts also returns its completion report (`afterDone`, and `partsCompletion` for a Task in parts, which has no `mutation` while blocked). Setting canceled on a GitHub issue also returns `closeIssue`, to run after it. Never executes a provider call.",
+            "Set an entity's native lifecycle: returns `mutation`, the registered call that writes the configured Status (GitHub Project field, Linear issue or Project state), to run unchanged. Setting done on an Epic, a parent Task, or a Task in parts also returns its completion report (`afterDone`, and `partsCompletion` for a Task in parts, which has no `mutation` while blocked). Setting canceled on a GitHub issue also returns `closeIssue`, to run after it; on a local Task, or with the tracker off, it cancels the work in Piton and returns no call. Never executes a provider call.",
         ],
         [
             "prepare_priority_mutation",
@@ -897,6 +897,10 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
     const entityDir = "entityDir" in input ? input.entityDir : undefined
     const role = operationRole(operation)
     const roles = loadIntegrationRoles(cwd)
+    if (input.operation === "lifecycleMutation" && input.lifecycle === "canceled") {
+        const canceled = await cancelWithoutItem(cwd, input.entityDir, roles)
+        if (canceled) return canceled
+    }
     const name = `${operation} context`
     const resolveTool: McpToolResolver = (server, mcpOperation) => getMcpToolName(server, mcpOperation, tools)
     const configuredTracker =
@@ -1201,6 +1205,23 @@ function closeIssueCall(
         case "linear":
         case "local":
             return undefined
+    }
+}
+
+/**
+ * Cancels work with no tracker item to write: a local Task, or any while the tracker is off. Its work is closed in Piton,
+ * which is all there is to do. Nothing when the item's Status has to be written.
+ */
+async function cancelWithoutItem(cwd: string, entityDir: string, roles: ReturnType<typeof loadIntegrationRoles>) {
+    assertArtifactPersistencePrepared(cwd)
+    assertWorkerArtifactsLinked(cwd)
+    const entity = await readWorkflowEntity(cwd, entityDir)
+    if (entity.status.tracker.provider !== "local" && roles.tracker.state === "on") return undefined
+    return {
+        state: "canceled" as const,
+        operation: "lifecycleMutation" as const,
+        reason: "there's no tracker item to write: the work is canceled in Piton",
+        ...(await reportStage(entityPath(cwd, entity), { stage: "closed", outcome: "canceled" })),
     }
 }
 

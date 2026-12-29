@@ -1320,6 +1320,15 @@ describe("workflow integration configuration", () => {
                 state: "disabled",
                 reason: "This Task is local: it has no tracker item.",
             })
+            // It has no Status to write, and canceling it still closes its work; any other lifecycle refuses.
+            const lifecycle = (to: "canceled" | "done") =>
+                buildIntegrationContext(ctx, { operation: "lifecycleMutation", entityDir, lifecycle: to }, mcpTools)
+            await assert.rejects(lifecycle("done"))
+            assert.equal("mutation" in (await lifecycle("canceled")), false)
+            assert.deepEqual(fakeDaemon.source(cwd).entity(path.join(cwd, entityDir))?.stage, {
+                stage: "closed",
+                outcome: "canceled",
+            })
             // Its tracker's server being down is nothing to it; its forge's is.
             writeProjectConfig(cwd, { tracker: linearConfig() })
             const down = async (...connected: string[]) => {

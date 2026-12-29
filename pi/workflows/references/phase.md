@@ -12,7 +12,7 @@ The steps move it, so there's no Phase to set or clear by hand:
 | The result is reported: `inspect_delivery_gate` with `submit` | In Progress | Done |
 | `submit_task`, or `prepare_lifecycle_mutation` with `inReview` | In Review | Done |
 | `ship_task`, or `prepare_lifecycle_mutation` with `done` | Done | Done |
-| `prepare_lifecycle_mutation` with `canceled` | Canceled | none |
+| `prepare_lifecycle_mutation` with `canceled`, for a local Task too | Canceled | none |
 
 - **Done needs a finished final review.** Without one, `inspect_delivery_gate` answers `notDone` with the reason: finish the review and call it again.
 - **After Done,** a run that changes the work's files makes Phase Working again until the changed result is reported and `inspect_delivery_gate` called again. Answering a question, committing, or merging the target cleanly doesn't.

@@ -833,6 +833,16 @@ await runTests({
         assert.equal((await listed()).phase, "working", "until the result is reported again");
         await move({ stage: "done" });
         await phase("done");
+        // Reported while the user reviews the diff (a detached HEAD): read once the branch is back, so an edit still counts.
+        const git = (...args) => execFileSync("git", ["-C", worker, ...args], { stdio: "pipe" });
+        git("switch", "-q", "--detach");
+        await move({ stage: "done" });
+        git("switch", "-q", "local-t");
+        await run("slow 5");
+        await sleep(500);
+        assert.equal((await listed()).phase, "done", "read when a run settles on the branch");
+        await run(`bash echo three >> ${join(worker, "work.txt")}`);
+        await phase("working", "the edit after it");
         await move({ stage: "closed", outcome: "canceled" });
         await phase(undefined, "canceled work has none");
         assert.equal((await move({ stage: "done" })).refusal.why, "finished");

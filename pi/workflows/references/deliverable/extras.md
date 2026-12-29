@@ -16,8 +16,8 @@ When the user requests or approves a kind change, record it with `set_task_kind`
 Only when the user says the Task is canceled:
 
 1. A planned Task is canceled through its parent's [accepted Task list](../plan-tasks.md#accepted-task-list) instead.
-2. Call `prepare_lifecycle_mutation` with `canceled`. Run its `mutation`, then its `closeIssue` when present. A local Task has no item, so there's nothing to call.
-3. List what the Task blocks ([blockers](../integrations/shared.md#blocked-by-relations)).
+2. Call `prepare_lifecycle_mutation` with `canceled`. Run its `mutation`, then its `closeIssue`, when present. For a local Task it cancels the work in Piton and returns no call.
+3. With a tracker item, list what the Task blocks ([blockers](../integrations/shared.md#blocked-by-relations)).
 4. The branch and any PR stay. Closing the PR or deleting the branch needs its own approval.
 
 ## Design artifacts
