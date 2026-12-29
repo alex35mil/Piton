@@ -60,14 +60,7 @@ describe("guided setup on GitHub", () => {
 
         // The preview names what's made, and only that.
         const shown = subject(project)
-        for (const part of [
-            "Private Project “example”",
-            "Backlog",
-            "Planning",
-            "Board “Board”",
-            "Kind: Refactor",
-            "Gate: Plan",
-        ])
+        for (const part of ["Private Project “example”", "Backlog", "Board “Board”", "Kind: Refactor", "Gate: Plan"])
             assert.ok(shown.includes(part), part)
         assert.doesNotMatch(shown, /bug|enhancement|question/)
         assert.ok(
@@ -475,11 +468,9 @@ describe("guided setup on Linear", () => {
         ])
         assert.equal(project.approvals.length, 1)
         assert.match(subject(project), /“In Review”/)
-        assert.match(subject(project), /Planning/)
         const saved = tracker(project) as LinearTracker
         assert.equal(saved.statuses.issues.inReview, "In Review")
         assert.equal(saved.statuses.projects.todo, "Planned")
-        assert.ok(saved.phase)
         assert.equal(saved.labels!.groups!.kind.values.epic, undefined)
         assert.equal(loadProjectConfig(project.root).branches.format, "tracker")
         assert.equal(report.defaultStatus, "notNeeded")

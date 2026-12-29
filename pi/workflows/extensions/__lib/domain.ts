@@ -87,31 +87,12 @@ export const LifecycleStateSchema = Type.Enum(["backlog", "todo", "inProgress", 
 })
 export type LifecycleState = Static<typeof LifecycleStateSchema>
 
-export const PhaseSchema = Type.Enum(["planning", "execution", "selfReview"], {
-    type: "string",
-})
-export const PhaseValidator = compile(PhaseSchema)
-export type Phase = Static<typeof PhaseSchema>
-
-/** The requested native Phase, checked against fresh lifecycle: a Phase only In Progress, `null` otherwise. */
-export function projectedPhase(lifecycle: LifecycleState, phase: Phase | null): Phase | null {
-    switch (lifecycle) {
-        case "inProgress":
-            if (phase === null)
-                throw new Error("In Progress work shows a Phase: pass planning, execution, or selfReview")
-            return phase
-        case "backlog":
-        case "todo":
-        case "inReview":
-        case "done":
-        case "canceled":
-            if (phase !== null)
-                throw new Error(
-                    `Phase shows only In Progress work, and this item is ${lifecycle}: pass none to clear it`,
-                )
-            return null
-    }
-}
+/**
+ * What the agent says it's doing: planning, or implementing (also reviews, fixes, conflicts). The Phase the user
+ * sees also has Ready and Shipped, which piton's daemon derives.
+ */
+export const ActivitySchema = Type.Enum(["planning", "implementing"], { type: "string" })
+export type Activity = Static<typeof ActivitySchema>
 
 export const PRIORITY_NOT_SET = "not set" as const
 export const PrioritySchema = Type.String({

@@ -22,11 +22,6 @@ const OptionSchema = Type.Object(
 )
 const OptionValidator = compile(OptionSchema)
 
-const PhaseOptionsSchema = Type.Object(
-    { planning: OptionSchema, execution: OptionSchema, selfReview: OptionSchema },
-    { additionalProperties: false },
-)
-
 const StatusOptionsSchema = Type.Object(
     {
         backlog: OptionSchema,
@@ -109,7 +104,7 @@ const VisibleFieldSchema = Type.Union([
     Type.Object(
         {
             kind: Type.Enum(["workflow"], { type: "string" }),
-            field: Type.Enum(["status", "priority", "phase"], { type: "string" }),
+            field: Type.Enum(["status", "priority"], { type: "string" }),
         },
         { additionalProperties: false },
     ),
@@ -139,10 +134,6 @@ export const GitHubProjectSpecificationSchema = Type.Object(
                 status: Type.Object(
                     { field: OneLineSchema, options: StatusOptionsSchema },
                     { additionalProperties: false },
-                ),
-                // Absent when the project doesn't track Phase.
-                phase: Type.Optional(
-                    Type.Object({ field: OneLineSchema, options: PhaseOptionsSchema }, { additionalProperties: false }),
                 ),
                 priority: Type.Union([ProjectPrioritySchema, IssuePrioritySchema]),
             },
@@ -210,7 +201,6 @@ export const GITHUB_PROJECT_DEFAULTS = {
             { kind: "field", name: "Sub-issues progress" },
             { kind: "field", name: "Labels" },
             { kind: "workflow", field: "priority" },
-            { kind: "workflow", field: "phase" },
         ],
     },
     board: {
@@ -245,14 +235,6 @@ export const GITHUB_PROJECT_DEFAULTS = {
             },
             done: { name: "Done", description: "Approved work confirmed delivered.", color: "green" },
             canceled: { name: "Canceled", description: "Canceled work.", color: "gray" },
-        },
-    },
-    phase: {
-        field: "Phase",
-        options: {
-            planning: { name: "Planning", description: "Preparing the plan.", color: "blue" },
-            execution: { name: "Execution", description: "Executing work or correcting findings.", color: "yellow" },
-            selfReview: { name: "Self-Review", description: "Adversarial or local user review.", color: "purple" },
         },
     },
     priority: {
@@ -1621,12 +1603,6 @@ function desiredView(specification: GitHubProjectSpecification): DesiredView {
                     return { name: specification.fields.status.field, source: "project" }
                 case "priority":
                     return { name: specification.fields.priority.field, source: specification.fields.priority.scope }
-                case "phase":
-                    if (!specification.fields.phase)
-                        throw new Error(
-                            "the Phase visible field requires a Phase field; drop it when Phase isn't tracked",
-                        )
-                    return { name: specification.fields.phase.field, source: "project" }
             }
         }),
     }
@@ -2069,15 +2045,6 @@ function desiredProjectFields(specification: GitHubProjectSpecification): Projec
             dataType: "SINGLE_SELECT",
             options: Object.values(specification.fields.status.options),
         },
-        ...(specification.fields.phase
-            ? [
-                  {
-                      name: specification.fields.phase.field,
-                      dataType: "SINGLE_SELECT" as const,
-                      options: Object.values(specification.fields.phase.options),
-                  },
-              ]
-            : []),
         ...(specification.fields.priority.scope === "project"
             ? [
                   {
@@ -2106,8 +2073,6 @@ function assertSpecification(specification: GitHubProjectSpecification): void {
         throw new Error("board/table views require an explicit visible-field selection")
     const statusNames = Object.values(specification.fields.status.options).map((option) => option.name)
     if (new Set(statusNames).size !== statusNames.length) throw new Error("GitHub Status option names must be distinct")
-    const phaseNames = Object.values(specification.fields.phase?.options ?? {}).map((option) => option.name)
-    if (new Set(phaseNames).size !== phaseNames.length) throw new Error("GitHub Phase option names must be distinct")
     const priorityNames = specification.fields.priority.options.map((option) => option.name)
     if (new Set(priorityNames).size !== priorityNames.length)
         throw new Error("GitHub Priority option names must be distinct")
@@ -2201,19 +2166,6 @@ export function trackerConfigFor(
                     Object.entries(specification.fields.status.options).map(([key, option]) => [key, option.name]),
                 ),
             },
-            ...(specification.fields.phase
-                ? {
-                      phase: {
-                          field: specification.fields.phase.field,
-                          values: Object.fromEntries(
-                              Object.entries(specification.fields.phase.options).map(([key, option]) => [
-                                  key,
-                                  option.name,
-                              ]),
-                          ),
-                      },
-                  }
-                : {}),
             priority: {
                 scope: specification.fields.priority.scope,
                 field: specification.fields.priority.field,

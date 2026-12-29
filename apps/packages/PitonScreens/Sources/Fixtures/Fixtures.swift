@@ -131,6 +131,37 @@ enum Fixtures {
         return data
     }()
 
+    /// A session in each Phase, its agent running and stopped, and the states that keep their own word whatever the Phase.
+    static let phases: FixtureData = {
+        var data = nothing
+        let live: [(String, SessionStatus)] = [("runs", .working), ("stopped", .idle)]
+        let shown = [WorkPhase.planning, .implementing, .ready, .shipped].flatMap { phase in
+            live.compactMap { agent, status -> (String, [String: JSON])? in
+                // The daemon never sends Ready or Shipped while the agent runs.
+                if phase == .ready || phase == .shipped, status == .working { return nil }
+                return (
+                    "\(phase.rawValue.capitalized), the agent \(agent)",
+                    Self.live(status, ["phase": .string(phase.rawValue)])
+                )
+            }
+        }
+        let own: [(String, [String: JSON])] = [
+            ("Planning, with a question", Self.live(.needsInput, ["phase": "planning"])),
+            ("Implementing, being stopped", Self.live(.stopping, ["phase": "implementing"])),
+            ("Ready, no pi runs", ["state": "stopped", "phase": "ready"]),
+            ("Ready or no workflow, the agent runs", Self.live(.working)),
+            ("No workflow, the agent stopped", Self.live(.idle)),
+        ]
+        data.sessions = [
+            "type": "sessions", "drafts": [], "groups": [],
+            "sessions": .array(
+                (shown + own).enumerated().map { n, card in
+                    session(SessionKey(40 + n), card.0, minutes: Int64(n), card.1)
+                }),
+        ]
+        return data
+    }()
+
     /// `app`, with files and sessions referenced in the working session: in a sent message, a queued one, and the prompt box's draft. What's
     /// sent there stays on its way.
     static let references = referring(

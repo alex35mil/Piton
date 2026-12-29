@@ -11,7 +11,7 @@ import {
     validateTable,
 } from "../../../extensions/__lib/settings.js"
 import { type LifecycleState, PRIORITY_NOT_SET } from "../__lib/domain.js"
-import { GitHubLabelsSchema, LinearLabelsSchema, LinearPhaseGroupsSchema } from "./labels/labels.js"
+import { GitHubLabelsSchema, LinearLabelsSchema } from "./labels/labels.js"
 import { linearPriorityNumber } from "./records.js"
 
 /*
@@ -42,22 +42,6 @@ export const PriorityFieldSchema = Type.Union([
     ),
 ])
 export type PriorityField = Static<typeof PriorityFieldSchema>
-
-export const PhaseValuesSchema = Type.Object(
-    {
-        planning: FieldNameSchema,
-        execution: FieldNameSchema,
-        selfReview: FieldNameSchema,
-    },
-    { additionalProperties: false },
-)
-export type PhaseValues = Static<typeof PhaseValuesSchema>
-
-export const GitHubPhaseFieldSchema = Type.Object(
-    { field: FieldNameSchema, values: PhaseValuesSchema },
-    { additionalProperties: false },
-)
-export type GitHubPhaseField = Static<typeof GitHubPhaseFieldSchema>
 
 const StatusValuesSchema = Type.Object(
     {
@@ -115,8 +99,6 @@ export const GitHubTrackerSchema = Type.Object(
                     },
                     { additionalProperties: false },
                 ),
-                // Phase is visibility only; without it, workflows track no Phase at all.
-                phase: Type.Optional(GitHubPhaseFieldSchema),
                 priority: PriorityFieldSchema,
             },
             { additionalProperties: false },
@@ -131,8 +113,6 @@ export const LinearTrackerSchema = Type.Object(
         provider: Type.Enum(["linear"], { type: "string" }),
         mcpServer: McpServerSchema,
         team: Type.String(),
-        // Phase is visibility only; without it, workflows track no Phase at all.
-        phase: Type.Optional(LinearPhaseGroupsSchema),
         labels: Type.Optional(LinearLabelsSchema),
         statuses: Type.Object(
             {
@@ -226,7 +206,7 @@ export function roleContext<P extends string, T>(role: RoleName, value: Role<T>,
 /**
  * Where the tracker's provider calls go that the agent still makes itself (adding an issue to the Project, reading a
  * Project item, reading an issue): its MCP server and repository, and the Project with its field names on GitHub, or
- * the team on Linear. Never the Status, Priority, Phase, or label values: the prepare tools resolve those.
+ * the team on Linear. Never the Status, Priority, or label values: the prepare tools resolve those.
  */
 export function trackerAddress(config: TrackerConfig) {
     switch (config.provider) {
@@ -239,7 +219,6 @@ export function trackerAddress(config: TrackerConfig) {
                 fields: {
                     status: config.fields.status.field,
                     priority: { scope: config.fields.priority.scope, field: config.fields.priority.field },
-                    ...(config.fields.phase ? { phase: config.fields.phase.field } : {}),
                 },
             }
         case "linear":

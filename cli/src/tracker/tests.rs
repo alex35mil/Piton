@@ -1280,7 +1280,7 @@ async fn the_live_read_keeps_the_items_a_partial_answer_has() {
     use crate::relations::{Lifecycle, TrackerItemId, TrackerItemStatus};
     let issue = |status: &str| {
         json!({"url": "https://u", "projectItems": {"nodes": [
-            {"project": {"number": 2, "owner": {"login": "o"}}, "status": {"name": status}, "phase": null}
+            {"project": {"number": 2, "owner": {"login": "o"}}, "status": {"name": status}}
         ]}})
     };
     // Issue #2 is gone; #1 is In Progress, #3 Done. Each alias answers by its number.

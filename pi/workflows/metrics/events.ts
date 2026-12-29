@@ -74,11 +74,16 @@ export function isCall(...names: string[]) {
     return (event: Event) => names.includes(event.name)
 }
 
-/** A Phase change to `phase`: a Phase mutation, or `set_activity`. A step tool's start sets Planning itself. */
-export function isPhase(phase: string) {
+/** A Phase change to one of `phases`: `set_activity`, or an older session's Phase mutation. A step tool's start sets Planning itself. */
+export function isPhase(...phases: string[]) {
     return (event: Event) =>
-        (/phase_mutation$/.test(event.name) || event.name === "set_activity") && event.phase === phase
+        (/phase_mutation$/.test(event.name) || event.name === "set_activity") &&
+        event.phase !== undefined &&
+        phases.includes(event.phase)
 }
+
+/** The implementation begins: `implementing`, which older sessions called `execution`. */
+export const isImplementing = isPhase("implementing", "execution")
 
 export function isReview(phase: string) {
     return (event: Event) => /^review_(task|epic)$/.test(event.name) && event.phase === phase

@@ -33,7 +33,6 @@ function projectContained(source: Record<string, unknown>) {
         defaultRepository: source.associateRepository ? "setup-repository" : "unmanaged",
         fields: {
             status: defaults.status,
-            phase: defaults.phase,
             priority: { scope: "project", ...defaults.priority },
         },
     }
@@ -60,7 +59,6 @@ function organizationNative(source: Record<string, unknown>) {
         defaultRepository: source.associateRepository ? "setup-repository" : "unmanaged",
         fields: {
             status: defaults.status,
-            phase: defaults.phase,
             priority: {
                 scope: "issue",
                 ...defaults.priority,
@@ -98,17 +96,12 @@ describe("GitHub Project setup", () => {
         assert.equal(github.projects.length, 1)
         assert.deepEqual(
             github.projects[0].fields.map((field) => field.name),
-            ["Status", "Phase", "Priority"],
+            ["Status", "Priority"],
         )
         const tracker = applied.trackerConfig as Record<string, any>
         assert.equal(tracker.project.number, 1)
         assert.equal(tracker.fields.status.values.todo, "Todo")
         assert.equal(tracker.fields.status.values.inReview, "In Review")
-        assert.deepEqual(tracker.fields.phase.values, {
-            planning: "Planning",
-            execution: "Execution",
-            selfReview: "Self-Review",
-        })
         assert.equal(tracker.labels, undefined, "labels come from label setup, not Project setup")
         assert.deepEqual(tracker.fields.priority.values, ["Urgent", "High", "Medium", "Low"])
         assert.equal(tracker.fields.type, undefined)
@@ -478,15 +471,15 @@ describe("GitHub Project setup", () => {
         assert.deepEqual(github.issueFields, [])
         assert.deepEqual(
             github.projects[0].fields.map((field) => field.name),
-            ["Status", "Phase", "Priority"],
+            ["Status", "Priority"],
         )
     })
 
-    it("reuses compatible Phase metadata and blocks incompatible existing fields", async () => {
+    it("reuses compatible Priority metadata and blocks incompatible existing fields", async () => {
         const github = new FakeGitHub()
         const specification = projectContained({
             mode: "new",
-            title: "Phase",
+            title: "Fields",
             visibility: "private",
             associateRepository: false,
         })
@@ -508,71 +501,37 @@ describe("GitHub Project setup", () => {
         )
         assert.equal(reused.state, "ready")
         assert.doesNotMatch(JSON.stringify(reused.actions), /create-project-field/)
-        const phase = github.projects[0].fields.find((field) => field.name === "Phase")!
-        const id = phase.id
-        phase.options = phase.options!.filter((option) => option.name !== "Self-Review")
+        const priority = github.projects[0].fields.find((field) => field.name === "Priority")!
+        const id = priority.id
+        priority.options = priority.options!.filter((option) => option.name !== "Medium")
         const missing = await runGitHubProjectSetup(
             { operation: "preview", specification: existing },
             setupOptions(github),
         )
         assert.equal(missing.state, "blocked")
-        assert.match(JSON.stringify(missing.conflicts), /Phase.*incompatible/)
-        phase.dataType = "TEXT"
+        assert.match(JSON.stringify(missing.conflicts), /Priority.*incompatible/)
+        priority.dataType = "TEXT"
         const wrongType = await runGitHubProjectSetup(
             { operation: "preview", specification: existing },
             setupOptions(github),
         )
         assert.equal(wrongType.state, "blocked")
-        assert.equal(phase.id, id)
+        assert.equal(priority.id, id)
         assert.equal(github.deleteProjectFieldAttempts, 0)
     })
 
-    it("provisions no Phase field when Phase isn't tracked", async () => {
+    it("requires distinct Status option and Project field names", async () => {
         const github = new FakeGitHub()
         const base = projectContained({
             mode: "new",
-            title: "No Phase",
+            title: "Fields",
             visibility: "private",
             associateRepository: false,
         })
-        const { phase: _phase, ...fields } = base.fields
-        const withPhaseColumn = { ...base, fields }
-        await assert.rejects(
-            runGitHubProjectSetup({ operation: "preview", specification: withPhaseColumn }, setupOptions(github)),
-            /Phase visible field requires a Phase field/,
-        )
-        const specification = {
-            ...withPhaseColumn,
-            presentation: {
-                ...base.presentation,
-                visibleFields: base.presentation.visibleFields.filter(
-                    (field) => !(field.kind === "workflow" && field.field === "phase"),
-                ),
-            },
+        const duplicateField = {
+            ...base,
+            fields: { ...base.fields, priority: { ...base.fields.priority, field: "Status" } },
         }
-        const preview = await runGitHubProjectSetup({ operation: "preview", specification }, setupOptions(github))
-        assert.equal(preview.state, "ready")
-        const applied = await runGitHubProjectSetup(
-            { operation: "apply", specification, approvedPlanHash: preview.planHash },
-            setupOptions(github),
-        )
-        assert.equal(applied.state, "provisioned")
-        assert.deepEqual(
-            github.projects[0].fields.map((field) => field.name),
-            ["Status", "Priority"],
-        )
-        assert.equal((applied.trackerConfig as Record<string, any>).fields.phase, undefined)
-    })
-
-    it("requires distinct Phase option and Project field names", async () => {
-        const github = new FakeGitHub()
-        const base = projectContained({
-            mode: "new",
-            title: "Phase",
-            visibility: "private",
-            associateRepository: false,
-        })
-        const duplicateField = { ...base, fields: { ...base.fields, phase: { ...base.fields.phase, field: "Status" } } }
         await assert.rejects(
             runGitHubProjectSetup({ operation: "preview", specification: duplicateField }, setupOptions(github)),
             /field names must be distinct/,
@@ -581,18 +540,18 @@ describe("GitHub Project setup", () => {
             ...base,
             fields: {
                 ...base.fields,
-                phase: {
-                    ...base.fields.phase,
+                status: {
+                    ...base.fields.status,
                     options: {
-                        ...base.fields.phase.options,
-                        selfReview: { ...base.fields.phase.options.selfReview, name: "Execution" },
+                        ...base.fields.status.options,
+                        inReview: { ...base.fields.status.options.inReview, name: "In Progress" },
                     },
                 },
             },
         }
         await assert.rejects(
             runGitHubProjectSetup({ operation: "preview", specification: duplicateOption }, setupOptions(github)),
-            /Phase option names must be distinct/,
+            /Status option names must be distinct/,
         )
         assert.equal(github.projects.length, 0)
     })
@@ -1040,7 +999,6 @@ describe("GitHub Project setup", () => {
                 "Sub-issues progress",
                 "Labels",
                 "Priority",
-                "Phase",
             ].sort(),
         )
         assert.equal(
@@ -1168,11 +1126,11 @@ describe("GitHub Project setup", () => {
         )
         const views = result.views as any[]
         assert.equal(views.length, 3)
-        assert.equal(views[0].visibleFieldIds.length, 8)
+        assert.equal(views[0].visibleFieldIds.length, 7)
         assert.equal(views[0].groupBy.length, 3)
         assert.equal(views[0].verticalGroupBy.length, 4)
         assert.equal(views[0].sortBy.length, 5)
-        assert.equal((result.project as any).fields.length, 8)
+        assert.equal((result.project as any).fields.length, 7)
         assert.equal(github.viewWrites.length, 0)
         assert.deepEqual(result.unavailableSettings, ["defaultRepository", "fieldSum", "sliceBy", "defaultStatus"])
     })
@@ -1252,7 +1210,6 @@ describe("GitHub Project setup", () => {
                 ...base.fields,
                 status: { ...base.fields.status, field: "Lifecycle" },
                 priority: { ...base.fields.priority, field: "Urgency" },
-                phase: { ...base.fields.phase, field: "Activity" },
             },
         }
         const result = await apply(github, specification)
@@ -1262,7 +1219,6 @@ describe("GitHub Project setup", () => {
         )
         assert.ok(names.includes("Lifecycle"))
         assert.ok(names.includes("Urgency"))
-        assert.ok(names.includes("Activity"))
         assert.equal(view.verticalGroupBy[0].name, "Lifecycle")
         assert.equal(view.sortBy[0].field.name, "Urgency")
     })

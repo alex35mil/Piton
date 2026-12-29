@@ -129,7 +129,7 @@ live = """call ask {"question": "Use this setup?", "explanation": "Everything is
   {"kind": "settings", "id": "setup", "settings": [
     {"id": "project", "label": "GitHub Project", "chosen": "New: Piton", "own": true, "options": [{"label": "New: Piton", "description": "Private, linked to the repository"}, {"label": "Roadmap (#4)"}, {"label": "Bugs (#2)"}]},
     {"id": "branch", "label": "Branch names", "chosen": "338-fix-login", "options": [{"label": "338-fix-login"}, {"label": "alex/338-fix-login"}]},
-    {"id": "phase", "label": "Show the current phase", "description": "Planning, Execution, Self-Review", "chosen": "Yes", "options": [{"label": "Yes"}, {"label": "No"}]}]},
+    {"id": "intake", "label": "Add pull requests from forks", "description": "A workflow file does it", "chosen": "Yes", "options": [{"label": "Yes"}, {"label": "No"}]}]},
   {"kind": "choices", "id": "labels", "label": "Labels", "chosen": ["Kind of work"], "options": [{"label": "Kind of work"}, {"label": "Wait for my approval of a plan", "description": "Creates “Gate: Plan”, for issues you mark"}]},
   {"kind": "text", "id": "rules", "label": "Rules for agents", "placeholder": "Every change to the API updates docs/api.md", "multiline": true, "optional": true}]}"""
 

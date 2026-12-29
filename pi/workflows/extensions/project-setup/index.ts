@@ -69,7 +69,7 @@ const GuidedSetupSchema = Type.Object(
             Type.Enum(SetupStepSchema.enum, {
                 type: "string",
                 description:
-                    "The step to open at, when the user wants to change something of it: tools (where issues and pull requests live), sheet (Project or team, statuses, phase, branch names, fork intake), labels, permissions, policies. Leave it out to go on where setup was left",
+                    "The step to open at, when the user wants to change something of it: tools (where issues and pull requests live), sheet (Project or team, statuses, branch names, fork intake), labels, permissions, policies. Leave it out to go on where setup was left",
             }),
         ),
         private: Type.Optional(

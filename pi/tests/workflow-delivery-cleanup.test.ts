@@ -10,7 +10,7 @@ import { describe, it } from "node:test"
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 
-import { acceptTaskList, phaseValues, umbrellaEpic } from "./workflow-phase-fixtures.ts"
+import { acceptTaskList, umbrellaEpic } from "./workflow-config-fixtures.ts"
 import type { Program, RunOptions } from "../extensions/__lib/run.ts"
 import * as Branch from "../workflows/extensions/__lib/branch.ts"
 import type { ProgramRunner } from "../workflows/extensions/__lib/branch.ts"
@@ -81,7 +81,6 @@ function repository(withOrigin = true) {
             project: { owner: "example", ownerType: "user", number: 3 },
             fields: {
                 status: { field: "Status", values: statuses },
-                phase: { field: "Phase", values: phaseValues },
                 priority: { scope: "project", field: "Priority", values: ["High"] },
             },
         },
@@ -637,6 +636,7 @@ describe("Deliverable branch cleanup", () => {
                         root,
                         { entityDir: work.directory, evidence: partRead(7, work.branch, head, state) },
                         reader,
+                        tools,
                     ),
                     new RegExp(`is ${state}, not merged`),
                 )
@@ -647,6 +647,7 @@ describe("Deliverable branch cleanup", () => {
                 root,
                 { entityDir: work.directory, evidence: partRead(7, work.branch, head, "merged", "First fix") },
                 reader,
+                tools,
             )
             assert.equal(reopened.state, "between")
             assert.equal(reopened.shipped.archive, path.join("parts", "01-cleanup"))
@@ -672,6 +673,7 @@ describe("Deliverable branch cleanup", () => {
                     root,
                     { entityDir: work.directory, evidence: partRead(7, work.branch, head, "merged") },
                     reader,
+                    tools,
                 ),
                 /already ships in parts/,
             )

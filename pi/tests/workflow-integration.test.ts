@@ -10,14 +10,7 @@ import * as path from "node:path"
 import { describe, it, type TestContext } from "node:test"
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
-import {
-    githubPhaseReads,
-    kindLabelNames,
-    kindLabels,
-    linearKindGroup,
-    linearPhases,
-    phaseValues,
-} from "./workflow-phase-fixtures.ts"
+import { kindLabelNames, kindLabels, linearKindGroup } from "./workflow-config-fixtures.ts"
 import { withToolExecution } from "./extension-context-fixture.ts"
 
 import {
@@ -81,7 +74,6 @@ function config(scope: "project" | "issue" = "project", withKindLabels = true) {
         ...(withKindLabels ? { labels: kindLabels() } : {}),
         fields: {
             status: { field: "Status", values: { ...statuses } },
-            phase: { field: "Phase", values: { ...phaseValues } },
             priority: {
                 scope,
                 field: "Priority",
@@ -96,7 +88,6 @@ function linearConfig() {
         provider: "linear" as const,
         mcpServer: "linear",
         team: "Engineering",
-        phase: linearPhases(),
         statuses: {
             issues: { ...statuses },
             projects: { ...statuses },
@@ -746,19 +737,14 @@ describe("workflow integration configuration", () => {
             write({ ...linearConfig(), repository: { owner: "x", repo: "y" } })
             assert.throws(() => loadTracker(cwd), /invalid .*\.piton\/config\.toml/)
 
-            const { phase, ...withoutPhase } = linearConfig()
-            write(withoutPhase)
-            const loaded = loadTracker(cwd)
-            assert.equal(loaded.provider === "linear" && loaded.phase, undefined)
-
-            write({ ...withoutPhase, phase: { issues: phase.issues } })
-            assert.throws(() => loadTracker(cwd), /invalid .*\.piton\/config\.toml/)
+            write(linearConfig())
+            assert.equal(loadTracker(cwd).provider, "linear")
         } finally {
             fs.rmSync(cwd, { recursive: true, force: true })
         }
     })
 
-    it("reads GitHub mappings with their scopes, Phase optional", async () => {
+    it("reads GitHub mappings with their scopes, and refuses a Phase field", async () => {
         // piton's config module checks the mappings (distinct options and fields); see its tracker tests.
         const cwd = temporaryProject()
         try {
@@ -772,11 +758,11 @@ describe("workflow integration configuration", () => {
             writeConfig(config("project", false))
             assert.equal(loadTracker(cwd).provider, "github")
 
-            const withoutPhase = config("project")
-            delete (withoutPhase.fields as { phase?: unknown }).phase
-            writeConfig(withoutPhase)
-            const loaded = loadTracker(cwd)
-            assert.equal(loaded.provider === "github" && loaded.fields.phase, undefined)
+            // Phase is Piton's own: a tracker field for it is an unknown key.
+            const withPhase = config("project")
+            Object.assign(withPhase.fields, { phase: { field: "Phase", values: { planning: "Planning" } } })
+            writeInvalidIntegrations(cwd, { tracker: withPhase, forge: forgeConfig() })
+            assert.throws(() => loadTracker(cwd), /phase/)
         } finally {
             fs.rmSync(cwd, { recursive: true, force: true })
         }
@@ -861,8 +847,8 @@ describe("workflow integration configuration", () => {
                 inspect: ["roles"],
                 queueIntake: ["labels", "tracker"],
                 adopt: ["labelGroups", "tracker"],
-                initialize: ["blockers", "forge", "phase", "tracker"],
-                resume: ["blockers", "entity", "forge", "phase", "tracker"],
+                initialize: ["blockers", "forge", "tracker"],
+                resume: ["blockers", "entity", "forge", "tracker"],
                 artifactProjection: ["publication"],
                 pullRequest: ["delivery", "forge"],
                 shippingRead: ["afterDone", "delivery", "forge"],
@@ -885,11 +871,9 @@ describe("workflow integration configuration", () => {
                     {
                         status: "Status",
                         priority: { scope: tracker.fields.priority.scope, field: "Priority" },
-                        phase: "Phase",
                     },
                 ],
             )
-            assert.deepEqual(resumed.phase, { state: "configured", provider: "github", field: "Phase" })
             const adopted = await buildIntegrationContext(ctx, { operation: "adopt", entity: "task" }, mcpTools)
             assert.ok(adopted.tracker.provider === "github")
             assert.deepEqual(
@@ -1337,7 +1321,15 @@ describe("workflow integration configuration", () => {
                 state: "disabled",
                 reason: "This Task is local: it has no tracker item.",
             })
-            assert.ok(!("phase" in resumed))
+            // It has no Status to write, and canceling it still closes its work; any other lifecycle refuses.
+            const lifecycle = (to: "canceled" | "done") =>
+                buildIntegrationContext(ctx, { operation: "lifecycleMutation", entityDir, lifecycle: to }, mcpTools)
+            await assert.rejects(lifecycle("done"))
+            assert.equal("mutation" in (await lifecycle("canceled")), false)
+            assert.deepEqual(fakeDaemon.source(cwd).entity(path.join(cwd, entityDir))?.stage, {
+                stage: "closed",
+                outcome: "canceled",
+            })
             // Its tracker's server being down is nothing to it; its forge's is.
             writeProjectConfig(cwd, { tracker: linearConfig() })
             const down = async (...connected: string[]) => {
@@ -1458,137 +1450,41 @@ describe("workflow integration configuration", () => {
         }
     })
 
-    it("validates native Phase through runtime context", async () => {
+    it("keeps the Status a lifecycle write sets, and where it leaves the work", async () => {
         const cwd = temporaryProject()
         try {
             prepareWorkflowProject(cwd)
             prepareArtifactPersistence(cwd)
             const entityDir = await writeGitHubTaskEntity(cwd)
-            const context = await buildIntegrationContext(
-                { cwd } as ExtensionContext,
-                {
-                    operation: "phaseMutation",
-                    entityDir,
-                    phase: "execution",
-                    lifecycle: "inProgress",
-                    native: {
-                        provider: "github",
-                        current: "Planning",
-                        field: { name: "Phase", dataType: "SINGLE_SELECT" },
-                    },
-                },
-                mcpTools,
-            )
-            assert.partialDeepStrictEqual(context, {
-                assignment: { provider: "github", field: "Phase", value: "Execution" },
-                nativeChanged: true,
-                mutation: { tool: "mcp__github__projects_write" },
-            })
-            // The Phase and Status each prepared write sets are kept as intent at once; an unchanged Phase keeps nothing.
-            const kept = () => fakeDaemon.source(cwd).items.get("github:alex/example#42")
-            assert.equal(kept()?.phase?.value, "execution")
-            await buildIntegrationContext(
-                { cwd } as ExtensionContext,
-                { operation: "lifecycleMutation", entityDir, lifecycle: "inReview" },
-                mcpTools,
-            )
-            assert.deepEqual(kept()?.status?.value, { kind: "lifecycle", lifecycle: "in_review" })
-            const unchanged = await buildIntegrationContext(
-                { cwd } as ExtensionContext,
-                {
-                    operation: "phaseMutation",
-                    entityDir,
-                    phase: "selfReview",
-                    lifecycle: "inProgress",
-                    native: {
-                        provider: "github",
-                        current: "Self-Review",
-                        field: { name: "Phase", dataType: "SINGLE_SELECT" },
-                    },
-                },
-                mcpTools,
-            )
-            assert.partialDeepStrictEqual(unchanged, { nativeChanged: false })
-            assert.equal(kept()?.phase?.value, "execution")
-        } finally {
-            fs.rmSync(cwd, { recursive: true, force: true })
-        }
-    })
-
-    it("prepares GitHub Phase from the Project item read as the MCP returns it", async () => {
-        const cwd = temporaryProject()
-        try {
-            prepareWorkflowProject(cwd)
-            prepareArtifactPersistence(cwd)
-            const entityDir = await writeGitHubTaskEntity(cwd)
-            type Tool = Parameters<ExtensionAPI["registerTool"]>[0]
-            const tools = new Map<string, Tool>()
-            let publish: ((data: unknown) => void) | undefined
-            registerIntegrations({
-                events: {
-                    on: (event: string, handler: (data: unknown) => void) => {
-                        if (event === "mcp:tool-catalog") publish = handler
-                        return () => {}
-                    },
-                },
-                on: () => {},
-                registerCommand: () => {},
-                registerTool: (tool: Tool) => tools.set(tool.name, tool),
-            } as unknown as ExtensionAPI)
-            publish!(mcpTools)
-            const target = {
-                server: "github",
-                project: { owner: "ALEX", ownerType: "user" as const, number: 3 },
-                repository: { owner: "alex", repo: "example" },
-                issueNumber: 42,
+            const kept = () => {
+                const source = fakeDaemon.source(cwd)
+                return {
+                    status: source.items.get("github:alex/example#42")?.status?.value,
+                    stage: source.entity(path.join(cwd, entityDir))?.stage,
+                }
             }
-            const prepare = (native: unknown, phase = "execution") =>
-                tools.get("prepare_github_phase_mutation")!.execute(
-                    "phase",
-                    { entityDir, phase, native },
-                    undefined,
-                    undefined,
-                    withToolExecution({
-                        cwd,
-                    } as ExtensionContext),
+            const write = (lifecycle: "inReview" | "inProgress" | "canceled") =>
+                buildIntegrationContext(
+                    { cwd } as ExtensionContext,
+                    { operation: "lifecycleMutation", entityDir, lifecycle },
+                    mcpTools,
                 )
-            const update = (value: string | null) => ({
-                tool: "mcp__github__projects_write",
-                arguments: {
-                    method: "update_project_item",
-                    owner: "alex",
-                    owner_type: "user",
-                    project_number: 3,
-                    item_owner: "alex",
-                    item_repo: "example",
-                    issue_number: 42,
-                    updated_field: { name: "Phase", value },
-                },
+            // A conflict resolved on submitted work ends here: back In Review, done.
+            await write("inReview")
+            assert.deepEqual(kept(), {
+                status: { kind: "lifecycle", lifecycle: "in_review" },
+                stage: { stage: "ready" },
             })
-            const prepared = await prepare(githubPhaseReads(target))
-            // The call is top-level `mutation`, as every prepare tool returns it (#301).
-            assert.partialDeepStrictEqual(prepared.details, {
-                assignment: { provider: "github", field: "Phase", value: "Execution" },
-                nativeChanged: true,
-                mutation: update("Execution"),
+            await write("inProgress")
+            assert.deepEqual(kept().stage, { stage: "ready" }, "set_activity says what an In Progress Task does")
+            const canceled = await write("canceled")
+            assert.deepEqual(kept(), {
+                status: { kind: "lifecycle", lifecycle: "canceled" },
+                stage: { stage: "closed", outcome: "canceled" },
             })
-            // Lifecycle comes from the item's Status.
-            const cleared = await prepare(githubPhaseReads(target, null, "Done"), "none")
-            assert.partialDeepStrictEqual(cleared.details, {
-                assignment: { provider: "github", field: "Phase", value: null },
-                nativeChanged: false,
+            assert.partialDeepStrictEqual(canceled, {
+                closeIssue: { arguments: { issue_number: 42, state: "closed", state_reason: "not_planned" } },
             })
-            assert.equal("mutation" in (cleared.details as object), false)
-            // Phase shows only In Progress work, and In Progress work always shows one.
-            await assert.rejects(prepare(githubPhaseReads(target, null, "Done")), /none/)
-            await assert.rejects(prepare(githubPhaseReads(target), "none"), /In Progress/)
-            const inReview = await prepare(githubPhaseReads(target, "Execution", "In Review"), "none")
-            assert.partialDeepStrictEqual(inReview.details, {
-                assignment: { provider: "github", field: "Phase", value: null },
-                nativeChanged: true,
-                mutation: update(null),
-            })
-            await assert.rejects(prepare(githubPhaseReads({ ...target, issueNumber: 43 })), /durable issue/)
         } finally {
             fs.rmSync(cwd, { recursive: true, force: true })
         }
@@ -1705,6 +1601,22 @@ describe("workflow integration configuration", () => {
                             withToolExecution({ cwd } as ExtensionContext),
                         )
                 ).details
+            // Before a finished final review the work isn't done, and the reply says why; the gate's answer stands.
+            const stage = (dir: string) => fakeDaemon.source(cwd).entity(path.join(cwd, dir))?.stage
+            const early = (await inspect(work, "submit")) as { gate: string; notReady?: string }
+            assert.equal(early.gate, "awaitApproval")
+            assert.ok(early.notReady)
+            assert.deepEqual(stage(work), { stage: "planning" })
+            for (const dir of [work, epic]) {
+                const round = path.join(cwd, dir, "reviews", "final-001")
+                fs.mkdirSync(round, { recursive: true })
+                fs.writeFileSync(path.join(round, "pass.json"), JSON.stringify({ kind: "review" }))
+                fs.writeFileSync(path.join(round, "outcome.json"), JSON.stringify({ exitCode: 0, signoff: "approved" }))
+            }
+            await inspect(work, "ship")
+            assert.deepEqual(stage(work), { stage: "planning" }, "only submit follows the report")
+            await inspect(work, "submit")
+            assert.deepEqual(stage(work), { stage: "ready" })
             const waits: (UserWait | undefined)[] = []
             setWaitReporter(async (wait) => void waits.push(wait))
             const item = "github:alex/example#7"
@@ -1744,56 +1656,24 @@ describe("workflow integration configuration", () => {
         }
     })
 
-    it("calculates Linear whole-label updates through runtime context", async () => {
+    it("writes a Linear lifecycle as the issue's state alone", async () => {
         const cwd = temporaryProject()
         try {
             prepareWorkflowProject(cwd, linearConfig())
             prepareArtifactPersistence(cwd)
             const entityDir = await writeLinearTaskEntity(cwd)
-            const base = {
-                team: null,
-                parentId: null,
-                isGroup: false,
-                groupType: null,
-                retiredAt: null,
-            }
-            const context = await buildIntegrationContext(
+            const canceled = await buildIntegrationContext(
                 { cwd } as ExtensionContext,
-                {
-                    operation: "phaseMutation",
-                    entityDir,
-                    phase: "execution",
-                    lifecycle: "inProgress",
-                    native: {
-                        provider: "linear",
-                        applied: ["customer", "planning"],
-                        catalog: [
-                            {
-                                ...base,
-                                id: "group",
-                                name: "Phase",
-                                isGroup: true,
-                                groupType: "singleSelect",
-                            },
-                            ...Object.entries(phaseValues).map(([id, name]) => ({
-                                ...base,
-                                id,
-                                name,
-                                parentId: "group",
-                            })),
-                        ],
-                    },
-                },
+                { operation: "lifecycleMutation", entityDir, lifecycle: "canceled" },
                 mcpTools,
             )
-            assert.partialDeepStrictEqual(context, {
-                assignment: { provider: "linear", labels: ["customer", "execution"] },
-                nativeChanged: true,
+            assert.partialDeepStrictEqual(canceled, {
                 mutation: {
                     tool: "mcp__linear__save_issue",
-                    arguments: { id: "linear-uuid", labels: ["customer", "execution"] },
+                    arguments: { id: "linear-uuid", state: "Canceled" },
                 },
             })
+            assert.equal("closeIssue" in canceled, false, "the state closes the issue")
         } finally {
             fs.rmSync(cwd, { recursive: true, force: true })
         }

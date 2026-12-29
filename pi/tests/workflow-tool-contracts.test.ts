@@ -19,11 +19,8 @@ import { readEntityStatus } from "../workflows/extensions/__lib/entity.ts"
 import { sourceOf } from "../workflows/extensions/__lib/entity-record.ts"
 import { IntegrationContextSchema } from "../workflows/extensions/integrations/index.ts"
 import { ReviewRequestSchema } from "../workflows/extensions/review/index.ts"
-import { LinearPhaseInputValidator, linearPhaseFacts } from "../workflows/extensions/integrations/phase.ts"
-import { GitHubPhaseInputValidator } from "../workflows/extensions/integrations/tracker/github/phase-evidence.ts"
 import { fakeDaemon } from "./fake-daemon.ts"
 import { assertToolSchema, claudeCodeSchema } from "./claude-code-schema-fixture.ts"
-import { githubPhaseReads } from "./workflow-phase-fixtures.ts"
 import { githubReads } from "./workflow-issue-reads-fixture.ts"
 import {
     codingFactories,
@@ -110,6 +107,8 @@ describe("workflow model-facing contracts", () => {
             "resource_ids",
             "tracker_publication",
             "set_workflow_phase",
+            "prepare_github_phase_mutation",
+            "prepare_linear_phase_mutation",
             "confirm_tracker_initialization",
             "provision_github_project",
             "incoming_pull_request_checkout",
@@ -146,7 +145,7 @@ describe("workflow model-facing contracts", () => {
         const selection = tools.find((t) => t.name === "select_pull_request_resource")!.parameters
         assert.ok(Type.IsObject(selection))
         assert.deepEqual(Object.keys(selection.properties).sort(), ["entityDir", "evidence"])
-        // The resource kind comes from the evidence; GitHub Phase lifecycle comes from the item read.
+        // The resource kind comes from the evidence.
         const inputs = (name: string) => {
             const parameters = tools.find((t) => t.name === name)!.parameters
             assert.ok(Type.IsObject(parameters))
@@ -155,8 +154,7 @@ describe("workflow model-facing contracts", () => {
         for (const name of ["record_resource_ids", "invalidate_resource_ids"])
             assert.deepEqual(inputs(name), ["entityDir", "evidence"], name)
         assert.deepEqual(inputs("resolve_resource_ids"), ["entityDir", "resource"])
-        assert.deepEqual(inputs("prepare_github_phase_mutation"), ["entityDir", "native", "phase"])
-        assert.deepEqual(inputs("prepare_linear_phase_mutation"), ["entityDir", "lifecycle", "native", "phase"])
+        assert.deepEqual(inputs("set_activity"), ["activity", "entityDir"])
         const mcp = tools.find((t) => t.name === "configure_mcp")!.parameters
         assert.ok(Type.IsObject(mcp))
         assert.ok("anyOf" in json(mcp).properties.registrations.items)
@@ -175,34 +173,6 @@ describe("workflow model-facing contracts", () => {
             ),
             (error: Error) => error.message.includes("(accepted: entityDir, evidence)"),
         )
-    })
-
-    it("takes GitHub Phase reads as evidence and maps only genuine Linear empty leaves to domain nulls", () => {
-        const github = githubPhaseReads({
-            server: "github",
-            project: { owner: "o", ownerType: "user", number: 1 },
-            repository: { owner: "o", repo: "r" },
-            issueNumber: 1,
-        })
-        assert.ok(GitHubPhaseInputValidator.check(github))
-        // The Phase field read is no longer part of the input.
-        assert.equal(GitHubPhaseInputValidator.check({ ...github, field: github.item }), false)
-        assert.equal(GitHubPhaseInputValidator.check({}), false)
-        assert.equal(
-            GitHubPhaseInputValidator.check({
-                field: { name: "Phase", dataType: "SINGLE_SELECT", options: ["Planning"] },
-                current: "Planning",
-            }),
-            false,
-        )
-        const linear = { catalog: [{ id: "group", name: "Phase", isGroup: true }], applied: [] }
-        assert.ok(LinearPhaseInputValidator.check(linear))
-        assert.deepEqual(linearPhaseFacts(linear), {
-            provider: "linear",
-            catalog: [{ ...linear.catalog[0], team: null, parentId: null, groupType: null, retiredAt: null }],
-            applied: [],
-        })
-        assert.equal(LinearPhaseInputValidator.check({ applied: [] }), false)
     })
 
     it("keeps actual native default declarations within the context and GLM-count budgets", async () => {
@@ -367,7 +337,7 @@ describe("workflow model-facing contracts", () => {
     // worker (`<repo>.workers/w` with agent.source) whose .piton/.local is a symlink to its source checkout's directory;
     // "unlinked" is a worker without it, where setup must refuse.
     for (const layout of ["directory", "linked", "unlinked"] as const)
-        it(`keeps discovery, setup, real initialization and Phase transitions working through reload and resume (${layout} local root)`, async () => {
+        it(`keeps discovery, setup, real initialization and activity changes working through reload and resume (${layout} local root)`, async () => {
             const worker = layout === "linked" || layout === "unlinked"
             const h = await nativeSessionFixture({
                 extensions: [
@@ -412,14 +382,6 @@ describe("workflow model-facing contracts", () => {
                             project: { owner: "fixture", ownerType: "user", number: 1 },
                             fields: {
                                 status: { field: "Status", values: statuses },
-                                phase: {
-                                    field: "Phase",
-                                    values: {
-                                        planning: "Planning",
-                                        execution: "Execution",
-                                        selfReview: "Self-Review",
-                                    },
-                                },
                                 priority: { scope: "project", field: "Priority", values: ["High"] },
                             },
                         },
@@ -465,23 +427,14 @@ describe("workflow model-facing contracts", () => {
                 if (initial.entity !== "task") assert.fail("expected a Task")
                 git(h.root, "switch", initial.branch.name)
                 await invoke(`text(await tools.initialize_integration({entityDir:${JSON.stringify(directory)}}));`)
-                const target = {
-                    server: "github",
-                    project: { owner: "fixture", ownerType: "user" as const, number: 1 },
-                    repository: { owner: "fixture", repo: "app" },
-                    issueNumber: 9,
-                }
-                for (const [phase, current] of [
-                    ["execution", "Planning"],
-                    ["selfReview", "Execution"],
-                    ["planning", null],
-                ] as const) {
-                    const native = JSON.stringify(githubPhaseReads(target, current))
+                for (const activity of ["implementing", "planning"] as const) {
                     await invoke(
-                        `text(await tools.prepare_github_phase_mutation({entityDir:${JSON.stringify(directory)},phase:${JSON.stringify(phase)},native:${native}}));`,
+                        `text(await tools.set_activity({entityDir:${JSON.stringify(directory)},activity:${JSON.stringify(activity)}}));`,
                     )
-                    // Phase lives only on the tracker: preparing its write leaves the entity's record untouched.
+                    // The daemon keeps the stage beside the entity's record, which stays untouched.
                     assert.deepEqual(await recorded(), initial)
+                    const row = fakeDaemon.source(sourceOf(path.join(h.root, directory))).entity("tasks/9-fixture-work")
+                    assert.deepEqual(row?.stage, { stage: activity })
                 }
                 await h.session.reload()
                 await invoke(

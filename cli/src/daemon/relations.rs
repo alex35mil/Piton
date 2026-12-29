@@ -8,10 +8,10 @@ use std::path::Path;
 use super::chats::ParentRecorded;
 use crate::{
     relations::{
-        FoundPart, Kept, ParentKind, ParentRecord, Phase, PhaseRead, PullRequestFacts, PullRequestView, RelationError,
-        Repository, SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView,
-        WorkBase, WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner,
-        WorkflowEntityRef, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        FoundPart, Kept, ParentKind, ParentRecord, PullRequestFacts, PullRequestView, RelationError, Repository,
+        SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase,
+        WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef,
+        WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
     },
     session::{
         SessionKey,
@@ -149,18 +149,12 @@ impl super::Daemon {
         let (view, changed) = lock(&self.state).set_tracker_item_status(item, kept(status, source))?;
         if let Some(status) = changed {
             self.child_status(project, item, status);
+            match source {
+                Source::Intent { session } => self.confirm_status(session, project, item),
+                Source::Read => {}
+            }
         }
         Ok(view)
-    }
-
-    /// An item's Phase (none: it shows none) as `source` knows it now.
-    pub fn tracker_item_phase(
-        &self,
-        item: &TrackerItemId,
-        phase: Option<Phase>,
-        source: Source,
-    ) -> Result<TrackerItemView> {
-        lock(&self.state).set_tracker_item_phase(item, kept(phase, source))
     }
 
     /// A pull request's state as `source` knows it now.
@@ -209,7 +203,7 @@ impl super::Daemon {
         }
     }
 
-    /// An item with its kept Status and Phase.
+    /// An item with its kept Status.
     pub(super) fn kept_tracker_item(&self, item: &TrackerItemId) -> Option<TrackerItemView> {
         match lock(&self.state).tracker_item(item) {
             Ok(view) => view,
@@ -244,10 +238,9 @@ impl super::Daemon {
         source: &Path,
         item: &TrackerItem,
         status: Option<TrackerItemStatus>,
-        phase: PhaseRead,
         at: u64,
     ) -> Option<u64> {
-        let read = lock(&self.state).read_tracker_item(item, status, phase, at);
+        let read = lock(&self.state).read_tracker_item(item, status, at);
         match read {
             Ok(read) => {
                 if let Some(status) = read.status {

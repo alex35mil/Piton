@@ -10,7 +10,7 @@ import { describe, it } from "node:test"
 
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 import { githubReads, linearReads } from "./workflow-issue-reads-fixture.ts"
-import { kindLabels, linearKindGroup, linearPhases, phaseValues } from "./workflow-phase-fixtures.ts"
+import { kindLabels, linearKindGroup } from "./workflow-config-fixtures.ts"
 import { acceptPlanTasks } from "../workflows/extensions/__lib/plan-task-acceptance.ts"
 import { readEntity, readEntityStatus } from "../workflows/extensions/__lib/entity.ts"
 import { fakeDaemon, writeEntityStatus, writeRawStatus } from "./fake-daemon.ts"
@@ -79,7 +79,6 @@ async function repo(tracker: "github" | "linear", labels?: unknown) {
                       labels: labels ?? kindLabels(),
                       fields: {
                           status: { field: "Status", values: statuses },
-                          phase: { field: "Phase", values: { ...phaseValues } },
                           priority: { scope: "project", field: "Priority", values: ["High", "Low"] },
                       },
                   }
@@ -87,7 +86,6 @@ async function repo(tracker: "github" | "linear", labels?: unknown) {
                       provider: "linear",
                       mcpServer: "linear",
                       team: "Engineering",
-                      phase: linearPhases(),
                       ...(labels ? { labels } : {}),
                       statuses: { issues: statuses, projects: statuses },
                   },
@@ -1966,7 +1964,7 @@ describe("process_plan_tasks", () => {
                 owner_type: "user",
                 project_number: 3,
                 query: `repo:example/app is:issue #${number}`,
-                field_names: ["Status", "Priority", "Phase"],
+                field_names: ["Status", "Priority"],
             },
             response: text({
                 items:
@@ -1976,11 +1974,7 @@ describe("process_plan_tasks", () => {
                               {
                                   id: 5000 + number,
                                   content: { id: 1000 + number, number, repository: "example/app" },
-                                  fields: [
-                                      field(1, "Status", fields.status),
-                                      field(2, "Priority", fields.priority),
-                                      field(3, "Phase", undefined),
-                                  ],
+                                  fields: [field(1, "Status", fields.status), field(2, "Priority", fields.priority)],
                               },
                           ],
             }),

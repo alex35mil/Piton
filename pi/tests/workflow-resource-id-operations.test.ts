@@ -7,7 +7,6 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { describe, it } from "node:test"
-import { phaseValues } from "./workflow-phase-fixtures.ts"
 
 import { submitTask } from "../workflows/extensions/deliverable/submit.ts"
 import { setMergeQueue } from "../workflows/extensions/__lib/merge-turn.ts"
@@ -110,7 +109,6 @@ async function fixture() {
             project: itemScope.project,
             fields: {
                 status: { field: "Status", values: statuses },
-                phase: { field: "Phase", values: { ...phaseValues } },
                 priority: { scope: "project", field: "Priority", values: ["High"] },
             },
         },

@@ -167,7 +167,8 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         public let title: String
         public let url: String?
         public let status: String?
-        public let phase: String?
+        /// The state of the agent's work on it; nil when it's no workflow entity, or canceled.
+        public let phase: WorkPhase?
     }
 
     public struct PullRequest: Decodable, Sendable, Hashable, Identifiable {

@@ -62,7 +62,7 @@ struct WorkWidget: View {
         }
         if let phase = current.item.phase {
             PitonWidgetDivider()
-            PitonWidgetRow("Phase", symbol: .work(.phase)) { PitonChip(phase) }
+            PitonWidgetRow("Phase", symbol: .work(.phase)) { PitonChip(phase.label) }
         }
         if extended, let plan = current.plan {
             PitonWidgetDivider()

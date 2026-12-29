@@ -236,7 +236,7 @@ export default function (pi: ExtensionAPI): void {
         name: "init_local_task",
         label: "init_local_task",
         description:
-            "Initialize an approved standalone Task with no tracker item, for a project without a tracker or work the user keeps off it. Names the directory and branch from today's date and the slug (<YYYYMMDD>-<slug>), starting from and targeting the repository default branch. A local Task has no Phase, lifecycle, Priority, labels, or plan publication; every tracker step refuses for it.",
+            "Initialize an approved standalone Task with no tracker item, for a project without a tracker or work the user keeps off it. Names the directory and branch from today's date and the slug (<YYYYMMDD>-<slug>), starting from and targeting the repository default branch. A local Task has no lifecycle, Priority, labels, or plan publication; every tracker step refuses for it.",
         parameters: LocalTaskInitializationSchema,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
             const initialized = await initializeLocalTask(parse(LocalTaskInitializationValidator, params), {

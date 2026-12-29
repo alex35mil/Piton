@@ -1368,12 +1368,16 @@ export interface Kept<T> {
 }
 
 export type Lifecycle = "backlog" | "todo" | "in_progress" | "in_review" | "done" | "canceled"
-export type RelationPhase = "planning" | "execution" | "self_review"
+/** Where a workflow step moves an entity's stage (`StageRequest`): `ready` once its result is reviewed and reported. */
+export type StageTarget =
+    | { stage: "planning" }
+    | { stage: "implementing" }
+    | { stage: "ready" }
+    | { stage: "closed"; outcome: "done" | "canceled" }
 export type PullState = "open" | "draft" | "merged" | "closed"
 
 export interface TrackerItemView extends TrackerItem {
     status?: Kept<{ kind: "lifecycle"; lifecycle: Lifecycle } | { kind: "unmapped"; name: string }>
-    phase?: Kept<RelationPhase | null>
 }
 
 export interface PullRequestView {
@@ -1422,6 +1426,7 @@ export type RelationRefusal =
     | { why: "tracker_item_elsewhere"; item: TrackerItemId }
     | { why: "child_missing"; item: TrackerItemId }
     | { why: "not_a_part_task" }
+    | { why: "finished" }
     | { why: "pull_request_elsewhere"; repository: string; number: number }
     | { why: "stale_state"; revision: number | null }
 
@@ -1475,7 +1480,7 @@ export type RelationRequest =
       }
     | { type: "pull_request_forgotten"; directory: string; repository: string; number: number }
     | { type: "tracker_item_status"; item: TrackerItemId; status: Lifecycle }
-    | { type: "tracker_item_phase"; item: TrackerItemId; phase: RelationPhase | null }
+    | { type: "workflow_entity_stage"; directory: string; to: StageTarget }
     | { type: "pull_request_state"; repository: string; number: number; state: PullState }
     | {
           type: "relations"
@@ -1601,6 +1606,11 @@ export class Relations {
         })
     }
 
+    /** Where a started entity's work stands now. The daemon reads what the branch would ship itself. */
+    workflowEntityStage(directory: string, to: StageTarget): Promise<WorkflowEntityView> {
+        return this.workflowEntity({ type: "workflow_entity_stage", directory: path.resolve(directory), to })
+    }
+
     planPublished(directory: string, url: string): Promise<WorkflowEntityView> {
         return this.workflowEntity({ type: "plan_published", directory: path.resolve(directory), url })
     }
@@ -1630,10 +1640,6 @@ export class Relations {
 
     trackerItemStatus(item: TrackerItemId, status: Lifecycle): Promise<TrackerItemView> {
         return this.trackerItem({ type: "tracker_item_status", item, status })
-    }
-
-    trackerItemPhase(item: TrackerItemId, phase: RelationPhase | null): Promise<TrackerItemView> {
-        return this.trackerItem({ type: "tracker_item_phase", item, phase })
     }
 
     async pullRequestState(repository: string, number: number, state: PullState): Promise<PullRequestView> {

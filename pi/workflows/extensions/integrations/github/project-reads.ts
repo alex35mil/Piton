@@ -1,6 +1,5 @@
 import { mcpResponsePayload, type McpToolCatalog } from "../../../../extensions/__lib/mcp.js"
 import type { GitHubTracker } from "../config.js"
-import { validateGitHubPhaseField } from "../phase.js"
 import { matchesGitHubProjectAddress } from "../policy.js"
 import { requireProviderCall } from "../provider-evidence.js"
 import type { ProviderEvidence } from "../resource-ids/operations.js"
@@ -112,8 +111,8 @@ export type IssueProjectItem =
 
 /**
  * The configured Project's item for one issue, from a `list_project_items` read that requested the Status field (and
- * Priority when it's Project-scoped, and Phase when configured): its numeric ID, Status, and Priority. Checks the
- * read addressed the configured Project, and that the Phase field, when configured, is the configured single-select.
+ * Priority when it's Project-scoped): its numeric ID, Status, and Priority. Checks the read addressed the configured
+ * Project.
  * Starting a Task or an Epic, and reading a parent's child issues, take an issue's board facts through here.
  */
 export function issueProjectItem(
@@ -155,16 +154,6 @@ export function issueProjectItem(
         tracker.fields.priority.scope === "project"
             ? field(tracker.fields.priority.field)
             : { state: "absent" as const }
-    if (tracker.fields.phase) {
-        const phase = field(tracker.fields.phase.field)
-        if (phase.state === "absent")
-            throw new Error(`the Project item read returned no ${tracker.fields.phase.field} entry`)
-        validateGitHubPhaseField(tracker.fields.phase, {
-            provider: "github",
-            field: { name: tracker.fields.phase.field, dataType: phase.dataType },
-            current: phase.value,
-        })
-    }
     return {
         state: "found",
         itemId: positiveInteger(entry.id, "Project item ID"),
@@ -173,12 +162,11 @@ export function issueProjectItem(
     }
 }
 
-/** The fields an issue's Project item read must request: Status, Project-scoped Priority, and Phase when configured. */
+/** The fields an issue's Project item read must request: Status, and a Project-scoped Priority. */
 export function issueProjectFieldNames(tracker: GitHubTracker): string[] {
     return [
         tracker.fields.status.field,
         ...(tracker.fields.priority.scope === "project" ? [tracker.fields.priority.field] : []),
-        ...(tracker.fields.phase ? [tracker.fields.phase.field] : []),
     ]
 }
 

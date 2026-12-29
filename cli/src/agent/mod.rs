@@ -65,7 +65,7 @@ mod previews;
 mod processes;
 mod protected;
 pub mod queue;
-mod relations;
+pub(crate) mod relations;
 pub mod run;
 mod sandbox_limits;
 pub mod save;

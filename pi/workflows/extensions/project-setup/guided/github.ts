@@ -1,5 +1,5 @@
 /**
- * The GitHub setup sheet: the Project, its statuses, phase, branch names, and the fork intake, as the specification that
+ * The GitHub setup sheet: the Project, its statuses, branch names, and the fork intake, as the specification that
  * `github-project.ts` previews and applies. A choice that needs more, such as a Project to adopt, asks it in a form of
  * its own right after.
  */
@@ -43,7 +43,7 @@ const STATUS_NAMES: Record<StatusKey, string> = {
     canceled: "Canceled",
 }
 const DEFAULTS = GITHUB_PROJECT_DEFAULTS
-/** The fields a new Project's view can show; the workflow's own three are named for what they are. */
+/** The fields a new Project's view can show; the workflow's own two are named for what they are. */
 const VIEW_FIELDS = [
     "Title",
     "Assignees",
@@ -52,7 +52,6 @@ const VIEW_FIELDS = [
     "Sub-issues progress",
     "Labels",
     "Priority",
-    "Phase",
 ]
 
 /** Where the Project shows up in the repository. */
@@ -81,25 +80,13 @@ const named = (defaults: ChoiceOption, name: string): ChoiceOption => ({ ...defa
 
 /** The fields with a saved tracker's names, over the defaults' colors and descriptions. */
 function fieldsOf(tracker: GitHubTracker): Fields {
-    const { status, phase, priority } = tracker.fields
+    const { status, priority } = tracker.fields
     const statuses = Object.fromEntries(
         STATUS_KEYS.map((key) => [key, named(DEFAULTS.status.options[key], status.values[key])]),
     ) as Fields["status"]["options"]
     const options = priorities([...priority.values])
     return {
         status: { field: status.field, options: statuses },
-        ...(phase
-            ? {
-                  phase: {
-                      field: phase.field,
-                      options: {
-                          planning: named(DEFAULTS.phase.options.planning, phase.values.planning),
-                          execution: named(DEFAULTS.phase.options.execution, phase.values.execution),
-                          selfReview: named(DEFAULTS.phase.options.selfReview, phase.values.selfReview),
-                      },
-                  },
-              }
-            : {}),
         priority:
             priority.scope === "issue"
                 ? { scope: "issue", field: priority.field, options, provisionMissing: false, visibility: "all" }
@@ -122,7 +109,6 @@ function priorities(names: string[]): ChoiceOption[] {
 const defaultFields = (): Fields =>
     structuredClone({
         status: DEFAULTS.status,
-        phase: DEFAULTS.phase,
         priority: { scope: "project", field: DEFAULTS.priority.field, options: [...DEFAULTS.priority.options] },
     }) as Fields
 
@@ -195,8 +181,6 @@ function viewFieldName(field: Presentation["visibleFields"][number]): string {
             return "Status"
         case "priority":
             return "Priority"
-        case "phase":
-            return "Phase"
     }
 }
 
@@ -368,9 +352,6 @@ function sheetFields(
             ],
             "same",
         ),
-        yesNo("phase", "Show the current phase", draft.fields.phase !== undefined, {
-            description: phaseNames(draft.fields.phase).join(", "),
-        }),
         branchRow(cwd, draft.branches, "github"),
         ...(state.intakeAllowed
             ? [
@@ -408,9 +389,6 @@ function sheetFields(
 }
 
 const chosenProject = (draft: Draft) => (draft.project.kind === "new" ? "new" : projectOption(draft.project.number))
-
-const phaseNames = (phase: Fields["phase"]) =>
-    Object.values(phase?.options ?? DEFAULTS.phase.options).map((option) => option.name)
 
 const visibleRow = (visibility: Draft["visibility"]) =>
     row(
@@ -548,8 +526,6 @@ async function readSheet(
             ),
         )
     }
-    if (answers.option("setup", "phase") === "no") delete next.fields.phase
-    else next.fields.phase ??= structuredClone(DEFAULTS.phase) as Fields["phase"]
     next.branches = readBranches(answers, draft.branches)
     problems.push(...usernameProblem(next.branches))
     if (answers.option("setup", "intake") === "yes") {
@@ -591,11 +567,7 @@ async function readSheet(
                 )
             }
     }
-    const fieldNames = [
-        next.fields.status.field,
-        next.fields.priority.field,
-        ...(next.fields.phase ? [next.fields.phase.field] : []),
-    ]
+    const fieldNames = [next.fields.status.field, next.fields.priority.field]
     problems.push(...distinct("fields", fieldNames))
     return { draft: next, problems }
 }
@@ -614,14 +586,8 @@ const linkParts = (link: Link) => ({
 
 function newProject(draft: Draft, title: string): ProjectParts {
     const { associateRepository, defaultRepository } = linkParts(draft.link)
-    const workflow: Record<string, "status" | "priority" | "phase"> = {
-        Status: "status",
-        Priority: "priority",
-        Phase: "phase",
-    }
-    const fields = VIEW_FIELDS.filter(
-        (name) => draft.view.fields.includes(name) && (name !== "Phase" || draft.fields.phase),
-    )
+    const workflow: Record<string, "status" | "priority"> = { Status: "status", Priority: "priority" }
+    const fields = VIEW_FIELDS.filter((name) => draft.view.fields.includes(name))
     return {
         project: { mode: "new", title, visibility: draft.visibility, associateRepository },
         presentation: {

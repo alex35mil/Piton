@@ -754,9 +754,9 @@ await runCases({
         const outside = await ask({ type: "plan_published", directory: join(ctx.source, "src"), url: "https://p" });
         assert.equal(outside.type, "refused_relation");
         assert.equal(outside.refusal.why, "outside_shared");
-        const unknown = await ask({ type: "tracker_item_phase", item: "github:o/r#99", phase: "planning" });
+        const unknown = await ask({ type: "tracker_item_status", item: "github:o/r#99", status: "done" });
         assert.equal(unknown.refusal.why, "unknown_tracker_item");
-        const invalid = await ask({ type: "tracker_item_phase", item: "KID-5", phase: "planning" });
+        const invalid = await ask({ type: "tracker_item_status", item: "KID-5", status: "done" });
         assert.equal(invalid.type, "refused");
         assert.equal(invalid.why, "invalid");
 
@@ -773,6 +773,107 @@ await runCases({
         const deleted = await cli(ctx, ["worker", "delete", created.json.worker.path, "--json"]);
         assert.equal(deleted.code, 0, deleted.err);
         assert.equal(rows(), "");
+        c.close();
+    },
+
+    // The list shows the Phase of a session's work: the steps move it, and after Ready only a run that changed the work puts it
+    // back to Implementing (#793).
+    async "a session's Phase follows its work: a change after Ready is Implementing again, a question isn't"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const made = await cli(ctx, ["worker", "create", "task", "--json"]);
+        assert.equal(made.code, 0, made.err);
+        const worker = made.json.worker.path;
+        const { key, token, relay } = await piSession(c, ctx.source, { worker: "task" });
+        const listed = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+        const phase = async (expected, why) => {
+            for (let i = 0; i < 200 && (await listed()).phase !== expected; i++) await sleep(50);
+            assert.equal((await listed()).phase, expected, why);
+        };
+        assert.equal((await listed()).phase, undefined, "on no workflow entity");
+        const directory = join(ctx.source, ".piton/.local/tasks/local-t");
+        // A local Task: no tracker item to find its session by.
+        const started = await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            start: "new",
+            directory,
+            owner: { kind: "local", title: "Local" },
+            shape: { kind: "task", branch: { name: "local-t", start: "main", target: "main" } },
+            workflow: { kind: "feature" },
+        });
+        assert.equal(started.type, "relations", JSON.stringify(started));
+        await phase("planning", "from its start");
+        const move = (to) => agentRequest(relay, token, { type: "workflow_entity_stage", directory, to });
+        await move({ stage: "implementing" });
+        await phase("implementing");
+        execFileSync("git", ["-C", worker, "switch", "-q", "-c", "local-t"], { stdio: "pipe" });
+        writeFileSync(join(worker, "work.txt"), "one\n");
+        await move({ stage: "ready" });
+        await phase("ready", "reported, and the agent stopped");
+
+        /** Sends `text`, and waits until its run started and settled. */
+        let sent = 0;
+        const run = async (text) => {
+            const from = c.lines.length;
+            await c.req("session.send", { session: key, message_id: `phase-${++sent}`, text });
+            const statuses = () =>
+                c.lines.slice(from).filter((l) => l.session === key && l.change?.op === "state").map((l) => l.change.state.status);
+            await c.wait(() => statuses().includes("working") && statuses().at(-1) === "idle");
+        };
+        const asking = run("slow 20");
+        await phase(undefined, "finished work has none while the agent runs");
+        await asking;
+        await phase("ready", "it only answered");
+        await sleep(500);
+        assert.equal((await listed()).phase, "ready", "and stays ready once its work was compared");
+        await run(`bash echo two >> ${join(worker, "work.txt")}`);
+        await phase("implementing", "it changed the work");
+        await run("slow 5");
+        await sleep(500);
+        assert.equal((await listed()).phase, "implementing", "until the result is reported again");
+        await move({ stage: "ready" });
+        await phase("ready");
+        // Reported while the user reviews the diff (a detached HEAD): read once the branch is back, so an edit still counts.
+        const git = (...args) => execFileSync("git", ["-C", worker, ...args], { stdio: "pipe" });
+        git("switch", "-q", "--detach");
+        await move({ stage: "ready" });
+        git("switch", "-q", "local-t");
+        const content = () =>
+            execFileSync("sqlite3", [
+                join(ctx.dir, "state/piton.db"), "SELECT json_extract(stage, '$.content.kind') FROM workflow_entities",
+            ], { encoding: "utf8" }).trim();
+        assert.equal(content(), "unread");
+        await run("slow 5");
+        // The edit below must come after it's recorded, or it would be taken as reported.
+        for (let i = 0; i < 200 && content() !== "recorded"; i++) await sleep(50);
+        assert.equal(content(), "recorded", "read when a run settles on the branch");
+        await phase("ready");
+        await run(`bash echo three >> ${join(worker, "work.txt")}`);
+        await phase("implementing", "the edit after it");
+        await move({ stage: "closed", outcome: "canceled" });
+        await phase(undefined, "canceled work has none");
+        assert.equal((await move({ stage: "ready" })).refusal.why, "finished");
+        await move({ stage: "implementing" });
+        await move({ stage: "closed", outcome: "done" });
+        await phase("shipped");
+
+        // A follow-up Task in the same session: the card is about it from its start, whatever the first one's steps still say.
+        const followUp = join(ctx.source, ".piton/.local/tasks/local-u");
+        await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            start: "new",
+            directory: followUp,
+            owner: { kind: "local", title: "Follow-up" },
+            shape: { kind: "task", branch: { name: "local-u", start: "main", target: "main" } },
+            workflow: { kind: "feature" },
+        });
+        await phase("planning", "the follow-up's");
+        await move({ stage: "closed", outcome: "canceled" });
+        await sleep(300);
+        assert.equal((await listed()).phase, "planning", "the first Task's step isn't the follow-up's");
+        await agentRequest(relay, token, { type: "workflow_entity_stage", directory: followUp, to: { stage: "closed", outcome: "done" } });
+        await phase("shipped", "the follow-up shipped");
         c.close();
     },
 

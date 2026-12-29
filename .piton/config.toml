@@ -208,14 +208,6 @@ in_review = "In Review"
 done = "Done"
 canceled = "Canceled"
 
-[workflows.tracker.fields.phase]
-field = "Phase"
-
-[workflows.tracker.fields.phase.values]
-planning = "Planning"
-execution = "Execution"
-self_review = "Self-Review"
-
 [workflows.forge]
 provider = "github"
 mcp_server = "github"

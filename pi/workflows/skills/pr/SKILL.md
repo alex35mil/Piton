@@ -39,7 +39,7 @@ When changing board state, read [Project handling](../../references/pr/project.m
 ## Lifecycle on the board
 
 - The review start moves the PR to In Review. It stays there through feedback, contributor updates, rebase, fixes, and testing, until a confirmed merge (Done) or close (Canceled).
-- Never infer contributor activity, set In Progress, or project Phase.
+- Never infer contributor activity or set In Progress.
 
 ## Local review
 

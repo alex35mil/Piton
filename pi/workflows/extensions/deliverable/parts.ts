@@ -40,7 +40,9 @@ import {
     type ResourceIdsScope,
 } from "../integrations/resource-ids/resource-ids.js"
 import { resolveResourceIdsContext } from "../integrations/resource-ids/operations.js"
+import { boardStatus } from "../integrations/activity.js"
 import { reportPullState } from "../integrations/kept-state.js"
+import { reportStage } from "../integrations/stage.js"
 
 // The tools that move a Task that ships in parts through its states: mark it, record a merged or dropped part, discard
 // an unsubmitted part branch, and start the next part. Each reads the Task from piton's daemon, applies one transition
@@ -147,6 +149,7 @@ export async function reopenTaskInParts(
     cwd: string,
     input: { entityDir: string; evidence: { tool: string; arguments: Record<string, unknown>; response: unknown } },
     readPullRequest: PullRequestReader,
+    tools: McpToolCatalog,
 ) {
     const context = await partContext(cwd, input.entityDir, "Reopening a Task in parts")
     requireForge(loadIntegrationRoles(context.root), "Reopening a Task in parts")
@@ -177,12 +180,17 @@ export async function reopenTaskInParts(
     const parts = partsFromMergedTask(status.branch.name, pullRequest, read.title)
     await saveEntity(entity, { ...rest, parts })
     const archive = archivePart(context, 1, status.branch.name)
+    // The work goes on: the shipped Task is back In Progress, whatever reopening its issue did to the board.
+    const board = await boardStatus(cwd, input.entityDir, "inProgress", tools)
     return {
         entity: path.basename(context.directory),
         state: "between" as const,
         shipped: { ...parts.shipped[0], archive },
         prefix: context.prefix,
-        next: "Start the next part with start_next_task_part. Work already committed on the Task's branch for it moves onto the new part branch with git cherry-pick. The part then needs its own result and final review; its PR takes partTitle.",
+        ...(await reportStage(context.directory, { stage: "implementing" })),
+        ...(await board.report()),
+        ...(board.next.length ? { mutation: board.next[0] } : {}),
+        next: "Run mutation, when there is one: it sets the issue back to In Progress. Start the next part with start_next_task_part. Work already committed on the Task's branch for it moves onto the new part branch with git cherry-pick. The part then needs its own result and final review; its PR takes partTitle.",
     }
 }
 
@@ -367,7 +375,7 @@ export async function recordClosedPart(
         partComment: comment,
         ...reported,
         plan: partsPlanStep(roles, recorded.status),
-        next: "Post partComment when it's post (a workflow publication, sent without approval) and report an unposted one, then follow plan. Set native Status to In Progress and Phase to Execution, then ask the user: another part, or is the Task done? 'More' runs start_next_task_part; 'done' sets Done with prepare_lifecycle_mutation.",
+        next: "Post partComment when it's post (a workflow publication, sent without approval) and report an unposted one, then follow plan. Set native Status to In Progress, then ask the user: another part, or is the Task done? 'More' runs start_next_task_part; 'done' sets Done with prepare_lifecycle_mutation.",
     }
 }
 
@@ -434,6 +442,7 @@ export async function startNextPart(cwd: string, input: { entityDir: string; slu
         Git.run(root, ["switch", "-c", branch, origin])
         await saveEntity(context.entity, { ...status, parts: next })
         return {
+            ...(await reportStage(context.directory, { stage: "implementing" })),
             entity: path.basename(context.directory),
             state: "working" as const,
             branch,

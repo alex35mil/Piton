@@ -4256,12 +4256,17 @@ mod tests {
                 None,
                 typed("first-10", "go"),
             );
+            // On a workflow entity whose work is done.
             let stopped = SessionEntry::of(
                 &record(11, worker("done", Lifecycle::Stopped { file: file() })),
                 None,
                 None,
                 None,
-            );
+            )
+            .map(|entry| SessionEntry {
+                phase: Some(crate::relations::Phase::Ready),
+                ..entry
+            });
             let failed_resume = SessionEntry::of(
                 &record(
                     12,
@@ -4460,7 +4465,7 @@ mod tests {
                                 title: "Add a context panel".into(),
                                 url: Some("https://github.com/me/app/issues/514".into()),
                                 status: Some("In Progress".into()),
-                                phase: Some("Execution".into()),
+                                phase: Some(crate::relations::Phase::Implementing),
                             },
                             plan: Some("https://github.com/me/app/issues/514#issuecomment-1".into()),
                             pull_request: None,

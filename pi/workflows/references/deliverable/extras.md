@@ -8,8 +8,17 @@ When the user requests or approves a kind change, record it with `set_task_kind`
 
 - Any supported kind can change to any other, at any lifecycle, including `done` and `canceled`.
 - With a configured `kind` label group, swap the item's `kind` label to match through `prepare_label_mutation`, keeping every other label ([labels](../integrations/shared.md#labels)). Otherwise only the workflow tools keep it.
-- A kind-only update leaves lifecycle, Phase, identity, branch, Task parent, `brief.md`, and existing artifacts unchanged. Future work follows the new kind's strategy.
+- A kind-only update leaves lifecycle, identity, branch, Task parent, `brief.md`, and existing artifacts unchanged. Future work follows the new kind's strategy.
 - Actual scope or behavior changes follow the normal [planning](../planning.md#changing-a-plan) rules, separately from the kind change.
+
+## Canceling
+
+Only when the user says the Task is canceled:
+
+1. A planned Task is canceled through its parent's [accepted Task list](../plan-tasks.md#accepted-task-list) instead.
+2. Call `prepare_lifecycle_mutation` with `canceled`. Run its `mutation`, then its `closeIssue`, when present. For a local Task it cancels the work in Piton and returns no call.
+3. With a tracker item, list what the Task blocks ([blockers](../integrations/shared.md#blocked-by-relations)).
+4. The branch and any PR stay. Closing the PR or deleting the branch needs its own approval.
 
 ## Design artifacts
 

@@ -8,6 +8,7 @@ import { isResourceIdsKind, OperationResourceIdsMemo, type ResourceIds } from ".
 import { linkPullRequestIssue } from "../forge/github/issue-link.js"
 import { findPullRequest } from "../forge/github/find-pull-request.js"
 import { beginPullRequestCreation, recordPullRequestCreation } from "../creation.js"
+import { reportStage } from "../stage.js"
 import {
     evidenceResourceKind,
     invalidateStaleResourceIds,
@@ -151,9 +152,13 @@ export function registerResourceIds(pi: ExtensionAPI, memo: OperationResourceIds
                         state: "resolved" as const,
                         source: "evidence" as const,
                         resourceIds,
-                        // A PR recorded after rediscovery gets the same closing link as a created one.
+                        // A PR recorded after rediscovery gets the same closing link as a created one, and its work was
+                        // submitted, so it's ready (a restored entity starts at planning or implementing).
                         ...(isResourceIdsKind(resourceIds, "github-pull-request")
-                            ? { issueLink: await linkIssue(ctx, entityDir, resourceIds) }
+                            ? {
+                                  issueLink: await linkIssue(ctx, entityDir, resourceIds),
+                                  ...(await reportStage(context.directory, { stage: "ready" })),
+                              }
                             : {}),
                     }
                 })()

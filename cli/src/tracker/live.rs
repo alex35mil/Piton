@@ -1,10 +1,8 @@
-//! A session's work items and pull requests as they are now, for its widgets: each item's tracker Status (and
-//! Phase, on a GitHub Project that has the field), each pull request's state and checks on the forge, and each GitHub
+//! A session's work items and pull requests as they are now, for its widgets: each item's tracker Status, each pull request's state and checks on the forge, and each GitHub
 //! issue's part PRs (the forge's PRs that say `Part of` it). One round trip for the tracker (a missing item can take a
 //! Linear read one more) and two in parallel for the forge (its PRs, and the issues' timelines), read with the role's
 //! MCP credential as the lists are; a role that's off is skipped, and one that fails is a problem next to the other's
-//! facts. A Status or Phase name is mapped to the workflow's lifecycle and Phase
-//! by the tracker's configuration, which the daemon keeps ([`Names`] maps them back for display).
+//! facts. A Status name is mapped to the workflow's lifecycle by the tracker's configuration, which the daemon keeps ([`Names`] maps them back for display).
 
 use serde_json::{Value, json};
 
@@ -13,8 +11,8 @@ use super::{
     http::{Authorization, Client},
 };
 use crate::{
-    config::tables::tracker::{PhaseValues, StatusValues, TrackerProvider},
-    relations::{FoundPart, Lifecycle, Phase, PhaseRead, Repository, TrackerItemId, TrackerItemStatus},
+    config::tables::tracker::{StatusValues, TrackerProvider},
+    relations::{FoundPart, Lifecycle, Repository, TrackerItemId, TrackerItemStatus},
     session::context::{Checks, PullState},
 };
 
@@ -24,7 +22,6 @@ pub struct ItemState {
     pub url: Option<String>,
     /// None when the item has no Status there (not on the board).
     pub status: Option<TrackerItemStatus>,
-    pub phase: PhaseRead,
 }
 
 /// What the forge says about one pull request.
@@ -55,13 +52,12 @@ impl Live {
     }
 }
 
-/// The names a workspace's tracker shows for each lifecycle and Phase, to show a kept value as the tracker names it.
+/// The names a workspace's tracker shows for each lifecycle, to show a kept value as the tracker names it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Names {
     issues: StatusValues,
     /// A Linear Project's Status names; GitHub's are the issues'.
     projects: StatusValues,
-    phase: Option<PhaseValues>,
 }
 
 impl Names {
@@ -75,11 +71,6 @@ impl Names {
             TrackerItemStatus::Lifecycle { lifecycle } => lifecycle_name(values, *lifecycle).to_string(),
             TrackerItemStatus::Unmapped { name } => name.clone(),
         }
-    }
-
-    /// A kept Phase as the tracker names it; none when the tracker has no Phase field.
-    pub fn phase(&self, phase: Phase) -> Option<String> {
-        self.phase.as_ref().map(|values| phase_name(values, phase).to_string())
     }
 }
 
@@ -99,12 +90,10 @@ pub fn names(context: &Context<'_>, workspace: &std::path::Path) -> Option<Names
             TrackerProvider::GitHub(github) => Names {
                 issues: github.fields.status.values.clone(),
                 projects: github.fields.status.values.clone(),
-                phase: github.fields.phase.as_ref().map(|p| p.values.clone()),
             },
             TrackerProvider::Linear(linear) => Names {
                 issues: linear.statuses.issues.clone(),
                 projects: linear.statuses.projects.clone(),
-                phase: None,
             },
         }),
         crate::config::Role::Off(_) => None,
@@ -119,14 +108,6 @@ fn lifecycle_name(values: &StatusValues, lifecycle: Lifecycle) -> &str {
         Lifecycle::InReview => values.in_review.as_str(),
         Lifecycle::Done => values.done.as_str(),
         Lifecycle::Canceled => values.canceled.as_str(),
-    }
-}
-
-fn phase_name(values: &PhaseValues, phase: Phase) -> &str {
-    match phase {
-        Phase::Planning => values.planning.as_str(),
-        Phase::Execution => values.execution.as_str(),
-        Phase::SelfReview => values.self_review.as_str(),
     }
 }
 
@@ -147,14 +128,6 @@ fn status_of(values: &StatusValues, name: String) -> TrackerItemStatus {
         Some(lifecycle) => TrackerItemStatus::Lifecycle { lifecycle },
         None => TrackerItemStatus::Unmapped { name },
     }
-}
-
-/// A Phase name as the workflow's Phase, by the configured names; a name the configuration doesn't list is none.
-fn phase_of(values: &PhaseValues, name: Option<&str>) -> Option<Phase> {
-    let name = name?;
-    [Phase::Planning, Phase::Execution, Phase::SelfReview]
-        .into_iter()
-        .find(|phase| phase_name(values, *phase) == name)
 }
 
 /// The items `items` names (the session's current item first, then its children) and the pull requests `pulls` (numbers
@@ -383,7 +356,7 @@ fn parts_of(issue: &Value, forge: &Repository, reference: &str) -> Vec<FoundPart
     parts.into_iter().map(|(_, part)| part).collect()
 }
 
-/// The items' Status (and Phase) from the tracker, in one query (each item an alias, `i<n>`). Items this tracker can't
+/// The items' Status from the tracker, in one query (each item an alias, `i<n>`). Items this tracker can't
 /// hold (another repository's issue, another provider's) are skipped. One the tracker answers as missing (deleted,
 /// transferred, not visible) is left out and logged, unless it's the first (the session's current item): that fails the
 /// read.
@@ -458,12 +431,6 @@ async fn aliased_read(
 ) -> Result<super::http::AliasedData, TrackerError> {
     match tracker {
         TrackerProvider::GitHub(config) => {
-            let phase = config
-                .fields
-                .phase
-                .as_ref()
-                .map_or("", |p| p.field.as_str())
-                .to_string();
             let fields: String = asked
                 .iter()
                 .filter_map(|(index, item)| match item {
@@ -471,14 +438,13 @@ async fn aliased_read(
                         "i{index}: issue(number: {number}) {{ url projectItems(first: 20) {{ nodes {{ \
                          project {{ number owner {{ ... on User {{ login }} ... on Organization {{ login }} }} }} \
                          status: fieldValueByName(name: $status) {{ ... on ProjectV2ItemFieldSingleSelectValue {{ name }} }} \
-                         phase: fieldValueByName(name: $phase) {{ ... on ProjectV2ItemFieldSingleSelectValue {{ name }} }} \
                          }} }} }} "
                     )),
                     TrackerItemId::LinearIssue { .. } | TrackerItemId::LinearProject { .. } => None,
                 })
                 .collect();
             let query = format!(
-                "query($owner: String!, $repo: String!, $status: String!, $phase: String!) {{ \
+                "query($owner: String!, $repo: String!, $status: String!) {{ \
                  repository(owner: $owner, name: $repo) {{ {fields}}} }}"
             );
             Ok(client
@@ -490,7 +456,6 @@ async fn aliased_read(
                         "owner": config.repository.owner.as_str(),
                         "repo": config.repository.repo.as_str(),
                         "status": config.fields.status.field.as_str(),
-                        "phase": phase,
                     }),
                     &["repository"],
                 )
@@ -540,13 +505,12 @@ fn item_state(tracker: &TrackerProvider, item: &TrackerItemId, node: &Value) -> 
                     .or_else(|| node.pointer("/status/name"))
                     .and_then(Value::as_str)
                     .map(|name| status_of(values, name.to_string())),
-                phase: PhaseRead::Unread,
             }
         }
     }
 }
 
-/// The issue's URL and its item on the configured Project board: its Status and Phase there.
+/// The issue's URL and its item on the configured Project board: its Status there.
 fn github_item(issue: &Value, config: &crate::config::tables::tracker::GitHubTracker) -> ItemState {
     let item = issue
         .pointer("/projectItems/nodes")
@@ -560,19 +524,12 @@ fn github_item(issue: &Value, config: &crate::config::tables::tracker::GitHubTra
                         .is_some_and(|login| login.eq_ignore_ascii_case(config.project.owner.as_str()))
             })
         });
-    let name = |field: &str| {
-        item.and_then(|item| item.pointer(&format!("/{field}/name")))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    };
     ItemState {
         url: issue.get("url").and_then(Value::as_str).map(str::to_string),
-        status: name("status").map(|name| status_of(&config.fields.status.values, name)),
-        phase: match &config.fields.phase {
-            // An item that isn't on the board shows no Phase there.
-            Some(field) => PhaseRead::Read(phase_of(&field.values, name("phase").as_deref())),
-            None => PhaseRead::Unread,
-        },
+        status: item
+            .and_then(|item| item.pointer("/status/name"))
+            .and_then(Value::as_str)
+            .map(|name| status_of(&config.fields.status.values, name.to_string())),
     }
 }
 
@@ -651,24 +608,18 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    fn phases() -> PhaseValues {
-        serde_json::from_value(json!({"planning": "Planning", "execution": "Execution", "self_review": "Self-Review"}))
-            .unwrap()
-    }
-
-    /// A GitHub tracker's names, with a Phase field.
+    /// A GitHub tracker's names.
     pub(crate) fn names() -> Names {
         Names {
             issues: statuses(),
             projects: statuses(),
-            phase: Some(phases()),
         }
     }
 
     /// Status names map to the lifecycle by the configured names, both ways; a name the configuration doesn't list is
-    /// kept as found. A Phase name maps to the workflow's Phase; one it doesn't list is none.
+    /// kept as found.
     #[test]
-    fn status_and_phase_names_map_by_the_configuration() {
+    fn status_names_map_by_the_configuration() {
         let values = statuses();
         let progress = status_of(&values, "In Progress".into());
         assert_eq!(
@@ -682,17 +633,9 @@ pub(crate) mod tests {
         let item: TrackerItemId = "github:o/r#1".parse().unwrap();
         assert_eq!(names().status(&item, &progress), "In Progress");
         assert_eq!(names().status(&item, &blocked), "Blocked");
-
-        assert_eq!(phase_of(&phases(), Some("Self-Review")), Some(Phase::SelfReview));
-        assert_eq!(phase_of(&phases(), Some("Blocked")), None);
-        assert_eq!(phase_of(&phases(), None), None);
-        assert_eq!(names().phase(Phase::Execution).as_deref(), Some("Execution"));
-        let no_phase = Names { phase: None, ..names() };
-        assert_eq!(no_phase.phase(Phase::Execution), None);
     }
 
-    /// A GitHub item's Status and Phase come from its item on the configured board; a board without a Phase field
-    /// doesn't read Phase, and an issue that isn't on the board reads no Phase.
+    /// A GitHub item's Status comes from its item on the configured board; an issue that isn't on the board has none.
     #[test]
     fn a_github_items_board_values_are_read() {
         let config: crate::config::tables::tracker::GitHubTracker = serde_json::from_value(json!({
@@ -703,15 +646,13 @@ pub(crate) mod tests {
                 "status": {"field": "Status", "values": {
                     "backlog": "Backlog", "todo": "Todo", "in_progress": "In Progress",
                     "in_review": "In Review", "done": "Done", "canceled": "Canceled"}},
-                "phase": {"field": "Phase", "values": {
-                    "planning": "Planning", "execution": "Execution", "self_review": "Self-Review"}},
                 "priority": {"scope": "project", "field": "Priority", "values": ["High"]}
             }
         }))
         .unwrap();
         let on_board = json!({"url": "https://u", "projectItems": {"nodes": [
             {"project": {"number": 2, "owner": {"login": "O"}},
-             "status": {"name": "In Review"}, "phase": {"name": "Execution"}}
+             "status": {"name": "In Review"}}
         ]}});
         assert_eq!(
             github_item(&on_board, &config),
@@ -720,15 +661,10 @@ pub(crate) mod tests {
                 status: Some(TrackerItemStatus::Lifecycle {
                     lifecycle: Lifecycle::InReview
                 }),
-                phase: PhaseRead::Read(Some(Phase::Execution)),
             }
         );
         let off_board = json!({"url": "https://u", "projectItems": {"nodes": []}});
-        let state = github_item(&off_board, &config);
-        assert_eq!((state.status, state.phase), (None, PhaseRead::Read(None)));
-        let mut no_phase = config.clone();
-        no_phase.fields.phase = None;
-        assert_eq!(github_item(&on_board, &no_phase).phase, PhaseRead::Unread);
+        assert_eq!(github_item(&off_board, &config).status, None);
     }
 
     #[test]

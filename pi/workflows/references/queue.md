@@ -31,10 +31,10 @@ Both hold work that hasn't started. Adding work creates no `.piton` entity, arti
 
 **Creating:**
 
-- **GitHub:** create the issue with the returned `labels` and no Phase. Take its number from the end of the returned URL, then add it to the Project and set the selected Status and Priority by that number ([Project item IDs](./integrations/tracker/github.md#project-item-ids)).
+- **GitHub:** create the issue with the returned `labels`. Take its number from the end of the returned URL, then add it to the Project and set the selected Status and Priority by that number ([Project item IDs](./integrations/tracker/github.md#project-item-ids)).
 - **Linear:** an Epic is one `save_project` in the selected Project Backlog or Todo state; a standalone Task is one `save_issue` in the selected issue status with no Project. Both take the team, Priority, and the returned `labels`.
 
-Intake is a direct create: don't check for duplicates first. Code signs AI-assisted text, cross-project reports included. Adding work assigns no Phase, assignee, branch, or artifact; starting the work does.
+Intake is a direct create: don't check for duplicates first. Code signs AI-assisted text, cross-project reports included. Adding work assigns no assignee, branch, or artifact; starting the work does.
 
 ## Report a workflow problem
 

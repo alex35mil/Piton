@@ -6,23 +6,24 @@
 //! - [`tracker_item`]: a tracker item's stable ID and its facts as last seen.
 //! - [`workflow_entity`]: Epics, Tasks, and parent Tasks: planned or started, their branch contracts, their pull
 //!   requests.
-//! - [`state`]: last-known Status, Phase, PR state, and checks, with their source and time, and when a new value
+//! - [`state`]: last-known Status, PR state, and checks, with their source and time, and when a new value
 //!   replaces what's kept.
+//! - [`stage`]: where a started entity's work stands, and the Phase the user sees.
 //! - [`refusal`]: why a request was refused.
 //! - [`work`]: what the daemon's readers take from them: a work item's base, its plan, pull requests, and children,
 //!   the items a session took up, the parents.
 
 mod refusal;
+pub mod stage;
 mod state;
 mod tracker_item;
 mod work;
 pub mod workflow_entity;
 
-#[cfg(test)]
-pub use self::state::INTENT_HOLDS_MS;
 pub use self::{
     refusal::{RelationError, RelationRefusal},
-    state::{Change, ItemRead, Keeping, Kept, KeptItem, Lifecycle, Phase, PhaseRead, Source, TrackerItemStatus, keep},
+    stage::Phase,
+    state::{Change, INTENT_HOLDS_MS, ItemRead, Keeping, Kept, KeptItem, Lifecycle, Source, TrackerItemStatus, keep},
     tracker_item::{TrackerItem, TrackerItemId, TrackerItemView},
     work::{ChildRecord, ParentKind, ParentRecord, RecordedPullRequest, SessionTrackerItem, WorkBase, WorkRecord},
     workflow_entity::{

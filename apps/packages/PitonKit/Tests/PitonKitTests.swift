@@ -1026,6 +1026,7 @@ private let decoder = JSONDecoder()
     #expect(live.messagesWaiting == 2, "other agents' messages its pi doesn't have yet")
     #expect(sessions[1].messagesWaiting == 0, "absent: none")
     #expect(live.unread && !sessions[1].unread, "absent: read")
+    #expect(sessions[4].phase == .ready && live.phase == nil, "absent: on no workflow entity")
     #expect(
         live.previews == PreviewsMark(newest: PreviewRevisionRef(preview: 3, revision: 2), unseen: true, changes: 4))
     #expect(sessions[1].previews == nil, "absent: its agent showed nothing")

@@ -158,9 +158,8 @@ const STEP_TASK: FixtureCall[][] = [
     [{ tool: "read", args: { path: "/repo/src/a.ts" } }],
     [review("plan")],
     [call("publish_plan")],
-    [activity("execution")],
+    [activity("implementing")],
     [{ tool: "edit", args: { path: "src/a.ts" } }],
-    [activity("selfReview")],
     [review("final")],
     [call("submit_task")],
     [call("mcp__github__create_pull_request")],
@@ -233,7 +232,7 @@ describe("workflow metrics", () => {
             ...["start", "start", "start"],
             ...["plan", "plan", "plan"],
             ...["implement", "implement"],
-            ...["review", "review"],
+            "review",
             ...["submit", "submit"],
             ...["ship", "ship", "ship", "ship"],
         ])
@@ -298,7 +297,7 @@ describe("workflow metrics", () => {
     it("reports a missed step, and doesn't apply checks a session never reached", () => {
         assert.equal(sessionSteps(session(without("read_blockers"))).results["blockers read after start"], "missed")
         const planOnly = sessionSteps(session(WHOLE_TASK.slice(0, 10))).results
-        assert.equal(planOnly["plan reviewed before Execution"], "passed")
+        assert.equal(planOnly["plan reviewed before the work"], "passed")
         assert.equal(planOnly["final review before the PR"], "notApplicable")
         assert.equal(planOnly["cleaned up after the merge"], "notApplicable")
     })

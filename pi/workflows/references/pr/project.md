@@ -10,11 +10,11 @@ Track the selected PR itself on the configured GitHub Project. Never create an i
 | --- | --- |
 | Review start (`/pr`, or a request to review) or continuation | Add the PR when missing, then In Review, or skip an assignment already applied. Never reopen terminal work implicitly. |
 | An explicit request to queue a PR without reviewing it | Backlog or Todo, as the maintainer says, with `plan_incoming_pr_intake`; that choice approves only adding this PR and setting that Status. |
-| Feedback, contributor updates, draft changes, rebase, fixes, or tests | Stay In Review. Never infer contributor activity or set In Progress or Phase. |
+| Feedback, contributor updates, draft changes, rebase, fixes, or tests | Stay In Review. Never infer contributor activity or set In Progress. |
 | Confirmed merge | Done. CI, approval, a commit, or a push alone isn't Done. |
 | Explicit cancellation | Close the exact PR, confirm closed and unmerged, then Canceled. An already-merged PR is Done instead. |
 
-The board writes change only the configured Status, never labels, Priority, Phase, linked issues, or unrelated items.
+The board writes change only the configured Status, never labels, Priority, linked issues, or unrelated items.
 
 ## Queuing and cancellation by hand
 

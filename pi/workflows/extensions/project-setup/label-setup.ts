@@ -95,8 +95,8 @@ const credentialEnv = Type.String({
 
 /*
  * Preview and apply take the complete candidate tracker: the saved one, or the one earlier setup steps returned, with
- * the desired `labels` (and on Linear the desired `phase` groups). piton checks the whole tracker before any provider
- * write, since the label rules depend on the rest of it (which tracker, which Phase labels).
+ * the desired `labels`. piton checks the whole tracker before any provider write, since the label rules depend on the
+ * rest of it (which tracker).
  */
 const GitHubDesired = {
     credentialEnv,
@@ -153,7 +153,7 @@ const desiredProperties = {
     credentialEnv,
     tracker: Type.Union([GitHubTrackerSchema, LinearTrackerSchema], {
         description:
-            "The complete tracker to save, with the desired `labels` (including the current keep and retired lists) and, on Linear, the desired `phase` groups",
+            "The complete tracker to save, with the desired `labels` (including the current keep and retired lists)",
     }),
     remap: Type.Optional(
         Type.Union([Type.Array(GitHubRemapSchema), Type.Array(LinearRemapSchema)], {
@@ -213,9 +213,7 @@ export async function runLabelSetup(
         return {
             target: describeTarget(input.target),
             catalog,
-            previous: previous
-                ? { labels: previous.labels, ...(previous.phase ? { phase: previous.phase } : {}) }
-                : null,
+            previous: previous ? { labels: previous.labels } : null,
         }
     }
     const target = targetOf(input)
@@ -348,15 +346,14 @@ function desiredFor(input: DesiredInput) {
         }
     }
     const { tracker, remap } = input as LinearPreviewInput
-    const { phase } = tracker
     const labels = tracker.labels ?? {}
     validateIntegration("tracker", {
         ...tracker,
-        labels: withoutManagedListEntries(labels, linearManagedEntries(labels, phase)),
+        labels: withoutManagedListEntries(labels, linearManagedEntries(labels)),
     })
     return {
-        raw: { labels, ...(phase ? { phase } : {}) },
-        entries: linearManagedEntries(labels, phase),
+        raw: labels,
+        entries: linearManagedEntries(labels),
         keep: linearListEntries(labels.unmanaged?.keep),
         retired: linearListEntries(labels.retired),
         remap: (remap ?? []).map(
@@ -386,12 +383,8 @@ async function readPrevious(cwd: string, adapter: ProviderAdapter) {
     }
     if (!(await adapter.sameTarget(tracker))) return null
     return tracker.provider === "github"
-        ? { labels: tracker.labels ?? {}, phase: undefined, entries: githubManagedEntries(tracker.labels) }
-        : {
-              labels: tracker.labels ?? {},
-              phase: tracker.phase,
-              entries: linearManagedEntries(tracker.labels, tracker.phase),
-          }
+        ? { labels: tracker.labels ?? {}, entries: githubManagedEntries(tracker.labels) }
+        : { labels: tracker.labels ?? {}, entries: linearManagedEntries(tracker.labels) }
 }
 
 /**

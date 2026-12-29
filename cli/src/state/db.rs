@@ -177,6 +177,29 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // `merge_queue::Queue`).
     "CREATE TABLE merge_queues (repository TEXT NOT NULL, branch TEXT NOT NULL, entries TEXT NOT NULL, \
      PRIMARY KEY (repository, branch));",
+    // 34: where each started entity's work stands (JSON `relations::stage::Stage`), in place of the tracker's Phase, with
+    // the entity each session works on (a local Task has no item to find it by). A stage starts from what was kept: the
+    // Status, else the Phase, else whether a plan was published.
+    "ALTER TABLE workflow_entities ADD COLUMN stage TEXT; \
+     UPDATE workflow_entities SET stage = COALESCE((SELECT CASE \
+         WHEN json_extract(i.status, '$.value.lifecycle') = 'done' THEN '{\"stage\":\"closed\",\"outcome\":\"done\"}' \
+         WHEN json_extract(i.status, '$.value.lifecycle') = 'canceled' THEN '{\"stage\":\"closed\",\"outcome\":\"canceled\"}' \
+         WHEN json_extract(i.status, '$.value.lifecycle') = 'in_review' \
+           OR json_extract(i.phase, '$.value') = 'self_review' \
+           THEN '{\"stage\":\"ready\",\"content\":{\"kind\":\"unread\"}}' \
+         WHEN json_extract(i.phase, '$.value') = 'execution' THEN '{\"stage\":\"implementing\"}' \
+         WHEN json_extract(i.phase, '$.value') = 'planning' THEN '{\"stage\":\"planning\"}' \
+       END FROM tracker_items i WHERE i.id = workflow_entities.tracker_item), \
+       CASE WHEN plan IS NULL THEN '{\"stage\":\"planning\"}' ELSE '{\"stage\":\"implementing\"}' END) \
+     WHERE shape IS NOT NULL; \
+     CREATE TABLE session_workflow_entities (session INTEGER PRIMARY KEY, workflow_entity INTEGER NOT NULL); \
+     INSERT INTO session_workflow_entities (session, workflow_entity) \
+       SELECT t.session, e.id FROM session_tracker_items t \
+       JOIN sessions s ON s.key = t.session \
+       JOIN workflow_entities e ON e.tracker_item = t.tracker_item AND e.source = s.project AND e.shape IS NOT NULL \
+       WHERE t.position = (SELECT MAX(position) FROM session_tracker_items WHERE session = t.session); \
+     DELETE FROM state_changes WHERE json_extract(change, '$.kind') = 'phase'; \
+     ALTER TABLE tracker_items DROP COLUMN phase;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -722,6 +745,91 @@ mod tests {
                 crate::session::StartedBy::User,
             ]
         );
+    }
+
+    /// A database at version 33: each started entity's stage comes from its item's Status, else its Phase, else whether
+    /// its plan was published, and each session works on its latest item's entity.
+    #[test]
+    fn migrates_version_33_entities_to_their_stage() {
+        use crate::relations::stage::{Outcome, ReadyContent, Stage};
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..33] {
+            conn.execute_batch(migration).unwrap();
+        }
+        let unread = || Stage::Ready {
+            content: ReadyContent::Unread,
+        };
+        let closed = |outcome| Stage::Closed { outcome };
+        // Its item's lifecycle and Phase as kept (none: never kept), whether its plan was published, and its stage.
+        let cases: [(Option<&str>, Option<&str>, bool, Stage); 9] = [
+            (Some("in_progress"), Some("planning"), true, Stage::Planning),
+            (Some("in_progress"), Some("execution"), true, Stage::Implementing),
+            (Some("in_progress"), Some("self_review"), true, unread()),
+            (Some("in_review"), None, true, unread()),
+            (Some("done"), None, true, closed(Outcome::Done)),
+            (Some("canceled"), Some("execution"), true, closed(Outcome::Canceled)),
+            (Some("in_progress"), None, true, Stage::Implementing),
+            (Some("in_progress"), None, false, Stage::Planning),
+            (None, None, false, Stage::Planning),
+        ];
+        conn.execute_batch("INSERT INTO host (id, host_id) VALUES (1, 'h');")
+            .unwrap();
+        for (n, (status, phase, planned, _)) in cases.iter().enumerate() {
+            let kept = |value: String| format!("{{\"value\":{value},\"source\":{{\"kind\":\"read\"}},\"at\":1}}");
+            let status = status.map(|s| kept(format!("{{\"kind\":\"lifecycle\",\"lifecycle\":\"{s}\"}}")));
+            let phase = phase.map(|p| kept(format!("\"{p}\"")));
+            let item = format!("github:o/r#{n}");
+            conn.execute(
+                "INSERT INTO tracker_items (id, title, status, phase) VALUES (?1, 'T', ?2, ?3)",
+                rusqlite::params![item, status, phase],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO workflow_entities (source, directory, tracker_item, shape, plan, workflow, revision) VALUES \
+                 ('/p', ?1, ?2, '{\"kind\":\"task\",\"branch\":{\"name\":\"b\",\"start\":\"main\",\"target\":\"main\"}}', ?3, \
+                 '{}', 1)",
+                rusqlite::params![format!("tasks/{n}"), item, planned.then_some("https://plan")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sessions (key, project, runtime, placement, created_at, updated_at) VALUES \
+                 (?1, '/p', 'sandbox', '{\"kind\":\"source\",\"lifecycle\":{\"state\":\"stopped\"}}', 1, 1)",
+                [n as i64 + 1],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO session_tracker_items (session, position, tracker_item, taken_at) VALUES (?1, 0, ?2, 1)",
+                rusqlite::params![n as i64 + 1, item],
+            )
+            .unwrap();
+        }
+        // A child its parent planned has no stage until it starts.
+        conn.execute_batch(
+            "INSERT INTO tracker_items (id, title) VALUES ('github:o/r#99', 'Planned'); \
+             INSERT INTO workflow_entities (source, tracker_item) VALUES ('/p', 'github:o/r#99'); \
+             INSERT INTO state_changes (subject, change, source, at) VALUES ('{}', '{\"kind\":\"phase\",\"phase\":null}', '{}', 1);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 33).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
+        let stages = state.session_stages().unwrap();
+        assert_eq!(stages.len(), cases.len());
+        for (n, (status, phase, planned, stage)) in cases.iter().enumerate() {
+            assert_eq!(
+                &stages[&(n as u64 + 1)],
+                stage,
+                "{status:?} {phase:?} planned: {planned}"
+            );
+        }
+        let count = |sql: &str| -> i64 { state.conn().query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM workflow_entities WHERE stage IS NULL"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM state_changes"), 0, "the Phase's log went");
     }
 
     /// A database at version 14 with a chat: the chat keeps its gates and follows the configured models.
