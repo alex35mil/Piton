@@ -1960,15 +1960,16 @@ By keyboard, Select Images (⇧⌘I) selects the first image (an accent outline)
 selection, ⌘A selects all, d, ⌫, or ⌦ remove what's selected, and Space opens the cursor's image in the viewer
 (`ImageSelection.press`). The viewer fetches a draft's images as it does a session's (`ImageLibrary`, by
 `ImageSource`). While there's a selection
-its keys come first: on the Mac a window key monitor (`ImageKeyMonitor`) takes them before the keymap and the text, which keeps
-its focus. Esc, any other key, removing the last image, a click in the box, a menu or modal opening, or the box losing
+its keys come first: on the Mac the window's key handling gives them to the box (`PromptBoxLink.pressImages`) before the keymap
+and the text, which keeps its focus. It's one key monitor for both: AppKit promises no order between two. Esc, any other key, removing the last image, a click in the box, a menu or modal opening, or the box losing
 focus ends the selection, and the keys are the text's (or whatever has them) again. The
 keys are logged (`prompt` category) when app logging is on.
 
 **Commands** (`Session/PromptSuggestions`, `PitonSuggestions`): a `/` typed at the start of a message lists what pi takes there:
 extension commands, prompt templates, and skills, each with its description and kind, filtered by name as the user types
 (`CommandQuery`, over the text before the caret, so a `/` typed in front of a written message works too). The list is above the box and as wide
-as it, on every device, never past its screen's top (`promptArea`), and over the conversation: it moves nothing. The caret stays in
+as it, on every device, never past its screen's top (`promptArea`), and over the conversation: it moves nothing. In the expanded box,
+which has nothing above it, it's right under the line that's typed on, or right over it when it doesn't fit under and there's more room above. The caret stays in
 the text. ↑ and ↓ move the selection, ↩ and ⇥ choose, Esc closes the list until another `/`; a click or a tap chooses, with the
 on-screen keyboard left up. Choosing puts `/name ` in place of what's typed, as one step to undo. With the whole name typed, ↩
 sends. While it shows its keys come before the keymap's (`ActionHandler.promptSuggestions`, one of the `OverlayKeys`).
@@ -2005,6 +2006,16 @@ at its end and a new undo history. Its text is a `MessageText`, and a reference 
 a label. Other apps' pastes get what it points at, a file's path; a copy pasted into a prompt box is a chip again.
 On iOS it edits attributed text, since the keyboard's paste suggestion offers an image only to a view that does, with the
 formatting commands off; everything typed, pasted, or dropped is kept plain.
+
+**Expanded,** for a long draft, the box is drawn over the whole window (`ExpandedPrompt`): the button at the top right of its text
+and Expand or Shrink Prompt (⇧⌘↩) open it and put it back, as Esc and ⌘W do. It's the same box: its images, text, and controls in a
+column as wide as the conversation's, the text with all the room left (on touch, above the on-screen keyboard; the iPhone's
+floating panel goes to its full height for it). `PromptBox` keeps one text view (`PromptEditor`), which goes to where the box is drawn
+(`PromptTextHost`) with its caret, selection, undo history, and chips; what the user had scrolled to stays at the top. The box in the
+screen hands what it's given to the one over the window, and closes it as it goes. Sending puts it back. It's a layer of the window as
+the Inspector is, not a modal: Esc and ⌘W are its before the find bar's, a queued message's edit's, or the floating panel's, and
+after an open menu's, the `/` list's, or an image selection's. An action of the window's (Switch Session, Files) puts it back and runs; the prompt's
+own and the command palette leave it (`ActionHandler.perform`). A question asked meanwhile shows its card once it's back.
 
 The box floats over the conversation's bottom with nothing behind it but the screen's canvas, so
 the conversation shows through around it. A band behind it, tinted or frosted, never matched the canvas and its grid
@@ -2764,7 +2775,7 @@ The daemon tells the user's devices what happens in a session they aren't lookin
 **The apps' side** (PitonKit's `Notifications/`, the same on every platform; each app target's `Notifications.swift` has
 what only its delegate hears):
 
-- **Presence:** the session on screen while the app is in use. A phone or an iPad is in use while its scene is active; a
+- **Presence:** the session on screen while the app is in use: none while the search view or an expanded prompt covers it. A phone or an iPad is in use while its scene is active; a
   Mac while Piton is in front and had keyboard or mouse input in the last 2 minutes, since a window left open stays in front
   when its user walks away. Told on every change and on every connection, with the time since the last input once they
   left; quitting the Mac app tells it too.
@@ -3273,7 +3284,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
 - **Contexts follow focus.** `app` is the window; views inside it add theirs while keyboard focus is inside them:
   `session_list`, `conversation`, and `prompt` (a prompt box, under `conversation`: Models ⇧⌘M and Attach Images ⇧⌘U open its
   model control and file picker as a click does, and Change Model and Change Thinking Level, unbound, open the model
-  control in Main's lists; Select Images ⇧⌘I focuses its images). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
+  control in Main's lists; Select Images ⇧⌘I focuses its images; Expand or Shrink Prompt ⇧⌘↩). Inside `prompt`, only a prompt creating a session adds `new_session_prompt` (Change Checkout ⇧⌘C and
   Change Runtime ⇧⌘R). `find`, also under `conversation`, is on the path, innermost, while the find bar is open or a search result's words are marked, whatever has the focus, and `find_bar` inside it is the bar's field. `question`, under `conversation`, is the question's while it has the keys, and `question_rows` inside
   it while none of its text fields is typed in, so its keys can be letters and digits. Other
   contexts are the Inspector's, one for each kind it shows (`diagram`, `explorer` for a file, and `changes` for a question's: its own name is
@@ -3337,7 +3348,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   kind of flag has an action too, `app.flag_session_as.<key>`, with no key: the only action name with a part of the user's
   (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone opens the panel as
   Flag Session does. In
-  `floating_panel`, Open in Window ⇧⌘↩; Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md), with Send Comments ⌘↩ in `focused_review_panel`, so it never sends from the prompt box; Change Project ⌘O in the
+  `floating_panel`, Open in Window ⇧⌘↩ (in a prompt box the key expands the box, there and beside the Review Panel); Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md), with Send Comments ⌘↩ in `focused_review_panel`, so it never sends from the prompt box; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus unless it's moved, and a click in the list never takes it), through the rows the list shows: drafts and

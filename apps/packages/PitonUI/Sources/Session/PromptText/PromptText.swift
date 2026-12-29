@@ -1,9 +1,19 @@
 import PitonKit
 import SwiftUI
 
-/// A prompt box's text, in a native text view of Piton's own (`PromptTextView`): it grows with its lines up to `lines`, then
-/// scrolls. The view keeps its caret, selection, and scroll position while the focus is elsewhere. SwiftUI's focus follows
-/// it, so it's focused and read as any other field.
+/// How tall a prompt's text is, before it scrolls.
+enum PromptTextHeight: Equatable {
+    /// As its lines, up to this many.
+    case lines(Int)
+    /// All the room there is.
+    case fill
+}
+
+/// A prompt box's text, in a native text view of Piton's own (`PromptTextView`), as tall as `height` says, then scrolling.
+/// The view keeps its caret, selection, and scroll position while the focus is elsewhere. SwiftUI's focus follows it, so
+/// it's focused and read as any other field.
+///
+/// The view is `editor`'s: another `PromptText` with the same editor takes it over as it is, its undo history included.
 ///
 /// A `text` set from outside replaces everything in the view,
 /// its caret at the end.
@@ -11,15 +21,22 @@ struct PromptText: View {
     let placeholder: String
     @Binding var text: MessageText
     let state: PromptState
-    let lines: Int
+    let height: PromptTextHeight
     let editor: PromptEditor
+    /// Set, the text takes the focus as it's put here, and tells: SwiftUI's focus doesn't hear of it on iOS.
+    var tookFocus: (@MainActor () -> Void)?
     let actions: PromptTextActions
     @Environment(\.theme) private var theme
 
+    /// One line's height.
+    static func line(_ theme: Theme) -> CGFloat {
+        ceil(PromptTextMeasure.line(PromptTextStyle(theme: theme, state: .enabled)))
+    }
+
     var body: some View {
         NativePromptText(
-            placeholder: placeholder, text: $text, style: PromptTextStyle(theme: theme, state: state), lines: lines,
-            editor: editor, actions: actions
+            placeholder: placeholder, text: $text, style: PromptTextStyle(theme: theme, state: state), height: height,
+            editor: editor, tookFocus: tookFocus, actions: actions
         )
         .padding(.horizontal, -PromptTextView.bleed)
         .background(alignment: .topLeading) {
@@ -33,6 +50,16 @@ struct PromptText: View {
             }
         }
     }
+}
+
+/// What a prompt's text view keeps in view as its box grows, shrinks, wraps its text anew, or is drawn in another place.
+enum PromptTextAnchor {
+    /// The caret: since the text last changed.
+    case caret
+    /// What the user scrolled to, as far as it stays there by itself.
+    case scrolled
+    /// The line of this character, at the top: what the user had scrolled to as the box went to another place.
+    case line(Int)
 }
 
 /// What a prompt's text view hands to its box.
@@ -61,26 +88,35 @@ private struct NativePromptText {
     let placeholder: String
     @Binding var text: MessageText
     let style: PromptTextStyle
-    let lines: Int
+    let height: PromptTextHeight
     let editor: PromptEditor
+    let tookFocus: (@MainActor () -> Void)?
     let actions: PromptTextActions
 
     @MainActor
-    private func update(_ view: PromptTextView) {
-        editor.view = view
+    private func update(_ host: PromptTextHost) {
+        let view = host.editor.view
         view.actions = actions
         view.changed = { text = $0 }
         view.label(placeholder)
         view.show(text, style: style)
     }
 
-    /// As tall as its text at the proposed width, up to `lines` of them.
     @MainActor
-    private func size(_ proposal: ProposedViewSize, _ view: PromptTextView) -> CGSize? {
+    private func size(_ proposal: ProposedViewSize, _ host: PromptTextHost) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > PromptTextView.bleed * 2 else { return nil }
-        let height = PromptTextMeasure.height(
-            of: view.styledText, width: width - PromptTextView.bleed * 2, lines: lines, style: style)
-        return CGSize(width: width, height: height)
+        switch height {
+        case .lines(let lines):
+            let height = PromptTextMeasure.height(
+                of: host.editor.view.styledText, width: width - PromptTextView.bleed * 2, lines: lines, style: style)
+            return CGSize(width: width, height: height)
+        case .fill:
+            // Asked for its ideal height, one line's: it's given its room.
+            guard let height = proposal.height, height.isFinite else {
+                return CGSize(width: width, height: PromptTextMeasure.line(style))
+            }
+            return CGSize(width: width, height: height)
+        }
     }
 }
 
@@ -88,11 +124,14 @@ private struct NativePromptText {
 /// screen, and the text on screen, its scroll position included, is laid out only at the one it gets.
 @MainActor
 private enum PromptTextMeasure {
+    static func line(_ style: PromptTextStyle) -> CGFloat {
+        height(of: NSAttributedString(string: "x", attributes: style.attributes), width: 100, limit: nil)
+            + style.lineSpacing
+    }
+
     /// Up to `lines` lines: what's past them isn't laid out.
     static func height(of text: NSAttributedString, width: CGFloat, lines: Int, style: PromptTextStyle) -> CGFloat {
-        let one =
-            height(of: NSAttributedString(string: "x", attributes: style.attributes), width: width, limit: nil)
-            + style.lineSpacing
+        let one = line(style)
         let limit = one * CGFloat(lines)
         var text = text
         // An empty last line has no characters to give it the text's font: on iOS it came out shorter after another empty one.
@@ -125,19 +164,19 @@ private enum PromptTextMeasure {
 
 #if os(macOS)
     extension NativePromptText: NSViewRepresentable {
-        func makeNSView(context: Context) -> PromptScrollView { PromptScrollView() }
-        func updateNSView(_ view: PromptScrollView, context: Context) { update(view.text) }
+        func makeNSView(context: Context) -> PromptTextHost { PromptTextHost(editor, tookFocus: tookFocus) }
+        func updateNSView(_ view: PromptTextHost, context: Context) { update(view) }
 
-        func sizeThatFits(_ proposal: ProposedViewSize, nsView view: PromptScrollView, context: Context) -> CGSize? {
-            size(proposal, view.text)
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView view: PromptTextHost, context: Context) -> CGSize? {
+            size(proposal, view)
         }
     }
 #else
     extension NativePromptText: UIViewRepresentable {
-        func makeUIView(context: Context) -> PromptTextView { PromptTextView.make() }
-        func updateUIView(_ view: PromptTextView, context: Context) { update(view) }
+        func makeUIView(context: Context) -> PromptTextHost { PromptTextHost(editor, tookFocus: tookFocus) }
+        func updateUIView(_ view: PromptTextHost, context: Context) { update(view) }
 
-        func sizeThatFits(_ proposal: ProposedViewSize, uiView view: PromptTextView, context: Context) -> CGSize? {
+        func sizeThatFits(_ proposal: ProposedViewSize, uiView view: PromptTextHost, context: Context) -> CGSize? {
             size(proposal, view)
         }
     }

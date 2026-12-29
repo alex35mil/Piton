@@ -401,7 +401,8 @@ defaults:
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓), and on the Mac and the iPad `focus_left`, `focus_right`,
   `focus_up`, and `focus_down` ([below](#moving-the-focus)). What's in front is what the floating panel
   shows while it's open, else what the window shows.
-- **`floating_panel.`:** `open_in_window` (⇧⌘↩: what the panel shows, in the window instead).
+- **`floating_panel.`:** `open_in_window` (⇧⌘↩, but in the panel's prompt box, where that expands the box: what the panel shows, in the
+  window instead).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
   (⌘O).
 - **`session_picker.`:** `show_session` (↩: in the window, or in the floating panel while it's open) and
@@ -444,7 +445,8 @@ defaults:
   overview), `change_model` and `change_thinking` (no key: the
   model control straight in Main's model or thinking list), `attach_images` (⇧⌘U), `select_images` (⇧⌘I),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
-  works), `insert_newline` (⇧↩), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
+  works), `insert_newline` (⇧↩), `toggle_full_window` (⇧⌘↩: opens the box over the whole window for a long draft, or puts it back; Esc and ⌘W
+  put it back too), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
   a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and
   retries have only these.
 - **`new_session_prompt.`:** `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R).
@@ -462,7 +464,7 @@ defaults:
   ⌃⌘←), `select_newer_revision` and `select_older_revision` (⌃⌘↑ and ⌃⌘↓), `select_next_mockup` and
   `select_previous_mockup` (⌃⌘] and ⌃⌘[), the size it's shown at with `show_panel_size`, `show_wide_size` (1440 × 900),
   `show_tablet_size` (820 × 1180), and `show_mobile_size` (390 × 844) (⌃⌘1 to ⌃⌘4), `toggle_focus` (⌃⌘↩: the keyboard into
-  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⇧⌘↩), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
+  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⇧⌘↩, but in the prompt box, which it expands), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
   points, which the conversation beside it gives or takes). `comment` (⌃⌘C) turns comment mode on or off, where the arrows choose a part of the mockup, ↩ writes about it, and Esc
   goes back a step; `send_comments` (⌘↩, bound in `focused_review_panel`, so not in the prompt box) sends every unsent comment on the mockup, `select_next_comment` and
   `select_previous_comment` (⌃⌘. and ⌃⌘,) go through them, and `toggle_comments` (⌃⌘L) folds their list. When the agent asks for a

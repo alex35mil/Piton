@@ -159,7 +159,11 @@ struct PreviewPanelModelTests {
     /// Over the window, the conversation under it gets no key: a draft isn't sent, and a question isn't answered.
     @Test func overTheWindowNothingUnderItGetsAKey() throws {
         let actions = try window()
+        #expect(actions.press(wholeWindow) == .run(.toggleFullWindowPrompt), "from the prompt box, it's the box's")
+        #expect(!actions.reviewPanelCovers)
+        actions.focus(.mockup)
         #expect(actions.press(wholeWindow) == .run(.reviewPanel(.toggleFullWindow)))
+        actions.focus(.prompt)
         #expect(actions.reviewPanelCovers && !actions.isFront(nil))
         #expect(actions.path == KeymapContext.focusedReviewPanel.path)
         #expect(actions.conversationInFront == nil && actions.typingBox == nil)
@@ -170,7 +174,7 @@ struct PreviewPanelModelTests {
         #expect(!actions.reviewPanelCovers && actions.reviewPanel != nil, "back beside the conversation")
         #expect(actions.isFront(nil) && actions.promptHasKeys)
         // ⌘W does the same, and the window's own only when the panel doesn't cover it.
-        _ = actions.press(wholeWindow)
+        actions.perform(.reviewPanel(.toggleFullWindow))
         #expect(actions.pressInReviewPanel(KeyChord(.w, [.command])))
         #expect(!actions.reviewPanelCovers && !actions.pressInReviewPanel(KeyChord(.w, [.command])))
     }
@@ -284,7 +288,7 @@ struct PreviewPanelModelTests {
         #expect(actions.press(send) == .run(.reviewPanel(.sendComments)))
         actions.focus(.prompt)
         #expect(actions.press(send) == .passThrough)
-        _ = actions.press(wholeWindow)
+        actions.perform(.reviewPanel(.toggleFullWindow))
         #expect(actions.press(send) == .run(.reviewPanel(.sendComments)))
         #expect(actions.press(KeyChord(.s, [.control, .command])) == .passThrough, "other apps' key")
     }
@@ -330,7 +334,7 @@ struct PreviewPanelModelTests {
 
     @Test func theWholeWindowStaysTheUsers() throws {
         let actions = try window()
-        _ = actions.press(wholeWindow)
+        actions.perform(.reviewPanel(.toggleFullWindow))
         for room in [nil, PreviewPanelSplit.roomy, nil] {
             actions.roomMeasured(room)
             #expect(actions.reviewPanelCovers)

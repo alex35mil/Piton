@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 extension View {
-    /// What the window's actions open over the screen in front: the memory editor, the palette and the pickers, a menu,
+    /// What the window's actions open over the screen in front: the expanded prompt, the memory editor, the palette and the pickers, a menu,
     /// a tooltip, a dialog, and iOS's image viewer. On the window's own content and on the floating panel's sheet (iPhone):
     /// a sheet covers whatever the window draws, so while it's up they open over it. `isFront`: this content is the one in
     /// front.
@@ -21,6 +21,12 @@ private struct WindowOverlays: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Under all the others: what the box opens (its menus, the palette, a dialog) is over it.
+            .overlay {
+                if isFront, let prompt = actions.expandedPrompt {
+                    ExpandedPromptView(store: store, prompt: prompt).id(prompt.place)
+                }
+            }
             // The memory editor on the iPhone: a sheet.
             .sheet(
                 item: Binding(

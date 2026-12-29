@@ -3,6 +3,51 @@
     import UIKit
     import UniformTypeIdentifiers
 
+    /// The place a prompt's text view is in on a screen: once in a window, it takes the view over from the place it was in.
+    /// Not as it's made: SwiftUI makes some it never shows. The focus SwiftUI gives it is the text's.
+    final class PromptTextHost: UIView {
+        let editor: PromptEditor
+        private let tookFocus: (@MainActor () -> Void)?
+        private var text: PromptTextView { editor.view }
+
+        init(_ editor: PromptEditor, tookFocus: (@MainActor () -> Void)?) {
+            self.editor = editor
+            self.tookFocus = tookFocus
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+        private var holdsText: Bool { text.superview === self }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, !holdsText else { return }
+            text.keepLine()
+            // In the same window it would keep the focus it had in the other place, and SwiftUI wouldn't hear that it's here now.
+            _ = text.resignFirstResponder()
+            addSubview(text)
+            setNeedsLayout()
+            giveFocus()
+        }
+
+        private func giveFocus() {
+            guard let tookFocus else { return }
+            guard editor.takeFocus() else { return }
+            // Once SwiftUI has put it on screen.
+            Task { tookFocus() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if holdsText, text.frame != bounds { text.frame = bounds }
+        }
+
+        override var canBecomeFirstResponder: Bool { holdsText && text.canBecomeFirstResponder }
+        override func becomeFirstResponder() -> Bool { holdsText && text.becomeFirstResponder() }
+        override func resignFirstResponder() -> Bool { holdsText ? text.resignFirstResponder() : true }
+    }
+
     /// A prompt's text on iOS: plain text and chips, laid out by TextKit 2.
     final class PromptTextView: UITextView, UITextViewDelegate, UITextDropDelegate {
         /// Made with no container, which is TextKit 2 (`TextKitView.make`).
@@ -19,9 +64,9 @@
         var actions: PromptTextActions?
         /// The user changed the text.
         var changed: (MessageText) -> Void = { _ in }
-        /// Whether the caret is brought back into view as the box grows, shrinks, or wraps its text anew: since the text
-        /// last changed, until the user scrolls.
-        private var followsCaret = true
+        private var anchor = PromptTextAnchor.caret
+        /// What was selected as it was last told of.
+        private var selection = NSRange(location: 0, length: 0)
 
         private var style: PromptTextStyle?
         /// The text as the box has it: another one replaces what's here.
@@ -63,7 +108,7 @@
             typingAttributes = style.attributes
             undoManager?.removeAllActions()
             selectedRange = NSRange(location: textStorage.length, length: 0)
-            followsCaret = true
+            anchor = .caret
             showCaret()
         }
 
@@ -88,7 +133,54 @@
             super.layoutSubviews()
             guard bounds.size != laidOut else { return }
             laidOut = bounds.size
-            if followsCaret { showCaret() }
+            switch anchor {
+            case .caret: showCaret()
+            case .line(let character): show(lineOf: character)
+            case .scrolled: break
+            }
+        }
+
+        /// The place it was in can go before the next one takes it.
+        override func willMove(toWindow new: UIWindow?) {
+            super.willMove(toWindow: new)
+            if new == nil { keepLine() }
+        }
+
+        /// Going to another place, of another size, where what the user scrolled to stays at the top.
+        func keepLine() {
+            switch anchor {
+            case .scrolled where window != nil:
+                if showsCaret {
+                    anchor = .caret
+                    return
+                }
+                guard let first = closestPosition(to: CGPoint(x: Self.bleed, y: contentOffset.y + 1)) else { return }
+                anchor = .line(offset(from: beginningOfDocument, to: first))
+            // A line that's kept already stays the one, however often the box goes back and forth.
+            case .scrolled, .caret, .line: break
+            }
+        }
+
+        private var showsCaret: Bool {
+            guard let end = selectedTextRange?.end else { return false }
+            let caret = caretRect(for: end)
+            return caret.midY >= bounds.minY && caret.midY <= bounds.maxY
+        }
+
+        var caretLine: ClosedRange<CGFloat>? {
+            guard let end = selectedTextRange?.end else { return nil }
+            let caret = caretRect(for: end)
+            guard !caret.isNull, !caret.isInfinite else { return nil }
+            return caret.minY - contentOffset.y...caret.maxY - contentOffset.y
+        }
+
+        private func show(lineOf character: Int) {
+            guard bounds.height > 0, let start = position(from: beginningOfDocument, offset: character) else { return }
+            if let manager = textLayoutManager { manager.ensureLayout(for: manager.documentRange) }
+            let line = caretRect(for: start)
+            guard !line.isNull, !line.isInfinite else { return }
+            let furthest = max(contentSize.height - bounds.height, 0)
+            setContentOffset(CGPoint(x: 0, y: min(max(line.minY, 0), furthest)), animated: false)
         }
 
         private func showCaret() {
@@ -109,7 +201,7 @@
             if top != contentOffset.y { setContentOffset(CGPoint(x: 0, y: top), animated: false) }
         }
 
-        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { followsCaret = false }
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { anchor = .scrolled }
 
         // MARK: Changes
 
@@ -167,14 +259,17 @@
             // Text being composed is the input method's to style.
             if markedTextRange == nil { style?.clean(textStorage) }
             shown = MessageText(of: textStorage)
-            followsCaret = true
+            anchor = .caret
             changed(shown)
             actions?.caret(.typed)
             showCaret()
         }
 
-        /// What's typed beside a chip is plain text, not more of the chip.
+        /// What's typed beside a chip is plain text, not more of the chip. A line that was kept is let go as the caret moves.
         func textViewDidChangeSelection(_ textView: UITextView) {
+            // It's told of the same selection too, as the view takes the focus.
+            if case .line = anchor, selectedRange != selection { anchor = .scrolled }
+            selection = selectedRange
             if let style, markedTextRange == nil { typingAttributes = style.attributes }
             actions?.caret(.moved)
         }

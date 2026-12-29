@@ -81,9 +81,12 @@ struct PitonSuggestions: View {
         }
     }
 
-    private var height: CGFloat {
-        let rows = RowMetrics(theme: theme, text: .menu).height(rows: theme.number("menu.rows.max"))
-        return max(min(rows + 2 * theme.length("row.inset"), room), 0)
+    private var height: CGFloat { max(min(Self.tallest(theme), room), 0) }
+
+    /// Its height with all the rows it shows at most.
+    static func tallest(_ theme: Theme) -> CGFloat {
+        RowMetrics(theme: theme, text: .menu).height(rows: theme.number("menu.rows.max")) + 2
+            * theme.length("row.inset")
     }
 }
 

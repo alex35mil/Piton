@@ -88,6 +88,8 @@ private struct BoxNoteView: View {
 /// On the Mac an enabled box holds keyboard focus whenever no modal is open: it takes it as it appears, back when the
 /// last modal closes, and back when its window becomes key again (returning from another app), and a disabled box gives
 /// it up. iOS keeps the keyboard down until a tap.
+///
+/// It opens over the whole window for a long draft (`ExpandedPrompt`), and is drawn there then: its screen keeps only its room.
 struct PromptBox<Leading: View>: View {
     let store: Store
     /// Whose box it is: what it offers after a `/` or an `@` is listed for it.
@@ -98,28 +100,10 @@ struct PromptBox<Leading: View>: View {
     var state: PromptState = .enabled
     let send: PromptSend
     @ViewBuilder let leading: () -> Leading
-    /// The note the user closed: hidden until another one shows.
-    @State private var closedNote: BoxNote?
-    @State private var saving: Task<Void, Never>?
-    @FocusState private var focused: Bool
-    /// The text's view, for what it's asked directly.
-    @State private var editor: PromptEditor
-    /// What it offers for what's typed.
-    @State private var suggestions: PromptSuggestions
-    /// The images selected by keyboard (`prompt.select_images`): while there's one, the keys are the selection's.
-    @State private var imageSelection: ImageSelection?
-    /// The attached images as fetched, for their thumbnails and the viewer.
-    @State private var library: ImageLibrary
-    @Environment(\.theme) private var theme
+    @State private var memory: PromptBoxMemory
+    /// The box's height in its screen.
+    @State private var room: CGFloat = 0
     @Environment(ActionHandler.self) private var actions
-    /// The modal it's inside (the floating panel's), or none: the window's own.
-    @Environment(\.inModal) private var inModal
-    @Environment(ImageViewerModel.self) private var viewer: ImageViewerModel?
-    /// What comes from elsewhere in the window: a quote, and on the Mac what's typed.
-    @State private var link = PromptBoxLink()
-    #if os(macOS)
-        @Environment(\.controlActiveState) private var windowState
-    #endif
 
     init(
         store: Store, place: PromptPlace, draft: PromptDraft, images: DraftImages, placeholder: String,
@@ -133,12 +117,148 @@ struct PromptBox<Leading: View>: View {
         self.state = state
         self.send = send
         self.leading = leading
-        _library = State(initialValue: ImageLibrary(store: store))
-        let editor = PromptEditor()
-        _editor = State(initialValue: editor)
-        _suggestions = State(
-            initialValue: PromptSuggestions(editor: editor, source: .init(store: store, place: place)))
+        _memory = State(initialValue: PromptBoxMemory(store: store))
     }
+
+    private var expanded: ExpandedPrompt? {
+        actions.expandedPrompt.flatMap { $0.owner === memory ? $0 : nil }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if expanded != nil {
+                Color.clear.frame(height: room)
+            } else {
+                content(in: .screen)
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        room = $0
+                    }
+            }
+        }
+        // What's drawn over the window is made of what this box is given, each time it's given something.
+        .onChange(of: EachUpdate()) { expanded?.box = AnyView(content(in: .window)) }
+        .onPromptRequest(\.expand) { _ in expand() }
+        // The screen went (another session, the panel closed, a first run live): nothing's left to go back to.
+        .onDisappear { if expanded != nil { actions.closeExpandedPrompt() } }
+    }
+
+    private func content(in surface: PromptBoxSurface) -> some View {
+        PromptBoxContent(
+            store: store, place: place, draft: draft, images: images, placeholder: placeholder, state: state,
+            send: send,
+            surface: surface, memory: memory,
+            resize: {
+                switch surface {
+                case .screen: expand()
+                case .window: actions.closeExpandedPrompt()
+                }
+            }, leading: leading)
+    }
+
+    private func expand() {
+        guard actions.expandedPrompt == nil else { return }
+        #if os(iOS)
+            switch HardwareKeyboard.shared.state {
+            case .connected: memory.takesFocusBack = true
+            case .absent: memory.takesFocusBack = memory.editor.hasFocus
+            }
+        #endif
+        actions.expand(ExpandedPrompt(owner: memory, box: AnyView(content(in: .window))))
+    }
+}
+
+extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace {
+    /// A prompt box's own.
+    fileprivate static var promptBox: NamedCoordinateSpace { .named("piton.prompt-box") }
+}
+
+/// Never the same as another: what changes with each update of the view that makes it.
+private struct EachUpdate: Equatable {
+    static func == (_: EachUpdate, _: EachUpdate) -> Bool { false }
+}
+
+/// What a prompt box is drawn on.
+enum PromptBoxSurface {
+    /// In its screen.
+    case screen
+    /// Over the whole window.
+    case window
+}
+
+/// What a prompt box keeps wherever it's drawn.
+@MainActor
+@Observable
+final class PromptBoxMemory {
+    @ObservationIgnored let editor = PromptEditor()
+    /// The attached images as fetched, for their thumbnails and the viewer.
+    @ObservationIgnored let library: ImageLibrary
+    /// The note the user closed: hidden until another one shows.
+    var closedNote: BoxNote?
+    #if os(iOS)
+        /// Whether the text has the focus again once the box is back in its screen: it had it, or there's a keyboard for it.
+        @ObservationIgnored var takesFocusBack = false
+    #endif
+
+    init(store: Store) { library = ImageLibrary(store: store) }
+}
+
+/// A prompt box as it's drawn, in its screen or over the window.
+private struct PromptBoxContent<Leading: View>: View {
+    let store: Store
+    let place: PromptPlace
+    let draft: PromptDraft
+    let images: DraftImages
+    let placeholder: String
+    let state: PromptState
+    let send: PromptSend
+    let surface: PromptBoxSurface
+    let memory: PromptBoxMemory
+    /// To the other surface.
+    let resize: () -> Void
+    let leading: () -> Leading
+    /// What it offers for what's typed. Its own: a list that's open closes as the box goes to the other surface.
+    @State private var suggestions: PromptSuggestions
+    /// The text's top in the box.
+    @State private var textTop: CGFloat = 0
+    @State private var saving: Task<Void, Never>?
+    @FocusState private var focused: Bool
+    /// The images selected by keyboard (`prompt.select_images`): while there's one, the keys are the selection's.
+    @State private var imageSelection: ImageSelection?
+    @Environment(\.theme) private var theme
+    @Environment(ActionHandler.self) private var actions
+    /// The modal it's inside (the floating panel's), or none: the window's own.
+    @Environment(\.inModal) private var inModal
+    @Environment(ImageViewerModel.self) private var viewer: ImageViewerModel?
+    /// What comes from elsewhere in the window: a quote, and on the Mac what's typed.
+    @State private var link = PromptBoxLink()
+    #if os(macOS)
+        @Environment(\.controlActiveState) private var windowState
+    #endif
+
+    init(
+        store: Store, place: PromptPlace, draft: PromptDraft, images: DraftImages, placeholder: String,
+        state: PromptState, send: PromptSend, surface: PromptBoxSurface, memory: PromptBoxMemory,
+        resize: @escaping () -> Void, leading: @escaping () -> Leading
+    ) {
+        self.store = store
+        self.place = place
+        self.draft = draft
+        self.images = images
+        self.placeholder = placeholder
+        self.state = state
+        self.send = send
+        self.surface = surface
+        self.memory = memory
+        self.resize = resize
+        self.leading = leading
+        _suggestions = State(
+            initialValue: PromptSuggestions(editor: memory.editor, source: .init(store: store, place: place)))
+    }
+
+    private var editor: PromptEditor { memory.editor }
+    private var library: ImageLibrary { memory.library }
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.length("prompt.gap")) {
@@ -160,15 +280,18 @@ struct PromptBox<Leading: View>: View {
             .disabled(state == .disabled)
         }
         .padding(theme.length("prompt.padding"))
-        // A neutral outline, focused or not.
-        .pitonShape(.m, fill: theme.raised, border: theme.color("prompt.border.color"))
+        // A neutral outline, focused or not. Over the window, the window is its surface.
+        .pitonShape(
+            .m, fill: surface == .screen ? theme.raised : .clear,
+            border: surface == .screen ? theme.color("prompt.border.color") : .clear
+        )
         // Over the conversation's last lines, just above the box: it moves nothing.
         .overlay(alignment: .top) { noteLayer }
         .onChange(of: place) { _, place in suggestions.list(from: .init(store: store, place: place)) }
         // Another text from outside: what was typed of a command or a file may be gone.
         .onChange(of: draft.text) { suggestions.moved() }
         // Once it's over, the same note can show again.
-        .onChange(of: note) { _, now in if now == nil { closedNote = nil } }
+        .onChange(of: note) { _, now in if now == nil { memory.closedNote = nil } }
         .contentShape(Rectangle())
         // Its keys (⇧⌘M, ⇧⌘U, ⇧⌘I by default) while focus is in it.
         .keymapContext(.forPrompt(draft.target))
@@ -224,12 +347,10 @@ struct PromptBox<Leading: View>: View {
         #if os(macOS)
             // Only while the selection owns the keyboard: no menu or modal open, and the text (which keeps focus) not
             // left for something else.
-            .background(
-                ImageKeyMonitor(
-                    active: imageSelection != nil && state == .enabled && actions.isFront(inModal)
-                        && actions.menu == nil && focused
-                ) { key in pressImages(key) }
-            )
+            .onChange(
+                of: imageSelection != nil && state == .enabled && actions.isFront(inModal) && actions.menu == nil
+                    && focused
+            ) { _, selecting in link.pressImages = selecting ? { key in pressImages(key) } : nil }
             // A press in the box takes the keys back from the question, before the text sees it and takes the focus.
             .background(
                 PressMonitor {
@@ -266,7 +387,10 @@ struct PromptBox<Leading: View>: View {
             return true
         }
         // Outside the box's own shape and gestures, which end at its edge.
-        .modifier(PromptSuggestionsLayer(model: suggestions, active: state == .enabled && focused))
+        .modifier(
+            PromptSuggestionsLayer(model: suggestions, edge: suggestionsEdge, active: state == .enabled && focused)
+        )
+        .coordinateSpace(.promptBox)
         .onDisappear { saveNow() }
         .modifier(LinksPromptBox(link: link, editor: editor, enabled: state == .enabled))
         #if os(macOS)
@@ -369,7 +493,7 @@ struct PromptBox<Leading: View>: View {
     private var text: some View {
         PromptText(
             placeholder: placeholder, text: Binding(get: { draft.text }, set: { edit($0) }), state: state,
-            lines: Int(theme.number("prompt.lines.max")), editor: editor,
+            height: textHeight, editor: editor, tookFocus: tookFocus,
             actions: PromptTextActions(
                 // The keymap's `steer` (↩) and `follow_up` (⌥↩) take Return first (`promptRequests.send`); this is for a
                 // Return no binding took.
@@ -392,6 +516,13 @@ struct PromptBox<Leading: View>: View {
         )
         .focused($focused)
         .disabled(state == .disabled)
+        .padding(.trailing, theme.control.iconSize)
+        .overlay(alignment: .topTrailing) { resizeButton }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.frame(in: .promptBox).minY
+        } action: {
+            textTop = $0
+        }
         // In line with the controls' text below it; off the box's top edge as before when it's first.
         .padding(.horizontal, theme.space.xs)
         .padding(.top, images.isEmpty ? theme.space.xs : 0)
@@ -405,6 +536,61 @@ struct PromptBox<Leading: View>: View {
         }
     }
 
+    private var tookFocus: (@MainActor () -> Void)? {
+        guard takesFocus else { return nil }
+        return { focused = true }
+    }
+
+    /// Whether the text has the focus as it's drawn here: over the window it's to be typed in, and back in its screen it's as it
+    /// was there. (On the Mac an enabled box takes it anyway, `takeFocus`.)
+    private var takesFocus: Bool {
+        switch surface {
+        case .window: actions.promptMayFocus(in: inModal)
+        case .screen:
+            #if os(macOS)
+                false
+            #else
+                memory.takesFocusBack && actions.promptMayFocus(in: inModal)
+            #endif
+        }
+    }
+
+    private var suggestionsEdge: PromptSuggestionsEdge {
+        switch surface {
+        case .screen: .aboveBox
+        case .window:
+            .inBox { [editor, textTop, theme] in
+                let line = editor.caretLine ?? 0...PromptText.line(theme)
+                return textTop + line.lowerBound...textTop + line.upperBound
+            }
+        }
+    }
+
+    private var textHeight: PromptTextHeight {
+        switch surface {
+        case .screen: .lines(Int(theme.number("prompt.lines.max")))
+        case .window: .fill
+        }
+    }
+
+    /// Over the whole window, or back in its screen: beside the text's first line, taking no room from its height.
+    private var resizeButton: some View {
+        let (title, symbol) =
+            switch surface {
+            case .screen: ("Expand", "arrow.up.left.and.arrow.down.right")
+            case .window: ("Shrink", "arrow.down.right.and.arrow.up.left")
+            }
+        return Button(title, systemImage: symbol, action: resize)
+            .buttonStyle(PitonButton(.glyph, role: .quiet))
+            .font(.system(size: theme.typography.points(.caption)))
+            .glyphEdge(glyph: theme.typography.points(.caption))
+            .pitonTooltip(
+                actions.help(title, .toggleFullWindowPrompt, on: KeymapContext.forPrompt(draft.target).path),
+                tap: .containerTaps
+            )
+            .frame(height: PromptText.line(theme))
+    }
+
     /// What the box has to say: an image change that didn't happen, the host's refusal of the text, or that another
     /// device's text replaced it. A text save lost with the connection isn't one: the store sends it again.
     private var note: BoxNote? {
@@ -414,21 +600,27 @@ struct PromptBox<Leading: View>: View {
         return nil
     }
 
-    /// The note, floating just above the box until closed (or, for another device's text, for the theme's toast
-    /// duration); a new note shows again.
+    /// The note, floating just above the box, or over its top in the window, until closed (or, for another device's text, for
+    /// the theme's toast duration); a new note shows again.
     @ViewBuilder private var noteLayer: some View {
-        if let note, note != closedNote {
+        if let note, note != memory.closedNote {
             // The guide's closure is Sendable: it takes the gap as a value, not the main actor's theme.
             let gap = theme.space.s
-            BoxNoteView(note: note) { closedNote = note }
-                .alignmentGuide(VerticalAlignment.top) { dimensions in dimensions[VerticalAlignment.bottom] + gap }
+            let surface = surface
+            BoxNoteView(note: note) { memory.closedNote = note }
+                .alignmentGuide(VerticalAlignment.top) { dimensions in
+                    switch surface {
+                    case .screen: dimensions[VerticalAlignment.bottom] + gap
+                    case .window: dimensions[VerticalAlignment.top]
+                    }
+                }
                 .transition(.opacity)
                 .task(id: note) {
                     switch note {
                     case .refused: return
                     case .replaced:
                         try? await Task.sleep(for: .seconds(theme.number("toast.duration")))
-                        if !Task.isCancelled { closedNote = note }
+                        if !Task.isCancelled { memory.closedNote = note }
                     }
                 }
         }
@@ -554,6 +746,8 @@ struct PromptBox<Leading: View>: View {
         case .first(let first): first(draft.text)
         case .live(let working, let live, _, _, _): live(working ? mode : .prompt, text)
         }
+        // Sent, there's nothing left to write.
+        actions.closeExpandedPrompt()
     }
 }
 
