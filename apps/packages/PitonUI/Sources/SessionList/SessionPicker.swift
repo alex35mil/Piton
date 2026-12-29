@@ -46,9 +46,9 @@ struct SessionPicker: View {
                 keywords: [project, reference].compactMap { $0 } + words(row.flag),
                 actions: actions(.chat(chat.chat), show: "Show", handler: handler))
         case .session(let session, let live):
-            return item(row, session, project, .badge(live.status.label, tone(live.status)), handler: handler)
+            return item(row, session, project, .badge(session.stateLabel, tone(live.status)), handler: handler)
         case .flagged(let session):
-            return item(row, session, project, .badge(session.state.label, .quiet), handler: handler)
+            return item(row, session, project, .badge(session.stateLabel, .quiet), handler: handler)
         case .draft(let draft, _):
             let prompt = NewPrompt(draft: draft)
             let reference = prompt?.session.item?.reference

@@ -76,6 +76,7 @@ private func session(
 let sessionScreens: [Screen] = [
     list("list", "Sessions in every state, and the chats"),
     list("empty", "No session yet", data: Fixtures.nothing),
+    list("phases", "Every Phase, running and stopped, and what keeps its own word", data: Fixtures.phases),
     session("idle", "A finished turn: Markdown, code, a table, tools", Fixtures.Session.idle),
     session("working", "A tool running, and a queued message", Fixtures.Session.working),
     session(

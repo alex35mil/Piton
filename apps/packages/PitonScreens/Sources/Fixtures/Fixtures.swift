@@ -131,6 +131,37 @@ enum Fixtures {
         return data
     }()
 
+    /// A session in each Phase, its agent running and stopped, and the states that keep their own word whatever the Phase.
+    static let phases: FixtureData = {
+        var data = nothing
+        let live: [(String, SessionStatus)] = [("runs", .working), ("stopped", .idle)]
+        let shown = [WorkPhase.planning, .working, .done].flatMap { phase in
+            live.compactMap { agent, status -> (String, [String: JSON])? in
+                // The daemon never sends Done while the agent runs.
+                if phase == .done, status == .working { return nil }
+                return (
+                    "\(phase.rawValue.capitalized), the agent \(agent)",
+                    Self.live(status, ["phase": .string(phase.rawValue)])
+                )
+            }
+        }
+        let own: [(String, [String: JSON])] = [
+            ("Planning, with a question", Self.live(.needsInput, ["phase": "planning"])),
+            ("Working, being stopped", Self.live(.stopping, ["phase": "working"])),
+            ("Done, no pi runs", ["state": "stopped", "phase": "done"]),
+            ("No workflow, the agent runs", Self.live(.working)),
+            ("No workflow, the agent stopped", Self.live(.idle)),
+        ]
+        data.sessions = [
+            "type": "sessions", "drafts": [], "groups": [],
+            "sessions": .array(
+                (shown + own).enumerated().map { n, card in
+                    session(SessionKey(40 + n), card.0, minutes: Int64(n), card.1)
+                }),
+        ]
+        return data
+    }()
+
     /// A Piton nothing was started in.
     static var nothing: FixtureData {
         FixtureData(
