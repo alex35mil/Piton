@@ -1,0 +1,314 @@
+#if os(iOS)
+    import PitonKit
+    import UIKit
+    import UniformTypeIdentifiers
+
+    /// A prompt's text on iOS: plain text and chips, laid out by TextKit 2.
+    final class PromptTextView: UITextView, UITextViewDelegate, UITextDropDelegate {
+        /// Made with no container, which is TextKit 2 (`TextKitView.make`).
+        static func make() -> PromptTextView {
+            let view = PromptTextView(frame: .zero, textContainer: nil)
+            view.configure()
+            return view
+        }
+
+        /// Room on each side of the text inside the view, for the caret before its first character: the view reaches that
+        /// much past the text (`PromptText`).
+        static let bleed: CGFloat = 3
+
+        var actions: PromptTextActions?
+        /// The user changed the text.
+        var changed: (String) -> Void = { _ in }
+        /// Whether the caret is brought back into view as the box grows, shrinks, or wraps its text anew: since the text
+        /// last changed, until the user scrolls.
+        private var followsCaret = true
+
+        private var style: PromptTextStyle?
+        /// The text as the box has it: another one replaces what's here.
+        private var shown = ""
+        private var laidOut: CGSize = .zero
+
+        private func configure() {
+            delegate = self
+            textDropDelegate = self
+            backgroundColor = .clear
+            textContainerInset = UIEdgeInsets(top: 0, left: Self.bleed, bottom: 0, right: Self.bleed)
+            textContainer.lineFragmentPadding = 0
+            contentInsetAdjustmentBehavior = .never
+            showsVerticalScrollIndicator = false
+            // The keyboard's paste suggestion offers an image only to a text view that edits attributed text. The text stays
+            // plain: every paste and drop is read here, and the commands that style it are off.
+            allowsEditingTextAttributes = true
+            supportsAdaptiveImageGlyph = false
+            // No formatting panel, nor its button on the iPad keyboard.
+            textFormattingConfiguration = nil
+            pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [
+                PromptRun.pasteboardType, UTType.text.identifier, UTType.image.identifier,
+            ])
+        }
+
+        // MARK: What it shows
+
+        func label(_ placeholder: String) {
+            if accessibilityLabel != placeholder { accessibilityLabel = placeholder }
+        }
+
+        func show(_ text: String, style: PromptTextStyle) {
+            if style != self.style { restyle(style) }
+            guard text != shown else { return }
+            shown = text
+            if markedTextRange != nil { unmarkText() }
+            attributedText = PromptRun.attributed([.text(text)], style: style)
+            typingAttributes = style.attributes
+            undoManager?.removeAllActions()
+            selectedRange = NSRange(location: textStorage.length, length: 0)
+            followsCaret = true
+            showCaret()
+        }
+
+        private func restyle(_ style: PromptTextStyle) {
+            self.style = style
+            let enabled = style.state == .enabled
+            if isEditable != enabled {
+                isEditable = enabled
+                isSelectable = enabled
+            }
+            if enabled { accessibilityTraits.remove(.notEnabled) } else { accessibilityTraits.insert(.notEnabled) }
+            tintColor = style.caret
+            style.apply(to: textStorage)
+            typingAttributes = style.attributes
+        }
+
+        // MARK: Its size and place
+
+        var styledText: NSAttributedString { textStorage }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.size != laidOut else { return }
+            laidOut = bounds.size
+            if followsCaret { showCaret() }
+        }
+
+        private func showCaret() {
+            guard bounds.height > 0 else { return }
+            if let manager = textLayoutManager { manager.ensureLayout(for: manager.documentRange) }
+            // Scrolled to a caret while the box was still short, a text that fits now shows from its top.
+            guard let end = selectedTextRange?.end, contentSize.height > bounds.height + 0.5 else {
+                if contentOffset != .zero { setContentOffset(.zero, animated: false) }
+                return
+            }
+            let caret = caretRect(for: end)
+            guard !caret.isNull, !caret.isInfinite else { return }
+            let furthest = contentSize.height - bounds.height
+            var top = contentOffset.y
+            if caret.maxY > top + bounds.height { top = caret.maxY - bounds.height }
+            if caret.minY < top { top = caret.minY }
+            top = min(max(top, 0), furthest)
+            if top != contentOffset.y { setContentOffset(CGPoint(x: 0, y: top), animated: false) }
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { followsCaret = false }
+
+        // MARK: Changes
+
+        /// Without this a view that takes no input still takes the focus.
+        override var canBecomeFirstResponder: Bool { isEditable }
+
+        func takeFocus() -> Bool { becomeFirstResponder() }
+
+        func insert(_ runs: [PromptRun]) {
+            guard isEditable, let style else { return }
+            let hasChips = runs.contains { run in
+                switch run {
+                case .text: false
+                case .chip: true
+                }
+            }
+            // Plain text as typed: undone with the system's own steps.
+            guard hasChips else { return insertText(PromptRun.plain(runs)) }
+            if markedTextRange != nil { unmarkText() }
+            let text = PromptRun.attributed(runs, style: style)
+            let range = selectedRange
+            replace(range, with: text, selecting: NSRange(location: range.location + text.length, length: 0))
+        }
+
+        /// Puts `text` in place of `range`, undone as one step.
+        private func replace(_ range: NSRange, with text: NSAttributedString, selecting selection: NSRange) {
+            let old = textStorage.attributedSubstring(from: range)
+            let selected = selectedRange
+            undoManager?.registerUndo(withTarget: self) { view in
+                MainActor.assumeIsolated {
+                    view.replace(
+                        NSRange(location: range.location, length: text.length), with: old, selecting: selected)
+                }
+            }
+            textStorage.replaceCharacters(in: range, with: text)
+            selectedRange = selection
+            textViewDidChange(self)
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            // Text being composed is the input method's to style.
+            if markedTextRange == nil { style?.clean(textStorage) }
+            shown = PromptRun.plain(
+                PromptRun.runs(of: textStorage, in: NSRange(location: 0, length: textStorage.length)))
+            followsCaret = true
+            changed(shown)
+            showCaret()
+        }
+
+        /// What's typed beside a chip is plain text, not more of the chip.
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            if let style, markedTextRange == nil { typingAttributes = style.attributes }
+        }
+
+        // MARK: Keys
+
+        /// Return and Tab on a hardware keyboard, unless an input method is composing with them. The on-screen keyboard's
+        /// Return is typed text: it breaks the line.
+        override var keyCommands: [UIKeyCommand]? {
+            guard markedTextRange == nil else { return nil }
+            return [
+                command("\r", [], #selector(pressReturn)), command("\t", [], #selector(pressTab)),
+                command("\t", .shift, #selector(pressBacktab)),
+            ]
+        }
+
+        private func command(_ input: String, _ modifiers: UIKeyModifierFlags, _ action: Selector) -> UIKeyCommand {
+            let command = UIKeyCommand(input: input, modifierFlags: modifiers, action: action)
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+
+        @objc private func pressReturn() {
+            if actions?.press(KeyChord(.return)) != true { actions?.submit() }
+        }
+
+        @objc private func pressTab() { _ = actions?.press(KeyChord(.tab)) }
+        @objc private func pressBacktab() { _ = actions?.press(KeyChord(.tab, [.shift])) }
+
+        // MARK: Copy, paste, and drops
+
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            switch action {
+            case #selector(paste(_:)):
+                // What it holds, not its content: nothing asks the user.
+                isEditable && (UIPasteboard.general.hasStrings || UIPasteboard.general.hasImages)
+            case #selector(toggleBoldface(_:)), #selector(toggleItalics(_:)), #selector(toggleUnderline(_:)):
+                false
+            default: super.canPerformAction(action, withSender: sender)
+            }
+        }
+
+        override func copy(_ sender: Any?) {
+            guard selectedRange.length > 0 else { return }
+            let runs = PromptRun.runs(of: textStorage, in: selectedRange)
+            var item: [String: Any] = [UTType.utf8PlainText.identifier: PromptRun.plain(runs)]
+            item[PromptRun.pasteboardType] = PromptRun.encoded(runs)
+            UIPasteboard.general.items = [item]
+        }
+
+        override func cut(_ sender: Any?) {
+            guard isEditable, let range = selectedTextRange, !range.isEmpty else { return }
+            copy(sender)
+            replace(range, withText: "")
+        }
+
+        override func paste(_ sender: Any?) { paste(itemProviders: UIPasteboard.general.itemProviders) }
+
+        override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+            isEditable && itemProviders.contains { PastedItem($0) != nil }
+        }
+
+        /// Every paste (the edit menu's, ⌘V, the keyboard's suggestion) and drop: a copy from a prompt box keeps its chips, any
+        /// other text comes plain, and images are the box's when nothing else in it was text.
+        override func paste(itemProviders: [NSItemProvider]) {
+            guard isEditable else { return }
+            let items = itemProviders.compactMap(PastedItem.init)
+            Task {
+                var runs: [PromptRun] = []
+                var images: [(mimeType: String, data: Data)] = []
+                for item in items {
+                    switch await item.read() {
+                    case .runs(let found)?: runs += found
+                    case .image(let found)?: images.append(found)
+                    case nil: break
+                    }
+                }
+                guard isEditable else { return }
+                if !runs.isEmpty {
+                    insert(runs)
+                } else if !images.isEmpty {
+                    actions?.attach(images)
+                }
+            }
+        }
+
+        func textDroppableView(
+            _ textDroppableView: UIView & UITextDroppable, proposalForDrop drop: UITextDropRequest
+        ) -> UITextDropProposal {
+            // Text moved inside the box is the system's to move.
+            guard isEditable, !drop.isSameView else { return drop.suggestedProposal }
+            let proposal = UITextDropProposal(operation: .copy)
+            proposal.dropPerformer = .delegate
+            return proposal
+        }
+
+        func textDroppableView(
+            _ textDroppableView: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest
+        ) {
+            guard !drop.isSameView else { return }
+            selectedTextRange = textRange(from: drop.dropPosition, to: drop.dropPosition)
+            paste(itemProviders: drop.dropSession.items.map(\.itemProvider))
+        }
+    }
+
+    /// One item of a paste or a drop, by what's taken from it.
+    @MainActor
+    private enum PastedItem {
+        case runs(NSItemProvider)
+        case text(NSItemProvider)
+        case image(NSItemProvider)
+
+        enum Content {
+            case runs([PromptRun])
+            case image((mimeType: String, data: Data))
+        }
+
+        /// An item that's both text and an image is text.
+        init?(_ provider: NSItemProvider) {
+            if provider.hasItemConformingToTypeIdentifier(PromptRun.pasteboardType) {
+                self = .runs(provider)
+            } else if provider.canLoadObject(ofClass: String.self) {
+                self = .text(provider)
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                self = .image(provider)
+            } else {
+                return nil
+            }
+        }
+
+        /// Nil when it can't be loaded.
+        func read() async -> Content? {
+            switch self {
+            case .runs(let provider):
+                return PromptRun.decoded(await Self.data(provider, PromptRun.pasteboardType)).map(Content.runs)
+            case .text(let provider):
+                let text: String? = await withCheckedContinuation { done in
+                    _ = provider.loadObject(ofClass: String.self) { text, _ in done.resume(returning: text) }
+                }
+                return text.map { .runs([.text($0)]) }
+            case .image(let provider):
+                return await Self.data(provider, UTType.image.identifier)
+                    .flatMap { AttachableImages.taken($0, type: nil) }.map(Content.image)
+            }
+        }
+
+        private static func data(_ provider: NSItemProvider, _ type: String) async -> Data? {
+            await withCheckedContinuation { done in
+                _ = provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in done.resume(returning: data) }
+            }
+        }
+    }
+#endif

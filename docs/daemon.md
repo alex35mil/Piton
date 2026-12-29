@@ -426,8 +426,9 @@ defaults:
   `app.find_previous` and ⇧↩ `app.find_next`: a conversation opens at its end, so ↩ goes up.
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
-  `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), and `answer_question` (⇥: moves
-  the keys to the question the session asks).
+  `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), `toggle_message` (⇧⌘D: opens
+  the lowest long message of yours on screen with its code, or folds them when nothing is folded), and `answer_question`
+  (⇥: moves the keys to the question the session asks).
 - **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
   (⇥ and ⇧⇥: out of a text of several lines too), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),
   `flip_switch` (R: a switch, such as Sandbox or Host, from any row), `toggle_details` (D, or ⇧⌘D, which works in a text too: unfolds the lists), and
@@ -1026,6 +1027,10 @@ Agents talk in three ways, each only through Piton's daemon:
   to=agent`): the project's chat, a thread, a session, or an Epic's chat. `list_agents` names them with their
   addresses (`project`, `chat:4`, `session:87`). A thread and the project's chat talk this way.
 - **Across projects:** not yet; the addresses are already global, so it can come later with its own safeguards.
+
+An agent can also read what was said in another agent's conversation, and search it (`read_conversation`,
+`search_conversation`): any agent of its project, running, stopped, or archived. It sees your messages and that agent's,
+with their times, but no tool calls or their output. The other agent isn't started or told.
 
 ### App runs
 

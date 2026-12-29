@@ -9,8 +9,8 @@ import SwiftUI
 /// selected in the conversation, a widget, the window itself. Each box on screen registers its own with the window's
 /// `ActionHandler`, which picks the one in front.
 ///
-/// On the Mac the keys that arrive before the box has the caret are held, in order, and sent again once it does, as they
-/// were pressed: the field then takes them as its own (an input method, a dead key, and Paste with images included).
+/// On the Mac the box takes the focus as the key arrives, and the key goes on to it as any other (an input method, a dead key,
+/// and Paste with images included).
 @MainActor
 final class PromptTyping {
     /// The modal its box is inside (the floating panel's), or none: the window's own.
@@ -19,28 +19,8 @@ final class PromptTyping {
     var enabled = false
 
     #if os(macOS)
-        /// Gives the box's text the caret, in this window; false when it couldn't.
-        var takeCaret: (NSWindow) async -> Bool = { _ in false }
-        /// Sends the held keys again, first pressed first. Each goes in front of what's waiting in the app's queue.
-        var replay: ([NSEvent]) -> Void = { events in
-            for event in events.reversed() { NSApp.postEvent(event, atStart: true) }
-        }
-        private var held: [NSEvent] = []
-
-        /// Whether keys are waiting for the caret: every later one waits behind them.
-        var isHolding: Bool { !held.isEmpty }
-
-        /// Holds a key until the box has the caret. Without it, the keys are dropped: sent again, they'd come back here.
-        func hold(_ event: NSEvent, in window: NSWindow) {
-            held.append(event)
-            guard held.count == 1 else { return }
-            Task {
-                let took = await takeCaret(window)
-                let events = held
-                held = []
-                if took { replay(events) }
-            }
-        }
+        /// Gives the box's text the focus, its caret where it was; false when it can't have it.
+        var takeFocus: () -> Bool = { false }
 
         /// Whether a key types text, or pastes: what goes to the box. Not ↩, ⇥, ⌫, Esc, the arrows, or a shortcut.
         static func types(_ event: NSEvent) -> Bool {
@@ -62,7 +42,7 @@ final class PromptTyping {
     struct TakesTyping: ViewModifier {
         let typing: PromptTyping
         let enabled: Bool
-        let takeCaret: (NSWindow) async -> Bool
+        let takeFocus: () -> Bool
         @Environment(ActionHandler.self) private var actions
         @Environment(\.inModal) private var inModal
 
@@ -70,7 +50,7 @@ final class PromptTyping {
             content
                 .onAppear {
                     typing.modal = inModal
-                    typing.takeCaret = takeCaret
+                    typing.takeFocus = takeFocus
                     actions.register(box: typing)
                 }
                 .onDisappear { actions.unregister(box: typing) }

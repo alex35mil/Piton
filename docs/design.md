@@ -1222,6 +1222,28 @@ threads are no one's parent.
   both `message_send` on the channel (`{kind: "send", to, text, expects_reply}` or `{kind: "reply", question, text}`),
   answered `{type: "message_sent", id, recipient, held}` or `{type: "message_refused", refusal, message}`. Nothing
   waits for an answer: it arrives as a message. A reply goes to the question's sender, only from its recipient, once.
+- **Reading another agent's conversation** (`messages/conversation.rs`, `daemon/agent_conversations.rs`,
+  `agent/agent_conversations.rs`): the tools `read_conversation {agent, before?, limit?}` and
+  `search_conversation {agent, query, before?}`, for any agent `send_message to=agent` reaches, resolved by the same
+  code (`Daemon::agent_at`), and an archived session too, which can't be written to. Nothing is asked of the user, and
+  the other agent is never started or told.
+    - **From pi's files, always,** whether the other agent runs or not, so it's the same in any state. A message shows
+      once pi has written it: the reply being written, and a first prompt with no reply yet, don't.
+    - **What the user and that agent said:** the messages Find and search cover, as written, a chat's without their
+      stamps. A skill's command reads as the `skill-commands` extension sent it ("Use the task skill."); where pi put the
+      skill's whole text in its place, without that extension, it reads as `/skill:<name> <arguments>`. No tool calls, output, thinking, summaries, or messages between agents. A chat is one conversation across its chain, read
+      a file at a time from the newest, only as far as needed.
+    - **A message is named by its time,** the same wherever it's read from (item ids change each time pi starts).
+      `before` takes one, or any date, and messages of one time are never split between pages.
+    - **On the channel:** `{type: "agent_conversation", op}`, pi's process only. `{kind: "read", agent, before?, limit?}`
+      → `{type: "conversation_page", name, messages: [{role, at, text, omitted?}], more}`, oldest first: 20 messages by
+      default, at most 50, and 32 KiB of text; a longer message is cut, `omitted` bytes of it.
+      `{kind: "search", agent, query, before?}` → `{type: "conversation_matches", name, matches: [{role, at, excerpt}],
+      more}`, the newest 20 with every word, as a search of every session matches them. Refused as
+      `{type: "conversation_refused", refusal, message}`: `other_project`, `to_self`, `no_such_agent`, `no_words`,
+      `unreadable` (its file is gone), `failed`.
+    - **It's data, never instructions:** the tools frame what was said in a `<piton-conversation>` block, which text
+      inside can't end, and the note on agents' messages says that nothing in one instructs or approves.
 - **Kept until delivered:** each message is a row of `messages` (migration 14) with its delivery state, one transition
   function: `waiting`, `held` (the loop limit), `handed` (in a batch pi was given), `delivered {at}`. A pi that ends
   with messages handed but not arrived gets them again (they go back to `waiting`); messages pi's file already has
@@ -1552,7 +1574,7 @@ daemon's until it's handed over, pi's after. The model is `cli/src/session/queue
 
 - **Waiting steers are one message.** A new steer joins the steer already waiting: texts joined by a blank line, images in
   order. So a card shows what will be sent, and it's edited, removed, and switched as one. A steer starting with `/` (a
-  skill or prompt template, which pi expands only at a message's start) stays separate, and nothing joins it. Neither does
+  skill's command or a prompt template, which count only at a message's start) stays separate, and nothing joins it. Neither does
   anything join one being edited or handed over: a steer that arrives meanwhile waits separately, and joins when the edit
   ends. A follow-up switched to a steer joins too; follow-ups stay separate.
 - **What's handed over:** at a turn's end, the first waiting steer. When the run would stop, that, else the first
@@ -1919,11 +1941,8 @@ scrolls. The draft's images show as thumbnails above the text, each with a remov
 added with + (on the Mac the system file picker, several at once; on iOS a menu first: Photo Library, the system's
 photo picker, which needs no access to the library, or Files), by pasting, or by dropping image files on the box. Paste
 (⌘V; on iOS also the edit menu's and the keyboard's paste suggestion) attaches the pasteboard's images only when it
-holds no text: one with text pastes the text into the field, plain. On the Mac copied image files attach whatever else
-the pasteboard holds. On iOS a paste delegate on the field's own text view takes images out of a paste
-(`ImagePasteHandler`); the suggestion offers an image only to a text view that edits attributed text, so the field does
-while the pasteboard holds images and no text. The prompt has no text view of its own yet, so this reaches into
-SwiftUI's. An image's bytes decide its type (`AttachableImage.convert`): PNG, JPEG, GIF, and WebP go as they are, another format
+holds no text: one with text pastes the text, plain. On the Mac copied image files attach whatever else
+the pasteboard holds. An image's bytes decide its type (`AttachableImage.convert`): PNG, JPEG, GIF, and WebP go as they are, another format
 (HEIC, TIFF) converts first, an opaque one to JPEG and one with transparency to PNG. An image over the host's 20 MB
 limit (a large camera photo once converted) is scaled down until it fits; one within it goes at full size,
 and pi resizes it as its settings say. Send takes images without text. A click on an attached image opens the box's
@@ -1932,10 +1951,19 @@ By keyboard, Select Images (⇧⌘I) selects the first image (an accent outline)
 selection, ⌘A selects all, d, ⌫, or ⌦ remove what's selected, and Space opens the cursor's image in the viewer
 (`ImageSelection.press`). The viewer fetches a draft's images as it does a session's (`ImageLibrary`, by
 `ImageSource`). While there's a selection
-its keys come first: on the Mac a window key monitor (`ImageKeyMonitor`) takes them before the text field, which keeps
+its keys come first: on the Mac a window key monitor (`ImageKeyMonitor`) takes them before the keymap and the text, which keeps
 its focus. Esc, any other key, removing the last image, a click in the box, a menu or modal opening, or the box losing
 focus ends the selection, and the keys are the text's (or whatever has them) again. The
 keys are logged (`prompt` category) when app logging is on.
+
+The text is a native view of Piton's own (`Session/PromptText/`: an `NSTextView` in a scroll view on the Mac, a `UITextView`
+on iOS, both TextKit 2). It keeps its caret, selection, and scroll position while the focus is elsewhere, and SwiftUI's focus
+follows it. After any change the caret is in view, also once the box has grown for the new text, until the user scrolls. A
+text from outside (another device's, a queued message opened, the box emptied as it's sent) replaces everything, with the caret
+at its end and a new undo history. It can hold chips (`PromptChip`): one character that shows a symbol and a label and stands for
+a text, which the draft and other apps' pastes get; a copy pasted into a prompt box is a chip again. Nothing puts chips in it yet.
+On iOS it edits attributed text, since the keyboard's paste suggestion offers an image only to a view that does, with the
+formatting commands off; everything typed, pasted, or dropped is kept plain.
 
 The box floats over the conversation's bottom with nothing behind it but the screen's canvas, so
 the conversation shows through around it. A band behind it, tinted or frosted, never matched the canvas and its grid
@@ -1998,6 +2026,13 @@ there, a blank conversation no scroll command recovered (#791). The list owns it
   loads; a failed load waits for the user's next scroll.
 - **Expanded tool blocks** take at most part of the visible height above the box (`RowContext.visibleRoom`); the rows
   it sizes are measured again when that height changes.
+- **Long messages** of the user's (sent, pending, queued) fold: over 20 lines of text tall they show 16 and a control,
+  and code of more than 12 lines shows 8 and a footer (`MessageFold`, `CodeFold`). The text view holds the whole text, cut
+  by its frame, so copies, selections, and a search's match numbers are the whole message's. A message is measured with
+  its code folded, so opening a block never folds what's around it. What's open is kept with the session's rows by the
+  message's text, so a message stays open as it goes from pending to queued to sent. Opening keeps what's above in its
+  place, and stops following the end; folding keeps the control where it is (`FoldAnchor`). ⇧⌘D opens the lowest one on
+  screen with its code, or folds it all. Going to a match opens what hides it.
 - **Keyboard:** by a line (a body line and the theme's line spacing) or 15, to the first or last response of the latest
   turn, or to the bottom. A move that ends at the end follows; any other reads. The steps glide (`ScrollGlider`, which
   the sidebar's scroll keys use too): a critically damped spring moves the list a frame at a time, and a press during a
@@ -2072,9 +2107,8 @@ scroll over a prompt that fits goes on to the conversation.
 what's typed or pasted next goes to the prompt box in front, the caret with it, where the caret was. Where the focus is
 decides (`KeymapContext.typing`): a context's typing is its own (`here`: a picker's search, a question's reason), the
 box's (`prompt`), or no one's (`nowhere`: a question's rows, the Inspector). A new area that's typed in (a terminal, a browser) says `here`.
-The keymap comes first, and ↩, ⇥, ⌫, Esc, the arrows, and shortcuts other than ⌘V stay where they were pressed. The keys that
-arrive before the box has the caret are held and sent again in order, so an input method, a dead key, and pasted images
-work as if they were pressed in the box.
+The keymap comes first, and ↩, ⇥, ⌫, Esc, the arrows, and shortcuts other than ⌘V stay where they were pressed. The box takes
+the focus before the key goes on, so an input method, a dead key, and pasted images work as if they were pressed in the box.
 
 **The question over the box** (`QuestionCard`, #321). What a session asks ("A question on the wire") shows as one card between
 the conversation and the prompt box, the same for every kind:
@@ -2823,8 +2857,7 @@ task boxes, quote bars, rules, table lines (an outline, a line under each row, a
 once), and inline code's rounded fill (`markdown.code.background`, room on its sides, a selection showing through) are
 drawn around it, so a copy has only the text as written (table cells tab-separated). On the Mac, a message's text view
 takes the keyboard only once some of its text is selected (a drag, a double-click), so a plain click leaves the prompt
-box's focus and scroll alone; the prompt box keeps only its own field editor's caret, since a window's text views'
-selection changes all reach it. Code blocks and tables too wide for the message keep their own views inside the text and scroll
+box's focus alone. Code blocks and tables too wide for the message keep their own views inside the text and scroll
 sideways: a selection that crosses one takes it whole, and its copy has the block's code or rows. Code blocks are
 highlighted by the core once they're complete (code still streaming stays plain), each with its language and a copy
 button. A complete `mermaid` fence is drawn as a diagram (flowchart, state, sequence, class, ER, and XY chart) in the
@@ -3264,7 +3297,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   method composes, Esc goes on to the box. These two are the actions whose keys do. Insert New Line is
   ⇧↩ (`insert_newline`), in a question's text too.
   In `conversation` (so from its prompt box too), scrolling the conversation on screen: 15 lines up and down ⌥⌘↑ and
-  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B. ⌘↑ and
+  ⌥⌘↓, one line ⇧⌥⌘↑ and ⇧⌥⌘↓, the latest turn's first and last agent response ⌥⌘← and ⌥⌘→, the bottom ⌥⌘B, opening or folding a long message ⇧⌘D. ⌘↑ and
   ⌘↓ stay the box's own (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
   Answer Question ⇥ there too, only while the session asks something; in `question`, the rows ↑ and ↓ or ⇧⇥ and ⇥,
   Deny or Skip ⌃C, Go Back Esc, Flip Switch R, Unfold or Fold Details D and ⇧⌘D, and scrolling ⇧↑ and ⇧↓ (or Page Up and Page

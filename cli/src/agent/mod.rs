@@ -38,6 +38,7 @@
 //! - [`config`]: configuration keys an agent or a process pi started asks to change: planned by the daemon, approved
 //!   by the user as a protected write.
 
+mod agent_conversations;
 pub mod answer;
 pub mod app_runs;
 pub mod approval;

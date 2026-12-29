@@ -61,7 +61,13 @@ struct ConversationList: View {
 
 /// What the conversation's owner asks of the list: each has its own number, so the same move twice is two moves.
 struct ConversationListCommand: Equatable {
-    let event: ConversationPosition.Event
+    enum Ask: Equatable {
+        case position(ConversationPosition.Event)
+        /// Opens or folds the lowest long message on screen.
+        case toggleMessage
+    }
+
+    let ask: Ask
     let count: Int
 }
 
@@ -219,7 +225,10 @@ private final class ListCoordinator {
         }
         if let command = inputs.command, command.count != self.command {
             self.command = command.count
-            list.handle(command.event)
+            switch command.ask {
+            case .position(let event): list.handle(event)
+            case .toggleMessage: list.toggleMessage()
+            }
         }
         // After its rows and a session's start: a result opens at its message.
         list.mark(inputs.matches)

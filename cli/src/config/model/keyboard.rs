@@ -539,6 +539,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Scrolls the latest turn's last response to the top.",
     ),
     (
+        "conversation.toggle_message",
+        "Opens the lowest long message of yours on screen and its code, or folds them.",
+    ),
+    (
         "conversation.answer_question",
         "Moves the keys from the prompt box to the question the session asks.",
     ),

@@ -587,6 +587,10 @@ pub enum Request {
     SessionRetry(super::failed_starts::SessionRetry),
     /// The agent sends a message to its parent or a child, or answers a question it got (`messages.rs`).
     MessageSend(super::messages::MessageSend),
+    /// The agent reads or searches another agent's conversation (`agent_conversations.rs`).
+    AgentConversation {
+        op: super::agent_conversations::AgentConversationOp,
+    },
     /// The run ends needing the user, and why, or doesn't after all (`user_request.rs`).
     #[allow(clippy::enum_variant_names)]
     UserRequest { op: super::user_request::UserRequestOp },
@@ -642,6 +646,7 @@ impl Request {
             Request::SessionStartPermission(_) => "session_start_permission",
             Request::SessionRetry(_) => "session_retry",
             Request::MessageSend(_) => "message_send",
+            Request::AgentConversation { .. } => "agent_conversation",
             Request::UserRequest { .. } => "user_request",
             Request::UserNews { .. } => "user_news",
             Request::ProcessStop { .. } => "process_stop",
@@ -710,6 +715,8 @@ impl Request {
             Request::SessionRetry(_) => Asks::Never,
             // The daemon decides who receives it; the recipient's own gates and permissions decide what it does.
             Request::MessageSend(_) => Asks::Never,
+            // An agent may read any conversation of its project.
+            Request::AgentConversation { .. } => Asks::Never,
             // The user hears it; it approves nothing.
             Request::UserRequest { .. } | Request::UserNews { .. } => Asks::Never,
             // Only what the session's own commands started.
@@ -812,6 +819,10 @@ pub enum Authorized {
     MessageSend {
         session: SessionKey,
         request: super::messages::MessageSend,
+    },
+    AgentConversation {
+        session: SessionKey,
+        op: super::agent_conversations::AgentConversationOp,
     },
     UserRequest {
         session: SessionKey,
@@ -920,6 +931,9 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         }),
         (Request::SessionRetry(request), Caller::Pi { session }) => Ok(Authorized::SessionRetry { session, request }),
         (Request::MessageSend(request), Caller::Pi { session }) => Ok(Authorized::MessageSend { session, request }),
+        (Request::AgentConversation { op }, Caller::Pi { session }) => {
+            Ok(Authorized::AgentConversation { session, op })
+        }
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
         (Request::UserNews { news }, Caller::Pi { session }) => Ok(Authorized::UserNews { session, news }),
         (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
@@ -1087,6 +1101,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::SessionStartPermission(_)
             | Request::SessionRetry(_)
             | Request::MessageSend(_)
+            | Request::AgentConversation { .. }
             | Request::UserRequest { .. }
             | Request::UserNews { .. }
             | Request::ProcessStop { .. }

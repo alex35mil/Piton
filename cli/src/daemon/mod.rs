@@ -6,6 +6,7 @@
 //! - [`protocol`]: the local socket's messages, shared with the CLI.
 //! - [`awake`], [`watch`]: keep-awake, and reloading on file changes.
 
+mod agent_conversations;
 mod app_runs;
 mod awake;
 mod browser;

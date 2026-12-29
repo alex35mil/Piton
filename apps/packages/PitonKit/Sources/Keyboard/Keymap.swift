@@ -564,6 +564,8 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.left, [.option, .command])), .action(.scrollToFirstResponse)),
                 (KeySequence(KeyChord(.right, [.option, .command])), .action(.scrollToLastResponse)),
                 (KeySequence(KeyChord(.b, [.option, .command])), .action(.scrollToBottom)),
+                // As a question's details, whose context is inside this one.
+                (KeySequence(KeyChord(.d, [.shift, .command])), .action(.toggleMessage)),
                 // Only while the session asks something: otherwise ⇥ is the box's.
                 (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
             ]),

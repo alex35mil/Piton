@@ -315,7 +315,7 @@ struct ConversationListControllerTests {
 
 /// A list view that stacks rows at the controller's heights, with no views: what both platforms' lists do.
 @MainActor
-private final class StackedList: ConversationListView {
+final class StackedList: ConversationListView {
     weak var list: ConversationListController?
     var scrollView: PlatformView? { nil }
     /// The step it rounds its offset to, as a display's pixels; nil keeps it exact.

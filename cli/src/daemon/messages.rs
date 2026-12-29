@@ -11,9 +11,9 @@ use super::{Caller, Daemon, chats::chat_name};
 use crate::{
     chat::{ChatScope, Place},
     messages::{
-        self, Address, Admission, AgentAddress, Batch, Child, ChildFound, ChildItem, ChildKind, ChildSession, Delivery,
-        DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, Moment, NewMessage, ParentFound, Reader,
-        Recipient, Sender,
+        self, Address, AddressRefusal, Admission, AgentAddress, Batch, Child, ChildFound, ChildItem, ChildKind,
+        ChildSession, Delivery, DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, Moment, NewMessage,
+        ParentFound, Reader, Recipient, Sender,
         agents::{AgentEntry, AgentKind, AgentState},
         events::{ChildEvent, Subscribable, Subscriptions},
     },
@@ -271,17 +271,38 @@ impl Daemon {
         }
     }
 
-    /// The agent `agent` names for session `key`'s agent: one of its own project's (`other_project` for anyone else's,
-    /// so messages across projects stay out until they have safeguards of their own), never itself.
+    /// The agent `agent` names for a message from session `key`'s agent: `agent_at`, but not an archived session, whose
+    /// pi can't run again to take it.
     fn agent_of(&self, key: SessionKey, agent: AgentAddress) -> Result<Recipient, MessageRefusal> {
-        let sender = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
-        let project = sender.project.clone();
-        let other = || MessageRefusal::OtherProject { agent: agent.text() };
-        let no_such = || MessageRefusal::NoSuchAgent { agent: agent.text() };
+        let recipient = self.agent_at(key, agent)?;
+        let gone = match agent {
+            AgentAddress::Session { session } => self.records.get(session).is_none_or(|record| archived(&record)),
+            AgentAddress::Project | AgentAddress::Chat { .. } => false,
+        };
+        match gone {
+            true => Err(MessageRefusal::RecipientGone),
+            false => Ok(recipient),
+        }
+    }
+
+    /// The agent `agent` names for session `key`'s agent, to write to it or to read its conversation: one of its own
+    /// project's (`other_project` for anyone else's, so messages across projects stay out until they have safeguards of
+    /// their own), archived or not, never itself.
+    pub(super) fn agent_at(&self, key: SessionKey, agent: AgentAddress) -> Result<Recipient, AddressRefusal> {
+        let failed = |message: String| AddressRefusal::Failed { message };
+        let asking = self
+            .records
+            .get(key)
+            .ok_or_else(|| failed("this session is gone".into()))?;
+        let project = asking.project;
+        let other = || AddressRefusal::OtherProject { agent: agent.text() };
+        let no_such = || AddressRefusal::NoSuchAgent { agent: agent.text() };
         let recipient = match agent {
             AgentAddress::Project => {
                 let scope = ChatScope::Project { source: project };
-                let chat = lock(&self.state).chat_for(&scope, session::now_ms()).map_err(failed)?;
+                let chat = lock(&self.state)
+                    .chat_for(&scope, session::now_ms())
+                    .map_err(|e| failed(e.to_string()))?;
                 Recipient::Chat { chat: chat.id }
             }
             AgentAddress::Chat { chat } => {
@@ -296,9 +317,6 @@ impl Daemon {
                 if record.project != project {
                     return Err(other());
                 }
-                if archived(&record) {
-                    return Err(MessageRefusal::RecipientGone);
-                }
                 // A chat's session is its chat: a rotation never strands the message.
                 match record.owner {
                     Owner::Chat { chat } => Recipient::Chat { chat },
@@ -307,7 +325,7 @@ impl Daemon {
             }
         };
         match self.recipient_of(key) == Some(recipient) {
-            true => Err(MessageRefusal::ToSelf),
+            true => Err(AddressRefusal::ToSelf),
             false => Ok(recipient),
         }
     }
@@ -377,15 +395,31 @@ impl Daemon {
         Ok(agents)
     }
 
-    /// The name a recipient shows as to its sender.
+    /// The name a recipient shows as to its sender; `recipient_gone` for an archived session's.
     fn recipient_name(&self, recipient: Recipient) -> Result<String, MessageRefusal> {
-        match recipient {
-            Recipient::Chat { chat } => Ok(chat_name(&self.chat(chat).map_err(|e| failed(e.to_string()))?.scope)),
+        let gone = match recipient {
+            Recipient::Chat { .. } => false,
+            Recipient::Session { session } => self.records.get(session).is_none_or(|record| archived(&record)),
+        };
+        match gone {
+            true => Err(MessageRefusal::RecipientGone),
+            false => Ok(self.agent_name(recipient)?),
+        }
+    }
+
+    /// The name an agent shows as to another, archived or not.
+    pub(super) fn agent_name(&self, agent: Recipient) -> Result<String, AddressRefusal> {
+        match agent {
+            Recipient::Chat { chat } => {
+                let chat = self
+                    .chat(chat)
+                    .map_err(|e| AddressRefusal::Failed { message: e.to_string() })?;
+                Ok(chat_name(&chat.scope))
+            }
             Recipient::Session { session } => {
-                let record = self.records.get(session).ok_or(MessageRefusal::RecipientGone)?;
-                if archived(&record) {
-                    return Err(MessageRefusal::RecipientGone);
-                }
+                let record = self.records.get(session).ok_or_else(|| AddressRefusal::NoSuchAgent {
+                    agent: AgentAddress::Session { session }.text(),
+                })?;
                 let item = self.current_tracker_items().remove(&session).or(record.item.clone());
                 Ok(session_name(record.title.as_deref(), item.as_ref(), session))
             }

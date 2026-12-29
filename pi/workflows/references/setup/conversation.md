@@ -8,8 +8,7 @@ Before starting, read the [setup configuration contract](../setup.md). When inte
 
 **The snapshot:**
 
-- `/project-setup` supplies a read-only snapshot ([setup context](../setup.md#read-only-setup-context)). Use it directly.
-- For a natural-language request without one, call `inspect_project_setup` before asking anything. It returns the same context, including missing or invalid setup files. Reuse a supplied snapshot rather than inspecting twice.
+- Call `inspect_project_setup` before asking anything. It returns a read-only snapshot ([setup context](../setup.md#read-only-setup-context)), including missing or invalid setup files. Don't inspect twice.
 
 **Using it:**
 

@@ -12,7 +12,8 @@ import {
 import * as fs from "node:fs"
 
 import { chatState, type SessionChannel } from "../__lib/agent.js"
-import { gapText, localTime } from "./stamp.js"
+import { localTime } from "../__lib/time.js"
+import { gapText } from "./stamp.js"
 
 /**
  * The session before this one, looked up once per session at its first prompt. Not earlier: pi starts a new session's

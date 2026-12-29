@@ -169,13 +169,13 @@ struct FloatingPanelTests {
         let modal = open(.session(9), in: actions)
         #expect(!actions.canRun(.stopSession), "stopped already: not the live one behind it")
         actions.perform(.scrollToBottom, on: KeymapContext.conversation.path)
-        #expect(actions.scrollRequest?.session == 9, "a stopped one's conversation is read")
+        #expect(actions.conversationRequest?.session == 9, "a stopped one's conversation is read")
         #expect(actions.sessionMenuTarget == .session(9))
         actions.modals.remove(modal)
 
         _ = open(.session(8), in: actions)
         actions.perform(.scrollToBottom, on: KeymapContext.conversation.path)
-        #expect(actions.scrollRequest?.session == 8)
+        #expect(actions.conversationRequest?.session == 8)
         actions.perform(.stopSession)
         #expect(actions.dialog != nil)
     }
@@ -259,7 +259,7 @@ struct FloatingPanelTests {
                 }
             case .stack(let nodes, _): nodes.flatMap(links)
             case .card(_, _, _, let content): links(in: content)
-            case .text, .inset, .trailing, .box, .scroll, .images, .rule, .bar, .button, .gap: []
+            case .text, .message, .inset, .trailing, .box, .scroll, .images, .rule, .bar, .button, .gap: []
             }
         }
     #endif
