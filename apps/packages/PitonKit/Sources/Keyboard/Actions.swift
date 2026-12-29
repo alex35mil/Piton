@@ -429,6 +429,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     case scrollToLastResponse
     /// The lowest long message of the user's on screen: opens it and its code, or folds them when nothing is folded.
     case toggleMessage
+    /// The text selected in the conversation, into its prompt box as a Markdown quote.
+    case quoteSelection
     /// The keys to the question the session asks, from its prompt box.
     case answerQuestion
     /// The next or previous row; between the lines of a text first.
@@ -528,7 +530,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openGates, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages, .selectImages,
             .sendOrSteer, .sendOrFollowUp, .insertNewline, .editLastQueued, .cancelEdit, .scrollLineUp, .scrollLineDown,
             .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse,
-            .toggleMessage,
+            .toggleMessage, .quoteSelection,
             .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .selectNextQuestionField,
             .selectPreviousQuestionField, .sendQuestion, .refuseQuestion, .goBackInQuestion, .flipQuestionSwitch,
             .toggleQuestionDetails,
@@ -638,6 +640,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .scrollToFirstResponse: "conversation.scroll_to_first_response"
         case .scrollToLastResponse: "conversation.scroll_to_last_response"
         case .toggleMessage: "conversation.toggle_message"
+        case .quoteSelection: "conversation.quote_selection"
         case .answerQuestion: "conversation.answer_question"
         case .selectNextQuestionRow: "question.select_next_row"
         case .selectPreviousQuestionRow: "question.select_previous_row"
@@ -800,6 +803,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .scrollToFirstResponse: "Scroll to First Response"
         case .scrollToLastResponse: "Scroll to Last Response"
         case .toggleMessage: "Unfold or Fold Message"
+        case .quoteSelection: "Quote in Prompt"
         case .answerQuestion: "Answer Question"
         case .selectNextQuestionRow: "Select Next Row"
         case .selectPreviousQuestionRow: "Select Previous Row"
@@ -897,7 +901,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
-            .openSearchResult, .toggleReviewPanel:
+            .openSearchResult, .toggleReviewPanel, .quoteSelection:
             Set(ClientDevice.allCases)
         // The iPhone shows one at a time.
         case .toggleDiffLayout, .focus: [.mac, .ipad]
@@ -949,7 +953,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .toggleDiagramView, .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile, .openFiles, .openChanges, .toggleDiffLayout,
             .scrollFileUp, .scrollFileDown, .showSessionActions, .runSessionAction,
-            .openSearchResult, .toggleReviewPanel, .focus, .reviewPanel:
+            .openSearchResult, .toggleReviewPanel, .quoteSelection, .focus, .reviewPanel:
             []
         }
     }
@@ -1000,7 +1004,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .copyDiagram, .closeFile,
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
-            .openSearchResult, .toggleReviewPanel, .focus, .reviewPanel:
+            .openSearchResult, .toggleReviewPanel, .quoteSelection, .focus, .reviewPanel:
             .none
         }
     }
@@ -1048,7 +1052,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .toggleFileView, .showMoreContext, .showLessContext, .copyFile,
             .openFiles, .openChanges, .toggleDiffLayout, .scrollFileUp, .scrollFileDown, .showSessionActions,
             .runSessionAction, .closeChanges, .scrollChangesUp, .scrollChangesDown, .copyChanges,
-            .openSearchResult, .toggleReviewPanel:
+            .openSearchResult, .toggleReviewPanel, .quoteSelection:
             false
         // Beside the conversation, Esc is whatever has the focus's.
         case .reviewPanel(let action): action == .close

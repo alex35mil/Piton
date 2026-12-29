@@ -33,6 +33,50 @@ pub enum ToolView {
     },
 }
 
+/// A call in words, which a tool whose arguments say little declares as a view of type `words`. Never sent on as a
+/// view: its parts become the call's own input and summary (`tool_call`), which every client already draws.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CallWords {
+    Words {
+        /// What it was about: `button "Save"`.
+        #[serde(default)]
+        about: Option<String>,
+        /// What came of it: "nothing changed".
+        #[serde(default)]
+        outcome: Option<String>,
+    },
+}
+
+impl CallWords {
+    /// The words a result's `details` declares.
+    pub fn of(details: Option<&Value>) -> Option<CallWords> {
+        Self::declared(details?.get("view")?)
+    }
+
+    /// The words a declared view is, when it's them.
+    pub fn declared(view: &Value) -> Option<CallWords> {
+        serde_json::from_value(view.clone()).ok()
+    }
+
+    pub fn about(self) -> Option<String> {
+        let CallWords::Words { about, .. } = self;
+        about
+    }
+
+    pub fn outcome(self) -> Option<String> {
+        let CallWords::Words { outcome, .. } = self;
+        outcome
+    }
+
+    /// Both in one line, for a call that has no place for its outcome.
+    pub fn line(self) -> Option<String> {
+        let CallWords::Words { about, outcome } = self;
+        let parts: Vec<String> = [about, outcome].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+}
+
 /// One review finding. pi's fields are camelCase; the wire's are snake_case.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

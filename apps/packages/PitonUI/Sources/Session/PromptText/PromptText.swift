@@ -83,6 +83,13 @@ private enum PromptTextMeasure {
             height(of: NSAttributedString(string: "x", attributes: style.attributes), width: width, limit: nil)
             + style.lineSpacing
         let limit = one * CGFloat(lines)
+        var text = text
+        // An empty last line has no characters to give it the text's font: on iOS it came out shorter after another empty one.
+        if text.string.hasSuffix("\n") {
+            let filled = NSMutableAttributedString(attributedString: text)
+            filled.append(NSAttributedString(string: "x", attributes: style.attributes))
+            text = filled
+        }
         return ceil(min(max(height(of: text, width: width, limit: limit) + style.lineSpacing, one), limit))
     }
 

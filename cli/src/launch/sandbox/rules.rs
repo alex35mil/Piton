@@ -115,6 +115,10 @@ pub struct Policy {
     pub network: Network,
     /// TCP listening, on every address or none.
     pub listen: Listen,
+    /// The starts of the names its processes may give Mach services of their own, and look up: the browser's only, whose
+    /// processes find each other by one. No other sandbox registers a service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_services: Vec<String>,
     /// The launch's tag: every deny rule carries it as its message, so the kernel's record of a refusal names the
     /// session it came from (`(with message "piton-<tag>")`). Empty: untagged (`piton sandbox show`, tests).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -688,6 +692,13 @@ impl Policy {
                 out.push(Emitted::Plain("(allow appleevent-send)".to_string()));
             }
         }
+        for start in &self.own_services {
+            for operation in ["mach-register", "mach-lookup"] {
+                out.push(Emitted::Plain(format!(
+                    "(allow {operation} (global-name-prefix \"{start}\"))"
+                )));
+            }
+        }
         out
     }
 
@@ -1006,6 +1017,7 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         };
         let d = |p: &str, a| policy.decide(Path::new(p), a);
@@ -1056,6 +1068,7 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         };
         let d = |p: &str, a| policy.decide(Path::new(p), a).allowed;
@@ -1105,6 +1118,7 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         };
         assert!(policy.decide(Path::new("/a/lock-1/x"), Access::Write).allowed);
@@ -1203,6 +1217,7 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         }
     }

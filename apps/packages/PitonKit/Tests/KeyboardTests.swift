@@ -814,6 +814,18 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         ])
 }
 
+/// ⌘' quotes the conversation's selected text, wherever the keys are in it.
+@Test(arguments: ClientDevice.allCases) func commandQuoteQuotes(device: ClientDevice) throws {
+    let keymap = Keymap(file: [], device: device)
+    for path: [KeymapContext] in [
+        [.app, .conversation], [.app, .conversation, .prompt], [.app, .floatingPanel, .conversation],
+        [.app, .search, .conversation], [.app, .conversation, .question],
+    ] {
+        #expect(keymap.resolve(try seq("command+quote"), on: path) == .action(.quoteSelection), "\(path)")
+    }
+    #expect(keymap.resolve(try seq("command+quote"), on: [.app]) == .unbound)
+}
+
 /// Esc in the prompt box cancels editing a queued message, by default; when no message is open, it goes on to the box.
 @Test func escapeCancelsEditingAQueuedMessage() throws {
     let keymap = Keymap(file: [], device: .mac)

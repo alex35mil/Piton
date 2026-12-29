@@ -152,8 +152,8 @@ public final class ActionHandler {
     /// The areas on screen, in the order they came.
     private var areaViews: [AreaView] = []
     @ObservationIgnored private var areaPlaces: [UUID: CGRect] = [:]
-    /// The prompt boxes on screen, for what's typed while nothing that's typed in has the focus.
-    @ObservationIgnored private var boxes: [PromptTyping] = []
+    /// The prompt boxes on screen, for a quote, and for what's typed while nothing that's typed in has the focus.
+    @ObservationIgnored private var boxes: [PromptBoxLink] = []
     /// Scrolls the session list for the keys.
     let sidebar = KeyScroller()
     /// Projects whose stopped sessions the session list shows: the rows ⌥↓ and ⌥↑ move through follow it.
@@ -320,21 +320,52 @@ public final class ActionHandler {
     /// Nothing is asked at `place` any more.
     func noQuestion(at place: QuestionPlace) { if questionFocus.contains(place) { questionFocus.remove(place) } }
 
-    func register(box: PromptTyping) {
+    func register(box: PromptBoxLink) {
         boxes.removeAll { $0 === box }
+        // iOS's never say they're gone (`LinksPromptBox`).
+        #if os(iOS)
+            boxes.removeAll { $0.editor?.isOnScreen != true }
+        #endif
         boxes.append(box)
     }
 
-    func unregister(box: PromptTyping) { boxes.removeAll { $0 === box } }
+    func unregister(box: PromptBoxLink) { boxes.removeAll { $0 === box } }
 
     /// The prompt box that takes what's typed or pasted now, when what has the focus isn't typed in: where the focus is
     /// decides (`KeymapContext.typing`), so an area with typing of its own keeps it.
-    var typingBox: PromptTyping? {
+    var typingBox: PromptBoxLink? {
         guard dispatching, menu == nil, pending == nil else { return nil }
         switch (path.last ?? .app).typing {
         case .prompt: return boxes.last { $0.enabled && isFront($0.modal) }
         case .here, .nowhere: return nil
         }
+    }
+
+    // MARK: Quoting
+
+    /// The prompt box a quote of the conversation in front goes to: the conversation's own, else, for one that's only read, the
+    /// nearest under it, where the user is once what's over it closes. None under the Inspector or the Review Panel, which stay.
+    private var quoteBox: PromptBoxLink? {
+        var screens: [UUID?] = []
+        if floating != nil, let floatingModal { screens.append(floatingModal) }
+        if inspector == nil, !reviewPanelCovers { screens.append(nil) }
+        for modal in screens {
+            if let box = boxes.last(where: { $0.modal == modal && $0.takesQuotes }) { return box }
+        }
+        return nil
+    }
+
+    /// Whether text of the conversation in front can be quoted: nothing is open over it, and there's a box for it.
+    var canQuote: Bool { menu == nil && (screenUncovered || searchInFront != nil) && quoteBox != nil }
+
+    /// Puts `quote` in its prompt box, which gets the keys, and closes what's over that box.
+    func quote(_ quote: Quote) {
+        guard canQuote, let box = quoteBox else { return }
+        closeSearch()
+        if box.modal == nil { closeFloating() }
+        for question in questions where question.place.modal == box.modal { noQuestion(at: question.place) }
+        focus(.prompt, in: box.modal)
+        box.insert(quote)
     }
 
     // MARK: Focus
@@ -994,6 +1025,8 @@ public final class ActionHandler {
         case .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .toggleMessage:
             return (screenUncovered || searchInFront != nil) && conversationInFront != nil
+        // Text of that conversation is selected, and there's a prompt box for it.
+        case .quoteSelection: return TextKitView.focused?.selectionQuoting != nil
         case .openSearchResult: return searchInFront?.selected != nil
         // An Inspector is open, with no modal over it.
         case .closeDiagram, .toggleDiagramView, .closeFile, .toggleFileView, .closeChanges:
@@ -1122,6 +1155,7 @@ public final class ActionHandler {
         case .scrollToFirstResponse: askConversation(.firstResponse)
         case .scrollToLastResponse: askConversation(.lastResponse)
         case .toggleMessage: askConversation(.toggleMessage)
+        case .quoteSelection: TextKitView.focused?.selectionQuoting?()
         case .answerQuestion: if let question = questionInFront { answer(at: question.place) }
         case .selectNextQuestionRow: answering?.press(.move(1))
         case .selectPreviousQuestionRow: answering?.press(.move(-1))

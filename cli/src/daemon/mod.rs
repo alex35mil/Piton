@@ -9,6 +9,7 @@
 mod agent_conversations;
 mod app_runs;
 mod awake;
+mod browser;
 mod chats;
 mod context;
 mod control;
@@ -78,6 +79,7 @@ pub use self::{
 };
 pub use self::{
     app_runs::{AppRunAction, AppRunPlan, AppRunRefusal, AppRunStart, Asks},
+    browser::Getting,
     chats::{ChatEntry, ChatRequestError, ChatState},
     conversation::Conversation,
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
@@ -176,6 +178,8 @@ pub struct Daemon {
     processes: Arc<crate::processes::Registry>,
     /// The projects' apps the sessions run (`app_runs`).
     app_runs: crate::app_runs::AppRuns,
+    /// The browser web pages open in (`browser`).
+    browser: browser::Browser,
     /// Searching every session (`search`): the files there are, and the thread that indexes them.
     search: search::Search,
     /// The chat Find last looked in: its earlier files' messages (`chats/history.rs`).
@@ -283,6 +287,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     let app_settings = crate::apps::SettingsSnapshot::new(&config.paths, &integrations);
     let attachments = crate::session::attachments::Store::new(&config.state_dir());
     let preview_files = crate::previews::Files::new(&config.state_dir());
+    let versions = crate::browser::Versions::new(&config.state_dir());
     let daemon = Arc::new(Daemon {
         config: std::sync::RwLock::new(Arc::new(config)),
         app_settings: Mutex::new(app_settings),
@@ -317,6 +322,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         relay: crate::notifications::relay::client(),
         processes: Arc::default(),
         app_runs: crate::app_runs::AppRuns::default(),
+        browser: browser::Browser::new(versions, crate::browser::release::Source::default()),
         search: search::Search::default(),
         earlier_messages: chats::EarlierMessages::default(),
     });

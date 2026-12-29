@@ -3,11 +3,7 @@
 import * as cp from "node:child_process"
 import * as readline from "node:readline"
 
-import type { Output } from "../app.js"
-
-/** The lines kept, and the longest one. */
-const KEPT = 5000
-const LINE_LIMIT = 1000
+import { AppLines } from "../lines.js"
 
 /** What the tools print about themselves, and the system's own noise in every app. */
 const NOISE = [
@@ -17,10 +13,7 @@ const NOISE = [
     /^objc\[\d+\]: Class \S+ is implemented in both /,
 ]
 
-export class AppOutput {
-    private lines: string[] = []
-    private dropped = 0
-    private read = 0
+export class AppOutput extends AppLines {
     private readonly children: cp.ChildProcess[] = []
 
     /**
@@ -43,16 +36,8 @@ export class AppOutput {
         return `process == ${JSON.stringify(executable)} AND eventType == logEvent AND (${any.join(" OR ")})`
     }
 
-    add(line: string): void {
-        const text = line.trimEnd()
-        if (text === "" || NOISE.some((noise) => noise.test(text))) return
-        this.lines.push(text.length > LINE_LIMIT ? `${text.slice(0, LINE_LIMIT)}…` : text)
-        const over = this.lines.length - KEPT
-        if (over > 0) {
-            this.lines.splice(0, over)
-            this.dropped += over
-            this.read = Math.max(this.read - over, 0)
-        }
+    override add(line: string): void {
+        if (!NOISE.some((noise) => noise.test(line))) super.add(line)
     }
 
     /** Runs `command` and takes the lines it prints, but those `kept` says no to. */
@@ -69,13 +54,6 @@ export class AppOutput {
         child.on("error", (error) => this.add(`piton: can't follow the app's output: ${error.message}`))
         this.children.push(child)
         return child
-    }
-
-    take(which: "new" | "all"): Output {
-        const lines = this.lines.slice(which === "new" ? this.read : 0)
-        const dropped = which === "all" || this.read === 0 ? this.dropped : 0
-        this.read = this.lines.length
-        return { lines, dropped }
     }
 
     end(): void {

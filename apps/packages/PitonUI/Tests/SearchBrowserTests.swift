@@ -251,6 +251,34 @@ struct SearchBrowserTests {
         #expect(requests.filter { $0 == "session.watch" }.count == 1 && !requests.contains("session.unwatch"))
     }
 
+    #if os(macOS)
+        /// What's quoted from the conversation being read goes to the box the user is back at: the floating panel's while it's open
+        /// under the search, else the window's.
+        @Test func aQuoteGoesToTheBoxUnderIt() async throws {
+            try await open()
+            defer { actions.store.stop() }
+            let quote = try #require(Quote([.text("said")]))
+            #expect(!actions.canQuote, "no box under it")
+            let window = LinkedBox()
+            actions.register(box: window.link)
+            actions.quote(quote)
+            #expect(window.text.string == "> said\n\n" && !actions.searchingSessions)
+
+            actions.modals.remove(search.modal)
+            let modal = UUID()
+            let panel = LinkedBox(in: modal)
+            actions.float(.session(8))
+            actions.floatingModal = modal
+            actions.modals.push(modal) {}
+            actions.register(box: panel.link)
+            actions.perform(.searchSessions, on: [.app])
+            self.modal()
+            actions.quote(quote)
+            #expect(panel.text.string == "> said\n\n" && window.text.string == "> said\n\n")
+            #expect(!actions.searchingSessions && actions.floating == .session(8))
+        }
+    #endif
+
     /// Closed and opened again, it's as it was; ↩ shows the result in the window.
     @Test func itComesBackAsItWasLeft() async throws {
         try await open()

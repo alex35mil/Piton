@@ -283,10 +283,12 @@ enum Fixtures {
     /// `app()`, whose search finds `results` with `words`.
     static func searching(_ results: [JSON], words: [String]) -> FixtureData {
         var data = app()
-        data.replies["sessions.search"] = [
-            "results": .array(results), "words": .array(words.map(JSON.string)), "more": false, "reading": false,
-        ]
+        data.replies["sessions.search"] = found(results, words: words)
         return data
+    }
+
+    private static func found(_ results: [JSON], words: [String]) -> JSON {
+        ["results": .array(results), "words": .array(words.map(JSON.string)), "more": false, "reading": false]
     }
 
     /// Messages of `Conversation.finished` in a stopped, a running, and a deleted worker's session, newest first.
@@ -315,6 +317,7 @@ enum Fixtures {
     // MARK: Answers
 
     private static let replies: [String: JSON] = [
+        "sessions.search": found(results, words: ["title", "state"]),
         "models.list": [
             "providers": ["anthropic", "openai"],
             "models": [
@@ -561,8 +564,14 @@ enum Fixtures {
     // MARK: Conversations
 
     enum Conversation {
-        /// `finished`, then a mockup the agent showed, after the tests it ran.
+        /// `finished`, then a mockup the agent tried in its browser and showed.
         static let mockup: [JSON] = {
+            let tried = [
+                inWords("page-1", "open_page", about: #""Cards" at file:///mockups/cards.html (390×844)"#),
+                inWords(
+                    "page-2", "type_in_app", about: #""gate" into textbox "Search themes""#, outcome: "screen changed"),
+                inWords("page-3", "press_in_app", about: #"button "Edit""#, outcome: "nothing changed"),
+            ]
             let show = tool("mockup-1", "show_mockup", ["title": "Settings page"], "The user can open it.")
             guard case .object(var item) = show.item(id: 9, message: 8, status: .finished) else { return finished }
             item["view"] = [
@@ -572,7 +581,8 @@ enum Fixtures {
             item["actions"] = [["type": "showed", "title": "Settings page"]]
             return finished + [
                 LongConversation.user(id: 7, text: "Show me how the settings page could look."),
-                LongConversation.assistant(id: 8, text: "", calls: [show], streaming: false),
+                LongConversation.assistant(id: 8, text: "", calls: tried.map(\.call) + [show], streaming: false),
+            ] + tried.enumerated().map { $1.item(80 + $0) } + [
                 .object(item),
                 LongConversation.assistant(
                     id: 10, text: "Three ways to lay it out. **Cards** reads best on a phone.", calls: [],
@@ -631,6 +641,23 @@ enum Fixtures {
                     status: .running(preview: "Building for debugging...\n[12/40] Compiling Row.swift")),
             ]
         }()
+
+        /// A call its tool put in words, as the core shows it: what it was about, and what came of it.
+        private static func inWords(
+            _ id: String, _ name: String, about: String, outcome: String? = nil
+        ) -> (call: LongConversation.ToolCall, item: @Sendable (Int) -> JSON) {
+            let call = tool(id, name, [:], "")
+            return (
+                call,
+                { number in
+                    let item = call.item(id: number, message: 8, status: .finished)
+                    guard case .object(var fields) = item else { return item }
+                    fields["kind"] = ["type": "other", "input": .string(about)]
+                    fields["summary"] = outcome.map(JSON.string) ?? .null
+                    return .object(fields)
+                }
+            )
+        }
 
         private static func tool(
             _ id: String, _ name: String, _ args: JSON, _ output: String, failed: Bool = false

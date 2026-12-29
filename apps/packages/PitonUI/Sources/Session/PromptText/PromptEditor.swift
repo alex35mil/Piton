@@ -14,4 +14,23 @@ final class PromptEditor {
 
     /// Puts `chip` at the caret, or in place of what's selected.
     func insert(_ chip: PromptChip) { view?.insert([.chip(chip)]) }
+
+    /// Whether its text view is on screen.
+    var isOnScreen: Bool { view?.window != nil }
+
+    /// Puts `block` after the caret, or after what's selected, on lines of its own, with an empty line after it: the caret is on
+    /// the next.
+    func insertBlock(_ block: String) {
+        guard let view else { return }
+        #if os(macOS)
+            let caret = NSMaxRange(view.selectedRange())
+            view.breakUndoCoalescing()
+            view.setSelectedRange(NSRange(location: caret, length: 0))
+        #else
+            let caret = NSMaxRange(view.selectedRange)
+            view.selectedRange = NSRange(location: caret, length: 0)
+        #endif
+        let before = (view.styledText.string as NSString).substring(to: caret)
+        insert((before.isEmpty || before.hasSuffix("\n") ? "" : "\n") + block + "\n\n")
+    }
 }

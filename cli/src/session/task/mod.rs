@@ -5,6 +5,7 @@ mod app_runs;
 mod asking;
 mod attention;
 mod bash_runs;
+mod browser;
 mod clients;
 mod context;
 mod handover;
@@ -749,6 +750,10 @@ impl SessionTask {
             SessionCmd::AppRunPlace { host, logs, reply } => {
                 let _ = reply.send(self.app_run_place(host, logs));
             }
+            SessionCmd::BrowserPlace { browser, folder, reply } => {
+                let _ = reply.send(self.browser_place(&browser, &folder));
+            }
+            SessionCmd::BrowserEnded { tag } => self.browser_ended(&tag),
             SessionCmd::AppRuns(runs) => self.app_runs_changed(runs),
             SessionCmd::Approve { request, reply } => self.approval(request, reply),
             SessionCmd::Save { request, reply } => self.save(request, reply),

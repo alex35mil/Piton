@@ -323,6 +323,7 @@ pub struct Calls {
     tag_prefix: String,
     next: u64,
     next_app_run: u64,
+    next_browser: u64,
     calls: HashMap<String, BashCall>,
     /// Calls that ended, newest last, with their refusals: a rerun is a new call with the same command, and the kernel's
     /// record of the first run's refusals may arrive after it ended.
@@ -340,6 +341,7 @@ impl Calls {
             tag_prefix: session_tag.to_string(),
             next: 0,
             next_app_run: 0,
+            next_browser: 0,
             calls: HashMap::new(),
             ended: std::collections::VecDeque::new(),
         }
@@ -537,8 +539,14 @@ impl Calls {
         format!("{}-a{}", self.tag_prefix, self.next_app_run)
     }
 
+    /// The tag of a new browser's sandbox (`crate::browser`): `<session tag>-b<number>`.
+    pub fn next_browser_tag(&mut self) -> String {
+        self.next_browser += 1;
+        format!("{}-b{}", self.tag_prefix, self.next_browser)
+    }
+
     /// Whose sandbox a tag names: a call's (running or recently ended), a typed command's, a run from pi's process, an
-    /// app run's, or pi's own.
+    /// app run's, a browser's, or pi's own.
     pub fn owner(&self, tag: &str) -> TagOwner {
         if tag == self.tag_prefix {
             return TagOwner::Session;
@@ -554,6 +562,9 @@ impl Calls {
         };
         if own.strip_prefix('a').is_some_and(|n| n.parse::<u64>().is_ok()) {
             return TagOwner::AppRun;
+        }
+        if own.strip_prefix('b').is_some_and(|n| n.parse::<u64>().is_ok()) {
+            return TagOwner::Browser;
         }
         let Ok(number) = own.parse::<u64>() else {
             return TagOwner::Other;
@@ -587,6 +598,8 @@ pub enum TagOwner {
     PiRun,
     /// An app run (`crate::app_runs`).
     AppRun,
+    /// The browser for web pages (`crate::browser`).
+    Browser,
     /// Not this session's.
     Other,
 }
@@ -639,6 +652,11 @@ impl Commands {
             true => Runtime::Host { by: Why::Approval },
             false => Runtime::Session(tagged(&self.policies.session, tag)),
         }
+    }
+
+    /// Where the browser for web pages runs, before what it needs besides: a command's sandbox, tagged `tag`.
+    pub fn browser_runtime(&self, tag: &str) -> Runtime {
+        Runtime::Session(tagged(&self.policies.session, tag))
     }
 
     /// The first decision for `request`. `calls` is the session's running calls.
@@ -1117,6 +1135,7 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         }
     }

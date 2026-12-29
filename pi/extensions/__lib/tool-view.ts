@@ -17,6 +17,18 @@ export interface DeclaredView {
     type: string
 }
 
+/**
+ * A call in words, for a tool whose arguments say little (`{"target": {"ref": "e12"}}`). The core shows them as the call's
+ * argument and summary (`CallWords` in `cli/src/session/tool_view.rs`) and sends no view.
+ */
+export interface CallWords extends DeclaredView {
+    type: "words"
+    /** What it was about: `button "Save"`. */
+    about?: string
+    /** What came of it: `nothing changed`. */
+    outcome?: string
+}
+
 /** A tool result's `details` declaring `view`. */
 export function withView<V extends DeclaredView>(view: V): { view: V } {
     return { view }

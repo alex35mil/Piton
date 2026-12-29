@@ -156,7 +156,7 @@ private struct KeyDispatch: ViewModifier {
             /// on. True when the box can't have it: the key is dropped.
             private func typeInBox(_ event: NSEvent, in window: NSWindow) -> Bool {
                 if let editor = window.firstResponder as? NSTextView, editor.isEditable { return false }
-                guard PromptTyping.types(event), let box = handler?.typingBox else { return false }
+                guard PromptBoxLink.types(event), let box = handler?.typingBox else { return false }
                 return !box.takeFocus()
             }
 

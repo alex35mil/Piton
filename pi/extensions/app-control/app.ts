@@ -1,13 +1,15 @@
 /**
- * The apps an agent has open and controls, whatever they run in: the Simulator today, web pages later. A kind of app is a
+ * The apps an agent has open and controls, whatever they run in: the Simulator, or a browser. A kind of app is a
  * {@link ControlledApp}; the tools (`tools.ts`) and what an action did (`outcome.ts`) know nothing else of it.
  */
 
-import { type Bounds, type ElementTarget, findAgain, type On, type Point } from "./target.js"
+import { type Bounds, center, type ElementTarget, findAgain, type On, type Point } from "./target.js"
 
 /** An element on the screen, with what's not part of naming it. */
 export interface ShownElement {
     target: ElementTarget
+    /** Its part that's on the screen, in the screen's points; none while it's scrolled out of it. */
+    visible: Bounds | undefined
     focused: boolean
     selected: boolean
     enabled: boolean
@@ -19,6 +21,8 @@ export type Listing = { kind: "listed"; elements: ShownElement[] } | { kind: "un
 /** What's on the screen, and its size in the app's points. */
 export interface Shown {
     screen: { width: number; height: number }
+    /** Where the screen's top left corner is in what targets are measured in: a page's scroll, 0, 0 in the Simulator. */
+    origin: Point
     listing: Listing
 }
 
@@ -121,21 +125,21 @@ export class OpenApp {
                     `${pointed.ref} can't be told from others like it, since they moved: look again with view_app`,
                 )
             case "found": {
-                const at = visibleCenter(found.element.bounds, now.screen)
-                if (!at) throw new Error(`${pointed.ref} is off the screen: scroll to it first`)
-                return { at, element: found.element }
+                const shown = now.listing.elements.find((element) => element.target === found.element)
+                if (!shown?.visible) throw new Error(`${pointed.ref} is off the screen: scroll to it first`)
+                return { at: center(shown.visible), element: found.element }
             }
         }
     }
 }
 
-/** The middle of the part of `bounds` that's on the screen. */
-export function visibleCenter(bounds: Bounds, screen: { width: number; height: number }): Point | undefined {
+/** The part of `bounds` that's on the screen. */
+export function visiblePart(bounds: Bounds, screen: Shown["screen"]): Bounds | undefined {
     const left = Math.max(bounds.x, 0)
     const top = Math.max(bounds.y, 0)
     const right = Math.min(bounds.x + bounds.width, screen.width)
     const bottom = Math.min(bounds.y + bounds.height, screen.height)
-    return right > left && bottom > top ? { x: (left + right) / 2, y: (top + bottom) / 2 } : undefined
+    return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : undefined
 }
 
 /** The session's open apps, by name. */
@@ -169,9 +173,10 @@ export class OpenApps {
         await open.inTurn(() => open.app.close())
     }
 
-    /** Forgets every app, as what they ran in is gone, and why. */
-    clear(why: string): void {
-        if (this.apps.size > 0) this.none = `: ${why}. Open it again`
-        this.apps.clear()
+    /** Forgets every app, or the one called `name`, as what it ran in is gone, and why. */
+    clear(why: string, name?: string): void {
+        const gone = name === undefined ? [...this.apps.keys()] : [name].filter((name) => this.apps.has(name))
+        if (gone.length > 0) this.none = `: ${why}. Open it again`
+        for (const name of gone) this.apps.delete(name)
     }
 }

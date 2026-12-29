@@ -125,6 +125,7 @@
     "conversation.scroll_to_first_response",
     "conversation.scroll_to_last_response",
     "conversation.toggle_message",
+    "conversation.quote_selection",
     "conversation.answer_question",
     "question.select_next_row",
     "question.select_previous_row",
@@ -553,6 +554,10 @@
     "conversation.toggle_message": {
       "context": "conversation",
       "description": "Opens the lowest long message of yours on screen and its code, or folds them."
+    },
+    "conversation.quote_selection": {
+      "context": "conversation",
+      "description": "Quotes the text selected in the conversation in the prompt box."
     },
     "conversation.answer_question": {
       "context": "conversation",

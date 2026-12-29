@@ -543,6 +543,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Opens the lowest long message of yours on screen and its code, or folds them.",
     ),
     (
+        "conversation.quote_selection",
+        "Quotes the text selected in the conversation in the prompt box.",
+    ),
+    (
         "conversation.answer_question",
         "Moves the keys from the prompt box to the question the session asks.",
     ),

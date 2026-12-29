@@ -2,7 +2,7 @@
 //! sandbox may connect to this one socket (a built-in allow in every launch's policy) and never to the control socket.
 //!
 //! One request per connection, one JSON line each way, except `run`, which streams the command's output as
-//! lines before its last one. The server is only a transport: it reads the connecting process ([`Peer`]), parses the
+//! lines before its last one, `lifts`, and `browser_open`, whose connection then carries DevTools' messages. The server is only a transport: it reads the connecting process ([`Peer`]), parses the
 //! [`Envelope`], accepts its token for that process, authorizes the request for its caller, and dispatches to the
 //! request's own handler (`facts.rs`, `write.rs`, `run.rs`, the daemon's launch). The contract is `channel.rs`.
 
@@ -70,7 +70,7 @@ pub async fn serve(daemon: Arc<Daemon>, listener: UnixListener) {
 }
 
 pub type Writer = tokio::net::unix::OwnedWriteHalf;
-type Lines = tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>;
+pub(super) type Lines = tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>;
 
 async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     let peer = Peer::of(&stream);
@@ -115,6 +115,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         Authorized::SandboxLimits { session } => {
             send(&mut write, &super::sandbox_limits::answer(&daemon, session)).await;
         }
+        Authorized::BrowserOpen { session } => super::browser::serve(&daemon, session, &mut write, &mut lines).await,
         Authorized::Protected { session, request } => {
             // The agent's tool call holds the connection while the user decides; when it's aborted, the connection
             // closes and the wait ends, which the session sees (its reply channel closes) and settles.
@@ -521,7 +522,7 @@ pub async fn send(write: &mut Writer, response: &impl Serialize) -> bool {
 }
 
 /// Resolves when the client closes its side (or sends more, which this protocol doesn't allow).
-async fn closed(lines: &mut Lines) {
+pub(super) async fn closed(lines: &mut Lines) {
     let _ = lines.next_line().await;
 }
 
