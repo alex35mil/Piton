@@ -430,11 +430,13 @@ defaults:
   the lowest long message of yours on screen with its code, or folds them when nothing is folded), and `answer_question`
   (⇥: moves the keys to the question the session asks).
 - **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
-  (⇥ and ⇧⇥: out of a text of several lines too), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),
+  (⇥ and ⇧⇥: out of a text of several lines too), `send` (⌘↩: sends a form from any of its fields), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),
   `flip_switch` (R: a switch, such as Sandbox or Host, from any row), `toggle_details` (D, or ⇧⌘D, which works in a text too: unfolds the lists), and
   `scroll_up` and `scroll_down` (⇧↑ and ⇧↓, or Page Up and Page Down). In a question's text, what sends and what breaks
-  the line are the prompt box's shortcuts (`prompt.send_or_steer` and `prompt.insert_newline`).
-- **`question_rows.`:** `choose` (↩: sends a form, or chooses the selected answer), `toggle` (Space: ticks a box, flips a switch,
+  the line are the prompt box's shortcuts (`prompt.send_or_steer` and `prompt.insert_newline`); in a form with a field that
+  opens a list, the first goes to the next field instead.
+- **`question_rows.`:** `choose` (↩: sends a form, or chooses the selected answer; in a form with a field that opens a list,
+  it opens, ticks, or flips the selected field, and only `question.send` sends), `toggle` (Space: ticks a box, flips a switch,
   opens a list), `step_in` and `step_out` (→ and ←: into a row's list and back, or a switch's options), and `choose_1` to
   `choose_9` (1 to 9: the answer with that number).
 - **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's

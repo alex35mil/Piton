@@ -437,6 +437,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     /// The next or previous row, out of a text too.
     case selectNextQuestionField
     case selectPreviousQuestionField
+    /// Sends a form from any of its fields, one that opens a step included.
+    case sendQuestion
     /// The answer that says no: Deny, Skip, Dismiss.
     case refuseQuestion
     /// Back a step.
@@ -448,7 +450,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     /// What the question says, up or down.
     case scrollQuestionUp
     case scrollQuestionDown
-    /// Sends a form, or chooses the selected answer.
+    /// Sends a form, or chooses the selected answer; in a form with a field that opens a step, chooses the field.
     case chooseQuestionRow
     /// Ticks the selected box, flips its switch, or opens its list.
     case toggleQuestionRow
@@ -528,7 +530,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .scrollLinesUp, .scrollLinesDown, .scrollToBottom, .scrollToFirstResponse, .scrollToLastResponse,
             .toggleMessage,
             .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .selectNextQuestionField,
-            .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion, .flipQuestionSwitch,
+            .selectPreviousQuestionField, .sendQuestion, .refuseQuestion, .goBackInQuestion, .flipQuestionSwitch,
             .toggleQuestionDetails,
             .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow, .toggleQuestionRow, .stepIntoQuestionRow,
             .stepOutOfQuestionRow, .chooseQuestionRow1, .chooseQuestionRow2, .chooseQuestionRow3, .chooseQuestionRow4,
@@ -641,6 +643,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .selectPreviousQuestionRow: "question.select_previous_row"
         case .selectNextQuestionField: "question.select_next_field"
         case .selectPreviousQuestionField: "question.select_previous_field"
+        case .sendQuestion: "question.send"
         case .refuseQuestion: "question.refuse"
         case .goBackInQuestion: "question.go_back"
         case .flipQuestionSwitch: "question.flip_switch"
@@ -802,6 +805,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .selectPreviousQuestionRow: "Select Previous Row"
         case .selectNextQuestionField: "Select Next Field"
         case .selectPreviousQuestionField: "Select Previous Field"
+        case .sendQuestion: "Send Answer"
         case .refuseQuestion: "Deny or Skip"
         case .chooseQuestionRow: "Send or Choose"
         case .toggleQuestionRow: "Toggle or Open"
@@ -879,7 +883,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .copyItemBoardLink, .openTrackerPromptInNewWorker, .selectNextTab, .selectPreviousTab, .openPromptInWorker,
             .runCommand,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
-            .selectImages,
+            .selectImages, .sendQuestion,
             .sendOrSteer, .sendOrFollowUp, .editLastQueued, .cancelEdit,
             .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
             .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
@@ -931,7 +935,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .selectPreviousTab, .openPromptInWorker, .runCommand, .openGates, .openModels, .changeModel,
             .changeThinking,
             .changeCheckout, .changeRuntime, .attachImages,
-            .selectImages,
+            .selectImages, .sendQuestion,
             .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
             .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
             .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
@@ -981,7 +985,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
             .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
-            .selectImages,
+            .selectImages, .sendQuestion,
             .insertNewline, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow,
             .selectNextQuestionField, .selectPreviousQuestionField, .refuseQuestion, .goBackInQuestion,
             .flipQuestionSwitch, .toggleQuestionDetails, .scrollQuestionUp, .scrollQuestionDown, .chooseQuestionRow,
@@ -1037,7 +1041,7 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .flipQuestionSwitch, .chooseQuestionRow, .toggleQuestionRow, .stepIntoQuestionRow, .stepOutOfQuestionRow,
             .toggleQuestionDetails, .chooseQuestionRow1, .chooseQuestionRow2, .chooseQuestionRow3, .chooseQuestionRow4,
             .chooseQuestionRow5, .chooseQuestionRow6, .chooseQuestionRow7, .chooseQuestionRow8, .chooseQuestionRow9,
-            .changeRuntime, .attachImages, .selectImages, .sendOrSteer,
+            .changeRuntime, .attachImages, .selectImages, .sendQuestion, .sendOrSteer,
             .sendOrFollowUp, .scrollLineUp, .scrollLineDown, .scrollLinesUp, .scrollLinesDown, .scrollToBottom,
             .scrollToFirstResponse, .scrollToLastResponse, .toggleMessage, .closeDiagram, .toggleDiagramView,
             .copyDiagram, .closeFile,

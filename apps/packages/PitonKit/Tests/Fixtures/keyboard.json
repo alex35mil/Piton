@@ -130,6 +130,7 @@
     "question.select_previous_row",
     "question.select_next_field",
     "question.select_previous_field",
+    "question.send",
     "question.refuse",
     "question.go_back",
     "question.flip_switch",
@@ -573,6 +574,10 @@
       "context": "question",
       "description": "Selects the question's previous field or answer, out of a text of several lines too."
     },
+    "question.send": {
+      "context": "question",
+      "description": "Sends the question's form from any of its fields."
+    },
     "question.refuse": {
       "context": "question",
       "description": "Gives the question's answer that says no: Deny, Skip, or Dismiss."
@@ -599,7 +604,7 @@
     },
     "question_rows.choose": {
       "context": "question_rows",
-      "description": "Sends the question's form, or chooses the selected answer."
+      "description": "Sends the question's form, or chooses the selected answer. In a form with a field that opens a list, chooses the selected field."
     },
     "question_rows.toggle": {
       "context": "question_rows",
