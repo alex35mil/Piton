@@ -28,7 +28,9 @@ pub use self::{
     stage::ShownStage,
     state::{Change, INTENT_HOLDS_MS, ItemRead, Keeping, Kept, KeptItem, Lifecycle, Source, TrackerItemStatus, keep},
     tracker_item::{TrackerItem, TrackerItemId, TrackerItemView},
-    work::{ChildRecord, ParentKind, ParentRecord, RecordedPullRequest, SessionTrackerItem, WorkBase, WorkRecord},
+    work::{
+        ChildRecord, LocalWork, ParentKind, ParentRecord, RecordedPullRequest, SessionTrackerItem, WorkBase, WorkRecord,
+    },
     workflow_entity::{
         ChildView, FoundPart, OwnerView, ParentView, Part, PartsRead, PullRequestFacts, PullRequestView, Repository,
         WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape,

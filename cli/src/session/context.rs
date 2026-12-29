@@ -141,7 +141,7 @@ pub struct WorkItem {
     pub status: Option<String>,
     /// Where the agent's work on it stands, for a workflow entity ([`Parts::context`] fills it).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub phase: Option<ShownStage>,
+    pub stage: Option<ShownStage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -312,7 +312,16 @@ pub enum Fnox {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
     pub role: crate::tracker::ListedRole,
+    pub during: During,
     pub message: String,
+}
+
+/// What failed: reading the role, or writing a Status to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum During {
+    Read,
+    Write,
 }
 
 /// The facts the daemon reads off the session task (Git, the workflow's records, the tracker and forge) and hands it.
@@ -342,7 +351,7 @@ impl Parts {
     pub fn context(&self) -> SessionContext {
         let mut work = self.facts.work.clone();
         if let Some(current) = work.as_mut().and_then(|work| work.current.as_mut()) {
-            current.item.phase = self.facts.stage.as_ref().and_then(|stage| stage.shown(self.status));
+            current.item.stage = self.facts.stage.as_ref().and_then(|stage| stage.shown(self.status));
         }
         SessionContext {
             work,
@@ -374,7 +383,7 @@ mod tests {
                                 title: "T".into(),
                                 url: None,
                                 status: None,
-                                phase: None,
+                                stage: None,
                             },
                             plan: None,
                             pull_request: None,
@@ -389,7 +398,7 @@ mod tests {
                 status: Some(status),
                 ..Parts::default()
             };
-            parts.context().work.unwrap().current.unwrap().item.phase
+            parts.context().work.unwrap().current.unwrap().item.stage
         };
         assert_eq!(
             shown(Some(Stage::Shipped), SessionStatus::Idle),

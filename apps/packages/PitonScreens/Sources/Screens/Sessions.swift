@@ -76,7 +76,10 @@ private func session(
 let sessionScreens: [Screen] = [
     list("list", "Sessions in every state, and the chats"),
     list("empty", "No session yet", data: Fixtures.nothing),
-    list("phases", "Every Phase, running and stopped, and what keeps its own word", data: Fixtures.phases),
+    list("stages", "Every stage, running and stopped, and what keeps its own word", data: Fixtures.stages),
+    list("epics", "Epics' chats with their stage, over their groups", data: Fixtures.epics),
+    list("stages-long-labels", "The longest status label on every card", data: Fixtures.longLabels.stages),
+    list("epics-long-labels", "The longest status label on Epics' chats", data: Fixtures.longLabels.epics),
     session("idle", "A finished turn: Markdown, code, a table, tools", Fixtures.Session.idle),
     session("working", "A tool running, and a queued message", Fixtures.Session.working),
     session(

@@ -56,7 +56,7 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         public let history: WorkHistory?
     }
 
-    /// The current item: its Status and Phase, plan, inline PR, and a parent's children.
+    /// The current item: its Status and stage, plan, inline PR, and a parent's children.
     public struct CurrentItem: Decodable, Sendable, Hashable {
         public let item: WorkItem
         public let plan: String?
@@ -167,8 +167,8 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         public let title: String
         public let url: String?
         public let status: String?
-        /// The state of the agent's work on it; nil when it's no workflow entity, or canceled.
-        public let phase: WorkPhase?
+        /// Where the agent's work on it stands; nil when it's no workflow entity, or canceled.
+        public let stage: WorkStage?
     }
 
     public struct PullRequest: Decodable, Sendable, Hashable, Identifiable {
@@ -402,6 +402,12 @@ public struct SessionContext: Decodable, Sendable, Hashable {
     public struct Problem: Decodable, Sendable, Hashable {
         /// `tracker` or `forge`.
         public let role: String
+        public let during: During
         public let message: String
+
+        /// What failed: reading it, or writing the work's Status to it.
+        public enum During: String, Decodable, Sendable {
+            case read, write
+        }
     }
 }

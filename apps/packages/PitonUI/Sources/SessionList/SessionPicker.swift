@@ -35,10 +35,14 @@ struct SessionPicker: View {
     @MainActor
     private static func item(_ row: Switchable, handler: ActionHandler) -> PickerItem {
         let project = row.project.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let labels = handler.store.statusLabels
         switch row {
         case .chat(let chat):
             let reference: String? = if case .parent(_, let item) = chat.scope { item.reference } else { nil }
-            let status: [PickerAccessory] = chat.live.map { [.badge($0.status.label, tone($0.status))] } ?? []
+            let status: [PickerAccessory] =
+                chat.live.map { live in
+                    [.badge(chat.session.map(labels.word) ?? labels.word(live.status), tone(live.status))]
+                } ?? []
             return PickerItem(
                 id: row.id, title: chat.name, subtitle: subtitle(project ?? "app", reference, row.flag),
                 subtitleIsProse: row.flag?.summary != nil,
@@ -46,9 +50,9 @@ struct SessionPicker: View {
                 keywords: [project, reference].compactMap { $0 } + words(row.flag),
                 actions: actions(.chat(chat.chat), show: "Show", handler: handler))
         case .session(let session, let live):
-            return item(row, session, project, .badge(session.stateLabel, tone(live.status)), handler: handler)
+            return item(row, session, project, .badge(labels.word(session), tone(live.status)), handler: handler)
         case .flagged(let session):
-            return item(row, session, project, .badge(session.stateLabel, .quiet), handler: handler)
+            return item(row, session, project, .badge(labels.word(session), .quiet), handler: handler)
         case .draft(let draft, _):
             let prompt = NewPrompt(draft: draft)
             let reference = prompt?.session.item?.reference

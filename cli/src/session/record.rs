@@ -230,10 +230,11 @@ pub struct SessionEntry {
     pub item: Option<TrackerItem>,
     #[serde(flatten)]
     pub state: ListedState,
-    /// Where the agent's work stands, for a session on a workflow entity: the card's word, in place of its status. Absent
-    /// for a chat's session, a thread, one with no entity, canceled work, and finished work while the agent runs.
+    /// Where the agent's work stands: the word a session shows, in place of its status. Absent for a thread, a chat's
+    /// session but an Epic's or a parent Task's, one with no entity (but a new session for an item, which is starting),
+    /// canceled work, and finished work while the agent runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub phase: Option<crate::relations::ShownStage>,
+    pub stage: Option<crate::relations::ShownStage>,
     /// The model and thinking level a first run launches with, until it launched (a live session's are its view's);
     /// absent when nothing was chosen (pi's defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -359,7 +360,7 @@ impl SessionEntry {
             updated_at: record.updated_at,
             message_at: record.message_at,
             // The daemon's to know: `daemon/route.rs` fills them.
-            phase: None,
+            stage: None,
             messages_waiting: 0,
             unread: false,
             flag: None,

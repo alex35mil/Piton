@@ -8,10 +8,10 @@ use std::path::Path;
 use super::chats::ParentRecorded;
 use crate::{
     relations::{
-        FoundPart, Kept, ParentKind, ParentRecord, PullRequestFacts, PullRequestView, RelationError, Repository,
-        SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase,
-        WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef,
-        WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        FoundPart, Kept, LocalWork, ParentKind, ParentRecord, PullRequestFacts, PullRequestView, RelationError,
+        Repository, SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView,
+        WorkBase, WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner,
+        WorkflowEntityRef, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
     },
     session::{
         SessionKey,
@@ -164,6 +164,11 @@ impl super::Daemon {
     /// What the relations say about `item` in `source`, for its session's widgets.
     pub(super) fn work(&self, source: &Path, item: &TrackerItemId) -> Option<WorkRecord> {
         logged(source, "work", lock(&self.state).work(source, item))
+    }
+
+    /// The local Task `session` works on.
+    pub(super) fn session_local_work(&self, source: &Path, session: SessionKey) -> Option<LocalWork> {
+        logged(source, "local work", lock(&self.state).session_local_work(session))
     }
 
     /// The items `session` took up, in order, with what its Work widget's History shows.

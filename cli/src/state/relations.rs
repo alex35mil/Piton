@@ -13,12 +13,12 @@ use serde::{Deserialize, Serialize};
 use super::{StateError, db::State, sqlite};
 use crate::{
     relations::{
-        Change, ChildRecord, ChildView, Finish, FoundPart, ItemRead, Keeping, Kept, KeptItem, Lifecycle, OwnerView,
-        ParentKind, ParentRecord, ParentView, Part, PartsRead, Publication, PullRequestFacts, PullRequestView,
-        RecordedPullRequest, RelationError, RelationRefusal, Repository, Seen, SessionTrackerItem, Source, TrackerItem,
-        TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase, WorkRecord, WorkflowEntityFacts,
-        WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState,
-        WorkflowEntitySummary, WorkflowEntityView, WorkflowState, keep,
+        Change, ChildRecord, ChildView, Finish, FoundPart, ItemRead, Keeping, Kept, KeptItem, Lifecycle, LocalWork,
+        OwnerView, ParentKind, ParentRecord, ParentView, Part, PartsRead, Publication, PullRequestFacts,
+        PullRequestView, RecordedPullRequest, RelationError, RelationRefusal, Repository, Seen, SessionTrackerItem,
+        Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase, WorkRecord,
+        WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape,
+        WorkflowEntityState, WorkflowEntitySummary, WorkflowEntityView, WorkflowState, keep,
         stage::{Stage, StageEvent},
         workflow_entity::BranchRelation,
     },
@@ -938,6 +938,23 @@ impl State {
             )
             .into()),
         }
+    }
+
+    /// The local Task `session` works on, for its Work widget; none when its entity has a tracker item, or it has none.
+    pub fn session_local_work(&self, session: SessionKey) -> Result<Option<LocalWork>> {
+        let tx = self.transaction()?;
+        let Some(row) = tx.session_entity(session)? else {
+            return Ok(None);
+        };
+        let Some(title) = row.title else { return Ok(None) };
+        let pull_requests = tx.pull_request_views(row.id)?.into_iter().map(recorded).collect();
+        Ok(Some(LocalWork {
+            title,
+            work: WorkRecord {
+                pull_requests,
+                ..WorkRecord::default()
+            },
+        }))
     }
 
     /// The stage of the entity each session works on, for the session list.
@@ -3104,6 +3121,11 @@ mod tests {
             ..local
         };
         state.start_workflow_entity(source, &again, 2, 200).unwrap();
+        state
+            .record_pull_request(source, Path::new("tasks/local"), &pull(8, None), 210)
+            .unwrap();
+        let local = state.session_local_work(2).unwrap().unwrap();
+        assert_eq!((local.title.as_str(), local.work.pull_requests[0].number), ("Local", 8));
         assert_eq!(
             state.session_stages().unwrap(),
             [(1, Stage::Implementing), (2, Stage::Implementing)].into(),
@@ -3115,6 +3137,11 @@ mod tests {
             state.session_stage(2).unwrap().unwrap().0,
             Stage::Planning,
             "the newest"
+        );
+        assert_eq!(
+            state.session_local_work(2).unwrap(),
+            None,
+            "a tracked one is the item's"
         );
         let status = |state: &State| state.item_status(source, &id(41)).unwrap();
         let lifecycle = |lifecycle| Some(TrackerItemStatus::Lifecycle { lifecycle });

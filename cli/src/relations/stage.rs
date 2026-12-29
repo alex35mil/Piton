@@ -150,10 +150,12 @@ impl Stage {
     }
 }
 
-/// A stage as the user sees it.
+/// What the user sees of a session's work: its stage, or that it's on its way to one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShownStage {
+    /// A new session for a tracker item, in its first run, before its workflow started. Never an entity's stage.
+    Starting,
     Planning,
     Implementing,
     /// The result is reported, not shipped yet.

@@ -4264,7 +4264,7 @@ mod tests {
                 None,
             )
             .map(|entry| SessionEntry {
-                phase: Some(crate::relations::ShownStage::Ready),
+                stage: Some(crate::relations::ShownStage::Ready),
                 ..entry
             });
             let failed_resume = SessionEntry::of(
@@ -4465,7 +4465,7 @@ mod tests {
                                 title: "Add a context panel".into(),
                                 url: Some("https://github.com/me/app/issues/514".into()),
                                 status: Some("In Progress".into()),
-                                phase: Some(crate::relations::ShownStage::Implementing),
+                                stage: Some(crate::relations::ShownStage::Implementing),
                             },
                             plan: Some("https://github.com/me/app/issues/514#issuecomment-1".into()),
                             pull_request: None,
@@ -4649,6 +4649,7 @@ mod tests {
                     },
                     checked_at: Some(1_793_350_060_000),
                     problems: vec![Problem {
+                        during: crate::session::context::During::Read,
                         role: crate::tracker::ListedRole::Forge,
                         message: "timed out".into(),
                     }],
@@ -5306,6 +5307,9 @@ mod tests {
                     },
                     settings_sections: crate::apps::settings_sections(crate::config::Device::Mac),
                     session_flags: kinds.offered(),
+                    status_labels: crate::session::status_labels::StatusLabels::new(
+                        toml::from_str("ready = \"Your turn\"").unwrap(),
+                    ),
                     // Every block field, a sequence written in another spelling (read back canonically), and `false`.
                     keyboard_shortcuts: toml::from_str::<crate::config::model_client_file_for_tests::ClientFile>(
                         "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\

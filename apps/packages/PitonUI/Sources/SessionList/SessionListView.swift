@@ -528,10 +528,11 @@ struct StoppedToggle: View {
 
 struct StatusDot: View {
     @Environment(\.theme) private var theme
+    @Environment(\.statusLabels) private var labels
     let state: SessionState
 
     var body: some View {
-        PitonStatusDot(color: theme.state(state), label: state.label)
+        PitonStatusDot(color: theme.state(state), label: labels.word(state))
     }
 }
 

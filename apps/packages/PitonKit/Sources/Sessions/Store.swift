@@ -1562,6 +1562,8 @@ public final class Store {
 
     /// The kinds of flags a session can have, in the order they're offered; none until the host's state is here.
     public var flagKinds: [SessionFlagKind] { daemon?.sessionFlags ?? [] }
+    /// The word each session status shows.
+    public var statusLabels: StatusLabels { daemon?.statusLabels ?? .builtIn }
 
     /// Flags a session with the kind of that key, or changes its flag: it stays until it's cleared. An empty note is none.
     public func flag(_ session: SessionKey, kind: String, note: String) async throws {

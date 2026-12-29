@@ -9,12 +9,13 @@ import SwiftUI
 struct WorkWidget: View {
     let work: SessionContext.Work
     let checkedAt: UInt64?
-    /// Failed tracker or forge reads: the live facts shown are the last good ones. A warning mark in the header says so.
+    /// Failed tracker or forge reads (the live facts shown are the last good ones), and a Status that couldn't be written. A warning mark in the header says so.
     let problems: [SessionContext.Problem]
     @Binding var extended: Bool
     /// Whether extending shows more (`SessionWidget.extends(in:)`): the header's switch shows only then.
     let extends: Bool
     @Environment(\.theme) private var theme
+    @Environment(\.statusLabels) private var labels
 
     var body: some View {
         PitonWidget(
@@ -60,9 +61,9 @@ struct WorkWidget: View {
         ) {
             if let status = current.item.status { PitonChip(status, role: .accent) }
         }
-        if let phase = current.item.phase {
+        if let stage = current.item.stage {
             PitonWidgetDivider()
-            PitonWidgetRow("Phase", symbol: .work(.phase)) { PitonChip(phase.label) }
+            PitonWidgetRow("Stage", symbol: .work(.stage)) { PitonChip(labels.word(stage)) }
         }
         if extended, let plan = current.plan {
             PitonWidgetDivider()
@@ -106,7 +107,7 @@ struct WorkWidget: View {
         }
     }
 
-    /// What failed, said for a tooltip: each role's message, and that what's shown is the last good read.
+    /// What failed, said for a tooltip: each role's message, and, when a read did, that what's shown is the last good one.
     private var problem: String? {
         guard !problems.isEmpty else { return nil }
         let lines = problems.map { problem in
@@ -116,9 +117,14 @@ struct WorkWidget: View {
                 case "forge": "The forge"
                 default: problem.role
                 }
-            return "\(role) couldn't be read: \(problem.message)"
+            return switch problem.during {
+            case .read: "\(role) couldn't be read: \(problem.message)"
+            case .write: "\(role) doesn't have the new Status yet: \(problem.message)"
+            }
         }
-        return (lines + ["Status and pull requests are as of the last read that worked."]).joined(separator: "\n")
+        let unread = problems.contains { $0.during == .read }
+        return (lines + (unread ? ["Status and pull requests are as of the last read that worked."] : []))
+            .joined(separator: "\n")
     }
 
     private func date(_ ms: UInt64) -> Date {

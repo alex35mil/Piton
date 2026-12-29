@@ -712,6 +712,8 @@ pub struct DaemonState {
     pub keyboard_shortcuts: Vec<crate::config::KeymapBlock>,
     /// The kinds of flags a session can have, in the order the user is offered them.
     pub session_flags: Vec<crate::session::flag::OfferedKind>,
+    /// The word each session status shows.
+    pub status_labels: crate::session::status_labels::StatusLabels,
     /// The theme this device draws with (or why its selection can't be used), and every theme for the selects.
     pub theme: crate::apps::ThemeState,
     /// Why the global files' latest version can't be used (the settings are the last good values).

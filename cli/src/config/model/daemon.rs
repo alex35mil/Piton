@@ -45,6 +45,8 @@ pub struct DaemonConfig {
     pub verbs: crate::session::runs::Verbs,
     /// The kinds of flags a session can have (`[sessions.flags]`), in order (`flag_order`).
     pub flags: crate::session::flag::FlagKinds,
+    /// The words sessions show for their status (`[sessions.status_labels]`).
+    pub status_labels: crate::session::status_labels::StatusLabels,
     /// Whether notifications are pushed, and through which relay (`[notifications.push]`).
     pub push: crate::notifications::PushDelivery,
     /// How long one is held while the user seems to be at its session.
@@ -293,6 +295,7 @@ impl DaemonConfig {
             ),
             flags: crate::session::flag::FlagKinds::new(host.sessions.flags)
                 .ordered(&host.sessions.flag_order.unwrap_or_default()),
+            status_labels: crate::session::status_labels::StatusLabels::new(host.sessions.status_labels),
             paths,
         }
     }

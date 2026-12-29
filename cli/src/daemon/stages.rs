@@ -12,7 +12,7 @@ use crate::{
         RelationError, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState, WorkflowEntityView,
         stage::{ReadyContent, Stage, StageEvent},
     },
-    session::{SessionKey, SessionStatus},
+    session::{ListedState, Record, SessionKey, SessionStatus},
 };
 
 /// When a session's checkout is compared with what was reported as ready.
@@ -59,9 +59,20 @@ impl Daemon {
     /// Session `key` went to `status`: when its run ended, what it did to the work decides whether it's still ready.
     pub(super) fn stage_status(self: &Arc<Self>, key: SessionKey, status: SessionStatus) {
         match status {
-            SessionStatus::Idle | SessionStatus::Stopping => self.compare_ready(key, Compared::Settled),
+            SessionStatus::Idle | SessionStatus::Stopping => {
+                lock(&self.first_runs).remove(&key);
+                self.compare_ready(key, Compared::Settled)
+            }
             SessionStatus::Working | SessionStatus::NeedsInput => {}
         }
+    }
+
+    /// Whether a listed session with no workflow entity is on its way to one: it's for a tracker item, and its first run is
+    /// going on. Later runs, and one that asks the user, show the session's own status.
+    pub(super) fn starting(&self, record: &Record, state: &ListedState) -> bool {
+        record.item.is_some()
+            && state.status() == Some(SessionStatus::Working)
+            && lock(&self.first_runs).contains(&record.key)
     }
 
     /// Compares session `key`'s checkout with what its entity reported as ready, off the async runtime. Only that is read.

@@ -42,6 +42,13 @@ pub struct WorkRecord {
     pub children: Vec<ChildRecord>,
 }
 
+/// A local Task a session works on: it has no tracker item, so its title names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalWork {
+    pub title: String,
+    pub work: WorkRecord,
+}
+
 /// One of a parent's children, for its Work: its item with its kept state, how far it is, and its latest pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildRecord {

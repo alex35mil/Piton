@@ -1,7 +1,7 @@
 import PitonKit
 import SwiftUI
 
-/// A session in the session list, as a tile: in its normal form where it runs and its state (its work's Phase, with the
+/// A session in the session list, as a tile: in its normal form where it runs and its state (its work's stage, with the
 /// dot and color saying whether the agent runs), its title, then its item,
 /// runtime, and clients, with the draft mark and last activity on the right, and a bell on its corner while it's unread; in its compact form one line
 /// (`[workspace.session_list] cards`). A flag's badge and note take the clients' place in the normal form, so the card
@@ -15,6 +15,7 @@ struct SessionCard: View {
     let cards: SessionCards
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
+    @Environment(\.statusLabels) private var labels
 
     /// How it's drawn: a thread as a chat's row, any other session by the device's card setting.
     private enum Form {
@@ -54,7 +55,7 @@ struct SessionCard: View {
                     .layoutPriority(1)
                 Spacer(minLength: theme.space.s)
                 StatusDot(state: session.state)
-                SectionLabel(session.stateLabel, color: theme.state(session.state))
+                SectionLabel(labels.word(session), color: theme.state(session.state))
                     .fixedSize(horizontal: true, vertical: false)
             }
             Text(session.displayTitle)

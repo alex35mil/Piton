@@ -62,9 +62,11 @@ public enum SessionStatus: String, Codable, Sendable {
     case stopping
 }
 
-/// The state of the agent's work on a workflow entity, as the daemon derives it: ready once its result is reviewed and
-/// reported and the agent stopped. See "Stage and Phase" in docs/design.md.
-public enum WorkPhase: String, Decodable, Sendable, Hashable {
+/// Where a session's work stands, as the daemon shows it: ready once its result is reviewed and reported and the agent
+/// stopped. See "Stage" in docs/design.md.
+public enum WorkStage: String, Decodable, Sendable, Hashable {
+    /// A new session for a tracker item, until its workflow starts.
+    case starting
     case planning
     case implementing
     case ready
@@ -95,9 +97,9 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// The tracker item the session was created for.
     public let item: SessionItem?
     public let state: SessionState
-    /// The state of its work; nil for a session on no workflow entity, a thread, a chat's, canceled work, and
-    /// finished work while the agent runs.
-    public let phase: WorkPhase?
+    /// Where its work stands; nil for a session on no workflow entity, a thread, a chat's but an Epic's or a parent Task's,
+    /// canceled work, and finished work while the agent runs.
+    public let stage: WorkStage?
     /// Its prompt box's draft: a live session's composer, or a failed first run's kept prompt.
     public let draft: SessionDraft?
     /// The model and thinking level a first run launches with, until it launched; a live session's are its view's.
@@ -132,7 +134,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     }
 
     private enum Keys: String, CodingKey {
-        case key, kind, project, checkout, workspace, runtime, title, item, phase, draft, choice, reviewer, gates,
+        case key, kind, project, checkout, workspace, runtime, title, item, stage, draft, choice, reviewer, gates,
             unread,
             flag,
             previews
@@ -155,7 +157,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         runtime = try c.decode(SessionRuntime.self, forKey: .runtime)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         item = try c.decodeIfPresent(SessionItem.self, forKey: .item)
-        phase = try c.decodeIfPresent(WorkPhase.self, forKey: .phase)
+        stage = try c.decodeIfPresent(WorkStage.self, forKey: .stage)
         draft = try c.decodeIfPresent(SessionDraft.self, forKey: .draft)
         gates = try c.decode(Gates.self, forKey: .gates)
         createdAt = try c.decode(UInt64.self, forKey: .createdAt)

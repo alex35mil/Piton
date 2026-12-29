@@ -24,7 +24,7 @@ use crate::{
         remote::RemoteRetry,
         update::{ProtectedFilesAnswer, Sha},
     },
-    relations::TrackerItem,
+    relations::{ShownStage, TrackerItem, stage::Stage},
     session::{
         self, CheckoutOf, Draft, DraftKey, DraftTarget, Event, Identity, Lifecycle, NewCheckout, Next,
         PendingWorkerStatus, Placement, Record, Run, SessionCmd, SessionEntry, SessionHandle, SessionKey, Step,
@@ -680,10 +680,15 @@ impl Daemon {
                     | session::ListedState::DeleteFailed { .. }
                     | session::ListedState::ClearFailed { .. } => {}
                 }
-                entry.phase = match entry.kind {
-                    session::SessionKind::Session => {
-                        stages.get(&r.key).and_then(|stage| stage.shown(entry.state.status()))
-                    }
+                let status = entry.state.status();
+                let shown = |stage: Option<&Stage>| stage.and_then(|stage| stage.shown(status));
+                entry.stage = match entry.kind {
+                    session::SessionKind::Session => match stages.get(&r.key) {
+                        Some(stage) => shown(Some(stage)),
+                        None => self.starting(r, &entry.state).then_some(ShownStage::Starting),
+                    },
+                    // An Epic's or a parent Task's own; another chat drives no work of its own.
+                    session::SessionKind::Chat if self.is_parent_chat(recipient) => shown(stages.get(&r.key)),
                     session::SessionKind::Thread | session::SessionKind::Chat => None,
                 };
                 Some(entry)
@@ -1871,10 +1876,19 @@ impl Daemon {
             Step::Launch => tokio::time::timeout(LAUNCH_TIMEOUT, self.launch_step(record))
                 .await
                 .unwrap_or(Err(timed(LAUNCH_TIMEOUT))),
-            Step::Prompt => tokio::time::timeout(PROMPT_TIMEOUT, self.prompt_step(record))
-                .await
-                .unwrap_or(Err(timed(PROMPT_TIMEOUT)))
-                .map(|()| Done::Step),
+            Step::Prompt => {
+                let first = Self::running_step(record).is_some_and(|(_, first)| first);
+                if first {
+                    lock(&self.first_runs).insert(record.key);
+                }
+                let prompted = tokio::time::timeout(PROMPT_TIMEOUT, self.prompt_step(record))
+                    .await
+                    .unwrap_or(Err(timed(PROMPT_TIMEOUT)));
+                if prompted.is_err() {
+                    lock(&self.first_runs).remove(&record.key);
+                }
+                prompted.map(|()| Done::Step)
+            }
         }
     }
 
