@@ -16,7 +16,7 @@ pub enum Stage {
     /// Until the plan is approved, or the work starts without one.
     Planning,
     /// Implementation, reviews, fixes, and conflicts.
-    Working,
+    Implementing,
     /// The result is reviewed and reported.
     Ready { content: ReadyContent },
     /// The entity is finished: later runs change nothing.
@@ -49,7 +49,7 @@ pub enum StageEvent {
     /// The entity started, or is planned again.
     Planning,
     /// Its implementation begins or goes on.
-    Working,
+    Implementing,
     /// Its result is reviewed and reported.
     Reported { content: ReadyContent },
     /// It shipped, completed, or was canceled.
@@ -60,9 +60,9 @@ pub enum StageEvent {
     Settled { shipped: ShippedContent },
 }
 
-/// A result can't be reported for an entity that already finished: it's reopened first ([`StageEvent::Working`]).
+/// A result can't be reported for an entity that already finished: it's reopened first ([`StageEvent::Implementing`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the work is finished: set it to working before reporting a result again")]
+#[error("the work is finished: set it to implementing before reporting a result again")]
 pub struct Finished;
 
 impl Stage {
@@ -70,9 +70,9 @@ impl Stage {
     pub fn next(self, event: StageEvent) -> Result<Stage, Finished> {
         match (self, event) {
             (_, StageEvent::Planning) => Ok(Stage::Planning),
-            (_, StageEvent::Working) => Ok(Stage::Working),
+            (_, StageEvent::Implementing) => Ok(Stage::Implementing),
             (_, StageEvent::Closed { outcome }) => Ok(Stage::Closed { outcome }),
-            (Stage::Planning | Stage::Working | Stage::Ready { .. }, StageEvent::Reported { content }) => {
+            (Stage::Planning | Stage::Implementing | Stage::Ready { .. }, StageEvent::Reported { content }) => {
                 Ok(Stage::Ready { content })
             }
             (Stage::Closed { .. }, StageEvent::Reported { .. }) => Err(Finished),
@@ -94,21 +94,21 @@ impl Stage {
                 Comparison::Same => Stage::Ready {
                     content: ReadyContent::Recorded { shipped },
                 },
-                Comparison::Changed => Stage::Working,
+                Comparison::Changed => Stage::Implementing,
                 Comparison::OtherBranch => Stage::Ready {
                     content: ReadyContent::Recorded { shipped: recorded },
                 },
             }),
             (
                 stage @ (Stage::Planning
-                | Stage::Working
+                | Stage::Implementing
                 | Stage::Closed { .. }
                 | Stage::Ready {
                     content: ReadyContent::Recorded { .. },
                 }),
                 StageEvent::Launched { .. },
             )
-            | (stage @ (Stage::Planning | Stage::Working | Stage::Closed { .. }), StageEvent::Settled { .. }) => {
+            | (stage @ (Stage::Planning | Stage::Implementing | Stage::Closed { .. }), StageEvent::Settled { .. }) => {
                 Ok(stage)
             }
         }
@@ -120,7 +120,7 @@ impl Stage {
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Planning,
-    Working,
+    Implementing,
     /// The result is reported, not shipped yet.
     Ready,
     /// Merged, or a parent completed.
@@ -128,18 +128,18 @@ pub enum Phase {
 }
 
 impl Phase {
-    /// The Phase of work at `stage` whose session is at `status` (none: no pi runs). Canceled work has none.
+    /// The Phase of work at `stage` whose session is at `status` (none: no pi runs). Canceled work has none. Neither
+    /// has finished work while the agent runs: whether the run changes it is known once it settles.
     pub fn of(stage: &Stage, status: Option<SessionStatus>) -> Option<Phase> {
-        // Finished work says so once the agent stopped.
         let finished = |phase| match status {
-            Some(SessionStatus::Working | SessionStatus::NeedsInput) => Phase::Working,
-            Some(SessionStatus::Idle | SessionStatus::Stopping) | None => phase,
+            Some(SessionStatus::Working | SessionStatus::NeedsInput) => None,
+            Some(SessionStatus::Idle | SessionStatus::Stopping) | None => Some(phase),
         };
         match stage {
             Stage::Planning => Some(Phase::Planning),
-            Stage::Working => Some(Phase::Working),
-            Stage::Ready { .. } => Some(finished(Phase::Ready)),
-            Stage::Closed { outcome: Outcome::Done } => Some(finished(Phase::Shipped)),
+            Stage::Implementing => Some(Phase::Implementing),
+            Stage::Ready { .. } => finished(Phase::Ready),
+            Stage::Closed { outcome: Outcome::Done } => finished(Phase::Shipped),
             Stage::Closed {
                 outcome: Outcome::Canceled,
             } => None,
@@ -168,17 +168,21 @@ mod tests {
     };
 
     #[test]
-    fn a_run_after_ready_goes_back_to_working_only_when_it_changed_the_work() {
+    fn a_run_after_ready_goes_back_to_implementing_only_when_it_changed_the_work() {
         let settled = |bytes: &str| StageEvent::Settled {
             shipped: shipped(bytes),
         };
         assert_eq!(ready("1").next(settled("1")), Ok(ready("1")), "a question");
-        assert_eq!(ready("1").next(settled("2")), Ok(Stage::Working), "an edit");
+        assert_eq!(ready("1").next(settled("2")), Ok(Stage::Implementing), "an edit");
         let elsewhere = StageEvent::Settled {
             shipped: ShippedContent::for_test("main", &[]),
         };
         assert_eq!(ready("1").next(elsewhere), Ok(ready("1")), "back on main after a part");
-        assert_eq!(Stage::Working.next(settled("1")), Ok(Stage::Working), "until reported");
+        assert_eq!(
+            Stage::Implementing.next(settled("1")),
+            Ok(Stage::Implementing),
+            "until reported"
+        );
         assert_eq!(Stage::Planning.next(settled("2")), Ok(Stage::Planning));
         let closed = Stage::Closed { outcome: Outcome::Done };
         assert_eq!(closed.clone().next(settled("2")), Ok(closed));
@@ -193,7 +197,7 @@ mod tests {
         assert_eq!(read, ready("1"));
         assert_eq!(
             read.next(StageEvent::Settled { shipped: shipped("2") }),
-            Ok(Stage::Working)
+            Ok(Stage::Implementing)
         );
         // Recorded content stays: a change made while no session ran is told at the next settled run.
         assert_eq!(ready("1").next(launched("2")), Ok(ready("1")));
@@ -207,9 +211,12 @@ mod tests {
         for outcome in [Outcome::Done, Outcome::Canceled] {
             let closed = Stage::Closed { outcome };
             assert_eq!(closed.clone().next(report()), Err(Finished));
-            assert_eq!(closed.next(StageEvent::Working).unwrap().next(report()), Ok(UNREAD));
+            assert_eq!(
+                closed.next(StageEvent::Implementing).unwrap().next(report()),
+                Ok(UNREAD)
+            );
         }
-        for open in [Stage::Planning, Stage::Working, ready("1")] {
+        for open in [Stage::Planning, Stage::Implementing, ready("1")] {
             assert_eq!(open.next(report()), Ok(UNREAD));
         }
     }
@@ -219,13 +226,13 @@ mod tests {
         use SessionStatus::*;
         let closed = |outcome| Stage::Closed { outcome };
         for (stage, phase) in [(ready("1"), Phase::Ready), (closed(Outcome::Done), Phase::Shipped)] {
-            assert_eq!(Phase::of(&stage, Some(Working)), Some(Phase::Working));
+            assert_eq!(Phase::of(&stage, Some(Working)), None);
             assert_eq!(Phase::of(&stage, Some(Idle)), Some(phase));
             assert_eq!(Phase::of(&stage, None), Some(phase));
         }
         for status in [Some(Working), Some(Idle), None] {
             assert_eq!(Phase::of(&Stage::Planning, status), Some(Phase::Planning));
-            assert_eq!(Phase::of(&Stage::Working, status), Some(Phase::Working));
+            assert_eq!(Phase::of(&Stage::Implementing, status), Some(Phase::Implementing));
             assert_eq!(Phase::of(&closed(Outcome::Canceled), status), None);
         }
     }

@@ -25,7 +25,7 @@ The branch takes one ordinary merge commit of the target. History isn't rewritte
 
 1. **Learn why the target changed.** List the target commits that touch a conflicting file: `git log <branch>..origin/<target> -- <files>`. For each, read its PR, the linked issues, the published plan, and any merge-resolution comments, following the [MCP boundary](../core.md#mcp-boundary).
 2. **Check scope.** When resolving would change planned behavior, ask the user first; their answer is a [chat decision](../planning.md#changing-a-plan).
-3. **Plan.** Call `set_activity` with `working` once, which also returns a submitted Task to In Progress. Write a plain-words resolution plan:
+3. **Plan.** Call `set_activity` with `implementing` once, which also returns a submitted Task to In Progress. Write a plain-words resolution plan:
    - each conflicting file, what each side changed, and how each conflict is kept or combined;
    - a **Target changes to keep** section: for each of those commits, its SHA and PR, the fix or behavior that must survive, and how the resolution keeps it. A commit without a PR is described from its diff and message.
 4. **Review the plan.** Call the review tool with `phase: "conflict-plan"` and the plan as `resolution`. Follow [review](../review.md) until it approves; the merge review requires an approved resolution plan.

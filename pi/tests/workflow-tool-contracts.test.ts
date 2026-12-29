@@ -459,7 +459,7 @@ describe("workflow model-facing contracts", () => {
                 if (initial.entity !== "task") assert.fail("expected a Task")
                 git(h.root, "switch", initial.branch.name)
                 await invoke(`text(await tools.initialize_integration({entityDir:${JSON.stringify(directory)}}));`)
-                for (const activity of ["working", "planning"] as const) {
+                for (const activity of ["implementing", "planning"] as const) {
                     await invoke(
                         `text(await tools.set_activity({entityDir:${JSON.stringify(directory)},activity:${JSON.stringify(activity)}}));`,
                     )

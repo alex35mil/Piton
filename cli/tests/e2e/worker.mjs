@@ -776,8 +776,8 @@ await runTests({
     },
 
     // The list shows the Phase of a session's work: the steps move it, and after Ready only a run that changed the work puts it
-    // back to Working (#793).
-    async "a session's Phase follows its work: a change after Ready is Working again, a question isn't"(ctx) {
+    // back to Implementing (#793).
+    async "a session's Phase follows its work: a change after Ready is Implementing again, a question isn't"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
         await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
@@ -804,8 +804,8 @@ await runTests({
         assert.equal(started.type, "relations", JSON.stringify(started));
         await phase("planning", "from its start");
         const move = (to) => agentRequest(relay, token, { type: "workflow_entity_stage", directory, to });
-        await move({ stage: "working" });
-        await phase("working");
+        await move({ stage: "implementing" });
+        await phase("implementing");
         execFileSync("git", ["-C", worker, "switch", "-q", "-c", "local-t"], { stdio: "pipe" });
         writeFileSync(join(worker, "work.txt"), "one\n");
         await move({ stage: "ready" });
@@ -821,16 +821,16 @@ await runTests({
             await c.wait(() => statuses().includes("working") && statuses().at(-1) === "idle");
         };
         const asking = run("slow 20");
-        await phase("working", "while the agent runs");
+        await phase(undefined, "finished work has none while the agent runs");
         await asking;
         await phase("ready", "it only answered");
         await sleep(500);
         assert.equal((await listed()).phase, "ready", "and stays ready once its work was compared");
         await run(`bash echo two >> ${join(worker, "work.txt")}`);
-        await phase("working", "it changed the work");
+        await phase("implementing", "it changed the work");
         await run("slow 5");
         await sleep(500);
-        assert.equal((await listed()).phase, "working", "until the result is reported again");
+        assert.equal((await listed()).phase, "implementing", "until the result is reported again");
         await move({ stage: "ready" });
         await phase("ready");
         // Reported while the user reviews the diff (a detached HEAD): read once the branch is back, so an edit still counts.
@@ -842,11 +842,11 @@ await runTests({
         await sleep(500);
         assert.equal((await listed()).phase, "ready", "read when a run settles on the branch");
         await run(`bash echo three >> ${join(worker, "work.txt")}`);
-        await phase("working", "the edit after it");
+        await phase("implementing", "the edit after it");
         await move({ stage: "closed", outcome: "canceled" });
         await phase(undefined, "canceled work has none");
         assert.equal((await move({ stage: "ready" })).refusal.why, "finished");
-        await move({ stage: "working" });
+        await move({ stage: "implementing" });
         await move({ stage: "closed", outcome: "done" });
         await phase("shipped");
 

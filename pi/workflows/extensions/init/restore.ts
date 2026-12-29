@@ -210,7 +210,7 @@ export async function restoreEpic(cwd: string, input: RestoreEpicInput, tools: M
         const url = publishedPlanUrl(tracker)
         if (url) await entityRelations(directory).planPublished(directory, url)
         // Its plan is published, so it was accepted.
-        await reportStage(directory, { stage: "working" })
+        await reportStage(directory, { stage: "implementing" })
         await readEntityStatus(directory)
     } catch (error) {
         fs.rmSync(directory, { recursive: true, force: true })

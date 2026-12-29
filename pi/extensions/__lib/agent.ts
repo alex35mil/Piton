@@ -1271,7 +1271,7 @@ export type Lifecycle = "backlog" | "todo" | "in_progress" | "in_review" | "done
 /** Where a workflow step moves an entity's stage (`StageRequest`): `ready` once its result is reviewed and reported. */
 export type StageTarget =
     | { stage: "planning" }
-    | { stage: "working" }
+    | { stage: "implementing" }
     | { stage: "ready" }
     | { stage: "closed"; outcome: "done" | "canceled" }
 export type PullState = "open" | "draft" | "merged" | "closed"

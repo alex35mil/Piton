@@ -307,7 +307,7 @@ export default function (pi: ExtensionAPI): void {
                 // A plan that waits for nobody: its implementation begins.
                 switch (result.facts.gate.gate) {
                     case "continue":
-                        await reportStage(entityDirectory(ctx.cwd, input.entityDir), { stage: "working" })
+                        await reportStage(entityDirectory(ctx.cwd, input.entityDir), { stage: "implementing" })
                         break
                     case "awaitApproval":
                         break
@@ -320,7 +320,7 @@ export default function (pi: ExtensionAPI): void {
         name: "set_activity",
         label: "set_activity",
         description:
-            "Say what the work is doing now: planning, or working (implementation, reviews, fixes, conflicts). Returns the In Progress Status write, which also takes submitted work back from In Review.",
+            "Say what the work is doing now: planning, or implementing (also reviews, fixes, conflicts). Returns the In Progress Status write, which also takes submitted work back from In Review.",
         parameters: SetActivitySchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const result = await setActivity(ctx.cwd, parse(SetActivityValidator, params), tools)
@@ -353,7 +353,7 @@ export default function (pi: ExtensionAPI): void {
             assertWorkerArtifactsLinked(root)
             const directory = resolveEntityDirectory(root, ctx.cwd, input.entityDir)
             const result = await acceptPlanTasks(directory, { root, projectConfig })
-            await reportStage(directory, { stage: "working" })
+            await reportStage(directory, { stage: "implementing" })
             await goOn()
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },

@@ -158,7 +158,7 @@ const STEP_TASK: FixtureCall[][] = [
     [{ tool: "read", args: { path: "/repo/src/a.ts" } }],
     [review("plan")],
     [call("publish_plan")],
-    [activity("working")],
+    [activity("implementing")],
     [{ tool: "edit", args: { path: "src/a.ts" } }],
     [review("final")],
     [call("submit_task")],

@@ -87,10 +87,10 @@ export const LifecycleStateSchema = Type.Enum(["backlog", "todo", "inProgress", 
 export type LifecycleState = Static<typeof LifecycleStateSchema>
 
 /**
- * What the agent says it's doing: planning, or working (implementation, reviews, fixes, conflicts). The Phase the user
- * sees also has Done, which piton's daemon derives.
+ * What the agent says it's doing: planning, or implementing (also reviews, fixes, conflicts). The Phase the user
+ * sees also has Ready and Shipped, which piton's daemon derives.
  */
-export const ActivitySchema = Type.Enum(["planning", "working"], { type: "string" })
+export const ActivitySchema = Type.Enum(["planning", "implementing"], { type: "string" })
 export type Activity = Static<typeof ActivitySchema>
 
 export const PRIORITY_NOT_SET = "not set" as const

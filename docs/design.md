@@ -4194,8 +4194,8 @@ outside a Piton session they refuse.
   every child planned before must stay listed, a canceled one included); `pull_request_recorded {directory,
   repository, number, url, head, target, part?}` (a part's PR takes the next part order).
 - `workflow_entity_stage {directory, to}` moves an entity's stage ("Stage and Phase" below): `to` is `{stage: "planning"}`,
-  `working`, `ready` (its result is reviewed and reported), or `closed` with an `outcome` (`done`, `canceled`). `ready` on a closed
-  entity is refused (`finished`): reopening it sets `working` first.
+  `implementing`, `ready` (its result is reviewed and reported), or `closed` with an `outcome` (`done`, `canceled`). `ready` on a closed
+  entity is refused (`finished`): reopening it sets `implementing` first.
 - `tracker_item_status {item, status}`, `pull_request_state {repository, number,
   state}`: the state a tool just set, kept at once as the tool's intent with the session and time; a live read later confirms or corrects
   it, and every change is logged (`state_changes`). The tracker and forge stay the truth. A tool reports as it prepares
@@ -4206,17 +4206,18 @@ outside a Piton session they refuse.
 - `relations {by: {kind: "directory", directory} | {kind: "tracker_item", item}}` reads a workflow entity with its
   tracker item's kept state, its parent, its children in plan order, its pull requests, and the sessions that took it up.
 
-**Stage and Phase** (`relations/stage.rs`, `daemon/stages.rs`). Phase is the state of the agent's work: Planning, Working,
-Ready, or Shipped. It's Piton's own, for every workflow entity, a local Task included; the tracker shows only Status.
+**Stage and Phase** (`relations/stage.rs`, `daemon/stages.rs`). Phase is the state of the agent's work: Planning,
+Implementing, Ready, or Shipped. It's Piton's own, for every workflow entity, a local Task included; the tracker shows only Status.
 
-- **The stage is kept, the Phase derived.** An entity's stage is `planning`, `working`, `ready` with what its branch would ship
-  then, or `closed` with its outcome. Planning and Working show as they are. `ready` shows Ready and an entity closed as done
-  Shipped while the agent is stopped, and both show Working while it runs. Canceled work has no Phase. A session that takes up
+- **The stage is kept, the Phase derived.** An entity's stage is `planning`, `implementing`, `ready` with what its branch would
+  ship then, or `closed` with its outcome. Planning and Implementing show as they are. `ready` shows Ready and an entity closed as
+  done Shipped while the agent is stopped. While it runs both have no Phase, since whether the run changes the work is known once it
+  settles, so the card says Working, the session's own word. Canceled work has no Phase. A session that takes up
   several entities shows the newest one's.
 - **Steps move it,** so no agent has to remember a Phase: the start, the plan passing its gate, the delivery gate asked after a
   finished final review, submission, shipping, and cancellation. `set_activity` is the one an agent calls itself.
 - **Ready can't go stale.** When a session's run ends (its status goes to idle or stopping), a `ready` entity's work is compared
-  with what was recorded; when it changed, the stage goes back to `working` until the result is reported again.
+  with what was recorded; when it changed, the stage goes back to `implementing` until the result is reported again.
 - **What a branch would ship** (`project/shipped.rs`): per file it changes against the merge base, untracked files
   included, a hash of the file as it is, and one of the branch's change to it without line positions. On the same merge base the
   first decides, so any edit counts. Once the merge base moved, the second does, so taking the target in cleanly doesn't

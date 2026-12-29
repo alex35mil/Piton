@@ -33,7 +33,7 @@ impl Daemon {
     ) -> Result<WorkflowEntityView, RelationError> {
         let event = match to {
             StageRequest::Planning => StageEvent::Planning,
-            StageRequest::Working => StageEvent::Working,
+            StageRequest::Implementing => StageEvent::Implementing,
             StageRequest::Closed { outcome } => StageEvent::Closed { outcome },
             StageRequest::Ready => {
                 let by = WorkflowEntityRef::Directory {
@@ -72,7 +72,7 @@ impl Daemon {
             let kept = lock(&daemon.state).session_stage(key);
             let shape = match kept {
                 Ok(Some((Stage::Ready { .. }, shape))) => shape,
-                Ok(Some((Stage::Planning | Stage::Working | Stage::Closed { .. }, _)) | None) => return,
+                Ok(Some((Stage::Planning | Stage::Implementing | Stage::Closed { .. }, _)) | None) => return,
                 Err(e) => return crate::log!("session {key}: can't read its work's stage: {e}"),
             };
             let Some(shipped) = shipped(&checkout, &shape) else {

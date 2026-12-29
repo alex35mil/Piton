@@ -24,7 +24,7 @@ use crate::{
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StageRequest {
     Planning,
-    Working,
+    Implementing,
     /// Its result is reviewed and reported.
     Ready,
     Closed {

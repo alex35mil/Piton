@@ -2,7 +2,7 @@
  * Whether a session ran the workflow's required steps, in order. Each check reads the session's workflow events and
  * says passed, missed, or doesn't apply (the session never reached the step that makes it required).
  */
-import { eventsOf, isCall, isPhase, isReview, isWorking, type Event } from "./events.js"
+import { eventsOf, isCall, isImplementing, isPhase, isReview, type Event } from "./events.js"
 import type { Session } from "./session.js"
 
 export type StepResult = "passed" | "missed" | "notApplicable"
@@ -51,8 +51,8 @@ export const STEP_CHECKS: StepCheck[] = [
         check: (events) => {
             const review = index(events, isReview("plan"))
             if (review < 0) return "notApplicable"
-            const working = index(events, isWorking)
-            return working < 0 || review < working ? "passed" : "missed"
+            const implementing = index(events, isImplementing)
+            return implementing < 0 || review < implementing ? "passed" : "missed"
         },
     },
     {
@@ -65,7 +65,7 @@ export const STEP_CHECKS: StepCheck[] = [
     },
     {
         name: "Working set before the final review",
-        check: (events) => before(events, isWorking, isReview("final")),
+        check: (events) => before(events, isImplementing, isReview("final")),
     },
     { name: "final review before the PR", check: (events) => before(events, isReview("final"), PULL_REQUEST) },
     {

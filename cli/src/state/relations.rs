@@ -2898,7 +2898,7 @@ mod tests {
         state.start_workflow_entity(source, &local, 1, 100).unwrap();
         assert_eq!(state.session_stages().unwrap(), [(1, Stage::Planning)].into());
         state
-            .move_stage(source, Path::new("tasks/local"), StageEvent::Working)
+            .move_stage(source, Path::new("tasks/local"), StageEvent::Implementing)
             .unwrap();
         let again = WorkflowEntityFacts {
             revision: Some(1),
@@ -2907,7 +2907,7 @@ mod tests {
         state.start_workflow_entity(source, &again, 2, 200).unwrap();
         assert_eq!(
             state.session_stages().unwrap(),
-            [(1, Stage::Working), (2, Stage::Working)].into(),
+            [(1, Stage::Implementing), (2, Stage::Implementing)].into(),
             "resumed in another session: the stage stays"
         );
 
@@ -2920,11 +2920,14 @@ mod tests {
         let closed = StageEvent::Closed { outcome: Outcome::Done };
         assert!(state.move_session_stage(2, closed.clone()).unwrap());
         assert!(!state.move_session_stage(2, closed).unwrap(), "nothing changed");
-        assert_eq!(state.session_stage(1).unwrap().unwrap().0, Stage::Working);
+        assert_eq!(state.session_stage(1).unwrap().unwrap().0, Stage::Implementing);
 
-        assert!(!state.move_session_stage(9, StageEvent::Working).unwrap(), "no entity");
+        assert!(
+            !state.move_session_stage(9, StageEvent::Implementing).unwrap(),
+            "no entity"
+        );
         assert_eq!(state.session_stage(9).unwrap(), None);
-        let unknown = state.move_stage(source, Path::new("tasks/none"), StageEvent::Working);
+        let unknown = state.move_stage(source, Path::new("tasks/none"), StageEvent::Implementing);
         assert!(matches!(
             unknown,
             Err(RelationError::Refused(RelationRefusal::UnknownWorkflowEntity))

@@ -82,8 +82,8 @@ export function isPhase(...phases: string[]) {
         phases.includes(event.phase)
 }
 
-/** The implementation begins: `working`, which older sessions called `execution`. */
-export const isWorking = isPhase("working", "execution")
+/** The implementation begins: `implementing`, which older sessions called `execution`. */
+export const isImplementing = isPhase("implementing", "execution")
 
 export function isReview(phase: string) {
     return (event: Event) => /^review_(task|epic)$/.test(event.name) && event.phase === phase

@@ -161,14 +161,14 @@ describe("workflow step tools", () => {
             const f = await fixture()
             try {
                 assert.deepEqual(kept(f).stage, { stage: "planning" }, "from its start")
-                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "working" }, tools)
+                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "implementing" }, tools)
                 assert.deepEqual(result.next.map(field), [{ name: "Status", value: "In Progress" }])
                 assert.equal(result.next[0].arguments.issue_number, 23)
                 // The daemon keeps the state the writes set, as this session's intent.
                 const item = fakeDaemon.source(f.root).items.get("github:alex/example#23")
                 assert.deepEqual(item?.status?.value, { kind: "lifecycle", lifecycle: "in_progress" })
                 assert.deepEqual(item?.status?.source, { kind: "intent", session: 1 })
-                assert.deepEqual(kept(f).stage, { stage: "working" })
+                assert.deepEqual(kept(f).stage, { stage: "implementing" })
             } finally {
                 f.cleanup()
             }
@@ -177,9 +177,9 @@ describe("workflow step tools", () => {
         it("has nothing to write for a local Task, whose stage moves all the same", async () => {
             const f = await fixture("local")
             try {
-                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "working" }, tools)
+                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "implementing" }, tools)
                 assert.deepEqual(result, { state: "ready", next: [] })
-                assert.deepEqual(kept(f).stage, { stage: "working" })
+                assert.deepEqual(kept(f).stage, { stage: "implementing" })
             } finally {
                 f.cleanup()
             }
@@ -188,7 +188,7 @@ describe("workflow step tools", () => {
         it("writes a Linear issue's Status alone, without its labels", async () => {
             const f = await fixture("linear")
             try {
-                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "working" }, tools)
+                const result = await setActivity(f.root, { entityDir: f.entityDir, activity: "implementing" }, tools)
                 assert.deepEqual(result.next, [
                     { tool: "mcp__linear__save_issue", arguments: { id: "eng-23-uuid", state: "In Progress" } },
                 ])

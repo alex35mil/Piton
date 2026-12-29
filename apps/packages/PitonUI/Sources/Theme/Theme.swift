@@ -321,7 +321,7 @@ extension WorkPhase {
     var label: String {
         switch self {
         case .planning: "Planning"
-        case .working: "Working"
+        case .implementing: "Implementing"
         case .ready: "Ready"
         case .shipped: "Shipped"
         }

@@ -72,7 +72,7 @@ export function stageOf(event: Event): Stage | undefined {
             switch (event.phase) {
                 case "planning":
                     return "plan"
-                case "working":
+                case "implementing":
                 // Older sessions' names, and their Phase for the final review.
                 case "execution":
                     return "implement"

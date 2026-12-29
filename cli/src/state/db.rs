@@ -181,10 +181,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
          WHEN json_extract(i.status, '$.value.lifecycle') = 'in_review' \
            OR json_extract(i.phase, '$.value') = 'self_review' \
            THEN '{\"stage\":\"ready\",\"content\":{\"kind\":\"unread\"}}' \
-         WHEN json_extract(i.phase, '$.value') = 'execution' THEN '{\"stage\":\"working\"}' \
+         WHEN json_extract(i.phase, '$.value') = 'execution' THEN '{\"stage\":\"implementing\"}' \
          WHEN json_extract(i.phase, '$.value') = 'planning' THEN '{\"stage\":\"planning\"}' \
        END FROM tracker_items i WHERE i.id = workflow_entities.tracker_item), \
-       CASE WHEN plan IS NULL THEN '{\"stage\":\"planning\"}' ELSE '{\"stage\":\"working\"}' END) \
+       CASE WHEN plan IS NULL THEN '{\"stage\":\"planning\"}' ELSE '{\"stage\":\"implementing\"}' END) \
      WHERE shape IS NOT NULL; \
      CREATE TABLE session_workflow_entities (session INTEGER PRIMARY KEY, workflow_entity INTEGER NOT NULL); \
      INSERT INTO session_workflow_entities (session, workflow_entity) \
@@ -756,12 +756,12 @@ mod tests {
         // Its item's lifecycle and Phase as kept (none: never kept), whether its plan was published, and its stage.
         let cases: [(Option<&str>, Option<&str>, bool, Stage); 9] = [
             (Some("in_progress"), Some("planning"), true, Stage::Planning),
-            (Some("in_progress"), Some("execution"), true, Stage::Working),
+            (Some("in_progress"), Some("execution"), true, Stage::Implementing),
             (Some("in_progress"), Some("self_review"), true, unread()),
             (Some("in_review"), None, true, unread()),
             (Some("done"), None, true, closed(Outcome::Done)),
             (Some("canceled"), Some("execution"), true, closed(Outcome::Canceled)),
-            (Some("in_progress"), None, true, Stage::Working),
+            (Some("in_progress"), None, true, Stage::Implementing),
             (Some("in_progress"), None, false, Stage::Planning),
             (None, None, false, Stage::Planning),
         ];

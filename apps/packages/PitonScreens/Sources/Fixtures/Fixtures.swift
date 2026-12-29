@@ -135,7 +135,7 @@ enum Fixtures {
     static let phases: FixtureData = {
         var data = nothing
         let live: [(String, SessionStatus)] = [("runs", .working), ("stopped", .idle)]
-        let shown = [WorkPhase.planning, .working, .ready, .shipped].flatMap { phase in
+        let shown = [WorkPhase.planning, .implementing, .ready, .shipped].flatMap { phase in
             live.compactMap { agent, status -> (String, [String: JSON])? in
                 // The daemon never sends Ready or Shipped while the agent runs.
                 if phase == .ready || phase == .shipped, status == .working { return nil }
@@ -147,9 +147,9 @@ enum Fixtures {
         }
         let own: [(String, [String: JSON])] = [
             ("Planning, with a question", Self.live(.needsInput, ["phase": "planning"])),
-            ("Working, being stopped", Self.live(.stopping, ["phase": "working"])),
+            ("Implementing, being stopped", Self.live(.stopping, ["phase": "implementing"])),
             ("Ready, no pi runs", ["state": "stopped", "phase": "ready"]),
-            ("No workflow, the agent runs", Self.live(.working)),
+            ("Ready or no workflow, the agent runs", Self.live(.working)),
             ("No workflow, the agent stopped", Self.live(.idle)),
         ]
         data.sessions = [

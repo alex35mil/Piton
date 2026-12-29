@@ -398,7 +398,7 @@ mod tests {
         };
         let shipped = || Some(Stage::Closed { outcome: Outcome::Done });
         assert_eq!(phase(shipped(), SessionStatus::Idle), Some(Phase::Shipped));
-        assert_eq!(phase(shipped(), SessionStatus::Working), Some(Phase::Working));
+        assert_eq!(phase(shipped(), SessionStatus::Working), None);
         assert_eq!(phase(None, SessionStatus::Working), None);
     }
 

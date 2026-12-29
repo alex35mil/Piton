@@ -15,7 +15,7 @@ import { reportStage } from "./stage.js"
 import { planLifecycleMutation, type ProviderMutation } from "./tracker-fields.js"
 import { recordPlanPassed } from "../__lib/approvals.js"
 
-// `set_activity`: what the agent is doing now, planning or working. Both happen In Progress, so it returns that Status
+// `set_activity`: what the agent is doing now, planning or implementing. Both happen In Progress, so it returns that Status
 // write, which also takes submitted work back from In Review, and tells piton's daemon the stage.
 
 export const SetActivitySchema = Type.Object(
@@ -30,9 +30,9 @@ export async function setActivity(
     tools: McpToolCatalog,
 ): Promise<Ready> {
     const board = await boardStatus(cwd, input.entityDir, "inProgress", tools)
-    // Working after a plan passes its plan gate, once: by the user who approved it, unless publication already recorded
+    // Implementing after a plan passes its plan gate, once: by the user who approved it, unless publication already recorded
     // the session's gates passing it.
-    if (input.activity === "working") await recordPlanPassed(board.directory, "execution")
+    if (input.activity === "implementing") await recordPlanPassed(board.directory, "execution")
     const stage = await reportStage(board.directory, { stage: input.activity })
     return { state: "ready", next: board.next, ...stage, ...(await board.report()) }
 }

@@ -187,7 +187,7 @@ export async function reopenTaskInParts(
         state: "between" as const,
         shipped: { ...parts.shipped[0], archive },
         prefix: context.prefix,
-        ...(await reportStage(context.directory, { stage: "working" })),
+        ...(await reportStage(context.directory, { stage: "implementing" })),
         ...(await board.report()),
         ...(board.next.length ? { mutation: board.next[0] } : {}),
         next: "Run mutation, when there is one: it sets the issue back to In Progress. Start the next part with start_next_task_part. Work already committed on the Task's branch for it moves onto the new part branch with git cherry-pick. The part then needs its own result and final review; its PR takes partTitle.",
@@ -442,7 +442,7 @@ export async function startNextPart(cwd: string, input: { entityDir: string; slu
         Git.run(root, ["switch", "-c", branch, origin])
         await saveEntity(context.entity, { ...status, parts: next })
         return {
-            ...(await reportStage(context.directory, { stage: "working" })),
+            ...(await reportStage(context.directory, { stage: "implementing" })),
             entity: path.basename(context.directory),
             state: "working" as const,
             branch,

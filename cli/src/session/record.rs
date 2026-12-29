@@ -231,7 +231,7 @@ pub struct SessionEntry {
     #[serde(flatten)]
     pub state: ListedState,
     /// The state of the agent's work, for a session on a workflow entity: the card's word, in place of its status. Absent
-    /// for a chat's session, a thread, one with no entity, and canceled work.
+    /// for a chat's session, a thread, one with no entity, canceled work, and finished work while the agent runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<crate::relations::Phase>,
     /// The model and thinking level a first run launches with, until it launched (a live session's are its view's);

@@ -19,7 +19,7 @@ import Testing
     let current = context.work?.current
     #expect(current?.item.reference == "#514")
     #expect(current?.item.status == "In Progress")
-    #expect(current?.item.phase == .working)
+    #expect(current?.item.phase == .implementing)
     #expect(current?.pullRequest == nil, "grouped PRs only appear in History")
     #expect(current?.children.map(\.progress) == [.done, .open])
     #expect(current?.children.first?.pullRequest?.state == .merged, "a child carries its latest PR")

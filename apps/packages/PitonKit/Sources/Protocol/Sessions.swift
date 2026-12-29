@@ -66,7 +66,7 @@ public enum SessionStatus: String, Codable, Sendable {
 /// reported and the agent stopped. See "Stage and Phase" in docs/design.md.
 public enum WorkPhase: String, Decodable, Sendable, Hashable {
     case planning
-    case working
+    case implementing
     case ready
     /// Merged, or a parent completed.
     case shipped
@@ -95,7 +95,8 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// The tracker item the session was created for.
     public let item: SessionItem?
     public let state: SessionState
-    /// The state of its work; nil for a session on no workflow entity, a thread, a chat's, and canceled work.
+    /// The state of its work; nil for a session on no workflow entity, a thread, a chat's, canceled work, and
+    /// finished work while the agent runs.
     public let phase: WorkPhase?
     /// Its prompt box's draft: a live session's composer, or a failed first run's kept prompt.
     public let draft: SessionDraft?
