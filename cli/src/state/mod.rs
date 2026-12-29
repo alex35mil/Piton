@@ -55,6 +55,7 @@ pub use self::{
     db::{Decision, FILE, State, TrustRecord},
     devices::NotifiedDevice,
     preview_comments::Added,
+    relations::StatusPublication,
     sessions::check_draft,
     transfer::{check, export, import, read_trust, read_workers},
 };

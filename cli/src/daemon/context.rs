@@ -152,13 +152,13 @@ impl SessionReads {
 /// A session's last live read of the tracker and forge: what it found is in the relations; this is what it covered,
 /// what failed, and when.
 #[derive(Clone, Default, Debug, PartialEq)]
-struct LastRead {
+pub(super) struct LastRead {
     /// The items and pull requests it asked about: a list with one it didn't is read again.
     items_read: Vec<TrackerItemId>,
     pull_requests_read: Vec<u64>,
     problems: Vec<Problem>,
     /// Unix ms.
-    at: u64,
+    pub at: u64,
 }
 
 impl Daemon {
@@ -219,13 +219,14 @@ impl Daemon {
 
     /// A call through MCP server `server` that may have changed something succeeded in the session. When it's the
     /// project's tracker or forge server and an app watches, their answer is dropped and the facts are read again.
+    /// A tracker that takes writes gets the Statuses it's owed too, watched or not.
     pub fn context_changed(self: &Arc<Self>, key: SessionKey, server: String) {
-        if !lock(&self.context_reads).sessions.get(&key).is_some_and(|r| r.watched) {
+        let Some(record) = self.records.get(key) else { return };
+        let Some(workspace) = record.workspace() else { return };
+        let watched = lock(&self.context_reads).sessions.get(&key).is_some_and(|r| r.watched);
+        if !watched && !self.owes_statuses(&record.project) {
             return;
         }
-        let Some(workspace) = self.records.get(key).and_then(|record| record.workspace()) else {
-            return;
-        };
         // The servers come from the project's configuration on disk: off the async runtime, then back on it to read.
         let daemon = self.clone();
         let runtime = tokio::runtime::Handle::current();
@@ -245,8 +246,12 @@ impl Daemon {
                     None => false,
                 }
             };
+            let _runtime = runtime.enter();
+            if servers.contains(&server) {
+                daemon.publish_statuses(&record.project, super::status_publishing::Owed::Any);
+            }
             if schedule {
-                runtime.spawn(async move { daemon.schedule_read(key) });
+                daemon.schedule_read(key);
             }
         });
     }
@@ -432,6 +437,8 @@ impl Daemon {
                     true => self.keep_read(&local, read.live, read.last.at),
                     false => None,
                 };
+                // Someone may have finished an item, or merged a pull request.
+                self.statuses_moved(&local.source);
                 {
                     let mut reads = lock(&self.context_reads);
                     if let Some(entry) = reads.sessions.get_mut(&key).filter(|e| e.writes == writes) {
@@ -537,7 +544,12 @@ impl Daemon {
     }
 
     /// Reads the tracker and forge for `items` and `pulls`, as the session's workspace reaches them.
-    async fn read_live(&self, workspace: &std::path::Path, items: &[TrackerItemId], pulls: &[u64]) -> LiveRead {
+    pub(super) async fn read_live(
+        &self,
+        workspace: &std::path::Path,
+        items: &[TrackerItemId],
+        pulls: &[u64],
+    ) -> LiveRead {
         let at = crate::session::now_ms();
         let covered = LastRead {
             items_read: items.to_vec(),
@@ -625,44 +637,6 @@ impl Daemon {
         });
     }
 
-    /// `session`'s tool reported a Status for `item` as it prepared the write. Once the report stops holding, the tracker
-    /// is read once, watched or not: a write that never landed is corrected without an app open on the session. A read
-    /// that confirmed it meanwhile leaves nothing to do.
-    pub(super) fn confirm_status(
-        self: &Arc<Self>,
-        session: SessionKey,
-        source: &std::path::Path,
-        item: &TrackerItemId,
-    ) {
-        let wait = Duration::from_millis(crate::relations::INTENT_HOLDS_MS + RECHECK_MARGIN_MS);
-        let (daemon, source, item) = (self.clone(), source.to_path_buf(), item.clone());
-        tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
-            let Some(view) = daemon.kept_tracker_item(&item) else {
-                return;
-            };
-            match view.status.map(|kept| kept.source) {
-                Some(Source::Intent { .. }) => {}
-                Some(Source::Read) | None => return,
-            }
-            let Some(workspace) = daemon.records.get(session).and_then(|record| record.workspace()) else {
-                return;
-            };
-            let read = daemon.read_live(&workspace, std::slice::from_ref(&item), &[]).await;
-            for (id, state) in read.live.items {
-                if id != item {
-                    continue;
-                }
-                let facts = TrackerItem {
-                    url: state.url.or(view.item.url.clone()),
-                    ..view.item.clone()
-                };
-                daemon.tracker_item_read(&source, &facts, state.status, read.last.at);
-            }
-            daemon.relations_changed(&source);
-        });
-    }
-
     /// A checkout's base: a worker's recorded base, else the source's default branch.
     fn worker_base(&self, workspace: &std::path::Path, source: &std::path::Path) -> Option<String> {
         match self.worker_info(workspace) {
@@ -684,9 +658,9 @@ fn covered_pulls(asked: &[u64], live: &crate::tracker::live::Live) -> Vec<u64> {
 }
 
 /// A live read: what the tracker and forge answered, and what it covered.
-struct LiveRead {
-    live: crate::tracker::live::Live,
-    last: LastRead,
+pub(super) struct LiveRead {
+    pub live: crate::tracker::live::Live,
+    pub last: LastRead,
 }
 
 /// What's kept about a session, read for one send: its current item and what the relations say about it, the items it
@@ -735,7 +709,13 @@ impl Local {
         current.chain(children).next()
     }
 
-    fn facts(mut self, problems: Vec<Problem>) -> Facts {
+    fn facts(mut self, mut problems: Vec<Problem>) -> Facts {
+        if let Some(problem) = self.work.as_ref().and_then(|work| work.unpublished.as_ref()) {
+            problems.push(Problem {
+                role: crate::tracker::ListedRole::Tracker,
+                message: format!("The tracker doesn't have the new Status yet: {problem}"),
+            });
+        }
         let checked_at = checked_at(self.kept.as_ref(), self.work.as_ref());
         // Work is read after the session's items, so it can already include a new part. Use that same
         // PR list for both rows, including when the current item came from the session's creation record.
@@ -1109,6 +1089,7 @@ mod tests {
             status: Some(TrackerItemStatus::Lifecycle {
                 lifecycle: Lifecycle::InReview,
             }),
+            unpublished: Some("no board".into()),
             plan: Some("https://plan".into()),
             pull_requests: vec![pull(563, PullState::Open)],
             children: vec![
@@ -1124,14 +1105,17 @@ mod tests {
                 child(view(4, None), None),
             ],
         };
-        let work = Local {
+        let facts = Local {
             kept: Some(kept_view.clone()),
             work: Some(record),
             ..local(Some(item(514)), vec![])
         }
-        .facts(vec![])
-        .work
-        .unwrap();
+        .facts(vec![]);
+        assert_eq!(
+            facts.problems.iter().map(|p| p.message.as_str()).collect::<Vec<_>>(),
+            ["The tracker doesn't have the new Status yet: no board"]
+        );
+        let work = facts.work.unwrap();
         assert_eq!(work.history, None);
         let current = work.current.unwrap();
         assert_eq!(
@@ -1370,6 +1354,7 @@ mod tests {
         own.checks = Some(intended(Some(Checks::Pending), 950));
         let record = WorkRecord {
             status: None,
+            unpublished: None,
             plan: None,
             pull_requests: vec![own],
             children: vec![

@@ -32,6 +32,8 @@ impl WorkBase {
 pub struct WorkRecord {
     /// How far it is ([`ChildRecord::status`]).
     pub status: Option<TrackerItemStatus>,
+    /// Why that Status isn't on the tracker yet, when the last try to write it failed.
+    pub unpublished: Option<String>,
     /// The published plan's page (a GitHub issue comment, a Linear document).
     pub plan: Option<String>,
     /// Its own pull requests, in the order they were recorded.

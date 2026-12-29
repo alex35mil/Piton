@@ -200,10 +200,14 @@ pub(super) const MIGRATIONS: &[&str] = &[
        WHERE t.position = (SELECT MAX(position) FROM session_tracker_items WHERE session = t.session); \
      DELETE FROM state_changes WHERE json_extract(change, '$.kind') = 'phase'; \
      ALTER TABLE tracker_items DROP COLUMN phase;",
-    // 35: finished work's stage says how it finished: `shipped` or `canceled`, in place of `closed` with an outcome.
+    // 35: finished work's stage says how it finished: `shipped` or `canceled`, in place of `closed` with an outcome; what
+    // each entity's Status owes the tracker (JSON `relations::Publication`; none: nothing), and the Status it moved to that
+    // its parent hasn't been told (a `Lifecycle`'s name).
     "UPDATE workflow_entities SET stage = CASE json_extract(stage, '$.outcome') \
        WHEN 'done' THEN '{\"stage\":\"shipped\"}' ELSE '{\"stage\":\"canceled\"}' END \
-     WHERE json_extract(stage, '$.stage') = 'closed';",
+     WHERE json_extract(stage, '$.stage') = 'closed'; \
+     ALTER TABLE workflow_entities ADD COLUMN publication TEXT; \
+     ALTER TABLE workflow_entities ADD COLUMN moved_to TEXT;",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.

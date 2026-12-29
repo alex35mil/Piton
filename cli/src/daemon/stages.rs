@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use super::{Daemon, lock};
 use crate::{
-    agent::relations::{Outcome, StageRequest},
+    agent::relations::StageRequest,
     project::shipped::ShippedContent,
     relations::{
         RelationError, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState, WorkflowEntityView,
@@ -34,10 +34,8 @@ impl Daemon {
         let event = match to {
             StageRequest::Planning => StageEvent::Planning,
             StageRequest::Implementing => StageEvent::Implementing,
-            StageRequest::Closed { outcome } => match outcome {
-                Outcome::Done => StageEvent::Shipped,
-                Outcome::Canceled => StageEvent::Canceled,
-            },
+            StageRequest::Shipped => StageEvent::Shipped,
+            StageRequest::Canceled => StageEvent::Canceled,
             StageRequest::Ready => {
                 let by = WorkflowEntityRef::Directory {
                     directory: directory.to_path_buf(),

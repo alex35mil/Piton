@@ -727,15 +727,15 @@ await runCases({
             target: "10-e",
         });
         assert.deepEqual(pull.workflow_entity.pull_requests.map((p) => p.number), [3]);
-        const status = await ask({ type: "tracker_item_status", item: "github:o/r#11", status: "in_review" });
-        assert.equal(status.type, "tracker_item");
-        assert.deepEqual(status.tracker_item.status.value, { kind: "lifecycle", lifecycle: "in_review" });
-        assert.deepEqual(status.tracker_item.status.source, { kind: "intent", session: key });
         const merged = await ask({ type: "pull_request_state", repository: "O/R", number: 3, state: "merged" });
         assert.equal(merged.pull_request.state.value, "merged");
+        const stage = execFileSync("sqlite3", [
+            join(ctx.dir, "state/piton.db"), "SELECT json_extract(stage, '$.stage') FROM workflow_entities WHERE tracker_item = 'github:o/r#11'",
+        ], { encoding: "utf8" }).trim();
+        assert.equal(stage, "shipped", "the whole Task's pull request merged");
         const read = await ask({ type: "relations", by: { kind: "directory", directory: join(local, "epics/10-e") } });
-        assert.deepEqual(read.workflow_entity.children.map((child) => [child.id, child.status.value.lifecycle, child.directory]), [
-            ["github:o/r#11", "in_review", "epics/10-e/tasks/11-t"],
+        assert.deepEqual(read.workflow_entity.children.map((child) => [child.id, child.directory]), [
+            ["github:o/r#11", "epics/10-e/tasks/11-t"],
         ]);
         const listed = await ask({ type: "workflow_entities" });
         assert.deepEqual(listed.workflow_entities.map((e) => [e.directory, e.shape.kind, e.item]), [
@@ -754,9 +754,7 @@ await runCases({
         const outside = await ask({ type: "plan_published", directory: join(ctx.source, "src"), url: "https://p" });
         assert.equal(outside.type, "refused_relation");
         assert.equal(outside.refusal.why, "outside_shared");
-        const unknown = await ask({ type: "tracker_item_status", item: "github:o/r#99", status: "done" });
-        assert.equal(unknown.refusal.why, "unknown_tracker_item");
-        const invalid = await ask({ type: "tracker_item_status", item: "KID-5", status: "done" });
+        const invalid = await ask({ type: "relations", by: { kind: "tracker_item", item: "KID-5" } });
         assert.equal(invalid.type, "refused");
         assert.equal(invalid.why, "invalid");
 
@@ -851,11 +849,11 @@ await runCases({
         await phase("ready");
         await run(`bash echo three >> ${join(worker, "work.txt")}`);
         await phase("implementing", "the edit after it");
-        await move({ stage: "closed", outcome: "canceled" });
+        await move({ stage: "canceled" });
         await phase(undefined, "canceled work has none");
         assert.equal((await move({ stage: "ready" })).refusal.why, "finished");
         await move({ stage: "implementing" });
-        await move({ stage: "closed", outcome: "done" });
+        await move({ stage: "shipped" });
         await phase("shipped");
 
         // A follow-up Task in the same session: the card is about it from its start, whatever the first one's steps still say.
@@ -869,10 +867,10 @@ await runCases({
             workflow: { kind: "feature" },
         });
         await phase("planning", "the follow-up's");
-        await move({ stage: "closed", outcome: "canceled" });
+        await move({ stage: "canceled" });
         await sleep(300);
         assert.equal((await listed()).phase, "planning", "the first Task's step isn't the follow-up's");
-        await agentRequest(relay, token, { type: "workflow_entity_stage", directory: followUp, to: { stage: "closed", outcome: "done" } });
+        await agentRequest(relay, token, { type: "workflow_entity_stage", directory: followUp, to: { stage: "shipped" } });
         await phase("shipped", "the follow-up shipped");
         c.close();
     },

@@ -100,7 +100,7 @@ pub fn names(context: &Context<'_>, workspace: &std::path::Path) -> Option<Names
     }
 }
 
-fn lifecycle_name(values: &StatusValues, lifecycle: Lifecycle) -> &str {
+pub(super) fn lifecycle_name(values: &StatusValues, lifecycle: Lifecycle) -> &str {
     match lifecycle {
         Lifecycle::Backlog => values.backlog.as_str(),
         Lifecycle::Todo => values.todo.as_str(),
@@ -403,7 +403,7 @@ pub(super) async fn item_states(
 }
 
 /// Whether `item` is one `tracker` can read: an issue in its repository, or a Linear issue or Project.
-fn holds(tracker: &TrackerProvider, item: &TrackerItemId) -> bool {
+pub(super) fn holds(tracker: &TrackerProvider, item: &TrackerItemId) -> bool {
     match (tracker, item) {
         (TrackerProvider::GitHub(config), TrackerItemId::GitHub { owner, repo, .. }) => {
             format!("{owner}/{repo}").eq_ignore_ascii_case(&super::github::repository(config))
@@ -515,15 +515,7 @@ fn github_item(issue: &Value, config: &crate::config::tables::tracker::GitHubTra
     let item = issue
         .pointer("/projectItems/nodes")
         .and_then(Value::as_array)
-        .and_then(|nodes| {
-            nodes.iter().find(|node| {
-                node.pointer("/project/number").and_then(Value::as_u64) == Some(config.project.number.get())
-                    && node
-                        .pointer("/project/owner/login")
-                        .and_then(Value::as_str)
-                        .is_some_and(|login| login.eq_ignore_ascii_case(config.project.owner.as_str()))
-            })
-        });
+        .and_then(|nodes| nodes.iter().find(|node| on_project(node, config)));
     ItemState {
         url: issue.get("url").and_then(Value::as_str).map(str::to_string),
         status: item
@@ -531,6 +523,15 @@ fn github_item(issue: &Value, config: &crate::config::tables::tracker::GitHubTra
             .and_then(Value::as_str)
             .map(|name| status_of(&config.fields.status.values, name.to_string())),
     }
+}
+
+/// Whether an issue's Project item is on the configured board.
+pub(super) fn on_project(item: &Value, config: &crate::config::tables::tracker::GitHubTracker) -> bool {
+    item.pointer("/project/number").and_then(Value::as_u64) == Some(config.project.number.get())
+        && item
+            .pointer("/project/owner/login")
+            .and_then(Value::as_str)
+            .is_some_and(|login| login.eq_ignore_ascii_case(config.project.owner.as_str()))
 }
 
 /// Each pull request's state and its head commit's checks, in one query.

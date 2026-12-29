@@ -1,5 +1,5 @@
 //! Relation requests a session's workflow tools send (`workflow_entity_started`, `pull_request_recorded`,
-//! `tracker_item_status`, …): the daemon checks what the session may name (a workflow entity directory under its
+//! `workflow_entity_stage`, …): the daemon checks what the session may name (a workflow entity directory under its
 //! source's shared folder) and runs the shared operation (`daemon/relations.rs`). Nothing asks the user: the tools report what they did, and the tracker and forge
 //! stay the truth. Every answer carries the relation as stored.
 
@@ -14,9 +14,9 @@ use super::{
 use crate::{
     daemon::Daemon,
     relations::{
-        Lifecycle, PullRequestFacts, PullRequestView, RelationError, RelationRefusal, Repository, Source, TrackerItem,
-        TrackerItemId, TrackerItemStatus, TrackerItemView, WorkflowEntityFacts, WorkflowEntityOwner, WorkflowEntityRef,
-        WorkflowEntityShape, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        PullRequestFacts, PullRequestView, RelationError, RelationRefusal, Repository, Source, TrackerItem,
+        TrackerItemId, WorkflowEntityFacts, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape,
+        WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
     },
     session::{SessionKey, context::PullState},
 };
@@ -29,16 +29,7 @@ pub enum StageRequest {
     Implementing,
     /// Its result is reviewed and reported.
     Ready,
-    Closed {
-        outcome: Outcome,
-    },
-}
-
-/// How a tool says the work finished.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    Done,
+    Shipped,
     Canceled,
 }
 
@@ -110,10 +101,6 @@ pub enum RelationRequest {
         repository: Repository,
         number: u64,
     },
-    TrackerItemStatus {
-        item: TrackerItemId,
-        status: Lifecycle,
-    },
     WorkflowEntityStage {
         directory: PathBuf,
         to: StageRequest,
@@ -147,8 +134,6 @@ pub enum RelationAnswer {
     WorkflowEntities {
         workflow_entities: Vec<WorkflowEntitySummary>,
     },
-    /// A tracker item with its kept state.
-    TrackerItem { tracker_item: TrackerItemView },
     /// A pull request with its kept state.
     PullRequest { pull_request: PullRequestView },
     /// The request breaks the relations' rules; nothing changed.
@@ -235,7 +220,6 @@ pub fn serve(daemon: &std::sync::Arc<Daemon>, session: SessionKey, request: Rela
         | RelationRequest::ChildrenPlanned { .. }
         | RelationRequest::PullRequestRecorded { .. }
         | RelationRequest::PullRequestForgotten { .. }
-        | RelationRequest::TrackerItemStatus { .. }
         | RelationRequest::WorkflowEntityStage { .. }
         | RelationRequest::PullRequestState { .. } => Effect::Records,
         RelationRequest::Relations { .. } | RelationRequest::WorkflowEntities => Effect::Reads,
@@ -251,7 +235,6 @@ pub fn serve(daemon: &std::sync::Arc<Daemon>, session: SessionKey, request: Rela
             Effect::Records,
             RelationAnswer::Relations { .. }
             | RelationAnswer::WorkflowEntities { .. }
-            | RelationAnswer::TrackerItem { .. }
             | RelationAnswer::PullRequest { .. },
         ) => daemon.relations_changed(&source),
         (
@@ -337,17 +320,6 @@ fn answer(
             }
             Err(refusal) => refused(refusal),
         },
-        RelationRequest::TrackerItemStatus { item, status } => {
-            match daemon.tracker_item_status(
-                &source,
-                &item,
-                TrackerItemStatus::Lifecycle { lifecycle: status },
-                intent,
-            ) {
-                Ok(tracker_item) => RelationAnswer::TrackerItem { tracker_item },
-                Err(e) => e.into(),
-            }
-        }
         RelationRequest::WorkflowEntityStage { directory, to } => {
             match checkouts.workflow_entity_directory(&directory) {
                 Ok(directory) => {

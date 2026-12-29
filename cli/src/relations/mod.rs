@@ -9,10 +9,12 @@
 //! - [`state`]: last-known Status, PR state, and checks, with their source and time, and when a new value
 //!   replaces what's kept.
 //! - [`stage`]: where a started entity's work stands, what the user sees of it, and the Status worked out from it.
+//! - [`publication`]: what that Status still owes the tracker.
 //! - [`refusal`]: why a request was refused.
 //! - [`work`]: what the daemon's readers take from them: a work item's base, its plan, pull requests, and children,
 //!   the items a session took up, the parents.
 
+pub mod publication;
 mod refusal;
 pub mod stage;
 mod state;
@@ -21,6 +23,7 @@ mod work;
 pub mod workflow_entity;
 
 pub use self::{
+    publication::{CHECKED_AFTER_MS, Finish, Publication, Seen},
     refusal::{RelationError, RelationRefusal},
     stage::ShownStage,
     state::{Change, INTENT_HOLDS_MS, ItemRead, Keeping, Kept, KeptItem, Lifecycle, Source, TrackerItemStatus, keep},

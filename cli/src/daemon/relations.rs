@@ -34,6 +34,10 @@ impl super::Daemon {
     ) -> Result<WorkflowEntityView> {
         let before = self.entity_kind(source, &facts.owner);
         let view = lock(&self.state).start_workflow_entity(source, facts, session, now_ms())?;
+        match start {
+            WorkflowEntityStart::New => lock(&self.state).owe_status(source, &facts.directory)?,
+            WorkflowEntityStart::Restored | WorkflowEntityStart::Resumed => {}
+        }
         self.became_parent(source, facts, before, ParentRecorded::Started(start), session);
         Ok(view)
     }
@@ -137,26 +141,6 @@ impl super::Daemon {
         lock(&self.state).record_pull_request(source, directory, pull, now_ms())
     }
 
-    /// An item's Status as `source` knows it now. When it changed, the parent of the session working on it in
-    /// `project` hears it.
-    pub fn tracker_item_status(
-        self: &std::sync::Arc<Self>,
-        project: &Path,
-        item: &TrackerItemId,
-        status: TrackerItemStatus,
-        source: Source,
-    ) -> Result<TrackerItemView> {
-        let (view, changed) = lock(&self.state).set_tracker_item_status(item, kept(status, source))?;
-        if let Some(status) = changed {
-            self.child_status(project, item, status);
-            match source {
-                Source::Intent { session } => self.confirm_status(session, project, item),
-                Source::Read => {}
-            }
-        }
-        Ok(view)
-    }
-
     /// A pull request's state as `source` knows it now.
     pub fn pull_request_state(
         &self,
@@ -245,7 +229,7 @@ impl super::Daemon {
         status: Option<TrackerItemStatus>,
         at: u64,
     ) -> Option<u64> {
-        let read = lock(&self.state).read_tracker_item(item, status, at);
+        let read = lock(&self.state).read_tracker_item(source, item, status, at);
         match read {
             Ok(read) => {
                 if let Some(status) = read.status {
@@ -298,10 +282,11 @@ impl super::Daemon {
         }
     }
 
-    /// A session's workflow tools recorded a relation in `source`: every watched session there reads its context
+    /// A relation changed in `source`, by a session's workflow tools or a read: what moved is told and published, every watched session there reads its context
     /// again, a newly recorded Epic or parent Task gets its chat (listed, no pi), and the session list (its groups) is
     /// sent again.
     pub fn relations_changed(self: &std::sync::Arc<Self>, source: &Path) {
+        self.statuses_moved(source);
         self.context_relations_changed(source);
         self.ensure_listed_chats();
         let _ = self.list_changed.send(());
