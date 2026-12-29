@@ -254,6 +254,123 @@ export function sandboxLimits(session: SessionChannel, signal?: AbortSignal): Pr
     )
 }
 
+/** How far getting the browser is (`agent/browser.rs` in the CLI). */
+export type BrowserProgress =
+    | { kind: "looking" }
+    | { kind: "downloading"; received: number; total: number }
+    | { kind: "unpacking" }
+
+/** The session's running browser: DevTools' messages, as text. It ends with the connection. */
+export interface BrowserConnection {
+    version: string
+    /** The proxy its pages go through, when the session's network is filtered. */
+    proxy?: { server: string; username: string; password: string }
+    send(message: string): void
+    /** Takes each message from now on; those that came before are handed over first. */
+    listen(onMessage: (message: string) => void): void
+    close(): void
+    /** Why it ended, once it has; undefined after `close`. */
+    ended: Promise<string | undefined>
+}
+
+type BrowserLine =
+    | { type: "browser_looking" }
+    | { type: "browser_downloading"; received: number; total: number }
+    | { type: "browser_unpacking" }
+    | { type: "browser_ready"; version: string; proxy?: BrowserConnection["proxy"] }
+    | { type: "browser_failed"; message: string }
+    | { type: "browser_ended"; message: string }
+    | RefusedLine
+
+/**
+ * Has the daemon start the session's browser, downloading it first when it isn't there, and stays connected to it. Aborting
+ * `signal` before it runs stops waiting; a download goes on without this.
+ */
+export function openBrowser(
+    session: SessionChannel,
+    onProgress: (progress: BrowserProgress) => void,
+    signal?: AbortSignal,
+): Promise<BrowserConnection> {
+    return new Promise((resolve, reject) => {
+        const sock = net.connect(session.socket)
+        let ready = false
+        let end!: (why: string | undefined) => void
+        const ended = new Promise<string | undefined>((resolve) => (end = resolve))
+        const waiting: string[] = []
+        let onMessage: (message: string) => void = (message) => void waiting.push(message)
+        const over = (why: string | undefined) => {
+            signal?.removeEventListener("abort", abort)
+            sock.destroy()
+            end(why)
+            // Nothing once it was ready.
+            reject(new Error(why ?? "the browser was closed"))
+        }
+        const abort = () => {
+            reject(signal?.reason ?? new Error("aborted"))
+            over(undefined)
+        }
+        if (signal?.aborted) return abort()
+        signal?.addEventListener("abort", abort, { once: true })
+        const start = ({ version, proxy }: Extract<BrowserLine, { type: "browser_ready" }>) => {
+            ready = true
+            // From here on it's closed, not aborted: one call's end isn't the browser's.
+            signal?.removeEventListener("abort", abort)
+            resolve({
+                version,
+                ...(proxy ? { proxy } : {}),
+                send: (message) => void sock.write(`${message}\n`),
+                listen(listener) {
+                    onMessage = listener
+                    for (const message of waiting.splice(0)) listener(message)
+                },
+                close: () => over(undefined),
+                ended,
+            })
+        }
+        const handle = (text: string) => {
+            // DevTools' own messages start with an id or a method, never with a type.
+            if (ready && !text.startsWith('{"type":"browser_ended"')) return onMessage(text)
+            let line: BrowserLine
+            try {
+                line = JSON.parse(text) as BrowserLine
+            } catch {
+                return over("piton's daemon sent an unreadable answer")
+            }
+            switch (line.type) {
+                case "browser_looking":
+                    return onProgress({ kind: "looking" })
+                case "browser_downloading":
+                    return onProgress({ kind: "downloading", received: line.received, total: line.total })
+                case "browser_unpacking":
+                    return onProgress({ kind: "unpacking" })
+                case "browser_ready":
+                    return start(line)
+                case "browser_failed":
+                case "browser_ended":
+                    return over(line.message)
+                case "refused":
+                    reject(new Refused(line.why, line.message))
+                    return over(line.message)
+            }
+        }
+        // A message can be megabytes (a picture): its pieces are joined once, when it's whole.
+        let pieces: string[] = []
+        sock.setEncoding("utf-8")
+        sock.on("data", (chunk: string) => {
+            const lines = chunk.split("\n")
+            pieces.push(lines[0]!)
+            for (const next of lines.slice(1)) {
+                const text = pieces.join("")
+                pieces = [next]
+                if (text) handle(text)
+            }
+        })
+        sock.on("error", (error) => over(`can't reach piton's daemon at ${session.socket}: ${error.message}`))
+        sock.on("close", () => over("piton's daemon closed the connection"))
+        sock.write(`${JSON.stringify({ token: session.token, request: { type: "browser_open" } })}\n`)
+    })
+}
+
 let gatesOverride: Gates | undefined
 
 /** Replaces the session's gates with a test's; `undefined` restores the session's own. */

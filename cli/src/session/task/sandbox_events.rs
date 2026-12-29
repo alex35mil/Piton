@@ -30,6 +30,7 @@ impl SessionTask {
             commands::TagOwner::Call(id) => Connecting::Command(self.calls.command_of(&id).map(str::to_string)),
             commands::TagOwner::PiRun => Connecting::PiRun,
             commands::TagOwner::AppRun => Connecting::AppRun,
+            commands::TagOwner::Browser => Connecting::Page,
             commands::TagOwner::GoneCall | commands::TagOwner::Typed => Connecting::Command(None),
             commands::TagOwner::Session | commands::TagOwner::Other => Connecting::Pi,
         }
@@ -113,8 +114,8 @@ impl SessionTask {
             match self.calls.owner(&user.0) {
                 commands::TagOwner::AppRun => self.note_app_run(&user.0, &refused.reason),
                 commands::TagOwner::Call(id) if self.calls.tell(&id, &refused.reason) => {}
-                // The user sees their own command fail.
-                commands::TagOwner::Typed | commands::TagOwner::Other => {}
+                // The user sees their own command fail, and the agent the page's failed request.
+                commands::TagOwner::Typed | commands::TagOwner::Browser | commands::TagOwner::Other => {}
                 commands::TagOwner::Call(_)
                 | commands::TagOwner::GoneCall
                 | commands::TagOwner::PiRun
@@ -159,6 +160,7 @@ impl SessionTask {
             | commands::TagOwner::GoneCall
             | commands::TagOwner::Typed
             | commands::TagOwner::PiRun
+            | commands::TagOwner::Browser
             | commands::TagOwner::Other => {}
         }
     }
@@ -215,6 +217,15 @@ impl SessionTask {
                 self.note_app_run(
                     &refusal.tag,
                     &format!("the sandbox blocked {}: {summary}", refusal.process),
+                );
+                return;
+            }
+            // Chromium asks for many services it does without.
+            commands::TagOwner::Browser => {
+                let key = lock(&self.shared).key;
+                crate::log!(
+                    "session {key}: the browser's {} was blocked: {summary}",
+                    refusal.process
                 );
                 return;
             }

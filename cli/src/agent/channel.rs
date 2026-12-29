@@ -435,6 +435,8 @@ pub enum Request {
     Facts {},
     /// What the session's sandbox closes (`sandbox_limits.rs`).
     SandboxLimits {},
+    /// Start the session's browser for web pages and pass DevTools' messages on this connection (`browser.rs`).
+    BrowserOpen {},
     /// Write a protected file, after the user approves the diff (`write.rs`).
     Write { path: std::path::PathBuf, content: String },
     /// Delete a protected file or symlink, after the user approves (`write.rs`).
@@ -609,6 +611,7 @@ impl Request {
         match self {
             Request::Facts {} => "facts",
             Request::SandboxLimits {} => "sandbox_limits",
+            Request::BrowserOpen {} => "browser_open",
             Request::Write { .. } => "write",
             Request::Delete { .. } => "delete",
             Request::Rename { .. } => "rename",
@@ -656,7 +659,7 @@ impl Request {
     /// Whether it asks the user, and the answers it offers, read from its answer type.
     pub fn asks(&self) -> Asks {
         match self {
-            Request::Facts {} | Request::SandboxLimits {} => Asks::Never,
+            Request::Facts {} | Request::SandboxLimits {} | Request::BrowserOpen {} => Asks::Never,
             // A change to a protected file changes what later sessions may do: once (a write's diff as shown or the user's
             // version), or deny.
             Request::Write { .. } => Asks::Always(super::write::WriteAnswer::OFFERED),
@@ -737,6 +740,9 @@ pub enum Authorized {
         session: SessionKey,
     },
     SandboxLimits {
+        session: SessionKey,
+    },
+    BrowserOpen {
         session: SessionKey,
     },
     Protected {
@@ -858,6 +864,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         }
         (request @ Request::Facts {}, Caller::Launcher { .. }) => Err(not_allowed(&request)),
         (Request::SandboxLimits {}, Caller::Pi { session }) => Ok(Authorized::SandboxLimits { session }),
+        (Request::BrowserOpen {}, Caller::Pi { session }) => Ok(Authorized::BrowserOpen { session }),
         (Request::Write { path, content }, Caller::Pi { session }) => Ok(Authorized::Protected {
             session,
             request: super::write::ProtectedRequest::Write(super::write::WriteRequest { path, content }),
@@ -1099,6 +1106,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::UserNews { .. }
             | Request::ProcessStop { .. }
             | Request::SandboxLimits {}
+            | Request::BrowserOpen {}
             | Request::PreviewShow(_)
             | Request::PreviewPick(_)
             | Request::AppRun { .. }

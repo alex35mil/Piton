@@ -440,6 +440,16 @@ pub enum SessionCmd {
         logs: Arc<crate::app_runs::Logs>,
         reply: oneshot::Sender<crate::app_runs::Place>,
     },
+    /// The agent opens a web page: where `browser` runs, with `folder` its own.
+    BrowserPlace {
+        browser: crate::browser::Installed,
+        folder: std::path::PathBuf,
+        reply: oneshot::Sender<crate::browser::process::Place>,
+    },
+    /// The browser in the sandbox tagged `tag` ended.
+    BrowserEnded {
+        tag: String,
+    },
     /// The session's app runs changed: the task sends watchers the context.
     AppRuns(Vec<crate::app_runs::ShownAppRun>),
     /// Someone who asked a question stopped waiting (or got its answer): the session's questions drop or end it.

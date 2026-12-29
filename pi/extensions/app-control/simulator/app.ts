@@ -3,7 +3,15 @@
 import * as fs from "node:fs/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 
-import type { ControlledApp, Direction, Output, Picture, Shown, ShownElement } from "../app.js"
+import {
+    type ControlledApp,
+    type Direction,
+    type Output,
+    type Picture,
+    type Shown,
+    type ShownElement,
+    visiblePart,
+} from "../app.js"
 import type { Bounds, ElementTarget, Point } from "../target.js"
 import type { Device } from "./device.js"
 import { type HostElement, LineProcess } from "./helper.js"
@@ -17,6 +25,8 @@ const STATUS_BAR = 60
 const EDGE = 90
 /** How long an app may take to be in front, in milliseconds. */
 const START = 8000
+/** Its targets are measured from its screen's corner. */
+const ORIGIN: Point = { x: 0, y: 0 }
 /** A finger's moves, in milliseconds apart. */
 const MOVE = 8
 
@@ -46,9 +56,10 @@ export function shownOf(screen: Shown["screen"], elements: HostElement[]): Shown
             ...(element.identifier ? { test_id: element.identifier } : {}),
             bounds,
         }
-        return [{ target, focused: element.focused, selected: element.selected, enabled: element.enabled }]
+        const { focused, selected, enabled } = element
+        return [{ target, visible: visiblePart(bounds, screen), focused, selected, enabled }]
     })
-    return { screen, listing: { kind: "listed", elements: shown } }
+    return { screen, origin: ORIGIN, listing: { kind: "listed", elements: shown } }
 }
 
 /** The fingers' drags that scroll `distance` toward `direction`, around `at`, each within the screen. */
@@ -110,7 +121,11 @@ export class SimulatorApp implements ControlledApp {
     async shown(signal?: AbortSignal): Promise<Shown> {
         const { elements: broken } = this.device.working
         if (broken !== null)
-            return { screen: this.screen, listing: { kind: "unavailable", why: brokenText("Listing them", broken) } }
+            return {
+                screen: this.screen,
+                origin: ORIGIN,
+                listing: { kind: "unavailable", why: brokenText("Listing them", broken) },
+            }
         const { screen, elements } = await this.listed(signal)
         this.screen = screen
         return shownOf(screen, elements)

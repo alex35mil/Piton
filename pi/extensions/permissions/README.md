@@ -53,6 +53,7 @@ Only an explicit MCP `readOnlyHint: true` matches `hint: readOnly`; missing or f
 | `edit`, `write`, `read` | file path                                                                         |
 | `grep`, `find`, `ls`    | path argument                                                                     |
 | `fetch`                 | URL                                                                               |
+| `open_page`             | the address or file path as the agent gave it                                     |
 
 ### Evaluation Order
 

@@ -1479,6 +1479,28 @@ An agent can open an iOS app in a Simulator, look at it, use it, and read its ou
 - **A limit:** a command that uses Apple's `simctl` itself can start an app without that sandbox, with your access to files. To close
   that, set `"com.apple.CoreSimulator.*" = "deny"` in `[sandbox.macos.services]`, which also turns these tools off.
 
+### Web pages in a browser
+
+An agent can open a web page, look at it, use it, and read its console and network errors, with tools of Piton's own (`open_page`,
+`view_app`, and the others), with no Piton window open. A rule for `open_page` matches the address or the file's path, as
+`fetch`'s does: `ask = ["open_page(https://*)"]`. It covers what the agent opens, not where the page goes from there.
+
+- **The browser** is Chrome Headless Shell, which the daemon downloads when a page is first opened (about 106 MB, 206 MB on disk). The
+  tool call shows how far it is, or why it failed; the next page tries again.
+- **Updates:** a page is untrusted code, so Piton follows Chrome's stable releases. It looks for a new one at most once a day, when a page
+  is opened, downloads it in the background, and uses it for the next browser once it has started on this Mac. One that fails is tried again a day
+  later. Versions no
+  longer used are deleted. A firewall that asks about each new program, such as Little Snitch, asks again for each version.
+- **A profile of the session's own:** empty at first, without your logins. What its pages store lasts for the session. For work that
+  needs your own logins, use an external browser tool.
+- **What a page may reach:** the files and network a command of that session may, never pi's logins. In a filtered network, you're asked
+  about its hosts as for a command, and this Mac's ports follow your `localhost` entries. A certificate that isn't trusted is
+  accepted only from a server on this Mac, wherever a page came from.
+- **Chromium's own sandbox is off in a sandboxed session,** since macOS doesn't nest them. A page that breaks out of Chromium could then
+  do what a command of that session can. In a host session it's on.
+- **What it doesn't do:** a page's questions (`confirm()`) are dismissed and downloads canceled, which the agent is told. A size is only
+  the window's: a phone's touch, sharpness, and browser name aren't imitated.
+
 ### The network gate
 
 When the network is filtered (`"*"` not allowed, or a named-host entry the sandbox can't enforce, above), each session
