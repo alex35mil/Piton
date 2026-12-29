@@ -47,7 +47,7 @@ Context tools return configuration, addressing, evidence requirements, or native
 
 ## Blocked-by relations
 
-`read_blockers`, `read_blocked_items`, `add_blocker`, and `remove_blocker` read and write native tracker relations between work items, addressed by tracker reference ([blocked-by relations](./integrations/shared.md#blocked-by-relations)). The official MCP servers have no dependency methods, so these call the tracker's API directly with the registered server's credential. Writes read first, so a rerun is safe.
+`read_blockers`, `read_blocked_items`, `add_blocker`, and `remove_blocker` read and write native tracker relations between work items, addressed by tracker reference; one with a local Task, addressed by its directory, is kept by Piton. `waive_blockers` records that the user said to continue despite the open ones ([blocked-by relations](./integrations/shared.md#blocked-by-relations)). The official MCP servers have no dependency methods, so these call the tracker's API directly with the registered server's credential. Writes read first, so a rerun is safe.
 
 ## Resource identity and publication
 

@@ -2,7 +2,8 @@ import { type Static, Type } from "typebox"
 
 import { compile } from "../../../../extensions/__lib/schema.js"
 import type { McpToolCatalog } from "../../../../extensions/__lib/mcp.js"
-import { type BlockerOptions, blockerProvider, workItem } from "../blockers/index.js"
+import { type BlockerOptions, blockerProvider, refreshKept, workItem } from "../blockers/index.js"
+import type { KeptStateReport } from "../kept-state.js"
 import { parentContext, readPlanTasks } from "./issues.js"
 
 export const SyncPlanTaskBlockersSchema = Type.Object(
@@ -20,7 +21,7 @@ export interface TaskRelation {
 
 export type PlanTaskBlockersSync =
     | { state: "unchanged" }
-    | { state: "synced"; removed: TaskRelation[]; added: TaskRelation[] }
+    | (KeptStateReport & { state: "synced"; removed: TaskRelation[]; added: TaskRelation[] })
 
 const key = (relation: TaskRelation) => `${relation.blocker}→${relation.item}`
 
@@ -73,5 +74,12 @@ export async function syncPlanTaskBlockers(
     const added = [...target.entries()].filter(([id]) => !current.has(id)).map(([, relation]) => relation)
     for (const relation of removed) await provider.remove(address(relation.item), address(relation.blocker))
     for (const relation of added) await provider.add(address(relation.item), address(relation.blocker))
-    return removed.length || added.length ? { state: "synced", removed, added } : { state: "unchanged" }
+    if (!removed.length && !added.length) return { state: "unchanged" }
+    // One that started already shows what blocks it now, and its agent is told when nothing does.
+    let kept: KeptStateReport = {}
+    for (const item of new Set([...removed, ...added].map((relation) => relation.item))) {
+        const told = await refreshKept(ctx.root, provider, address(item))
+        if (told.keptState) kept = told
+    }
+    return { ...kept, state: "synced", removed, added }
 }

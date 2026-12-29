@@ -24,7 +24,7 @@ Every Task follows this lifecycle; a planned Task adds [parent synchronization](
 ## Integrations
 
 - A step whose role is off, or a tracker step for a local Task, refuses and names why. Report it in one line and continue with what doesn't need it ([when a role is off](./integrations/shared.md#when-a-role-is-off)).
-- **Blockers:** when the `blockers` step finds open ones, name each and ask whether to continue anyway; the answer holds for this run only. When work turns out to need other work first, call `add_blocker` and report it in one line.
+- **Blockers:** when the `blockers` step finds open ones, name each and ask whether to continue anyway. When the user says so, call `waive_blockers`; otherwise stop: Piton wakes you when nothing blocks the work. When work turns out to need other work first, call `add_blocker` and report it in one line.
 - After every `plan.md` change, call `publish_plan`; once published, each change takes a one-line [plan-update note](./planning.md#plan-update-notes), without asking.
 
 ## Kind strategy

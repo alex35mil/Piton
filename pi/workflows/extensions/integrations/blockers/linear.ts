@@ -1,5 +1,6 @@
 import type { LinearTracker } from "../config.js"
 import { registeredCredentialEnvironment } from "../mcp.js"
+import { linearIssueId, linearProjectId } from "../../__lib/entity-record.js"
 import { linearClientFor } from "../linear/client.js"
 import {
     type BlockerOptions,
@@ -85,6 +86,7 @@ export function linearBlockers(cwd: string, tracker: LinearTracker, options: Blo
         }
     }
     const relatedIssue = (node: LinearIssueNode): RelatedItem => ({
+        id: linearIssueId(node.id),
         item: { issue: node.identifier },
         reference: node.identifier,
         title: node.title,
@@ -92,6 +94,7 @@ export function linearBlockers(cwd: string, tracker: LinearTracker, options: Blo
         progress: progress(tracker.statuses.issues, node.state),
     })
     const relatedProject = (node: LinearProjectNode): RelatedItem => ({
+        id: linearProjectId(node.id),
         item: { project: node.id },
         reference: node.name,
         title: node.name,
@@ -149,7 +152,22 @@ export function linearBlockers(cwd: string, tracker: LinearTracker, options: Blo
     const blocking = (relation: IssueRelationNode, item: string, blocker: string) =>
         relation.type === "blocks" && relation.issue.identifier === blocker && relation.relatedIssue.identifier === item
 
+    const one = async (root: "issue" | "project", id: string, fields: string) => {
+        const data = await client.graphql(`query ($id: String!) { ${root}(id: $id) { ${fields} } }`, { id })
+        if (!data[root]) throw new Error(`Linear ${root} ${id} doesn't exist`)
+        return data[root]
+    }
+
     return {
+        async read(raw) {
+            const item = linear(raw)
+            switch (item.kind) {
+                case "issue":
+                    return relatedIssue((await one("issue", item.identifier, ISSUE)) as LinearIssueNode)
+                case "project":
+                    return relatedProject((await one("project", item.projectId, PROJECT)) as LinearProjectNode)
+            }
+        },
         async blockers(raw) {
             const item = linear(raw)
             switch (item.kind) {

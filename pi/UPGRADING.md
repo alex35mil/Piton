@@ -1,5 +1,9 @@
 # Upgrading
 
+## Blocked work
+
+Piton keeps what blocks started work, shows it as Blocked, and tells the agent once nothing blocks it. Update `piton`, the package, and the apps together. If your settings name workflow tools, allow `waive_blockers` for the task and epic skills. Work already started shows as Blocked once its agent next calls `read_blockers`.
+
 ## Stage replaces Phase and the Status writes
 
 Piton's daemon keeps each Task's and Epic's stage and writes the tracker's Status from it, so update `piton`, the package, and the apps together, with no workflow session running.

@@ -1,5 +1,6 @@
 import "./host-runtime.ts"
 import { writeProjectConfig } from "./config-fixture.ts"
+import { installFakeDaemon } from "./fake-daemon.ts"
 
 import assert from "node:assert/strict"
 import * as cp from "node:child_process"
@@ -8,15 +9,20 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { describe, it } from "node:test"
 
+import { relations, setRelationTransport } from "../extensions/__lib/agent.ts"
 import {
     addBlocker,
+    BlockerRelationError,
     blockerState,
     blockerStep,
+    type LocalBlocker,
+    type RelatedItem,
     readBlockedItems,
     readBlockers,
     removeBlocker,
     type ItemProgress,
 } from "../workflows/extensions/integrations/blockers/index.ts"
+import { startedAt, waiveBlockers } from "../workflows/extensions/integrations/blockers/kept.ts"
 
 const statuses = {
     backlog: "Backlog",
@@ -68,6 +74,10 @@ function repo(tracker: "github" | "linear" | "none") {
     )
     return root
 }
+
+/** The blockers with a tracker item. */
+const onTracker = (blockers: Array<RelatedItem | LocalBlocker>) =>
+    blockers.flatMap((blocker) => ("id" in blocker ? [blocker] : []))
 
 type Graphql = (query: string, variables: Record<string, unknown>) => unknown
 function api(answer: Graphql) {
@@ -143,7 +153,7 @@ function fakeGitHub(
             return { removeBlockedBy: { issue: { id: variables.issueId } } }
         }
         if (!query.includes("blockedBy(") && !query.includes("blocking("))
-            return { repository: { issue: { id: `I_${number}` } } }
+            return { repository: { issue: node(number) } }
         assert.equal(variables.statusField, "Status")
         if (query.includes("blockedBy("))
             return {
@@ -210,13 +220,15 @@ describe("blocked-by relations", () => {
             planDocument,
         } as const
         const step = (point: "start" | "finish", tracker: Parameters<typeof blockerStep>[1]) => {
-            const result = blockerStep(point, tracker)
+            const result = blockerStep(point, tracker, "tasks/t")
             return result.state === "none" ? result.state : [result.tool, result.item]
         }
         assert.deepEqual(step("start", github), ["read_blockers", { issue: "#7" }])
         assert.deepEqual(step("finish", issue), ["read_blocked_items", { issue: "ENG-7" }])
         assert.deepEqual(step("start", project), ["read_blockers", { project: "p-uuid" }])
-        assert.equal(step("start", { provider: "local", createdAt: "2026-10-01T09:00:00.000Z" }), "none")
+        const local = { provider: "local", createdAt: "2026-10-01T09:00:00.000Z" } as const
+        assert.deepEqual(step("start", local), ["read_blockers", { task: "tasks/t" }], "Piton keeps those")
+        assert.equal(step("finish", local), "none")
         assert.equal(step("finish", "trackerOff"), "none")
     })
 
@@ -254,7 +266,7 @@ describe("blocked-by relations", () => {
             assert.equal(read.state, "blocked")
             if (read.state !== "blocked") return
             assert.deepEqual(
-                read.open.map((item) => [item.reference, item.progress]),
+                onTracker(read.open).map((item) => [item.reference, item.progress]),
                 [
                     ["#1", { kind: "board", lifecycle: "inProgress" }],
                     ["#4", { kind: "native", status: null, resolution: "open" }],
@@ -288,6 +300,93 @@ describe("blocked-by relations", () => {
                 [9, 5],
             ])
         } finally {
+            fs.rmSync(root, { recursive: true, force: true })
+        }
+    })
+
+    it("keeps a started Task's blockers in the daemon, with waivers and local Tasks", async () => {
+        const root = fs.realpathSync(repo("github"))
+        try {
+            const github = fakeGitHub({ 1: { status: "Todo" }, 2: { status: "Todo" }, 9: { status: "In Progress" } })
+            github.edges.push([9, 1])
+            const { options } = github
+            const start = async (name: string, item?: number) => {
+                const directory = path.join(root, ".piton/.local/tasks", name)
+                fs.mkdirSync(directory, { recursive: true })
+                await relations(root).workflowEntityStarted("new", {
+                    directory,
+                    owner: item
+                        ? {
+                              kind: "tracked",
+                              item: { id: `github:example/app#${item}`, reference: `#${item}`, title: name },
+                          }
+                        : { kind: "local", title: name },
+                    shape: { kind: "task", branch: { name, start: "main", target: "main" } },
+                    workflow: {},
+                })
+                return directory
+            }
+            const read = async () => {
+                const result = await readBlockers(root, { issue: "#9" }, options)
+                return [
+                    result.state,
+                    result.state === "blocked" ? result.open.map((b) => b.title) : [],
+                    (result.state !== "clear" && result.waived?.map((b) => b.title)) || [],
+                ]
+            }
+            assert.deepEqual(await read(), ["blocked", ["Issue 1"], []], "not started: the tracker alone")
+            assert.equal(await startedAt(root, { provider: "github", issueNumber: 9 }), undefined)
+
+            const nine = await start("nine", 9)
+            await read()
+            assert.deepEqual(await waiveBlockers(root, { entityDir: nine }), { waived: ["#1"] })
+            assert.deepEqual(await read(), ["waived", [], ["Issue 1"]])
+
+            // Written to the tracker and told to the daemon; one with a local Task only to the daemon.
+            await addBlocker(root, { item: { issue: "#9" }, blocker: { issue: "#2" } }, options)
+            const local = await start("local")
+            const writes = github.edges.length
+            const add = () => addBlocker(root, { item: { issue: "#9" }, blocker: { task: local } }, options)
+            assert.deepEqual([await add(), await add()], [{ state: "added" }, { state: "exists" }])
+            assert.equal(github.edges.length, writes)
+            const kept = await relations(root).blockers({ kind: "directory", directory: nine })
+            assert.deepEqual(
+                kept.map((b) => [b.kind === "task" ? b.title : b.item.reference, b.hold]),
+                [
+                    ["#1", "waived"],
+                    ["#2", "waits"],
+                    ["local", "waits"],
+                ],
+            )
+            assert.deepEqual(await read(), ["blocked", ["Issue 2", "local"], ["Issue 1"]])
+
+            // A local Task blocked by an issue; what's on the tracker is named by its item.
+            await addBlocker(root, { item: { task: local }, blocker: { issue: "#2" } }, options)
+            const own = await readBlockers(root, { task: local }, options)
+            assert.deepEqual(own.state === "blocked" && own.open.map((b) => b.item), [{ issue: "#2" }])
+            const remove = () => removeBlocker(root, { item: { task: local }, blocker: { issue: "#2" } }, options)
+            assert.deepEqual([await remove(), await remove()], [{ state: "removed" }, { state: "absent" }])
+            await assert.rejects(readBlockers(root, { task: nine }, options), /#9/)
+            await assert.rejects(
+                addBlocker(root, { item: { issue: "#1" }, blocker: { task: local } }, options),
+                (error) => error instanceof BlockerRelationError && error.reason === "notStarted",
+            )
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true })
+        }
+    })
+
+    it("answers a tracker's read and write when the daemon can't be told", async () => {
+        const root = repo("github")
+        setRelationTransport(() => () => Promise.reject(new Error("no daemon")))
+        try {
+            const github = fakeGitHub({ 1: { status: "Todo" }, 9: { status: "Todo" } })
+            const added = await addBlocker(root, { item: { issue: "#9" }, blocker: { issue: "#1" } }, github.options)
+            assert.deepEqual(added, { state: "added", keptState: { state: "notReported", reason: "no daemon" } })
+            const read = await readBlockers(root, { issue: "#9" }, github.options)
+            assert.deepEqual([read.state, read.keptState?.reason], ["blocked", "no daemon"])
+        } finally {
+            installFakeDaemon()
             fs.rmSync(root, { recursive: true, force: true })
         }
     })
@@ -437,14 +536,14 @@ describe("blocked-by relations", () => {
 
             const blockers = await readBlockers(root, { issue: "ENG-9" }, options)
             assert.deepEqual(
-                blockers.state === "blocked" && blockers.open.map((item) => [item.reference, item.progress]),
+                blockers.state === "blocked" && onTracker(blockers.open).map((item) => [item.reference, item.progress]),
                 [["ENG-1", { kind: "board", lifecycle: "inProgress" }]],
             )
             const projectBlockers = await readBlockers(root, { project: "c" }, options)
             assert.equal(projectBlockers.state, "blocked")
             assert.deepEqual(
                 projectBlockers.state === "blocked" && [
-                    projectBlockers.open.map((item) => [item.item, item.progress]),
+                    onTracker(projectBlockers.open).map((item) => [item.item, item.progress]),
                     projectBlockers.closed.map((item) => [item.item, item.progress]),
                 ],
                 [

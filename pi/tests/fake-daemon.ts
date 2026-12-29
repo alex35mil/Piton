@@ -11,6 +11,9 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 
 import {
+    type BlockerView,
+    type EntityRef,
+    type ItemBlocker,
     type WorkflowEntityOwner,
     type WorkflowEntityShape,
     type WorkflowEntityView,
@@ -51,6 +54,8 @@ interface EntityRow {
     plan?: string
     /** Where the last step put its work: the daemon's own stage also holds what the branch would ship. */
     stage?: StageTarget
+    /** Its open blockers, each by its item's ID or its local Task's directory. */
+    blockers: Map<string, BlockerView>
 }
 
 interface PullRow {
@@ -267,6 +272,56 @@ export class FakeSource {
                 row.stage = structuredClone(request.to)
                 return this.relations(row)
             }
+            case "workflow_entity_blockers": {
+                const row = this.find(request.of)
+                if (!row?.shape) return { type: "blockers", blockers: [] }
+                const { change } = request
+                const wait = ({ item, standing }: ItemBlocker) => {
+                    const ended = (s?: string) => s === "done" || s === "canceled" || s === "shipped"
+                    const stage = this.entities.find((e) => e.item === item.id)?.stage?.stage
+                    const tracker = standing.kind === "status" ? ended(standing.lifecycle) : standing.kind === "closed"
+                    if (stage ? ended(stage) : tracker) row.blockers.delete(item.id)
+                    else if (!row.blockers.has(item.id))
+                        row.blockers.set(item.id, { kind: "tracker_item", item, hold: "waits" })
+                }
+                switch (change?.kind) {
+                    case "read":
+                        for (const [key, { kind }] of row.blockers)
+                            if (kind === "tracker_item" && !change.blockers.some((b) => b.item.id === key))
+                                row.blockers.delete(key)
+                        change.blockers.forEach(wait)
+                        break
+                    case "add": {
+                        if (change.blocker.kind === "tracker_item") {
+                            wait(change.blocker.read)
+                            break
+                        }
+                        const blocker = this.byDirectory(change.blocker.directory)
+                        if (blocker === row) throw refuse({ why: "blocks_itself" })
+                        const { directory, title } = blocker
+                        row.blockers.set(directory!, {
+                            kind: "task",
+                            directory: directory!,
+                            title: title!,
+                            hold: "waits",
+                        })
+                        break
+                    }
+                    case "remove":
+                        row.blockers.delete(
+                            change.blocker.kind === "tracker_item"
+                                ? change.blocker.item
+                                : this.local(change.blocker.directory),
+                        )
+                        break
+                    case "waive":
+                        for (const blocker of row.blockers.values()) blocker.hold = "waived"
+                        break
+                    case undefined:
+                        break
+                }
+                return { type: "blockers", blockers: structuredClone([...row.blockers.values()]) }
+            }
             case "pull_request_state": {
                 const repository = request.repository.toLowerCase()
                 const pull = this.pullRequests.find((p) => p.repository === repository && p.number === request.number)
@@ -275,11 +330,7 @@ export class FakeSource {
                 return { type: "pull_request", pull_request: this.pullView(pull) }
             }
             case "relations": {
-                const by = request.by
-                const row =
-                    by.kind === "directory"
-                        ? this.byDirectory(by.directory)
-                        : this.entities.find((e) => e.item === by.item)
+                const row = this.find(request.by)
                 if (!row) throw refuse({ why: "unknown_workflow_entity" })
                 return this.relations(row)
             }
@@ -303,7 +354,7 @@ export class FakeSource {
     }
 
     private newRow(): EntityRow {
-        const row: EntityRow = { id: this.next++, revision: 0 }
+        const row: EntityRow = { id: this.next++, revision: 0, blockers: new Map() }
         this.entities.push(row)
         return row
     }
@@ -319,6 +370,15 @@ export class FakeSource {
         if (row.shape?.kind !== "epic" && row.shape?.kind !== "parent_task")
             throw refuse({ why: "parent_is_not_a_parent", item })
         return row
+    }
+
+    private find(by: EntityRef): EntityRow | undefined {
+        switch (by.kind) {
+            case "directory":
+                return this.entity(by.directory)
+            case "tracker_item":
+                return this.entities.find((e) => e.item === by.item)
+        }
     }
 
     private byDirectory(directory: string): EntityRow {

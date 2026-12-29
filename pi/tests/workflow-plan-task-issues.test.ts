@@ -1890,7 +1890,24 @@ describe("Epic Task blocker sync", () => {
                 ]
                 const fake = relationApi(provider, edges)
                 const sync = () => syncPlanTaskBlockers(root, { entityDir: directory }, tools, fake.options)
+                const started = path.join(root, directory, "tasks/2-b")
+                await relations(root).workflowEntityStarted("new", {
+                    directory: started,
+                    owner: {
+                        kind: "tracked",
+                        item: {
+                            id: provider === "github" ? "github:example/app#2" : "linear:issue:2",
+                            reference: m(2),
+                            title: "B",
+                        },
+                    },
+                    shape: { kind: "task", branch: { name: "2-b", start: "main", target: "main" } },
+                    parent: (await relations(root).workflowEntities())[0].item!,
+                    workflow: {},
+                })
                 const result = await sync()
+                const kept = await relations(root).blockers({ kind: "directory", directory: started })
+                assert.equal(kept.length, 2, "a started Task's blockers: the new one, and the one outside")
                 assert.deepEqual(result, {
                     state: "synced",
                     removed: [
