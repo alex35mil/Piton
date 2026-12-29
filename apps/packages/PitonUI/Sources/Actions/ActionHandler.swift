@@ -2163,11 +2163,8 @@ public final class ActionHandler {
     /// What the session list shows.
     var sessionList: SessionListContent { SessionListContent(store.projects, unfolded: unfoldedProjects) }
 
-    /// The rows the session list opens, in its order: the Assistant, then the projects'.
-    private var sessionOrder: [SessionScreen] {
-        let app = store.appChat.map { [SessionScreen.chat($0.chat)] } ?? []
-        return app + sessionList.order.compactMap(screen(of:))
-    }
+    /// The rows the session list opens, in its order.
+    private var sessionOrder: [SessionScreen] { sessionList.order.compactMap(screen(of:)) }
 
     /// The screen a row of the session list opens; none for a draft the host no longer has.
     func screen(of row: SessionListRow) -> SessionScreen? {

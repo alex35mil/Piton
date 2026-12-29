@@ -337,10 +337,12 @@ public struct RootView: View {
     }
 
     #if os(macOS)
-        /// The sidebar's top row: the traffic lights' room, then the sidebar's toggle and New Session at its trailing end.
+        /// The sidebar's top row: the traffic lights' room, then the Assistant, New Session, and the sidebar's toggle at its
+        /// trailing end.
         private var sidebarHeader: some View {
             WindowHeader(trafficLights: true, roomBelow: true) {
                 Spacer(minLength: 0)
+                AssistantButton(store: store)
                 Button("New Session", systemImage: "plus") { actions.perform(.startSession, on: Self.listPath) }
                     .buttonStyle(PitonButton(.glyph, role: .quiet))
                     .disabled(!actions.canRun(.startSession, on: Self.listPath))

@@ -37,11 +37,6 @@ struct SessionListView: View {
         let content = actions.sessionList
         ScrollViewReader { proxy in
             container {
-                if let app = store.appChat {
-                    chatRow(app).listRowStyle()
-                        .swipeActions(edge: .leading) { unreadAction(app.session) }
-                        .id(Self.appChatID)
-                }
                 if store.sessions.isEmpty && store.drafts.isEmpty && store.projects.isEmpty {
                     PitonEmptyState(emptyTitle, systemImage: "terminal", hint: emptyDescription)
                         .listRowBackground(Color.clear)
@@ -90,7 +85,7 @@ struct SessionListView: View {
                 }
             #endif
             // The one the keys are on comes into view.
-            .onChange(of: outlined.flatMap(rowID)) { _, id in
+            .onChange(of: outlined?.listRow.flatMap(content.id)) { _, id in
                 guard let id else { return }
                 actions.sidebar.stop()
                 withScrollAnimation(scrollAnimates) { proxy.scrollTo(id) }
@@ -122,6 +117,7 @@ struct SessionListView: View {
                         Button("Command Palette", systemImage: "command") {
                             actions.perform(.openCommandPalette, on: Self.path)
                         }
+                        AssistantButton(store: store)
                         Button("New Session", systemImage: "plus") { actions.perform(.startSession, on: Self.path) }
                         .disabled(!actions.canRun(.startSession, on: Self.path))
                     }
@@ -131,15 +127,6 @@ struct SessionListView: View {
             }
         #endif
     }
-
-    /// What the list scrolls to for a row: its `ForEach`'s id.
-    private func rowID(_ row: SessionScreen) -> String? {
-        if let app = store.appChat, row == .chat(app.chat) { return Self.appChatID }
-        return row.listRow.flatMap(actions.sessionList.id)
-    }
-
-    /// The Assistant's row, which is in no `ForEach`.
-    private static let appChatID = "app-chat"
 
     /// The list's buttons run in its context.
     private static let path = KeymapContext.sessionList.path

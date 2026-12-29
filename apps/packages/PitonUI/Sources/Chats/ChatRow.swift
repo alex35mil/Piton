@@ -1,8 +1,8 @@
 import PitonKit
 import SwiftUI
 
-/// A chat in the session list: a compact tile, one line but a parent's with a stage, with the name the daemon gives it ("Assistant", "kiddo's
-/// agent", a parent's title), the app's or a project's symbol in front of it, a parent's kind tag in front of the title and its reference after, its session's
+/// A project's or a parent's chat in the session list (the Assistant is `AssistantButton`): a compact tile, one line but a parent's with a stage, with the name the daemon gives it ("kiddo's
+/// agent", a parent's title), a project's symbol in front of it, a parent's kind tag in front of the title and its reference after, its session's
 /// status dot until it's stopped (starting and failed too, as a thread's), and when it last moved. A parent whose stage shows has it on a second line, with the dot, the reference, and the time. A chat that never ran
 /// shows neither. A flagged one has its flag's line under it (`FlagLine`). Only the title gives way when the row is narrow. Selection is the tile's own (`PitonTile`'s `.selected`: square leading corners and the full-height accent
 /// bar).
@@ -18,7 +18,7 @@ struct ChatRow: View {
             line
             if let flag = chat.flag { FlagLine(flag: flag) }
         }
-        .padding(.vertical, padding)
+        .padding(.vertical, theme.space.s)
         .padding(.leading, theme.space.m + 2)
         .padding(.trailing, theme.space.m)
         .pitonTile(selected ? .selected : .plain, clickable: true)
@@ -38,7 +38,7 @@ struct ChatRow: View {
                     .fixedSize()
             }
             Text(chat.name)
-                .font(typography.content(.sessionCardTitle).weight(weight))
+                .font(typography.content(.sessionCardTitle))
                 .foregroundStyle(theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -79,21 +79,6 @@ struct ChatRow: View {
                 .fixedSize()
         }
         if let at = chat.messageAt { ChatAge(at: at) }
-    }
-
-    /// The Assistant stands out a little: it heads the whole list.
-    private var weight: Font.Weight {
-        switch chat.scope {
-        case .app: .semibold
-        case .project, .parent: .regular
-        }
-    }
-
-    private var padding: CGFloat {
-        switch chat.scope {
-        case .app: theme.space.s + 3
-        case .project, .parent: theme.space.s
-        }
     }
 }
 
