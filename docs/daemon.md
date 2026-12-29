@@ -444,6 +444,7 @@ defaults:
 - **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's
   overview), `change_model` and `change_thinking` (no key: the
   model control straight in Main's model or thinking list), `attach_images` (⇧⌘U), `select_images` (⇧⌘I),
+  `open_paste` (⇧⌘E: shows the long pasted text closest to the caret, to read it or put it in the box as text),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
   works), `insert_newline` (⇧↩), `toggle_full_window` (⇧⌘↩: opens the box over the whole window for a long draft, or puts it back; Esc and ⌘W
   put it back too), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
@@ -845,6 +846,11 @@ there, in a session's prompt box, or in a chat's: a chat keeps its own until you
 one control naming the gates that ask you ("Gates: Plan & Submit", "Gates: All", "Gates: None"; on an iPhone, how
 many ask); it opens a switch per gate (⇧⌘G), and a gate that goes on without asking shows a warning symbol beside its
 switch. The agent never changes its own. An issue labelled for plan approval still waits whatever `plan` says.
+
+In an Epic's or a parent Task's chat, `ship` decides what happens once all its Tasks are closed: the agent asks you
+whether to complete it, or completes it on its own, merging its umbrella branch when it has one. `ship = false` in the
+defaults doesn't reach these chats: turn Ship off in the chat itself, or say so when you ask an agent to start the Epic.
+Its Tasks have gates of their own.
 
 For example, put just `[sessions.defaults]` and `checkout = "source"` in your dotfiles project's
 `.piton/config.local.toml` to keep using the global runtime and profile. To choose models without naming a

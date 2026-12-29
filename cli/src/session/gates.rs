@@ -27,9 +27,36 @@ impl Default for Gates {
     }
 }
 
+impl Gates {
+    /// What an Epic or a parent Task takes from gates that weren't chosen for it (the configured defaults, or the ones a
+    /// session had before its work became the parent's): the same plan and submit. Its ship decides whether it completes
+    /// without asking, which only the user turns off, for that parent: it waits.
+    pub fn for_parent(self) -> Self {
+        Self { ship: true, ..self }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_parent_s_ship_waits_whatever_it_takes_the_rest_from() {
+        let unattended = Gates {
+            plan: true,
+            submit: false,
+            ship: false,
+        };
+        assert_eq!(
+            unattended.for_parent(),
+            Gates {
+                plan: true,
+                submit: false,
+                ship: true,
+            }
+        );
+        assert_eq!(Gates::default().for_parent(), Gates::default());
+    }
 
     #[test]
     fn wire_shape_and_defaults() {

@@ -172,8 +172,8 @@ final class RowPlacer {
         let look = CodeBlockLook.cached(theme: style.theme, typography: style.typography)
         let height = measure(.markdown(text), id: id, width: width)
         let opened = folding.codes.filter { folding.fold.openCode.contains($0.code) }.reduce(CGFloat(0)) {
-            $0 + look.height($1, fold: CodeFold(isOpen: true, toggle: {}))
-                - look.height($1, fold: CodeFold(isOpen: false, toggle: {}))
+            $0 + look.height($1, width: width, fold: CodeFold(isOpen: true, toggle: {}))
+                - look.height($1, width: width, fold: CodeFold(isOpen: false, toggle: {}))
         }
         let line = textLine(like: text)
         let isLong = height - opened > line * CGFloat(MessageFold.most)
@@ -201,7 +201,7 @@ final class RowPlacer {
         if isLong || !folding.codes.isEmpty {
             folds.append(
                 PlacedFold(
-                    id: id, message: folding.message, fold: folding.fold, codes: folding.codes.map(\.code),
+                    id: id, message: folding.message, fold: folding.fold, codes: folding.codes,
                     isLong: isLong, shown: shown,
                     frame: CGRect(x: origin.x, y: origin.y, width: width, height: total)))
         }

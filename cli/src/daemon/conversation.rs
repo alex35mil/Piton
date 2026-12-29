@@ -246,7 +246,7 @@ fn readable(placement: &Placement) -> bool {
 pub(super) fn said(messages: &[Message]) -> impl Iterator<Item = (ItemId, Said)> {
     messages.iter().filter_map(|message| {
         let content: Vec<&str> = message.content.iter().map(String::as_str).collect();
-        Some((message.item, Said::new(message.message, &content, References::Labels)?))
+        Some((message.item, Said::new(message.message, &content, References::Shown)?))
     })
 }
 

@@ -12,6 +12,20 @@ extension Reference {
     var systemImage: String {
         switch self {
         case .file: "doc"
+        case .agent: "bubble.left"
+        case .paste: "text.alignleft"
+        }
+    }
+
+    /// What its tooltip says: a file's whole path, an agent's whole name, the beginning of a paste.
+    var tooltip: String {
+        switch self {
+        case .file(let path): return path
+        case .agent(_, let name): return name
+        case .paste(let paste):
+            let start = paste.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400)
+            let lines = start.split(whereSeparator: \.isNewline).prefix(4).map { $0.prefix(80) }
+            return lines.joined(separator: "\n") + "…"
         }
     }
 }
@@ -148,6 +162,9 @@ extension TextKitView {
         private var over: Reference?
         private var pending: Task<Void, Never>?
 
+        /// It was clicked: what opens comes instead. Its tooltip shows again once the pointer has left it.
+        func clicked() { pending?.cancel() }
+
         /// The pointer is over `hit` in `view`, or over none.
         func hover(_ hit: HitReference?, in view: NSView, offer: ReferenceOffer?) {
             guard hit?.reference != over else { return }
@@ -159,7 +176,7 @@ extension TextKitView {
                 guard !Task.isCancelled, let view, let anchor = windowSpaceFrame(of: hit.frame, in: view) else {
                     return
                 }
-                offer.actions()?.tooltip = WindowTooltip(text: hit.reference.target, anchor: anchor)
+                offer.actions()?.tooltip = WindowTooltip(text: hit.reference.tooltip, anchor: anchor)
             }
         }
     }

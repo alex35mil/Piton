@@ -15,15 +15,17 @@ public enum MarkdownReferenceAttribute: AttributedStringKey {
     public static let name = "piton.reference"
 }
 
-/// A user's text ready to parse: one character in place of each reference, so nothing in a path reads as Markdown. The
-/// core's search does the same (`cli/src/search/text.rs`).
+/// A user's text ready to parse: one character in place of each reference, so nothing in a path or a paste reads as Markdown.
+/// The core's search does the same (`cli/src/search/text.rs`).
 struct MarkedMarkdown {
-    let text: String
-    let references: [WrittenReference]
+    private let text: String
+    private let references: [WrittenReference]
 
     /// `text` with `references` wherever it has them written.
     init(_ text: String, references: [WrittenReference]) {
         var marked = text
+        // A paste can have another reference's text in it.
+        let references = references.sorted { $0.written.utf8.count > $1.written.utf8.count }
         for (index, reference) in references.enumerated() {
             marked = marked.replacingOccurrences(of: reference.written, with: String(Self.mark(index)))
         }
@@ -45,6 +47,22 @@ struct MarkedMarkdown {
         }
         text = marked
         self.references = references
+    }
+
+    /// The text's segments, each paste one of its own.
+    var segments: [MarkdownSegment] {
+        guard !references.isEmpty else { return MarkdownSegment.split(text) }
+        var segments: [MarkdownSegment] = []
+        var between = ""
+        for character in text {
+            if case .paste(let paste)? = reference(for: character)?.reference {
+                segments += MarkdownSegment.split(between) + [.paste(paste)]
+                between = ""
+            } else {
+                between.append(character)
+            }
+        }
+        return segments + MarkdownSegment.split(between)
     }
 
     /// Characters of Unicode's private plane, which texts don't use.
@@ -74,7 +92,8 @@ struct MarkedMarkdown {
         case .quote(let blocks): return .quote(blocks.map { resolve($0, &count) })
         case .rule: return .rule
         case .code(let code):
-            return .code(MarkdownCode(language: code.language, code: written(code.code), closed: code.closed))
+            return .code(
+                MarkdownCode(language: code.language, code: written(code.code), closed: code.closed, kind: code.kind))
         case .diagram(let diagram): return .diagram(MarkdownDiagram(source: written(diagram.source)))
         case .list(let list):
             let items = list.items.map { item in

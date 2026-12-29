@@ -34,7 +34,7 @@ With the user's approval, a parent may commit a small fix straight to its umbrel
 
 ## Shipping
 
-The parent ships its umbrella branch into its base like a Task ships its branch. Start when the user resumes the parent and asks to finish it.
+The parent ships its umbrella branch into its base like a Task ships its branch. Start when [completing a parent](./plan-tasks.md#completing-a-parent) says so: its `ship` gate, or the user's yes, covers the merge.
 
 1. **Children:** run [Task issue processing](./plan-tasks.md#task-issue-processing). When its `complete` result lists `open` children, name them and stop: every child must be Done or Canceled first.
 2. **Branch:** run `sync_umbrella_branch`, then switch to the umbrella branch. When the base has commits it lacks, [merge the base in](#keeping-it-current-with-its-base) now, so step 3 checks the result.
@@ -42,7 +42,7 @@ The parent ships its umbrella branch into its base like a Task ships its branch.
 4. **Fix** what verification finds as [the parent's own commits](#the-parents-own-commits). A finding that needs a plan or review becomes one more child, and shipping waits for it.
 5. **Result:** write `result.md` in the parent's directory for the whole initiative, in the [completion artifact](./deliverable.md#completion-artifact) shape. It becomes the PR body.
 6. **Review:** set Self-Review when Phase is configured, then call the parent's review tool with `phase: "final"`. It reviews `result.md` and the branch against the base. Handle the cycle as [review](./review.md) describes.
-7. **Report** the result's Overview, its unhandled cases, and any open concerns, one line each. Then call `inspect_delivery_gate` with `submit`, and after submitting with `ship`: `continue` goes on; otherwise wait for "submit" or "ship it".
+7. **Report** the result's Overview, its unhandled cases, and any open concerns, one line each. Then call `inspect_delivery_gate` with `submit`: on `continue`, open the PR; otherwise wait for "submit" or "ship it". Once it's open, ship it without asking again.
 
 Follow [submission](./deliverable/submission.md), then [shipping](./deliverable/shipping.md), with the parent's directory and these differences ([GitHub forge](./integrations/forge/github.md)):
 

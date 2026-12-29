@@ -63,13 +63,13 @@ import {
 } from "./phase.js"
 import { GitHubPhaseInputSchema, GitHubPhaseInputValidator, githubPhaseFacts } from "./tracker/github/phase-evidence.js"
 import { type McpToolResolver, planLifecycleMutation, planPriorityMutation, trackerItem } from "./tracker-fields.js"
-import { decideGate, type GateOutcome, labelMark } from "./gate.js"
+import { decideGate, deliveryGate, deliveryWait, type GateOutcome, labelMark } from "./gate.js"
 import { tellFinished } from "../__lib/user-news.js"
 import { goOn, type UserWait, waitForUser } from "../__lib/user-wait.js"
 import { DeliveryGateSchema } from "../__lib/domain.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
 import type { Stop } from "../__lib/steps.js"
-import { sessionGates } from "../../../extensions/__lib/agent.js"
+import { gateFacts, sessionGates } from "../../../extensions/__lib/agent.js"
 import {
     LinearIssueRetirementSchema,
     LinearIssueRetirementValidator,
@@ -188,7 +188,7 @@ export const InspectDeliveryGateSchema = Type.Object(
     {
         entityDir: Type.String({
             minLength: 1,
-            description: "The Task's, or the parent's shipping its umbrella branch",
+            description: "The Task's, or the parent's completing or shipping its umbrella branch",
         }),
         gate: DeliveryGateSchema,
     },
@@ -584,15 +584,14 @@ export default function (pi: ExtensionAPI): void {
         name: "inspect_delivery_gate",
         label: "inspect_delivery_gate",
         description:
-            "Decide whether submitting or shipping waits for the user's approval, from the session's gates: `awaitApproval` or `continue` (`by: session`). Serves a Task and a parent shipping its umbrella branch, with or without a tracker. Never calls providers.",
+            "Decide whether submitting or shipping waits for the user's approval, from the session's gates: `awaitApproval` or `continue` (`by: session`). An Epic's or a parent Task's `ship` is completing it, with or without an umbrella branch: outside its own chat it always waits (`by: parent`). Tells the user's devices when it waits. Never calls providers.",
         parameters: InspectDeliveryGateSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const input = parse(InspectDeliveryGateValidator, params)
             assertArtifactPersistencePrepared(ctx.cwd)
-            // Checks the directory is an entity's; any entity delivers something.
-            await readWorkflowEntity(ctx.cwd, input.entityDir)
-            const result = decideGate(input.gate, await sessionGates(), { kind: "unconfigured" })
-            await tellGate(input.gate, result)
+            const { status } = await readWorkflowEntity(ctx.cwd, input.entityDir)
+            const result = deliveryGate(status, input.gate, await gateFacts())
+            await tellGate(deliveryWait(status, input.gate), result)
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })

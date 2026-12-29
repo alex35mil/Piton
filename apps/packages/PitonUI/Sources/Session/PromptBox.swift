@@ -340,6 +340,10 @@ private struct PromptBoxContent<Leading: View>: View {
                 "images.select count=\(images.attached.count) selected=\(imageSelection != nil)", category: "prompt",
                 detail: .info)
         }
+        // ⇧⌘E: the paste closest to the caret.
+        .onPromptRequest(\.openPaste) { _ in
+            if state == .enabled, let paste = editor.closestPaste { references.open(.paste(paste)) }
+        }
         // Another device removed some: the selection stays inside what's left.
         .onChange(of: images.attached.count) { _, count in
             imageSelection = imageSelection?.clamped(count: count)
@@ -512,7 +516,7 @@ private struct PromptBoxContent<Leading: View>: View {
                     case .moved: suggestions.moved()
                     }
                 },
-                references: actions.references(of: session))
+                references: references)
         )
         .focused($focused)
         .disabled(state == .disabled)
@@ -526,6 +530,10 @@ private struct PromptBoxContent<Leading: View>: View {
         // In line with the controls' text below it; off the box's top edge as before when it's first.
         .padding(.horizontal, theme.space.xs)
         .padding(.top, images.isEmpty ? theme.space.xs : 0)
+    }
+
+    private var references: ReferenceOffer {
+        actions.references(of: session) { [editor] paste in editor.unfold(paste) }
     }
 
     /// The session it's for, once it's made.

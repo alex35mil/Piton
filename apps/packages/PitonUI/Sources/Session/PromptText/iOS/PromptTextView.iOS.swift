@@ -211,7 +211,7 @@
         func takeFocus() -> Bool { becomeFirstResponder() }
 
         func insert(_ text: MessageText) {
-            guard isEditable, let style else { return }
+            guard isEditable else { return }
             let hasChips = text.parts.contains { part in
                 switch part {
                 case .text: false
@@ -221,9 +221,7 @@
             // Plain text as typed: undone with the system's own steps.
             guard hasChips else { return insertText(text.plain) }
             if markedTextRange != nil { unmarkText() }
-            let text = text.attributed(style)
-            let range = selectedRange
-            replace(range, with: text, selecting: NSRange(location: range.location + text.length, length: 0))
+            put(text, in: selectedRange)
         }
 
         var beforeCaret: String? {
@@ -233,11 +231,15 @@
 
         func complete(last length: Int, with text: MessageText) {
             let caret = selectedRange.location
-            guard isEditable, let style, length <= caret else { return }
-            let text = text.completing(textStorage, at: caret).attributed(style)
-            let range = NSRange(location: caret - length, length: length)
-            replace(
-                range, with: text, selecting: NSRange(location: range.location + text.length, length: 0))
+            guard length <= caret else { return }
+            put(text.completing(textStorage, at: caret), in: NSRange(location: caret - length, length: length))
+        }
+
+        /// Puts `text` in place of `range`, the caret after it.
+        func put(_ text: MessageText, in range: NSRange) {
+            guard isEditable, let style else { return }
+            let text = text.attributed(style)
+            replace(range, with: text, selecting: NSRange(location: range.location + text.length, length: 0))
         }
 
         /// Puts `text` in place of `range`, undone as one step.
@@ -362,7 +364,7 @@
         }
 
         /// Every paste (the edit menu's, ⌘V, the keyboard's suggestion) and drop: a copy from a prompt box keeps its chips, any
-        /// other text comes plain, and images are the box's when nothing else in it was text.
+        /// other text comes plain, a long one as a chip, and images are the box's when nothing else in it was text.
         override func paste(itemProviders: [NSItemProvider]) {
             guard isEditable else { return }
             let items = itemProviders.compactMap(PastedItem.init)
@@ -438,7 +440,7 @@
                 let text: String? = await withCheckedContinuation { done in
                     _ = provider.loadObject(ofClass: String.self) { text, _ in done.resume(returning: text) }
                 }
-                return text.map { .message(MessageText($0)) }
+                return text.map { .message(MessageText(pasted: $0)) }
             case .image(let provider):
                 return await Self.data(provider, UTType.image.identifier)
                     .flatMap { AttachableImages.taken($0, type: nil) }.map(Content.image)

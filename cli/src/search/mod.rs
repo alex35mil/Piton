@@ -38,10 +38,12 @@ pub struct Said {
 /// What stands for a reference in a searched message of the user's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum References {
-    /// What its chip shows, for matches the apps mark.
-    Labels,
+    /// What the conversation shows for it, for matches the apps mark.
+    Shown,
     /// All it points at, for finding the message.
     Targets,
+    /// What its chip in a prompt box shows, for a title.
+    Labels,
 }
 
 impl Said {
@@ -226,7 +228,7 @@ mod tests {
             at: 5,
         };
         assert_eq!(
-            Said::new(message, &texts(&content), References::Labels),
+            Said::new(message, &texts(&content), References::Shown),
             Some(Said {
                 message,
                 text: "one\ntwo".into()
@@ -234,6 +236,6 @@ mod tests {
         );
         assert_eq!(texts(&json!("hi")), ["hi"]);
         let call = json!([{"type": "toolCall"}]);
-        assert_eq!(Said::new(message, &texts(&call), References::Labels), None);
+        assert_eq!(Said::new(message, &texts(&call), References::Shown), None);
     }
 }

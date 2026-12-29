@@ -1806,6 +1806,21 @@ public final class Store {
         try await read { try await $0.files(for: place) }
     }
 
+    /// What a message in a prompt box can reference.
+    public func references(for place: PromptPlace) async throws -> ReferenceChoices {
+        async let listing = files(for: place)
+        let agents = try await read { try await $0.agents(for: place) }
+        switch try await listing {
+        case .files(let listed): return ReferenceChoices(files: listed.files, agents: agents)
+        case .noCheckout: return ReferenceChoices(files: [], agents: agents)
+        }
+    }
+
+    /// Where a referenced agent is found when the session list doesn't have it; nil once it was deleted.
+    public func find(_ agent: AgentAddress) async throws -> FoundSession? {
+        try await read { try await $0.find(agent) }
+    }
+
     /// The files of a live session's checkout, for the explorer.
     public func files(of session: SessionKey) async throws -> CheckoutFiles {
         switch try await files(for: .session(session)) {

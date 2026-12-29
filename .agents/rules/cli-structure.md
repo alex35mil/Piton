@@ -10,7 +10,7 @@ every new file.
 
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
-  requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
+  requests, kept state), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
   and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
@@ -58,7 +58,7 @@ every new file.
   `agent/session_starts.rs` (the requests and the user's question). Failed starts: `session/failed_start.rs` (who handles
   one, and what's kept about it), `daemon/failed_starts.rs` (reporting, telling the user later, the agent's retry),
   `agent/failed_starts.rs` (`session_retry`), `state/failed_starts.rs` (the table). Messages between agents: `messages/` (the model;
-  `events.rs` a child's events, `agents.rs` the agents a session can write to), `daemon/messages.rs` (resolving,
+  `events.rs` a child's events, `agents.rs` the agents a session can write to, and the user can reference), `daemon/messages.rs` (resolving,
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
   (the table). Another agent's conversation, read by an agent: `messages/conversation.rs` (pages, matches, refusals),
   `daemon/agent_conversations.rs` (its files), `agent/agent_conversations.rs` (`agent_conversation`). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
@@ -71,8 +71,9 @@ every new file.
   limits, and the message an agent gets), `daemon/preview_comments.rs` (keeping, sending, and taking them back), `state/preview_comments.rs`
   (the table); what a comment points at is `target.rs`, a concept of its own.
 - **A user's message** is composed as `session/message_text.rs` (`MessageText`: text with typed references): the only place that writes a
-  reference as the text the agent gets, and finds it again. Another kind of reference is a variant of its `Reference`. The checkout whose files a
-  prompt box offers is `daemon/files.rs`, over `project/files.rs`.
+  reference (a file, another agent, a long paste) as the text the agent gets, and finds it again. Another kind of reference is a variant of its `Reference`. The checkout whose files a
+  prompt box offers is `daemon/files.rs`, over `project/files.rs`; the agents it offers are `daemon/messages.rs`'s, and where the apps find
+  one is `daemon/search.rs`'s (`FoundSession`).
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`

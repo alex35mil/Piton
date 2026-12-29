@@ -144,8 +144,8 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     public let messageAt: UInt64?
     /// A project chat whose project is a favorite: the sidebar lists the project even with nothing running.
     public let favorite: Bool
-    /// A parent's chat's gates: which wait for the user in the work it drives (the ones the user chose, else the
-    /// configured defaults). Nil for the Assistant's and a project's chat: they drive no work of their own.
+    /// A parent's chat's gates: which wait for the user in the parent's own work (the ones the user chose, else the
+    /// configured defaults with shipping waiting). Nil for the Assistant's and a project's chat: they drive no work of their own.
     public let gates: Gates?
     /// The models its sessions run with: its own, kept across them, or the configured default, followed.
     public let models: ChatModelsView

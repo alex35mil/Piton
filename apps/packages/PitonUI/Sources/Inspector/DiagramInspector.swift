@@ -64,9 +64,7 @@ struct DiagramInspector: View {
     private var source: some View {
         ScrollView(.vertical) {
             PitonCode(
-                diagram.source.split(separator: "\n", omittingEmptySubsequences: false).map {
-                    .line(CodeLine(runs: [CodeRun(text: String($0))], number: nil, change: .none))
-                }, height: .whole, inset: .roomy)
+                CodeRow.plain(diagram.source), height: .whole, inset: .roomy)
         }
     }
 }
