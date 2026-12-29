@@ -21,4 +21,23 @@ final class PromptEditor {
     /// Puts `text` in place of `typed`, which is the text right before the caret, with a space after it unless there's one:
     /// one step to undo.
     func complete(last typed: String, with text: String) { view?.complete(last: typed.utf16.count, with: text) }
+
+    /// Whether its text view is on screen.
+    var isOnScreen: Bool { view?.window != nil }
+
+    /// Puts `block` after the caret, or after what's selected, on lines of its own, with an empty line after it: the caret is on
+    /// the next.
+    func insertBlock(_ block: String) {
+        guard let view else { return }
+        #if os(macOS)
+            let caret = NSMaxRange(view.selectedRange())
+            view.breakUndoCoalescing()
+            view.setSelectedRange(NSRange(location: caret, length: 0))
+        #else
+            let caret = NSMaxRange(view.selectedRange)
+            view.selectedRange = NSRange(location: caret, length: 0)
+        #endif
+        let before = (view.styledText.string as NSString).substring(to: caret)
+        insert((before.isEmpty || before.hasSuffix("\n") ? "" : "\n") + block + "\n\n")
+    }
 }

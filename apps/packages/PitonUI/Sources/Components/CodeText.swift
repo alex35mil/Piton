@@ -139,6 +139,9 @@ struct CodeText: TextSource {
     /// Whether a line longer than the view goes on under its start.
     var wraps = false
 
+    /// What a quote of it says it is.
+    var language: String?
+
     static let chunk = 100
 
     func pieces(width: CGFloat) -> [TextPiece] {
@@ -147,14 +150,17 @@ struct CodeText: TextSource {
         return stride(from: 0, to: count, by: Self.chunk).map { start in
             let end = min(start + Self.chunk, count)
             let slice = Array(rows[start..<end])
-            return TextPiece(key: Key(start: start, rows: slice, last: end == count, gutter: gutter, wraps: wraps)) {
-                [style, wraps] in
+            let key = Key(
+                start: start, rows: slice, last: end == count, gutter: gutter, wraps: wraps, language: language)
+            return TextPiece(key: key) { [style, wraps, language] in
                 let output = NSMutableAttributedString()
                 for (offset, row) in slice.enumerated() {
                     Self.append(
                         row, last: start + offset == count - 1, gutter: gutter, wraps: wraps, style: style,
                         to: output)
                 }
+                output.addAttribute(
+                    .pitonCode, value: language ?? "", range: NSRange(location: 0, length: output.length))
                 return output
             }
         }
@@ -166,6 +172,7 @@ struct CodeText: TextSource {
         let last: Bool
         let gutter: CodeGutter
         let wraps: Bool
+        let language: String?
     }
 
     private static func append(

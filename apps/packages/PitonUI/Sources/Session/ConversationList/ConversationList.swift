@@ -103,6 +103,13 @@ private struct ListInputs {
     let openInspector: OpenInspector
     let queue: QueueRowActions
     let report: (ConversationListReport) -> Void
+
+    /// Its texts' selections are quoted into a prompt box, which the window chooses.
+    @MainActor var quoting: QuoteOffer {
+        QuoteOffer(
+            isOffered: { [weak actions] in actions?.canQuote ?? false }, quote: { [weak actions] in actions?.quote($0) }
+        )
+    }
 }
 
 /// The list's side of the SwiftUI host: one controller per view, given the session, its rows, and the column as they
@@ -290,6 +297,7 @@ private final class ListCoordinator {
         }
 
         func updateNSView(_ view: ConversationScrollView, context: Context) {
+            view.quoting = inputs.quoting
             context.coordinator.lists.update(inputs)
         }
 
@@ -310,11 +318,12 @@ private final class ListCoordinator {
 
         func makeCoordinator() -> Coordinator { Coordinator(style: inputs.style) }
 
-        func makeUIView(context: Context) -> UICollectionView {
+        func makeUIView(context: Context) -> ConversationCollectionView {
             context.coordinator.collection.view
         }
 
-        func updateUIView(_ view: UICollectionView, context: Context) {
+        func updateUIView(_ view: ConversationCollectionView, context: Context) {
+            view.quoting = inputs.quoting
             context.coordinator.lists.update(inputs)
         }
 

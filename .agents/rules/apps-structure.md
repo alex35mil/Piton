@@ -43,7 +43,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     (`CodeRowMap`), what's selected (`CodeSelection`), and the cache of highlighted code (`CodeHighlights`), shared by every
     surface that shows code; its view is PitonUI's `PitonCode` component.
   - `Markdown/`: Markdown as blocks (`MarkdownDocument`), parsed by segment so a growing message parses only what
-    changed; its view is PitonUI's `PitonMarkdown` component.
+    changed; its view is PitonUI's `PitonMarkdown` component. Text as a Markdown quote is `Quote`; what a text view's selection
+    gives it is PitonUI's `Components/QuotedText`.
 - **PitonUI:**
   - `Components/` and `Theme/`: the component library and theme (`.agents/rules/apps-ui.md`).
   - `Session/`, `SessionList/`, `NewSession/`, `Settings/`, `Onboarding/`, `Actions/`, `Inspector/` (the full-window
@@ -81,7 +82,8 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     `RowNode`, `RowPlacer`, and each platform's row view.
   - `Session/PromptText/`: a prompt box's editable text (`PromptText`), what the box asks of it (`PromptEditor`), and the chips
     it can hold (`PromptChip`), with each platform's `PromptTextView` in `macOS/` and `iOS/`. Other text fields are
-    `PitonTextField`.
+    `PitonTextField`. How the window reaches a prompt box for what comes from elsewhere (a quote, typing) is
+    `Session/PromptBoxLink`.
   - `Shared/`: views and view behavior several features use that aren't components (`ScrollGlider`: smooth keyboard
     scrolling of any scroll view; `KeyScroller`: that for a SwiftUI one).
 - **SwiftUI and AppKit/UIKit.** Where code lives and what it imports say which framework it uses; no name prefix says

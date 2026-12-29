@@ -187,7 +187,7 @@ public struct MarkdownDiagram: Sendable, Hashable, Identifiable {
     }
 
     /// The fence language that marks a diagram, lowercased.
-    static let language = "mermaid"
+    public static let language = "mermaid"
 
     public let source: String
 
