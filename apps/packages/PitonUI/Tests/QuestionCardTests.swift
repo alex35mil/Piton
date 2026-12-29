@@ -354,7 +354,7 @@
                         }
                     Spacer(minLength: 0)
                 }
-                .environment(actions).environment(\.keyScrollAnimates, false), size: CGSize(width: 375, height: 700))
+                .environment(actions).environment(\.scrollAnimates, false), size: CGSize(width: 375, height: 700))
             #expect(sized.height <= room + 0.5)
             #expect(sized.height > room - 2)
             clock.wait()
@@ -402,7 +402,7 @@
                         diffs: { Array(repeating: change, count: files) })
                     Spacer(minLength: 0)
                 }
-                .environment(actions).environment(\.keyScrollAnimates, false), size: CGSize(width: 375, height: 700))
+                .environment(actions).environment(\.scrollAnimates, false), size: CGSize(width: 375, height: 700))
             let scroll = try #require(window.contentView.flatMap(Self.scroll))
             #expect(model.overflows)
             #expect(
