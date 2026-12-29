@@ -1,5 +1,3 @@
-import * as path from "node:path"
-
 import { type Static, Type } from "typebox"
 
 import { compile, parse } from "../../../../extensions/__lib/schema.js"
@@ -9,16 +7,13 @@ import {
     resolveMcpTool,
     type McpToolCatalog,
 } from "../../../../extensions/__lib/mcp.js"
-import { type LifecycleState, PRIORITY_NOT_SET, PROJECT_LOCAL_ROOT } from "../../__lib/domain.js"
+import { PRIORITY_NOT_SET } from "../../__lib/domain.js"
 import { planTaskMarker } from "../../__lib/plan-tasks.js"
-import { entityRelations, sourceOf } from "../../__lib/entity-record.js"
 import type { Read, ReadRequired, Ready, Step, Stop } from "../../__lib/steps.js"
-import { type GitHubTracker, lifecycleFromStatus, type LinearTracker, type TrackerConfig } from "../config.js"
+import type { GitHubTracker, LinearTracker } from "../config.js"
 import { issueProjectItem, issueProjectItemQuery } from "../github/project-reads.js"
-import type { KeptStateReport } from "../kept-state.js"
 import { requireProviderCall } from "../provider-evidence.js"
 import { EvidenceSchema } from "../resource-ids/tool.js"
-import { reportStage } from "../stage.js"
 import {
     type GitHubPlanChild,
     type LinearPlanChild,
@@ -93,18 +88,17 @@ export async function processPlanTasks(
     const links = linkCandidates(ctx, gathered.children, reads, tools)
     if (links.state !== "ready") return links
 
-    const canceling = await canceledHere(ctx, gathered.children)
     const plan = await reconcilePlanTaskIssues(
         cwd,
         {
             entityDir: input.entityDir,
             parentPriority: gathered.parentPriority,
-            children: asCanceled(tracker, gathered.children, canceling),
+            children: gathered.children,
             candidates: links.candidates,
         },
         tools,
     )
-    const kept = plan.state === "blocked" ? {} : await reportCanceled(canceling)
+    const kept = plan.keptState ? { keptState: plan.keptState } : {}
     switch (plan.state) {
         case "blocked":
             return { state: "stop", reason: `${plan.task}: ${plan.reason}` }
@@ -150,72 +144,6 @@ export async function processPlanTasks(
                 facts: { open: plan.open, startable: plan.startable },
             }
     }
-}
-
-/** A Task the plan cancels that started here: its issue's marker, and its directory. */
-interface CanceledHere {
-    marker: string
-    directory: string
-}
-
-/**
- * The Tasks the plan cancels that started here and aren't finished on the tracker. Piton owns their stage, so canceling one
- * moves it, and the daemon writes the Status; one started in another clone, or never, gets its Status from a step.
- */
-async function canceledHere(ctx: ParentContext, children: PlanChildren): Promise<CanceledHere[]> {
-    const canceled = new Set(
-        readPlanTasks(ctx).flatMap((task) => (task.issue === "tagged" && task.canceled ? [task.marker] : [])),
-    )
-    const issues: { marker: string; status?: string }[] = children.issues
-    const open = issues.filter((child) => canceled.has(child.marker) && !finished(ctx.tracker, child.status))
-    if (!open.length) return []
-    const started = (await entityRelations(ctx.directory).byDirectory(ctx.directory)).children
-    return open.flatMap(({ marker }) => {
-        const directory = started.find((child) => child.reference === marker)?.directory
-        return directory
-            ? [{ marker, directory: path.join(sourceOf(ctx.directory), PROJECT_LOCAL_ROOT, directory) }]
-            : []
-    })
-}
-
-const statusNames = (tracker: TrackerConfig): Record<LifecycleState, string> =>
-    tracker.provider === "github" ? tracker.fields.status.values : tracker.statuses.issues
-
-function finished(tracker: TrackerConfig, status: string | undefined): boolean {
-    if (status === undefined) return false
-    switch (lifecycleFromStatus(statusNames(tracker), status)) {
-        case "done":
-        case "canceled":
-            return true
-        case "backlog":
-        case "todo":
-        case "inProgress":
-        case "inReview":
-            return false
-    }
-}
-
-/** The children with the ones canceled here as the tracker will show them, so only their issues' close is left to run. */
-function asCanceled(tracker: TrackerConfig, children: PlanChildren, canceling: CanceledHere[]): PlanChildren {
-    const markers = new Set(canceling.map(({ marker }) => marker))
-    const status = statusNames(tracker).canceled
-    const shown = <C extends { marker: string }>(child: C) => (markers.has(child.marker) ? { ...child, status } : child)
-    switch (children.provider) {
-        case "github":
-            return { ...children, issues: children.issues.map(shown) }
-        case "linear":
-            return { ...children, issues: children.issues.map(shown) }
-    }
-}
-
-/** Cancels these Tasks' work in piton's daemon. */
-async function reportCanceled(canceling: CanceledHere[]): Promise<KeptStateReport> {
-    let kept: KeptStateReport = {}
-    for (const { directory } of canceling) {
-        const reported = await reportStage(directory, { stage: "canceled" })
-        if (reported.keptState) kept = reported
-    }
-    return kept
 }
 
 /**

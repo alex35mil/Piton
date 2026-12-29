@@ -37,6 +37,8 @@ import {
 import { registeredCredentialEnvironment } from "../mcp.js"
 import { assertEntityTracker } from "../policy.js"
 import { linearPriorityNumber } from "../records.js"
+import type { KeptStateReport } from "../kept-state.js"
+import { asCanceled, canceledHere, reportCanceled } from "./canceled-here.js"
 import { githubProjectFieldWrite, githubPriorityWrite } from "../tracker-fields.js"
 import { linearClientFor, type LinearClient } from "../linear/client.js"
 import { LabelSelectionFailure, selectedLabelNames } from "../labels/selection.js"
@@ -190,7 +192,8 @@ export interface StartableTask {
     marker: string
     read: Mutation
 }
-export type PlanTaskIssuePlan =
+export type PlanTaskIssuePlan = ReconciledPlan & KeptStateReport
+type ReconciledPlan =
     | { state: "complete"; next: PlanTaskIssueNextStep[]; open: OpenPlanTask[]; startable: StartableTask[] }
     | { state: "steps-needed"; steps: PlanTaskIssueStep[] }
     | { state: "blocked"; steps: PlanTaskIssueStep[]; task: string; reason: string }
@@ -226,7 +229,8 @@ export function readPlanTasks(ctx: ParentContext): PlanTask[] {
 }
 
 // Reconciles the whole accepted plan against fresh tracker facts. It keeps no saved
-// progress, so a first run and every retry apply the same rules to each Task in order.
+// progress, so a first run and every retry apply the same rules to each Task in order. The canceled Tasks that started
+// here are canceled in piton's daemon with it, unless the plan is blocked.
 export async function reconcilePlanTaskIssues(
     cwd: string,
     input: ReconcilePlanTaskIssuesInput & { candidates?: LinkCandidate[] },
@@ -236,7 +240,24 @@ export async function reconcilePlanTaskIssues(
     const candidates = new Map((input.candidates ?? []).map((candidate) => [candidate.marker, candidate]))
     assertConfiguredPriority(ctx.tracker, input.parentPriority)
     const tasks = readPlanTasks(ctx)
-    const children = input.children
+    const canceling = await canceledHere(ctx.directory, ctx.tracker, tasks, input.children)
+    const plan = await reconcileChildren(
+        ctx,
+        tasks,
+        asCanceled(ctx.tracker, input.children, canceling),
+        input,
+        candidates,
+    )
+    return plan.state === "blocked" ? plan : { ...plan, ...(await reportCanceled(canceling)) }
+}
+
+function reconcileChildren(
+    ctx: Context,
+    tasks: PlanTask[],
+    children: PlanChildren,
+    input: ReconcilePlanTaskIssuesInput,
+    candidates: Map<string, LinkCandidate>,
+): Promise<ReconciledPlan> {
     const tracker = ctx.tracker
     const mismatch = () => new Error(`children are ${children.provider} issues, but the tracker is ${tracker.provider}`)
     switch (tracker.provider) {
@@ -282,7 +303,7 @@ async function reconcile<C extends ChildFacts>(
     issues: C[],
     native: NativeCalls<C>,
     candidates: Map<string, LinkCandidate> = new Map(),
-): Promise<PlanTaskIssuePlan> {
+): Promise<ReconciledPlan> {
     const children = new Map<string, C>()
     for (const child of issues) {
         if (children.has(child.marker)) throw new Error(`children list repeats ${child.marker}`)

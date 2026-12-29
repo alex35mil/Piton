@@ -2192,7 +2192,32 @@ describe("process_plan_tasks", () => {
                 ],
                 "each issue closes, and only #12's Status is written",
             )
-            assert.deepEqual(fakeDaemon.source(root).entity(started)?.stage, { stage: "canceled" })
+            const stage = () => fakeDaemon.source(root).entity(started)?.stage
+            assert.deepEqual(stage(), { stage: "canceled" })
+
+            // The tool a Project with an issue-scoped Priority uses does the same.
+            await relations(root).workflowEntityStage(started, { stage: "implementing" })
+            const issue = (n: number, title: string) => child(`#${n}`, title, { status: "In Progress" })
+            const reconciled = await reconcilePlanTaskIssues(
+                root,
+                {
+                    entityDir: directory,
+                    parentPriority: "High",
+                    children: github(issue(11, "Here"), issue(12, "Elsewhere")),
+                },
+                tools,
+            )
+            assert.deepEqual(
+                reconciled.state === "steps-needed"
+                    ? reconciled.steps.map((step) => ["marker" in step ? step.marker : undefined, step.effect])
+                    : [],
+                [
+                    ["#11", "close"],
+                    ["#12", "cancel"],
+                    ["#12", "close"],
+                ],
+            )
+            assert.deepEqual(stage(), { stage: "canceled" })
         } finally {
             fs.rmSync(root, { recursive: true, force: true })
         }
