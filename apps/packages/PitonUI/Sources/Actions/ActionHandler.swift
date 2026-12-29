@@ -2056,8 +2056,11 @@ public final class ActionHandler {
         activeOverlayKeys?.press(KeyChord(.escape)) == true || shrinkPrompt() || escapeInFloatingPanel()
     }
 
-    /// ⌘W before it closes the topmost modal, or the window: an expanded prompt, then the find bar in front.
-    func closeBeforeModal() -> Bool { shrinkPrompt() || closeFindBar() }
+    /// ⌘W before it closes the topmost modal, or the window: what has the keys over it (a prompt's suggestions), an expanded
+    /// prompt, then the find bar in front.
+    func closeBeforeModal() -> Bool {
+        activeOverlayKeys?.press(KeyChord(.w, [.command])) == true || shrinkPrompt() || closeFindBar()
+    }
 
     /// Esc inside the floating panel, before it closes the panel: a step back in its question, or its find bar closing
     /// or a result's marks going.

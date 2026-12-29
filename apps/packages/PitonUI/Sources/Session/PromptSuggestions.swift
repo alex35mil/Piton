@@ -3,8 +3,8 @@ import SwiftUI
 
 /// What a prompt box offers for what's typed before the caret: the commands, after a `/` that starts the message
 /// (`CommandQuery`), and the files and the project's other agents, after an `@` that starts a word (`ReferenceQuery`). It opens as
-/// that's typed, never for moving the caret there, and closes when the caret leaves it, a row is chosen, or Esc is pressed,
-/// which holds until another one is started. While it shows, it has ↑, ↓, ↩, ⇥, and Esc before the text and the keymap
+/// that's typed, never for moving the caret there, and closes when the caret leaves it, a row is chosen, or Esc or ⌘W is
+/// pressed, which holds until another one is started. While it shows, it has ↑, ↓, ↩, ⇥, Esc, and ⌘W before the text and the keymap
 /// (`ActionHandler.promptSuggestions`); every other key is the text's.
 @MainActor @Observable
 final class PromptSuggestions: OverlayKeys {
@@ -34,7 +34,7 @@ final class PromptSuggestions: OverlayKeys {
 
     private enum Phase: Equatable {
         case closed
-        /// Esc, or a row chosen: closed while the same command or reference is typed on.
+        /// Esc or ⌘W, or a row chosen: closed while the same command or reference is typed on.
         case dismissed
         case open(Query)
     }
@@ -252,21 +252,22 @@ final class PromptSuggestions: OverlayKeys {
     // MARK: Keys
 
     var chords: [KeyChord] {
-        let choosing = [KeyChord(.up), KeyChord(.down), KeyChord(.tab), KeyChord(.escape)]
+        let closing = [KeyChord(.escape), KeyChord(.w, [.command])]
+        let choosing = [KeyChord(.up), KeyChord(.down), KeyChord(.tab)] + closing
         switch (content, ranking) {
         case (nil, _): return []
         case (_, .under): return choosing + [KeyChord(.return)]
         case (.rows(let list)?, .done), (.rows(let list)?, .nothing):
             return choosing + (isWhole(list.selected) ? [] : [KeyChord(.return)])
         case (.loading?, .done), (.failed?, .done), (.loading?, .nothing), (.failed?, .nothing):
-            return [KeyChord(.escape)]
+            return closing
         }
     }
 
     func press(_ chord: KeyChord) -> Bool {
         guard chords.contains(chord) else { return false }
         switch chord {
-        case KeyChord(.escape): dismiss()
+        case KeyChord(.escape), KeyChord(.w, [.command]): dismiss()
         case KeyChord(.up): list?.move(by: -1)
         case KeyChord(.down): list?.move(by: 1)
         default:

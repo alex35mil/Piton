@@ -210,8 +210,9 @@
                 #expect(box.cancelled == 1)
             }
 
-            /// Real presses: an open `/` list has Esc before the expanded prompt, in it as in the screen.
-            @Test func anOpenListClosesFirst() async throws {
+            /// Real presses: an open `/` list has Esc and ⌘W before the expanded prompt, in it as in the screen.
+            @Test(arguments: [("\u{1B}", UInt16(53), NSEvent.ModifierFlags()), ("w", 13, .command)])
+            func anOpenListClosesFirst(key: String, code: UInt16, modifiers: NSEvent.ModifierFlags) async throws {
                 let box = Box()
                 let (window, text) = try await showing(box)
                 try await focus(window, box.actions)
@@ -219,7 +220,7 @@
                 text.insertText("/", replacementRange: text.selectedRange())
                 await window.settle()
                 #expect(box.actions.promptSuggestions != nil)
-                try await press("\u{1B}", code: 53, in: window)
+                try await press(key, code: code, modifiers, in: window)
                 #expect(box.actions.promptSuggestions == nil && box.actions.expandedPrompt != nil)
                 text.insertText("", replacementRange: NSRange(location: 0, length: 1))
                 text.insertText("/", replacementRange: text.selectedRange())

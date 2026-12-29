@@ -2019,7 +2019,7 @@ extension commands, prompt templates, and skills, each with its description and 
 (`CommandQuery`, over the text before the caret, so a `/` typed in front of a written message works too). The list is above the box and as wide
 as it, on every device, never past its screen's top (`promptArea`), and over the conversation: it moves nothing. In the expanded box,
 which has nothing above it, it's right under the line that's typed on, or right over it when it doesn't fit under and there's more room above. The caret stays in
-the text. ↑ and ↓ move the selection, ↩ and ⇥ choose, Esc closes the list until another `/`; a click or a tap chooses, with the
+the text. ↑ and ↓ move the selection, ↩ and ⇥ choose, Esc or ⌘W closes the list until another `/`; a click or a tap chooses, with the
 on-screen keyboard left up. Choosing puts `/name ` in place of what's typed, as one step to undo. With the whole name typed, ↩
 sends. While it shows its keys come before the keymap's (`ActionHandler.promptSuggestions`, one of the `OverlayKeys`).
 

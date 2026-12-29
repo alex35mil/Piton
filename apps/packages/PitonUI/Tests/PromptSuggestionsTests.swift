@@ -200,11 +200,14 @@
                 #expect(box.rows.isEmpty)
             }
 
-            @Test func escapeClosesItUntilAnotherSlash() async throws {
+            /// ⌘W closes the list, not the window it's in.
+            @Test(arguments: [KeyChord(.escape), KeyChord(.w, [.command])])
+            func itClosesUntilAnotherSlash(closing: KeyChord) async throws {
                 let box = Box()
                 let (window, text) = try await showing(box)
                 await type("/", in: text, window)
-                #expect(await press(.escape, box, window))
+                #expect(box.actions.activeOverlayKeys?.press(closing) == true)
+                await window.settle()
                 await type("ta", in: text, window)
                 #expect(box.rows.isEmpty && box.text == "/ta")
                 text.selectAll(nil)

@@ -219,8 +219,8 @@ private struct KeyDispatch: ViewModifier {
                     ModalKeyButtons(
                         modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeBeforeModal)
                 } else if handler.finding {
-                    // ⌘W closes the find bar, as on the Mac.
-                    Button("") { _ = handler.closeFindBar() }
+                    // ⌘W closes the find bar, as on the Mac, after a prompt's suggestions.
+                    Button("") { _ = handler.closeBeforeModal() }
                         .keyboardShortcut("w", modifiers: .command)
                         .opacity(0)
                         .accessibilityHidden(true)
@@ -242,8 +242,12 @@ private struct KeyDispatch: ViewModifier {
                 }
                 if handler.modals.isEmpty, let keys = handler.activeOverlayKeys {
                     // The flag's note being edited over the prompt box, its suggestions, a comment on the mockup, an area with
-                    // the focus. Esc over an expanded prompt is registered above, and asks these first.
-                    let chords = keys.chords.filter { handler.expandedPrompt == nil || $0 != KeyChord(.escape) }
+                    // the focus. Esc and ⌘W over an expanded prompt, and ⌘W over a find bar, are registered above, and ask
+                    // these first.
+                    let chords = keys.chords.filter { chord in
+                        if handler.expandedPrompt != nil { return !ModalStack.closes(chord) }
+                        return !handler.finding || chord != KeyChord(.w, [.command])
+                    }
                     ForEach(chords, id: \.self) { chord in
                         Button("") { _ = handler.activeOverlayKeys?.press(chord) }
                             .keyboardShortcut(KeyEquivalents.shortcut(chord))

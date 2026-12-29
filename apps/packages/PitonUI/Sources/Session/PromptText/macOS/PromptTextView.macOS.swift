@@ -119,7 +119,8 @@
             // A prompt's quotes and dashes mean what was typed.
             isAutomaticQuoteSubstitutionEnabled = false
             isAutomaticDashSubstitutionEnabled = false
-            writingToolsBehavior = .limited
+            // With `.limited`, macOS puts a button of its own beside the box.
+            writingToolsBehavior = .none
             isVerticallyResizable = true
             isHorizontallyResizable = false
             autoresizingMask = [.width]
