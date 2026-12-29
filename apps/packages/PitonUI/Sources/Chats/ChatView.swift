@@ -151,8 +151,8 @@ private struct ChatStart: View {
 
     /// Sends the box's text (or Set up Piton's prompt) through the chat. A trust question comes first when the project
     /// needs one; once answered, the message goes again.
-    private func send(_ text: String) {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    private func send(_ text: MessageText) {
+        guard !text.isBlank else { return }
         sending = true
         error = nil
         Task {
@@ -180,7 +180,7 @@ private struct ChatStart: View {
         }
     }
 
-    private func askTrust(_ needed: TrustNeeded, then text: String) {
+    private func askTrust(_ needed: TrustNeeded, then text: MessageText) {
         guard let project = chat.scope.project else { return }
         actions.dialog = .trust(needed) { decision in
             actions.dialog = nil

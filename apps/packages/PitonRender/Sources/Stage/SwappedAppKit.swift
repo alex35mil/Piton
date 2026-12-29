@@ -8,8 +8,8 @@ import WebKit
 /// - Copy and Paste use a pasteboard of their own;
 /// - a link or a file opened is only noted (`RenderApp.asked`);
 /// - nothing is kept in the preferences, so each screen starts as on a device that kept nothing;
-/// - the modifiers held are the step's (`RenderApp.held`), and the key window is the one drawn, whose web pages take a click
-///   as a key window's do;
+/// - the modifiers held are the step's (`RenderApp.held`), and the key window is the one drawn, whose web pages
+///   and texts take a click as a key window's do;
 /// - event monitors are `RenderApp`'s, which runs them itself.
 @MainActor
 enum SwappedAppKit {
@@ -26,6 +26,9 @@ enum SwappedAppKit {
         swap(
             WKWebView.self, #selector(NSView.acceptsFirstMouse(for:)),
             #selector(WKWebView.renderAcceptsFirstMouse(for:)))
+        swap(
+            NSTextView.self, #selector(NSView.acceptsFirstMouse(for:)),
+            #selector(NSTextView.renderAcceptsFirstMouse(for:)))
         swap(
             NSWorkspace.self, #selector(NSWorkspace.open(_:) as (NSWorkspace) -> (URL) -> Bool),
             #selector(NSWorkspace.renderOpen(_:)))
@@ -90,6 +93,10 @@ extension NSWindow {
 
     @objc fileprivate func renderIsKeyWindow() -> Bool { NSApp.keyWindow === self }
     @objc fileprivate func renderIsMainWindow() -> Bool { NSApp.keyWindow === self }
+}
+
+extension NSTextView {
+    @objc fileprivate func renderAcceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 extension WKWebView {

@@ -71,6 +71,8 @@ allowed-tools:
     - "start_next_task_part"
     - "cleanup_delivery_branch"
     - "update_source_branch"
+    - "take_merge_turn"
+    - "leave_merge_queue"
     - "prepare_merge_resolution_comment"
     - "begin_user_review"
     - "end_user_review"

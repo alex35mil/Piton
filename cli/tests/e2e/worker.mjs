@@ -8,10 +8,11 @@ import { chmodSync, writeFileSync, readFileSync, readdirSync, renameSync, exists
 import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
+import { runCases } from "./cases.mjs";
 import { said } from "./questions.mjs";
-import { agentRequest, cli, git, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
+import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
-await runTests({
+await runCases({
     async "create, resolve its sandbox from the source's settings, delete"(ctx) {
         // The source's committed grant applies only once the user trusts the source; its workers share the decision.
         const needsTrust = await cli(ctx, ["start", ctx.source, "--prompt", "hi"]);
@@ -838,9 +839,16 @@ await runTests({
         git("switch", "-q", "--detach");
         await move({ stage: "ready" });
         git("switch", "-q", "local-t");
+        const content = () =>
+            execFileSync("sqlite3", [
+                join(ctx.dir, "state/piton.db"), "SELECT json_extract(stage, '$.content.kind') FROM workflow_entities",
+            ], { encoding: "utf8" }).trim();
+        assert.equal(content(), "unread");
         await run("slow 5");
-        await sleep(500);
-        assert.equal((await listed()).phase, "ready", "read when a run settles on the branch");
+        // The edit below must come after it's recorded, or it would be taken as reported.
+        for (let i = 0; i < 200 && content() !== "recorded"; i++) await sleep(50);
+        assert.equal(content(), "recorded", "read when a run settles on the branch");
+        await phase("ready");
         await run(`bash echo three >> ${join(worker, "work.txt")}`);
         await phase("implementing", "the edit after it");
         await move({ stage: "closed", outcome: "canceled" });
@@ -993,4 +1001,4 @@ await runTests({
         assert.ok(group && holds(group), `not in the Epic's group: ${JSON.stringify(first.groups)}`);
         c.close();
     },
-});
+}, runWorker);

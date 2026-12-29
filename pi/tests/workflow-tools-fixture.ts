@@ -137,6 +137,8 @@ export const expectedWorkflowTools = [
     "commit_incoming_pr_fixes",
     "restore_incoming_pr_checkout",
     "cleanup_incoming_pr_checkout",
+    "take_merge_turn",
+    "leave_merge_queue",
     "set_task_kind",
     "mark_task_in_parts",
     "reopen_task_in_parts",

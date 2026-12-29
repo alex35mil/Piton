@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{facts::FactRelation, protected::lexical};
+use super::{
+    facts::{FactRelation, FactWorkspace},
+    protected::lexical,
+};
 use crate::{
     daemon::Daemon,
     relations::{
@@ -163,14 +166,24 @@ impl From<RelationError> for RelationAnswer {
 
 /// The session's checkouts: where it runs, and its source, whose shared folder holds the entities (a worker's links to
 /// it).
-struct Checkouts {
+pub(super) struct Checkouts {
     checkout: PathBuf,
-    source: PathBuf,
+    pub(super) source: PathBuf,
 }
 
 impl Checkouts {
+    pub(super) fn of(workspace: &FactWorkspace) -> Self {
+        Checkouts {
+            checkout: workspace.checkout.clone(),
+            source: match &workspace.relation {
+                FactRelation::Source => workspace.checkout.clone(),
+                FactRelation::Worker { source, .. } => source.clone(),
+            },
+        }
+    }
+
     /// `directory` as the relations keep it: relative to the shared folder, under `epics/` or `tasks/`, with a name.
-    fn workflow_entity_directory(&self, directory: &Path) -> Result<PathBuf, RelationRefusal> {
+    pub(super) fn workflow_entity_directory(&self, directory: &Path) -> Result<PathBuf, RelationRefusal> {
         let outside = || RelationRefusal::OutsideShared {
             directory: directory.to_path_buf(),
         };
@@ -223,14 +236,7 @@ pub fn serve(daemon: &std::sync::Arc<Daemon>, session: SessionKey, request: Rela
     let Some(handle) = daemon.session(session) else {
         return RelationAnswer::Ended;
     };
-    let workspace = &handle.facts.workspace;
-    let checkouts = Checkouts {
-        checkout: workspace.checkout.clone(),
-        source: match &workspace.relation {
-            FactRelation::Source => workspace.checkout.clone(),
-            FactRelation::Worker { source, .. } => source.clone(),
-        },
-    };
+    let checkouts = Checkouts::of(&handle.facts.workspace);
     let source = checkouts.source.clone();
     let answer = answer(daemon, session, &checkouts, request);
     match (effect, &answer) {

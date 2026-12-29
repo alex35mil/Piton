@@ -110,6 +110,8 @@ private struct ListInputs {
             isOffered: { [weak actions] in actions?.canQuote ?? false }, quote: { [weak actions] in actions?.quote($0) }
         )
     }
+
+    @MainActor var references: ReferenceOffer { actions.references(of: session) }
 }
 
 /// The list's side of the SwiftUI host: one controller per view, given the session, its rows, and the column as they
@@ -298,6 +300,7 @@ private final class ListCoordinator {
 
         func updateNSView(_ view: ConversationScrollView, context: Context) {
             view.quoting = inputs.quoting
+            view.references = inputs.references
             context.coordinator.lists.update(inputs)
         }
 
@@ -324,6 +327,7 @@ private final class ListCoordinator {
 
         func updateUIView(_ view: ConversationCollectionView, context: Context) {
             view.quoting = inputs.quoting
+            view.references = inputs.references
             context.coordinator.lists.update(inputs)
         }
 

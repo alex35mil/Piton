@@ -15,19 +15,19 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Daemon, RouteError,
-    chats::{ItemStart, ParentItem},
+    chats::{ItemStart, ParentItem, gates_over},
     drafts::TargetRequest,
     route::{Caller, CreateRequest, OwnSession},
 };
 use crate::{
-    chat::{ChatId, ChatScope, models::ChatModels},
+    chat::{Chat, ChatId, ChatScope, models::ChatModels},
     config::{
         PermissionMode,
         tables::sessions::{CapPool, DEFAULT_MAX_WORKING, SessionPermission, WorkingCap},
     },
     pi::models::{ModelChoice, ThinkingLevel},
     relations::{TrackerItem, TrackerItemId, WorkflowEntityKind},
-    session::{self, ListedState, NewCheckout, SessionEntry, SessionKey, SessionStatus, Starter, lock},
+    session::{self, ListedState, NewCheckout, SessionEntry, SessionKey, SessionStatus, Starter, gates::Gates, lock},
     tracker::Listing,
 };
 
@@ -72,7 +72,7 @@ impl StartSettings {
     }
 }
 
-/// The gates the user named; each unset one is the project's default.
+/// The gates the user named; each unset one is the project's default, or for a parent its chat's (`parent_gates`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GateChoice {
@@ -82,6 +82,29 @@ pub struct GateChoice {
     pub submit: Option<bool>,
     #[serde(default)]
     pub ship: Option<bool>,
+}
+
+impl GateChoice {
+    /// `gates` with the ones the user named in their place.
+    fn over(self, gates: Gates) -> Gates {
+        Gates {
+            plan: self.plan.unwrap_or(gates.plan),
+            submit: self.submit.unwrap_or(gates.submit),
+            ship: self.ship.unwrap_or(gates.ship),
+        }
+    }
+}
+
+/// The gates a start gives a parent, whose chat is `chat` when it has one: a used chat keeps what it has; any other takes
+/// the ones the user named, over its own, else over what a parent takes from the project's `defaults`.
+fn parent_gates(chat: Option<&Chat>, named: GateChoice, defaults: Gates) -> Gates {
+    let kept = chat
+        .and_then(|chat| gates_over(chat, || defaults))
+        .unwrap_or_else(|| defaults.for_parent());
+    match chat.is_some_and(Chat::used) {
+        true => kept,
+        false => named.over(kept),
+    }
 }
 
 /// A start the agent asked for.
@@ -144,7 +167,10 @@ pub struct PlannedStart {
     pub title: Option<String>,
     pub checkout: NewCheckout,
     pub choice: ModelChoice,
-    pub gates: session::gates::Gates,
+    /// The gates it starts with, as the question shows them; decided again when it's made (`Daemon::start_gates`).
+    pub gates: Gates,
+    /// The project's default gates, which `gates` comes from where the user named none.
+    pub default_gates: Gates,
     /// The settings as the user named them, for the question.
     pub settings: StartSettings,
 }
@@ -272,12 +298,9 @@ pub enum Started {
     TrustNeeded,
 }
 
-/// The model choice and gates a start launches with: the profile or model and thinking the user named over the
-/// project's defaults, and each gate the user named over its default.
-fn resolve_settings(
-    settings: &StartSettings,
-    defaults: &super::SessionDefaults,
-) -> Result<(ModelChoice, session::gates::Gates), StartRefusal> {
+/// The model choice a start launches with: the profile or model and thinking the user named over the project's
+/// defaults.
+fn resolve_choice(settings: &StartSettings, defaults: &super::SessionDefaults) -> Result<ModelChoice, StartRefusal> {
     let choice = match (&settings.profile, &settings.model) {
         (Some(_), Some(_)) => return Err(StartRefusal::ProfileAndModel),
         (Some(name), None) => defaults
@@ -297,20 +320,13 @@ fn resolve_settings(
         },
         (None, None) => defaults.choice.clone(),
     };
-    let choice = match settings.thinking {
+    Ok(match settings.thinking {
         Some(thinking) => ModelChoice {
             thinking: Some(thinking),
             ..choice
         },
         None => choice,
-    };
-    let given = settings.gates;
-    let gates = session::gates::Gates {
-        plan: given.plan.unwrap_or(defaults.gates.plan),
-        submit: given.submit.unwrap_or(defaults.gates.submit),
-        ship: given.ship.unwrap_or(defaults.gates.ship),
-    };
-    Ok((choice, gates))
+    })
 }
 
 /// The sessions of `pool` among `entries` that count as working. `pool_of` gives each project's pool.
@@ -402,7 +418,7 @@ impl Daemon {
     ) -> Result<PlannedStart, StartRefusal> {
         let project = agent.project.clone();
         let defaults = self.session_defaults(&project)?;
-        let (choice, gates) = resolve_settings(&request.settings, &defaults)?;
+        let choice = resolve_choice(&request.settings, &defaults)?;
         let (what, text, title, checkout) = match request.work.clone() {
             StartWork::Prompt { text, title } => {
                 if request.instructions.is_some() {
@@ -436,6 +452,7 @@ impl Daemon {
                 (what, text, None, checkout)
             }
         };
+        let gates = self.start_gates(&project, &what, request.settings.gates, defaults.gates);
         let planned = PlannedStart {
             starter: agent.starter,
             project,
@@ -445,10 +462,39 @@ impl Daemon {
             checkout,
             choice,
             gates,
+            default_gates: defaults.gates,
             settings: request.settings,
         };
         self.check_cap(&planned.project)?;
         Ok(planned)
+    }
+
+    /// The gates a start of `what` in `project` gives: the ones the user `named` over the project's `defaults`, or a
+    /// parent's (`parent_gates`).
+    fn start_gates(&self, project: &Path, what: &Planned, named: GateChoice, defaults: Gates) -> Gates {
+        match what {
+            Planned::Task { .. } | Planned::Prompt => named.over(defaults),
+            Planned::Parent { parent } => {
+                let chat = self.parent_chat(project, &parent.item).unwrap_or_else(|e| {
+                    crate::log!("chat for {}: can't read its gates: {e}", parent.item.id);
+                    None
+                });
+                parent_gates(chat.as_ref(), named, defaults)
+            }
+        }
+    }
+
+    /// The chat of the parent `item`, when it has one.
+    fn parent_chat(&self, project: &Path, item: &TrackerItem) -> Result<Option<Chat>, crate::state::StateError> {
+        let scope = ChatScope::Parent {
+            source: project.to_path_buf(),
+            item: item.clone(),
+        };
+        let state = lock(&self.state);
+        match state.chat_known(&scope)? {
+            true => state.chat_for(&scope, session::now_ms()).map(Some),
+            false => Ok(None),
+        }
     }
 
     /// Refuses a start in `project` while its pool's working sessions reach its `max_working`.
@@ -548,6 +594,8 @@ impl Daemon {
             starter: planned.starter,
         };
         let what = planned.what.recheck(|item| self.recorded_kind(&planned.project, item));
+        // Decided again: the work may have become a parent's, or the user changed its chat's gates, since the question.
+        let gates = self.start_gates(&planned.project, &what, planned.settings.gates, planned.default_gates);
         match what {
             Planned::Parent { parent } => {
                 let models = planned.settings.chat_models(&planned.choice);
@@ -558,7 +606,7 @@ impl Daemon {
                         planned.text,
                         planned.choice,
                         models,
-                        planned.gates,
+                        gates,
                         planned.starter.into(),
                     )
                     .await?;
@@ -580,7 +628,7 @@ impl Daemon {
                     planned.checkout,
                     Some(item),
                     planned.choice,
-                    planned.gates,
+                    gates,
                     planned.text,
                     None,
                     caller,
@@ -593,7 +641,7 @@ impl Daemon {
                     planned.checkout,
                     None,
                     planned.choice,
-                    planned.gates,
+                    gates,
                     planned.text,
                     planned.title,
                     caller,
@@ -629,7 +677,7 @@ impl Daemon {
             .create_own_session(
                 CreateRequest::Direct {
                     target: Box::new(target),
-                    text,
+                    text: session::message_text::MessageText::read(&text),
                     title,
                 },
                 caller,
@@ -655,24 +703,20 @@ impl Daemon {
         gates: session::gates::Gates,
         by: session::StartedBy,
     ) -> Result<ChatId, StartRefusal> {
-        let scope = ChatScope::Parent {
-            source: project.to_path_buf(),
-            item: parent.item.clone(),
-        };
-        let unused = {
-            let state = lock(&self.state);
-            match state.chat_known(&scope) {
-                Ok(false) => true,
-                Ok(true) => state
-                    .chat_for(&scope, session::now_ms())
-                    .map(|chat| chat.session.is_none() && chat.chain.is_empty())
-                    .unwrap_or(false),
-                Err(_) => false,
-            }
+        let unused = match self.parent_chat(project, &parent.item) {
+            Ok(chat) => !chat.is_some_and(|chat| chat.used()),
+            Err(_) => false,
         };
         let first = unused.then_some(choice);
         let chat = self
-            .start_in_parent_chat(project, parent, text, None, first, by)
+            .start_in_parent_chat(
+                project,
+                parent,
+                session::message_text::MessageText::read(&text),
+                None,
+                first,
+                by,
+            )
             .await?;
         if unused && let Err(e) = lock(&self.state).set_chat_gates(chat, gates) {
             crate::log!("chat {chat}: can't keep the gates it was started with: {e}");
@@ -752,24 +796,21 @@ mod tests {
                 },
                 ..ModelChoice::default()
             },
-            gates: session::gates::Gates::default(),
             profiles: [("deep".to_string(), deep.clone())].into(),
             ..Default::default()
         };
-        let resolve = |settings: StartSettings| resolve_settings(&settings, &defaults);
+        let resolve = |settings: StartSettings| resolve_choice(&settings, &defaults);
 
-        let (choice, gates) = resolve(StartSettings::default()).unwrap();
-        assert_eq!(choice, defaults.choice);
-        assert_eq!(gates, session::gates::Gates::default());
+        assert_eq!(resolve(StartSettings::default()).unwrap(), defaults.choice);
 
-        let (choice, _) = resolve(StartSettings {
+        let choice = resolve(StartSettings {
             profile: Some("deep".into()),
             ..Default::default()
         })
         .unwrap();
         assert_eq!(choice, deep, "a profile is a whole selection");
 
-        let (choice, _) = resolve(StartSettings {
+        let choice = resolve(StartSettings {
             model: Some("openai/gpt".into()),
             thinking: Some(ThinkingLevel::Low),
             ..Default::default()
@@ -781,24 +822,6 @@ mod tests {
             "the rest stays the project's"
         );
         assert!(matches!(choice.model.as_deref(), Some(ModelSelection::Pattern(_))));
-
-        let (_, gates) = resolve(StartSettings {
-            gates: GateChoice {
-                plan: Some(true),
-                ship: Some(false),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(
-            gates,
-            session::gates::Gates {
-                plan: true,
-                submit: true,
-                ship: false
-            }
-        );
 
         // A parent's chat started this way: its own models only when the user named a part of them.
         assert_eq!(StartSettings::default().chat_models(&deep), ChatModels::Default);
@@ -832,6 +855,52 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(resolve(malformed), Err(StartRefusal::Settings { .. })));
+    }
+
+    /// A parent's ship waits under a default that turns it off, until the user turns it off for that parent: in its chat,
+    /// kept by a start that names no gates, or by naming it. A used chat keeps its gates whatever the start names.
+    #[test]
+    fn a_start_never_turns_a_parent_s_ship_off_by_default() {
+        let gates = |plan, submit, ship| Gates { plan, submit, ship };
+        let defaults = gates(true, false, false);
+        let none = GateChoice::default();
+        let ship = |ship| GateChoice {
+            ship: Some(ship),
+            ..Default::default()
+        };
+        assert_eq!(none.over(defaults), defaults, "a Task's are the project's");
+        assert_eq!(ship(true).over(defaults), gates(true, false, true));
+
+        let chat = |own, session| Chat {
+            id: 1,
+            scope: ChatScope::Parent {
+                source: "/p".into(),
+                item: TrackerItem {
+                    id: "github:o/r#10".parse().unwrap(),
+                    reference: Some("#10".into()),
+                    title: "Epic 10".into(),
+                    url: None,
+                },
+            },
+            created_at: 0,
+            session,
+            chain: Vec::new(),
+            place: crate::chat::Place::Listed,
+            parent_kind: None,
+            gates: own,
+            models: Default::default(),
+        };
+        let waits = gates(true, false, true);
+        for unused in [None, Some(chat(None, None))] {
+            assert_eq!(parent_gates(unused.as_ref(), none, defaults), waits);
+            assert_eq!(parent_gates(unused.as_ref(), ship(false), defaults), defaults);
+        }
+        let own = gates(false, true, false);
+        let set = chat(Some(own), None);
+        assert_eq!(parent_gates(Some(&set), none, defaults), own);
+        assert_eq!(parent_gates(Some(&set), ship(true), defaults), gates(false, true, true));
+        assert_eq!(parent_gates(Some(&chat(Some(own), Some(7))), ship(true), defaults), own);
+        assert_eq!(parent_gates(Some(&chat(None, Some(7))), ship(false), defaults), waits);
     }
 
     fn record(key: SessionKey, project: &str, placement: session::Placement) -> session::Record {
@@ -993,6 +1062,7 @@ mod tests {
                 submit: true,
                 ship: false,
             },
+            default_gates: Default::default(),
             settings: StartSettings {
                 profile: Some("deep".into()),
                 ..Default::default()

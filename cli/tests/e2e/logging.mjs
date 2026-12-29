@@ -75,8 +75,8 @@ function viewClient() {
     c.wait = (pred, ms = 5000) =>
         c.lines.find(pred) ??
         new Promise((res, rej) => {
-            c.waiters.push({ pred, resolve: res });
-            setTimeout(() => rej(new Error(`timeout; states ${JSON.stringify(c.states.slice(-2))}`)), ms);
+            const timer = setTimeout(() => rej(new Error(`timeout; states ${JSON.stringify(c.states.slice(-2))}`)), ms);
+            c.waiters.push({ pred, resolve: (msg) => { clearTimeout(timer); res(msg); } });
         });
     c.req = async (type, args = {}) => {
         const id = ++c.n;

@@ -1,6 +1,8 @@
 import AppKit
 import Testing
 
+@testable import PitonScreens
+
 /// `piton-render` as `mise run apps:render` runs it: a process of its own, since it replaces its app, key window, and
 /// pasteboard, which other tests in this one use.
 struct RenderTests {
@@ -157,26 +159,62 @@ struct RenderTests {
         "window", "previews", "sessions", "session", "question", "search", "settings", "setup", "widgets", "components",
     ]
 
-    /// Every prepared screen draws, and its data is still what the app reads and asks for. A group at a time, so they run
-    /// side by side.
-    @Test(arguments: groups)
-    func everyScreenDraws(group: String) async throws {
-        let run = try await render("\(group)/", "--appearance", "dark")
+    /// Spread neighboring screens (often the same, expensive window) across processes. Balance by pictures,
+    /// not feature groups. Keep each screen's layouts together, as when asked for by name.
+    private struct Batch: Sendable {
+        var selectors: [String] = []
+        var pictures: [String] = []
+    }
+
+    private static let batches: [Batch] = {
+        let jobs = max(1, min(12, ProcessInfo.processInfo.activeProcessorCount - 2))
+        var batches = Array(repeating: Batch(), count: jobs)
+        // Keep exercising the command's group syntax end to end, on one small group.
+        let group = "sessions/"
+        let singles = Screen.all.filter { !$0.name.hasPrefix(group) }.map { ($0.name, [$0]) }
+        let requests = [(group, Screen.all.filter { $0.name.hasPrefix(group) })] + singles
+        for (selector, screens) in requests {
+            let index = batches.indices.min { batches[$0].pictures.count < batches[$1].pictures.count }!
+            batches[index].selectors.append(selector)
+            for screen in screens {
+                let name = screen.name.replacing("/", with: "-")
+                for layout in ScreenLayout.allCases where screen.sizes[layout] != nil {
+                    batches[index].pictures.append("\(name)-\(layout.rawValue)-dark.png")
+                }
+            }
+        }
+        return batches.filter { !$0.selectors.isEmpty }
+    }()
+
+    @Test(arguments: batches.indices)
+    func everyScreenDraws(batch: Int) async throws {
+        let expected = Self.batches[batch]
+        let run = try await render(expected.selectors + ["--appearance", "dark"])
         defer { try? FileManager.default.removeItem(at: run.folder) }
         #expect(run.code == 0, "\(run.output)")
         #expect(!run.output.contains("note:"), "\(run.output)")
-        let drawn = try FileManager.default.contentsOfDirectory(atPath: run.folder.path).count
-        #expect(drawn > 0 && drawn == run.output.split(separator: "\n").count { $0.hasSuffix(".png") })
+        let files = try FileManager.default.contentsOfDirectory(atPath: run.folder.path)
+        let printed = run.output.split(separator: "\n").filter { $0.hasSuffix(".png") }.map {
+            URL(filePath: String($0)).lastPathComponent
+        }
+        #expect(!expected.pictures.isEmpty)
+        #expect(files.sorted() == expected.pictures.sorted())
+        #expect(printed.sorted() == expected.pictures.sorted())
     }
 
-    /// `groups` has all there are.
+    /// The command lists every screen and each group selector finds exactly its members.
     @Test func everyScreenIsInAGroup() async throws {
         let list = try await render()
-        let groups = Set(
-            list.output.split(separator: "\n").filter { $0.hasPrefix("  ") }.compactMap {
-                $0.split(separator: "/").first
-            }
-            .map { $0.trimmingCharacters(in: .whitespaces) })
-        #expect(groups == Set(Self.groups))
+        defer { try? FileManager.default.removeItem(at: list.folder) }
+        #expect(list.code == 0)
+        let names = list.output.split(separator: "\n").filter { $0.hasPrefix("  ") }.compactMap {
+            $0.split(separator: " ").first.map(String.init)
+        }
+        #expect(names == Screen.all.map(\.name))
+        #expect(Set(names.compactMap { $0.split(separator: "/").first.map(String.init) }) == Set(Self.groups))
+        for group in Self.groups {
+            let selected = Screen.named("\(group)/").map(\.name)
+            #expect(selected == names.filter { $0.hasPrefix("\(group)/") })
+        }
     }
 }

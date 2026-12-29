@@ -50,11 +50,12 @@ struct PitonSuggestions: View {
                         Button {
                             choose(row)
                         } label: {
+                            let detail = Self.detail(row)
                             PitonRow(
-                                row.title, subtitle: row.detail, accessories: [.text(row.kind)],
+                                row.title, subtitle: detail?.text, accessories: [.text(row.kind)],
                                 selected: showsSelection && row.id == list.selected.id, highlight: row.matched
                             )
-                            .subtitleCut(.tail)
+                            .subtitleCut(detail?.cut ?? .tail)
                             .text(.menu)
                         }
                         .buttonStyle(.plain)
@@ -71,9 +72,21 @@ struct PitonSuggestions: View {
         }
     }
 
-    private var height: CGFloat {
-        let rows = RowMetrics(theme: theme, text: .menu).height(rows: theme.number("menu.rows.max"))
-        return max(min(rows + 2 * theme.length("row.inset"), room), 0)
+    /// What a row says under its title, and where that's cut when it's too long.
+    private static func detail(_ row: Suggestion) -> (text: String, cut: Text.TruncationMode)? {
+        switch row.detail {
+        case .prose(let text)?: (text, .tail)
+        case .path(let path)?: (path, .middle)
+        case nil: nil
+        }
+    }
+
+    private var height: CGFloat { max(min(Self.tallest(theme), room), 0) }
+
+    /// Its height with all the rows it shows at most.
+    static func tallest(_ theme: Theme) -> CGFloat {
+        RowMetrics(theme: theme, text: .menu).height(rows: theme.number("menu.rows.max")) + 2
+            * theme.length("row.inset")
     }
 }
 

@@ -10,6 +10,7 @@ struct SessionListView: View {
     @Binding var selected: SessionScreen?
     @Environment(ActionHandler.self) private var actions
     @Environment(\.theme) private var theme
+    @Environment(\.scrollAnimates) private var scrollAnimates
     /// The project whose history is open.
     @State private var history: ProjectGroup?
 
@@ -90,14 +91,14 @@ struct SessionListView: View {
                 .onChange(of: selection) { _, key in
                     guard let key else { return }
                     actions.sidebar.stop()
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(ProjectRow.id(ofSession: key)) }
+                    withScrollAnimation(scrollAnimates) { proxy.scrollTo(ProjectRow.id(ofSession: key)) }
                 }
             #endif
             // The one the keys are on comes into view.
             .onChange(of: outlined.flatMap(rowID)) { _, id in
                 guard let id else { return }
                 actions.sidebar.stop()
-                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                withScrollAnimation(scrollAnimates) { proxy.scrollTo(id) }
             }
         }
         .environment(\.outlinedRow, outlined)
@@ -552,6 +553,6 @@ extension SessionEntry {
     /// The title, else its prompt's first line, else "New session".
     var displayTitle: String {
         if let title { return title }
-        return draft.flatMap { $0.text.split(separator: "\n").first.map(String.init) } ?? "New session"
+        return draft?.text.firstLine ?? "New session"
     }
 }

@@ -2565,7 +2565,7 @@ mod tests {
         };
         let draft = |target| Draft {
             key: crate::session::DraftKey::parse("d1").unwrap(),
-            text: "/task #1 Task".into(),
+            text: crate::session::message_text::MessageText::plain("/task #1 Task"),
             images: Vec::new(),
             target,
             updated_at: 5,

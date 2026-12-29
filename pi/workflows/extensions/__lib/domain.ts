@@ -48,9 +48,10 @@ export const GateSchema = Type.Enum(["plan", "submit", "ship"], { type: "string"
 export type Gate = Static<typeof GateSchema>
 /** The gates submitting and shipping pass, which every entity that delivers has. */
 export const DeliveryGateSchema = Type.Enum(["submit", "ship"], { type: "string" })
+export type DeliveryGate = Static<typeof DeliveryGateSchema>
 // The daemon's `Gates` (`facts.gates`) names exactly these: a gate added to either fails to compile here.
 const gatesMatch: [Gate, keyof Gates] extends [keyof Gates, Gate] ? true : never = true
-const deliveryGatesMatch: Static<typeof DeliveryGateSchema> extends Gate ? true : never = true
+const deliveryGatesMatch: DeliveryGate extends Gate ? true : never = true
 void gatesMatch
 void deliveryGatesMatch
 

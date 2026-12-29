@@ -30,7 +30,7 @@ public struct SessionModel: Sendable, Hashable {
         var documents: [QueuedMessageID: MarkdownDocument] = [:]
         for message in queue?.messages ?? [] where !message.text.isEmpty {
             documents[message.id] = MarkdownDocument(
-                message.text, streaming: false, breaks: .hard, reusing: kept[message.id])
+                message.text, references: message.references, reusing: kept[message.id])
         }
         return documents
     }

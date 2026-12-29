@@ -906,7 +906,22 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::SessionFiles { session } => in_checkout(find(session), files::list),
+        ViewRequest::FilesList(place) => {
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    let checkout = daemon.prompt_checkout(place).await.map_err(|e| e.to_string())?;
+                    read_checkout(move || files::list(&checkout)).await
+                }
+                .boxed(),
+            )
+        }
+        ViewRequest::AgentsList(place) => daemon
+            .prompt_agents(place)
+            .map(|agents| json!({"agents": agents}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::AgentFind { agent } => Ok(json!({"found": daemon.find_agent(agent)})).into(),
         ViewRequest::SessionFile { session, path, preview } => in_checkout(find(session), move |workspace| {
             files::read(workspace, &path, extent(preview))
         }),
@@ -956,7 +971,7 @@ fn handle(
             };
             let command = ViewCommand::Send {
                 message: message_id,
-                text,
+                text: text.written(),
                 images,
                 mode,
                 from: crate::session::SentBy::User,
@@ -982,7 +997,7 @@ fn handle(
                                 });
                                 if let (Some(restore), Some(key)) = (restore, key) {
                                     let content = crate::session::queue::BoxContent {
-                                        text: restore["text"].as_str().unwrap_or_default().to_string(),
+                                        text: serde_json::from_value(restore["text"].clone()).unwrap_or_default(),
                                         images: restore["images"].as_array().cloned().unwrap_or_default(),
                                     };
                                     match daemon.fill_session_box(session, key, &content) {
@@ -1184,7 +1199,7 @@ fn queue_change(
 }
 
 /// Reads the session's checkout, off its task and the connection's loop: Git runs, files are highlighted.
-fn in_checkout<T: serde::Serialize>(
+fn in_checkout<T: serde::Serialize + 'static>(
     handle: Result<SessionHandle, String>,
     read: impl FnOnce(&std::path::Path) -> Result<T, files::CheckoutError> + Send + 'static,
 ) -> Handled {
@@ -1192,17 +1207,18 @@ fn in_checkout<T: serde::Serialize>(
         Ok(handle) => crate::session::lock(&handle.shared).workspace.clone(),
         Err(e) => return Handled::Now(Err(e)),
     };
-    Handled::Later(
-        async move {
-            tokio::task::spawn_blocking(move || {
-                let read = read(&workspace).map_err(|e| e.to_string())?;
-                serde_json::to_value(read).map_err(|e| e.to_string())
-            })
-            .await
-            .map_err(|e| e.to_string())?
-        }
-        .boxed(),
-    )
+    Handled::Later(read_checkout(move || read(&workspace)).boxed())
+}
+
+async fn read_checkout<T: serde::Serialize>(
+    read: impl FnOnce() -> Result<T, files::CheckoutError> + Send + 'static,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        let read = read().map_err(|e| e.to_string())?;
+        serde_json::to_value(read).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn extent(preview: bool) -> files::Extent {

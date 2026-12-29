@@ -33,7 +33,7 @@ struct FloatingPanelTests {
 
     private func draft(_ key: String, _ text: String) throws -> Draft {
         try JSON.object([
-            "key": .string(key), "text": .string(text), "updated_at": .integer(5),
+            "key": .string(key), "text": MessageText(text).json, "updated_at": .integer(5),
             "target": NewSession(project: "/p/app", checkout: .source).target.json,
         ]).decode(Draft.self)
     }

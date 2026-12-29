@@ -371,11 +371,32 @@ export function openBrowser(
     })
 }
 
-let gatesOverride: Gates | undefined
+/** The gates a session's workflow follows, and whose they are. */
+export interface GateFacts {
+    gates: Gates
+    /** The Epic or parent Task whose chat the session is: the gates are that parent's own. Absent in any other session. */
+    parent?: TrackerItemId
+}
 
-/** Replaces the session's gates with a test's; `undefined` restores the session's own. */
-export function setSessionGates(gates: Gates | undefined): void {
-    gatesOverride = gates
+let gatesOverride: GateFacts | undefined
+
+/** Replaces the session's gates (in `parent`'s chat, when given) with a test's; `undefined` restores the session's own. */
+export function setSessionGates(gates: Gates | undefined, parent?: TrackerItemId): void {
+    gatesOverride = gates && { gates, ...(parent === undefined ? {} : { parent }) }
+}
+
+/** The gates in a session's facts, with the parent whose chat it is, when it's one. */
+export function gateFactsOf({ gates, owner }: Pick<Facts, "gates" | "owner">): GateFacts {
+    const agent = chatAgentOf(owner)
+    if (agent === undefined) return { gates }
+    switch (agent.kind) {
+        case "parent":
+            return { gates, parent: agent.item.id }
+        case "app":
+        case "project":
+        case "thread":
+            return { gates }
+    }
 }
 
 /**
@@ -383,13 +404,18 @@ export function setSessionGates(gates: Gates | undefined): void {
  * answer in a session, today's behavior outside one. Rejects when the daemon can't be asked.
  */
 export async function sessionGates(env: NodeJS.ProcessEnv = process.env): Promise<Gates> {
+    return (await gateFacts(env)).gates
+}
+
+/** The session's gates as `sessionGates` reads them, with the parent they belong to. */
+export async function gateFacts(env: NodeJS.ProcessEnv = process.env): Promise<GateFacts> {
     if (gatesOverride) return gatesOverride
     const current = channel(env)
     switch (current.kind) {
         case "noSession":
-            return DEFAULT_GATES
+            return { gates: DEFAULT_GATES }
         case "session":
-            return (await facts(current)).gates
+            return gateFactsOf(await facts(current))
     }
 }
 
@@ -1100,6 +1126,80 @@ export function updateSource(session: SessionChannel, branch: string, signal?: A
     )
 }
 
+// The merge queue (`cli/src/agent/merge_queue.rs`): agents that ship into the same branch take turns.
+
+/** The workflow tool that asks for the turn: the one the notice names once it's offered. */
+export type MergeTurnAskedBy = "submit_task" | "ship_task" | "prepare_integration_merge" | "take_merge_turn"
+
+export interface MergeTurnRequest {
+    /** The workflow entity's directory, absolute. */
+    directory: string
+    /** `<owner>/<repo>` on the forge. */
+    repository: string
+    /** The branch it merges into. */
+    target: string
+    asked_by: MergeTurnAskedBy
+}
+
+/** The turn, or how many are ahead and the agent that has it. */
+export type MergeTurn = { state: "yours" } | { state: "waiting"; ahead: number; first: string }
+
+type MergeTurnLine =
+    | { type: "merge_turn_yours" }
+    | { type: "merge_turn_waiting"; ahead: number; first: string }
+    | { type: "merge_queue_left"; was: boolean }
+    | { type: "merge_turn_failed"; message: string }
+    | { type: "ended" }
+
+/** Asks for the turn to merge: joins the line for the target, or keeps the place it has. */
+export function askMergeTurn(
+    session: SessionChannel,
+    request: MergeTurnRequest,
+    signal?: AbortSignal,
+): Promise<MergeTurn> {
+    return send<MergeTurnLine, MergeTurn>(
+        session,
+        { type: "merge_turn", op: { kind: "ask", ...request } },
+        (line) => {
+            switch (line.type) {
+                case "merge_turn_yours":
+                    return { done: { state: "yours" } }
+                case "merge_turn_waiting":
+                    return { done: { state: "waiting", ahead: line.ahead, first: line.first } }
+                case "merge_queue_left":
+                    throw new Error("piton's daemon answered another request")
+                case "merge_turn_failed":
+                    throw new Error(`the merge queue: ${line.message}`)
+                case "ended":
+                    throw new Error("the session ended")
+            }
+        },
+        signal,
+    )
+}
+
+/** The entity at `directory` merged, or doesn't ship after all: it leaves the line. Whether it was in one. */
+export function leaveMergeQueue(session: SessionChannel, directory: string, signal?: AbortSignal): Promise<boolean> {
+    return send<MergeTurnLine, boolean>(
+        session,
+        { type: "merge_turn", op: { kind: "leave", directory } },
+        (line) => {
+            switch (line.type) {
+                case "merge_queue_left":
+                    return { done: line.was }
+                case "merge_turn_yours":
+                case "merge_turn_waiting":
+                    throw new Error("piton's daemon answered another request")
+                case "merge_turn_failed":
+                    throw new Error(`the merge queue: ${line.message}`)
+                case "ended":
+                    throw new Error("the session ended")
+            }
+        },
+        signal,
+    )
+}
+
 // Sessions a chat's agent starts for the user (`cli/src/agent/session_starts.rs`): the daemon resolves the work and
 // its settings, checks the chat's limit, and asks the user as `[sessions.permissions] start_session` says.
 
@@ -1752,6 +1852,8 @@ export interface AgentEntry {
     kind: "project_chat" | "parent_chat" | "thread" | "session"
     name: string
     item?: TrackerItem
+    /** The name of the worker its session is in. */
+    worker?: string
     state: "working" | "idle" | "stopped"
 }
 

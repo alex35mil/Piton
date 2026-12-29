@@ -254,6 +254,8 @@ describe("Deliverable branch cleanup", () => {
         assert.deepEqual(tools, [
             "submit_task",
             "ship_task",
+            "take_merge_turn",
+            "leave_merge_queue",
             "set_task_kind",
             "mark_task_in_parts",
             "reopen_task_in_parts",

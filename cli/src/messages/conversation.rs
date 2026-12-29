@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::AddressRefusal;
 use crate::{
-    search::{Role, Said, Words, index, markdown},
+    search::{References, Role, Said, Words, index, markdown},
     session::Message,
 };
 
@@ -168,7 +168,7 @@ impl Searching {
     /// Takes one file's `messages`, oldest first; `Break` once there are enough matches.
     pub fn take(&mut self, messages: &[Message]) -> Result<ControlFlow<()>, ConversationRefusal> {
         let said: Vec<Said> = before(messages, self.before)
-            .filter_map(|message| Said::new(message.message, &[&Spoken::new(message)?.text]))
+            .filter_map(|message| Said::new(message.message, &[&Spoken::new(message)?.text], References::Targets))
             .collect();
         let excerpts = index::excerpts(&self.words, said.iter().map(|said| said.text.as_str())).map_err(|e| {
             ConversationRefusal::Failed {

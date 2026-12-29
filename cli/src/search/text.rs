@@ -7,18 +7,34 @@ use std::{borrow::Cow, sync::LazyLock};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use regex_lite::Regex;
 
-use super::Role;
+use super::{References, Role};
+use crate::session::message_text::{WrittenReference, written_in};
 
 /// `markdown` as `role`'s message shows it. A user's line breaks stay; the agent's inside a paragraph read as spaces.
-pub fn shown(role: Role, markdown: &str) -> String {
+pub fn shown(role: Role, markdown: &str, references: References) -> String {
     let markdown = without_image_notes(markdown);
-    let mut text = String::with_capacity(markdown.len());
+    let marked = match role {
+        Role::User => Marked::new(&markdown),
+        Role::Agent => Marked {
+            text: markdown,
+            references: Vec::new(),
+        },
+    };
+    let name = |found: &WrittenReference| match references {
+        References::Shown => found.reference.in_conversation().into_owned(),
+        References::Targets => found.reference.target().to_string(),
+        References::Labels => found.reference.label().into_owned(),
+    };
+    let as_written = |found: &WrittenReference| found.written.clone();
+    let mut text = String::with_capacity(marked.text.len());
     let mut diagram = false;
-    for event in Parser::new_ext(&markdown, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH) {
+    let mut code = false;
+    for event in Parser::new_ext(&marked.text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH) {
         match event {
+            Event::Text(part) if !code => text.push_str(&marked.named(&part, name)),
             Event::Text(part) | Event::Code(part) | Event::InlineHtml(part) | Event::Html(part) => {
                 if !diagram {
-                    text.push_str(&part);
+                    text.push_str(&marked.named(&part, as_written));
                 }
             }
             Event::SoftBreak => text.push(match role {
@@ -28,6 +44,7 @@ pub fn shown(role: Role, markdown: &str) -> String {
             Event::HardBreak => text.push('\n'),
             Event::Start(Tag::CodeBlock(kind)) => {
                 end_line(&mut text);
+                code = true;
                 diagram = match kind {
                     CodeBlockKind::Fenced(info) => info
                         .split_whitespace()
@@ -38,6 +55,7 @@ pub fn shown(role: Role, markdown: &str) -> String {
             }
             Event::End(TagEnd::CodeBlock) => {
                 diagram = false;
+                code = false;
                 end_line(&mut text);
             }
             Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::Item) => end_line(&mut text),
@@ -57,6 +75,45 @@ pub fn shown(role: Role, markdown: &str) -> String {
         }
     }
     text.trim().to_string()
+}
+
+/// A Markdown text with one character in place of each reference, so nothing in a path or a paste reads as Markdown. PitonKit's
+/// `MarkdownDocument` does the same.
+struct Marked<'a> {
+    text: Cow<'a, str>,
+    references: Vec<WrittenReference>,
+}
+
+impl<'a> Marked<'a> {
+    fn new(markdown: &'a str) -> Self {
+        let mut references = written_in(markdown);
+        // A paste can have another reference's text in it.
+        references.sort_by_key(|found| std::cmp::Reverse(found.written.len()));
+        let mut text = Cow::Borrowed(markdown);
+        for (index, found) in references.iter().enumerate() {
+            text = Cow::Owned(text.replace(&found.written, &Self::mark(index)));
+        }
+        Marked { text, references }
+    }
+
+    /// A character of Unicode's private plane, which texts don't use.
+    fn mark(index: usize) -> String {
+        u32::try_from(index)
+            .ok()
+            .and_then(|index| char::from_u32(0xF0000 + index))
+            .map(String::from)
+            .unwrap_or_default()
+    }
+
+    /// `part` with each reference as `name` has it.
+    fn named(&self, part: &str, name: impl Fn(&WrittenReference) -> String) -> String {
+        self.references
+            .iter()
+            .enumerate()
+            .fold(part.to_string(), |part, (index, found)| {
+                part.replace(&Self::mark(index), &name(found))
+            })
+    }
 }
 
 fn end_line(text: &mut String) {
@@ -85,6 +142,35 @@ fn without_image_notes(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shown(role: Role, markdown: &str) -> String {
+        super::shown(role, markdown, References::Shown)
+    }
+
+    #[test]
+    fn a_paste_is_its_text_and_a_title_has_its_length() {
+        let lines = "**not** [file: a/b/c.rs] bold\n".repeat(11);
+        let markdown = format!("See [file: a/b/c.rs]\n```text pasted\n{lines}\n```\nplease");
+        assert_eq!(shown(Role::User, &markdown), format!("See b/c.rs\n{lines}\nplease"));
+        assert_eq!(
+            super::shown(Role::User, &markdown, References::Labels),
+            "See b/c.rs\nPasted 11 lines\nplease"
+        );
+    }
+
+    #[test]
+    fn a_reference_reads_as_asked_and_as_written_in_code() {
+        let markdown = "See *[file: cli/src/__init__.py]* and `[file: a/b/c.rs]`\n\n```\n[file: a/b/c.rs]\n```";
+        assert_eq!(
+            shown(Role::User, markdown),
+            "See src/__init__.py and [file: a/b/c.rs]\n[file: a/b/c.rs]"
+        );
+        assert_eq!(
+            super::shown(Role::User, "[file: cli/src/a.rs]", References::Targets),
+            "cli/src/a.rs"
+        );
+        assert_eq!(shown(Role::Agent, "[file: a/b/c.rs]"), "[file: a/b/c.rs]");
+    }
 
     #[test]
     fn marks_and_addresses_go_and_the_text_stays() {

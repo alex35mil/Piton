@@ -32,7 +32,11 @@
       "pi_file": "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl",
       "draft": {
         "key": "composer-7",
-        "text": "and then",
+        "text": [
+          {
+            "text": "and then"
+          }
+        ],
         "updated_at": 4
       },
       "created_at": 1,
@@ -88,7 +92,11 @@
       "step": "title",
       "draft": {
         "key": "first-8",
-        "text": "/task #12 Fix login ",
+        "text": [
+          {
+            "text": "/task #12 Fix login "
+          }
+        ],
         "updated_at": 4
       },
       "created_at": 1,
@@ -130,7 +138,11 @@
       },
       "draft": {
         "key": "first-9",
-        "text": "go",
+        "text": [
+          {
+            "text": "go"
+          }
+        ],
         "updated_at": 4
       },
       "created_at": 1,
@@ -178,7 +190,11 @@
       "message": "updating the new worker /Users/me/Projects/app.workers/fix-login to origin/main (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) changes protected files, which the sandbox can't write: .pi/settings.json",
       "draft": {
         "key": "first-10",
-        "text": "go",
+        "text": [
+          {
+            "text": "go"
+          }
+        ],
         "updated_at": 4
       },
       "created_at": 1,
@@ -328,7 +344,20 @@
   "drafts": [
     {
       "key": "new-1",
-      "text": "/task #12 Fix login ",
+      "text": [
+        {
+          "text": "/task #12 Fix login in "
+        },
+        {
+          "reference": {
+            "kind": "file",
+            "path": "src/auth/login.rs"
+          }
+        },
+        {
+          "text": " "
+        }
+      ],
       "images": [
         {
           "id": "0f3a",

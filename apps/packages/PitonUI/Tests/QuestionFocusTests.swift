@@ -69,6 +69,15 @@
                     Screen(actions: actions, asked: asked, draft: draft), size: CGSize(width: 600, height: 700))
             }
 
+            /// A delayed focus request stealing the keys is the failure under test. Keep observing even
+            /// after the right field first gets them.
+            private func observeFocus(_ window: KeyWindow) async {
+                for _ in 0..<8 {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            }
+
             /// A question that comes right after the last one was answered, while the box is taking its focus back.
             @Test(arguments: 0..<12) func aQuestionRightAfterAnotherKeepsTheKeys(turns: Int) async throws {
                 let actions = handler()
@@ -76,12 +85,12 @@
                 let window = await showing(actions, asked)
                 #expect(window.firstResponder is NSTextView, "the box has the caret")
                 asked.question = try QuestionCardTests.command(id: "a")
-                await window.settle()
+                await observeFocus(window)
                 #expect(asked.cards["a"]?.hasKeys == true)
                 asked.question = nil
                 try await Task.sleep(for: .microseconds(turns * 1500))
                 asked.question = try QuestionCardTests.command(id: "b")
-                await window.settle()
+                await observeFocus(window)
                 #expect(asked.cards["b"]?.hasKeys == true)
                 #expect(!(window.firstResponder is NSTextView), "and the box has no caret")
             }
@@ -99,7 +108,7 @@
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .microseconds(turns * 1500))
                 asked.question = try QuestionCardTests.command(id: "a")
-                await window.settle()
+                await observeFocus(window)
                 #expect(asked.cards["a"]?.hasKeys == true)
                 #expect(!(window.firstResponder is NSTextView))
             }
@@ -110,10 +119,10 @@
                 let asked = Asked()
                 let window = await showing(actions, asked)
                 asked.question = try QuestionCardTests.command(id: "a")
-                await window.settle()
+                await observeFocus(window)
                 let text = try #require(window.promptText)
                 window.makeFirstResponder(text)
-                await window.settle()
+                await observeFocus(window)
                 #expect(asked.cards["a"]?.hasKeys == true)
                 #expect(!(window.firstResponder is NSTextView))
             }
@@ -126,17 +135,17 @@
                 let picker = UUID()
                 actions.modals.push(picker) {}
                 asked.searching = true
-                await window.settle()
+                await observeFocus(window)
                 #expect(window.firstResponder is NSTextView, "the picker's field")
                 if before {
                     asked.question = try QuestionCardTests.command(id: "a")
-                    await window.settle()
+                    await observeFocus(window)
                 } else {
                     asked.question = try QuestionCardTests.command(id: "a")
                 }
                 asked.searching = false
                 actions.modals.remove(picker)
-                await window.settle()
+                await observeFocus(window)
                 #expect(asked.cards["a"]?.hasKeys == true)
                 #expect(!(window.firstResponder is NSTextView))
             }
@@ -148,7 +157,7 @@
                 let asked = Asked()
                 let window = await showing(actions, asked)
                 asked.question = try QuestionCardTests.command(id: "a")
-                await window.settle()
+                await observeFocus(window)
                 #expect(asked.cards["a"]?.hasKeys == true)
                 let text = try #require(window.promptText)
                 let point = text.convert(CGPoint(x: text.bounds.midX, y: text.bounds.midY), to: nil)
@@ -162,7 +171,7 @@
                 }
                 NSApplication.shared.sendEvent(try event(.leftMouseDown))
                 NSApplication.shared.sendEvent(try event(.leftMouseUp))
-                await window.settle()
+                await observeFocus(window)
                 #expect(asked.cards["a"]?.hasKeys == false)
                 #expect(window.firstResponder is NSTextView)
             }

@@ -33,6 +33,8 @@ The branch takes one ordinary merge commit of the target. History isn't rewritte
 
 ## Resolve
 
+When the resolution is part of shipping, call `take_merge_turn` first, since presenting the plan passed the turn on. On `waiting`, end the run. With the turn, fetch the target. When it moved since the approved plan, review the plan again with `conflict-plan` before merging: the merge review accepts only that round's target. An unchanged resolution keeps the user's acceptance; present a changed one.
+
 1. **Merge** on the branch: `git merge --no-ff --no-commit origin/<target>`. Git stops before committing, even when it or rerere resolves everything.
 2. **Apply** the approved resolution and stage only the conflicted paths.
 3. **Verify** the staged result with the plan and Project Policy verification.
@@ -59,7 +61,7 @@ An unsubmitted Task stops here: the merge stays local, and [submission](./submis
    - **Record it.** Call `prepare_merge_resolution_comment` with the summary and run its returned `mutation` unchanged.
    - **In Review.** Return native Status to In Review with `prepare_lifecycle_mutation`.
 
-Merging the new head follows the `ship` gate: `inspect_delivery_gate` with `ship`. When the comment's outcome is uncertain, read the PR's comments for its marker before retrying.
+Merging a Task's new head follows the `ship` gate: `inspect_delivery_gate` with `ship`. A parent's completion is already approved: ship its new head without checking again. When the comment's outcome is uncertain, read the PR's comments for its marker before retrying.
 
 ## Merge the base into an umbrella branch
 

@@ -15,15 +15,13 @@
         let window = FieldTypingTests.KeyWindow(
             contentRect: CGRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered,
             defer: false)
-        private let scroll = PromptScrollView()
-        var text: PromptTextView { scroll.text }
+        var text: PromptTextView { editor.view }
 
         init(_ string: String = "", in modal: UUID? = nil) {
             window.isReleasedWhenClosed = false
-            window.contentView = scroll
+            window.contentView = editor.scroll
             let theme = Theme(Theme.builtIn, appearance: .dark)
-            text.show(string, style: PromptTextStyle(theme: theme, state: .enabled))
-            editor.view = text
+            text.show(MessageText(string), style: PromptTextStyle(theme: theme, state: .enabled))
             link.editor = editor
             link.modal = modal
             link.enabled = true

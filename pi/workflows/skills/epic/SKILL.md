@@ -46,6 +46,8 @@ allowed-tools:
     - "find_pull_request"
     - "cleanup_delivery_branch"
     - "update_source_branch"
+    - "take_merge_turn"
+    - "leave_merge_queue"
     - "prepare_merge_resolution_comment"
     - "begin_user_review"
     - "end_user_review"
@@ -167,12 +169,12 @@ Minimum shape:
 
 ### Task markers and progress
 
-Issue processing tags each Task heading once with its issue's marker, `[#12]` on GitHub or `[ENG-12]` on Linear. The marker is the permanent relation. Every later edit keeps existing markers exactly. [Parents and their Tasks](../../references/plan-tasks.md#progress-and-replanning) defines progress states and how to remove a Task.
+Issue processing tags each Task heading once with its issue's marker, `[#12]` on GitHub or `[ENG-12]` on Linear. Every later edit keeps it exactly. [Parents and their Tasks](../../references/plan-tasks.md#progress-and-replanning) defines progress states and how to remove a Task.
 
 Changing the Task list needs another review and acceptance ([accepted Task list](../../references/plan-tasks.md#accepted-task-list)); other edits are made in place and republished. Redesigning a Task that has an issue rewrites that issue's body instead ([Task designs](../../references/plan-tasks.md#task-designs)).
 
 ### Completing the Epic
 
-When the user explicitly resumes the Epic and asks to complete it, follow [completing a parent](../../references/plan-tasks.md#completing-a-parent). An Epic with an umbrella branch ships it there.
+When every Task is Done or Canceled, or the user asks to complete the Epic, follow [completing a parent](../../references/plan-tasks.md#completing-a-parent).
 
 Task work happens only on that Task's own branch, after its own start, with its own plan and review. Don't push, create a PR, merge, delete branches, or use a worktree without explicit approval of that exact operation or set.

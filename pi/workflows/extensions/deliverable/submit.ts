@@ -7,6 +7,7 @@ import { compile, parse } from "../../../extensions/__lib/schema.js"
 import * as Git from "../../../extensions/__lib/git.js"
 import { getMcpToolName, mcpResponseValue, requireMcpTool, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
 import * as project from "../../../extensions/__lib/project.js"
+import { sessionGates } from "../../../extensions/__lib/agent.js"
 import {
     type Delivery,
     type EntityStatus,
@@ -16,6 +17,7 @@ import {
 } from "../__lib/entity.js"
 import { assertWorkerArtifactsLinked } from "../__lib/project-config.js"
 import type { Read, ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
+import { mergeQueue, takeMergeTurn, type Waiting } from "../__lib/merge-turn.js"
 import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
 import { type BoardStatus, boardStatus } from "../integrations/activity.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
@@ -31,8 +33,10 @@ import { resolveResourceIdsContext, type ProviderEvidence } from "../integration
 
 // `submit_task`: open the delivery's PR in one step. It saves the PR intent (after the checks the separate tools run:
 // a finished final review, no intent already, the forge), renders the body from the completion artifact, and returns
-// the push, the create with its record, and In Review, which piton's daemon hears only once no check can refuse. Nothing is saved while the target has commits
-// the branch lacks and nobody accepted (`../__lib/target.ts`), so they're taken in before the only push. Committing
+// the push, the create with its record, and In Review, which piton's daemon hears only once no check can refuse. When
+// shipping follows at once, it first takes the turn to merge (`../__lib/merge-turn.ts`), and nothing is saved while the target has commits the branch lacks and
+// nobody accepted (`../__lib/target.ts`), so they're taken in before the only push. When it doesn't, the target is
+// `ship_task`'s to check: it moves again before then. Without a merge queue every submission checks it. Committing
 // stays with the agent and the commit skill, before this call. Called again with the intent saved and no PR recorded,
 // it asks for the PRs on the intent's head and target and returns the same create (none), the found PR's record (one
 // that matches), or a stop.
@@ -47,6 +51,9 @@ export const SubmitTaskSchema = Type.Object(
                 pattern: "^[^\\r\\n]+$",
                 description: "A part's PR title: what this part does",
             }),
+        ),
+        shipNext: Type.Optional(
+            Type.Boolean({ description: "true when the user asked to ship: shipping follows at once" }),
         ),
         acceptedTarget: Type.Optional(AcceptedTargetSchema),
     },
@@ -64,11 +71,28 @@ const ReadsValidator = compile(
 )
 
 /** `issue` titles a new PR; `pullRequests` holds every page of the PRs on a saved intent's head and target. */
-export type SubmitTask = ReadRequired<"issue" | "pullRequests"> | TargetMoved | Stop | Ready
+export type SubmitTask = ReadRequired<"issue" | "pullRequests"> | Waiting | TargetMoved | Stop | Ready
 
-/** What follows a submission: the ship gate decides whether shipping waits for "ship it". */
-const AFTER_SUBMIT =
-    'Then call inspect_delivery_gate with ship: on continue, ship now; otherwise stop there: shipping needs "ship it".'
+/**
+ * Whether shipping is already approved: the user asked for it, or it's a parent's umbrella branch, which only completing
+ * the parent submits.
+ */
+function shipApproved(input: Static<typeof SubmitTaskSchema>, delivery: Delivery): boolean {
+    switch (delivery.kind) {
+        case "umbrella":
+            return true
+        case "task":
+        case "part":
+            return input.shipNext ?? false
+    }
+}
+
+/** What follows a submission: shipping when it's approved, else the ship gate decides whether it waits for "ship it". */
+function afterSubmit(input: Static<typeof SubmitTaskSchema>, delivery: Delivery): string {
+    return shipApproved(input, delivery)
+        ? "Then ship now, without asking again."
+        : 'Then call inspect_delivery_gate with ship: on continue, ship now; otherwise stop there: shipping needs "ship it".'
+}
 
 /** How the report names a submission the session's gates approved. */
 function submittedBy(by: "user" | "session"): string {
@@ -116,18 +140,32 @@ export async function submitTask(
     if (reads.length || also.length) return { state: "readRequired", reads, ...(also.length ? { also } : {}) }
 
     // Before the intent.
-    const target = checkTarget(root, {
-        branch: delivery.branch,
-        target: delivery.target,
-        accepted: input.acceptedTarget,
-        before: "submission",
-    })
-    switch (target.state) {
-        case "targetMoved":
-        case "stop":
-            return target
-        case "settled":
-            break
+    const queue = mergeQueue(root)
+    if (!queue || shipApproved(input, delivery) || !(await sessionGates()).ship) {
+        const turn = await takeMergeTurn(
+            queue,
+            { directory, repository: roles.forge.config.repository, target: delivery.target },
+            "submit_task",
+        )
+        switch (turn.state) {
+            case "waiting":
+                return turn
+            case "yours":
+                break
+        }
+        const target = checkTarget(root, {
+            branch: delivery.branch,
+            target: delivery.target,
+            accepted: input.acceptedTarget,
+            before: "submission",
+        })
+        switch (target.state) {
+            case "targetMoved":
+            case "stop":
+                return target
+            case "settled":
+                break
+        }
     }
 
     const board = await boardStatus(cwd, input.entityDir, "inReview", tools)
@@ -155,7 +193,7 @@ export async function submitTask(
         ...(await reportSubmitted(board)),
         state: "ready",
         next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, begun.mutation, body), ...board.next],
-        then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}${submittedBy(by)}. ${AFTER_SUBMIT}${input.acceptedTarget ? ` Pass ship_task the same acceptedTarget, ${input.acceptedTarget}.` : ""}`,
+        then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}${submittedBy(by)}. ${afterSubmit(input, delivery)}${input.acceptedTarget ? ` Pass ship_task the same acceptedTarget, ${input.acceptedTarget}.` : ""}`,
     }
 }
 
@@ -234,7 +272,7 @@ async function repeatSubmission(
                 ...(await reportSubmitted(board)),
                 state: "ready",
                 next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, create, body), ...board.next],
-                then: `No PR was opened yet, so this is the same create. Report the PR in one line with its URL. ${AFTER_SUBMIT}`,
+                then: `No PR was opened yet, so this is the same create. Report the PR in one line with its URL. ${afterSubmit(input, delivery)}`,
             }
         }
         case "found":
@@ -249,7 +287,7 @@ async function repeatSubmission(
                     },
                     ...board.next,
                 ],
-                then: `The PR was already open: report it in one line, ${listing.pullRequest.url}. ${AFTER_SUBMIT}`,
+                then: `The PR was already open: report it in one line, ${listing.pullRequest.url}. ${afterSubmit(input, delivery)}`,
             }
         case "conflict":
             return {

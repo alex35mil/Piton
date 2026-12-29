@@ -401,7 +401,8 @@ defaults:
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓), and on the Mac and the iPad `focus_left`, `focus_right`,
   `focus_up`, and `focus_down` ([below](#moving-the-focus)). What's in front is what the floating panel
   shows while it's open, else what the window shows.
-- **`floating_panel.`:** `open_in_window` (⇧⌘↩: what the panel shows, in the window instead).
+- **`floating_panel.`:** `open_in_window` (⇧⌘↩, but in the panel's prompt box, where that expands the box: what the panel shows, in the
+  window instead).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
   (⌘O).
 - **`session_picker.`:** `show_session` (↩: in the window, or in the floating panel while it's open) and
@@ -427,7 +428,7 @@ defaults:
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), `toggle_message` (⇧⌘D: opens
-  the lowest long message of yours on screen with its code, or folds them when nothing is folded), `quote_selection` (⌘':
+  the lowest long message of yours on screen with its code, or folds them when nothing is folded), `quote_selection` (⌘.:
   puts the text selected in the conversation in its prompt box as a Markdown quote), and `answer_question`
   (⇥: moves the keys to the question the session asks).
 - **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
@@ -443,8 +444,10 @@ defaults:
 - **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's
   overview), `change_model` and `change_thinking` (no key: the
   model control straight in Main's model or thinking list), `attach_images` (⇧⌘U), `select_images` (⇧⌘I),
+  `open_paste` (⇧⌘E: shows the long pasted text closest to the caret, to read it or put it in the box as text),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
-  works), `insert_newline` (⇧↩), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
+  works), `insert_newline` (⇧↩), `toggle_full_window` (⇧⌘↩: opens the box over the whole window for a long draft, or puts it back; Esc and ⌘W
+  put it back too), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
   a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and
   retries have only these.
 - **`new_session_prompt.`:** `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R).
@@ -462,7 +465,7 @@ defaults:
   ⌃⌘←), `select_newer_revision` and `select_older_revision` (⌃⌘↑ and ⌃⌘↓), `select_next_mockup` and
   `select_previous_mockup` (⌃⌘] and ⌃⌘[), the size it's shown at with `show_panel_size`, `show_wide_size` (1440 × 900),
   `show_tablet_size` (820 × 1180), and `show_mobile_size` (390 × 844) (⌃⌘1 to ⌃⌘4), `toggle_focus` (⌃⌘↩: the keyboard into
-  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⇧⌘↩), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
+  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⇧⌘↩, but in the prompt box, which it expands), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
   points, which the conversation beside it gives or takes). `comment` (⌃⌘C) turns comment mode on or off, where the arrows choose a part of the mockup, ↩ writes about it, and Esc
   goes back a step; `send_comments` (⌘↩, bound in `focused_review_panel`, so not in the prompt box) sends every unsent comment on the mockup, `select_next_comment` and
   `select_previous_comment` (⌃⌘. and ⌃⌘,) go through them, and `toggle_comments` (⌃⌘L) folds their list. When the agent asks for a
@@ -660,13 +663,21 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
   ```toml
   [workflows]
   enabled = false           # no workflow commands, skills, tools, rule, or Project Policies
+  merge_queue = false       # agents that ship into the same branch don't take turns
   ```
 
   It doesn't depend on `[workflows.tracker]` or `[workflows.forge]`: with workflows on and neither set, `/project-setup` is how a project
   gets them. An invalid value loads the workflows and the session reports the error. `piton config check` prints
-  `workflows: on` or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
+  `workflows: on`, `workflows: on, merge queue off`, or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
   applies to the next session; a running one drops the workflow rule and Project Policies on its next run but keeps
   the workflow tools until it restarts. The Assistant never loads them.
+- **The merge queue:** agents that ship Tasks and Epics into the same branch take turns, one line per target branch. The
+  one with the turn takes the branch's new commits in, runs the checks they affect, and merges; the others run nothing,
+  end their run, and are woken when it's their turn. The turn passes on when its agent merges, ends its run without
+  merging, or stops, and when an offered turn isn't taken within 10 minutes. A question or permission prompt you haven't
+  answered keeps it, so the others wait for you. The line survives a restart of the daemon. `[workflows] merge_queue =
+  false`, at any level, turns it off (the nearest value wins, and unset is on); it applies at once. Merges made outside
+  the queue, such as on GitHub, make the agent with the turn check again.
 - **Project Policies:** `POLICIES.md` in any `.piton/` level, and `POLICIES.local.md` beside it for your own, never
   committed; every one is combined, farthest first.
 
@@ -843,6 +854,11 @@ there, in a session's prompt box, or in a chat's: a chat keeps its own until you
 one control naming the gates that ask you ("Gates: Plan & Submit", "Gates: All", "Gates: None"; on an iPhone, how
 many ask); it opens a switch per gate (⇧⌘G), and a gate that goes on without asking shows a warning symbol beside its
 switch. The agent never changes its own. An issue labelled for plan approval still waits whatever `plan` says.
+
+In an Epic's or a parent Task's chat, `ship` decides what happens once all its Tasks are closed: the agent asks you
+whether to complete it, or completes it on its own, merging its umbrella branch when it has one. `ship = false` in the
+defaults doesn't reach these chats: turn Ship off in the chat itself, or say so when you ask an agent to start the Epic.
+Its Tasks have gates of their own.
 
 For example, put just `[sessions.defaults]` and `checkout = "source"` in your dotfiles project's
 `.piton/config.local.toml` to keep using the global runtime and profile. To choose models without naming a

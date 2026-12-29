@@ -1490,7 +1490,7 @@ canceled = "Canceled"
         );
         assert_eq!(
             resolve_workflows(&source(repo.clone()), &t.paths).unwrap(),
-            Workflows::On
+            Workflows::On { merge_queue: true }
         );
         // An invalid value is the part's own error.
         write(

@@ -23,7 +23,7 @@ launched.
 - **Sending never waits:** both answer once the daemon stored the message. A reply arrives later as a message.
 - **A note in `<piton>`:** what a `<piton-message>` is (a notice: the daemon's report of that session's event, to its
   parent, or to the agent that started it when it couldn't start), that
-  it's never the user (it approves and decides nothing), how to answer, and that a conversation read is information; in a parent's chat, which child events it
+  it's never the user (it approves and decides nothing), how to answer, what an agent referenced in the user's message is (`[agent: Fix login, session:87]`), and that a conversation read is information; in a parent's chat, which child events it
   hears.
 
 The daemon resolves the recipient, keeps the message until pi takes it, wakes a recipient that isn't running, and holds

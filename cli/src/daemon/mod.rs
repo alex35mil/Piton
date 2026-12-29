@@ -20,9 +20,11 @@ mod defaults;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod failed_starts;
+mod files;
 mod flags;
 mod limits;
 mod lookup;
+mod merge_queue;
 mod messages;
 mod models;
 mod notifications;
@@ -74,7 +76,7 @@ pub use self::{
         Projects, TrackerState, WorkflowsState,
     },
     restart::Restarted,
-    search::{ResultPlace, SearchResult, SearchResults},
+    search::{FoundSession, ResultPlace, SearchResult, SearchResults},
     worker_deletions::{
         DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
         SeenContents, SeenWorker, SessionFate, SessionNow,
@@ -88,6 +90,7 @@ pub use self::{
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
     failed_starts::RetryRefusal,
+    merge_queue::MergeTurn,
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
     projects::PROJECT_HISTORY_PAGE,
@@ -175,6 +178,8 @@ pub struct Daemon {
     session_starts: session_starts::Grants,
     /// Messages between agents: the loop limit's counts and the child events last sent (`messages`).
     mailbox: Mutex<messages::Mailbox>,
+    /// Held while a merge queue changes, so each change starts from the one before (`merge_queue`).
+    merge_queue_changes: Mutex<()>,
     /// Where the user is, and the notifications they haven't dealt with (`notifications`).
     notifier: Mutex<notifications::Notifier>,
     /// The connections to the relay notifications go to.
@@ -324,6 +329,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         context_reads: Mutex::new(context::Reads::default()),
         session_starts: session_starts::Grants::default(),
         mailbox: Mutex::new(messages::Mailbox::default()),
+        merge_queue_changes: Mutex::default(),
         notifier: Mutex::new(notifications::Notifier::default()),
         relay: crate::notifications::relay::client(),
         processes: Arc::default(),
@@ -340,6 +346,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.resume_restored();
     daemon.archive_missed();
     daemon.messages_at_start();
+    daemon.merge_queues_at_start();
     daemon.ensure_listed_chats();
     daemon.failed_starts_at_start(interrupted);
     daemon.continue_deletions();
@@ -830,6 +837,7 @@ impl Daemon {
                     lock(&daemon.sessions).remove(&key);
                     daemon.messages_pi_ended(key);
                     daemon.pi_ended(key, reason);
+                    daemon.merge_queue_pi_ended(key, reason);
                     let _ = daemon.list_changed.send(());
                 }
             }),
@@ -888,6 +896,7 @@ impl Daemon {
                         tokio::spawn(async move {
                             daemon.messages_status(key, status);
                             daemon.stage_status(key, status);
+                            daemon.merge_queue_status(key, status);
                         });
                     }
                 })

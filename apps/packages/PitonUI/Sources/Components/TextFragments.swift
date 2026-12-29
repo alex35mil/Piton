@@ -347,11 +347,19 @@ final class DecoratedFragment: NSTextLayoutFragment, @unchecked Sendable {
         CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text), nil, nil, nil))
     }
 
-    /// One fill per stretch of inline code on a line.
+    /// One fill per stretch of inline code, or of a reference, on a line.
     private func fillCode(_ paragraph: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        fill(.pitonInlineCode, of: paragraph, at: point, in: context) { $0 as? InlineCodeMark }
+        fill(.pitonReference, of: paragraph, at: point, in: context) { ($0 as? ReferenceMark)?.fill }
+    }
+
+    private func fill(
+        _ key: NSAttributedString.Key, of paragraph: NSAttributedString, at point: CGPoint, in context: CGContext,
+        mark: (Any?) -> InlineCodeMark?
+    ) {
         var found = false
         paragraph.enumerateAttribute(
-            .pitonInlineCode, in: NSRange(location: 0, length: paragraph.length), options: []
+            key, in: NSRange(location: 0, length: paragraph.length), options: []
         ) { value, _, stop in
             if value != nil {
                 found = true
@@ -362,8 +370,8 @@ final class DecoratedFragment: NSTextLayoutFragment, @unchecked Sendable {
         for line in textLineFragments {
             let range = line.characterRange
             let baseline = line.typographicBounds.minY + line.glyphOrigin.y
-            line.attributedString.enumerateAttribute(.pitonInlineCode, in: range, options: []) { value, run, _ in
-                guard let mark = value as? InlineCodeMark, run.length > 0 else { return }
+            line.attributedString.enumerateAttribute(key, in: range, options: []) { value, run, _ in
+                guard let mark = mark(value), run.length > 0 else { return }
                 // The code's own glyphs, one room out on each side: from its first glyph, as wide as the code without
                 // its kern. A character after a kerned one on the same line is reported half that kern early, except
                 // after a tab (checked in a probe against the glyphs' own positions: single characters, two spans on a

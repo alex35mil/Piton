@@ -177,7 +177,7 @@ impl Daemon {
         self: &Arc<Self>,
         source: &Path,
         parent: ParentItem,
-        text: String,
+        text: session::message_text::MessageText,
         draft: Option<session::DraftKey>,
         first: Option<crate::pi::models::ModelChoice>,
         by: session::StartedBy,
@@ -209,8 +209,8 @@ impl Daemon {
     }
 
     /// Session `key` recorded `item` as a parent of `kind` in `source`, when it moves ([`ParentRecorded::moves`]): it
-    /// becomes the parent's chat's, with the models it runs with and its gates as the chat's own, its pi file the chain's
-    /// first link, and its worker the parent's. pi restarts on that file once the session is idle, so the chat extension
+    /// becomes the parent's chat's, with the models it runs with and its gates (as a parent takes them, `Gates::for_parent`)
+    /// as the chat's own, its pi file the chain's first link, and its worker the parent's. pi restarts on that file once the session is idle, so the chat extension
     /// loads. A parent whose chat has been used already (a session, or a conversation) is left as it is; a chat only
     /// listed so far (`ensure_listed_chats`) takes the session.
     pub(in crate::daemon) fn move_into_parent_chat(
@@ -236,9 +236,7 @@ impl Daemon {
             let state = lock(&self.state);
             match state.chat_known(&scope) {
                 Ok(false) => Ok(false),
-                Ok(true) => state
-                    .chat_for(&scope, session::now_ms())
-                    .map(|chat| chat.session.is_some() || !chat.chain.is_empty()),
+                Ok(true) => state.chat_for(&scope, session::now_ms()).map(|chat| chat.used()),
                 Err(e) => Err(e),
             }
         };
@@ -282,9 +280,10 @@ impl Daemon {
             crate::log!("session {key}: can't keep its models for its parent's chat: {e}");
             return;
         }
-        // Its gates too: what waits for the user changes only when they change it. A chat they set gates for keeps them.
+        // Its gates too, but ship: chosen for a session, perhaps by a default, it doesn't decide whether the parent completes
+        // without asking. A chat the user set gates for keeps them.
         if chat.gates.is_none()
-            && let Err(e) = lock(&self.state).set_chat_gates(chat.id, record.gates)
+            && let Err(e) = lock(&self.state).set_chat_gates(chat.id, record.gates.for_parent())
         {
             crate::log!("session {key}: can't keep its gates for its parent's chat: {e}");
             return;

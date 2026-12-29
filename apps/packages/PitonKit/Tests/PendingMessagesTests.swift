@@ -9,7 +9,7 @@ private let session: SessionKey = 7
 private let view: ViewID = 1
 
 private func message(_ id: String) -> Store.Outgoing {
-    Store.Outgoing(id: id, session: session, text: id, mode: .prompt, draft: nil, images: [])
+    Store.Outgoing(id: id, session: session, text: MessageText(id), mode: .prompt, draft: nil, images: [])
 }
 
 private func user(_ id: ItemID, sentAs: String?) throws -> Item {

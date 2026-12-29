@@ -6,8 +6,8 @@ Read this when the user asks to submit or ship, or the `submit` gate answers `co
 
 Submission commits the work, pushes the stored branch, creates or recovers the PR, sets In Review, and stops: the path for team review.
 
-- It needs no prior acceptance of the completion artifact. Once started, don't ask again about delivery, title, or body.
-- A request to ship ("ship it", "ship this", "finish it") covers submission and then shipping: when you reach that point, read [shipping](./shipping.md).
+- It needs no acceptance of the completion artifact. Don't ask about delivery, title, or body.
+- A request to ship ("ship it", "ship this", "finish it") covers submission, then [shipping](./shipping.md).
 - When the user asks for commit-only, no push, or no PR, stop after committing.
 
 ## Commits
@@ -19,7 +19,7 @@ Submission commits the work, pushes the stored branch, creates or recovers the P
 
 ## Open the PR
 
-After the last commit, call `submit_task` and run its `next`: the push, the PR create and its record, and In Review. On `targetMoved`, follow its `then`. A part passes its own PR title as `partTitle` ([parts](./parts.md)). Its reply says whether to [ship](./shipping.md) now.
+After the last commit, call `submit_task`, with `shipNext` when the user asked to ship, and run its `next`: the push, the PR create and its record, and In Review. On `waiting` or `targetMoved`, follow its `then`. A part passes its own PR title as `partTitle` ([parts](./parts.md)). Its reply says whether to [ship](./shipping.md) now.
 
 - Run the create once and record it. A rejected record changes nothing: correct the evidence and record again, never create again.
 - When it stops on existing intent or missing IDs, investigate through the configured tools; never prepare a replacement. When investigation finds a PR that might be the right one, ask the user, then pass its read to `select_pull_request_resource`.
@@ -31,4 +31,3 @@ A parent's umbrella branch submits as [umbrella branches](../umbrella.md#shippin
 
 - For corrections, follow [a change the user asks for](../deliverable.md#implementation-and-verification), and stop with the result again.
 - Resubmit only on an explicit request. After a change to the completion artifact, render and publish the PR body again. After a successful resubmission, return to In Review with `prepare_lifecycle_mutation`.
-- When resolving a merge conflict with the target, read [conflict resolution](./conflicts.md).

@@ -7,18 +7,19 @@
 
 use std::{path::Path, sync::Arc};
 
-use super::{Caller, Daemon, chats::chat_name};
+use super::{Caller, Daemon, RouteError, chats::chat_name};
 use crate::{
+    apps::PromptPlace,
     chat::{ChatScope, Place},
     messages::{
         self, Address, AddressRefusal, Admission, AgentAddress, Batch, Child, ChildFound, ChildItem, ChildKind,
         ChildSession, Delivery, DeliveryEvent, Message, MessageId, MessageKind, MessageRefusal, Moment, NewMessage,
         ParentFound, Reader, Recipient, Sender,
-        agents::{AgentEntry, AgentKind, AgentState},
+        agents::{AgentEntry, AgentKind, AgentName, AgentState},
         events::{ChildEvent, Subscribable, Subscriptions},
     },
     relations::{TrackerItem, TrackerItemId, TrackerItemStatus},
-    session::{self, Lifecycle, Owner, SessionCmd, SessionKey, SessionStatus, lock},
+    session::{self, DraftTarget, Lifecycle, Owner, SessionCmd, SessionKey, SessionStatus, lock},
 };
 
 /// What a sent message comes to, for the agent.
@@ -86,7 +87,7 @@ impl Daemon {
             .ok_or(not_a_question.clone())?;
         match asked.kind {
             MessageKind::Question => {}
-            MessageKind::Message | MessageKind::Reply { .. } | MessageKind::Notice { .. } => {
+            MessageKind::Message | MessageKind::Reply { .. } | MessageKind::Notice { .. } | MessageKind::MergeTurn => {
                 return Err(not_a_question);
             }
         }
@@ -334,8 +335,35 @@ impl Daemon {
     /// chats, and every thread and session that isn't archived, itself left out.
     pub fn project_agents(&self, key: SessionKey) -> Result<Vec<AgentEntry>, MessageRefusal> {
         let sender = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
-        let project = sender.project.clone();
-        let me = self.recipient_of(key);
+        Ok(self.agents_of(&sender.project, self.recipient_of(key)))
+    }
+
+    /// The agents a message in a prompt box can reference: those the box's own agent could write to. None in the
+    /// Assistant's, which is no project's.
+    pub fn prompt_agents(&self, place: PromptPlace) -> Result<Vec<AgentEntry>, RouteError> {
+        match place {
+            PromptPlace::Session { session } => self.session_prompt_agents(session),
+            PromptPlace::Chat { chat } => {
+                let scope = self.lookup_chat(chat)?.scope;
+                Ok(scope
+                    .source()
+                    .map(|project| self.agents_of(project, Some(Recipient::Chat { chat })))
+                    .unwrap_or_default())
+            }
+            PromptPlace::Target { target } => match self.draft_target(target, Caller::Apps)? {
+                DraftTarget::NewSession { project, .. } => Ok(self.agents_of(&project, None)),
+                DraftTarget::Session { session } => self.session_prompt_agents(session),
+            },
+        }
+    }
+
+    fn session_prompt_agents(&self, key: SessionKey) -> Result<Vec<AgentEntry>, RouteError> {
+        let record = self.records.get(key).ok_or(RouteError::Unknown { key })?;
+        Ok(self.agents_of(&record.project, self.recipient_of(key)))
+    }
+
+    /// The agents of `project` (its source) but `except`.
+    fn agents_of(&self, project: &Path, except: Option<Recipient>) -> Vec<AgentEntry> {
         let state = |entry: Option<&session::SessionEntry>| match entry.map(|e| &e.state) {
             Some(session::ListedState::Live { live }) => match live.status {
                 SessionStatus::Idle => AgentState::Idle,
@@ -351,14 +379,14 @@ impl Daemon {
             )
             | None => AgentState::Stopped,
         };
-        self.ensure_project_chat(&project);
+        self.ensure_project_chat(project);
         let mut agents: Vec<AgentEntry> = self
             .chat_entries()
             .into_iter()
-            .filter(|entry| entry.scope.source() == Some(project.as_path()))
-            .filter(|entry| me != Some(Recipient::Chat { chat: entry.chat }))
+            .filter(|entry| entry.scope.source() == Some(project))
+            .filter(|entry| except != Some(Recipient::Chat { chat: entry.chat }))
             .map(|entry| AgentEntry {
-                address: AgentAddress::Chat { chat: entry.chat },
+                address: Recipient::Chat { chat: entry.chat },
                 kind: match &entry.scope {
                     ChatScope::Parent { .. } => AgentKind::ParentChat,
                     ChatScope::App | ChatScope::Project { .. } => AgentKind::ProjectChat,
@@ -367,13 +395,15 @@ impl Daemon {
                     ChatScope::Parent { item, .. } => Some(item.clone()),
                     ChatScope::App | ChatScope::Project { .. } => None,
                 },
+                worker: None,
                 state: state(entry.session.as_ref()),
-                name: entry.name,
+                name: AgentName::of(&entry.name),
             })
             .collect();
         let current = self.current_tracker_items();
         for record in self.records.standalone() {
-            if record.project != project || record.key == key || archived(&record) {
+            let address = Recipient::Session { session: record.key };
+            if record.project != project || except == Some(address) || archived(&record) {
                 continue;
             }
             let kind = match record.kind() {
@@ -384,15 +414,16 @@ impl Daemon {
             let item = current.get(&record.key).cloned().or(record.item.clone());
             let entry = self.session_entry(record.key);
             agents.push(AgentEntry {
-                address: AgentAddress::Session { session: record.key },
+                address,
                 kind,
-                name: session_name(record.title.as_deref(), item.as_ref(), record.key),
+                name: AgentName::of(&session_name(record.title.as_deref(), item.as_ref(), record.key)),
                 item,
+                worker: worker(&record),
                 state: state(entry.as_ref()),
             });
         }
         messages::agents::sort(&mut agents);
-        Ok(agents)
+        agents
     }
 
     /// The name a recipient shows as to its sender; `recipient_gone` for an archived session's.
@@ -846,6 +877,19 @@ fn session_name(title: Option<&str>, item: Option<&TrackerItem>, key: SessionKey
         },
         (None, Some(title)) => title.to_string(),
         (None, None) => format!("session {key}"),
+    }
+}
+
+/// The name of the worker a session is in; none at the source, and before its worker is made.
+fn worker(record: &session::Record) -> Option<String> {
+    match &record.placement {
+        session::Placement::Worker {
+            worker: session::WorkerPlacement::Active { name, .. },
+        } => Some(name.clone()),
+        session::Placement::Source { .. }
+        | session::Placement::Worker {
+            worker: session::WorkerPlacement::Archived { .. } | session::WorkerPlacement::Pending { .. },
+        } => None,
     }
 }
 

@@ -11,7 +11,7 @@ use tokio::sync::{OnceCell, oneshot};
 
 use super::Daemon;
 use crate::{
-    search::{MessageRef, Said, Sought},
+    search::{MessageRef, References, Said, Sought},
     session::{
         self, CatchUp, ImageId, ItemId, Lifecycle, Message, Placement, SessionCmd, SessionHandle, SessionKey, View,
         ViewId, WorkerPlacement,
@@ -246,7 +246,7 @@ fn readable(placement: &Placement) -> bool {
 pub(super) fn said(messages: &[Message]) -> impl Iterator<Item = (ItemId, Said)> {
     messages.iter().filter_map(|message| {
         let content: Vec<&str> = message.content.iter().map(String::as_str).collect();
-        Some((message.item, Said::new(message.message, &content)?))
+        Some((message.item, Said::new(message.message, &content, References::Shown)?))
     })
 }
 

@@ -171,7 +171,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 31: what starts a run is one part of its definition (`Launch`): a row that no longer decodes would keep every run a
     // killed daemon left from being ended. The answers for the old definitions are asked for again.
     "DELETE FROM app_runs; DELETE FROM app_run_host_answers;",
-    // 32: where each started entity's work stands (JSON `relations::stage::Stage`), in place of the tracker's Phase, with
+    // 32: a draft's text is its parts (JSON `session::message_text::MessageText`), so it can have references.
+    "UPDATE drafts SET text = CASE text WHEN '' THEN '[]' ELSE json_array(json_object('text', text)) END;",
+    // 33: the merge queues (`state/merge_queue.rs`): for each branch agents ship into, who's in line, in order (JSON
+    // `merge_queue::Queue`).
+    "CREATE TABLE merge_queues (repository TEXT NOT NULL, branch TEXT NOT NULL, entries TEXT NOT NULL, \
+     PRIMARY KEY (repository, branch));",
+    // 34: where each started entity's work stands (JSON `relations::stage::Stage`), in place of the tracker's Phase, with
     // the entity each session works on (a local Task has no item to find it by). A stage starts from what was kept: the
     // Status, else the Phase, else whether a plan was published.
     "ALTER TABLE workflow_entities ADD COLUMN stage TEXT; \
@@ -532,6 +538,10 @@ mod tests {
         drop(conn);
         let state = State::open(&path).unwrap();
         let drafts = state.drafts().unwrap();
+        assert_eq!(
+            drafts[0].text,
+            crate::session::message_text::MessageText::plain("hello")
+        );
         let target = serde_json::to_value(&drafts[0].target).unwrap();
         assert_eq!(target["runtime"], "host");
         assert_eq!(target["choice"]["thinking"], "high");
@@ -737,16 +747,16 @@ mod tests {
         );
     }
 
-    /// A database at version 31: each started entity's stage comes from its item's Status, else its Phase, else whether
+    /// A database at version 33: each started entity's stage comes from its item's Status, else its Phase, else whether
     /// its plan was published, and each session works on its latest item's entity.
     #[test]
-    fn migrates_version_31_entities_to_their_stage() {
+    fn migrates_version_33_entities_to_their_stage() {
         use crate::relations::stage::{Outcome, ReadyContent, Stage};
         let dir = tempfile::tempdir().unwrap();
         let path = db(&dir);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let conn = Connection::open(&path).unwrap();
-        for migration in &MIGRATIONS[..31] {
+        for migration in &MIGRATIONS[..33] {
             conn.execute_batch(migration).unwrap();
         }
         let unread = || Stage::Ready {
@@ -803,7 +813,7 @@ mod tests {
              INSERT INTO state_changes (subject, change, source, at) VALUES ('{}', '{\"kind\":\"phase\",\"phase\":null}', '{}', 1);",
         )
         .unwrap();
-        conn.pragma_update(None, "user_version", 31).unwrap();
+        conn.pragma_update(None, "user_version", 33).unwrap();
         drop(conn);
 
         let state = State::open(&path).unwrap();

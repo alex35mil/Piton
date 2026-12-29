@@ -184,7 +184,7 @@ struct DraftCard: View {
     }
 
     private var title: some View {
-        Text(draft.text.split(separator: "\n").first.map(String.init) ?? "")
+        Text(draft.text.firstLine ?? "")
             .font(typography.content(.sessionCardTitle))
             .foregroundStyle(theme.text)
             .lineLimit(1)

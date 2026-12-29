@@ -73,7 +73,7 @@ pub async fn start(config: &DaemonConfig, workspace: Option<PathBuf>, start: Sta
     let request = || {
         ControlRequest::Create(SessionCreate::Direct {
             target: Box::new(target()),
-            text: prompt.clone(),
+            text: crate::session::message_text::MessageText::read(&prompt),
             title: title.clone(),
         })
     };

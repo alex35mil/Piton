@@ -144,9 +144,16 @@ Progress comes from the plan and each tagged Task's lifecycle, read fresh from t
 
 ## Completing a parent
 
-When the user explicitly resumes the parent and asks to complete it, a parent with an umbrella branch completes by [shipping it](./umbrella.md#shipping). Without one:
+Once every Task is Done or Canceled, seen while driving the parent or on its resume, and the parent isn't Done yet, its own `ship` gate decides whether it completes without asking. The rule is the same with and without an umbrella branch. A Task's gates never decide it, and it never decides theirs.
 
-1. Resolve every Task through its issue's lifecycle. When any Task is untagged, queued, or started but neither `done` nor `canceled`, report them and stop.
-2. Set native Status straight from In Progress to Done: call `prepare_lifecycle_mutation` with `done` and run its `mutation`.
-3. Report the completion evidence, and run the `afterDone` step that `prepare_lifecycle_mutation` returned to list what the parent unblocked. Change no committed file; completion never creates a commit, push, PR, or CI run.
-4. Call `inspect_session_analysis`. When it returns `enabled`, read [session analysis](./session-analysis.md).
+1. **Check the Tasks:** resolve every Task through its issue's lifecycle. When any is untagged, queued, or started but neither `done` nor `canceled`, name them and stop.
+2. **Check the gate:** report that every Task is closed, then call `inspect_delivery_gate` with the parent's directory and `ship`. Skip it when the user already asked to complete the parent.
+   - `awaitApproval`: ask whether to complete it, naming the merge of its umbrella branch when it has one, and end the turn. The tool notifies the user, so don't call `request_user`.
+   - `continue`, or the user's yes: complete it, without asking again.
+3. **Complete it:** a parent with an umbrella branch completes by [shipping it](./umbrella.md#shipping). Without one, follow the steps below.
+
+**Without an umbrella branch:**
+
+1. Set native Status straight from In Progress to Done: call `prepare_lifecycle_mutation` with `done` and run its `mutation`.
+2. Report the completion evidence, and run the `afterDone` step that `prepare_lifecycle_mutation` returned to list what the parent unblocked. Change no committed file; completion never creates a commit, push, PR, or CI run.
+3. Call `inspect_session_analysis`. When it returns `enabled`, read [session analysis](./session-analysis.md).

@@ -566,8 +566,7 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.b, [.option, .command])), .action(.scrollToBottom)),
                 // As a question's details, whose context is inside this one.
                 (KeySequence(KeyChord(.d, [.shift, .command])), .action(.toggleMessage)),
-                // The quote mark's key.
-                (KeySequence(KeyChord(.quote, [.command])), .action(.quoteSelection)),
+                (KeySequence(KeyChord(.period, [.command])), .action(.quoteSelection)),
                 // Only while the session asks something: otherwise ⇥ is the box's.
                 (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
             ]),
@@ -634,10 +633,13 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.g, [.shift, .command])), .action(.openGates)),
                 (KeySequence(KeyChord(.u, [.shift, .command])), .action(.attachImages)),
                 (KeySequence(KeyChord(.i, [.shift, .command])), .action(.selectImages)),
+                (KeySequence(KeyChord(.e, [.shift, .command])), .action(.openPaste)),
                 // ↩ sends (steering while the agent works), ⌥↩ follows up; ⇧↩ breaks the line.
                 (KeySequence(KeyChord(.return)), .action(.sendOrSteer)),
                 (KeySequence(KeyChord(.return, [.option])), .action(.sendOrFollowUp)),
                 (KeySequence(KeyChord(.return, [.shift])), .action(.insertNewline)),
+                // Over the floating panel's and the Review Panel's own ⇧⌘↩, while the box has the focus.
+                (KeySequence(KeyChord(.return, [.shift, .command])), .action(.toggleFullWindowPrompt)),
                 // In an empty box only; with text, ↑ moves the caret.
                 (KeySequence(KeyChord(.up)), .action(.editLastQueued)),
                 // Only while a queued message is open in the box: Cancel's key.

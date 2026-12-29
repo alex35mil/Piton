@@ -82,10 +82,11 @@ extension MarkdownEmbeds {
     ) -> MarkdownEmbeds {
         let look = CodeBlockLook.cached(theme: theme, typography: typography)
         let diagrams = DiagramLook.cached(theme: theme, typography: typography)
-        return MarkdownEmbeds(id: "markdown", sources: showingSource, openCode: folding.open) { embed in
+        return MarkdownEmbeds(id: "markdown", sources: showingSource, openCode: folding.open) { embed, width in
             switch embed {
             case .code(let block):
-                return code(block, note: nil, fold: folding.fold(of: block), look: look, highlighter: highlighter)
+                return code(
+                    block, note: nil, fold: folding.fold(of: block), width: width, look: look, highlighter: highlighter)
             case .diagram(let diagram):
                 switch diagrams.diagram(diagram.source) {
                 case .drawn(let drawn):
@@ -103,12 +104,13 @@ extension MarkdownEmbeds {
                             view.show(diagram, drawn: drawn, page: page, look: look)
                             return true
                         })
-                    let height = DiagramBlockView.height(diagram, drawn: drawn, page: page, look: look)
+                    let height = DiagramBlockView.height(
+                        diagram, drawn: drawn, page: page, width: width, look: look)
                     return Block(content: content, height: height, unfolded: height)
                 case .failed(let failure):
                     return code(
                         MarkdownCode(language: "mermaid", code: diagram.source, closed: true), note: failure.note,
-                        fold: nil, look: look, highlighter: highlighter)
+                        fold: nil, width: width, look: look, highlighter: highlighter)
                 }
             }
         }
@@ -117,7 +119,8 @@ extension MarkdownEmbeds {
     /// A code block's view and height; `note` follows its language (why a diagram shows as code).
     @MainActor
     private static func code(
-        _ code: MarkdownCode, note: String?, fold: CodeFold?, look: CodeBlockLook, highlighter: CodeHighlighter
+        _ code: MarkdownCode, note: String?, fold: CodeFold?, width: CGFloat, look: CodeBlockLook,
+        highlighter: CodeHighlighter
     ) -> Block {
         let content = EmbeddedBlock.Content(
             make: { CodeBlockView(code: code, note: note, fold: fold, look: look, highlighter: highlighter) },
@@ -126,7 +129,9 @@ extension MarkdownEmbeds {
                 view.show(code, note: note, fold: fold, look: look)
                 return true
             })
-        return Block(content: content, height: look.height(code, fold: fold), unfolded: look.height(code))
+        return Block(
+            content: content, height: look.height(code, width: width, fold: fold),
+            unfolded: look.height(code, width: width))
     }
 }
 

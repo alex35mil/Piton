@@ -31,6 +31,7 @@ public struct MarkdownDocument: Sendable, Hashable {
             case .fence(_, _, let closed):
                 Parsed(segment: segment, open: open, blocks: blocks.map { $0.closingCode(closed || !open) })
             case .markdown: Parsed(segment: segment, open: open, blocks: blocks.map { $0.closingCode(!open) })
+            case .paste: Parsed(segment: segment, open: open, blocks: blocks)
             }
         }
     }
@@ -40,20 +41,44 @@ public struct MarkdownDocument: Sendable, Hashable {
     /// (CommonMark ends it with the text). `previous`, the same message's document before its text grew, lends the blocks
     /// of every segment that's unchanged.
     public init(_ text: String, streaming: Bool, breaks: Breaks = .soft, reusing previous: MarkdownDocument? = nil) {
-        let segments = MarkdownSegment.split(text)
+        self.init(
+            MarkedMarkdown(text, references: []), streaming: streaming, breaks: breaks, reusing: previous)
+    }
+
+    /// A user's sent or queued message: each newline a line break, `references` wherever its text has them.
+    public init(_ text: String, references: [WrittenReference], reusing previous: MarkdownDocument? = nil) {
+        self.init(
+            MarkedMarkdown(text, references: references), streaming: false, breaks: .hard,
+            // Another message's marks can stand for other references.
+            reusing: references.isEmpty ? previous : nil)
+    }
+
+    /// A user's message not sent yet.
+    public init(_ message: MessageText) {
+        self.init(MarkedMarkdown(message), streaming: false, breaks: .hard, reusing: nil)
+    }
+
+    private init(_ marked: MarkedMarkdown, streaming: Bool, breaks: Breaks, reusing previous: MarkdownDocument?) {
+        let segments = marked.segments
         var reusable: [MarkdownSegment: Parsed] = [:]
         for parsed in previous?.parsed ?? [] { reusable[parsed.segment] = parsed }
         var parsed: [Parsed] = []
         parsed.reserveCapacity(segments.count)
         var count = 0
+        /// A paste's own text is never looked through for references.
+        func resolved(_ segment: MarkdownSegment, open: Bool) -> [MarkdownBlock] {
+            switch segment {
+            case .markdown, .fence: marked.resolve(Self.parse(segment, open: open, breaks: breaks))
+            case .paste(let paste): [.code(MarkdownCode(paste))]
+            }
+        }
         for (index, segment) in segments.enumerated() {
             let open = streaming && index == segments.count - 1
             if let kept = reusable[segment] {
                 parsed.append(kept.open == open ? kept : kept.reopened(open))
             } else {
                 count += 1
-                parsed.append(
-                    Parsed(segment: segment, open: open, blocks: Self.parse(segment, open: open, breaks: breaks)))
+                parsed.append(Parsed(segment: segment, open: open, blocks: resolved(segment, open: open)))
             }
         }
         self.parsed = parsed
@@ -74,6 +99,7 @@ public struct MarkdownDocument: Sendable, Hashable {
         switch segment {
         case .fence(let language, let code, let closed):
             return [.fenced(language: language, code: code, closed: closed || !open)]
+        case .paste(let paste): return [.code(MarkdownCode(paste))]
         case .markdown(let text):
             let source =
                 switch breaks {
@@ -138,7 +164,11 @@ public enum MarkdownBlock: Sendable, Hashable {
     func closingCode(_ closed: Bool) -> MarkdownBlock {
         switch self {
         case .heading, .paragraph, .table, .rule: self
-        case .code(let code): .fenced(language: code.language, code: code.code, closed: closed)
+        case .code(let code):
+            switch code.kind {
+            case .code: .fenced(language: code.language, code: code.code, closed: closed)
+            case .text: self
+            }
         case .diagram(let diagram): .fenced(language: MarkdownDiagram.language, code: diagram.source, closed: closed)
         case .quote(let blocks): .quote(blocks.map { $0.closingCode(closed) })
         case .list(let list):
@@ -152,18 +182,37 @@ public enum MarkdownBlock: Sendable, Hashable {
     }
 }
 
-/// A code block: fenced or indented. `closed` is false while it may still grow (its message is streaming it), so it isn't
+/// A code block: fenced, indented, or pasted; or a pasted text that isn't code, which shows as one. `closed` is false while it may still grow (its message is streaming it), so it isn't
 /// highlighted yet.
 public struct MarkdownCode: Sendable, Hashable {
     /// The fence's language, as written; nil for an indented block or a fence without one.
     public let language: String?
     public let code: String
     public let closed: Bool
+    public let kind: Kind
 
-    public init(language: String?, code: String, closed: Bool) {
+    public enum Kind: Sendable, Hashable {
+        case code
+        /// Words: its long lines wrap, and it has no language.
+        case text
+    }
+
+    public init(language: String?, code: String, closed: Bool, kind: Kind = .code) {
         self.language = language
         self.code = code
         self.closed = closed
+        self.kind = kind
+    }
+
+    /// A paste as it shows: its lines without Windows' line endings, which are one `Character` with the line break, and
+    /// without the line break it ends with. A paste the core hasn't seen yet shows as text.
+    public init(_ paste: Paste) {
+        var shown = paste.text.replacingOccurrences(of: "\r\n", with: "\n")
+        if shown.hasSuffix("\n") { shown.removeLast() }
+        switch paste.content {
+        case .code(let language)?: self.init(language: language, code: shown, closed: true)
+        case .text?, nil: self.init(language: nil, code: shown, closed: true, kind: .text)
+        }
     }
 }
 

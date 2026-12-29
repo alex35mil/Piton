@@ -7,11 +7,12 @@
 // Needs: `none`; `sockets`, connecting to a Unix socket the test creates in the temp folder, which a sandbox refuses
 // unless a grant opens it; `host`, not inside a sandbox (real sandboxes don't nest, and `log` refuses inside one).
 // See docs/development.md.
-import { spawnSync, execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { availableParallelism, constants, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { runPool } from "./test-pool.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const piton = join(root, "cli/target/debug/piton");
@@ -125,25 +126,88 @@ async function need(task) {
     }
 }
 
-async function run(tasks) {
-    const results = [];
+// One SwiftPM invocation at a time. The real-pi streams, host tests and Cargo's build tree get the
+// machine to themselves. Only the full aggregate puts the Swift units beside the smaller Node groups.
+export function schedule(tasks, cores) {
+    const alongside = new Set(["pi:test:unit", "pi:test:sockets", "nvim:test", "relay:test"]);
+    const batches = [];
     for (const task of tasks) {
-        const { need, outcome } = await check(task);
-        switch (outcome.kind) {
-            case "met": {
-                const r = spawnSync("mise", ["run", task], { cwd: root, stdio: "inherit" });
-                results.push({ task, kind: r.status === 0 ? "passed" : "failed" });
-                break;
+        const previous = batches.at(-1);
+        if (cores >= 12 && previous?.[0] === "apps:test:unit" && alongside.has(task)) previous.push(task);
+        else batches.push([task]);
+    }
+    return batches;
+}
+
+/// Wait for the child even on cancellation: mise forwards the signal to bounded.mjs, which reaps the tree.
+export function launch(command, args, env, signal) {
+    return new Promise((resolve, reject) => {
+        signal.throwIfAborted();
+        const child = spawn(command, args, { cwd: root, stdio: "inherit", env });
+        const cancel = () => child.kill(signal.reason);
+        signal.addEventListener("abort", cancel, { once: true });
+        child.once("error", reject);
+        child.once("close", (code, killed) => {
+            signal.removeEventListener("abort", cancel);
+            if (code === 0) resolve();
+            else reject(new Error(`${command} exited with ${killed ?? code}`));
+        });
+    });
+}
+
+export async function runGroups(batches, probe, execute, signal) {
+    const results = [];
+    for (const batch of batches) {
+        signal.throwIfAborted();
+        const settled = await runPool(batch, 2, async (task) => {
+            signal.throwIfAborted();
+            const { need, outcome } = await probe(task);
+            switch (outcome.kind) {
+                case "met": {
+                    const start = performance.now();
+                    try {
+                        await execute(task, batch.length > 1);
+                        return { task, kind: "passed" };
+                    } finally {
+                        console.log(`timed ${task} (${((performance.now() - start) / 1000).toFixed(2)} s)`);
+                    }
+                }
+                case "unmet":
+                    console.log(`skip  ${task}: needs ${NEEDS[need].what} (${outcome.reason})`);
+                    return { task, kind: "skipped", need };
+                case "error":
+                    throw new Error(outcome.reason);
             }
-            case "unmet":
-                console.log(`skip  ${task}: needs ${NEEDS[need].what} (${outcome.reason})`);
-                results.push({ task, kind: "skipped", need });
-                break;
-            case "error":
-                console.error(`${task}: ${outcome.reason}`);
-                results.push({ task, kind: "failed" });
-                break;
+        });
+        signal.throwIfAborted();
+        for (const [index, result] of settled.entries()) {
+            if (result.status === "fulfilled") results.push(result.value);
+            else {
+                console.error(`${batch[index]}: ${result.reason}`);
+                results.push({ task: batch[index], kind: "failed" });
+            }
         }
+    }
+    return results;
+}
+
+async function run(tasks) {
+    const controller = new AbortController();
+    for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(name, () => controller.abort(name));
+    const { signal } = controller;
+    const cores = availableParallelism();
+    const execute = (task, shared) => {
+        const env = { ...process.env };
+        if (shared) env.PITON_NODE_JOBS = String(Math.min(8, Math.floor(cores / 2)));
+        // Every aggregate has already built cli:build. Don't overwrite its signed binary mid-run.
+        return launch("mise", ["run", "--skip-deps", task], env, signal);
+    };
+    let results;
+    try {
+        results = await runGroups(schedule(tasks, cores), check, execute, signal);
+    } catch (error) {
+        if (signal.aborted) return 128 + constants.signals[signal.reason];
+        throw error;
     }
     const of = (kind) => results.filter((r) => r.kind === kind);
     console.log(`\ntest groups: ${of("passed").length} passed, ${of("failed").length} failed, ${of("skipped").length} skipped`);
@@ -152,15 +216,17 @@ async function run(tasks) {
     return of("failed").length ? 1 : 0;
 }
 
-const [command, ...args] = process.argv.slice(2);
-switch (command) {
-    case "need":
-        if (args.length !== 1) break;
-        process.exit(await need(args[0]));
-    case "run":
-        if (args.length === 0) break;
-        for (const task of args) groupOf(task);
-        process.exit(await run(args));
+if (realpathSync(process.argv[1]) === import.meta.filename) {
+    const [command, ...args] = process.argv.slice(2);
+    switch (command) {
+        case "need":
+            if (args.length !== 1) break;
+            process.exit(await need(args[0]));
+        case "run":
+            if (args.length === 0) break;
+            for (const task of args) groupOf(task);
+            process.exit(await run(args));
+    }
+    console.error("usage: node scripts/tests.mjs need <task> | run <task>...");
+    process.exit(2);
 }
-console.error("usage: node scripts/tests.mjs need <task> | run <task>...");
-process.exit(2);

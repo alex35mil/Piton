@@ -31,14 +31,25 @@ pub struct MessageRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
     pub message: MessageRef,
-    /// Its text as it reads on screen.
+    /// Its text as it reads on screen, its references as asked for.
     pub text: String,
+}
+
+/// What stands for a reference in a searched message of the user's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum References {
+    /// What the conversation shows for it, for matches the apps mark.
+    Shown,
+    /// All it points at, for finding the message.
+    Targets,
+    /// What its chip in a prompt box shows, for a title.
+    Labels,
 }
 
 impl Said {
     /// The message with pi's `content` as the user typed it or the agent wrote it; `None` when it shows no text.
-    pub fn new(message: MessageRef, content: &[&str]) -> Option<Said> {
-        let text = text::shown(message.role, &markdown(message.role, content));
+    pub fn new(message: MessageRef, content: &[&str], references: References) -> Option<Said> {
+        let text = text::shown(message.role, &markdown(message.role, content), references);
         (!text.is_empty()).then_some(Said { message, text })
     }
 }
@@ -217,13 +228,14 @@ mod tests {
             at: 5,
         };
         assert_eq!(
-            Said::new(message, &texts(&content)),
+            Said::new(message, &texts(&content), References::Shown),
             Some(Said {
                 message,
                 text: "one\ntwo".into()
             })
         );
         assert_eq!(texts(&json!("hi")), ["hi"]);
-        assert_eq!(Said::new(message, &texts(&json!([{"type": "toolCall"}]))), None);
+        let call = json!([{"type": "toolCall"}]);
+        assert_eq!(Said::new(message, &texts(&call), References::Shown), None);
     }
 }

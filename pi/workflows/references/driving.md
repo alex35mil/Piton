@@ -43,8 +43,8 @@ A plain reply to a child's message notifies no one: it only marks this chat unre
 - **Important news that needs nothing from them,** such as a finding that changes the plan: call `tell_user`.
 - **Routine progress** (a Task merged, another started): call neither.
 - **Never repeat** what the Task's own session told them: its gates, its questions, its failed run, or a start the notice says they were told of.
-- **Finishing the parent** and waiting for "submit" or "ship it" send their own.
+- **Finishing the parent** and its gates send their own.
 
 ## Finishing
 
-When every Task is Done or Canceled, report it, then [complete the parent](./plan-tasks.md#completing-a-parent). With an umbrella branch, call `inspect_delivery_gate` with `ship`: `continue` ships it ([umbrella shipping](./umbrella.md#shipping)); otherwise wait for "ship it". Small finishing fixes follow [the parent's own commits](./umbrella.md#the-parents-own-commits).
+When every Task is Done or Canceled, follow [completing a parent](./plan-tasks.md#completing-a-parent): the parent's own `ship` gate decides whether you ask first. Small finishing fixes follow [the parent's own commits](./umbrella.md#the-parents-own-commits).

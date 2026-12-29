@@ -53,7 +53,7 @@ struct SessionPicker: View {
             let prompt = NewPrompt(draft: draft)
             let reference = prompt?.session.item?.reference
             return PickerItem(
-                id: row.id, title: draft.text.split(separator: "\n").first.map(String.init) ?? "New session",
+                id: row.id, title: draft.text.firstLine ?? "New session",
                 subtitle: subtitle(project ?? "", reference), accessories: [.badge("Draft", .quiet)],
                 keywords: [project, prompt?.session.checkout.label, reference].compactMap { $0 },
                 actions: prompt.map { actions(.newSession($0), show: "Open", handler: handler) } ?? [])

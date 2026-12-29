@@ -64,6 +64,19 @@ export function testEnv(extra = {}) {
     return env;
 }
 
+const COMPOSED = new Set(["draft.save", "session.create", "session.send", "chat.send"]);
+
+/// `args` as request `type` takes them: a message the user composes is sent as its parts, and a string stands for one text.
+export function asParts(type, args) {
+    if (!COMPOSED.has(type) || typeof args.text !== "string") return args;
+    return { ...args, text: args.text ? [{ text: args.text }] : [] };
+}
+
+/// A composed message's parts as one text, a file by its path; undefined without any.
+export function plainOf(parts) {
+    return parts?.map((part) => part.text ?? part.reference.path).join("");
+}
+
 /// A live session through the creation route, for a test that needs a running pi: created in `project` (a checkout: the
 /// source, or a clone, which names itself) with a title, so no title model runs, and submitted with `prompt` ("hi" when
 /// none; the faux model echoes it at once), for `item` when given. `client` has `req` and `reqRaw`. Returns the live list

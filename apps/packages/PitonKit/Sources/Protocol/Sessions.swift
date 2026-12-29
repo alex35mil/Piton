@@ -172,14 +172,14 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
 /// A session's prompt box text, as the list carries it: its key (saves go under it), its text, and when it was typed.
 public struct SessionDraft: Decodable, Sendable, Hashable {
     public let key: String
-    public let text: String
+    public let text: MessageText
     public let images: [DraftImage]
     public let updatedAt: UInt64
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = try c.decode(String.self, forKey: .key)
-        text = try c.decode(String.self, forKey: .text)
+        text = try c.decode(MessageText.self, forKey: .text)
         images = try c.decodeIfPresent([DraftImage].self, forKey: .images) ?? []
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
     }
@@ -196,7 +196,7 @@ public struct SessionDraft: Decodable, Sendable, Hashable {
 public struct Draft: Decodable, Sendable, Hashable, Identifiable {
     /// The client's id for it (a UUID made when its prompt box opened).
     public let key: String
-    public let text: String
+    public let text: MessageText
     /// The images attached, in order: their data comes by id (`draft.image`).
     public let images: [DraftImage]
     public let target: DraftTarget
@@ -213,7 +213,7 @@ public struct Draft: Decodable, Sendable, Hashable, Identifiable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = try c.decode(String.self, forKey: .key)
-        text = try c.decode(String.self, forKey: .text)
+        text = try c.decode(MessageText.self, forKey: .text)
         images = try c.decodeIfPresent([DraftImage].self, forKey: .images) ?? []
         target = try c.decode(DraftTarget.self, forKey: .target)
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)

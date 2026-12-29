@@ -21,7 +21,7 @@
         }
 
         private func markdown(_ text: String) -> NSAttributedString {
-            let embeds = MarkdownEmbeds(id: 0, sources: [], openCode: []) { _ in
+            let embeds = MarkdownEmbeds(id: 0, sources: [], openCode: []) { _, _ in
                 .init(content: .init(make: { NSView() }, update: { _ in true }), height: 10, unfolded: 10)
             }
             let source = MarkdownText(

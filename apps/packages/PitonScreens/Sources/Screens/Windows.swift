@@ -32,6 +32,13 @@ let windowScreens: [Screen] = [
     window("none", "No session selected"),
     window("first", "Nothing started yet", data: Fixtures.nothing),
     window("palette", "The command palette", session: Fixtures.Session.idle, steps: ["key command+p"]),
+    window(
+        "prompt-expanded", "A long draft in the prompt box, open over the whole window",
+        session: Fixtures.Session.working,
+        data: Fixtures.longDraft, steps: ["key shift+command+return"]),
+    window(
+        "prompt-expanded-chat", "The floating panel's prompt box, open over the whole window",
+        session: Fixtures.Session.idle, steps: ["key command+j", "key shift+command+return"]),
     window("session-picker", "The session picker", session: Fixtures.Session.idle, steps: ["key command+t"]),
     window("session-actions", "A session's actions", session: Fixtures.Session.idle, steps: ["key command+k"]),
     window("project-picker", "New Session's projects", session: Fixtures.Session.idle, steps: ["key command+n"]),
@@ -45,5 +52,8 @@ let windowScreens: [Screen] = [
     window(
         "file", "A file, over the whole window", session: Fixtures.Session.idle,
         steps: ["key command+e", "type Row.swift", "key return"]),
+    window(
+        "references", "Files and sessions in messages and the prompt box", session: Fixtures.Session.working,
+        data: Fixtures.references),
     window("changes", "The checkout's changes", session: Fixtures.Session.idle, steps: ["key command+d"]),
 ]

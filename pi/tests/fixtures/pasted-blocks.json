@@ -1,0 +1,30 @@
+[
+    {
+        "text": "nothing pasted here",
+        "pastes": []
+    },
+    {
+        "text": "```rust\nfn typed() {}\n```",
+        "pastes": []
+    },
+    {
+        "text": "/review ```rust pasted\nfn a() {}\n```",
+        "pastes": ["```rust pasted\nfn a() {}\n```"]
+    },
+    {
+        "text": "/review focus on \"errors\"\n```rust pasted\nfn a() {\n    say(\"\\\"hi\\\"\\n\");\n}\n```\nand the tests",
+        "pastes": ["```rust pasted\nfn a() {\n    say(\"\\\"hi\\\"\\n\");\n}\n```"]
+    },
+    {
+        "text": "one\n```pasted\na\n```\n````text pasted\n```rust pasted\ninside\n```\n````\ntwo",
+        "pastes": ["```pasted\na\n```", "````text pasted\n```rust pasted\ninside\n```\n````"]
+    },
+    {
+        "text": "Review this: focus on errors \n```rust pasted\nfn a() {\n    say(\"\\\"hi\\\"\\n\");\n}\n```\n and the tests\n",
+        "pastes": ["```rust pasted\nfn a() {\n    say(\"\\\"hi\\\"\\n\");\n}\n```"]
+    },
+    {
+        "text": "```text pasted\nnever closed",
+        "pastes": []
+    }
+]

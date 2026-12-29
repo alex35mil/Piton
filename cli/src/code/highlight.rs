@@ -530,6 +530,11 @@ fn config(grammar: Grammar) -> Option<&'static HighlightConfiguration> {
         .as_ref()
 }
 
+/// `language`'s grammar, for parsing without highlighting.
+pub(super) fn grammar(language: Language) -> tree_sitter::Language {
+    Grammar::Language(language).bundled().0
+}
+
 /// `code` in `language`, as lines of runs: plain when there is no language, the code is larger than [`MAX_INPUT`],
 /// or highlighting fails or takes longer than its deadline. Results are cached by content.
 pub fn highlight(language: Option<Language>, code: &str) -> Arc<Highlighted> {
