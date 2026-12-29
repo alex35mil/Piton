@@ -104,6 +104,13 @@ private func press(_ actions: ActionHandler, _ chords: KeyChord...) -> Bool {
     model.type("agent")
     model.focusChanged(to: false)
     #expect(model.list == nil && model.input.typed.isEmpty && model.filter.criteria == [.agent(.needsInput)])
+    // A tab typed by the iPad's on-screen key is the key.
+    model.focusChanged(to: true)
+    model.type("agent")
+    model.type("agent\t")
+    #expect(model.input.typed == "agent" && model.filter.criteria.isEmpty, "it unchecked the one it was on")
+    model.press(.shiftTab)
+    model.closeList()
     // iOS registers only the keys that do something: the text keeps the others.
     model.focusChanged(to: true)
     #expect(!model.chords.contains(KeyChord(.tab)) && model.chords.contains(KeyChord(.delete)))
@@ -129,8 +136,18 @@ private func press(_ actions: ActionHandler, _ chords: KeyChord...) -> Bool {
         return
     }
     #expect(!dialog.press(KeyChord(.escape)), "the menu's own: it closes")
+    // Reset is a change of the page's: Enter goes back without checking the row again.
+    dialog.open(.agent)
+    dialog.reset()
+    #expect(dialog.press(KeyChord(.return)) && model.filter.criteria.isEmpty)
+    model.change { $0.toggle(.agent(.idle)) }
     model.clear()
     #expect(!model.filter.isOn && model.dialog == nil && actions.menu == nil)
+    // A list open by typing gives way to the dialog.
+    model.focusChanged(to: true)
+    model.type("agent")
+    model.openDialog()
+    #expect(model.list == nil && model.dialog != nil)
 }
 
 /// A new window starts with the values chosen before, and not the text.

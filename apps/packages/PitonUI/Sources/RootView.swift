@@ -32,6 +32,9 @@ public struct RootView: View {
     @State private var images: ImageLibraries
     /// Each shown session's conversation rows (their heights and state), kept while the store keeps its model.
     @State private var conversationRows = ConversationRowCache()
+    #if os(iOS)
+        @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
     /// The window's width: the conversation column is centered on it (`SessionLayout`).
     @State private var windowWidth: CGFloat = 0
 
@@ -176,13 +179,16 @@ public struct RootView: View {
                 .id(start.id)
             }
         }
-        // The values of a filter, as its name is typed over the session list. On the iPhone the list has them itself.
+        // The values of a filter, as its name is typed over the session list. With one column the list has them itself.
         .overlay {
-            if PanelPresentation.current == .floating, actions.sessionFilter.list != nil {
+            if actions.sessionFilter.presentation == .floating, actions.sessionFilter.list != nil {
                 SessionFilterPanel(model: actions.sessionFilter)
             }
         }
         .onChange(of: actions.sidebarRequests) { showSidebar() }
+        .onChange(of: columnsFit, initial: true) { _, fit in
+            actions.sessionFilter.presentation = fit ? .floating : .sheet
+        }
         // The floating panel on the iPhone: a half-height sheet (elsewhere it floats over the main area).
         .sheet(
             isPresented: Binding(
@@ -332,12 +338,22 @@ public struct RootView: View {
         }
     }
 
-    /// Brings the session list on screen, for a key that goes to it: in a compact window, from the session over it.
+    /// Whether the window has room for the sidebar beside a session: an iPhone's hasn't, nor a narrow window of an iPad.
+    private var columnsFit: Bool {
+        #if os(macOS)
+            true
+        #else
+            sizeClass != .compact
+        #endif
+    }
+
+    /// Brings the session list on screen, for a key that goes to it: with one column, from the session over it.
     private func showSidebar() {
         mode = .sessions
-        switch store.device {
-        case .iphone: actions.selected = nil
-        case .mac, .ipad: if sidebarColumns == .detailOnly { sidebarColumns = .all }
+        if !columnsFit {
+            actions.selected = nil
+        } else if sidebarColumns == .detailOnly {
+            sidebarColumns = .all
         }
     }
 

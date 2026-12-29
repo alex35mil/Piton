@@ -172,21 +172,20 @@ struct SessionListView: View {
                             .background(theme.base, ignoresSafeAreaEdges: [])
                     }
                     .overlay {
-                        if PanelPresentation.current == .sheet, model.list != nil { SessionFilterPanel(model: model) }
+                        if model.presentation == .sheet, model.list != nil { SessionFilterPanel(model: model) }
                     }
                     .sheet(
                         isPresented: Binding(
-                            get: { PanelPresentation.current == .sheet && model.dialog != nil },
+                            get: { model.presentation == .sheet && model.dialog != nil },
                             set: { if !$0 { model.closeDialog() } })
                     ) {
                         if let dialog = model.dialog {
                             SessionFilterDialogView(dialog: dialog)
                                 .presentationDetents([.medium, .large])
                                 .modalKeys()
+                                // With the sheet, whose dialog the id is: it goes as that does.
+                                .modalDismissal(isPresented: true, id: dialog.sheet) { model.closeDialog() }
                         }
-                    }
-                    .modalDismissal(isPresented: PanelPresentation.current == .sheet && model.dialog != nil) {
-                        model.closeDialog()
                     }
             #endif
         }

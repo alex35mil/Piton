@@ -88,6 +88,13 @@ public struct SessionFilterList: Sendable, Hashable {
         filter.toggle(highlighted.criterion)
     }
 
+    /// Unchecks them all, by a click.
+    public mutating func clear(_ filter: inout SessionFilter) {
+        tabs = []
+        filter.clear(kind)
+        changed = true
+    }
+
     /// A click on a row.
     public mutating func click(_ criterion: SessionCriterion, _ filter: inout SessionFilter) {
         tabs = []
@@ -200,6 +207,11 @@ public struct SessionFilterInput: Sendable, Hashable {
     /// Checks or unchecks a value of the open list, by a click.
     public mutating func click(_ criterion: SessionCriterion, filter: inout SessionFilter) {
         list?.click(criterion, &filter)
+    }
+
+    /// Lets go of every value of `kind`, by a click.
+    public mutating func clear(_ kind: SessionCriterion.Kind, filter: inout SessionFilter) {
+        if list?.kind == kind { list?.clear(&filter) } else { filter.clear(kind) }
     }
 
     /// Closes the open list: what's checked stays, the text that opened it goes.

@@ -20,6 +20,11 @@ final class SessionFilterModel: OverlayKeys {
     }
     /// The button's dialog, while it's open.
     var dialog: SessionFilterDialog?
+    /// Where the lists and the dialog open: beside the sidebar, or, where the window has one column (an iPhone, a narrow
+    /// iPad window), under the field and in a sheet. The window says which.
+    var presentation = PanelPresentation.current {
+        didSet { if presentation != oldValue { closeDialog() } }
+    }
 
     init(handler: ActionHandler, preferences: SessionFilterPreferences) {
         self.handler = handler
@@ -73,12 +78,19 @@ final class SessionFilterModel: OverlayKeys {
 
     func type(_ text: String) {
         guard text != input.typed else { return }
+        // The iPad's on-screen Tab types one.
+        if text == input.typed + "\t" {
+            press(.tab)
+            return
+        }
         edit { $0.type(text, filter: &$1, choices: choices) }
     }
 
     func take(_ criterion: SessionCriterion) { edit { $0.take(criterion, filter: &$1) } }
 
     func click(_ criterion: SessionCriterion) { edit { $0.click(criterion, filter: &$1) } }
+
+    func clear(_ kind: SessionCriterion.Kind) { edit { $0.clear(kind, filter: &$1) } }
 
     func searchAsText() { edit { $0.searchAsText(filter: &$1, choices: choices) } }
 
@@ -119,9 +131,10 @@ final class SessionFilterModel: OverlayKeys {
     /// Opens the filters beside the field, or in a sheet on the iPhone.
     func openDialog() {
         handler?.tooltip = nil
+        if input.list != nil { closeList() }
         let dialog = SessionFilterDialog(model: self)
         self.dialog = dialog
-        switch PanelPresentation.current {
+        switch presentation {
         case .sheet: break
         case .floating:
             let menu = WindowMenu(
@@ -174,20 +187,22 @@ struct SessionFilterField: View {
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
     @FocusState private var focused: Bool
+    /// The field's own text: it differs from the model's for a moment when what's typed is a key (`type`).
+    @State private var text = ""
 
     var body: some View {
         let choices = model.choices(model.filter)
         VStack(alignment: .leading, spacing: theme.space.s) {
             PitonTagField(
                 placeholder: model.filter.criteria.isEmpty ? "Filter" : "",
-                text: Binding(get: { model.input.typed }, set: model.type), focus: $focused
+                text: $text, focus: $focused
             ) {
                 ForEach(model.filter.kinds, id: \.self) { kind in
                     if let summary = choices.summary(kind) {
                         PitonTag(name: summary.standsAlone ? nil : kind.name, value: summary.text) {
                             model.open(kind)
                         } remove: {
-                            model.change { $0.clear(kind) }
+                            model.clear(kind)
                         }
                     }
                 }
@@ -208,6 +223,8 @@ struct SessionFilterField: View {
             .searchText()
             // The on-screen keyboard's key; a hardware one's comes through the window.
             .onSubmit { submit() }
+            // On iOS the field sees these before the window's hidden shortcuts; the Mac's key monitor has them first.
+            .fieldKeys(model.press)
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .global)
             } action: {
@@ -228,9 +245,21 @@ struct SessionFilterField: View {
                 await TextEditing.caretToEnd()
             }
         }
+        .onChange(of: text) { _, typed in
+            model.type(typed)
+            text = model.input.typed
+        }
+        .onChange(of: model.input.typed, initial: true) { _, typed in text = typed }
         .onChange(of: focused) { _, now in model.focusChanged(to: now) }
         // The focus went to another area, or another session opened.
         .onChange(of: actions.focusedArea(in: nil) == .sidebar) { _, has in if !has { focused = false } }
+        // The sheet has the keys, and the on-screen keyboard goes.
+        .onChange(of: model.dialog != nil) { _, open in
+            switch model.presentation {
+            case .sheet: if open { focused = false }
+            case .floating: break
+            }
+        }
         // A click beside the dialog closed it.
         .onChange(of: actions.menu?.id) { _, open in
             if let menu = model.dialog?.menu, menu != open { model.dialog = nil }
@@ -240,7 +269,14 @@ struct SessionFilterField: View {
 
     /// By touch nothing is highlighted, so the keyboard's key only ends the typing.
     private func submit() {
-        if PhysicalKeys.present { model.press(.enter) } else { focused = false }
+        guard PhysicalKeys.present else {
+            focused = false
+            return
+        }
+        let choosing = model.list != nil
+        model.press(.enter)
+        // iOS ends the typing with the key; the caret stays for the next filter, as on the Mac.
+        if choosing { model.takeFocus() }
     }
 
     /// The key that puts the caret here, where there's a keyboard.

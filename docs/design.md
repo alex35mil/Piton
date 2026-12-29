@@ -1849,7 +1849,8 @@ While it's on:
 it), to check with the keys. Enter takes the row it's on, until Tab or a click changed a check: then it only closes. Shift-Tab right after Tab takes
 that back, by the values there were before it; elsewhere it unchecks the row it's on and goes up. The field's keys come before the window's while it has
 the caret (`OverlayKeys`), and the sidebar is the focused area then. The typed list and the button's dialog open beside the sidebar
-(`WindowMenu`'s `beside`), so what they leave stays in sight; on the iPhone, under the field and in a sheet.
+(`WindowMenu`'s `beside`), so what they leave stays in sight; in a window with one column (an iPhone's, a narrow one of an iPad), under the
+field and in a sheet (`SessionFilterModel.presentation`, which the window sets from its size class).
 
 **Chats in the list.** Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or

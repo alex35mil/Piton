@@ -1998,6 +1998,7 @@ public final class ActionHandler {
         if top == frontModal { return promptSuggestions ?? areaKeys }
         if top == widgetsModal { return areaKeys }
         if let menu, top == menu.id { return menu.keys }
+        if let dialog = sessionFilter.dialog, top == dialog.sheet { return dialog }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
         if let flagging, top == flagging.modal { return flagging }
         if searchingSessions, top == searchBrowser.modal { return searchBrowser }

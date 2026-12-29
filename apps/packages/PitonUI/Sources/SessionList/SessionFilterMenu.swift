@@ -33,7 +33,7 @@ private struct SessionFilterRows: View {
                                     .font(theme.typography.data(.caption))
                                     .foregroundStyle(theme.dim)
                             }
-                            .text(RowText.filters)
+                            .text(RowText.filters(model.presentation))
                             .symbolColor(on ? theme.accent.fg : theme.dim)
                             .opacity(row.count == 0 && !on ? 0.6 : 1)
                         }
@@ -57,7 +57,8 @@ private struct SessionFilterRows: View {
 
     private var height: CGFloat? {
         room.map { room in
-            let rows = RowMetrics(theme: theme, text: RowText.filters).height(rows: theme.number("picker.rows.max"))
+            let rows = RowMetrics(theme: theme, text: RowText.filters(model.presentation)).height(
+                rows: theme.number("picker.rows.max"))
             return max(min(rows + 2 * theme.length("row.inset"), room), 0)
         }
     }
@@ -71,11 +72,24 @@ private struct SessionFilterRows: View {
 
 extension RowText {
     /// A menu's on the Mac and the iPad; on the iPhone a list's, for the finger.
-    @MainActor fileprivate static var filters: RowText {
-        switch PanelPresentation.current {
+    fileprivate static func filters(_ presentation: PanelPresentation) -> RowText {
+        switch presentation {
         case .floating: .menu
         case .sheet: .list
         }
+    }
+}
+
+extension View {
+    /// The keys of a field over a list, on iOS: the arrows, Tab, Esc, and Delete go to `press` first, and to the text when
+    /// it has no use for them.
+    func fieldKeys(_ press: @escaping (KeyChord) -> Bool) -> some View {
+        let handle = { (chord: KeyChord) -> KeyPress.Result in press(chord) ? .handled : .ignored }
+        return tabNavigation(press)
+            .onKeyPress(.upArrow) { handle(KeyChord(.up)) }
+            .onKeyPress(.downArrow) { handle(KeyChord(.down)) }
+            .onKeyPress(.escape) { handle(KeyChord(.escape)) }
+            .onKeyPress(.delete) { handle(KeyChord(.delete)) }
     }
 }
 
@@ -111,7 +125,7 @@ struct SessionFilterPanel: View {
     private func place(in window: GeometryProxy) -> CGRect {
         let frame = window.frame(in: .global)
         let field = model.place.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        switch PanelPresentation.current {
+        switch model.presentation {
         case .floating:
             let width: CGFloat = 300
             return CGRect(
@@ -175,6 +189,8 @@ final class SessionFilterDialog: OverlayKeys {
     private(set) var index = 0
     /// The window menu showing it; none in a sheet.
     @ObservationIgnored var menu: UUID?
+    /// Its modal id in a sheet.
+    let sheet = UUID()
 
     init(model: SessionFilterModel) { self.model = model }
 
@@ -194,6 +210,9 @@ final class SessionFilterDialog: OverlayKeys {
     }
 
     func click(_ criterion: SessionCriterion) { edit { $0.click(criterion, &$1) } }
+
+    /// Lets go of the page's values, and stays on it.
+    func reset() { edit { $0.clear(&$1) } }
 
     private func edit(_ edit: (inout SessionFilterList, inout SessionFilter) -> Void) {
         guard case .values(var list) = page else { return }
@@ -237,6 +256,29 @@ final class SessionFilterDialog: OverlayKeys {
     }
 }
 
+/// The keys of the dialog in a sheet, which is outside the window's hidden shortcuts: its content takes the focus itself, as a
+/// menu does, on a page without a search field.
+private struct SheetKeys: ViewModifier {
+    let searches: Bool
+    let press: (KeyChord) -> Bool
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focusable(!searches && PhysicalKeys.present)
+            .focusEffectDisabled()
+            .focused($focused)
+            .fieldKeys(press)
+            .onKeyPress(.return) { press(KeyChord(.return)) ? .handled : .ignored }
+            .task(id: searches) {
+                guard !searches, PhysicalKeys.present else { return }
+                // The content joins the sheet's window a moment after it appears.
+                try? await Task.sleep(for: .milliseconds(60))
+                focused = true
+            }
+    }
+}
+
 /// The dialog's content, over the window or in the iPhone's sheet. A page is as wide as the others, so nothing moves from
 /// one to the next. Saved presets would come first on its first page.
 struct SessionFilterDialogView: View {
@@ -249,10 +291,20 @@ struct SessionFilterDialogView: View {
     private var model: SessionFilterModel { dialog.model }
 
     var body: some View {
-        switch PanelPresentation.current {
+        switch model.presentation {
         case .floating: content.menuSurface(width: 300)
         // Under the sheet's grabber, which takes the touches around it.
-        case .sheet: content.padding(.top, theme.space.xl).background(theme.overlay)
+        case .sheet:
+            content.padding(.top, theme.space.xl).background(theme.overlay)
+                .modifier(SheetKeys(searches: searches, press: dialog.press))
+        }
+    }
+
+    /// Whether the page has a search field, which has the keys then.
+    private var searches: Bool {
+        switch dialog.page {
+        case .filters: false
+        case .values(let list): list.isLong
         }
     }
 
@@ -260,7 +312,7 @@ struct SessionFilterDialogView: View {
         VStack(alignment: .leading, spacing: 0) {
             switch dialog.page {
             case .filters:
-                switch PanelPresentation.current {
+                switch model.presentation {
                 case .floating: EmptyView()
                 case .sheet:
                     Text("Filters")
@@ -270,7 +322,7 @@ struct SessionFilterDialogView: View {
                         .padding(.vertical, theme.space.s)
                 }
                 filters
-                switch PanelPresentation.current {
+                switch model.presentation {
                 case .floating: EmptyView()
                 case .sheet: Spacer(minLength: 0)
                 }
@@ -298,7 +350,7 @@ struct SessionFilterDialogView: View {
                             .font(.system(size: theme.typography.points(.caption), weight: .semibold))
                             .foregroundStyle(theme.dim)
                     }
-                    .text(RowText.filters)
+                    .text(RowText.filters(model.presentation))
                 }
                 .buttonStyle(.plain)
                 .focusable(false)
@@ -315,7 +367,7 @@ struct SessionFilterDialogView: View {
             Text(list.kind.name).foregroundStyle(theme.text)
             Spacer(minLength: 0)
             if !model.filter.chosen(list.kind).isEmpty {
-                Button("Reset") { model.change { $0.clear(list.kind) } }.buttonStyle(PitonButton(.bare))
+                Button("Reset") { dialog.reset() }.buttonStyle(PitonButton(.bare))
             }
         }
         .focusable(false)
@@ -328,6 +380,8 @@ struct SessionFilterDialogView: View {
                 placeholder: "Find \(list.kind.name.lowercased())", text: $dialog.query, focus: $searching, equals: true
             )
             .searchText()
+            .onSubmit { if PhysicalKeys.present { _ = dialog.press(KeyChord(.return)) } }
+            .fieldKeys(dialog.press)
             .fieldSurface(focused: searching)
             .padding(.horizontal, theme.space.m)
             .padding(.vertical, theme.space.xs)
@@ -342,7 +396,7 @@ struct SessionFilterDialogView: View {
     }
 
     private var listRoom: CGFloat? {
-        switch PanelPresentation.current {
+        switch model.presentation {
         case .floating: room - 150
         case .sheet: nil
         }

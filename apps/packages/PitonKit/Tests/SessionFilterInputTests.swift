@@ -129,6 +129,24 @@ private struct Field {
     #expect(field.checked == ["Unread"])
 }
 
+/// A filter's values let go by a click are a change like any: Enter only closes, and there's no Tab to take back.
+@Test func clearingAFilterIsAChange() throws {
+    var field = try Field([.project("/p/billing"), .stage(.planning)])
+    field.open(.project)
+    #expect(field.highlighted == "billing")
+    field.input.clear(.project, filter: &field.filter)
+    field.press(.enter)
+    #expect(field.checked == ["Planning"], "not checked again")
+    field.type("proj")
+    field.press(.tab)
+    field.input.clear(.project, filter: &field.filter)
+    field.press(.shiftTab)
+    #expect(field.checked == ["Planning"], "nothing comes back")
+    // Another filter's, while a list is open: the list is as it was.
+    field.input.clear(.stage, filter: &field.filter)
+    #expect(field.checked.isEmpty && field.input.list?.kind == .project)
+}
+
 /// Anywhere else, Shift-Tab unchecks the row it's on and goes up, and never checks one.
 @Test func shiftTabUnchecksTheRowItsOn() throws {
     var field = try Field()
