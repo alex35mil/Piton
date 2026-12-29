@@ -4221,8 +4221,9 @@ Done. It's Piton's own, for every workflow entity, a local Task included; the tr
   first decides, so any edit counts. Once the merge base moved, the second does, so taking the target in cleanly doesn't
   count. Committing changes neither. Another branch checked out, or a detached `HEAD` (the user reviewing the diff), says
   nothing. When it can't be read, the stage stays and the log says why.
-- **Unread content:** a `done` from the migration to stages, or whose checkout couldn't be read, is read when the session
-  next launches, before its first run.
+- **Unread content:** a `done` from the migration to stages, or reported while the work couldn't be read or its branch wasn't
+  checked out (the checkout is on the base), is read when the session next launches, before its first run, or when its next
+  run ends.
 - **Where it shows:** a session's list entry (`phase`), whose card shows it in place of Working and Idle while the dot and
   color still say whether the agent runs; and the Work widget. A chat's session and a thread have none in the list.
 

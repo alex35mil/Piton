@@ -106,6 +106,11 @@ impl ShippedContent {
         })
     }
 
+    /// The branch it was read on; none on a detached `HEAD`.
+    pub fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
+    }
+
     /// How `later` compares with this. On the same merge base every edit counts, a line moved within its file too.
     /// Once the merge base moved, the target's own edits are in the files, so only the branch's changes are compared.
     pub fn compared_to(&self, later: &ShippedContent) -> Comparison {

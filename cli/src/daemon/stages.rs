@@ -114,13 +114,15 @@ impl Daemon {
     }
 }
 
-/// What `checkout` would ship for an entity of `shape`. None, logged, when it can't be read: the stage then stays.
+/// What `checkout` would ship for an entity of `shape`. None on the base itself, where no work is checked out (a restored
+/// Task before its branch is, or one back on `main`), and, logged, when it can't be read: the stage then stays.
 fn shipped(checkout: &Path, shape: &WorkflowEntityShape) -> Option<ShippedContent> {
     let base = match shape {
         WorkflowEntityShape::Task { branch } => &branch.target,
         WorkflowEntityShape::Epic { branches } | WorkflowEntityShape::ParentTask { branches } => &branches.base,
     };
     match ShippedContent::read(checkout, base) {
+        Ok(shipped) if shipped.branch() == Some(base.as_str()) => None,
         Ok(shipped) => Some(shipped),
         Err(e) => {
             crate::log!("{}: can't read what it would ship: {e}", checkout.display());
