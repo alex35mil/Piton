@@ -33,65 +33,85 @@ struct SessionListView: View {
     }
 
     public var body: some View {
-        let outlined = actions.outlinedRow
+        let outlined = PhysicalKeys.present ? actions.outlinedRow : nil
         let content = actions.sessionList
-        ScrollViewReader { proxy in
-            container {
-                if store.sessions.isEmpty && store.drafts.isEmpty && store.projects.isEmpty {
-                    PitonEmptyState(emptyTitle, systemImage: "terminal", hint: emptyDescription)
+        filtered(
+            ScrollViewReader { proxy in
+                container {
+                    if store.sessions.isEmpty && store.drafts.isEmpty && store.projects.isEmpty {
+                        PitonEmptyState(emptyTitle, systemImage: "terminal", hint: emptyDescription)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                    if content.projects.isEmpty, content.filtered != nil {
+                        NoMatches(text: actions.sessionFilter.filter.text) {
+                            actions.sessionFilter.clear()
+                        } search: { text in
+                            actions.searchBrowser.text = text
+                            actions.perform(.searchSessions, on: Self.path)
+                        }
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                }
-                ForEach(content.projects) { project in
-                    // An ordinary, nonselectable header row: native Section chrome adds another divider and its own
-                    // platform-dependent spacing on top of ours.
-                    ProjectHeader(project: project.group) { anchor in projectMenu(project.group, anchor) }
-                        .listRowStyle()
                         .selectionDisabled()
-                    ForEach(project.chatLines) { line in groupLine(line) }
-                    ForEach(project.drafts) { draft in draftRow(draft) }
-                    ForEach(project.rows) { projectRow in
-                        switch projectRow {
-                        case .session(let session): row(session)
-                        case .group(let group):
-                            // One list row per item, so each card has its own menu, swipe actions, and selection.
-                            ForEach(group.lines) { line in groupLine(line) }
-                        }
                     }
-                    if let fold = project.fold {
-                        StoppedToggle(count: fold.count, unread: fold.unread, unfolded: fold.unfolded) {
-                            actions.toggleStopped(in: project.group.path)
+                    ForEach(content.projects) { project in
+                        // An ordinary, nonselectable header row: native Section chrome adds another divider and its own
+                        // platform-dependent spacing on top of ours.
+                        ProjectHeader(project: project.group, filtered: project.filtered) { anchor in
+                            projectMenu(project.group, anchor)
                         }
                         .listRowStyle()
                         .selectionDisabled()
+                        ForEach(project.chatLines) { line in groupLine(line) }
+                        ForEach(project.drafts) { draft in draftRow(draft) }
+                        ForEach(project.rows) { projectRow in
+                            switch projectRow {
+                            case .session(let session): row(session)
+                            case .group(let group):
+                                // One list row per item, so each card has its own menu, swipe actions, and selection.
+                                ForEach(group.lines) { line in groupLine(line) }
+                            }
+                        }
+                        if let fold = project.fold {
+                            StoppedToggle(count: fold.count, unread: fold.unread, unfolded: fold.unfolded) {
+                                actions.toggleStopped(in: project.group.path)
+                            }
+                            .listRowStyle()
+                            .selectionDisabled()
+                        }
                     }
                 }
-            }
-            // Its bindings while focus is in the list.
-            .keymapContext(.sessionList)
-            // Room after the last row, so it doesn't sit on the list's bottom edge.
-            .contentMargins(.bottom, theme.space.l, for: .scrollContent)
-            // No scroll bar, as the conversation and the session's widgets: with a mouse connected the Mac's scroll bars are
-            // always shown and take room.
-            .scrollIndicators(.never)
-            // Where the keys that scroll it find its scroll view.
-            .background(KeyScrollAnchor(scroller: actions.sidebar))
-            .background(GridBackground())
-            #if os(macOS)
-                .onChange(of: selection) { _, key in
-                    guard let key else { return }
+                // Its bindings while focus is in the list.
+                .keymapContext(.sessionList)
+                // Room after the last row, so it doesn't sit on the list's bottom edge.
+                .contentMargins(.bottom, theme.space.l, for: .scrollContent)
+                // No scroll bar, as the conversation and the session's widgets: with a mouse connected the Mac's scroll bars are
+                // always shown and take room.
+                .scrollIndicators(.never)
+                // Where the keys that scroll it find its scroll view.
+                .background(KeyScrollAnchor(scroller: actions.sidebar))
+                .background(GridBackground())
+                #if os(macOS)
+                    .onChange(of: selection) { _, key in
+                        guard let key else { return }
+                        actions.sidebar.stop()
+                        withScrollAnimation(scrollAnimates) { proxy.scrollTo(ProjectRow.id(ofSession: key)) }
+                    }
+                #endif
+                // The one the keys are on comes into view.
+                .onChange(of: outlined?.listRow.flatMap(content.id)) { _, id in
+                    guard let id else { return }
                     actions.sidebar.stop()
-                    withScrollAnimation(scrollAnimates) { proxy.scrollTo(ProjectRow.id(ofSession: key)) }
+                    withScrollAnimation(scrollAnimates) { proxy.scrollTo(id) }
                 }
-            #endif
-            // The one the keys are on comes into view.
-            .onChange(of: outlined?.listRow.flatMap(content.id)) { _, id in
-                guard let id else { return }
-                actions.sidebar.stop()
-                withScrollAnimation(scrollAnimates) { proxy.scrollTo(id) }
             }
+        )
+        // The open session began to match: it stays from then on.
+        .onChange(of: selected?.listRow.map(content.matches), initial: true) { _, matches in
+            if matches == true { actions.keepOpenRow() }
         }
         .environment(\.outlinedRow, outlined)
+        .environment(\.sessionList, content)
         .sheet(item: $history) { project in
             ProjectHistoryView(store: store, project: project.path, name: project.name) { shown in
                 history = nil
@@ -130,6 +150,47 @@ struct SessionListView: View {
 
     /// The list's buttons run in its context.
     private static let path = KeymapContext.sessionList.path
+
+    /// The list under its filter's field; none while there's nothing to filter. On touch the list scrolls under it.
+    @ViewBuilder private func filtered(_ list: some View) -> some View {
+        let model = actions.sessionFilter
+        if store.projects.isEmpty, !model.filter.isOn {
+            list
+        } else {
+            #if os(macOS)
+                VStack(spacing: 0) {
+                    SessionFilterField(model: model)
+                    list
+                }
+                .background(GridBackground())
+            #else
+                list
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        SessionFilterField(model: model)
+                            .padding(.top, theme.space.xs)
+                            // Its own room only: the canvas would go on up, over the bar's title.
+                            .background(theme.base, ignoresSafeAreaEdges: [])
+                    }
+                    .overlay {
+                        if PanelPresentation.current == .sheet, model.list != nil { SessionFilterPanel(model: model) }
+                    }
+                    .sheet(
+                        isPresented: Binding(
+                            get: { PanelPresentation.current == .sheet && model.dialog != nil },
+                            set: { if !$0 { model.closeDialog() } })
+                    ) {
+                        if let dialog = model.dialog {
+                            SessionFilterDialogView(dialog: dialog)
+                                .presentationDetents([.medium, .large])
+                                .modalKeys()
+                        }
+                    }
+                    .modalDismissal(isPresented: PanelPresentation.current == .sheet && model.dialog != nil) {
+                        model.closeDialog()
+                    }
+            #endif
+        }
+    }
 
     /// What holds the rows. On touch the native list: its row selection (a tap that turns into a scroll cancels), swipe
     /// actions, and long-press menus. On the Mac a plain stack in a scroll view: each card is its own view, so a
@@ -190,6 +251,7 @@ struct SessionListView: View {
                 DraftCard(draft: draft, selected: isSelected, cards: cards).tag(SessionListRow.draft(draft.key))
             #endif
         }
+        .modifier(RowMatch(row: .draft(draft.key)))
         .modifier(RowOutline(row: NewPrompt(draft: draft).map(SessionScreen.newSession)))
         .contextMenu {
             Button("Delete Draft", systemImage: "trash", role: .destructive) {
@@ -280,6 +342,7 @@ struct SessionListView: View {
                 ChatRow(chat: chat, selected: chatSelection == chat.chat).tag(SessionListRow.chat(chat.chat))
             #endif
         }
+        .modifier(RowMatch(row: .chat(chat.chat)))
         .modifier(RowOutline(row: .chat(chat.chat)))
         .contextMenu { SessionMenuItems(target: .chat(chat.chat)) }
         .cardMenuPreview(cardShape)
@@ -302,6 +365,7 @@ struct SessionListView: View {
                     .tag(SessionListRow.session(session.key))
             #endif
         }
+        .modifier(RowMatch(row: .session(session.key)))
         .modifier(RowOutline(row: .session(session.key)))
         .contextMenu { SessionMenuItems(target: .session(session.key)) }
         .cardMenuPreview(cardShape)
@@ -341,6 +405,58 @@ struct SessionListView: View {
 extension EnvironmentValues {
     /// The row the keys are on (`ActionHandler.outlinedRow`).
     @Entry fileprivate var outlinedRow: SessionScreen?
+    /// What the list shows: how a row stands to the filter.
+    @Entry fileprivate var sessionList = SessionListContent([], unfolded: [])
+}
+
+/// Nothing in the list matches the filter. Messages aren't looked in here: the search of every session is offered with
+/// the same text.
+private struct NoMatches: View {
+    let text: String
+    let clear: () -> Void
+    let search: (String) -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let words = text.trimmingCharacters(in: .whitespaces)
+        VStack(spacing: theme.space.m) {
+            PitonEmptyState(
+                "No sessions match", symbol: .funnel,
+                hint: words.isEmpty ? nil : "Only names, workers, and flags are looked in here."
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            Button("Clear Filter", action: clear).buttonStyle(PitonButton(.filled, size: .s))
+            if !words.isEmpty {
+                Button("Search Messages for \u{201c}\(words)\u{201d}") { search(words) }
+                    // As typed, not in a button's capitals.
+                    .buttonStyle(PitonButton(.bare))
+                    .font(theme.typography.content(.footnote))
+                    .lineLimit(1)
+            }
+        }
+        .focusable(false)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// How a row stands to the filter: one that's only there for those under it is dimmed, and the open one that no longer
+/// matches has a dashed outline until another opens.
+private struct RowMatch: ViewModifier {
+    let row: SessionListRow
+    @Environment(\.sessionList) private var list
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(list.isContext(row) ? 0.5 : 1)
+            .overlay {
+                if list.kept == row {
+                    PitonShape(.l, in: theme)
+                        .stroke(theme.dim, style: StrokeStyle(lineWidth: theme.borderWidth, dash: [4, 3]))
+                        .allowsHitTesting(false)
+                }
+            }
+    }
 }
 
 /// Outlines a row's card while the keys are on it: apart from the open one's look, which it may have too.
@@ -370,9 +486,10 @@ extension View {
     fileprivate func listRowStyle(_ spacing: ListRowSpacing = .row) -> some View {
         let insets =
             switch spacing {
-            case .row: EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
-            case .inGroup: EdgeInsets(top: 4, leading: 12, bottom: 0, trailing: 12)
-            case .closingGroup: EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
+            case .row, .closingGroup:
+                EdgeInsets(top: 4, leading: SessionListInsets.side, bottom: 4, trailing: SessionListInsets.side)
+            case .inGroup:
+                EdgeInsets(top: 4, leading: SessionListInsets.side, bottom: 0, trailing: SessionListInsets.side)
             }
         #if os(macOS)
             return padding(insets)
@@ -386,6 +503,11 @@ extension View {
     }
 }
 
+/// The session list's room at its sides, its rows' and its field's.
+enum SessionListInsets {
+    static let side: CGFloat = 12
+}
+
 /// How a session list row is spaced from the next: an ordinary row, a row inside a group (closer to the next, which is
 /// its group's too), or a group's last row (spaced as an ordinary row from what follows).
 enum ListRowSpacing {
@@ -396,10 +518,12 @@ enum ListRowSpacing {
     }
 }
 
-/// A project's name and session count, above its sessions, with its menu: new sessions there, and its history.
+/// A project's name and session count, above its sessions, with its menu: new sessions there, and its history. While a filter
+/// is on, how many of its rows it shows; what waits in the hidden ones is the filter's line to say.
 struct ProjectHeader: View {
     @Environment(\.theme) private var theme
     let project: ProjectGroup
+    var filtered: SessionListContent.Count?
     /// Opens the project's menu under the given frame.
     let menu: (CGRect) -> Void
     @State private var frame: CGRect = .zero
@@ -409,19 +533,21 @@ struct ProjectHeader: View {
         HStack(spacing: 8) {
             Rectangle().fill(theme.accent.fg).frame(width: theme.markerWidth, height: theme.space.m)
             SectionLabel(project.name, color: theme.text)
-            UnreadCount(count: project.unread)
-            // The order doesn't show what waits on the user: these do, one per reason, in its status dot's color.
-            let waiting = project.waiting
-            if waiting.needsInput > 0 {
-                PitonBadge("\(waiting.needsInput)", role: .warning)
-                    .accessibilityLabel("\(waiting.needsInput) need input")
-            }
-            if waiting.failed > 0 {
-                PitonBadge("\(waiting.failed)", role: .danger)
-                    .accessibilityLabel("\(waiting.failed) failed")
+            if filtered == nil {
+                UnreadCount(count: project.unread)
+                // The order doesn't show what waits on the user: these do, one per reason, in its status dot's color.
+                let waiting = project.waiting
+                if waiting.needsInput > 0 {
+                    PitonBadge("\(waiting.needsInput)", role: .warning)
+                        .accessibilityLabel("\(waiting.needsInput) need input")
+                }
+                if waiting.failed > 0 {
+                    PitonBadge("\(waiting.failed)", role: .danger)
+                        .accessibilityLabel("\(waiting.failed) failed")
+                }
             }
             Rectangle().fill(theme.hairline).frame(height: 1)
-            Text("\(project.sessionCount)")
+            Text(filtered.map { "\($0.shown) of \($0.total)" } ?? "\(project.sessionCount)")
                 .font(typography.data(.label))
                 .foregroundStyle(theme.dim)
             Button {

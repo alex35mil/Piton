@@ -22,6 +22,7 @@ public final class ActionHandler {
             if let inspector, !inspector.belongs(to: selection) { self.inspector = nil }
             if let floating, floating.isSame(as: selected) { self.floating = nil }
             pruneFinders()
+            if selected?.isSame(as: oldValue) != true { keepOpenRow() }
         }
     }
     /// The Review Panels left open, by session: a session's comes back with it, until it's closed or the app quits.
@@ -163,6 +164,14 @@ public final class ActionHandler {
     let sidebar = KeyScroller()
     /// Projects whose stopped sessions the session list shows: the rows ⌥↓ and ⌥↑ move through follow it.
     private(set) var unfoldedProjects: Set<String> = []
+    /// What narrows the session list, and the field over it.
+    @ObservationIgnored private(set) lazy var sessionFilter = SessionFilterModel(
+        handler: self, preferences: filterPreferences)
+    @ObservationIgnored private let filterPreferences: SessionFilterPreferences
+    /// The open row, while the filter shows it: it stays in the list when it stops matching, until another opens.
+    private var keptRow: SessionListRow?
+    /// Grows each time a key needs the sidebar on screen: the window shows it.
+    private(set) var sidebarRequests = 0
     /// The palette is open, with the focus path it was opened from: it lists and runs what that path allows.
     var palette: [KeymapContext]?
     /// The session picker (⌘T) is open.
@@ -203,8 +212,9 @@ public final class ActionHandler {
         return modals.isClear(above: inModal) && (inModal != nil || (inspector == nil && !reviewPanelCovers))
     }
 
-    init(store: Store) {
+    init(store: Store, filterPreferences: SessionFilterPreferences = SessionFilterPreferences()) {
         self.store = store
+        self.filterPreferences = filterPreferences
     }
 
     var keymap: Keymap { store.keymap }
@@ -238,7 +248,8 @@ public final class ActionHandler {
     /// The context of the area with the focus: in the sidebar and the widgets nothing in it needs to have it.
     private var focusedContext: KeymapContext {
         switch focusedArea(in: frontModal) {
-        case .sidebar: .sessionList
+        // Its field is typed in: a plain key bound in the list is a letter there.
+        case .sidebar: sessionFilter.focused ? .app : .sessionList
         case .widgets: .app
         case .prompt, .mockup, .comments, nil: focused
         }
@@ -544,7 +555,8 @@ public final class ActionHandler {
 
     /// The session list's row the keys are on, while the sidebar has the focus: the open one's until they move it.
     var outlinedRow: SessionScreen? {
-        guard showsFocus(.sidebar, in: nil) else { return nil }
+        // While a filter's values are listed, the keys are on those.
+        guard showsFocus(.sidebar, in: nil), sessionFilter.list == nil else { return nil }
         let rows = sessionOrder
         let wanted = [pointedRow, selected].compactMap { $0 }
         return wanted.first { row in rows.contains { $0.isSame(as: row) } } ?? rows.first
@@ -1019,6 +1031,8 @@ public final class ActionHandler {
         case .switchSession: return !switchingSession && !store.switchable.isEmpty
         // Open already: its field takes the focus back.
         case .searchSessions: return store.link == .connected && (screenUncovered || searchingSessions)
+        case .filterSidebar: return canFilter
+        case .clearSidebarFilter: return sessionFilter.filter.isOn
         // The conversation in front, with nothing over it.
         case .findInSession: return screenUncovered && conversationInFront != nil
         case .findNext, .findPrevious:
@@ -1158,6 +1172,10 @@ public final class ActionHandler {
             // The iPhone's sheet would cover it.
             if PanelPresentation.current == .sheet { floating = nil }
             searchingSessions = true
+        case .filterSidebar:
+            sidebarRequests += 1
+            sessionFilter.takeFocus()
+        case .clearSidebarFilter: sessionFilter.clear()
         case .findInSession:
             guard let conversationInFront else { return }
             focus(.prompt, in: frontModal)
@@ -1972,7 +1990,11 @@ public final class ActionHandler {
     var activeOverlayKeys: (any OverlayKeys)? {
         guard !ShortcutRecording.shared.isRecording else { return nil }
         if let typedNote { return typedNote }
-        guard let top = modals.topID else { return menu == nil ? promptSuggestions ?? commentKeys ?? areaKeys : nil }
+        guard let top = modals.topID else {
+            guard menu == nil else { return nil }
+            if let open: any OverlayKeys = promptSuggestions ?? commentKeys { return open }
+            return sessionFilter.focused ? sessionFilter : areaKeys
+        }
         if top == frontModal { return promptSuggestions ?? areaKeys }
         if top == widgetsModal { return areaKeys }
         if let menu, top == menu.id { return menu.keys }
@@ -2161,7 +2183,32 @@ public final class ActionHandler {
     }
 
     /// What the session list shows.
-    var sessionList: SessionListContent { SessionListContent(store.projects, unfolded: unfoldedProjects) }
+    var sessionList: SessionListContent {
+        SessionListContent(
+            store.projects, unfolded: unfoldedProjects, filter: sessionFilter.filter, keeping: keptRow)
+    }
+
+    /// The open row stays in the list from now on, if the filter shows it.
+    func keepOpenRow() {
+        guard sessionFilter.filter.isOn else {
+            keptRow = nil
+            return
+        }
+        let row = selected?.listRow.flatMap { sessionList.matches($0) ? $0 : nil }
+        if row != keptRow { keptRow = row }
+    }
+
+    /// The filter changed: an open row that doesn't match goes at once, and the keys start at the first row a text finds.
+    func sessionFilterChanged() {
+        keptRow = nil
+        keepOpenRow()
+        pointedRow = sessionFilter.filter.words.isEmpty ? nil : sessionOrder.first
+    }
+
+    /// Whether the sidebar's field can take the caret: nothing covers the window's own screen, and there's a list to narrow.
+    private var canFilter: Bool {
+        modals.isEmpty && inspector == nil && !reviewPanelCovers && !store.projects.isEmpty
+    }
 
     /// The rows the session list opens, in its order.
     private var sessionOrder: [SessionScreen] { sessionList.order.compactMap(screen(of:)) }

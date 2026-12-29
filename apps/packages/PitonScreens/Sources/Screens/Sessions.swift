@@ -1,6 +1,6 @@
-import PitonKit
 import SwiftUI
 
+@testable import PitonKit
 @testable import PitonUI
 
 /// A session alone, without the window's sidebar: watched while it's live, or from its file while it's stopped, as the
@@ -55,13 +55,24 @@ private func past(_ name: String, _ about: String, _ stopped: StoppedConversatio
     }
 }
 
-private func list(_ name: String, _ about: String, data: FixtureData = Fixtures.app()) -> Screen {
+private func list(
+    _ name: String, _ about: String, data: FixtureData = Fixtures.app(), filter: SessionFilter = SessionFilter(),
+    selected: SessionKey = Fixtures.Session.idle, steps: [String] = []
+) -> Screen {
     struct List: View {
         let store: Store
-        @State var selected: SessionScreen? = .session(Fixtures.Session.idle)
-        var body: some View { SessionListView(store: store, selected: $selected) }
+        let filter: SessionFilter
+        @State var selected: SessionScreen?
+        @Environment(ActionHandler.self) private var actions
+
+        var body: some View {
+            SessionListView(store: store, selected: $selected)
+                .onAppear { actions.sessionFilter.change { $0 = filter } }
+        }
     }
-    return Screen("sessions/\(name)", about, .both(320, 800), data: data) { List(store: $0.store).inAppWindow($0) }
+    return Screen("sessions/\(name)", about, .both(320, 800), data: data, steps: steps) {
+        List(store: $0.store, filter: filter, selected: .session(selected)).inAppWindow($0)
+    }
 }
 
 private func session(
@@ -69,6 +80,23 @@ private func session(
 ) -> Screen {
     Screen("session/\(name)", about, .both(860, 800), data: data, steps: steps) {
         LoneSession(store: $0.store, session: key).inAppWindow($0)
+    }
+}
+
+/// The list filtered by what needs the user, whose open session was just answered: it keeps its row.
+private struct AnsweredInFilter: View {
+    let store: Store
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
+        SessionListView(
+            store: store, selected: Binding(get: { actions.selected }, set: { actions.selected = $0 })
+        )
+        .onAppear {
+            actions.sessionFilter.change { $0 = SessionFilter([.agent(.needsInput)]) }
+            actions.select(Fixtures.answered.key)
+            store.sessions = store.sessions.map { $0.key == Fixtures.answered.key ? Fixtures.answered : $0 }
+        }
     }
 }
 
@@ -80,6 +108,30 @@ let sessionScreens: [Screen] = [
     list("epics", "Epics' chats with their stage, over their groups", data: Fixtures.epics),
     list("stages-long-labels", "The longest status label on every card", data: Fixtures.longLabels.stages),
     list("epics-long-labels", "The longest status label on Epics' chats", data: Fixtures.longLabels.epics),
+    list("projects", "Many projects, the Assistant's button in the window's row", data: Fixtures.projects),
+    list(
+        "filtered", "What needs the user, an Epic dimmed over a session of it", data: Fixtures.projects,
+        filter: SessionFilter([.agent(.needsInput)]), selected: 41),
+    Screen(
+        "sessions/filtered-kept", "The open session no longer matches, and keeps its row", .both(320, 800),
+        data: Fixtures.projects
+    ) { AnsweredInFilter(store: $0.store).inAppWindow($0) },
+    list(
+        "filtered-tags", "Tags of every kind, on several lines", data: Fixtures.projects,
+        filter: SessionFilter([
+            .project(Fixtures.project), .project("/Users/me/Projects/billing"), .project("/Users/me/Projects/kiddo"),
+            .stage(.ready), .stage(.blocked), .flag(.none), .draft(.absent), .lastActivity(.thisWeek),
+            .lastActivity(.today),
+        ]), selected: 44),
+    list(
+        "filtered-text", "Text found in names, and an Epic's name in what's under it", data: Fixtures.projects,
+        selected: 41, steps: ["key option+command+f", "wait 200", "type notif", "wait 200"]),
+    list(
+        "filtered-nothing", "Nothing matches the values", data: Fixtures.projects,
+        filter: SessionFilter([.agent(.failed)]), selected: 41),
+    list(
+        "filtered-nothing-text", "Nothing matches the text", data: Fixtures.projects,
+        selected: 41, steps: ["key option+command+f", "wait 200", "type zebra", "wait 200"]),
     session("idle", "A finished turn: Markdown, code, a table, tools", Fixtures.Session.idle),
     session("working", "A tool running, and a queued message", Fixtures.Session.working),
     session(

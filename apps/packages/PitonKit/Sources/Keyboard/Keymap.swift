@@ -518,6 +518,7 @@ public struct Keymap: Sendable, Hashable {
             // Find is this conversation's; with ⇧, every session's. In the prompt box ⇧⌘G is its gates.
             (KeySequence(KeyChord(.f, [.command])), .action(.findInSession)),
             (KeySequence(KeyChord(.f, [.shift, .command])), .action(.searchSessions)),
+            (KeySequence(KeyChord(.f, [.option, .command])), .action(.filterSidebar)),
             (KeySequence(KeyChord(.g, [.command])), .action(.findNext)),
             (KeySequence(KeyChord(.g, [.shift, .command])), .action(.findPrevious)),
             // As ⌘K in a picker lists the selected row's actions.

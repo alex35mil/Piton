@@ -176,6 +176,13 @@ public struct RootView: View {
                 .id(start.id)
             }
         }
+        // The values of a filter, as its name is typed over the session list. On the iPhone the list has them itself.
+        .overlay {
+            if PanelPresentation.current == .floating, actions.sessionFilter.list != nil {
+                SessionFilterPanel(model: actions.sessionFilter)
+            }
+        }
+        .onChange(of: actions.sidebarRequests) { showSidebar() }
         // The floating panel on the iPhone: a half-height sheet (elsewhere it floats over the main area).
         .sheet(
             isPresented: Binding(
@@ -322,6 +329,15 @@ public struct RootView: View {
             if case .past = actions.floating ?? actions.selected { return nil }
             return actions.session(of: actions.floating) ?? selection
         case .settings: return nil
+        }
+    }
+
+    /// Brings the session list on screen, for a key that goes to it: in a compact window, from the session over it.
+    private func showSidebar() {
+        mode = .sessions
+        switch store.device {
+        case .iphone: actions.selected = nil
+        case .mac, .ipad: if sidebarColumns == .detailOnly { sidebarColumns = .all }
         }
     }
 

@@ -320,6 +320,14 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Searches the messages of every session and chat, running or not, in every project.",
     ),
     (
+        "app.filter_sidebar",
+        "Puts the caret in the field over the session list, which narrows it by text, project, agent, stage, flag, and more. Shows the sidebar first when it's hidden.",
+    ),
+    (
+        "app.clear_sidebar_filter",
+        "Shows every session in the sidebar again. No default key.",
+    ),
+    (
         "app.find_in_session",
         "Finds text in the conversation in front (the floating panel's, else the selected one's), all of it.",
     ),

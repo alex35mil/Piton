@@ -33,9 +33,17 @@ public struct SessionFilterList: Sendable, Hashable {
         if onChosen, let chosen = rows.firstIndex(where: { filter.has($0.criterion) }) { index = chosen }
     }
 
+    /// The values of `kind` with nothing typed, on the first checked one.
+    public init(_ kind: SessionCriterion.Kind, filter: SessionFilter, choices: SessionFilterChoices) {
+        self.init(kind, query: "", filter: filter, choices: choices, onChosen: true)
+    }
+
+    /// Whether it has more values than are found at a glance: a search field helps.
+    public var isLong: Bool { all.count > 8 }
+
     public var highlighted: SessionFilterChoices.Choice? { rows.indices.contains(index) ? rows[index] : nil }
 
-    mutating func narrow(_ query: String) {
+    public mutating func narrow(_ query: String) {
         self.query = query
         tabs = []
         rows =
@@ -44,14 +52,14 @@ public struct SessionFilterList: Sendable, Hashable {
         index = rows.firstIndex { $0.count > 0 } ?? 0
     }
 
-    mutating func move(by offset: Int) {
+    public mutating func move(by offset: Int) {
         tabs = []
         guard !rows.isEmpty else { return }
         index = (index + offset + rows.count) % rows.count
     }
 
     /// Checks or unchecks the row and goes on to the next, past the last to the first.
-    mutating func tab(_ filter: inout SessionFilter) {
+    public mutating func tab(_ filter: inout SessionFilter) {
         guard let highlighted else { return }
         tabs.append(Tab(index: index, chosen: filter.chosen(kind)))
         filter.toggle(highlighted.criterion)
@@ -61,7 +69,7 @@ public struct SessionFilterList: Sendable, Hashable {
 
     /// Takes back the Tab just pressed, then the one before it. With none, it unchecks the row it's on and goes up: it never
     /// checks one.
-    mutating func shiftTab(_ filter: inout SessionFilter) {
+    public mutating func shiftTab(_ filter: inout SessionFilter) {
         if let tab = tabs.popLast() {
             index = tab.index
             filter.set(kind, to: tab.chosen)
@@ -75,13 +83,13 @@ public struct SessionFilterList: Sendable, Hashable {
     }
 
     /// Checks the row, unless one was checked or unchecked already: then what's checked is what the user wants.
-    func enter(_ filter: inout SessionFilter) {
+    public func enter(_ filter: inout SessionFilter) {
         guard !changed, let highlighted, !filter.has(highlighted.criterion) else { return }
         filter.toggle(highlighted.criterion)
     }
 
     /// A click on a row.
-    mutating func click(_ criterion: SessionCriterion, _ filter: inout SessionFilter) {
+    public mutating func click(_ criterion: SessionCriterion, _ filter: inout SessionFilter) {
         tabs = []
         filter.toggle(criterion)
         changed = true

@@ -44,7 +44,8 @@ struct AssistantButton: View {
             .fill(color)
             .frame(width: 7, height: 7)
             .background(Circle().fill(theme.base).padding(-1.5))
-            .padding(theme.space.xs)
+            // On the symbol's corner, not its hit room's.
+            .padding((theme.control.iconSize - theme.control.iconGlyph) / 2 - 4)
             .allowsHitTesting(false)
     }
 

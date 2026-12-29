@@ -212,7 +212,8 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
     // reached through its overview (⇧⌘M). Workstream Chat has no key: the Assistant binds one when asked.
     // Clear Flag is the × over the prompt box, and in the flag's panel. Mark as Unread is in a card's menu and swipe. Restart Session and Compact Context are in the session's menu.
-    // Skipping a pick is a button beside it, and an answer on the question's card.
+    // Skipping a pick is a button beside it, and an answer on the question's card. Clear Sidebar Filter is Clear under the
+    // filter's field, and Esc in it.
     #expect(
         bound
             == Set(AppAction.builtIn).subtracting([
@@ -223,7 +224,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
                 .copyAbsolutePath, .copyHomeRelativePath,
                 .copyFolderName,
                 .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
-                .reviewPanel(.skipPick),
+                .reviewPanel(.skipPick), .clearSidebarFilter,
             ]))
 }
 
@@ -665,7 +666,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
             .openFiles, .openChanges, .toggleReviewPanel, .openCommandPalette, .switchSession, .searchSessions,
-            .findInSession, .findNext,
+            .filterSidebar, .clearSidebarFilter, .findInSession, .findNext,
             .findPrevious, .showSessionActions, .selectNextSession,
             .selectPreviousSession,
             .scrollSidebarUp,

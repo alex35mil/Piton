@@ -317,6 +317,22 @@ public struct SessionFilterChoices: Sendable {
         values(kind).map { Choice(criterion: $0, name: name($0), count: count($0)) }
     }
 
+    /// What's chosen in a filter, for its tag and its row: the first two values, and how many more.
+    public struct Summary: Sendable, Hashable {
+        public let text: String
+        /// Whether the values say it all, with no need of the filter's name.
+        public let standsAlone: Bool
+    }
+
+    public func summary(_ kind: SessionCriterion.Kind) -> Summary? {
+        let chosen = filter.chosen(kind)
+        guard !chosen.isEmpty else { return nil }
+        let names = chosen.prefix(2).map(name).joined(separator: ", ")
+        return Summary(
+            text: chosen.count > 2 ? "\(names) +\(chosen.count - 2)" : names,
+            standsAlone: chosen.allSatisfy(\.standsAlone))
+    }
+
     public func name(_ criterion: SessionCriterion) -> String {
         switch criterion {
         case .project(let path): ProjectGroup.name(path)
