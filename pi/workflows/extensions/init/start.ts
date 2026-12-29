@@ -32,13 +32,12 @@ import {
 } from "../integrations/labels/selection.js"
 import { type GateOutcome, gateInstruction, linearGateLabels, planGate } from "../integrations/gate.js"
 import { type Gates, sessionGates } from "../../../extensions/__lib/agent.js"
-import { type KeptStateReport, reportItemStatus } from "../integrations/kept-state.js"
 import { recordTaskDesign } from "../integrations/plan-tasks/task-design.js"
 import { requireProviderCall } from "../integrations/provider-evidence.js"
 import { type TrackerObject, trackerRecordFromObject } from "../integrations/records.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
 import type { Read as StepRead, ReadRequired, Stop } from "../__lib/steps.js"
-import { planLifecycleMutation, planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
+import { planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
 import { initializeEntity } from "./entity.js"
 import { seedInitializedEntityResourceIds } from "./resource-ids.js"
 import { localParent } from "../__lib/entity.js"
@@ -139,7 +138,7 @@ export type StartTask =
     | Stop
     /** Everything checks out: clean the title and Request and call again with `intake`. */
     | { state: "intakeRequired"; facts: StartFacts; ask?: string }
-    | ({
+    | {
           state: "started"
           directory: string
           branch: { name: string; start: string; target: string }
@@ -147,7 +146,7 @@ export type StartTask =
           next: ProviderMutation[]
           then: string
           skipped?: string[]
-      } & KeptStateReport)
+      }
 
 export interface StartFacts {
     issue: string
@@ -469,9 +468,7 @@ async function startGitHub(
         return { state: "intakeRequired", facts, ...("ask" in kind ? { ask: kind.ask } : {}) }
 
     const record = trackerRecordFromObject(routed.object, tracker.repository)
-    const resolveTool = (s: string, operation: string) => call(s, operation, {}, tools).tool
-    const entity = { entity: "task" as const, tracker: record }
-    const next: ProviderMutation[] = [planLifecycleMutation(tracker, entity, "inProgress", resolveTool)]
+    const next: ProviderMutation[] = []
     const skipped: string[] = []
     const update: Record<string, unknown> = {}
     const login = meLogin(server, input.reads.me, tools)
@@ -495,8 +492,8 @@ async function startGitHub(
 
 /**
  * A GitHub issue the agent just created: the create set its assignee and labels, so the start adds it to the Project
- * (recorded with record_resource_ids), sets the intake's Priority, then In Progress, and the blocker
- * check. It counts as queued for routing, since it isn't on the board yet. Its create names its parent, and it has no
+ * (recorded with record_resource_ids), sets the intake's Priority, and checks its blockers. It counts as queued for
+ * routing, since it isn't on the board yet. Its create names its parent, and it has no
  * discussion yet, so neither is read.
  */
 async function startNewGitHub(
@@ -543,7 +540,6 @@ async function startNewGitHub(
     ]
     if (tracker.fields.priority.scope === "project" && wanted !== PRIORITY_NOT_SET)
         next.push(planPriorityMutation(tracker, entity, wanted, resolveTool))
-    next.push(planLifecycleMutation(tracker, entity, "inProgress", resolveTool))
     next.push(blockerCheckCall(record))
     const gate = planGate(tracker, gates, { provider: "github", names: facts.labels })
 
@@ -612,14 +608,8 @@ async function startLinear(
     )
     const next: ProviderMutation[] = []
     if (!created) {
-        // One save: In Progress, the assignee, and the derived labels.
-        const status = planLifecycleMutation(
-            tracker,
-            { entity: "task", tracker: record },
-            "inProgress",
-            (s, operation) => call(s, operation, {}, tools).tool,
-        )
-        const fields: Record<string, unknown> = { ...status.arguments, assignee: "me" }
+        // One save: the assignee and the derived labels.
+        const fields: Record<string, unknown> = { id: issueId, assignee: "me" }
         if (input.labels && tracker.labels) {
             const labelFacts = linearLabelFacts(input.labels)
             const labels = labelUpdateOutcome(() =>
@@ -635,7 +625,7 @@ async function startLinear(
             if ("reason" in labels) return { state: "stop", reason: labels.reason }
             fields.labels = labels.labels
         }
-        next.push({ tool: status.tool, arguments: fields })
+        next.push(call(server, "save_issue", fields, tools))
     }
     next.push(blockerCheckCall(record))
 
@@ -678,11 +668,8 @@ async function started(
 ): Promise<StartTask> {
     const status = initialized.status
     if (status.entity !== "task") throw new Error("unreachable: start_task initializes a Task")
-    // Every start leaves the issue In Progress (its write, or a new Linear issue's create): kept now. Its stage is
-    // Planning from its record on.
-    const kept = await reportItemStatus(path.join(root, initialized.directory), status, "inProgress")
+    // Its stage is Planning from its record on, and piton's daemon sets its Status.
     return {
-        ...kept,
         state: "started",
         directory: path.relative(root, path.join(root, initialized.directory)),
         branch: { name: status.branch.name, start: status.branch.start, target: status.branch.target },

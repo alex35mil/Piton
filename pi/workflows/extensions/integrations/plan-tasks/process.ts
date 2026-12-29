@@ -1,5 +1,3 @@
-import * as path from "node:path"
-
 import { type Static, Type } from "typebox"
 
 import { compile, parse } from "../../../../extensions/__lib/schema.js"
@@ -9,16 +7,13 @@ import {
     resolveMcpTool,
     type McpToolCatalog,
 } from "../../../../extensions/__lib/mcp.js"
-import { PRIORITY_NOT_SET, PROJECT_LOCAL_ROOT } from "../../__lib/domain.js"
+import { PRIORITY_NOT_SET } from "../../__lib/domain.js"
 import { planTaskMarker } from "../../__lib/plan-tasks.js"
-import { entityRelations, sourceOf } from "../../__lib/entity-record.js"
 import type { Read, ReadRequired, Ready, Step, Stop } from "../../__lib/steps.js"
 import type { GitHubTracker, LinearTracker } from "../config.js"
 import { issueProjectItem, issueProjectItemQuery } from "../github/project-reads.js"
-import { type KeptStateReport, report } from "../kept-state.js"
 import { requireProviderCall } from "../provider-evidence.js"
 import { EvidenceSchema } from "../resource-ids/tool.js"
-import { reportStage } from "../stage.js"
 import {
     type GitHubPlanChild,
     type LinearPlanChild,
@@ -103,6 +98,7 @@ export async function processPlanTasks(
         },
         tools,
     )
+    const kept = plan.keptState ? { keptState: plan.keptState } : {}
     switch (plan.state) {
         case "blocked":
             return { state: "stop", reason: `${plan.task}: ${plan.reason}` }
@@ -137,35 +133,17 @@ export async function processPlanTasks(
                         return step.mutation
                 }
             })
-            const canceled = plan.steps.flatMap((step) => (step.effect === "cancel" ? [step.marker] : []))
-            return { ...(await reportCanceled(ctx.directory, canceled)), state: "ready", next, then: AGAIN }
+            return { ...kept, state: "ready", next, then: AGAIN }
         }
         case "complete":
             return {
+                ...kept,
                 state: "ready",
                 next: plan.next.map((step) => ({ tool: step.tool, arguments: { entityDir: step.entityDir } })),
                 then: "Run next. Every Task has its issue; report the startable ones in one line each.",
                 facts: { open: plan.open, startable: plan.startable },
             }
     }
-}
-
-/** Tells piton's daemon that the parent cancels these Tasks: their Status, and a started one's work is closed. */
-async function reportCanceled(parent: string, markers: string[]): Promise<KeptStateReport> {
-    if (!markers.length) return {}
-    return report(async () => {
-        const client = entityRelations(parent)
-        const { children } = await client.byDirectory(parent)
-        for (const child of children) {
-            if (!child.reference || !markers.includes(child.reference)) continue
-            await client.trackerItemStatus(child.id, "canceled")
-            if (child.directory)
-                await reportStage(path.join(sourceOf(parent), PROJECT_LOCAL_ROOT, child.directory), {
-                    stage: "closed",
-                    outcome: "canceled",
-                })
-        }
-    })
 }
 
 /**

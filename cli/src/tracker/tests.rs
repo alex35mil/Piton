@@ -842,6 +842,100 @@ async fn real_tracker() {
     }
 }
 
+/// The Status written to GitHub is the configured option of the issue's item on the configured board, addressed by the IDs
+/// just read; an issue that isn't on it, and an option that isn't there, are said.
+#[tokio::test]
+async fn a_status_is_written_to_the_configured_board() {
+    let board = |number: u64, id: &str| {
+        json!({"id": format!("item-{id}"), "project": {"id": format!("project-{id}"), "number": number, "owner": {"login": "O"},
+            "field": {"id": format!("field-{id}"), "options": [{"id": "rev", "name": "In Review"}, {"id": "done", "name": "Done"}]}}})
+    };
+    let (url, seen) = graphql_server(move |_, body| {
+        let query = body["query"].as_str().unwrap_or_default();
+        let nodes = match body["variables"]["number"].as_u64() {
+            Some(12) => vec![board(9, "other"), board(2, "ours")],
+            _ => vec![board(9, "other")],
+        };
+        match query.starts_with("mutation") {
+            true => (
+                200,
+                json!({"data": {"updateProjectV2ItemFieldValue": {"projectV2Item": {"id": "x"}}}}),
+            ),
+            false => (
+                200,
+                json!({"data": {"repository": {"issue": {"projectItems": {"nodes": nodes}}}}}),
+            ),
+        }
+    })
+    .await;
+    let client = client(&url, "http://unused");
+    let tracker = TrackerProvider::GitHub(Box::new(github_config(false)));
+    let item = |n: u64| TrackerItemId::parse(&format!("github:o/r#{n}")).unwrap();
+    use crate::relations::Lifecycle;
+    let written = publish::write(&client, &tracker, &item(12), Lifecycle::InReview)
+        .await
+        .unwrap();
+    assert_eq!(written, publish::Published::Written);
+    let last = || seen.lock().unwrap().last().unwrap().1["variables"].clone();
+    assert_eq!(
+        last(),
+        json!({"project": "project-ours", "item": "item-ours", "field": "field-ours", "option": "rev"})
+    );
+    let requests = seen.lock().unwrap().len();
+    let missing = publish::write(&client, &tracker, &item(12), Lifecycle::Canceled).await;
+    assert!(missing.unwrap_err().to_string().contains("no option \"Canceled\""));
+    let off_board = publish::write(&client, &tracker, &item(13), Lifecycle::Done).await;
+    assert!(
+        off_board
+            .unwrap_err()
+            .to_string()
+            .contains("#13 isn't on the Project board")
+    );
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        requests + 2,
+        "only reads: nothing was written"
+    );
+    let elsewhere = TrackerItemId::parse("github:o/other#1").unwrap();
+    let written = publish::write(&client, &tracker, &elsewhere, Lifecycle::Done)
+        .await
+        .unwrap();
+    assert_eq!(written, publish::Published::NoTracker);
+}
+
+/// Linear's issues and Projects have their own statuses; one Linear doesn't take is an error.
+#[tokio::test]
+async fn a_status_is_written_to_linear_issues_and_projects() {
+    let statuses = json!([{"id": "s-progress", "name": "In Progress"}, {"id": "s-done", "name": "Done"}]);
+    let (url, seen) = graphql_server(move |_, body| {
+        let query = body["query"].as_str().unwrap_or_default();
+        let data = if query.contains("issueUpdate") {
+            json!({"issueUpdate": {"success": true}})
+        } else if query.contains("projectUpdate") {
+            json!({"projectUpdate": {"success": false}})
+        } else if query.contains("projectStatuses") {
+            json!({"projectStatuses": {"nodes": statuses}})
+        } else {
+            json!({"issue": {"team": {"states": {"nodes": statuses}}}})
+        };
+        (200, json!({"data": data}))
+    })
+    .await;
+    let client = client("http://unused", &url);
+    let tracker = TrackerProvider::Linear(Box::new(linear_config()));
+    use crate::relations::Lifecycle;
+    let issue = TrackerItemId::parse("linear:issue:i1").unwrap();
+    publish::write(&client, &tracker, &issue, Lifecycle::Done)
+        .await
+        .unwrap();
+    let last = || seen.lock().unwrap().last().unwrap().1["variables"].clone();
+    assert_eq!(last(), json!({"id": "i1", "state": "s-done"}));
+    let project = TrackerItemId::parse("linear:project:p1").unwrap();
+    let refused = publish::write(&client, &tracker, &project, Lifecycle::InProgress).await;
+    assert!(refused.is_err(), "Linear said no");
+    assert_eq!(last(), json!({"id": "p1", "status": "s-progress"}));
+}
+
 fn linear_project(id: &str, priority: u64, created: &str) -> Value {
     let labels = ["No priority", "Urgent", "High", "Medium", "Low"];
     json!({"id": id, "name": format!("Project {id}"), "url": "u", "priority": priority,

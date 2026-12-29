@@ -1373,7 +1373,8 @@ export type StageTarget =
     | { stage: "planning" }
     | { stage: "implementing" }
     | { stage: "ready" }
-    | { stage: "closed"; outcome: "done" | "canceled" }
+    | { stage: "shipped" }
+    | { stage: "canceled" }
 export type PullState = "open" | "draft" | "merged" | "closed"
 
 export interface TrackerItemView extends TrackerItem {
@@ -1479,7 +1480,6 @@ export type RelationRequest =
           part?: { title: string }
       }
     | { type: "pull_request_forgotten"; directory: string; repository: string; number: number }
-    | { type: "tracker_item_status"; item: TrackerItemId; status: Lifecycle }
     | { type: "workflow_entity_stage"; directory: string; to: StageTarget }
     | { type: "pull_request_state"; repository: string; number: number; state: PullState }
     | {
@@ -1492,7 +1492,6 @@ export type RelationRequest =
 export type RelationLine =
     | { type: "relations"; workflow_entity: WorkflowEntityView }
     | { type: "workflow_entities"; workflow_entities: WorkflowEntitySummary[] }
-    | { type: "tracker_item"; tracker_item: TrackerItemView }
     | { type: "pull_request"; pull_request: PullRequestView }
     | { type: "refused_relation"; refusal: RelationRefusal; message: string }
     | { type: "failed"; message: string }
@@ -1535,9 +1534,7 @@ export function relationTransport(who: string, source: string): RelationTranspor
 function relationAnswer<T>(
     line: RelationLine,
     request: RelationRequest,
-    pick: (
-        line: Extract<RelationLine, { type: "relations" | "workflow_entities" | "tracker_item" | "pull_request" }>,
-    ) => T | undefined,
+    pick: (line: Extract<RelationLine, { type: "relations" | "workflow_entities" | "pull_request" }>) => T | undefined,
 ): T {
     switch (line.type) {
         case "refused_relation":
@@ -1548,7 +1545,6 @@ function relationAnswer<T>(
             throw new Error("the session ended")
         case "relations":
         case "workflow_entities":
-        case "tracker_item":
         case "pull_request": {
             const value = pick(line)
             if (value === undefined) throw new Error(`piton's daemon answered ${request.type} with ${line.type}`)
@@ -1564,12 +1560,6 @@ export class Relations {
     private async workflowEntity(request: RelationRequest): Promise<WorkflowEntityView> {
         return relationAnswer(await this.transport(request), request, (line) =>
             line.type === "relations" ? line.workflow_entity : undefined,
-        )
-    }
-
-    private async trackerItem(request: RelationRequest): Promise<TrackerItemView> {
-        return relationAnswer(await this.transport(request), request, (line) =>
-            line.type === "tracker_item" ? line.tracker_item : undefined,
         )
     }
 
@@ -1636,10 +1626,6 @@ export class Relations {
             repository,
             number,
         })
-    }
-
-    trackerItemStatus(item: TrackerItemId, status: Lifecycle): Promise<TrackerItemView> {
-        return this.trackerItem({ type: "tracker_item_status", item, status })
     }
 
     async pullRequestState(repository: string, number: number, state: PullState): Promise<PullRequestView> {

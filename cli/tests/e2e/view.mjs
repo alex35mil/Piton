@@ -2413,6 +2413,10 @@ const tests = {
                 { key: "monitoring", name: "Monitoring", color: "blue", priority: "normal" },
                 { key: "on_hold", name: "On Hold", color: "gray", priority: "low" },
             ],
+            status_labels: {
+                starting: "Starting", planning: "Planning", implementing: "Implementing", ready: "Ready", shipped: "Shipped",
+                working: "Working", idle: "Idle", needs_input: "Needs input", stopping: "Stopping", stopped: "Stopped",
+            },
         });
         c.close();
         // The choice is configuration: it's in the host file for the next start.
@@ -2437,6 +2441,13 @@ const tests = {
         assert.equal(readFileSync(localFile, "utf8"), `[projects]\nfavorites = ${JSON.stringify([ctx.ws])}\n`);
         assert.match(readFileSync(hostFile, "utf8"), /^# mine\n/);
         assert.deepEqual(setting(moved.state, "host", "projects.folders").value, roots);
+
+        // A status's word is every device's at once; one that can't be shown changes nothing.
+        const relabeled = await set("host", "sessions.status_labels.ready", "Your turn");
+        assert.deepEqual([relabeled.state.status_labels.ready, relabeled.state.status_labels.idle], ["Your turn", "Idle"]);
+        const tooLong = await c.reqRaw("settings.set", { scope: "host", key: "sessions.status_labels.ready", value: "x".repeat(21) });
+        assert.equal(tooLong.ok, false, JSON.stringify(tooLong));
+        assert.equal((await c.req("daemon.state")).state.status_labels.ready, "Your turn");
 
         // A key that needs a restart is written, and waits.
         const port = await set("host", "integrations.tailscale.port", 9123);

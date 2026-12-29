@@ -122,6 +122,10 @@
           "caption": "config.host.toml › [sessions]"
         },
         {
+          "title": "Status Labels",
+          "caption": "config.host.toml › [sessions.status_labels]"
+        },
+        {
           "title": "Gates",
           "caption": "config.toml › [sessions.defaults.gates]"
         },
@@ -378,6 +382,10 @@
         {
           "title": "Flags",
           "caption": "config.host.toml › [sessions]"
+        },
+        {
+          "title": "Status Labels",
+          "caption": "config.host.toml › [sessions.status_labels]"
         },
         {
           "title": "Gates",
@@ -643,6 +651,10 @@
         {
           "title": "Flags",
           "caption": "config.host.toml › [sessions]"
+        },
+        {
+          "title": "Status Labels",
+          "caption": "config.host.toml › [sessions.status_labels]"
         },
         {
           "title": "Gates",

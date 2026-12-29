@@ -88,8 +88,67 @@ private struct AppRunsForm: View {
     }
 }
 
+private func work(_ name: String, _ about: String, _ work: JSON, problems: JSON = []) -> Screen {
+    Screen("widgets/work-\(name)", about, .mac(fitting: 660)) { stage in
+        WorkForms(
+            work: try work.decode(SessionContext.Work.self),
+            problems: try problems.decode([SessionContext.Problem].self)
+        ).inAppWindow(stage)
+    }
+}
+
+/// The Work widget in both its forms: the default one, then the extended one.
+private struct WorkForms: View {
+    let work: SessionContext.Work
+    let problems: [SessionContext.Problem]
+    @State private var first = false
+    @State private var second = true
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: theme.space.l) {
+            form($first)
+            form($second)
+        }
+        .padding(theme.space.l)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(theme.base)
+    }
+
+    private func form(_ extended: Binding<Bool>) -> some View {
+        WorkWidget(work: work, checkedAt: nil, problems: problems, extended: extended, extends: true).frame(width: 300)
+    }
+}
+
+private let workPull: JSON = [
+    "number": 563, "url": "https://github.com/me/app/pull/563", "state": "open", "checks": "passing",
+]
+
+private func tracked(_ stage: JSON, status: JSON) -> JSON {
+    [
+        "current": [
+            "item": [
+                "reference": "#514", "title": "Add a context panel", "url": "https://github.com/me/app/issues/514",
+                "status": status, "stage": stage,
+            ],
+            "pull_request": workPull,
+        ],
+        "branch": ["kind": "working", "name": "514-context", "target": "main"],
+    ]
+}
+
 /// A session's widgets in states of their own. All of them together are beside `window/idle`'s conversation.
 let widgetScreens: [Screen] = [
+    work("tracked", "A Task in review", tracked("ready", status: "In Review")),
+    work(
+        "local", "A local Task: no reference, link, or Status",
+        [
+            "current": ["item": ["title": "Tidy up the importer", "stage": "implementing"]],
+            "branch": ["kind": "working", "name": "20261229-tidy-up", "target": "main"],
+        ]),
+    work(
+        "unpublished", "A Status the tracker doesn't have yet", tracked("ready", status: "In Review"),
+        problems: [["role": "tracker", "during": "write", "message": "#514 isn't on the Project board (me 2)"]]),
     environment("fine", "Every MCP server connected", ["github", "piton", "slack"].map(connected)),
     environment("failed", "One that failed", [failed("github"), connected("piton"), connected("slack")]),
     environment(

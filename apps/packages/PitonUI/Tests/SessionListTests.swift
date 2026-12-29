@@ -35,15 +35,16 @@
             }
         }
 
-        /// A session's word is its work's Phase where it would say Working or Idle; what needs the user, or is ending, says
+        /// A session's word is its work's stage where it would say Working or Idle; what needs the user, or is ending, says
         /// so, and a session on no workflow keeps its status.
-        @Test func aSessionNamesItsPhase() throws {
-            func label(_ status: SessionStatus, _ phase: WorkPhase?) throws -> String {
+        @Test func aSessionNamesItsStage() throws {
+            func label(_ status: SessionStatus, _ stage: WorkStage?) throws -> String {
                 var fields: [String: JSON] = [:]
-                if let phase { fields["phase"] = .string(phase.rawValue) }
-                return try liveSession(status, fields).stateLabel
+                if let stage { fields["stage"] = .string(stage.rawValue) }
+                return StatusLabels.builtIn.word(try liveSession(status, fields))
             }
             for status in [SessionStatus.working, .idle] {
+                #expect(try label(status, .starting) == "Starting")
                 #expect(try label(status, .planning) == "Planning")
                 #expect(try label(status, .implementing) == "Implementing")
                 #expect(try label(status, .ready) == "Ready")

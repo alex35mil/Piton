@@ -13,6 +13,7 @@ mod github;
 mod http;
 mod linear;
 pub mod live;
+pub mod publish;
 mod query;
 mod rank;
 

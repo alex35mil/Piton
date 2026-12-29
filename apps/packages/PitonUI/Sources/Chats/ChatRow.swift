@@ -1,9 +1,9 @@
 import PitonKit
 import SwiftUI
 
-/// A chat in the session list: one compact single-line tile with the name the daemon gives it ("Assistant", "kiddo's
+/// A chat in the session list: a compact tile, one line but a parent's with a stage, with the name the daemon gives it ("Assistant", "kiddo's
 /// agent", a parent's title), the app's or a project's symbol in front of it, a parent's kind tag in front of the title and its reference after, its session's
-/// status dot until it's stopped (starting and failed too, as a thread's), and when it last moved. A chat that never ran
+/// status dot until it's stopped (starting and failed too, as a thread's), and when it last moved. A parent whose stage shows has it on a second line, with the dot, the reference, and the time. A chat that never ran
 /// shows neither. A flagged one has its flag's line under it (`FlagLine`). Only the title gives way when the row is narrow. Selection is the tile's own (`PitonTile`'s `.selected`: square leading corners and the full-height accent
 /// bar).
 struct ChatRow: View {
@@ -11,6 +11,7 @@ struct ChatRow: View {
     let selected: Bool
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
+    @Environment(\.statusLabels) private var labels
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.space.xs + 2) {
@@ -26,7 +27,10 @@ struct ChatRow: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var line: some View {
+    /// The stage of a parent's work, when it shows.
+    private var stage: WorkStage? { chat.session?.stage }
+
+    @ViewBuilder private var line: some View {
         HStack(spacing: theme.space.s + 2) {
             ChatSymbol(scope: chat.scope)
             if let kind = chat.parentKind {
@@ -40,18 +44,41 @@ struct ChatRow: View {
                 .truncationMode(.tail)
                 .layoutPriority(1)
             Spacer(minLength: theme.space.s)
-            if let session = chat.session, !session.isStopped {
-                StatusDot(state: session.state)
-                    .fixedSize()
+            if stage == nil {
+                dot
+                marks
             }
-            if case .parent(_, let item) = chat.scope, let reference = item.reference {
-                Text(reference)
-                    .font(typography.data(.caption))
-                    .foregroundStyle(theme.secondary)
-                    .fixedSize()
-            }
-            if let at = chat.messageAt { ChatAge(at: at) }
         }
+        // A word beside the title would leave none of it on a narrow list.
+        if let stage {
+            HStack(spacing: theme.space.s + 2) {
+                HStack(spacing: theme.space.s) {
+                    dot
+                    SectionLabel(
+                        labels.word(stage), color: chat.session.map { theme.state($0.state) } ?? theme.dim)
+                }
+                Spacer(minLength: theme.space.s)
+                marks
+            }
+        }
+    }
+
+    @ViewBuilder private var dot: some View {
+        if let session = chat.session, !session.isStopped {
+            StatusDot(state: session.state)
+                .fixedSize()
+        }
+    }
+
+    /// A parent's reference, and when it last moved.
+    @ViewBuilder private var marks: some View {
+        if case .parent(_, let item) = chat.scope, let reference = item.reference {
+            Text(reference)
+                .font(typography.data(.caption))
+                .foregroundStyle(theme.secondary)
+                .fixedSize()
+        }
+        if let at = chat.messageAt { ChatAge(at: at) }
     }
 
     /// The Assistant stands out a little: it heads the whole list.

@@ -228,6 +228,10 @@ flag_order = ["needs_decision", "needs_review", "monitoring", "on_hold"]  # the 
 [sessions.flags]          # your flags, over the default ones ("Flags" below): add, change, or false to remove
 blocked = { name = "Blocked", color = "red" }  # red, orange, yellow, green, blue, purple, gray
 
+[sessions.status_labels]  # the words sessions show for how they're doing ("Status" below); a key left out keeps Piton's
+working = "Busy"
+ready = "Your turn"
+
 [workspace.runs.verbs]    # a run's verbs, picked at random per run (below)
 built_in = true           # pick from Piton's own too; false: only from yours
 custom = []               # [active, done], e.g. [["Brewing coffee", "Brewed coffee"]]
@@ -804,6 +808,34 @@ monitoring = false                              # removed
 **A flagged session doesn't disappear unnoticed.** Stopped, it stays in the list instead of folding away. Before its worker is
 deleted you're told what you flagged, also when an agent deletes it and `delete_worker = "allow"` would answer; `piton worker
 delete` refuses without `--force`. Archived, it's in the project's History with its flag.
+
+### Status
+
+A session's card, an Epic's row, ⌘T, and the Work widget say how it's doing in a word: where its work stands, else what its agent is
+doing. The mark beside it says whether the agent runs, needs you, or is idle (a pause mark).
+
+| Key | Word | When |
+| --- | --- | --- |
+| `starting` | Starting | a new session for an issue, until its workflow starts |
+| `planning` | Planning | until the agent starts building |
+| `implementing` | Implementing | implementation, reviews, fixes, conflicts |
+| `ready` | Ready | the result is reviewed and reported |
+| `shipped` | Shipped | merged, or an Epic completed |
+| `working` | Working | the agent runs on Ready or Shipped work, or on no workflow |
+| `idle` | Idle | the agent waits for your next message |
+| `needs_input` | Needs input | the agent asks you something |
+| `stopping` | Stopping | the session is being stopped |
+| `stopped` | Stopped | no agent runs |
+
+Change the words in Settings › Sessions › Status Labels, or under `[sessions.status_labels]` in `config.host.toml`: up to 20
+characters each, on every device at once. Agents, logs, and your tracker keep their own.
+
+**On your tracker.** Piton keeps where each Task and Epic stands, also with no tracker, and writes the matching Status to GitHub or
+Linear itself: In Progress; In Review while the pull request of Ready work is open; Done once it shipped; Canceled. It uses the
+token your tracker's MCP server authorizes with, which needs to be allowed to change items (on GitHub, Projects). Work you
+haven't started keeps the Status you give it. When you set Done or Canceled on the tracker, the work is finished in Piton too;
+any other move stays until the work's next step. A Status that couldn't be written shows as a warning in the Work widget, with
+why, and Piton tries again.
 
 ### Models
 

@@ -1048,11 +1048,7 @@ impl Daemon {
                     .find(|w| w.item_id.as_deref() == Some(id.as_str()))?
                     .clone();
                 let kept = self.kept_tracker_item(&child);
-                let unfinished = match kept
-                    .as_ref()
-                    .and_then(|view| view.status.as_ref())
-                    .map(|kept| &kept.value)
-                {
+                let unfinished = match self.item_status(&worker.source, &child) {
                     Some(crate::relations::TrackerItemStatus::Lifecycle {
                         lifecycle: crate::relations::Lifecycle::Done | crate::relations::Lifecycle::Canceled,
                     }) => false,

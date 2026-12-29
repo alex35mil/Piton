@@ -198,6 +198,14 @@ async function recordEpic(ctx, rec, task) {
     assert.equal(started.type, "relations", JSON.stringify(started));
 }
 
+/// Moves Task #11's work, as its workflow tools do: its Status follows.
+const moveTask = (ctx, pi, stage) =>
+    agentRequest(pi.relay, pi.token, {
+        type: "workflow_entity_stage",
+        directory: join(ctx.source, ".piton/.local/epics/10-e/tasks/11-t"),
+        to: { stage },
+    });
+
 /// Epic #10's chat, live and idle, watched by `c`, and the channel of its Task #11's pi.
 async function epicChat(ctx, c) {
     const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
@@ -373,7 +381,7 @@ const tests = {
         const c = viewClient(ctx);
         const { pi, scope, chat, chatKey } = await epicChat(ctx, c);
         await runTool(c, chat, chatKey, "busy");
-        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "done" });
+        await moveTask(ctx, pi, "shipped");
         await c.req("chat.send", { chat, message_id: "user", text: "the user's", mode: "follow_up" });
         const [notice] = await until(() => agentMessages(c, chatKey), (found) => found.length > 0, "nothing delivered", 60000);
         assert.deepEqual(notice.messages.map((m) => [m.kind, m.text]), [["notice", "Done."]]);
@@ -413,8 +421,8 @@ const tests = {
         }
         assert.deepEqual(results.map((r) => r.held), [...Array(10).fill(false), true]);
         // A Status change from the Task's workflow tool: a notice, never held.
-        const status = await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "done" });
-        assert.equal(status.type, "tracker_item", JSON.stringify(status));
+        const shipped = await moveTask(ctx, pi, "shipped");
+        assert.equal(shipped.type, "relations", JSON.stringify(shipped));
         const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
         const chat = (await c.req("chat.open", { scope })).chat;
         // The chat's first message is the user's: it releases the held one too.
@@ -434,7 +442,7 @@ const tests = {
         assert.equal(notice.text, "Done.");
         assert.ok(notice.sent_at > 0);
         // The same Status again sends nothing.
-        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "done" });
+        await moveTask(ctx, pi, "shipped");
         await sleep(1500);
         const notices = agentMessages(c, opened.session.key).flatMap((i) => i.messages).filter((m) => m.kind === "notice");
         assert.equal(notices.length, 1, "one notice per change");
@@ -453,8 +461,17 @@ const tests = {
         const key = opened.session.key;
         await c.req("session.watch", { session: key });
         // In Progress and In Review aren't news to a chat that didn't subscribe: nothing is kept for them.
-        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_progress" });
-        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_review" });
+        const pull = await agentRequest(pi.relay, pi.token, {
+            type: "pull_request_recorded",
+            directory: join(ctx.source, ".piton/.local/epics/10-e/tasks/11-t"),
+            repository: "o/r",
+            number: 3,
+            url: "https://github.com/o/r/pull/3",
+            head: "11-t",
+            target: "main",
+        });
+        assert.equal(pull.type, "relations", JSON.stringify(pull));
+        await moveTask(ctx, pi, "ready");
         await sleep(1500);
         assert.equal((await c.req("chat.open", { scope })).session.messages_waiting ?? 0, 0, "nothing kept");
         assert.equal(agentMessages(c, key).length, 0);
@@ -462,15 +479,15 @@ const tests = {
         const chatPi = await channelOf(c, key);
         const subscribed = await agentRequest(chatPi.relay, chatPi.token, { type: "message_send", kind: "subscribe", events: ["in_review"] });
         assert.deepEqual(subscribed, { type: "subscriptions", events: ["in_review"] });
-        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_progress" });
-        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "in_review" });
+        await moveTask(ctx, pi, "implementing");
+        await moveTask(ctx, pi, "ready");
         const delivered = await until(() => agentMessages(c, key), (found) => found.length > 0, "In Review didn't wake the chat", 60000);
         assert.deepEqual(delivered.flatMap((i) => i.messages.map((m) => m.text)), ["In Review."]);
         // Unsubscribed, In Review is quiet again; Done is always sent, and wakes it.
         const unsubscribed = await agentRequest(chatPi.relay, chatPi.token, { type: "message_send", kind: "unsubscribe", events: ["in_review"] });
         assert.deepEqual(unsubscribed, { type: "subscriptions", events: [] });
         await until(() => c.req("chat.open", { scope }), (o) => o.session?.status === "idle", "the chat didn't settle", 60000);
-        await agentRequest(pi.relay, pi.token, { type: "tracker_item_status", item: item(11).id, status: "done" });
+        await moveTask(ctx, pi, "shipped");
         const done = await until(
             () => agentMessages(c, key).flatMap((i) => i.messages.map((m) => m.text)),
             (texts) => texts.includes("Done."),

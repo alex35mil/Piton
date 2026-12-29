@@ -10,7 +10,7 @@
             "title": "Add a context panel",
             "url": "https://github.com/me/app/issues/514",
             "status": "In Progress",
-            "phase": "implementing"
+            "stage": "implementing"
           },
           "plan": "https://github.com/me/app/issues/514#issuecomment-1",
           "children": [
@@ -243,6 +243,7 @@
       "problems": [
         {
           "role": "forge",
+          "during": "read",
           "message": "timed out"
         }
       ]

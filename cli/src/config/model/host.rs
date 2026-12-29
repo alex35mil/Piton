@@ -124,6 +124,9 @@ pub struct SessionsTable {
     /// whose flag is gone keeps its note under a gray flag.
     #[serde(default, skip_serializing_if = "indexmap::IndexMap::is_empty")]
     pub flags: indexmap::IndexMap<FlagKey, FlagSetting>,
+    /// The words your sessions show for how they're doing, on every device, in place of Piton's.
+    #[serde(default)]
+    pub status_labels: crate::session::status_labels::StatusLabelsTable,
 }
 
 /// `[workspace]`: what the daemon decides about a session's view. The client file's `[workspace]` has what each device
@@ -424,6 +427,7 @@ impl HostFile {
         }
         self.notifications.check()?;
         FlagKinds::check(&self.sessions.flags)?;
+        self.sessions.status_labels.check()?;
         for (name, integration) in [
             ("mise", &self.integrations.mise),
             ("fnox", &self.integrations.fnox),
@@ -493,6 +497,7 @@ impl HostFile {
         nearer(&mut self.tools.bash.memory_percent, n.tools.bash.memory_percent);
         nearer(&mut self.sessions.flag_order, n.sessions.flag_order);
         self.sessions.flags.extend(n.sessions.flags);
+        self.sessions.status_labels.merge(n.sessions.status_labels);
         self.workspace.merge(n.workspace);
         self.integrations.mise.merge(n.integrations.mise);
         self.integrations.fnox.merge(n.integrations.fnox);

@@ -259,15 +259,11 @@ export class FakeSource {
                 this.pullRequests.splice(at, 1)
                 return this.relations(row)
             }
-            case "tracker_item_status": {
-                const item = this.knownItem(request.item)
-                item.status = this.kept({ kind: "lifecycle" as const, lifecycle: request.status })
-                return { type: "tracker_item", tracker_item: structuredClone(item) }
-            }
             case "workflow_entity_stage": {
                 const row = this.byDirectory(request.directory)
                 if (!row.shape) throw refuse({ why: "unknown_workflow_entity" })
-                if (row.stage?.stage === "closed" && request.to.stage === "ready") throw refuse({ why: "finished" })
+                const finished = row.stage?.stage === "shipped" || row.stage?.stage === "canceled"
+                if (finished && request.to.stage === "ready") throw refuse({ why: "finished" })
                 row.stage = structuredClone(request.to)
                 return this.relations(row)
             }

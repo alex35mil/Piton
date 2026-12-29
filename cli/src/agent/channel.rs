@@ -553,11 +553,6 @@ pub enum Request {
         repository: crate::relations::Repository,
         number: u64,
     },
-    /// A workflow tool set an item's lifecycle.
-    TrackerItemStatus {
-        item: crate::relations::TrackerItemId,
-        status: crate::relations::Lifecycle,
-    },
     /// Where an entity's work stands now, as a workflow tool's step moved it.
     WorkflowEntityStage {
         directory: std::path::PathBuf,
@@ -637,7 +632,6 @@ impl Request {
             Request::ChildrenPlanned { .. } => "children_planned",
             Request::PullRequestRecorded { .. } => "pull_request_recorded",
             Request::PullRequestForgotten { .. } => "pull_request_forgotten",
-            Request::TrackerItemStatus { .. } => "tracker_item_status",
             Request::WorkflowEntityStage { .. } => "workflow_entity_stage",
             Request::PullRequestState { .. } => "pull_request_state",
             Request::Relations { .. } => "relations",
@@ -700,7 +694,6 @@ impl Request {
             | Request::ChildrenPlanned { .. }
             | Request::PullRequestRecorded { .. }
             | Request::PullRequestForgotten { .. }
-            | Request::TrackerItemStatus { .. }
             | Request::WorkflowEntityStage { .. }
             | Request::PullRequestState { .. }
             | Request::Relations { .. }
@@ -1066,10 +1059,6 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
                 part,
             },
         }),
-        (Request::TrackerItemStatus { item, status }, Caller::Pi { session }) => Ok(Authorized::Relation {
-            session,
-            request: super::relations::RelationRequest::TrackerItemStatus { item, status },
-        }),
         (Request::WorkflowEntityStage { directory, to }, Caller::Pi { session }) => Ok(Authorized::Relation {
             session,
             request: super::relations::RelationRequest::WorkflowEntityStage { directory, to },
@@ -1131,7 +1120,6 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::ChildrenPlanned { .. }
             | Request::PullRequestRecorded { .. }
             | Request::PullRequestForgotten { .. }
-            | Request::TrackerItemStatus { .. }
             | Request::WorkflowEntityStage { .. }
             | Request::PullRequestState { .. }
             | Request::Relations { .. }
@@ -1352,8 +1340,7 @@ mod tests {
             r#"{"token":"t","request":{"type":"children_planned","parent":"linear:project:p","children":[{"id":"linear:issue:i","reference":"ENG-1","title":"T"}]}}"#,
             r#"{"token":"t","request":{"type":"pull_request_recorded","directory":"/p/.piton/.local/tasks/1-x","repository":"o/r","number":2,"url":"https://u","head":"1-x","target":"main","part":{"title":"First"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_forgotten","directory":"/p/.piton/.local/tasks/1-x","repository":"o/r","number":2}}"#,
-            r#"{"token":"t","request":{"type":"tracker_item_status","item":"github:o/r#1","status":"in_review"}}"#,
-            r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p/.piton/.local/tasks/1-x","to":{"stage":"closed","outcome":"done"}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p/.piton/.local/tasks/1-x","to":{"stage":"shipped"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"merged"}}"#,
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entities"}}"#,
@@ -1419,7 +1406,6 @@ mod tests {
                 [true, false, false, false],
                 [true, false, false, false],
                 [true, false, false, false],
-                [true, false, false, false],
                 // Only pi's process holds its MCP connections and asks forms.
                 [true, false, false, false],
                 [true, false, false, false],
@@ -1437,14 +1423,14 @@ mod tests {
             ]
         );
         assert_eq!(
-            serde_json::from_str::<Envelope>(lines[27]).unwrap().request.asks(),
+            serde_json::from_str::<Envelope>(lines[26]).unwrap().request.asks(),
             Asks::Form
         );
         assert_eq!(
-            serde_json::from_str::<Envelope>(lines[31]).unwrap().request.asks(),
+            serde_json::from_str::<Envelope>(lines[30]).unwrap().request.asks(),
             Asks::Form
         );
-        for line in lines[14..27].iter().chain(&lines[29..31]).chain(&lines[32..]) {
+        for line in lines[14..26].iter().chain(&lines[28..30]).chain(&lines[31..]) {
             assert_eq!(
                 serde_json::from_str::<Envelope>(line).unwrap().request.asks(),
                 Asks::Never,
@@ -1539,10 +1525,9 @@ mod tests {
             r#"{"token":"t","request":{"type":"lifts","x":1}}"#,
             // A form says whose it is.
             r#"{"token":"t","request":{"type":"form","form":{"title":"x","asker":"agent"}}}"#,
-            // Relations: an ID that isn't one, a lifecycle, stage, or state that doesn't exist, a stray field, a
+            // Relations: an ID that isn't one, a stage or state that doesn't exist, a stray field, a
             // repository without its owner, a local Epic's shape with a Task's field.
-            r#"{"token":"t","request":{"type":"tracker_item_status","item":"pr:12","status":"done"}}"#,
-            r#"{"token":"t","request":{"type":"tracker_item_status","item":"github:o/r#1","status":"shipped"}}"#,
+            r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"pr:12"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p","to":{"stage":"testing"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p","to":{"stage":"closed"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"approved"}}"#,

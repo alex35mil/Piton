@@ -1147,7 +1147,7 @@ chat extension registers there:
 
 **In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the Assistant; each project's first
 row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
-its symbol, a parent's kind tag before the title, its name, its session's status dot until it's stopped (starting and
+its symbol, a parent's kind tag before the title, its name, its session's status dot until it's stopped, with a parent's stage on a second line (starting and
 failed too), a parent's reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
 its row's: "Session menus" below) (`ChatView`). Once the chat has a
 session, that session's screen in any state (its conversation, read-only with Resume under it while it's stopped, or its progress); before its first message, the
@@ -2312,7 +2312,7 @@ widget with nothing to show is left out.
 - **Work:** what the session works on.
   - **Current item:** the latest item the session took up (`session_tracker_items`: the one it was created for, then each
     Task its workflow tools start or resume), until it takes up another; a shipped item stays current, Done with its
-    PR merged. Its reference and Status (a click opens it), its Phase (see "Stage and Phase"), and a single ordinary PR with its state
+    PR merged. Its reference and Status (a click opens it), its stage (see "Stage"), and a single ordinary PR with its state
     (`pull_request`). Extended adds the published plan and checks. Part PRs and groups of PRs go only in History.
   - **Branch row:** the checked-out branch flowing into its base (two badges, names as written), or `Base main` on the
     base itself (a worker back on `main` after shipping) or a detached HEAD; `Base` stays whole and a long base name
@@ -3802,8 +3802,8 @@ list); and the work relations (migration 6, `relations/`): `tracker_items` (a tr
 reference, title, and URL as last seen, and its last-known Status, with its source and time),
 `workflow_entities` (an Epic, Task, or parent Task per source checkout: planned, with no directory, or started, with
 its directory and branch contract as a JSON sum type; its tracker item, or a local Task's title; its parent; its plan's
-page; from migration 7, its workflow state as opaque JSON and that state's revision; and, from migration 34, its stage as a JSON
-sum type), `pull_requests` (a workflow
+page; from migration 7, its workflow state as opaque JSON and that state's revision; from migration 34, its stage as a JSON
+sum type; and, from migration 35, what its Status still owes the tracker, and the Status its parent wasn't told yet), `pull_requests` (a workflow
 entity's pull requests, a part's order and title, last-known state and checks), `state_changes` (every kept change,
 with its source and time), `session_tracker_items` (the tracker items each session took up, in order; the last is its current one, which the Work
 widget and the session list follow), `session_workflow_entities` (the entity each session works on, the newest it started or
@@ -4259,7 +4259,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `changed` | pi | no | — |
 | `mcp_servers` | pi | no | — |
 | `form` | pi | yes, and it approves nothing | — |
-| `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `workflow_entity_stage`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
+| `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `workflow_entity_stage`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
 caller (`channel::authorize`, exhaustive), and dispatches to the request's handler (`facts.rs`, `write.rs`, `run.rs`,
@@ -4292,29 +4292,49 @@ outside a Piton session they refuse.
 - `plan_published {directory, url}`; `children_planned {parent, children}` (a parent's planned Tasks, in plan order;
   every child planned before must stay listed, a canceled one included); `pull_request_recorded {directory,
   repository, number, url, head, target, part?}` (a part's PR takes the next part order).
-- `workflow_entity_stage {directory, to}` moves an entity's stage ("Stage and Phase" below): `to` is `{stage: "planning"}`,
-  `implementing`, `ready` (its result is reviewed and reported), or `closed` with an `outcome` (`done`, `canceled`). `ready` on a closed
-  entity is refused (`finished`): reopening it sets `implementing` first.
-- `tracker_item_status {item, status}`, `pull_request_state {repository, number,
-  state}`: the state a tool just set, kept at once as the tool's intent with the session and time; a live read later confirms or corrects
-  it, and every change is logged (`state_changes`). The tracker and forge stay the truth. A tool reports as it prepares
-  its write, so a read in the next minute that differs (one that ran before the write landed) leaves the intent; past
-  that minute a read that differs wins. A watched session whose read was held reads again just after the minute ends,
-  without reusing the held answer, so a report whose write never landed is corrected then. Without a watcher, a reported Status
-  the tracker hasn't confirmed by then gets one read of that item (`Daemon::confirm_status`).
+- `workflow_entity_stage {directory, to}` moves an entity's stage ("Stage" below): `to` is `{stage: "planning"}`,
+  `implementing`, `ready` (its result is reviewed and reported), `shipped`, or `canceled`. `ready` on a finished entity is
+  refused (`finished`): reopening it sets `implementing` first.
+- `pull_request_state {repository, number, state}`: the state a tool just set, kept at once as the tool's intent with the
+  session and time; a live read later confirms or corrects it, and every change is logged (`state_changes`). The forge stays
+  the truth. A tool reports as it prepares its write, so a read in the next minute that differs (one that ran before the write
+  landed) leaves the intent; past that minute a read that differs wins. A watched session whose read was held reads again
+  just after the minute ends, without reusing the held answer, so a report whose write never landed is corrected then.
 - `relations {by: {kind: "directory", directory} | {kind: "tracker_item", item}}` reads a workflow entity with its
   tracker item's kept state, its parent, its children in plan order, its pull requests, and the sessions that took it up.
 
-**Stage and Phase** (`relations/stage.rs`, `daemon/stages.rs`). Phase is the state of the agent's work: Planning,
-Implementing, Ready, or Shipped. It's Piton's own, for every workflow entity, a local Task included; the tracker shows only Status.
+**Stage** (`relations/stage.rs`, `daemon/stages.rs`). Where an entity's work stands: Planning, Implementing, Ready, or Shipped. It's Piton's
+own, for every workflow entity, with or without a tracker, and the tracker's Status is worked out from it.
 
-- **The stage is kept, the Phase derived.** An entity's stage is `planning`, `implementing`, `ready` with what its branch would
-  ship then, or `closed` with its outcome. Planning and Implementing show as they are. `ready` shows Ready and an entity closed as
-  done Shipped while the agent is stopped. While it runs both have no Phase, since whether the run changes the work is known once it
-  settles, so the card says Working, the session's own word. Canceled work has no Phase. A session that takes up
-  several entities shows the newest one's.
-- **Steps move it,** so no agent has to remember a Phase: the start, the plan passing its gate, the delivery gate asked after a
-  finished final review, submission, shipping, and cancellation. `set_activity` is the one an agent calls itself.
+- **One record.** An entity's stage is `planning`, `implementing`, `ready` with what its branch would ship then, `shipped`, or
+  `canceled`. Ready and Shipped show only while the agent is stopped: whether a run changes the work is known once it
+  settles, so meanwhile the card says Working. Canceled work shows no stage. A session that takes up several entities
+  shows the newest one's.
+- **Starting** is no stage and never kept: a session for a tracker item shows it during its first run, until it has an entity
+  (`Daemon::starting`). A daemon restart in between forgets it, and the session says Working.
+- **Steps move it:** the start, the delivery gate asked after a finished final review, submission, shipping, and a parent's
+  cancellation of a child. An agent calls `set_stage` itself when it begins to build: a published plan stays in Planning, even one
+  that needs no approval, since it may wait for other work.
+- **A merge ships it.** When the pull request for the whole work (a whole Task's, a parent's umbrella branch's) becomes merged,
+  as a tool reports or a live read finds, the entity is shipped. A merged part leaves the Task ready.
+- **Status from the stage** (`Stage::lifecycle`): Planning and Implementing are In Progress; Ready is In Review while the
+  entity's latest pull request is open or a draft, else In Progress; Shipped is Done; Canceled is Canceled. What asks how far
+  work is (the chat list, a parent's children, History, worker deletion, a parent's notices) takes it from
+  `State::item_status`: worked out for work started here, else the tracker's Status as last read. Work that hasn't started
+  has no stage, so Backlog and Todo are the tracker's alone.
+- **The daemon writes it to the tracker** (`relations/publication.rs`, `daemon/status_publishing.rs`, `tracker/publish.rs`), the only
+  thing it writes there, with the credential it reads with. A move is owed in the transaction that made it, so a restart loses
+  nothing; what's written is always the Status worked out at that moment. A new entity owes its first one; a migrated or a restored one
+  owes none. A write that fails is tried three times in about two minutes, then again when the Status moves, when a write
+  through the tracker's or forge's MCP server succeeds, and at the daemon's start; meanwhile the Work widget says why
+  (a problem `during` `write`). An item that isn't on the board fails so: adding it is the workflow tools'.
+- **Moves made elsewhere.** A minute after a write one read checks it. If the tracker shows something else, an automation most
+  likely (a push, a pull request, a close), Piton writes its value once more, then leaves the item alone. After that, Done or Canceled
+  on the tracker makes the entity shipped or canceled; any other Status changes nothing, and the next move writes over
+  it. An item someone finished is noticed when something reads it, as below.
+- **A session's status** is the word it shows: its stage when it shows, else what its agent is doing. The user may change the
+  words (`[sessions.status_labels]`, `session/status_labels.rs`); the daemon's state carries them (`status_labels`), and only
+  the apps use them.
 - **Ready can't go stale.** When a session's run ends (its status goes to idle or stopping), a `ready` entity's work is compared
   with what was recorded; when it changed, the stage goes back to `implementing` until the result is reported again.
 - **What a branch would ship** (`project/shipped.rs`): per file it changes against the merge base, untracked files
@@ -4325,13 +4345,13 @@ Implementing, Ready, or Shipped. It's Piton's own, for every workflow entity, a 
 - **Unread content:** a `ready` from the migration to stages, or reported while the work couldn't be read or its branch wasn't
   checked out (the checkout is on the base), is read when the session next launches, before its first run, or when its next
   run ends.
-- **Where it shows:** a session's list entry (`phase`), whose card shows it in place of Working and Idle while the dot and
-  color still say whether the agent runs; and the Work widget. A chat's session and a thread have none in the list.
+- **Where it shows:** a session's list entry (`stage`), whose card shows it in place of Working and Idle while the dot and
+  color still say whether the agent runs; an Epic's or a parent Task's chat's row, on a second line; the session picker; and the Work
+  widget, a local Task's by its title. Another chat's session and a thread have none in the list.
 
 Directories are absolute and must be under the session's source's `.piton/.local/epics/` or `tasks/` (a worker's
 link included); tracker items are stable IDs. Workflow entity requests answer `{type: "relations", workflow_entity}`
-(its pull requests under `pull_requests`), state requests `{type: "tracker_item", tracker_item}` or `{type:
-"pull_request", pull_request}`, and a request that breaks the relations' rules `{type: "refused_relation", refusal:
+(its pull requests under `pull_requests`), a state request `{type: "pull_request", pull_request}`, and a request that breaks the relations' rules `{type: "refused_relation", refusal:
 {why, …}, message}` with nothing changed (`outside_shared`, `workflow_entity_conflict`, `unknown_workflow_entity`,
 `unknown_tracker_item`, `unknown_pull_request`, `unknown_parent`, `parent_is_not_a_parent`, `local_not_task`,
 `tracker_item_elsewhere`, `child_missing`, `not_a_part_task`, `pull_request_elsewhere`, `stale_state`).

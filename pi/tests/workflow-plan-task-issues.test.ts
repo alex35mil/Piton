@@ -23,6 +23,7 @@ import {
     writeUmbrellaBranch,
 } from "../workflows/extensions/__lib/plan-tasks.ts"
 import { loadProjectConfig, prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
+import { relations } from "../extensions/__lib/agent.ts"
 import { initializeEntity } from "../workflows/extensions/init/entity.ts"
 import { restoreEpic, restoreEpicPlanSource } from "../workflows/extensions/init/restore.ts"
 import {
@@ -2152,6 +2153,71 @@ describe("process_plan_tasks", () => {
                 tools,
             )
             assert.ok(ready.state === "ready", JSON.stringify(ready))
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true })
+        }
+    })
+
+    it("cancels a Task started here by its stage, and writes the Status only of one started elsewhere", async () => {
+        const { root, directory, write } = await repo("github")
+        try {
+            const dropped = "**Status:** `canceled`\n"
+            await write(plan(section("Here", "#11", dropped), section("Elsewhere", "#12", dropped)))
+            const started = path.join(root, directory, "tasks/11-here")
+            await relations(root).workflowEntityStarted("new", {
+                directory: started,
+                owner: { kind: "tracked", item: { id: "github:example/app#11", reference: "#11", title: "Here" } },
+                shape: { kind: "task", branch: { name: "11-here", start: "main", target: "main" } },
+                parent: "github:example/app#10",
+                workflow: {},
+            })
+            const reads = {
+                parent: projectItems(10, { status: "In Progress", priority: "High" }),
+                children: [
+                    subIssuePage(10, 1, [
+                        { number: 11, title: "Here" },
+                        { number: 12, title: "Elsewhere" },
+                    ]),
+                ],
+                items: [projectItems(11, { status: "In Progress" }), projectItems(12, { status: "In Progress" })],
+            }
+            const result = await processPlanTasks(root, { entityDir: directory, reads }, tools)
+            assert.ok(result.state === "ready", JSON.stringify(result))
+            assert.deepEqual(
+                result.next.map((step) => [step.arguments.method, step.arguments.issue_number]),
+                [
+                    ["update", 11],
+                    ["update_project_item", 12],
+                    ["update", 12],
+                ],
+                "each issue closes, and only #12's Status is written",
+            )
+            const stage = () => fakeDaemon.source(root).entity(started)?.stage
+            assert.deepEqual(stage(), { stage: "canceled" })
+
+            // The tool a Project with an issue-scoped Priority uses does the same.
+            await relations(root).workflowEntityStage(started, { stage: "implementing" })
+            const issue = (n: number, title: string) => child(`#${n}`, title, { status: "In Progress" })
+            const reconciled = await reconcilePlanTaskIssues(
+                root,
+                {
+                    entityDir: directory,
+                    parentPriority: "High",
+                    children: github(issue(11, "Here"), issue(12, "Elsewhere")),
+                },
+                tools,
+            )
+            assert.deepEqual(
+                reconciled.state === "steps-needed"
+                    ? reconciled.steps.map((step) => ["marker" in step ? step.marker : undefined, step.effect])
+                    : [],
+                [
+                    ["#11", "close"],
+                    ["#12", "cancel"],
+                    ["#12", "close"],
+                ],
+            )
+            assert.deepEqual(stage(), { stage: "canceled" })
         } finally {
             fs.rmSync(root, { recursive: true, force: true })
         }

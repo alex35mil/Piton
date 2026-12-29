@@ -302,56 +302,32 @@ extension EnvironmentValues {
     @Entry var theme = Theme(Theme.builtIn, appearance: .dark)
     /// The surface a view sits on: a page sets `base`, a settings section `raised` for its rows.
     @Entry var surfaceLevel = SurfaceLevel.base
+    /// The word each session status shows.
+    @Entry var statusLabels = StatusLabels.builtIn
 }
 
-extension SessionStatus {
-    /// How the apps name the status.
-    var label: String {
-        switch self {
-        case .needsInput: "Needs input"
-        case .working: "Working"
-        case .idle: "Idle"
-        case .stopping: "Stopping"
-        }
-    }
-}
-
-extension WorkPhase {
-    /// How the apps name the Phase.
-    var label: String {
-        switch self {
-        case .planning: "Planning"
-        case .implementing: "Implementing"
-        case .ready: "Ready"
-        case .shipped: "Shipped"
-        }
-    }
-}
-
-extension SessionEntry {
-    /// The word a session shows for how it's doing: its work's Phase where it would say Working or Idle, which its color
+extension StatusLabels {
+    /// The word a session shows for how it's doing: its work's stage where it would say Working or Idle, which its color
     /// still tells apart. What needs the user, and a session that doesn't run, keep their own word.
-    var stateLabel: String {
-        switch state {
+    func word(_ session: SessionEntry) -> String {
+        switch session.state {
         case .live(let live):
             switch live.status {
-            case .working, .idle: phase?.label ?? live.status.label
-            case .needsInput, .stopping: live.status.label
+            case .working, .idle: session.stage.map(word) ?? word(live.status)
+            case .needsInput, .stopping: word(live.status)
             }
-        case .creating, .failed, .stopped, .deleting, .deleteFailed, .clearFailed: state.label
+        case .creating, .failed, .stopped, .deleting, .deleteFailed, .clearFailed: word(session.state)
         }
     }
-}
 
-extension SessionState {
-    /// How the apps name the state: a live session's status, else the state.
-    var label: String {
-        switch self {
-        case .live(let live): live.status.label
+    /// The word for a session's state alone: a live one's status, else the state.
+    func word(_ state: SessionState) -> String {
+        switch state {
+        case .live(let live): word(live.status)
         case .creating(.first, let step): step.status
         case .creating(.resume, _): "Resuming"
         case .failed: "Failed"
-        case .stopped: "Stopped"
+        case .stopped: stopped
         case .deleting: "Deleting"
         case .deleteFailed: "Delete failed"
         case .clearFailed: "Files not removed"

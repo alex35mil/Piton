@@ -43,6 +43,7 @@ mod session_starts;
 mod socket;
 mod source_updates;
 mod stages;
+mod status_publishing;
 mod titles;
 mod tracker;
 mod watch;
@@ -174,6 +175,10 @@ pub struct Daemon {
     limits: Mutex<limits::Store>,
     /// Each live session's context reads: scheduled, watched, and its last tracker and forge read (`context`).
     context_reads: Mutex<context::Reads>,
+    /// The sessions in their first run (`stages`): one for a tracker item is starting until its workflow starts.
+    first_runs: Mutex<std::collections::BTreeSet<SessionKey>>,
+    /// The projects whose Statuses are being written to their tracker (`status_publishing`).
+    publishing: Mutex<status_publishing::Publishing>,
     /// The chats the user let start sessions until the daemon restarts (`session_starts`).
     session_starts: session_starts::Grants,
     /// Messages between agents: the loop limit's counts and the child events last sent (`messages`).
@@ -327,6 +332,8 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         refresh: Mutex::new(credentials::Refresh::default()),
         limits: Mutex::new(limits::Store::default()),
         context_reads: Mutex::new(context::Reads::default()),
+        publishing: Mutex::default(),
+        first_runs: Mutex::default(),
         session_starts: session_starts::Grants::default(),
         mailbox: Mutex::new(messages::Mailbox::default()),
         merge_queue_changes: Mutex::default(),
@@ -347,6 +354,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.archive_missed();
     daemon.messages_at_start();
     daemon.merge_queues_at_start();
+    daemon.publish_at_start();
     daemon.ensure_listed_chats();
     daemon.failed_starts_at_start(interrupted);
     daemon.continue_deletions();
@@ -501,6 +509,7 @@ impl Daemon {
             settings_sections: crate::apps::settings_sections(device),
             keyboard_shortcuts: app_settings.keyboard_shortcuts.clone(),
             session_flags: self.config().flags.offered(),
+            status_labels: self.config().status_labels.clone(),
             theme: app_settings.theme(device),
             settings_error: app_settings.error.clone(),
             credential_refresh: self.credential_refresh(),

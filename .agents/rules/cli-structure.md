@@ -72,7 +72,9 @@ every new file.
   tables), `agent/previews.rs` (`preview_show`), `apps/previews.rs`. The user's comments on it: `previews/comments.rs` (their states and
   limits, and the message an agent gets), `daemon/preview_comments.rs` (keeping, sending, and taking them back), `state/preview_comments.rs`
   (the table); what a comment points at is `target.rs`, a concept of its own.
-  Where a workflow entity's work stands, and the Phase the user sees: `relations/stage.rs` (the stage, its events, the Phase),
+  Where a workflow entity's work stands, and the tracker's Status worked out from it: `relations/stage.rs` (the stage, its events, when it
+  shows, the Status), `relations/publication.rs` (what that owes the tracker), `daemon/status_publishing.rs` (writing and checking it),
+  `tracker/publish.rs` (one write), `session/status_labels.rs` (the words a session shows for its status),
   `project/shipped.rs` (what a branch would ship, to tell a later change), `daemon/stages.rs` (moving it), `agent/relations.rs`
   (the workflow tools' request).
 - **A user's message** is composed as `session/message_text.rs` (`MessageText`: text with typed references): the only place that writes a

@@ -4,7 +4,7 @@ Read this when the user asks to submit or ship, or the `submit` gate answers `co
 
 ## What authorizes submission
 
-Submission commits the work, pushes the stored branch, creates or recovers the PR, sets In Review, and stops: the path for team review.
+Submission commits the work, pushes the stored branch, creates or recovers the PR, and stops: the path for team review.
 
 - It needs no acceptance of the completion artifact. Don't ask about delivery, title, or body.
 - A request to ship ("ship it", "ship this", "finish it") covers submission, then [shipping](./shipping.md).
@@ -19,7 +19,7 @@ Submission commits the work, pushes the stored branch, creates or recovers the P
 
 ## Open the PR
 
-After the last commit, call `submit_task`, with `shipNext` when the user asked to ship, and run its `next`: the push, the PR create and its record, and In Review. On `waiting` or `targetMoved`, follow its `then`. A part passes its own PR title as `partTitle` ([parts](./parts.md)). Its reply says whether to [ship](./shipping.md) now.
+After the last commit, call `submit_task`, with `shipNext` when the user asked to ship, and run its `next`: the push, and the PR create with its record. On `waiting` or `targetMoved`, follow its `then`. A part passes its own PR title as `partTitle` ([parts](./parts.md)). Its reply says whether to [ship](./shipping.md) now.
 
 - Run the create once and record it. A rejected record changes nothing: correct the evidence and record again, never create again.
 - When it stops on existing intent or missing IDs, investigate through the configured tools; never prepare a replacement. When investigation finds a PR that might be the right one, ask the user, then pass its read to `select_pull_request_resource`.
@@ -30,4 +30,4 @@ A parent's umbrella branch submits as [umbrella branches](../umbrella.md#shippin
 ## Revisions on an open PR
 
 - For corrections, follow [a change the user asks for](../deliverable.md#implementation-and-verification), and stop with the result again.
-- Resubmit only on an explicit request. After a change to the completion artifact, render and publish the PR body again. After a successful resubmission, return to In Review with `prepare_lifecycle_mutation`.
+- Resubmit only on an explicit request. After a change to the completion artifact, render and publish the PR body again. After a successful resubmission, call `set_stage` with `ready`.

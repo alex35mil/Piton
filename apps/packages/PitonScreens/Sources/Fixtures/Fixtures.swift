@@ -140,24 +140,26 @@ enum Fixtures {
         return data
     }()
 
-    /// A session in each Phase, its agent running and stopped, and the states that keep their own word whatever the Phase.
-    static let phases: FixtureData = {
+    /// A session in each stage, its agent running and stopped, and the states that keep their own word whatever the stage.
+    static let stages: FixtureData = {
         var data = nothing
         let live: [(String, SessionStatus)] = [("runs", .working), ("stopped", .idle)]
-        let shown = [WorkPhase.planning, .implementing, .ready, .shipped].flatMap { phase in
+        let shown = [WorkStage.starting, .planning, .implementing, .ready, .shipped].flatMap { stage in
             live.compactMap { agent, status -> (String, [String: JSON])? in
                 // The daemon never sends Ready or Shipped while the agent runs.
-                if phase == .ready || phase == .shipped, status == .working { return nil }
+                if stage == .ready || stage == .shipped, status == .working { return nil }
+                // Starting is only a run's.
+                if stage == .starting, status == .idle { return nil }
                 return (
-                    "\(phase.rawValue.capitalized), the agent \(agent)",
-                    Self.live(status, ["phase": .string(phase.rawValue)])
+                    "\(stage.rawValue.capitalized), the agent \(agent)",
+                    Self.live(status, ["stage": .string(stage.rawValue)])
                 )
             }
         }
         let own: [(String, [String: JSON])] = [
-            ("Planning, with a question", Self.live(.needsInput, ["phase": "planning"])),
-            ("Implementing, being stopped", Self.live(.stopping, ["phase": "implementing"])),
-            ("Ready, no pi runs", ["state": "stopped", "phase": "ready"]),
+            ("Planning, with a question", Self.live(.needsInput, ["stage": "planning"])),
+            ("Implementing, being stopped", Self.live(.stopping, ["stage": "implementing"])),
+            ("Ready, no pi runs", ["state": "stopped", "stage": "ready"]),
             ("Ready or no workflow, the agent runs", Self.live(.working)),
             ("No workflow, the agent stopped", Self.live(.idle)),
         ]
@@ -284,9 +286,79 @@ enum Fixtures {
             preconditionFailure("daemon.json isn't a daemon line")
         }
         state["keyboard_shortcuts"] = []
+        state["status_labels"] = statusLabels()
         state["settings"] = .array(settings(state["settings"]?.array ?? []))
         line["state"] = .object(state)
         return .object(line)
+    }()
+
+    /// Piton's word for each status, or `all` for every one.
+    private static func statusLabels(all: String? = nil) -> JSON {
+        let own = [
+            "starting": "Starting", "planning": "Planning", "implementing": "Implementing", "ready": "Ready",
+            "shipped": "Shipped", "working": "Working", "idle": "Idle", "needs_input": "Needs input",
+            "stopping": "Stopping", "stopped": "Stopped",
+        ]
+        return .object(own.mapValues { .string(all ?? $0) })
+    }
+
+    /// `stages` and `epics`, with the longest label the host takes for every status.
+    static let longLabels: (stages: FixtureData, epics: FixtureData) = {
+        func labeled(_ data: FixtureData) -> FixtureData {
+            var data = data
+            if case .object(var line) = data.daemon, case .object(var state)? = line["state"] {
+                state["status_labels"] = statusLabels(all: "Waiting for a review")
+                line["state"] = .object(state)
+                data.daemon = .object(line)
+            }
+            return data
+        }
+        return (labeled(stages), labeled(epics))
+    }()
+
+    /// Epics' chats heading their groups: running, stopped, shipped, and one that never ran.
+    static let epics: FixtureData = {
+        var data = nothing
+        let epics: [(String, [String: JSON])] = [
+            ("Rework the login, end to end, on every platform", Self.live(.working, ["stage": "implementing"])),
+            ("Speed up search", ["state": "stopped", "stage": "implementing"]),
+            ("Move the docs", Self.live(.idle, ["stage": "shipped"])),
+            ("Never ran", [:]),
+        ]
+        func item(_ n: Int) -> [String: JSON] {
+            [
+                "id": .string("github:me/app#\(10 + n)"), "reference": .string("#\(10 + n)"),
+                "title": .string(epics[n].0),
+            ]
+        }
+        data.sessions = [
+            "type": "sessions", "drafts": [],
+            "groups": .array(
+                epics.indices.map { n in
+                    [
+                        "parent": .object(item(n).merging(["kind": "epic"]) { $1 }), "chat": .integer(Int64(10 + n)),
+                        "created_at": ago(minutes: Int64(n)),
+                        "children": [["kind": "session", "session": .integer(Int64(60 + n))]],
+                    ]
+                }),
+            "chats": .array(
+                epics.enumerated().map { n, epic in
+                    let chat: [String: JSON] = [
+                        "chat": .integer(Int64(10 + n)), "name": .string(epic.0), "parent": "epic", "favorite": false,
+                        "scope": ["kind": "parent", "source": .string(project), "item": .object(item(n))],
+                        "message_at": ago(minutes: 5), "gates": ["plan": false, "submit": false, "ship": true],
+                        "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+                    ]
+                    let own: [String: JSON] =
+                        epic.1.isEmpty ? [:] : ["session": session(SessionKey(80 + n), epic.0, minutes: 5, epic.1)]
+                    return .object(chat.merging(own) { $1 })
+                }),
+            "sessions": .array(
+                epics.indices.map { n in
+                    session(SessionKey(60 + n), "A Task of it", minutes: 9, Self.live(.idle, ["stage": "ready"]))
+                }),
+        ]
+        return data
     }()
 
     /// The fixture's settings where Settings shows them: it has most under one section with one title, as its tests only
@@ -313,7 +385,21 @@ enum Fixtures {
             setting["description"] = "Run sessions through mise"
             return .object(setting)
         }
-        return (fixture + [mise].compactMap(\.self)).map { setting in
+        // Rows of text, one changed by the user; the fixture's daemon has no such setting.
+        let labels = [("working", "Working", "Working"), ("ready", "Ready", "Your turn")].compactMap {
+            key, title, value -> JSON? in
+            guard case .object(var setting)? = mise else { return nil }
+            setting["key"] = .string("sessions.status_labels.\(key)")
+            setting["value"] = .string(value)
+            setting["default"] = .string(title)
+            setting["value_type"] = ["kind": "text"]
+            setting["description"] = .string("What a session shows in place of \(title)")
+            setting["title"] = .string(title)
+            setting["place"] = ["section": "sessions", "subsection": "Status Labels", "advanced": false]
+            setting["applies"] = ["kind": "live"]
+            return .object(setting)
+        }
+        return (fixture + labels + [mise].compactMap(\.self)).map { setting in
             guard case .object(var placed) = setting, let key = setting["key"]?.string, let place = places[key] else {
                 return setting
             }
