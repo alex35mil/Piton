@@ -11,11 +11,20 @@ import WebKit
 /// A preview's page in a web view that gives it nothing (`PageIsolation`), laid out at `fit`'s size and scaled to be
 /// drawn. Each page gets a web view of its own; another size keeps it, with what was done in it.
 struct PageView {
+    /// How a page comes on screen, once it's painted.
+    enum Entrance {
+        /// It fades in where nothing was.
+        case fading
+        /// At once, where the last page was until it went.
+        case atOnce
+        /// At once, over the last page, which stays until then.
+        case overLast
+    }
+
     let page: PreviewPageRef
     let html: Data
     let fit: PreviewFit
-    /// Whether it fades in where nothing was, or takes another page's place at once.
-    var fadesIn = false
+    var entrance = Entrance.atOnce
     /// Whether the page has the keyboard focus: set when it takes or loses it, and to give it or take it back.
     @Binding var focused: Bool
     let failed: @MainActor (String) -> Void
@@ -31,7 +40,7 @@ struct PageView {
         }
         host.failed = failed
         host.loaded = loaded
-        host.fadesIn = fadesIn
+        host.entrance = entrance
         host.show(page, html: html)
         host.fit = fit
         host.point(pointing)
@@ -171,9 +180,9 @@ extension PageHost {
         set { shown.failed = newValue }
     }
 
-    fileprivate var fadesIn: Bool {
-        get { shown.fadesIn }
-        set { shown.fadesIn = newValue }
+    fileprivate var entrance: PageView.Entrance {
+        get { shown.entrance }
+        set { shown.entrance = newValue }
     }
 
     /// Shows `page`, unless it's the one shown.
@@ -199,7 +208,7 @@ private final class ShownPage {
     var focusChanged: @MainActor (Bool) -> Void = { _ in }
     var failed: @MainActor (String) -> Void = { _ in }
     var loaded: @MainActor (PageReader?) -> Void = { _ in }
-    var fadesIn = false
+    var entrance = PageView.Entrance.atOnce
     private var pointing: (@MainActor (PagePointing) -> Void)?
     private var pointer: PagePointerView?
     private var page: PreviewPageRef?
@@ -208,10 +217,17 @@ private final class ShownPage {
     private var making: Task<Void, Never>?
     /// Waits for the loaded page's first frame.
     private var painting: Task<Void, Never>?
+    /// Whether the page is on screen.
+    private var isPainted = false
+    /// The page before, while it's still on screen in place of this one; its guardian keeps it contained until it goes.
+    private var last: (web: PageWebView, guardian: PageGuardian)?
 
     func show(_ page: PreviewPageRef, html: Data, added: @escaping @MainActor (PageWebView) -> Void) {
         guard page != self.page else { return }
-        close()
+        switch entrance {
+        case .fading, .atOnce: close()
+        case .overLast: leave()
+        }
         self.page = page
         let guardian = PageGuardian(html: html)
         self.guardian = guardian
@@ -222,7 +238,12 @@ private final class ShownPage {
             self.painting = Task { [weak self, weak web] in
                 await reader.painted()
                 guard !Task.isCancelled, let self, let web else { return }
-                Self.show(web, over: self.fadesIn ? 0.15 : 0)
+                switch self.entrance {
+                case .fading: Self.show(web, over: 0.15)
+                case .atOnce, .overLast: Self.show(web, over: 0)
+                }
+                self.isPainted = true
+                self.dropLast()
                 self.loaded(reader)
             }
         }
@@ -299,6 +320,12 @@ private final class ShownPage {
     }
 
     func close() {
+        leave()
+        dropLast()
+    }
+
+    /// Ends the page. While it's the one on screen it stays there as the last one, only to be seen.
+    private func leave() {
         if web != nil { loaded(nil) }
         pointer?.removeFromSuperview()
         pointer = nil
@@ -307,13 +334,33 @@ private final class ShownPage {
         painting?.cancel()
         painting = nil
         page = nil
-        if let web {
+        if let web, let guardian {
             web.focusChanged = { _ in }
-            web.stopLoading()
-            web.removeFromSuperview()
+            guardian.failed = { _ in }
+            guardian.finished = {}
+            if isPainted {
+                dropLast()
+                last = (web, guardian)
+                #if os(iOS)
+                    web.isUserInteractionEnabled = false
+                #endif
+            } else {
+                Self.remove(web)
+            }
         }
         web = nil
         guardian = nil
+        isPainted = false
+    }
+
+    private func dropLast() {
+        if let last { Self.remove(last.web) }
+        last = nil
+    }
+
+    private static func remove(_ web: PageWebView) {
+        web.stopLoading()
+        web.removeFromSuperview()
     }
 }
 

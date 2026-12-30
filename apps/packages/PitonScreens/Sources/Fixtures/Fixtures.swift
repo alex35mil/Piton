@@ -76,6 +76,14 @@ enum Fixtures {
         return data
     }
 
+    /// `mockups()` with two drafts; sent, the agent answers them with a third revision.
+    static func answeringMockups() -> FixtureData {
+        var data = mockups(comments: Mockups.drafts)
+        let next = mockups(comments: Mockups.draftsAnswered, revisions: 3)
+        data.answered = next.replies["previews.list"].map { .init(sessions: next.sessions, previews: $0) }
+        return data
+    }
+
     /// Everything a window shows: every session of `Session`, two chats, and answers for what the pickers and the explorer
     /// ask. `question` is the one the asking session waits with.
     static func app(question: JSON = Questions.command) -> FixtureData {
@@ -873,6 +881,16 @@ enum Fixtures {
             comment(1, on: 2, "Make this the filled button, it's what people come for.", edit, ["kind": "draft"]),
             comment(
                 2, on: 2, "Does this need to be here? The sidebar has a search already.", search, ["kind": "draft"]),
+        ]
+
+        /// The same, answered with the third revision.
+        static let draftsAnswered: JSON = [
+            comment(
+                1, on: 2, "Make this the filled button, it's what people come for.", edit, answer(3, "It's filled now.")
+            ),
+            comment(
+                2, on: 2, "Does this need to be here? The sidebar has a search already.", search,
+                answer(3, "Removed it.")),
         ]
 
         /// Sent on the first revision, answered with the second, and a new draft.

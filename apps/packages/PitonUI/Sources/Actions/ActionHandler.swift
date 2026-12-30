@@ -1392,6 +1392,13 @@ public final class ActionHandler {
         }
     }
 
+    /// What the session list says of the open panel's previews, while the user looks at its session; the panel reads them again
+    /// whenever this changes. Not while they're away: a revision it goes on to counts as seen on every device.
+    var previewsLookedAt: PreviewsMark? {
+        guard let session = reviewPanel?.panel.session, store.presence.session == session else { return nil }
+        return store.entry(session)?.previews
+    }
+
     /// The agent showed something in the selected session, or the user came back to it: what they haven't seen opens beside
     /// the conversation, which keeps the focus. Never over anything, nor in place of what an open panel shows.
     func newestMockupChanged(from old: NewestMockup?, to now: NewestMockup?) {
@@ -1456,14 +1463,14 @@ public final class ActionHandler {
         case .close:
             guard reviewPanelCovers else { return false }
             switch (heldAreas[nil], model.page) {
-            case (.comments, _), (.mockup, .loaded): return false
+            case (.comments, _), (.mockup, .loaded), (.mockup, .replacing): return false
             case (.mockup, .loading), (.mockup, .failed), (.sidebar, _), (.widgets, _), (.prompt, _), (nil, _):
                 return true
             }
         case .toggleFullWindow: return reviewPanelBeside != nil
         case .toggleFocus:
             switch model.page {
-            case .loaded: return true
+            case .loaded, .replacing: return true
             case .loading, .failed: return mockupFocused
             }
         case .selectNextVariant, .selectPreviousVariant, .selectNewerRevision, .selectOlderRevision,
@@ -1473,7 +1480,7 @@ public final class ActionHandler {
         case .comment:
             switch model.page {
             case .loaded: return true
-            case .loading, .failed: return model.commenting.isActive
+            case .loading, .replacing, .failed: return model.commenting.isActive
             }
         case .sendComments: return model.canSend
         case .selectNextComment, .selectPreviousComment, .toggleComments:

@@ -17,6 +17,8 @@ struct PreviewCommentingTests {
     /// The host's side: the comments it has, and what it was asked, in order.
     @MainActor private final class Host {
         var comments: [PreviewComment] = []
+        /// The preview's newest.
+        var revision = 1
         var asked: [String] = []
         var refuses = false
         /// A comment is on its way here.
@@ -34,10 +36,11 @@ struct PreviewCommentingTests {
         var preview: Preview {
             Preview(
                 id: 1, title: "Settings", seen: 0,
-                revisions: [
+                revisions: (1...revision).map { number in
                     PreviewRevision(
-                        number: 1, at: 1, variants: ["Cards", "List"].map { PreviewVariant(name: $0, content: .page) })
-                ],
+                        number: number, at: Int64(number),
+                        variants: ["Cards", "List"].map { PreviewVariant(name: $0, content: .page) })
+                },
                 comments: comments)
         }
 
@@ -120,7 +123,7 @@ struct PreviewCommentingTests {
         let heading = CommentEntry.ID.heading(.thisRevision)
         func rows() -> [CommentEntry.ID] {
             var panel = PreviewPanel(session: 7, .newest)
-            panel.loaded([host.preview])
+            panel.loaded([host.preview], commenting: false)
             return CommentEntry.list(panel.comments!, writing: writing, olderShown: false).map(\.id)
         }
         #expect(rows() == [heading, .writing])
@@ -143,13 +146,15 @@ struct PreviewCommentingTests {
                 target: save.target, text: "x", at: 1, state: state)
         }
         var panel = PreviewPanel(session: 7, .newest)
-        panel.loaded([
-            Preview(
-                id: 1, title: "Settings", seen: 0,
-                revisions: (1...3).map {
-                    PreviewRevision(number: $0, at: Int64($0), variants: [PreviewVariant(name: "A", content: .page)])
-                }, comments: [comment(1, .draft), comment(2, .answered(at: 2, revision: 2, text: "Did"))])
-        ])
+        panel.loaded(
+            [
+                Preview(
+                    id: 1, title: "Settings", seen: 0,
+                    revisions: (1...3).map {
+                        PreviewRevision(
+                            number: $0, at: Int64($0), variants: [PreviewVariant(name: "A", content: .page)])
+                    }, comments: [comment(1, .draft), comment(2, .answered(at: 2, revision: 2, text: "Did"))])
+            ], commenting: false)
         let writing = CommentWriting(
             PreviewCommentRef(preview: 1, number: 1), text: "x", host: Host().comment, changed: {}, thenChooses: false)
         func rows(_ olderShown: Bool = false) -> [CommentEntry.ID] {
@@ -264,6 +269,41 @@ struct PreviewCommentingTests {
         try await model.sendComments()
         #expect(host.asked == ["add Bigger", "send 1"])
         #expect(model.panel.comments?.drafts == 1, "and the list is the newest")
+    }
+
+    /// A revision that arrives while a comment is chosen, written, or saved leaves it alone; one that answers the comments is
+    /// shown.
+    @Test func aNewRevisionWaitsForTheComment() async throws {
+        let host = Host()
+        let model = try await model(host)
+        func arrives() async throws {
+            host.revision += 1
+            model.refresh()
+            for _ in 0..<200 where model.panel.shown?.preview.revisions.count != host.revision {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        model.commenting.toggle()
+        try await arrives()
+        #expect(model.commenting.phase == .choosing(nil) && model.panel.shown?.revision.number == 1)
+
+        let writing = new(host)
+        model.commenting.write(writing)
+        writing.text = "Bigger"
+        async let saved: Void = writing.save()
+        while !host.adding { await Task.yield() }
+        try await arrives()
+        try await saved
+        #expect(model.commenting.writing === writing && model.panel.shown?.revision.number == 1)
+        await model.commenting.leave()
+        try await arrives()
+        #expect(model.panel.shown?.revision.number == 1 && model.panel.comments?.drafts == 1, "it isn't sent")
+
+        try await model.sendComments()
+        #expect(model.panel.shown?.revision.number == 1, "what was offered stays so")
+        host.comments = []
+        try await arrives()
+        #expect(model.panel.shown?.revision.number == 5)
     }
 
     /// An emptied draft was withdrawn: neither Send nor a pick gives the agent its old text.

@@ -3135,7 +3135,13 @@ Piton window open. The Simulator runs in the session's sandbox, from pi's proces
   session's heading a button, with a dot until every preview's newest revision was opened on some device.
 - **It opens by itself** (`ActionHandler.newestMockupChanged`) when the user is looking at its session and the panel fits beside the
   conversation, with nothing over it; what came while they were away from the app opens as they're back, unless another device
-  opened it. The focus stays where it was. An open panel stays on the revision it shows and offers the newer one.
+  opened it. The focus stays where it was.
+- **An open panel goes on to a new revision** of the mockup it shows (`PreviewPanel.loaded`), on the variant of the same name: it usually
+  answers the comments just sent. The focus, the size, and the place stay, and where the focus is doesn't matter. It stays, and offers the
+  newer one, where that would interrupt the user: they're choosing a part or writing a comment, the shown revision has unsent comments,
+  or they went to an older revision themselves (`PreviewPanel.Following`). Once that ends nothing moves by itself: the next revision to
+  arrive does. It waits for the user to look at the session (`ActionHandler.previewsLookedAt`), since a shown revision counts as seen on every
+  device. The last page stays on screen until the new one is painted, unlike when the user switches: it would be under another's name.
 - **The panel** (`PreviewPanel` what it shows, `PreviewPanelView`) is the session's, beside the conversation or over the whole window. The
   window's root draws it (`RootView`), over the sidebar too, which never changes for it. It's one view in one place either way, so its
   page isn't loaded again.

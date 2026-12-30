@@ -18,7 +18,7 @@ private func ref(_ preview: PreviewID, _ revision: Int) -> PreviewRevisionRef {
 
 private func panel(_ wanted: PreviewPanel.Wanted, _ previews: [Preview] = [settings, login]) -> PreviewPanel {
     var panel = PreviewPanel(session: 7, wanted)
-    panel.loaded(previews)
+    panel.loaded(previews, commenting: false)
     return panel
 }
 
@@ -36,19 +36,85 @@ private func at(_ preview: PreviewID, _ revision: Int, _ variant: Int) -> Previe
     #expect(panel(.newest, []).state == .gone)
 }
 
-@Test func aNewerRevisionIsOfferedNotShown() {
-    var shown = panel(.newest, [Preview(id: 1, title: "S", seen: 0, revisions: [settings.revisions[0]])])
-    #expect(shown.newer == nil)
+/// The settings page as of its revision `last`, with a draft on revision `draft`.
+private func settingsPage(upTo last: Int, draft: Int? = nil) -> Preview {
+    let third = revision(3, at: 40, "Table", "Cards")
+    return Preview(
+        id: 1, title: "Settings page", seen: 0, revisions: Array((settings.revisions + [third]).prefix(last)),
+        comments: draft.map {
+            [
+                PreviewComment(
+                    number: 1, revision: $0, variant: 0, size: CommentedSize(name: .panel, width: 1, height: 1),
+                    target: .position(on: .page, x: 0, y: 0), text: "Bigger", at: 1, state: .draft)
+            ]
+        } ?? [])
+}
+
+@Test func aNewRevisionIsShownAsItArrives() {
+    var shown = panel(.newest, [settingsPage(upTo: 1)])
+    shown.size = .mobile
+    shown.place = .wholeWindow
     shown.make(.variant(1))
-    shown.loaded([settings, login])
-    #expect(page(shown) == at(1, 1, 1), "what the user looks at stays")
-    #expect(shown.newer?.number == 2)
-    // The same variant, by its name, in its new place.
-    shown.show(revision: 2)
-    #expect(page(shown) == at(1, 2, 0) && shown.newer == nil)
+    shown.loaded([settingsPage(upTo: 2), login], commenting: false)
+    #expect(page(shown) == at(1, 2, 0) && shown.newer == nil, "List, by its name, in its new place")
+    #expect(shown.size == .mobile && shown.place == .wholeWindow)
+    shown.loaded([settingsPage(upTo: 3), login], commenting: false)
+    #expect(page(shown) == at(1, 3, 0), "the first, without a List")
+    // Another preview's changes nothing.
+    let two = Preview(id: 2, title: "Login", seen: 0, revisions: login.revisions + [revision(2, at: 50, "Plain")])
+    shown.loaded([settingsPage(upTo: 3), two], commenting: false)
+    #expect(page(shown) == at(1, 3, 0))
     // Its preview went with something else's deletion.
-    shown.loaded([login])
+    shown.loaded([login], commenting: false)
     #expect(shown.state == .gone)
+}
+
+/// A comment being made, or a draft on the shown revision, keeps it; once that ends, only the next revision to arrive is shown.
+@Test func aNewRevisionDoesntInterruptCommenting() {
+    for (commenting, draft) in [(true, nil), (false, 1), (true, 1)] {
+        var shown = panel(.newest, [settingsPage(upTo: 1, draft: draft)])
+        shown.loaded([settingsPage(upTo: 2, draft: draft)], commenting: commenting)
+        #expect(page(shown) == at(1, 1, 0) && shown.newer?.number == 2, "offered")
+        shown.make(.variant(1))
+        shown.loaded([settingsPage(upTo: 2)], commenting: false)
+        #expect(page(shown) == at(1, 1, 1) && shown.newer?.number == 2, "nothing moves by itself")
+        shown.loaded([settingsPage(upTo: 3)], commenting: false)
+        #expect(page(shown) == at(1, 3, 0))
+    }
+    // One on an earlier revision isn't about what's shown.
+    var shown = panel(.newest, [settingsPage(upTo: 2, draft: 1)])
+    shown.loaded([settingsPage(upTo: 3, draft: 1)], commenting: false)
+    #expect(page(shown) == at(1, 3, 0))
+}
+
+@Test func anOlderRevisionTheUserWentToStays() {
+    var shown = panel(.newest, [settingsPage(upTo: 2)])
+    shown.make(.revision(-1))
+    shown.make(.variant(1))
+    shown.loaded([settingsPage(upTo: 3)], commenting: false)
+    #expect(page(shown)?.revision == ref(1, 1) && shown.newer?.number == 3)
+    // Back on the newest, it follows again; on one between, it doesn't.
+    shown = panel(.newest, [settingsPage(upTo: 2)])
+    shown.make(.revision(-1))
+    shown.make(.revision(1))
+    shown.loaded([settingsPage(upTo: 3)], commenting: false)
+    #expect(page(shown)?.revision == ref(1, 3))
+}
+
+/// The list a card is opened from may be from before the panel was out of sight.
+@Test func aRevisionOpenedFromAnOldListStays() {
+    var shown = panel(.newest, [settingsPage(upTo: 2)])
+    shown.open(.revision(ref(1, 2)))
+    shown.loaded([settingsPage(upTo: 3)], commenting: false)
+    #expect(page(shown) == at(1, 2, 0) && shown.newer?.number == 3)
+    shown.show(revision: 3)
+    #expect(shown.state == .showing(shown.shown!, .newest))
+    // It was the newest.
+    shown = panel(.newest, [settingsPage(upTo: 2)])
+    shown.open(.revision(ref(1, 2)))
+    shown.loaded([settingsPage(upTo: 2)], commenting: false)
+    shown.loaded([settingsPage(upTo: 3)], commenting: false)
+    #expect(page(shown)?.revision == ref(1, 3))
 }
 
 @Test func movesStayAmongWhatThereIs() {
@@ -70,7 +136,7 @@ private func at(_ preview: PreviewID, _ revision: Int, _ variant: Int) -> Previe
     var panel = PreviewPanel(session: 7, .revision(ref(2, 1)))
     panel.failed("no host")
     #expect(panel.state == .failed(.revision(ref(2, 1)), "no host"))
-    panel.loaded([settings, login])
+    panel.loaded([settings, login], commenting: false)
     #expect(page(panel) == at(2, 1, 0), "what it was opened on, once it's here")
     panel.failed("no host")
     #expect(page(panel) == at(2, 1, 0))
