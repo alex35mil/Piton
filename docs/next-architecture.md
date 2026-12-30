@@ -34,6 +34,7 @@ flowchart LR
 - **Document:** a plan, notes, result, or report of an item.
 - **Checkout:** a folder with a project's code on one machine: the source, or a worker.
 - **Session:** an agent's work in a checkout. **Conversation:** one file pi writes for it.
+- **Subagent:** an agent that works for one session and reports back to it, such as a reviewer.
 - **Machine:** the host or a runner.
 - **Account:** a login to one service, on one machine, for one scope.
 - **Tracker item:** an issue on GitHub or Linear. It's an item's other copy, or an issue Piton only knows about.
@@ -59,6 +60,10 @@ erDiagram
   ATTEMPT ||--o{ CHECKOUT : "uses"
   CHECKOUT ||--o{ SESSION : "runs"
   SESSION ||--o{ CONVERSATION : "writes"
+  SESSION ||--o{ SUBAGENT : "uses"
+  ATTEMPT ||--o{ REVIEW_ROUND : "is reviewed in"
+  REVIEW_ROUND ||--o{ REVIEW_REPORT : "has"
+  SUBAGENT |o--o| REVIEW_REPORT : "writes"
 ```
 
 ### Identity
@@ -213,6 +218,19 @@ On the converted data, with 633 items, a board query took 2 ms and a search 0.2 
 
 The apps still hold no logic. What's in the inbox, what an item is called, and what a conflict offers are the host's.
 
+## Subagents and reviewers
+
+An agent can hand work to another agent in two ways:
+
+- **A subagent** works for one session, on the same machine, in the same checkout and scope, with the logins the project resolves to. The user sees it inside its session, not in the sidebar. It ends with its answer.
+- **A session** an agent starts, such as an Epic's Task, is work of its own, with its own chat and usually its own worker.
+
+A subagent records what it's for, its model and thinking level, its state, and its conversation when that's kept. A reviewer is one kind. Another kind needs no new table.
+
+**Several reviewers:** a saved reviewer choice becomes a list, wherever it's kept: with a session, a chat, and a new session's draft. In configuration files, `reviewer` takes one name, as now, or a list, so nobody has to change theirs.
+
+A review round lists its reviewers from its start, each with its model. Each one's report is empty until it finishes, so a reviewer that failed is seen. How the reports combine is left to the feature. The proposal is that any blocking finding blocks the round, and the agent merges duplicates.
+
 ## Scopes
 
 ### Defining one
@@ -294,7 +312,7 @@ This changes the rule that Piton never touches pi's agent directory. It becomes:
 
 Recorded from the start:
 
-- **Usage, for each run and model:** the session, item, attempt, stage, machine, account name, model, thinking level, tokens, cost, times, and whether it was the main agent or a reviewer.
+- **Usage, for each run and model:** the session, item, attempt, stage, machine, account name, model, thinking level, tokens, cost, times, and whether it was the main agent or which subagent.
 - **Stages:** each change, when, and whether the user, an agent, or the tracker made it.
 
 Neither holds any message text.
@@ -351,6 +369,9 @@ It ran on a copy of the real database, the real work folders, and this repositor
 
 - No reference was broken, and a second run gave the same result.
 - The first try missed 249 documents of subtasks and parts. That's why a document and a review can belong to a delivery.
+- Older work folders name 149 more merged pull requests that the database never had. The conversion reads each folder's own files for the branch, pull request, and parts, and GitHub for the merge. A part whose pull request is named nowhere is settled by hand first. In this copy that was one, which merged after the copy was made.
+- Every review report on disk converts, with the model that wrote it, as a round with one reviewer.
+- The last two points, and reviewers as a list, came after the full rehearsal. They were checked on an empty old database with a few made-up rows and the real work folders. The full rehearsal wasn't repeated.
 - 35 finished Tasks were still open in Piton's old record. They follow GitHub.
 - Two sessions were about another repository, which wasn't read. They're kept, with no item. The real conversion reads every connected repository.
 - Pull request state changes aren't kept, only their current state. The chats' search index isn't either: it's rebuilt from the conversations.
@@ -428,7 +449,8 @@ Three ideas have room and no tables: **releases** group merges, **reports** of w
 - #172 becomes a check before an item is shared.
 - #59 is covered by the inbox.
 - #275 and #547 shrink with setup.
-- #715 is mostly the usage record.
+- #39 becomes the list of reviewers.
+- #715 is mostly the usage record, which names each subagent.
 - #85 stays, for the logs left as files.
 - #714 and #829 stay, in the forge's part.
 - #913 is only for hosts that share nothing.
@@ -443,6 +465,7 @@ The user's, unless marked as proposed:
 
 - **Piton holds all work,** and the tracker is a copy, because GitHub and Linear are slow to work in and agents spend steps on them.
 - **One host.** Several databases could start the same Task twice.
+- **Reviewers are a list,** and one report per round would have had to change for it.
 - **Attempts are in the model now,** because adding them later moves branches, sessions, and pull requests.
 - **What comes in and what's shared are per project,** because a team's tracker isn't the user's list.
 - **Text conflicts ask, and small fields don't.**

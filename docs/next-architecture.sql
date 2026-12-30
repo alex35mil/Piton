@@ -171,16 +171,23 @@ CREATE TABLE document_revisions (
   PRIMARY KEY (document, number)
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE reviews (             -- a review round's outcome
+CREATE TABLE review_rounds (       -- one review of an attempt, by one or more reviewers
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   attempt INTEGER NOT NULL REFERENCES attempts (id) ON DELETE CASCADE,
   delivery INTEGER REFERENCES deliveries (id) ON DELETE CASCADE,   -- a part's own rounds
   phase TEXT NOT NULL,
-  round INTEGER NOT NULL,
-  report TEXT NOT NULL,                                  -- its findings and signoff, JSON
+  number INTEGER NOT NULL,
   at INTEGER NOT NULL
 ) STRICT;
-CREATE UNIQUE INDEX review_rounds ON reviews (attempt, ifnull(delivery, 0), phase, round);
+CREATE UNIQUE INDEX review_round_numbers ON review_rounds (attempt, ifnull(delivery, 0), phase, number);
+CREATE TABLE review_reports (      -- a reviewer in a round, from the round's start, and what it found
+  round INTEGER NOT NULL REFERENCES review_rounds (id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,                             -- the reviewer's place in the user's list
+  reviewer TEXT NOT NULL,                                -- its model, as shown; stays once the subagent is gone
+  subagent INTEGER UNIQUE REFERENCES subagents (id) ON DELETE SET NULL,
+  report TEXT,                                           -- its findings and signoff, JSON; none while it runs, or when it failed
+  PRIMARY KEY (round, position)
+) STRICT;
 
 CREATE TABLE comments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -331,7 +338,8 @@ CREATE TABLE sessions (
   started_by TEXT NOT NULL CHECK (started_by IN ('user', 'chat', 'session')),
   started_by_chat INTEGER REFERENCES chats (id) ON DELETE SET NULL,
   started_by_session INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
-  model TEXT, reviewer TEXT NOT NULL, gates TEXT NOT NULL,
+  model TEXT, gates TEXT NOT NULL,
+  reviewers TEXT NOT NULL,                               -- the reviewers its reviews use, in order, JSON
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   message_at INTEGER,
@@ -340,10 +348,24 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_item ON sessions (item);
 CREATE INDEX sessions_checkout ON sessions (checkout);
 
+CREATE TABLE subagents (           -- an agent that works for one session, where that session runs, and reports back to it
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                                    -- what it's for: review, and whatever comes later
+  name TEXT,
+  provider TEXT NOT NULL, model TEXT NOT NULL, thinking TEXT,
+  state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed', 'stopped')),
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  CHECK ((state = 'running') = (ended_at IS NULL))
+) STRICT;
+CREATE INDEX subagents_session ON subagents (session);
+
 CREATE TABLE conversations (       -- one pi file; a chat has a chain of them
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session INTEGER REFERENCES sessions (id) ON DELETE CASCADE,
   chat INTEGER REFERENCES chats (id) ON DELETE CASCADE,
+  subagent INTEGER REFERENCES subagents (id) ON DELETE CASCADE,   -- a subagent's own, when it's kept
   position INTEGER NOT NULL,                             -- in the chat, else in the session
   machine INTEGER NOT NULL REFERENCES machines (id),     -- where pi writes it
   path TEXT NOT NULL,                                    -- there
@@ -353,7 +375,7 @@ CREATE TABLE conversations (       -- one pi file; a chat has a chain of them
   message_at INTEGER,
   ended_at INTEGER,
   UNIQUE (machine, path),
-  CHECK (session IS NOT NULL OR chat IS NOT NULL)
+  CHECK ((subagent IS NOT NULL) = (session IS NULL AND chat IS NULL))
 ) STRICT;
 CREATE INDEX conversations_session ON conversations (session);
 CREATE INDEX conversations_chat ON conversations (chat, position);
@@ -420,11 +442,13 @@ CREATE TABLE runs (                -- what a run used; one row for each model in
   stage TEXT,
   machine INTEGER NOT NULL REFERENCES machines (id),
   account TEXT,                                          -- the login's name, so it reads the same once the account is gone
-  role TEXT NOT NULL CHECK (role IN ('main', 'reviewer')),
+  subagent INTEGER REFERENCES subagents (id) ON DELETE SET NULL,
+  subagent_kind TEXT,                                    -- none: the session's main agent
   provider TEXT NOT NULL, model TEXT NOT NULL, thinking TEXT,
   started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
-  cost REAL                                              -- US dollars, as pi reports it; none: unknown
+  cost REAL,                                             -- US dollars, as pi reports it; none: unknown
+  CHECK (subagent IS NULL OR subagent_kind IS NOT NULL)
 ) STRICT;
 CREATE INDEX runs_item ON runs (item);
 CREATE TABLE stage_changes (
