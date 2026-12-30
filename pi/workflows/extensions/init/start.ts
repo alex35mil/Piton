@@ -167,7 +167,7 @@ export interface StartFacts {
 
 /** What follows a start: the board and blockers, then the branch, which the start already created. */
 const then = (branch: string) =>
-    `Run next in order, in one script, recording the add_project_item with record_resource_ids when it's there. On read_blockers blocked, name each open blocker and ask whether to continue anyway. Then report the start in one line and run \`git switch ${branch}\` before implementation: start_task created the branch.`
+    `Run next in order, in one script, recording the add_project_item with record_resource_ids when it's there. On read_blockers blocked, name each open blocker and ask whether to continue anyway; when the user says so, call waive_blockers. Then report the start in one line and run \`git switch ${branch}\` before implementation: start_task created the branch.`
 
 export async function startTask(cwd: string, input: StartTaskInput, tools: McpToolCatalog): Promise<StartTask> {
     const root = project.resolveRootDir(cwd)

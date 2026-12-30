@@ -427,7 +427,18 @@ impl Daemon {
         let read_now = match cached {
             Some(_) => false,
             None => {
-                let read = self.read_live(&local.workspace, &items, &pulls).await;
+                let mut read = self.read_live(&local.workspace, &items, &pulls).await;
+                if let Some(item) = local
+                    .current
+                    .as_ref()
+                    .filter(|item| read.live.missing.contains(&item.id))
+                {
+                    read.last.problems.push(Problem {
+                        role: crate::tracker::ListedRole::Tracker,
+                        during: During::Read,
+                        message: format!("{} isn't there any more, or can't be seen", item.id),
+                    });
+                }
                 let current = lock(&self.context_reads)
                     .sessions
                     .get(&key)
@@ -524,7 +535,7 @@ impl Daemon {
                 base,
                 diff,
                 names,
-                stage: daemon.session_stage(key),
+                session_work: daemon.session_work(key),
             }
         })
         .await
@@ -692,7 +703,7 @@ struct Local {
     base: Option<String>,
     diff: Option<crate::project::diff::Diff>,
     names: Option<Names>,
-    stage: Option<crate::relations::stage::Stage>,
+    session_work: Option<crate::relations::SessionWork>,
 }
 
 impl Local {
@@ -771,7 +782,7 @@ impl Local {
         };
         Facts {
             work,
-            stage: self.stage,
+            session_work: self.session_work,
             // Nothing would ship: no Diff widget.
             diff: self.diff.filter(|d| d.files > 0),
             checked_at,
@@ -851,6 +862,7 @@ fn current_item(
             // The session's to know: it follows whether the agent runs (`session/context.rs`).
             stage: None,
         },
+        blocked_by: record.blocked_by,
         plan: record.plan,
         pull_request: inline,
         children: record
@@ -930,6 +942,7 @@ fn local_rows(
             status: None,
             stage: None,
         },
+        blocked_by: work.blocked_by,
         plan: None,
         pull_request: inline,
         children: Vec::new(),
@@ -1156,7 +1169,7 @@ mod tests {
             base: Some("main".into()),
             diff: None,
             names: Some(crate::tracker::live::tests::names()),
-            stage: None,
+            session_work: None,
         }
     }
 
@@ -1173,6 +1186,11 @@ mod tests {
                 lifecycle: Lifecycle::InReview,
             }),
             unpublished: Some("no board".into()),
+            blocked_by: vec![crate::relations::BlockedBy {
+                reference: Some("#2".into()),
+                title: "Item 2".into(),
+                url: None,
+            }],
             plan: Some("https://plan".into()),
             pull_requests: vec![pull(563, PullState::Open)],
             children: vec![
@@ -1211,6 +1229,7 @@ mod tests {
             Some("https://github.com/me/app/issues/514")
         );
         assert_eq!(current.plan.as_deref(), Some("https://plan"));
+        assert_eq!(current.blocked_by.len(), 1);
         let inline = current.pull_request.unwrap();
         assert_eq!(
             (inline.state, inline.checks),
@@ -1487,6 +1506,7 @@ mod tests {
         let record = WorkRecord {
             status: None,
             unpublished: None,
+            blocked_by: Vec::new(),
             plan: None,
             pull_requests: vec![own],
             children: vec![

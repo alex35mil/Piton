@@ -242,6 +242,8 @@ pub enum Sender {
     },
     /// The merge queue, about the turn of the recipient itself.
     MergeQueue,
+    /// Piton, about the recipient's own work.
+    Piton,
 }
 
 impl Sender {
@@ -250,7 +252,7 @@ impl Sender {
         match self {
             Sender::Agent { chat: Some(chat), .. } => Some(Recipient::Chat { chat: *chat }),
             Sender::Agent { session, chat: None } => Some(Recipient::Session { session: *session }),
-            Sender::Daemon { .. } | Sender::MergeQueue => None,
+            Sender::Daemon { .. } | Sender::MergeQueue | Sender::Piton => None,
         }
     }
 }
@@ -269,6 +271,8 @@ pub enum MessageKind {
     Notice { event: events::ChildEvent },
     /// It's the recipient's turn to merge (`crate::merge_queue`).
     MergeTurn,
+    /// Nothing blocks the recipient's work any more (`crate::relations::blocker`).
+    Unblocked,
 }
 
 /// Where a message is in its delivery. Changes only through [`Delivery::after`].
@@ -498,7 +502,7 @@ impl ShownMessage {
                 MessageKind::Message => ShownKind::Message,
                 MessageKind::Question => ShownKind::Question,
                 MessageKind::Reply { to } => ShownKind::Reply { to: *to },
-                MessageKind::Notice { .. } | MessageKind::MergeTurn => ShownKind::Notice,
+                MessageKind::Notice { .. } | MessageKind::MergeTurn | MessageKind::Unblocked => ShownKind::Notice,
             },
             from: match &message.sender {
                 Sender::Agent { session, chat } => From {
@@ -511,7 +515,7 @@ impl ShownMessage {
                     session: Some(*about),
                     chat: None,
                 },
-                Sender::MergeQueue => From {
+                Sender::MergeQueue | Sender::Piton => From {
                     name: message.from.clone(),
                     session: None,
                     chat: None,
@@ -576,8 +580,10 @@ impl Batch {
                 Moment::BetweenTurns | Moment::RunEnd,
                 MessageKind::Message | MessageKind::Question | MessageKind::Reply { .. },
             )
-            | (Moment::RunEnd, MessageKind::Notice { .. } | MessageKind::MergeTurn) => true,
-            (Moment::BetweenTurns, MessageKind::Notice { .. } | MessageKind::MergeTurn) => false,
+            | (Moment::RunEnd, MessageKind::Notice { .. } | MessageKind::MergeTurn | MessageKind::Unblocked) => true,
+            (Moment::BetweenTurns, MessageKind::Notice { .. } | MessageKind::MergeTurn | MessageKind::Unblocked) => {
+                false
+            }
         });
         if !goes {
             return None;

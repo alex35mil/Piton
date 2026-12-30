@@ -26,6 +26,7 @@ allowed-tools:
     - "read_blockers"
     - "read_blocked_items"
     - "add_blocker"
+    - "waive_blockers"
     - "remove_blocker"
     - "render_provider_body"
     - "prepare_tracker_publication"

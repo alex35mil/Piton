@@ -38,11 +38,16 @@ struct PitonFillRow: Layout {
 struct PitonFlow: Layout {
     var spacing: CGFloat
     var lineSpacing: CGFloat
+    /// The last view takes what's left of its line, when that's at least this much, else a line of its own: a field after
+    /// its tags. Nil: it's as the others.
+    var lastFills: CGFloat?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let lines = lines(width: proposal.width ?? .infinity, subviews: subviews)
         let width = lines.map(\.width).max() ?? 0
         let height = lines.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(lines.count - 1, 0))
+        // One whose last view fills takes all the width there is.
+        if lastFills != nil, let offered = proposal.width { return CGSize(width: offered, height: height) }
         return CGSize(width: width, height: height)
     }
 
@@ -76,7 +81,11 @@ struct PitonFlow: Layout {
         var lines: [Line] = []
         var line = Line()
         for index in subviews.indices {
-            let ideal = subviews[index].sizeThatFits(.unspecified)
+            var ideal = subviews[index].sizeThatFits(.unspecified)
+            if let least = lastFills, index == subviews.indices.last {
+                let left = line.items.isEmpty ? width : width - line.width - spacing
+                ideal.width = width.isFinite ? (left >= least ? left : width) : least
+            }
             let size =
                 ideal.width > width
                 ? subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal

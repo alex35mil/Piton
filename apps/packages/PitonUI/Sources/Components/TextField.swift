@@ -207,7 +207,7 @@ private struct DrawnPlaceholder: ViewModifier {
 }
 
 extension View {
-    fileprivate func drawnPlaceholder(_ placeholder: String, shown: Bool, lines: Int = 1) -> some View {
+    func drawnPlaceholder(_ placeholder: String, shown: Bool, lines: Int = 1) -> some View {
         modifier(DrawnPlaceholder(placeholder: placeholder, shown: shown, lines: lines))
     }
 

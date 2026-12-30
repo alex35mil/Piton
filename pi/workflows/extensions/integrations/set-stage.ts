@@ -56,7 +56,7 @@ export async function setStage(
             await tellFinished(status.entity)
             return moved(
                 kept,
-                [...closeIssue(status, roles, "completed", tools), ...unblocked(status, roles)],
+                [...closeIssue(status, roles, "completed", tools), ...unblocked(status, roles, directory)],
                 "Run next, then list the unblocked items in your report.",
             )
         }
@@ -109,8 +109,8 @@ function shippedRefusal(status: EntityStatus, roles: IntegrationRoles): string |
 }
 
 /** What finishing the entity unblocked, when it has tracker relations. */
-function unblocked(status: EntityStatus, roles: IntegrationRoles): Step[] {
-    const step = blockerStep("finish", roles.tracker.state === "on" ? status.tracker : "trackerOff")
+function unblocked(status: EntityStatus, roles: IntegrationRoles, directory: string): Step[] {
+    const step = blockerStep("finish", roles.tracker.state === "on" ? status.tracker : "trackerOff", directory)
     switch (step.state) {
         case "none":
             return []

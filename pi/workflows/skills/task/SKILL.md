@@ -28,6 +28,7 @@ allowed-tools:
     - "read_blockers"
     - "read_blocked_items"
     - "add_blocker"
+    - "waive_blockers"
     - "remove_blocker"
     - "inspect_task_design"
     - "record_task_design"

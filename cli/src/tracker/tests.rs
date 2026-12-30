@@ -1419,6 +1419,7 @@ async fn the_live_read_keeps_the_items_a_partial_answer_has() {
         .await
         .unwrap();
     let statuses: Vec<_> = states
+        .states
         .iter()
         .map(|(id, s)| (id.to_string(), s.status.clone()))
         .collect();
@@ -1444,27 +1445,25 @@ async fn the_live_read_keeps_the_items_a_partial_answer_has() {
         );
     }
 
-    // The current item missing fails the read.
-    let first = live::item_states(&client(&url, "http://unused"), &github, &ids[1..2]).await;
-    assert!(matches!(first, Err(TrackerError::NotFound(_))), "{first:?}");
+    assert_eq!(states.missing, ids[1..2]);
 
     // Linear nulls the whole answer for a missing issue: asked again without it.
     let (url, seen) = graphql_server(|_, body| {
         let query = body["query"].as_str().unwrap_or("");
-        match query.contains("i1:") {
+        match query.contains("i0:") {
             true => (
                 200,
-                json!({"data": null, "errors": [{"path": ["i1"], "message": "Entity not found: Issue"}]}),
+                json!({"data": null, "errors": [{"path": ["i0"], "message": "Entity not found: Issue"}]}),
             ),
             false => (
                 200,
-                json!({"data": {"i0": {"url": "https://l", "state": {"name": "In Review"}}}}),
+                json!({"data": {"i1": {"url": "https://l", "state": {"name": "Shipped", "type": "completed"}}}}),
             ),
         }
     })
     .await;
     let linear = TrackerProvider::Linear(Box::new(linear_config()));
-    let ids: Vec<TrackerItemId> = ["linear:issue:a", "linear:issue:gone"]
+    let ids: Vec<TrackerItemId> = ["linear:issue:gone", "linear:issue:a"]
         .iter()
         .map(|id| id.parse().unwrap())
         .collect();
@@ -1473,11 +1472,16 @@ async fn the_live_read_keeps_the_items_a_partial_answer_has() {
         .unwrap();
     assert_eq!(
         states
+            .states
             .iter()
             .map(|(id, s)| (id.to_string(), s.status.clone()))
             .collect::<Vec<_>>(),
-        [("linear:issue:a".to_string(), lifecycle(Lifecycle::InReview))]
+        [(
+            "linear:issue:a".to_string(),
+            Some(TrackerItemStatus::Unmapped { name: "Shipped".into() })
+        )]
     );
+    assert!(states.states[0].1.closed, "the first one missing leaves the rest");
     assert_eq!(
         seen.lock().unwrap().len(),
         2,

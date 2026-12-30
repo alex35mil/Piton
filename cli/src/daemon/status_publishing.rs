@@ -49,7 +49,7 @@ impl Owed {
 }
 
 impl Daemon {
-    /// Something in `source` may have moved a Status: its parents are told, and what's new is written.
+    /// Something in `source` may have moved a Status: its parents are told, work it blocked is, and what's new is written.
     pub(super) fn statuses_moved(self: &Arc<Self>, source: &Path) {
         let moved = lock(&self.state).take_moved_statuses(source);
         match moved {
@@ -60,6 +60,7 @@ impl Daemon {
             }
             Err(e) => crate::log!("{}: can't read the Statuses that moved: {e}", source.display()),
         }
+        self.blockers_moved(source, &[]);
         self.publish_statuses(source, Owed::New);
     }
 

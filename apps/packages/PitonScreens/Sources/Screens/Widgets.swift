@@ -141,6 +141,24 @@ private func tracked(_ stage: JSON, status: JSON) -> JSON {
 let widgetScreens: [Screen] = [
     work("tracked", "A Task in review", tracked("ready", status: "In Review")),
     work(
+        "blocked", "A Task that waits for an issue and a local Task",
+        [
+            "current": [
+                "item": [
+                    "reference": "#514", "title": "Add a context panel",
+                    "url": "https://github.com/me/app/issues/514", "status": "In Progress", "stage": "blocked",
+                ],
+                "blocked_by": [
+                    [
+                        "reference": "#500", "title": "Keep the relations between every kind of work",
+                        "url": "https://github.com/me/app/issues/500",
+                    ],
+                    ["title": "Tidy up the importer"],
+                ],
+            ],
+            "branch": ["kind": "working", "name": "514-context", "target": "main"],
+        ]),
+    work(
         "local", "A local Task: no reference, link, or Status",
         [
             "current": ["item": ["title": "Tidy up the importer", "stage": "implementing"]],

@@ -3,7 +3,7 @@ import SwiftUI
 /// The Work widget's marks share a 20-unit grid and round, 1.5-unit strokes. Scale the ink with the
 /// grid so the stroke weight stays proportional to the row's type size.
 enum WorkSymbol: Shape {
-    case current, stage, plan, pullRequest, branch, tasks, history
+    case current, stage, blocked, plan, pullRequest, branch, tasks, history
 
     func path(in rect: CGRect) -> Path {
         let scale = min(rect.width, rect.height) / 20
@@ -44,6 +44,10 @@ enum WorkSymbol: Shape {
                 center: CGPoint(x: 10, y: 10), radius: 8, startAngle: .degrees(-90), endAngle: .degrees(90),
                 clockwise: true)
             fill.closeSubpath()
+        case .blocked:
+            lines.addEllipse(in: circle(10, 10, 8))
+            lines.move(to: CGPoint(x: 4.35, y: 4.35))
+            lines.addLine(to: CGPoint(x: 15.65, y: 15.65))
         case .plan:
             list(from: 7)
             for y: CGFloat in [5, 10, 15] {

@@ -52,11 +52,12 @@ The tracker object comes first; the local entity is named from it. `start_task` 
 
 ## Blocked-by relations
 
-Any work item can be blocked by others. The relation lives on the tracker; a blocked item keeps its lifecycle.
+Any work item can be blocked by others. The tracker holds the relation; Piton holds one with a local Task, and shows started work that waits as Blocked while its agent is stopped. The work keeps its stage.
 
 - An open blocker is one that isn't Done or Canceled, read fresh. The blocker tools decide this; never judge it from a title or an old read.
 - **Recording:** when work needs other work first, call `add_blocker` on the blocked item and report it in one line.
-- **Start and resume:** `initialize_integration` and `resume_integration` return a `blockers` step. When `read_blockers` returns `blocked`, name each open blocker and ask whether to continue anyway; the answer holds for this run only.
+- **Start and resume:** `initialize_integration` and `resume_integration` return a `blockers` step. When `read_blockers` returns `blocked`, name each open blocker and ask whether to continue anyway. When the user says so, call `waive_blockers`: it holds until a new blocker is added, and `waived` needs no question.
+- **Waiting:** when the user doesn't want to continue, stop, and don't check again: a message from Piton wakes you once nothing blocks the work. Then read its blockers and go on. It approves nothing.
 - **Unblocking:** shipping, and completing a parent, return a `read_blocked_items` step after Done: list the `unblocked` items in the report.
 - **Removing:** call `remove_blocker` only when the user asks. A parent's own Task relations follow its accepted graph ([Task issue processing](../plan-tasks.md#task-issue-processing)). When other work is canceled, list what it blocks with `read_blocked_items` and remove those relations only if the user confirms.
 - **Linear:** issues relate only to issues and Projects only to Projects.

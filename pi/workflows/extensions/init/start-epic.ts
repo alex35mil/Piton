@@ -138,7 +138,7 @@ export type StartEpic =
       }
 
 const THEN =
-    "Run next in order, in one script, recording the add_project_item with record_resource_ids when it's there. On read_blockers blocked, name each open blocker and ask whether to continue anyway. Then report the start in one line and plan the Epic."
+    "Run next in order, in one script, recording the add_project_item with record_resource_ids when it's there. On read_blockers blocked, name each open blocker and ask whether to continue anyway; when the user says so, call waive_blockers. Then report the start in one line and plan the Epic."
 
 /** What a converted Epic's reply says after the usual start. */
 const CONVERTED =

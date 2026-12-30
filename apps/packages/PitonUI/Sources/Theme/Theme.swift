@@ -308,7 +308,8 @@ extension EnvironmentValues {
 
 extension StatusLabels {
     /// The word a session shows for how it's doing: its work's stage where it would say Working or Idle, which its color
-    /// still tells apart. What needs the user, and a session that doesn't run, keep their own word.
+    /// still tells apart. What needs the user, and a session that doesn't run, keep their own word; one whose work waits
+    /// for other work says so in place of Stopped, since that's why nothing happens.
     func word(_ session: SessionEntry) -> String {
         switch session.state {
         case .live(let live):
@@ -316,7 +317,12 @@ extension StatusLabels {
             case .working, .idle: session.stage.map(word) ?? word(live.status)
             case .needsInput, .stopping: word(live.status)
             }
-        case .creating, .failed, .stopped, .deleting, .deleteFailed, .clearFailed: word(session.state)
+        case .stopped:
+            switch session.stage {
+            case .blocked: blocked
+            case .starting, .planning, .implementing, .ready, .shipped, nil: stopped
+            }
+        case .creating, .failed, .deleting, .deleteFailed, .clearFailed: word(session.state)
         }
     }
 

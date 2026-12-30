@@ -399,7 +399,7 @@ defaults:
   `toggle_review_panel` (⌘R: the Review Panel on the newest mockup the shown session's agent made, or on what it showed when a window too narrow put it away; or closed),
   `open_command_palette` (⌘P),
   `switch_session` (⌘T: with the floating panel open, it switches what the panel shows), `search_sessions` (⇧⌘F: the messages of every session and chat, running or not, in every
-  project, in a view over the window), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
+  project, in a view over the window), `filter_sidebar` (⌥⌘F: the field over the session list, see "Filtering the sidebar"), `clear_sidebar_filter` (no key), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
   (⇧⌘G, but in a prompt box, where it opens the gates unless matches are marked), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
   them), `select_next_session`, `select_previous_session`, `scroll_sidebar_up` and
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓), and on the Mac and the iPad `focus_left`, `focus_right`,
@@ -809,16 +809,48 @@ monitoring = false                              # removed
 deleted you're told what you flagged, also when an agent deletes it and `delete_worker = "allow"` would answer; `piton worker
 delete` refuses without `--force`. Archived, it's in the project's History with its flag.
 
+### Filtering the sidebar
+
+Type in the field over the session list (⌥⌘F) to keep only what matches: titles, projects, workers, issue numbers, flags and their
+notes, and the names of Epics. What was said in conversations is Search Sessions (⇧⌘F).
+
+**Filters.** Type the name of one, such as `proj`, and its values are listed with how many sessions each would show; `proj bil` narrows
+them. Or press the funnel for all of them.
+
+| Filter | Values |
+| --- | --- |
+| Project | your projects |
+| Agent (`status` finds it too) | Needs input, Failed, Working, Idle, Stopped: what the agent is doing, whatever the card says |
+| Stage | Planning, Implementing, Blocked, Ready, Shipped |
+| Flag | any, one of yours, or none |
+| Unread | Unread, Read |
+| Draft | with or without unsent text in the prompt box |
+| Last Activity | today, the 7 days before, older |
+
+Several values of one filter show more; several filters show less. In a list:
+
+- ⇥ checks or unchecks the row and goes to the next. ⇧⇥ right after takes that back; elsewhere it unchecks the row and goes up.
+- ↩ selects the row and closes. Once you checked something, it only closes.
+- Esc looks for what you typed instead, for a title that starts with a filter's name. Search as Text does the same.
+
+Other text offers the values it could mean under the field: ⇥ takes the first. ↑, ↓, and ↩ go through the sessions left and open one. Esc
+clears the text, then the filters, then goes back to the prompt box.
+
+**While a filter is on,** a line under the field says how many sessions show, and how many of the hidden ones are unread or need you. Next
+and Previous Session go through those shown. An Epic stays, dimmed, over a matching session of it. The session you're in keeps its place
+when it stops matching, with a dashed outline, until you open another. Your filters are remembered on each device; the text isn't.
+
 ### Status
 
 A session's card, an Epic's row, ⌘T, and the Work widget say how it's doing in a word: where its work stands, else what its agent is
-doing. The mark beside it says whether the agent runs, needs you, or is idle (a pause mark).
+doing. The dot beside it says by its color whether the agent runs, needs you, or is idle (gray).
 
 | Key | Word | When |
 | --- | --- | --- |
 | `starting` | Starting | a new session for an issue, until its workflow starts |
 | `planning` | Planning | until the agent starts building |
 | `implementing` | Implementing | implementation, reviews, fixes, conflicts |
+| `blocked` | Blocked | the agent stopped, and other work has to finish first |
 | `ready` | Ready | the result is reviewed and reported |
 | `shipped` | Shipped | merged, or an Epic completed |
 | `working` | Working | the agent runs on Ready or Shipped work, or on no workflow |
@@ -829,6 +861,12 @@ doing. The mark beside it says whether the agent runs, needs you, or is idle (a 
 
 Change the words in Settings › Sessions › Status Labels, or under `[sessions.status_labels]` in `config.host.toml`: up to 20
 characters each, on every device at once. Agents, logs, and your tracker keep their own.
+
+**Blocked work.** When an agent records that its Task or Epic needs other work first, or finds that on your tracker, the card
+says Blocked while the agent is stopped, and the Work widget names what it waits for. Once the last of it ships or is canceled,
+Piton tells the agent, which goes on, or tells you when the work waits for you. Work in Piton is known at once; what's finished
+elsewhere, or merged on GitHub by hand, is noticed within about five minutes. Tell the agent to continue anyway, and the card
+says so no more until something new blocks the work.
 
 **On your tracker.** Piton keeps where each Task and Epic stands, also with no tracker, and writes the matching Status to GitHub or
 Linear itself: In Progress; In Review while the pull request of Ready work is open; Done once it shipped; Canceled. It uses the
@@ -963,7 +1001,7 @@ Task (see "Chats" in [design.md](design.md)). The Assistant runs sandboxed in Pi
 `$XDG_DATA_HOME/piton/chat` (`~/.local/share/piton/chat` by default); a project's, sandboxed in the project's source
 checkout; a parent's, in the parent's worker (made from its item when there's none), in the project's default
 runtime. Their pi sessions never appear in the session list or a project's history: the apps show each chat as one
-conversation. The apps' sidebar lists the Assistant first, every favorite project with its chat (even with nothing
+conversation. The apps have the Assistant beside New Session, over the sidebar, which lists every favorite project with its chat (even with nothing
 running), every project with sessions with its chat, and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
 for New Session that Piton has never worked in opens its chat first.
 

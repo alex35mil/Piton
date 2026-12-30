@@ -59,22 +59,33 @@ public struct SessionContext: Decodable, Sendable, Hashable {
     /// The current item: its Status and stage, plan, inline PR, and a parent's children.
     public struct CurrentItem: Decodable, Sendable, Hashable {
         public let item: WorkItem
+        /// The open work it waits for, while it's being planned or done.
+        public let blockedBy: [Blocker]
         public let plan: String?
         public let pullRequest: PullRequest?
         public let children: [WorkChild]
 
         enum CodingKeys: String, CodingKey {
             case item, plan, children
+            case blockedBy = "blocked_by"
             case pullRequest = "pull_request"
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             item = try c.decode(WorkItem.self, forKey: .item)
+            blockedBy = try c.decodeIfPresent([Blocker].self, forKey: .blockedBy) ?? []
             plan = try c.decodeIfPresent(String.self, forKey: .plan)
             pullRequest = try c.decodeIfPresent(PullRequest.self, forKey: .pullRequest)
             children = try c.decodeIfPresent([WorkChild].self, forKey: .children) ?? []
         }
+    }
+
+    /// Work that has to finish first; a local Task has only its title.
+    public struct Blocker: Decodable, Sendable, Hashable {
+        public let reference: String?
+        public let title: String
+        public let url: String?
     }
 
     /// One of an Epic's or a parent Task's children, in plan order.

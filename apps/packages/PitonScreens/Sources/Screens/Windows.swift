@@ -24,6 +24,26 @@ let windowScreens: [Screen] = [
     window(
         "focus-widgets", "The focus moved to the widgets, and one collapsed", session: Fixtures.Session.idle,
         steps: ["key control+shift+right", "key down", "key space"]),
+    window("assistant", "The Assistant's button, unread and waiting for the user", data: Fixtures.projects),
+    window(
+        "filter-projects", "The projects, as \"proj\" is typed over the session list, one checked",
+        data: Fixtures.projects,
+        steps: ["key option+command+f", "wait 200", "type proj", "wait 200", "key tab", "wait 100"]),
+    window(
+        "filter-select", "A filter's values narrowed as they're typed, Enter on the first", data: Fixtures.projects,
+        steps: ["key option+command+f", "wait 200", "type proj b", "wait 200"]),
+    window(
+        "filter-offers", "Values that a text could mean", data: Fixtures.projects,
+        steps: ["key option+command+f", "wait 200", "type re", "wait 200"]),
+    window(
+        "filters", "Every filter, from the button", data: Fixtures.projects,
+        steps: [
+            "key option+command+f", "wait 200", "type stage", "wait 100", "key tab", "key return", "click Filters",
+            "wait 200",
+        ]),
+    window(
+        "filters-flags", "The flags' page of the filters", data: Fixtures.projects,
+        steps: ["click Filters", "wait 200", "key down", "key down", "key down", "key return", "wait 200"]),
     window("working", "A tool running, and a queued message", session: Fixtures.Session.working),
     window("question", "A question over the prompt box", session: Fixtures.Session.asking),
     window("stopped", "A stopped session", session: Fixtures.Session.stopped),
@@ -40,6 +60,9 @@ let windowScreens: [Screen] = [
         "prompt-expanded-chat", "The floating panel's prompt box, open over the whole window",
         session: Fixtures.Session.idle, steps: ["key command+j", "key shift+command+return"]),
     window("session-picker", "The session picker", session: Fixtures.Session.idle, steps: ["key command+t"]),
+    window(
+        "session-picker-stages", "The session picker over sessions in every stage", data: Fixtures.stages,
+        steps: ["key command+t"]),
     window("session-actions", "A session's actions", session: Fixtures.Session.idle, steps: ["key command+k"]),
     window("project-picker", "New Session's projects", session: Fixtures.Session.idle, steps: ["key command+n"]),
     window(

@@ -43,6 +43,8 @@ pub enum RelationRefusal {
     /// A result was reported for an entity that shipped, completed, or was canceled.
     #[error("{}", super::stage::Finished)]
     Finished,
+    #[error("work can't block itself")]
+    BlocksItself,
     /// The pull request is another workflow entity's.
     #[error("{repository}#{number} is another workflow entity's pull request", repository = repository.as_str())]
     PullRequestElsewhere { repository: Repository, number: u64 },

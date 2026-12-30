@@ -94,6 +94,7 @@ import {
     ReadBlockersValidator,
     removeBlocker,
 } from "./blockers/index.js"
+import { waiveBlockers, WaiveBlockersSchema, WaiveBlockersValidator } from "./blockers/kept.js"
 import {
     orderLinearPlanTaskIssues,
     OrderLinearPlanTaskIssuesSchema,
@@ -384,7 +385,7 @@ export default function (pi: ExtensionAPI): void {
     toolsApi.registerTool({
         name: "read_blockers",
         label: "read_blockers",
-        description: `Read a work item's blockers fresh, each with its lifecycle: \`blocked\` with the open ones (anything not Done or Canceled) and the closed ones, or \`clear\`. Before starting or continuing an Epic or Task. ${BLOCKER_API} Read-only.`,
+        description: `Read a work item's blockers fresh, each with its lifecycle: \`blocked\` with the open ones (anything not Done or Canceled) and the closed ones, \`waived\` when the user already said to go on despite the open ones, or \`clear\`. Before starting or continuing an Epic or Task. Piton keeps the open ones of started work, so the user sees that it waits. ${BLOCKER_API} Changes nothing on the tracker.`,
         parameters: ReadBlockersSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const input = parse(ReadBlockersValidator, params)
@@ -406,11 +407,22 @@ export default function (pi: ExtensionAPI): void {
     toolsApi.registerTool({
         name: "add_blocker",
         label: "add_blocker",
-        description: `Record that a work item is blocked by another, as a native tracker relation: a GitHub issue dependency, a Linear \`blocks\` issue relation, or a Linear Project dependency. Returns \`added\`, or \`exists\` when it's already there, so a rerun is safe. Refuses an item blocking itself, a Linear issue paired with a Project, and a Linear pair that already has another relation. ${BLOCKER_API}`,
+        description: `Record that a work item is blocked by another, as a native tracker relation: a GitHub issue dependency, a Linear \`blocks\` issue relation, or a Linear Project dependency. Returns \`added\`, or \`exists\` when it's already there, so a rerun is safe. Refuses an item blocking itself, a Linear issue paired with a Project, and a Linear pair that already has another relation. A relation with a local Task is kept by Piton only. The blocked work's agent is told once nothing blocks it any more. ${BLOCKER_API}`,
         parameters: BlockerRelationSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const input = parse(BlockerRelationValidator, params)
             const result = await addBlocker(ctx.cwd, input, blockerOptions(ctx))
+            return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
+        },
+    })
+    toolsApi.registerTool({
+        name: "waive_blockers",
+        label: "waive_blockers",
+        description:
+            "Record that the user said to go on despite the work's open blockers, only on their word: it isn't shown as Blocked any more, and later reads answer `waived` instead of asking again. A blocker added later blocks again. Returns the `waived` ones. Changes nothing on the tracker.",
+        parameters: WaiveBlockersSchema,
+        async execute(_id, params, _signal, _onUpdate, ctx) {
+            const result = await waiveBlockers(ctx.cwd, parse(WaiveBlockersValidator, params))
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
@@ -977,7 +989,11 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
                 ...(input.operation === "resume" && entity ? { entity: entity.status } : {}),
                 tracker: trackerCalls(),
                 forge: forgeCalls(),
-                blockers: blockerStep("start", entityTracker ? entity!.status.tracker : "trackerOff"),
+                blockers: blockerStep(
+                    "start",
+                    trackedEntity && !entityTracker ? "trackerOff" : entity!.status.tracker,
+                    entity!.directory,
+                ),
             }
         }
         case "artifactProjection":
@@ -999,7 +1015,7 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
                 ...base(input.operation),
                 forge: forgeCalls(),
                 delivery: { kind: delivery.kind, branch: delivery.branch, target: delivery.target },
-                ...afterShippedMerge(entity!.status, entityTracker),
+                ...afterShippedMerge(entity!.status, entityTracker, entity!.directory),
             }
         }
         case "shippingMerge":
@@ -1049,8 +1065,8 @@ function adoptionChecks(config: TrackerConfig, entity: "epic" | "task") {
  * failed cleanup can't skip it) and cleanup. A part goes to `record_task_part` and the user's choice of
  * another part or finishing it, which reports through `set_stage`.
  */
-function afterShippedMerge(status: EntityStatus, tracker: TrackerConfig | undefined) {
-    const finish = blockerStep("finish", tracker ? status.tracker : "trackerOff")
+function afterShippedMerge(status: EntityStatus, tracker: TrackerConfig | undefined, directory: string) {
+    const finish = blockerStep("finish", tracker ? status.tracker : "trackerOff", directory)
     switch (prDelivery(status)) {
         case "whole":
             return { afterDone: finish }

@@ -337,7 +337,7 @@ struct PreviewsButton: View {
 
     var body: some View {
         if let previews = actions.store.entry(session)?.previews {
-            Button("Review Panel", systemImage: "text.and.command.interface.window") {
+            Button("Review Panel", systemImage: "interface.window.on.rectangle") {
                 actions.perform(.toggleReviewPanel)
             }
             .buttonStyle(PitonButton(.glyph, role: .quiet))
