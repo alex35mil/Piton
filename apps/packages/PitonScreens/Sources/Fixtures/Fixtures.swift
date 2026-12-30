@@ -364,6 +364,120 @@ enum Fixtures {
         return data
     }()
 
+    /// Many projects, for what narrows the list: `app` with an Epic over sessions, a flagged and a blocked one, and a draft;
+    /// eleven others with one or two sessions. The Assistant is unread and waits for the user.
+    static let projects: FixtureData = {
+        var data = nothing
+        let epic: JSON = ["id": "github:me/app#200", "reference": "#200", "title": "Notifications"]
+        let item = { (reference: String, title: String) -> [String: JSON] in
+            [
+                "item": [
+                    "id": .string("github:me/app\(reference)"), "reference": .string(reference),
+                    "title": .string(title),
+                ]
+            ]
+        }
+        func at(_ name: String, _ worker: String, _ fields: [String: JSON]) -> [String: JSON] {
+            let source = "/Users/me/Projects/\(name)"
+            return fields.merging([
+                "project": .string(source), "workspace": .string("\(source).workers/\(worker)"),
+                "checkout": ["kind": "worker", "name": .string(worker)],
+            ]) { $1 }
+        }
+        let models: JSON = ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]]
+        let quiet = [
+            "api-gateway", "billing", "blog", "design-tokens", "dotfiles", "homebrew-tap", "infra", "kiddo", "recipes",
+            "relay", "site",
+        ]
+        let own: [JSON] = [
+            session(
+                41, "Filter the sidebar", minutes: 2,
+                at(
+                    "app", "958-filter-the-sidebar",
+                    live(.needsInput, ["stage": "planning", "unread": true]).merging(item("#958", "Filter")) { $1 })),
+            session(
+                42, "Relay install and token", minutes: 18,
+                at("app", "889-relay-token", live(.needsInput, ["stage": "implementing"]))),
+            session(
+                43, "Notifications are opt-in", minutes: 9_000,
+                at("app", "885-opt-in", ["state": "stopped", "stage": "shipped"])),
+            session(
+                44, "Merge queue keeps its order", minutes: 34,
+                at("app", "1069-merge-queue", live(.idle, ["stage": "ready", "unread": true]))),
+            session(
+                45, "Login window flashes on wake", minutes: 1,
+                at("app", "1071-login-window", live(.working, ["stage": "implementing"]))),
+            session(
+                46, "Queue of what waits for you", minutes: 4_000,
+                at(
+                    "app", "867-queue",
+                    [
+                        "state": "stopped", "stage": "blocked",
+                        "flag": [
+                            "key": "on_hold", "note": "after the filter ships",
+                            "kind": ["name": "On Hold", "color": "gray", "priority": "low"],
+                        ],
+                    ])),
+        ]
+        let others = quiet.enumerated().map { n, name in
+            let states: [[String: JSON]] = [
+                live(.idle, ["stage": "ready"]), ["state": "stopped", "stage": "shipped"],
+                live(.working, ["stage": "implementing"]), live(.idle),
+            ]
+            return session(
+                SessionKey(50 + n),
+                ["Upgrade dependencies", "Fix flaky tests", "Trim the build", "Add a changelog"][n % 4],
+                minutes: Int64(60 + n * 700), at(name, "\(n + 3)-worker", states[n % 4]))
+        }
+        data.sessions = [
+            "type": "sessions", "sessions": .array(own + others),
+            "drafts": [
+                [
+                    "key": "later", "text": [["text": "Try the sidebar with 200 sessions"]],
+                    "updated_at": ago(minutes: 300),
+                    "target": [
+                        "kind": "new_session", "project": .string(project), "checkout": ["kind": "new_worker"],
+                        "runtime": "sandbox", "gates": ["plan": false, "submit": true, "ship": true],
+                    ],
+                ]
+            ],
+            "groups": [
+                [
+                    "parent": [
+                        "id": "github:me/app#200", "reference": "#200", "title": "Notifications", "kind": "epic",
+                    ],
+                    "chat": 10, "created_at": ago(minutes: 559),
+                    "children": [["kind": "session", "session": 42], ["kind": "session", "session": 43]],
+                ]
+            ],
+            "chats": [
+                [
+                    "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false, "models": models,
+                    "message_at": ago(minutes: 7),
+                    "session": session(39, "Assistant", minutes: 7, live(.needsInput, ["unread": true])),
+                ],
+                [
+                    "chat": 2, "scope": ["kind": "project", "source": .string(project)], "name": "app's agent",
+                    "favorite": true, "message_at": ago(minutes: 90), "models": models,
+                ],
+                [
+                    "chat": 10, "scope": ["kind": "parent", "source": .string(project), "item": epic],
+                    "name": "Notifications", "parent": "epic", "favorite": false, "message_at": ago(minutes: 240),
+                    "gates": ["plan": false, "submit": false, "ship": true], "models": models,
+                    "session": session(38, "Notifications", minutes: 240, live(.idle, ["stage": "implementing"])),
+                ],
+            ],
+        ]
+        return data
+    }()
+
+    /// `projects`' first session that needs input, once it's answered: it works.
+    static let answered: SessionEntry = {
+        let entry = session(
+            41, "Filter the sidebar", minutes: 0, live(.working, ["stage": "planning"]))
+        do { return try entry.decode(SessionEntry.self) } catch { preconditionFailure("answered: \(error)") }
+    }()
+
     /// The fixture's settings where Settings shows them: it has most under one section with one title, as its tests only
     /// read their values. Integrations has none of its own there, so mise's switch is made from Tailscale's.
     private static func settings(_ fixture: [JSON]) -> [JSON] {

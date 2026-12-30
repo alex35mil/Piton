@@ -2293,7 +2293,8 @@ public struct ProjectGroup: Sendable, Hashable, Identifiable {
     public let rows: [ProjectRow]
 
     public var id: String { path }
-    public var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    public var name: String { Self.name(path) }
+    public static func name(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
     public var sessionCount: Int { threads.count + sessions.count + drafts.count }
 
     /// The project's chat with the threads `shown` keeps under it, as the list's rows: the chat's row heads them with
@@ -2538,15 +2539,18 @@ public struct GroupedSessions: Sendable, Hashable {
         return out
     }
 
-    /// The group with only the sessions `shown` keeps; nil when neither a session nor its chat is left.
-    public func filtered(_ shown: (SessionEntry) -> Bool) -> GroupedSessions? {
+    /// The group with only the sessions `shown` keeps; nil when neither a session is left nor a chat `keeping` keeps: one
+    /// it doesn't stays over the sessions left.
+    public func filtered(
+        _ shown: (SessionEntry) -> Bool, keeping: (ChatEntry) -> Bool = { _ in true }
+    ) -> GroupedSessions? {
         let children = self.children.compactMap { child -> Child? in
             switch child {
             case .session(let session): shown(session) ? child : nil
-            case .group(let group): group.filtered(shown).map(Child.group)
+            case .group(let group): group.filtered(shown, keeping: keeping).map(Child.group)
             }
         }
-        guard chat != nil || !children.isEmpty else { return nil }
+        guard chat.map(keeping) == true || !children.isEmpty else { return nil }
         return GroupedSessions(parent: parent, chat: chat, children: children)
     }
 }

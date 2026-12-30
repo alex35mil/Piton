@@ -64,7 +64,7 @@ public enum SessionStatus: String, Codable, Sendable {
 
 /// Where a session's work stands, as the daemon shows it: ready once its result is reviewed and reported and the agent
 /// stopped. See "Stage" in docs/design.md.
-public enum WorkStage: String, Decodable, Sendable, Hashable {
+public enum WorkStage: String, Codable, Sendable, Hashable {
     /// A new session for a tracker item, until its workflow starts.
     case starting
     case planning

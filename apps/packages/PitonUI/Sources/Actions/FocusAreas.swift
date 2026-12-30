@@ -30,7 +30,8 @@ private struct FocusAreaModifier: ViewModifier {
             .onChange(of: isEnabled) { _, now in register(now) }
             .onDisappear { actions.unregister(areaView: id) }
             .overlay {
-                if outlined, isEnabled, hasKeyboard, actions.showsFocus(area, in: inModal) {
+                // By touch alone there are no keys to say where they go.
+                if outlined, isEnabled, PhysicalKeys.present, actions.showsFocus(area, in: inModal) {
                     Rectangle()
                         .strokeBorder(theme.accent.fg, lineWidth: theme.borderWidth)
                         .allowsHitTesting(false)
@@ -45,18 +46,6 @@ private struct FocusAreaModifier: ViewModifier {
         } else {
             actions.unregister(areaView: id)
         }
-    }
-
-    /// By touch alone there are no keys to say where they go.
-    private var hasKeyboard: Bool {
-        #if os(macOS)
-            true
-        #else
-            switch HardwareKeyboard.shared.state {
-            case .connected: true
-            case .absent: false
-            }
-        #endif
     }
 }
 

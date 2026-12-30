@@ -1,3 +1,19 @@
+/// Whether there are keys to press: always on the Mac, on iOS while a hardware keyboard is connected. What shows a key, or
+/// the row the keys are on, does only then.
+@MainActor
+enum PhysicalKeys {
+    static var present: Bool {
+        #if os(macOS)
+            true
+        #else
+            switch HardwareKeyboard.shared.state {
+            case .connected: true
+            case .absent: false
+            }
+        #endif
+    }
+}
+
 #if os(iOS)
     import GameController
     import Observation
