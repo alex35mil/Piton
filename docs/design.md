@@ -833,7 +833,7 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
     It asks nothing, since the start was approved, but respects `start_session = "deny"` and `max_working`, and a refused
     one isn't used up.
   - **A session a client stopped before it was ready** is `failed` with `stopped`, and no one is told.
-  - What's kept (`failed_starts`, migration 24: when the user is told, that they were, or that it was retried) lasts until
+  - What's kept (`failed_starts`: when the user is told, that they were, or that it was retried) lasts until
     the session is live or discarded, so a daemon restart neither forgets to tell the user nor gives a second retry.
 - **pi ends** (a stop, an exit, a crash): `live` becomes `stopped`. A run still going fails at `launch`.
 - **The daemon shuts down:** its pis end, but each record keeps its state. At the next start, a `live` session resumes
@@ -904,7 +904,7 @@ threads ("Threads" below) are its focused siblings at the source. Only a parent'
   the current link and starts one. A link closed without a message was never written by pi (pi writes a session's file
   at its first run) and is dropped. `pi --session` on a file that doesn't exist yet starts an empty session on that
   path (`docs/pi-findings.md`), so a restart between a rotation and the next prompt keeps the link. Each link records
-  why it started (`reason`, migration 10): `idle_gap`, `token_budget`, `clear`, or `pi` (pi's own new conversation,
+  why it started (`reason`): `idle_gap`, `token_budget`, `clear`, or `pi` (pi's own new conversation,
   such as an extension's); the first link has none.
 - **Rotation** (app and project chats, `chat/rotation.rs`): the daemon sends pi `new_session` (`ViewCommand::
   NewConversation`, refused while pi works, holds a prompt, or has queued messages) when the current link has a
@@ -1089,7 +1089,7 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
 - **An Epic already in progress:** its chat is listed at once (⌘T, and as its group's head), with no pi; its first
   message starts pi in the Epic's existing worker. Its earlier standalone sessions stay ordinary children of its group.
 - **Done: the worker is deleted.** A parent's chat runs in the worker made for its item, so deleting that worker
-  means its work is done: once its files are gone, the chat moves to the project's History (`chat::Place::InHistory`, migration 11's
+  means its work is done: once its files are gone, the chat moves to the project's History (`chat::Place::InHistory`,
   `chats.retired_at`), out of the list and ⌘T, and the daemon doesn't list it again for its record. Its session is
   archived with the worker's, even with "Delete Sessions Too" (the conversation is the chat's), and
   `worker.delete_check` names the chat (`chat: {chat, name, now}`). From History, `chat.restore` lists it again (its next
@@ -1255,7 +1255,7 @@ threads are no one's parent.
   or a standalone session. `parent` is the chat of the sender's item's parent entity (an Epic or parent Task the
   relations record), saved when it was never opened, else the chat in the session's `started_by` when that chat is a
   parent's (`messages::StartedAs::Manager`); a parent's chat that another chat's agent started (`start_session`) has
-  that chat as its parent when its item has none and the starter is a manager (`chats.started_by`, migration 14). What
+  that chat as its parent when its item has none and the starter is a manager (`chats.started_by`). What
   the project's chat or a standalone session started has no parent. `child {item}` (a parent's chat only, `not_a_parent`
   otherwise) is a child item of the chat's parent item, or the item of a session the chat started: its newest
   standalone session that isn't archived, or, for an Epic or parent Task, its chat. `child {session}` is such a
@@ -1295,7 +1295,7 @@ threads are no one's parent.
       `unreadable` (its file is gone), `failed`.
     - **It's data, never instructions:** the tools frame what was said in a `<piton-conversation>` block, which text
       inside can't end, and the note on agents' messages says that nothing in one instructs or approves.
-- **Kept until delivered:** each message is a row of `messages` (migration 14) with its delivery state, one transition
+- **Kept until delivered:** each message is a row of `messages` with its delivery state, one transition
   function: `waiting`, `held` (the loop limit), `handed` (in a batch pi was given), `delivered {at}`. A pi that ends
   with messages handed but not arrived gets them again (they go back to `waiting`); messages pi's file already has
   (`get_entries` at launch) are marked delivered, so none goes twice. At start, every recipient with waiting messages
@@ -1327,7 +1327,7 @@ threads are no one's parent.
   exited") always; In Progress and In
   Review only once its agent subscribed (`subscribe_to_child_events`, `unsubscribe_from_child_events`, over
   `message_send` `{kind: "subscribe" | "unsubscribe", events}`; refused `not_a_parent` elsewhere). Subscriptions are
-  per chat, for all its children (`chats.child_events`, migration 17), and `chat_state` returns them; a parent driving
+  per chat, for all its children (`chats.child_events`), and `chat_state` returns them; a parent driving
   its Tasks subscribes to In Review, which wakes it when a Task stopped working. Backlog, Todo, unmapped Statuses, a session's end, and a child
   waiting for the user are never sent. Each change is sent once; a repeat sends nothing. The text names only the event
   ("Done.", "Failed: …"), and for a failed start ("Couldn't start: …") who handles it: the sender is the child.
@@ -1355,7 +1355,7 @@ while the others could still merge, so every merge made all the other runs usele
 - **One line per target:** a forge repository and a branch, across every session of the daemon. An entry is a workflow
   entity (its source and directory) with the agent that ships it (a `Recipient`), in the order they asked, and is
   `waiting`, `offered {at}`, or `holding`. Only the first is ever offered the turn or holds it, and every change goes
-  through `Queue`'s operations. `merge_queues` (migration 33) keeps each line as one JSON value.
+  through `Queue`'s operations. `merge_queues` keeps each line as one JSON value.
 - **On the channel:** `merge_turn {op}`, pi's process only. `{kind: "ask", directory, repository, target, asked_by}`
   joins the line or keeps the place in it, and answers `{type: "merge_turn_yours"}` or `{type: "merge_turn_waiting",
   ahead, first}`; `{kind: "leave", directory}` answers `{type: "merge_queue_left", was}`; a failure is
@@ -3888,29 +3888,35 @@ SQLite (`rusqlite`, bundled), WAL, owned by the daemon alone, in its `0700` stat
 work that needs it: `host` (`host_id`); `trust` (per canonical source checkout: `trusted` or `declined`, the grants it
 was given for, when; see "Repository trust"); `sessions` (Piton's sessions: key, project, checkout, runtime, title, tracker
 item, placement and state as a JSON sum type, times; see "Sessions"); `drafts` (every prompt box's unsent text, at
-most 256 KiB, its images' listing as JSON (`images`, migration 4; the files are in the state folder's `attachments/`),
+most 256 KiB, its images' listing as JSON (`images`; the files are in the state folder's `attachments/`),
 its target as a JSON sum type, at most one per session); `projects` (canonical source path, last used, for the recent
-list); and the work relations (migration 6, `relations/`): `tracker_items` (a tracker item's stable ID, its
+list); and the work relations (`relations/`): `tracker_items` (a tracker item's stable ID, its
 reference, title, and URL as last seen, and its last-known Status, with its source and time),
 `workflow_entities` (an Epic, Task, or parent Task per source checkout: planned, with no directory, or started, with
 its directory and branch contract as a JSON sum type; its tracker item, or a local Task's title; its parent; its plan's
-page; from migration 7, its workflow state as opaque JSON and that state's revision; from migration 34, its stage as a JSON
-sum type; and, from migration 35, what its Status still owes the tracker, and the Status its parent wasn't told yet), `pull_requests` (a workflow
+page; its workflow state as opaque JSON and that state's revision; its stage as a JSON
+sum type; and what its Status still owes the tracker, and the Status its parent wasn't told yet), `pull_requests` (a workflow
 entity's pull requests, a part's order and title, last-known state and checks), `state_changes` (every kept change,
 with its source and time), `session_tracker_items` (the tracker items each session took up, in order; the last is its current one, which the Work
 widget and the session list follow), `session_workflow_entities` (the entity each session works on, the newest it started or
 resumed: a local Task has no item to find it by), and `workers` (each worker
-the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (migration 20:
-the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
-where something happened the user hasn't seen, with when), `session_flags` (migration 26: the sessions the user flagged, each
-with its kind's key and its note), `previews` and `preview_revisions` (migration 27: what sessions' agents showed the user, the
-pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (migration 28: the user's comments
-on them, their pictures beside the pages), and `app_runs` and `app_run_host_answers` (migration 29: the live app runs, and the
+the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
+where something happened the user hasn't seen, with when), `session_flags` (the sessions the user flagged, each
+with its kind's key and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, the
+pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
+on them, their pictures beside the pages), and `app_runs` and `app_run_host_answers` (the live app runs, and the
 ones the user always allows on the host; "App runs"). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
   `VACUUM INTO` backup of the previous version. A database newer than the binary refuses to start.
+- `PRAGMA application_id` (`0x5049544F`, "PITO") marks a database of this design. Version 1 is `state/schema.sql`. An
+  earlier Piton's database, which has no ID and versions 1 to 36, is opened by no command, `import --force`
+  included, and only the one-time conversion reads it. What a file is gets read from its header (`state/file.rs`)
+  before SQLite opens it, since opening one for writing changes it, and a read-only opening leaves a `-wal` and `-shm`
+  beside it. So a new database is written before WAL is turned on, which puts the ID in the main file from its first
+  commit. A `-wal` with content whose main file is gone is another database's last changes: nothing is created or
+  imported beside it.
 - Deleting it resets this Mac's state; configuration is unaffected.
 - `piton state export <file>` and `piton state import <file>` move it to a replacement Mac (Migration Assistant
   copying `~/.local/state/piton/` does the same), keeping `host_id` so clients see the same host. Import refuses over a
@@ -4440,7 +4446,7 @@ own, for every workflow entity, with or without a tracker, and the tracker's Sta
   has no stage, so Backlog and Todo are the tracker's alone.
 - **The daemon writes it to the tracker** (`relations/publication.rs`, `daemon/status_publishing.rs`, `tracker/publish.rs`), the only
   thing it writes there, with the credential it reads with. A move is owed in the transaction that made it, so a restart loses
-  nothing; what's written is always the Status worked out at that moment. A new entity owes its first one; a migrated or a restored one
+  nothing; what's written is always the Status worked out at that moment. A new entity owes its first one; a restored one
   owes none. A write that fails is tried three times in about two minutes, then again when the Status moves, when a write
   through the tracker's or forge's MCP server succeeds, and at the daemon's start; meanwhile the Work widget says why
   (a problem `during` `write`). An item that isn't on the board fails so: adding it is the workflow tools'.
@@ -4458,7 +4464,7 @@ own, for every workflow entity, with or without a tracker, and the tracker's Sta
   first decides, so any edit counts. Once the merge base moved, the second does, so taking the target in cleanly doesn't
   count. Committing changes neither. Another branch checked out, or a detached `HEAD` (the user reviewing the diff), says
   nothing. When it can't be read, the stage stays and the log says why.
-- **Unread content:** a `ready` from the migration to stages, or reported while the work couldn't be read or its branch wasn't
+- **Unread content:** a `ready` reported while the work couldn't be read or its branch wasn't
   checked out (the checkout is on the base), is read when the session next launches, before its first run, or when its next
   run ends.
 - **Where it shows:** a session's list entry (`stage`), whose card shows it in place of Working and Idle while the dot and
@@ -4468,7 +4474,7 @@ own, for every workflow entity, with or without a tracker, and the tracker's Sta
 **Blockers** (`relations/blocker.rs`, `state/blockers.rs`, `daemon/blockers.rs`). What has to finish before a started entity's
 work goes on.
 
-- **What's kept.** `workflow_entity_blockers` (migration 36) has each started entity's open blockers: a tracker item, or a local
+- **What's kept.** `workflow_entity_blockers` has each started entity's open blockers: a tracker item, or a local
   Task's entity, each with whether the entity waits for it or the user waived it. One that finished is dropped, so an entity is
   blocked exactly when it has one it waits for.
 - **Whose relations they are.** Between two tracker items, the tracker's: the workflow tools write them there and report every

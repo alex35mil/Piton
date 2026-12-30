@@ -169,7 +169,7 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
 daemon isn't restarted and its sessions keep running. `mise run dev:stop` quits both.
 
 - **Every run starts over.** The dev instance lives in `~/.local/state/piton-dev/` (state, configuration, logs, session
-  files, projects), which each run deletes and makes again. So branches with different migrations don't meet, and
+  files, projects), which each run deletes and makes again. So branches with different database schemas don't meet, and
   nothing in it is worth keeping. There's one instance per Mac: a run from another checkout replaces it.
 - **What it shares with your Piton:** pi's agent directory (providers, logins, packages), so your models work, and the
   integrations found on your `PATH` (mise, fnox). Of `~/.config/piton`, each start takes only the `[sandbox] presets`,

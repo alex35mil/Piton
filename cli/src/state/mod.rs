@@ -2,7 +2,8 @@
 //! decides, in files). SQLite, owned by the daemon alone, in its state folder next to the socket
 //! (`~/.local/state/piton/piton.db` by default). Holds no preferences.
 //!
-//! - [`db`]: opening, the schema's migrations, and the backup before migrating.
+//! - [`db`]: opening, the schema's migrations, and the backup before migrating. `schema.sql` is version 1.
+//! - [`file`]: what is at the database's path, so an earlier Piton's is refused before anything touches it.
 //! - [`sessions`]: Piton sessions, their drafts, and recent projects.
 //! - [`relations`]: work relations: tracker items, workflow entities, pull requests, state changes, and sessions'
 //!   tracker items.
@@ -36,6 +37,7 @@ mod chats;
 mod db;
 mod devices;
 mod failed_starts;
+mod file;
 mod flags;
 mod merge_queue;
 mod messages;
@@ -73,7 +75,15 @@ pub enum StateError {
         "{path} has schema version {found}, newer than this piton understands ({supported}); update piton, or move the file aside to start over"
     )]
     Newer { path: PathBuf, found: i64, supported: i64 },
-    #[error("{path} isn't a Piton state database (no host identity)")]
+    #[error(
+        "{path} looks like an earlier Piton's database, which this one doesn't open or change: the one-time conversion has to make a new database from it first. If it isn't Piton's, move it aside"
+    )]
+    BeforeConversion { path: PathBuf },
+    #[error(
+        "{path}-wal has the last changes of a database that was moved away; move it to where that one is now, so they aren't lost"
+    )]
+    Remains { path: PathBuf },
+    #[error("{path} isn't a Piton state database")]
     NotAState { path: PathBuf },
     #[error("{path} already holds state ({tables}); import over it with --force, which replaces it")]
     HasState { path: PathBuf, tables: String },
@@ -96,6 +106,24 @@ fn io(path: &std::path::Path, source: std::io::Error) -> StateError {
     StateError::Io {
         path: path.to_path_buf(),
         source,
+    }
+}
+
+fn not_a_state(path: &std::path::Path) -> StateError {
+    StateError::NotAState {
+        path: path.to_path_buf(),
+    }
+}
+
+fn before_conversion(path: &std::path::Path) -> StateError {
+    StateError::BeforeConversion {
+        path: path.to_path_buf(),
+    }
+}
+
+fn remains(path: &std::path::Path) -> StateError {
+    StateError::Remains {
+        path: path.to_path_buf(),
     }
 }
 

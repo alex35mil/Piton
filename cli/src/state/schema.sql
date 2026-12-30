@@ -1,0 +1,270 @@
+-- The state database's schema, version 1: the first of `MIGRATIONS` (`db.rs`). Until the conversion of #1070 it's edited
+-- in place; afterwards, only added migrations change it.
+--
+-- Times are Unix milliseconds unless a table says otherwise. "JSON `X`" is a value of the Rust type `X`.
+
+-- A database of this design ("PITO"), whatever its version (`file.rs`).
+PRAGMA application_id = 0x5049544F;
+
+-- The host's identity.
+CREATE TABLE host (id INTEGER PRIMARY KEY CHECK (id = 1), host_id TEXT NOT NULL);
+
+-- The user's trust decisions, per source checkout: the answer, the grants it was given for (JSON), and when (RFC 3339).
+CREATE TABLE trust (
+    source TEXT PRIMARY KEY,
+    decision TEXT NOT NULL CHECK (decision IN ('trusted', 'declined')),
+    grants TEXT NOT NULL,
+    decided_at TEXT NOT NULL
+);
+
+-- Piton sessions (`sessions.rs`).
+CREATE TABLE sessions (
+    key INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,
+    runtime TEXT NOT NULL,
+    title TEXT,
+    item TEXT,
+    placement TEXT NOT NULL,                                 -- where it runs and its state, one JSON sum type
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    message_at INTEGER,                                      -- its newest message's time, as its pi reported it
+    reviewer TEXT NOT NULL DEFAULT '{"kind":"follow"}',
+    owner TEXT NOT NULL DEFAULT '{"kind":"standalone"}',     -- who it's for: JSON `Owner`, standalone or a chat's
+    gates TEXT NOT NULL DEFAULT '{"plan":false,"submit":true,"ship":true}', -- JSON `session::gates::Gates`
+    started_by TEXT NOT NULL DEFAULT '{"kind":"user"}',      -- JSON `session::StartedBy`
+    model TEXT                                               -- JSON `pi::models::SessionModel`, as its pi last reported it; NULL until it did
+);
+
+-- A prompt box's unsent text and what it's for; at most one per session.
+CREATE TABLE drafts (
+    key TEXT PRIMARY KEY,
+    text TEXT NOT NULL,                                      -- its parts: JSON `session::message_text::MessageText`
+    target TEXT NOT NULL,                                    -- a JSON sum type
+    session INTEGER UNIQUE REFERENCES sessions (key),
+    updated_at INTEGER NOT NULL,
+    images TEXT NOT NULL DEFAULT '[]'                        -- their listing (JSON, in order); the files are in the state folder's `attachments/`
+);
+
+-- The projects sessions were created in.
+CREATE TABLE projects (source TEXT PRIMARY KEY, last_used INTEGER NOT NULL);
+
+-- Work relations (`relations.rs`, `crate::relations`): tracker items with their last-known Status (JSON `Kept`).
+CREATE TABLE tracker_items (id TEXT PRIMARY KEY, reference TEXT, title TEXT NOT NULL, url TEXT, status TEXT);
+
+-- Workflow entities per source checkout: planned (no directory, no shape) or started.
+CREATE TABLE workflow_entities (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    directory TEXT,
+    tracker_item TEXT,
+    title TEXT,
+    parent INTEGER,
+    position INTEGER,
+    shape TEXT,                                              -- its branch contract: JSON `WorkflowEntityShape`
+    plan TEXT,
+    workflow TEXT,                                           -- its workflow state: JSON the pi package's schema defines; the daemon doesn't interpret it
+    revision INTEGER NOT NULL DEFAULT 0,                     -- of that state: every write compares and bumps it
+    stage TEXT,                                              -- where its work stands: JSON `relations::stage::Stage`
+    publication TEXT,                                        -- what its Status owes the tracker: JSON `relations::Publication`; NULL: nothing
+    moved_to TEXT,                                           -- the Status it moved to that its parent hasn't been told: a `Lifecycle`'s name
+    UNIQUE (source, directory),
+    UNIQUE (source, tracker_item),
+    CHECK ((directory IS NULL) = (shape IS NULL)),
+    CHECK ((tracker_item IS NULL) = (title IS NOT NULL))
+);
+CREATE INDEX workflow_entities_parent ON workflow_entities (parent);
+
+-- Workflow entities' pull requests, with their last-known state and checks.
+CREATE TABLE pull_requests (
+    repository TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    workflow_entity INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    head TEXT NOT NULL,
+    target TEXT NOT NULL,
+    part INTEGER,
+    part_title TEXT,
+    state TEXT,
+    checks TEXT,
+    recorded_at INTEGER NOT NULL,
+    PRIMARY KEY (repository, number),
+    CHECK ((part IS NULL) = (part_title IS NULL))
+);
+CREATE INDEX pull_requests_workflow_entity ON pull_requests (workflow_entity);
+
+-- The log of kept state changes.
+CREATE TABLE state_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL,
+    change TEXT NOT NULL,
+    source TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX state_changes_subject ON state_changes (subject);
+
+-- The tracker items each session took up, in order.
+CREATE TABLE session_tracker_items (
+    session INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    tracker_item TEXT NOT NULL,
+    taken_at INTEGER NOT NULL,
+    PRIMARY KEY (session, position)
+);
+
+-- The workers the daemon made.
+CREATE TABLE workers (
+    path TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    item TEXT,
+    base TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+-- Chats (`chats.rs`, `crate::chat`), each by its scope.
+CREATE TABLE chats (
+    id INTEGER PRIMARY KEY,
+    scope_key TEXT NOT NULL UNIQUE,                          -- `ChatScope::key`
+    scope TEXT NOT NULL,                                     -- JSON `ChatScope`
+    session INTEGER,                                         -- the session that runs it
+    created_at INTEGER NOT NULL,
+    retired_at INTEGER,                                      -- in its project's History since then (`chat::Place`); NULL: listed
+    gates TEXT,                                              -- JSON `session::gates::Gates`; NULL while it follows the configured defaults
+    started_by INTEGER,                                      -- the chat whose agent started this parent's chat: its messages to its parent go there
+    models TEXT,                                             -- JSON `pi::models::ModelChoice`, kept across its sessions; NULL while it follows the defaults
+    child_events TEXT,                                       -- subscribed beyond the ones always sent: JSON `messages::events::Subscriptions`; NULL: none
+    parent_kind TEXT                                         -- what a parent's item was found to be: JSON `relations::ParentKind`; NULL for the other chats, and until one is
+);
+
+-- A chat's chain of pi files, in order.
+CREATE TABLE chat_links (
+    chat INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    file TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    last_message_at INTEGER,
+    ended_at INTEGER,
+    indexed INTEGER NOT NULL DEFAULT 0,                      -- whether the archive has it
+    reason TEXT,                                             -- why it started: `chat::Rotation`'s names; NULL for a chat's first file
+    PRIMARY KEY (chat, position)
+);
+CREATE INDEX chat_links_file ON chat_links (file);
+
+-- The archive's full-text index of finished files' turns.
+CREATE VIRTUAL TABLE chat_archive USING fts5 (text, chat UNINDEXED, file UNINDEXED, turn UNINDEXED, at UNINDEXED);
+
+-- Messages between agents (`messages.rs`, `crate::messages`).
+CREATE TABLE messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient_key TEXT NOT NULL,                             -- the recipient as its key, for lookups
+    recipient TEXT NOT NULL,                                 -- JSON `Recipient`
+    sender TEXT NOT NULL,                                    -- JSON `Sender`
+    sender_name TEXT NOT NULL,
+    kind TEXT NOT NULL,                                      -- JSON `MessageKind`
+    text TEXT NOT NULL,
+    sent_at INTEGER NOT NULL,
+    delivery TEXT NOT NULL                                   -- where its delivery is: JSON `Delivery`
+);
+CREATE INDEX messages_recipient ON messages (recipient_key);
+
+-- The user's devices that take notifications (`devices.rs`), each by its app's own id.
+CREATE TABLE devices (
+    id TEXT PRIMARY KEY,
+    address TEXT NOT NULL,                                   -- where to reach it: JSON `notifications::relay::Address`
+    registered_at INTEGER NOT NULL
+);
+
+-- The sessions where something happened the user hasn't seen, with when the newest did (`unread.rs`).
+CREATE TABLE unread_sessions (session INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+
+-- The processes a session's command started that wouldn't end (`processes.rs`).
+CREATE TABLE surviving_processes (
+    pid INTEGER NOT NULL,
+    started INTEGER NOT NULL,                                -- Unix microseconds
+    session INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    command TEXT,                                            -- NULL: the session's pi started it
+    PRIMARY KEY (pid, started)
+);
+
+-- The sessions whose start failed and that don't run yet (`failed_starts.rs`): JSON `session::failed_start::FailedStart`.
+CREATE TABLE failed_starts (session INTEGER PRIMARY KEY, start TEXT NOT NULL);
+
+-- The worker deletions that aren't over (`worker_deletions.rs`), each by where its clone is moved: JSON
+-- `project::deletion::WorkerDeletion`.
+CREATE TABLE worker_deletions (aside TEXT PRIMARY KEY, deletion TEXT NOT NULL);
+
+-- The sessions the user flagged (`flags.rs`), each with its kind's key (`session::flag::FlagKey`), its note, and when it
+-- was flagged or last edited.
+CREATE TABLE session_flags (session INTEGER PRIMARY KEY, kind TEXT NOT NULL, note TEXT, at INTEGER NOT NULL);
+
+-- What sessions' agents showed the user (`previews.rs`, `crate::previews`), each by its session and title.
+CREATE TABLE previews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    seen INTEGER NOT NULL DEFAULT 0,                         -- the newest revision the user opened
+    changes INTEGER NOT NULL DEFAULT 0,                      -- how often its comments changed
+    UNIQUE (session, title)
+);
+CREATE TABLE preview_revisions (
+    preview INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    variants TEXT NOT NULL,                                  -- JSON
+    folder TEXT NOT NULL,                                    -- its pages' folder, in the state folder's `previews/`
+    PRIMARY KEY (preview, number)
+);
+
+-- The user's comments on previews (`preview_comments.rs`, `crate::previews::comments`).
+CREATE TABLE preview_comments (
+    preview INTEGER NOT NULL,
+    number INTEGER NOT NULL,
+    key TEXT NOT NULL,                                       -- the app's own for it
+    revision INTEGER NOT NULL,
+    variant INTEGER NOT NULL,
+    size TEXT NOT NULL,                                      -- JSON
+    target TEXT NOT NULL,                                    -- JSON `crate::target::Target`
+    text TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    sent_at INTEGER,                                         -- NULL: a draft
+    sent_with TEXT,                                          -- the message it went with
+    answered_in INTEGER,                                     -- the revision the agent's answer came with
+    answer TEXT,
+    PRIMARY KEY (preview, number),
+    UNIQUE (preview, key)
+);
+CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with);
+
+-- The live app runs (`app_runs.rs`).
+CREATE TABLE app_runs (
+    id TEXT PRIMARY KEY,
+    spec TEXT NOT NULL,                                      -- what it was started with: JSON `app_runs::Spec`
+    processes TEXT NOT NULL                                  -- JSON, each by its pid and when it started (Unix microseconds)
+);
+
+-- The runs the user always allows on the host, each with exactly the definition they saw (JSON `AppRunDefinition`).
+CREATE TABLE app_run_host_answers (
+    source TEXT NOT NULL,
+    name TEXT NOT NULL,
+    definition TEXT NOT NULL,
+    PRIMARY KEY (source, name)
+);
+
+-- For each branch agents ship into, who's in line, in order (`merge_queue.rs`): JSON `merge_queue::Queue`.
+CREATE TABLE merge_queues (
+    repository TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    entries TEXT NOT NULL,
+    PRIMARY KEY (repository, branch)
+);
+
+-- The entity each session works on: a local Task has no item to find it by.
+CREATE TABLE session_workflow_entities (session INTEGER PRIMARY KEY, workflow_entity INTEGER NOT NULL);
+
+-- The open blockers of each started entity (`blockers.rs`).
+CREATE TABLE workflow_entity_blockers (
+    workflow_entity INTEGER NOT NULL,
+    blocker TEXT NOT NULL,                                   -- what blocks it: JSON `relations::blocker::BlockerKey`
+    hold TEXT NOT NULL,                                      -- whether it waits for that or the user waived it: JSON `Hold`
+    PRIMARY KEY (workflow_entity, blocker)
+);
