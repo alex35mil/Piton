@@ -601,19 +601,6 @@ struct StatusDot: View {
     let state: SessionState
 
     var body: some View {
-        PitonStatusDot(color: theme.state(state), label: labels.word(state), mark: mark)
-            .frame(width: PitonStatusDot.markWidth)
-    }
-
-    /// An idle agent is paused: its pi runs, and it waits for the next message.
-    private var mark: PitonStatusDot.Mark {
-        switch state {
-        case .live(let live):
-            switch live.status {
-            case .idle: .paused
-            case .working, .needsInput, .stopping: .dot
-            }
-        case .creating, .failed, .stopped, .deleting, .deleteFailed, .clearFailed: .dot
-        }
+        PitonStatusDot(color: theme.state(state), label: labels.word(state))
     }
 }
