@@ -2,7 +2,7 @@ import PitonKit
 import SwiftUI
 
 /// The Assistant, beside New Session at the top of the sidebar: it's in no project, so it's in none of the list's groups.
-/// Pressing it shows it in the window. It's in the accent while it's open there, with a mark on its corner while it's
+/// Pressing it shows it in the window, with ⌘ held on the Mac in the floating panel. It's in the accent while it's open there, with a mark on its corner while it's
 /// unread, and a dot under that while its agent works, needs the user, or failed. Its tooltip says the rest (its state,
 /// when it last moved, its flag with the note), and its menu is a chat's.
 struct AssistantButton: View {
@@ -14,27 +14,34 @@ struct AssistantButton: View {
     var body: some View {
         if let chat = store.appChat {
             let selected = actions.selected == .chat(chat.chat)
-            Button(chat.name, systemImage: ChatSymbol.name(.app) ?? "sparkles") { actions.select(chat: chat.chat) }
-                .buttonStyle(PitonButton(.glyph, role: selected ? .accent : .quiet))
-                .focusable(false)
-                .overlay(alignment: .topTrailing) {
-                    if chat.unread {
-                        mark(theme.color("unread.background")).accessibilityLabel("Unread")
-                    }
+            Button(chat.name, systemImage: ChatSymbol.name(.app) ?? "sparkles") {
+                actions.tooltip = nil
+                if KeyEquivalents.held.contains(.command) {
+                    actions.float(.chat(chat.chat))
+                } else {
+                    actions.select(chat: chat.chat)
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    if let session = chat.session, session.asks {
-                        mark(theme.state(session.state)).accessibilityLabel(labels.word(session))
-                    }
+            }
+            .buttonStyle(PitonButton(.glyph, role: selected ? .accent : .quiet))
+            .focusable(false)
+            .overlay(alignment: .topTrailing) {
+                if chat.unread {
+                    mark(theme.color("unread.background")).accessibilityLabel("Unread")
                 }
-                .pitonTooltip(tooltip(chat), tap: .containerTaps)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                #if os(macOS)
-                    .pitonContextMenu(SessionMenu.entries(for: .chat(chat.chat), actions: actions))
-                #else
-                    .contextMenu { SessionMenuItems(target: .chat(chat.chat)) }
-                #endif
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let session = chat.session, session.asks {
+                    mark(theme.state(session.state)).accessibilityLabel(labels.word(session))
+                }
+            }
+            .pitonTooltip(tooltip(chat), tap: .containerTaps)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            #if os(macOS)
+                .pitonContextMenu(SessionMenu.entries(for: .chat(chat.chat), actions: actions))
+            #else
+                .contextMenu { SessionMenuItems(target: .chat(chat.chat)) }
+            #endif
         }
     }
 

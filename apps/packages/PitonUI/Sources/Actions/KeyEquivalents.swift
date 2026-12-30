@@ -92,18 +92,32 @@ enum KeyEquivalents {
             keyCodes.first { $0.value == code }?.key
         }
 
-        /// A key event as a chord: its position and modifiers; nil for a key no chord names.
-        static func chord(_ event: NSEvent) -> KeyChord? {
-            guard let key = key(code: event.keyCode) else { return nil }
-            let flags = event.modifierFlags
+        private static func modifiers(_ flags: NSEvent.ModifierFlags) -> Set<Modifier> {
             var modifiers: Set<Modifier> = []
             if flags.contains(.control) { modifiers.insert(.control) }
             if flags.contains(.option) { modifiers.insert(.option) }
             if flags.contains(.shift) { modifiers.insert(.shift) }
             if flags.contains(.command) { modifiers.insert(.command) }
-            return KeyChord(key, modifiers)
+            return modifiers
+        }
+
+        /// A key event as a chord: its position and modifiers; nil for a key no chord names.
+        static func chord(_ event: NSEvent) -> KeyChord? {
+            guard let key = key(code: event.keyCode) else { return nil }
+            return KeyChord(key, modifiers(event.modifierFlags))
         }
     #endif
+}
+
+extension KeyEquivalents {
+    /// The modifiers held now: what a click on the Mac means besides its button. iOS reports none to a button.
+    static var held: Set<Modifier> {
+        #if os(macOS)
+            modifiers(NSEvent.modifierFlags)
+        #else
+            []
+        #endif
+    }
 }
 
 extension Key {

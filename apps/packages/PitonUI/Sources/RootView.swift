@@ -382,6 +382,8 @@ public struct RootView: View {
                     .disabled(!actions.canRun(.startSession, on: Self.listPath))
                     .help("New Session")
                 sidebarToggle
+                    // Its symbol is wider than the others: this makes the gaps between the symbols equal.
+                    .padding(.leading, 1.5)
                     .padding(.trailing, theme.space.s)
             }
         }
