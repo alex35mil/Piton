@@ -15,7 +15,6 @@ struct AssistantButton: View {
         if let chat = store.appChat {
             let selected = actions.selected == .chat(chat.chat)
             Button(chat.name, systemImage: ChatSymbol.name(.app) ?? "sparkles") {
-                actions.tooltip = nil
                 if KeyEquivalents.held.contains(.command) {
                     actions.float(.chat(chat.chat))
                 } else {
@@ -34,7 +33,7 @@ struct AssistantButton: View {
                     mark(theme.state(session.state)).accessibilityLabel(labels.word(session))
                 }
             }
-            .pitonTooltip(tooltip(chat), tap: .containerTaps)
+            .pitonTooltip(tooltip(chat, selected: selected), tap: .containerTaps)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selected ? .isSelected : [])
             #if os(macOS)
@@ -56,13 +55,18 @@ struct AssistantButton: View {
             .allowsHitTesting(false)
     }
 
-    private func tooltip(_ chat: ChatEntry) -> String {
+    private func tooltip(_ chat: ChatEntry, selected: Bool) -> String {
         let state = chat.session.map(labels.word)
         let moved = chat.messageAt.map { at in
             RelativeAge.ago(since: Date(timeIntervalSince1970: TimeInterval(at) / 1000), now: .now)
         }
         let line = [chat.name, state, moved].compactMap { $0 }.joined(separator: " \u{00b7} ")
-        return [line, chat.flag?.text].compactMap { $0 }.joined(separator: "\n")
+        #if os(macOS)
+            let floats = selected ? nil : "⌘-click to open floating"
+        #else
+            let floats: String? = nil
+        #endif
+        return [line, chat.flag?.text, floats].compactMap { $0 }.joined(separator: "\n")
     }
 }
 

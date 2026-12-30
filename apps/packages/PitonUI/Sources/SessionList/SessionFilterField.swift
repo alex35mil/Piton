@@ -147,12 +147,20 @@ final class SessionFilterModel: OverlayKeys {
 
     var chords: [KeyChord] {
         Self.keys.filter { takes($0.1) && input.takes($0.1, filter: filter, choices: choices) }.map(\.0)
+            + (page == nil ? [] : [Self.close])
     }
 
     /// A sheet's own field has only a page's search in it: ⌘⌫ deletes that.
     private func takes(_ key: SessionFilterInput.Key) -> Bool { key != .deleteAll || sheet == nil }
 
+    /// ⌘W closes the open dialog, before it's the window's.
+    private static let close = KeyChord(.w, [.command])
+
     func press(_ chord: KeyChord) -> Bool {
+        if chord == Self.close, page != nil {
+            closeDialog()
+            return true
+        }
         guard let key = Self.keys.first(where: { $0.0 == chord })?.1, takes(key) else { return false }
         return press(key)
     }
@@ -189,7 +197,7 @@ struct SessionFilterField: View {
         VStack(alignment: .leading, spacing: theme.space.s) {
             PitonTagField(
                 placeholder: model.filter.criteria.isEmpty ? "Filter" : "",
-                text: $text, focus: $focused
+                text: $text, focus: $focused, press: model.takeFocus
             ) {
                 ForEach(model.filter.kinds, id: \.self) { kind in
                     if let summary = choices.summary(kind) {
@@ -208,7 +216,8 @@ struct SessionFilterField: View {
                             .buttonStyle(PitonButton(.bare, role: .quiet))
                             .padding(.horizontal, theme.space.xs)
                     } else if let chord, model.filter.criteria.isEmpty {
-                        PitonKeyHint(chord).padding(.trailing, theme.space.xs)
+                        // A press on it is the field's.
+                        PitonKeyHint(chord).padding(.trailing, theme.space.xs).allowsHitTesting(false)
                     }
                     funnel
                 }

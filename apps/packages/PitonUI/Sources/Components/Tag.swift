@@ -48,6 +48,8 @@ struct PitonTagField<Tags: View, Trailing: View>: View {
     let placeholder: String
     @Binding var text: String
     var focus: FocusState<Bool>.Binding
+    /// A press on the field beside its text: it's to take the focus.
+    let press: () -> Void
     @ViewBuilder let tags: () -> Tags
     /// At its trailing end, beside the first line.
     @ViewBuilder let trailing: () -> Trailing
@@ -59,6 +61,7 @@ struct PitonTagField<Tags: View, Trailing: View>: View {
                 .foregroundStyle(theme.dim)
                 .frame(height: theme.tagHeight)
                 .padding(.trailing, theme.space.xs)
+                .allowsHitTesting(false)
             // Room to type in, when it is typed in: until then a full line of tags has no empty one under it.
             PitonFlow(
                 spacing: theme.space.xs, lineSpacing: theme.space.xs,
@@ -78,8 +81,14 @@ struct PitonTagField<Tags: View, Trailing: View>: View {
         .padding(.leading, theme.space.s + 2)
         .padding(.trailing, theme.space.xs)
         .padding(.vertical, theme.space.xs)
+        // A button, not a tap gesture: in the window's sidebar the gesture never hears the click. In front of the
+        // field's fill, which would take it.
+        .background {
+            Button(action: press) { Color.clear.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityHidden(true)
+        }
         .fieldSurface(focused: focus.wrappedValue, padded: false)
-        .contentShape(Rectangle())
-        .onTapGesture { focus.wrappedValue = true }
     }
 }

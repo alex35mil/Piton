@@ -104,6 +104,10 @@ private struct Tooltip: ViewModifier {
     @State private var frame: CGRect = .zero
     @State private var pending: Task<Void, Never>?
     @State private var shown: UUID?
+    #if os(macOS)
+        /// Hears a press while the pointer is over the view.
+        @State private var presses: Any?
+    #endif
     @Environment(ActionHandler.self) private var actions
 
     func body(content: Content) -> some View {
@@ -120,6 +124,7 @@ private struct Tooltip: ViewModifier {
                 #if os(macOS)
                     .onHover { inside in
                         pending?.cancel()
+                        watchPresses(inside)
                         guard inside else { return hide() }
                         pending = Task { @MainActor in
                             try? await Task.sleep(for: WindowTooltip.delay)
@@ -131,12 +136,32 @@ private struct Tooltip: ViewModifier {
                 .gesture(TapGesture().onEnded { toggle(text) }, including: togglesOnTap ? .all : .subviews)
                 .onDisappear {
                     pending?.cancel()
+                    #if os(macOS)
+                        watchPresses(false)
+                    #endif
                     hide()
                 }
         } else {
             content
         }
     }
+
+    #if os(macOS)
+        /// A press the view under it takes ends the tooltip, and one about to show, until the pointer comes back. Heard as
+        /// it goes by: a gesture here would keep it from what it's for.
+        private func watchPresses(_ watch: Bool) {
+            if let presses { NSEvent.removeMonitor(presses) }
+            presses = nil
+            guard watch, !togglesOnTap else { return }
+            presses = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+                MainActor.assumeIsolated {
+                    pending?.cancel()
+                    hide()
+                }
+                return event
+            }
+        }
+    #endif
 
     /// Whether this platform shows it at all: always on the Mac (hover takes no click); on touch unless the tap is the
     /// container's.
