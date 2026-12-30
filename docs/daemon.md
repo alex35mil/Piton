@@ -812,7 +812,7 @@ delete` refuses without `--force`. Archived, it's in the project's History with 
 ### Status
 
 A session's card, an Epic's row, ⌘T, and the Work widget say how it's doing in a word: where its work stands, else what its agent is
-doing. The mark beside it says whether the agent runs, needs you, or is idle (a pause mark).
+doing. The dot beside it says by its color whether the agent runs, needs you, or is idle (gray).
 
 | Key | Word | When |
 | --- | --- | --- |
