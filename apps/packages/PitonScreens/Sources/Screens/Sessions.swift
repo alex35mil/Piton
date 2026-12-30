@@ -174,15 +174,18 @@ private func promptSettings(_ name: String, _ about: String, place: Bool, gates:
         @State private var choice = ModelChoice.defaults
 
         var body: some View {
-            PromptSettingsSheet(
-                store: store,
-                settings: PromptSettings(
-                    model: ModelSetting(
-                        source: .draft(NewSession(project: Fixtures.project).target), project: Fixtures.project,
-                        choice: choice, choose: { choice = $0.choice }),
-                    place: place
-                        ? SessionPlaceSetting(checkout: $checkout, runtime: $runtime, workers: ["fix-login"]) : nil,
-                    gates: gates.map { GatesSetting(gates: $0) { gates = $0 } }), done: {})
+            let models = ModelSetting(
+                source: .draft(NewSession(project: Fixtures.project).target), project: Fixtures.project,
+                choice: choice, choose: { choice = $0.choice })
+            ModelListReader(store: store, setting: models) { read in
+                PromptSettingsSheet(
+                    settings: PromptSettings(
+                        model: models,
+                        place: place
+                            ? SessionPlaceSetting(checkout: $checkout, runtime: $runtime, workers: ["fix-login"])
+                            : nil,
+                        gates: gates.map { GatesSetting(gates: $0) { gates = $0 } }), models: read, done: {})
+            }
         }
     }
     return Screen("session/\(name)", about, .phone(620)) {

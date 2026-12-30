@@ -98,6 +98,9 @@ public final class Store {
     /// following its end has none. Not observed: the conversation reads it as it opens, and writes it as it scrolls. Kept
     /// with the view its item is of, so a spot from before pi started again is never looked for among new ids.
     @ObservationIgnored public var readingSpots: [SessionKey: SavedSpot] = [:]
+    /// What's written to a chat that has no session yet to keep a draft under, while the app runs: its prompt box has it again
+    /// wherever the chat shows next (in the window, from the floating panel). Not observed: the box reads it as it opens.
+    @ObservationIgnored public var chatDrafts: [ChatID: MessageText] = [:]
     /// The questions the user started to answer, by session and question: one that an approval pushed aside, or that's
     /// left for another session, comes back as it was.
     @ObservationIgnored private var openQuestions: [SessionKey: [String: OpenQuestion]] = [:]

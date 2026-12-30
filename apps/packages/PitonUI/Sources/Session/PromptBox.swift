@@ -375,13 +375,17 @@ private struct PromptBoxContent: View {
         .onChange(of: actions.isFront(inModal)) { _, front in if !front { endImageSelection("modal") } }
         .onChange(of: actions.menu?.id) { _, menu in if menu != nil { endImageSelection("menu") } }
         .onChange(of: focused) { _, now in if !now { endImageSelection("focus") } }
+        #if os(iOS)
+            // A tap on the box where there's no control (its padding, the gaps in its row) is a tap on the text.
+            .onTapGesture { if state == .enabled { focused = true } }
+        #endif
         // A click anywhere on the box (between its controls too) puts the caret in the text, and ends an image selection.
         .simultaneousGesture(
             TapGesture().onEnded {
                 endImageSelection("click")
                 // On the Mac the text always has focus anyway; so does it on iOS with a hardware keyboard. Touch-only,
-                // a tap on a control (+, a select) isn't a tap on the text: raising the on-screen keyboard there would
-                // push the box up while the control's menu opens.
+                // a tap on a control (+, a select) isn't a tap on the text (one beside them is, above): raising the
+                // on-screen keyboard there would push the box up while the control's menu opens.
                 #if os(macOS)
                     if state == .enabled { focused = true }
                 #else

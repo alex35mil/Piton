@@ -68,9 +68,11 @@ private struct ChatStart: View {
     init(store: Store, chat: ChatEntry) {
         self.store = store
         self.chat = chat
-        // The box's text stays on this device until it's sent: a chat has no session to keep a draft under yet.
+        // The box's text stays on this device until it's sent (`Store.chatDrafts`): a chat has no session to keep a draft
+        // under yet.
         let draft = PromptDraft(
             target: .session(chat.session?.key ?? 0), save: { _, _, _, _ in nil }, sendTarget: { _, _ in })
+        if let kept = store.chatDrafts[chat.chat] { draft.edit(kept) }
         _draft = State(initialValue: draft)
         _images = State(initialValue: DraftImages(store: store, draft: draft))
     }
@@ -107,6 +109,7 @@ private struct ChatStart: View {
             .padding(.vertical, theme.space.s)
         }
         .promptArea()
+        .onChange(of: draft.text) { _, text in store.chatDrafts[chat.chat] = text.isEmpty ? nil : text }
         .task(id: chat.chat) { await readWorkflows() }
     }
 

@@ -308,15 +308,55 @@
                 }
             }
 
+            /// Another place's list loads (the runtime changed): no row goes and comes back under the finger.
+            @Test func theRowsStayWhileAnotherListLoads() async throws {
+                let actions = handler(device: .iphone)
+                let opus = ModelOption(provider: "a", id: "opus", name: "Opus", thinking: [.off])
+                let list = ModelList(providers: ["a"], models: [opus], defaults: .init(model: opus.ref, thinking: .off))
+                let setting = ModelSetting(source: .live(7), project: nil, choice: .defaults, choose: { _ in })
+                let menu = ModelMenu(source: .live(7), choice: .defaults, list: list, model: opus, thinking: .off)
+                let window = await KeyWindow.showing(
+                    PromptSettingsSheet(
+                        settings: PromptSettings(model: setting),
+                        models: ModelsRead(
+                            load: .loading, shown: nil, menu: nil, lastMenu: menu, ask: { _ in .loading }), done: {}
+                    ).environment(actions), size: CGSize(width: 390, height: 600))
+                #expect(await window.shows("Reviewer"))
+            }
+
+            /// The model that shows as chosen may be only what a default comes to: choosing it says so.
+            @Test func choosingTheCheckedModelFixesIt() async throws {
+                let actions = handler(device: .iphone)
+                let opus = ModelOption(provider: "a", id: "opus", name: "Claude Opus", thinking: [.off, .high])
+                var picked: [ModelPick] = []
+                let page = ChoicePage(
+                    title: "Model",
+                    sections: [
+                        .init(choices: [
+                            .init(id: "opus", title: "Claude Opus", chosen: true) {
+                                picked.append(.models(ModelChoice(model: .exact(opus.ref))))
+                            }
+                        ])
+                    ])
+                let window = await KeyWindow.showing(
+                    NavigationStack { page }.environment(actions), size: CGSize(width: 390, height: 600))
+                #expect(try await window.press("Claude Opus, Chosen"))
+                #expect(picked == [.models(ModelChoice(model: .exact(opus.ref)))])
+            }
+
             /// The sheet has what the box's row has, and nothing it hasn't.
             @Test func theSheetHasWhatTheRowHas() async throws {
                 func sheet(_ settings: PromptSettings) async -> KeyWindow {
                     let actions = handler(device: .iphone)
                     return await KeyWindow.showing(
-                        PromptSettingsSheet(store: actions.store, settings: settings, done: {}).environment(actions),
+                        ModelListReader(store: actions.store, setting: settings.model) { read in
+                            PromptSettingsSheet(settings: settings, models: read, done: {})
+                        }
+                        .environment(actions),
                         size: CGSize(width: 390, height: 700))
                 }
                 let new = await sheet(Self.settings(.host))
+                #expect(await new.shows("Claude Opus"))
                 for title in ["Model", "Thinking", "Checkout", "Runtime", "Plan", "Submit", "Ship"] {
                     #expect(await new.shows(title), "\(title)")
                 }

@@ -137,11 +137,12 @@ struct NewSessionView: View {
 
     private var checkoutLabel: String { prompt.session.checkout.label }
 
-    /// Where the model list comes from: the project and where it runs, whatever's chosen (a choice doesn't change the
-    /// list, so the list isn't fetched again for one).
+    /// Where the model list comes from: the project and where it runs, whatever models and gates are chosen (they don't change
+    /// the list, so it isn't fetched again for them).
     private var listTarget: DraftTarget {
         var session = prompt.session
         session.choice = .defaults
+        session.gates = .defaults
         return session.target
     }
 

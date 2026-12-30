@@ -138,15 +138,17 @@ private struct PromptSettingsButton: View {
 
     var body: some View {
         ModelDialogOpener(store: store, setting: settings.model, placement: .side(.above)) { model in
-            opensPlace(opensGates(button(model.shown)))
+            opensPlace(opensGates(button(model)))
+                .sheet(isPresented: Binding(get: { isOpen }, set: { if !$0 { close() } })) {
+                    PromptSettingsSheet(settings: settings, models: model.read, done: close)
+                        .windowMenus(isFront: true)
+                        .environment(\.inModal, sheet)
+                        .modalKeys()
+                }
+                // Read before the sheet needs it: a live session's state names its model, not what else there is.
+                .task(id: settings.model.source) { _ = model.read.ask(false) }
         }
         .modalDismissal(isPresented: isOpen, id: sheet, close: close)
-        .sheet(isPresented: Binding(get: { isOpen }, set: { if !$0 { close() } })) {
-            PromptSettingsSheet(store: store, settings: settings, done: close)
-                .windowMenus(isFront: true)
-                .environment(\.inModal, sheet)
-                .modalKeys()
-        }
         // Its box went (the session ended): so did its sheet.
         .onDisappear(perform: close)
     }
@@ -160,15 +162,17 @@ private struct PromptSettingsButton: View {
         actions.promptSettingsSheet = nil
     }
 
-    private func button(_ model: ModelMenu.Shown?) -> some View {
+    private func button(_ model: ModelTrigger) -> some View {
         let role = settings.place?.runtime.wrappedValue.role
         return Button {
             actions.menu = nil
+            // One that failed is asked for again.
+            _ = model.read.ask(false)
             actions.promptSettingsSheet = sheet
         } label: {
             HStack(spacing: theme.space.s) {
                 Image(systemName: role == nil ? "slider.horizontal.3" : SessionRuntime.host.symbol).opacity(0.7)
-                if let text = text(model) {
+                if let text = text(model.shown) {
                     Text(text).truncationMode(.middle)
                 } else {
                     PitonSpinner(.inline, tone: .muted, label: "Loading")
@@ -177,7 +181,7 @@ private struct PromptSettingsButton: View {
         }
         .buttonStyle(PitonButton(prompt: .label, tone: role.map { .role($0) } ?? .neutral))
         .accessibilityLabel("Prompt settings")
-        .accessibilityValue(text(model) ?? "")
+        .accessibilityValue(text(model.shown) ?? "")
     }
 
     private func text(_ model: ModelMenu.Shown?) -> String? {

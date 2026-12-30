@@ -401,8 +401,7 @@ defaults:
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓), and on the Mac and the iPad `focus_left`, `focus_right`,
   `focus_up`, and `focus_down` ([below](#moving-the-focus)). What's in front is what the floating panel
   shows while it's open, else what the window shows.
-- **`floating_panel.`:** `open_in_window` (⇧⌘↩, but in the panel's prompt box, where that expands the box: what the panel shows, in the
-  window instead).
+- **`floating_panel.`:** `open_in_window` (⌃↩: what the panel shows, in the window instead, with what's written in its prompt box).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
   (⌘O).
 - **`session_picker.`:** `show_session` (↩: in the window, or in the floating panel while it's open) and
@@ -466,7 +465,7 @@ defaults:
   ⌃⌘←), `select_newer_revision` and `select_older_revision` (⌃⌘↑ and ⌃⌘↓), `select_next_mockup` and
   `select_previous_mockup` (⌃⌘] and ⌃⌘[), the size it's shown at with `show_panel_size`, `show_wide_size` (1440 × 900),
   `show_tablet_size` (820 × 1180), and `show_mobile_size` (390 × 844) (⌃⌘1 to ⌃⌘4), `toggle_focus` (⌃⌘↩: the keyboard into
-  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⇧⌘↩, but in the prompt box, which it expands), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
+  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⌃↩, or the floating panel's while that's open over it), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
   points, which the conversation beside it gives or takes). `comment` (⌃⌘C) turns comment mode on or off, where the arrows choose a part of the mockup, ↩ writes about it, and Esc
   goes back a step; `send_comments` (⌘↩, bound in `focused_review_panel`, so not in the prompt box) sends every unsent comment on the mockup, `select_next_comment` and
   `select_previous_comment` (⌃⌘. and ⌃⌘,) go through them, and `toggle_comments` (⌃⌘L) folds their list. When the agent asks for a

@@ -137,7 +137,7 @@ struct PreviewPanelModelTests {
             } ?? [:])
     }
 
-    private let wholeWindow = KeyChord(.return, [.shift, .command])
+    private let wholeWindow = KeyChord(.return, [.control])
 
     @Test func besideTheConversationItsKeysAreAroundTheConversations() throws {
         let actions = try window()
@@ -159,8 +159,12 @@ struct PreviewPanelModelTests {
     /// Over the window, the conversation under it gets no key: a draft isn't sent, and a question isn't answered.
     @Test func overTheWindowNothingUnderItGetsAKey() throws {
         let actions = try window()
-        #expect(actions.press(wholeWindow) == .run(.toggleFullWindowPrompt), "from the prompt box, it's the box's")
+        #expect(actions.press(KeyChord(.return, [.shift, .command])) == .run(.toggleFullWindowPrompt), "the box's")
         #expect(!actions.reviewPanelCovers)
+        #expect(actions.press(wholeWindow) == .run(.reviewPanel(.toggleFullWindow)), "from the prompt box too")
+        #expect(actions.reviewPanelCovers)
+        #expect(actions.press(wholeWindow) == .run(.reviewPanel(.toggleFullWindow)), "and back")
+        #expect(!actions.reviewPanelCovers && actions.promptHasKeys)
         actions.focus(.mockup)
         #expect(actions.press(wholeWindow) == .run(.reviewPanel(.toggleFullWindow)))
         actions.focus(.prompt)
@@ -177,6 +181,18 @@ struct PreviewPanelModelTests {
         actions.perform(.reviewPanel(.toggleFullWindow))
         #expect(actions.pressInReviewPanel(KeyChord(.w, [.command])))
         #expect(!actions.reviewPanelCovers && !actions.pressInReviewPanel(KeyChord(.w, [.command])))
+    }
+
+    /// The floating panel over it is the one in front: ⌃↩ is that one's.
+    @Test func theFloatingPanelOverItTakesControlReturn() throws {
+        let actions = try window()
+        let modal = UUID()
+        actions.float(.session(8))
+        actions.floatingModal = modal
+        actions.modals.push(modal) {}
+        actions.focused = .prompt
+        #expect(actions.press(wholeWindow) == .run(.openFloatingInWindow))
+        #expect(actions.selected == .session(8) && !actions.reviewPanelCovers)
     }
 
     @Test func aQuestionUnderThePanelIsntAnswered() throws {

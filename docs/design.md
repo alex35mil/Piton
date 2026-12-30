@@ -1196,7 +1196,8 @@ never worked in for New Session opens its chat (`NewSessionFlow`'s `FlowOutcome.
   Its header has the project over the title, as the window's heading; a click on it opens Switch Session, and so does
   ⌘T, which lists what it lists in the window and switches what the panel shows, the window staying as it is. A
   message's sender link opens in the panel too. Then the session's or chat's menu, Open in Window
-  (`floating_panel.open_in_window`, ⇧⌘↩: a draft goes as the host has it by then), and Close, as Esc, ⌘W, or a click
+  (`floating_panel.open_in_window`, ⌃↩, from its prompt box too: a draft goes along, as the host has it by then, and an expanded
+  prompt is put back first), and Close, as Esc, ⌘W, or a click
   outside; the session keeps running. The keys act on what's in front, the panel's session, never the one behind it
   (`ActionHandler.inFront`): its actions (⌘K), Rename, Stop, Restart, Compact, Mark as Unread, Clear Context, Chat
   Memory, and scrolling.
@@ -2208,8 +2209,13 @@ Mac's double-click time, when that's longer) does nothing: a double press never 
 
 An iPhone's box, and an iPad's as narrow as one (beside other apps or the Review Panel), has the settings behind one button
 (`PromptSettingsButton`) beside +, named by the model's short name and level (`Opus · High`; `ModelNames.short` drops whose
-model it is, never its version). It opens a sheet as tall as its content (`PromptSettingsSheet`): Model and Thinking, which
-open the model dialog over it; a new session's Checkout and Runtime; and a switch per gate. What a box doesn't have isn't
+model it is, never its version). On touch a tap on the box beside its controls (its padding, the gaps in the row) focuses its text. It opens a sheet (`PromptSettingsSheet`): Model, Thinking, Reviewer (and
+Titles when title generation failed), and Profile; a new session's Checkout and Runtime; and a switch per gate. A row shows its
+value and pushes a page of options, the chosen one checked, and choosing one goes back, as in the system's own settings; the
+model lists have a search. Every page has the system's bar, and the sheet keeps
+its height from page to page (about its content's, by the sections it has; dragged, all of the screen), since a bar or a height that changes
+with a push jumps as the pages slide; the model list is read before the sheet opens for the same reason. The model dialog stays the row's
+and the keyboard's. What a box doesn't have isn't
 there. A new session on the host shows on the button: Host first, its symbol, and the warning color. Every button there is
 at least 44 by 44 points, with a gap between neighbors, Steer and its caret included. While the sheet is open, the window's
 menus, tooltips, and dialogs are drawn in it (`windowMenus`); an expanded prompt it's opened from stays under it. A hardware
@@ -3427,7 +3433,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   kind of flag has an action too, `app.flag_session_as.<key>`, with no key: the only action name with a part of the user's
   (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone opens the panel as
   Flag Session does. In
-  `floating_panel`, Open in Window ⇧⌘↩ (in a prompt box the key expands the box, there and beside the Review Panel); Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md), with Send Comments ⌘↩ in `focused_review_panel`, so it never sends from the prompt box; Change Project ⌘O in the
+  `floating_panel`, Open in Window ⌃↩ (from its prompt box too, before the text view's own line break); Review Panel ⌘R, and in `review_panel` its own on ⌃⌘ (docs/daemon.md) and ⌃↩ for the whole window and back, which is the floating panel's while that's open over it, with Send Comments ⌘↩ in `focused_review_panel`, so it never sends from the prompt box; Change Project ⌘O in the
   new-session flow (Refresh Credentials has none: it
   clears secrets and restarts sessions), Next and Previous Session ⌥↓ and ⌥↑, in the window (not the session list: on
   the Mac the prompt box keeps focus unless it's moved, and a click in the list never takes it), through the rows the list shows: drafts and

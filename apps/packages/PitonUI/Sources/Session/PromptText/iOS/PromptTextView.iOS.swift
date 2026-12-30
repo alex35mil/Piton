@@ -210,6 +210,21 @@
 
         func takeFocus() -> Bool { becomeFirstResponder() }
 
+        /// UIKit lays views of its own over the lines of the text, and a tap that lands on one never gives the text the focus: only
+        /// one past its last line did. They do nothing with a touch, so it's the text's. One that does something with it (a
+        /// control, a view with gestures) keeps it.
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard let hit = super.hitTest(point, with: event) else { return nil }
+            var next: UIView? = hit
+            while let view = next, view !== self {
+                if view is UIControl || view.gestureRecognizers?.isEmpty == false || !view.interactions.isEmpty {
+                    return hit
+                }
+                next = view.superview
+            }
+            return self
+        }
+
         func insert(_ text: MessageText) {
             guard isEditable else { return }
             let hasChips = text.parts.contains { part in
