@@ -16,10 +16,15 @@
                 var sent = 0
                 var active = true
                 var failure: String?
+                var kept: [PromptCommand]?
+                /// While set, the host's answers wait.
+                var held = false
                 @ObservationIgnored private(set) lazy var suggestions = PromptSuggestions(
                     editor: editor,
                     source: .init(
+                        keptCommands: { [unowned self] in kept },
                         commands: { [unowned self] in
+                            await released()
                             if let failure { throw Connection.RequestError.refused(failure) }
                             return [
                                 PromptCommand(name: "review", kind: .prompt), PromptCommand(name: "task", kind: .skill),
@@ -27,10 +32,15 @@
                             ]
                         },
                         references: { [unowned self] in
-                            ReferenceChoices(
+                            await released()
+                            return ReferenceChoices(
                                 files: ["README.md", "src/queue.rs", "src/session/mod.rs"], agents: agents)
                         }))
                 var agents: [ListedAgent] = []
+
+                private func released() async {
+                    while held { try? await Task.sleep(for: .milliseconds(2)) }
+                }
 
                 /// The rows it shows, the selected one marked.
                 var rows: [String] {
@@ -216,15 +226,81 @@
                 #expect(box.rows.count == 3)
             }
 
-            /// With the whole name typed ↩ is the box's, to send; ⇥ still completes it.
-            @Test func returnSendsAWholeName() async throws {
+            /// Also with the whole name typed: the next ↩ is the box's, to send.
+            @Test(arguments: [Key.return, .tab]) func aWholeNameIsChosenToo(key: Key) async throws {
                 let box = Box()
                 let (window, text) = try await showing(box)
                 await type("/task", in: text, window)
                 #expect(box.rows == ["> /task"])
+                #expect(await press(key, box, window))
+                #expect(box.text == "/task " && box.sent == 0)
                 #expect(await !press(.return, box, window))
-                #expect(await press(.tab, box, window))
-                #expect(box.text == "/task ")
+            }
+
+            /// Lets the host answer, and waits until nothing is loading.
+            private func release(_ box: Box, _ window: KeyWindow) async {
+                box.held = false
+                for _ in 0..<200 {
+                    try? await Task.sleep(for: .milliseconds(5))
+                    guard case .loading? = box.suggestions.content else { break }
+                }
+                await window.settle()
+            }
+
+            /// Pressed while the list loads, ↩ waits for it and doesn't send.
+            @Test(arguments: [("/task", "/task "), ("@que", "src/queue.rs ")])
+            func aReturnWhileLoadingChoosesOnceLoaded(typed: String, chosen: String) async throws {
+                let box = Box()
+                box.held = true
+                let (window, text) = try await showing(box)
+                await type(typed, in: text, window)
+                #expect(await press(.return, box, window))
+                #expect(box.text.plain == typed)
+                await release(box, window)
+                #expect(box.text.plain == chosen && box.sent == 0)
+            }
+
+            @Test func aHeldReturnIsDroppedByTypingOnEscAndNoMatch() async throws {
+                let box = Box()
+                let (window, text) = try await showing(box)
+                func again(_ string: String) async {
+                    text.selectAll(nil)
+                    text.insertText("", replacementRange: text.selectedRange())
+                    box.held = true
+                    await type(string, in: text, window)
+                    #expect(await press(.return, box, window))
+                }
+                await again("/t")
+                await type("o", in: text, window)
+                await release(box, window)
+                #expect(box.text == "/to" && box.rows == ["> /todo"])
+                await again("/t")
+                #expect(await press(.escape, box, window))
+                await release(box, window)
+                #expect(box.text == "/t" && box.rows.isEmpty)
+                await again("/zzz")
+                await release(box, window)
+                #expect(box.text == "/zzz" && box.suggestions.content == nil && box.sent == 0)
+                box.failure = "no node"
+                await again("/t")
+                await release(box, window)
+                #expect(box.text == "/t" && box.suggestions.content == .failed("Commands didn't load: no node"))
+                #expect(await !press(.return, box, window), "the box's, to send")
+            }
+
+            /// Another box's list shows at once; what it lacks may be in the fresh one.
+            @Test func theKeptCommandsShowWhileFreshOnesLoad() async throws {
+                let box = Box()
+                box.held = true
+                box.kept = [PromptCommand(name: "review", kind: .prompt)]
+                let (window, text) = try await showing(box)
+                await type("/", in: text, window)
+                #expect(box.rows == ["> /review"])
+                await type("ta", in: text, window)
+                #expect(box.suggestions.content == .loading("Loading commands…"))
+                #expect(await press(.return, box, window))
+                await release(box, window)
+                #expect(box.text == "/task " && box.sent == 0)
             }
 
             @Test func itClosesWithTheCaretAwayOrTheBoxInactive() async throws {
