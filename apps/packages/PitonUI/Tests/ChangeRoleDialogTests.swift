@@ -34,7 +34,7 @@
             func registerDaemon() throws {}
         }
 
-        private final class Applied { var setups: [MacSetup] = [] }
+        private final class Applied { var routes: [HostRoute] = [] }
 
         private static func report(tools: String = "ok", daemon: String = "ok") throws -> SetupReport {
             func step(_ name: String, _ status: String, _ fix: String) -> String {
@@ -48,86 +48,86 @@
 
         private let studio = HostAddress(host: "studio.ts.net", port: 7000)!
 
-        private func change(from current: MacSetup, _ reports: [SetupReport?], _ applied: Applied) -> RoleChange {
+        private func change(from current: HostRoute, _ reports: [SetupReport?], _ applied: Applied) -> RoleChange {
             RoleChange(from: current, lastAddress: studio, setup: HostSetup(runner: Runner(reports))) {
-                applied.setups.append($0)
+                applied.routes.append($0)
             }
         }
 
         @Test func theRoleItHasIsNoChange() async throws {
             let applied = Applied()
-            let change = change(from: .host, [try Self.report()], applied)
+            let change = change(from: .thisMac, [try Self.report()], applied)
             #expect(!change.canConfirm)
             await change.confirm()
-            #expect(applied.setups.isEmpty && change.stage == .choosing)
+            #expect(applied.routes.isEmpty && change.stage == .choosing)
         }
 
         @Test func aClientNeedsAnAddress() async throws {
             let applied = Applied()
-            let change = change(from: .host, [nil], applied)
+            let change = change(from: .thisMac, [nil], applied)
             change.picked = .client
             change.address.host = "my mac"
             #expect(!change.canConfirm)
             await change.confirm()
-            #expect(applied.setups.isEmpty)
+            #expect(applied.routes.isEmpty)
             change.address.host = "studio.ts.net"
             await change.confirm()
-            #expect(applied.setups == [.client(studio)])
+            #expect(applied.routes == [.remote(address: studio)])
         }
 
         /// The dialog shows no port, so the last host's own never goes to another host.
         @Test func anotherHostHasTheDefaultPort() async throws {
             let applied = Applied()
-            let change = change(from: .host, [nil], applied)
+            let change = change(from: .thisMac, [nil], applied)
             change.picked = .client
             change.address.host = "mini.ts.net"
             await change.confirm()
-            #expect(applied.setups == [.client(try #require(HostAddress(host: "mini.ts.net", port: 7357)))])
+            #expect(applied.routes == [.remote(address: try #require(HostAddress(host: "mini.ts.net", port: 7357)))])
         }
 
         @Test func aReadyMacBecomesAHostAtOnce() async throws {
             let applied = Applied()
-            let change = change(from: .client(studio), [try Self.report()], applied)
+            let change = change(from: .remote(address: studio), [try Self.report()], applied)
             change.picked = .host
             await change.confirm()
-            #expect(applied.setups == [.host])
+            #expect(applied.routes == [.thisMac])
         }
 
         @Test func stepsLeftWaitForSwitchAnyway() async throws {
             let applied = Applied()
-            let change = change(from: .client(studio), [try Self.report(tools: "missing")], applied)
+            let change = change(from: .remote(address: studio), [try Self.report(tools: "missing")], applied)
             change.picked = .host
             await change.confirm()
-            #expect(applied.setups.isEmpty && change.stage == .preparing)
+            #expect(applied.routes.isEmpty && change.stage == .preparing)
             change.switchAnyway()
             change.switchAnyway()
-            #expect(applied.setups == [.host])
+            #expect(applied.routes == [.thisMac])
         }
 
         @Test func withoutADaemonItStaysAsItWas() async throws {
             let applied = Applied()
             let change = change(
-                from: .client(studio), [try Self.report(daemon: "missing"), nil, try Self.report()], applied)
+                from: .remote(address: studio), [try Self.report(daemon: "missing"), nil, try Self.report()], applied)
             change.picked = .host
             await change.confirm()
             change.switchAnyway()
             // Nor when the check can't run.
             await change.checkAgain()
             change.switchAnyway()
-            #expect(applied.setups.isEmpty)
+            #expect(applied.routes.isEmpty)
             await change.checkAgain()
-            #expect(applied.setups == [.host])
+            #expect(applied.routes == [.thisMac])
         }
 
         @Test func closedDuringTheCheckItNeverSwitches() async throws {
             let applied = Applied()
-            let change = change(from: .client(studio), [try Self.report()], applied)
+            let change = change(from: .remote(address: studio), [try Self.report()], applied)
             change.picked = .host
             async let confirmed: Void = change.confirm()
             await Task.yield()
             change.cancel()
             await confirmed
-            #expect(applied.setups.isEmpty && change.setup.readiness == .ready)
+            #expect(applied.routes.isEmpty && change.setup.readiness == .ready)
         }
 
         /// What `piton setup check` says on a Mac with everything, but its CLI link.
@@ -271,21 +271,21 @@
             func dialog(_ change: RoleChange) -> AnyView {
                 AnyView(ChangeRoleDialog(store: store, change: change, close: {}))
             }
-            let toClient = change(from: .host, [nil], applied)
+            let toClient = change(from: .thisMac, [nil], applied)
             toClient.picked = .client
-            let badAddress = change(from: .host, [nil], applied)
+            let badAddress = change(from: .thisMac, [nil], applied)
             badAddress.picked = .client
             badAddress.address.host = "my mac"
-            let toHost = change(from: .client(studio), [nil], applied)
+            let toHost = change(from: .remote(address: studio), [nil], applied)
             toHost.picked = .host
             let blocked = change(
-                from: .client(studio), [try Self.report(tools: "missing", daemon: "missing")], applied)
+                from: .remote(address: studio), [try Self.report(tools: "missing", daemon: "missing")], applied)
             blocked.picked = .host
             await blocked.confirm()
-            let usable = change(from: .client(studio), [try Self.report(tools: "missing")], applied)
+            let usable = change(from: .remote(address: studio), [try Self.report(tools: "missing")], applied)
             usable.picked = .host
             await usable.confirm()
-            let failed = change(from: .client(studio), [nil], applied)
+            let failed = change(from: .remote(address: studio), [nil], applied)
             failed.picked = .host
             await failed.confirm()
             let welcomeHost = try await onboarding(try Self.fullReport(), .host)
@@ -296,7 +296,7 @@
             defer { check.cancel() }
             let checkingView = AnyView(Onboarding(setup: slow, lastAddress: nil, done: { _ in }))
             let shots: [(String, AnyView, CGSize)] = [
-                ("role-same", dialog(change(from: .host, [nil], applied)), CGSize(width: 860, height: 800)),
+                ("role-same", dialog(change(from: .thisMac, [nil], applied)), CGSize(width: 860, height: 800)),
                 ("role-to-client", dialog(toClient), CGSize(width: 860, height: 800)),
                 ("role-bad-address", dialog(badAddress), CGSize(width: 860, height: 800)),
                 ("role-to-host", dialog(toHost), CGSize(width: 860, height: 800)),

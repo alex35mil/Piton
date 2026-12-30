@@ -221,13 +221,13 @@
             }
             let address = try #require(HostAddress(host: "alex-mac.tail1234.ts.net", port: 7357))
             let setting = HostAddressSetting(address, save: { _ in })
-            func connection(_ setup: MacSetup) -> MacConnection {
+            func connection(_ route: HostRoute) -> MacConnection {
                 MacConnection(
-                    setup: setup, lastAddress: address, hostSetup: HostSetup(runner: SetupRunner()), apply: { _ in })
+                    route: route, lastAddress: address, hostSetup: HostSetup(runner: SetupRunner()), apply: { _ in })
             }
-            func page(_ section: SettingsSection, _ setup: MacSetup = .host) -> some View {
+            func page(_ section: SettingsSection, _ route: HostRoute = .thisMac) -> some View {
                 NavigationStack {
-                    SettingsPage(section: section, store: store, connection: .mac(connection(setup)))
+                    SettingsPage(section: section, store: store, connection: .mac(connection(route)))
                 }
             }
             let verbs = try #require(store.daemon?.setting(.host, "workspace.runs.verbs.custom"))
@@ -302,7 +302,7 @@
                 ),
                 ("connection-host", AnyView(page(.connection)), .regular, CGSize(width: 645, height: 560)),
                 (
-                    "connection-client", AnyView(page(.connection, .client(address))), .regular,
+                    "connection-client", AnyView(page(.connection, .remote(address: address))), .regular,
                     CGSize(width: 645, height: 700)
                 ),
                 ("command-mac", AnyView(NavigationStack { commands }), .regular, CGSize(width: 645, height: 200)),

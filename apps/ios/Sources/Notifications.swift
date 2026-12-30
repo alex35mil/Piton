@@ -6,6 +6,7 @@ extension DeviceNotifications {
     static let shared = DeviceNotifications(
         app: App(
             store: { Connection.shared.store },
+            connections: { Connection.shared.connections },
             // iOS suspends the app when its user leaves it: only push reaches them.
             showsItself: false,
             registerWithApple: { UIApplication.shared.registerForRemoteNotifications() },

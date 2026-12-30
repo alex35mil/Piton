@@ -11,6 +11,8 @@ public final class DeviceNotifications: NSObject {
     public struct App {
         /// The app's one connection.
         let store: @MainActor () -> Store?
+        /// The app's connections, which keep whose notifications this device takes.
+        let connections: @MainActor () -> HostConnections?
         /// Whether the app shows notifications itself while push isn't in use: it runs while its user is elsewhere.
         let showsItself: Bool
         /// Asks Apple for this device's token, which comes to the app's delegate.
@@ -21,11 +23,13 @@ public final class DeviceNotifications: NSObject {
         let profile: URL?
 
         public init(
-            store: @escaping @MainActor () -> Store?, showsItself: Bool,
+            store: @escaping @MainActor () -> Store?,
+            connections: @escaping @MainActor () -> HostConnections?, showsItself: Bool,
             registerWithApple: @escaping @MainActor () -> Void,
             showWindow: @escaping @MainActor () -> Void, profile: URL?
         ) {
             self.store = store
+            self.connections = connections
             self.showsItself = showsItself
             self.registerWithApple = registerWithApple
             self.showWindow = showWindow
@@ -74,8 +78,8 @@ public final class DeviceNotifications: NSObject {
 
     /// The host this device takes notifications from. Kept: a reply can start the app with nothing connected yet.
     private var host: String? {
-        get { defaults.string(forKey: "notificationsHost") }
-        set { defaults.set(newValue, forKey: "notificationsHost") }
+        guard let host = app.connections()?.current?.host, host.takesNotifications else { return nil }
+        return host.id
     }
 
     /// At launch, before any notification is handled: what each kind offers. Every action needs the device unlocked: a
@@ -134,13 +138,15 @@ public final class DeviceNotifications: NSObject {
             }
         }
         let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-        guard self.store === store else { return }
+        // Asking takes as long as its user does: the app may connect elsewhere by now.
+        guard app.store() === store, let connections = app.connections(), let connection = connections.current else {
+            return
+        }
+        connections.setTakesNotifications(allowed, host: host, connection: connection.id)
         guard allowed else {
-            self.host = nil
             await store.dropNotifications(device: device)
             return
         }
-        self.host = host
         guard reached.push else { return }
         app.registerWithApple()
         register()
@@ -175,9 +181,9 @@ public final class DeviceNotifications: NSObject {
         if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
 
-    /// The app connects to another host from now on: `store`'s sends no more here.
+    /// The app connects to another address from now on (`HostConnections.connect(to:)`, which forgot that this device took
+    /// notifications): `store`'s host sends no more here.
     public func left(_ store: Store) async {
-        host = nil
         store.notify = nil
         await removeOwn { _ in true }
         await count(0)

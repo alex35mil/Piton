@@ -16,13 +16,15 @@
         }
 
         private(set) var stage = Stage.choosing
-        let current: MacSetup
+        let current: HostRoute
         var picked: MacRole
         var address: HostAddressDraft
         let setup: HostSetup
-        private let apply: (MacSetup) -> Void
+        private let apply: (HostRoute) -> Void
 
-        init(from current: MacSetup, lastAddress: HostAddress?, setup: HostSetup, apply: @escaping (MacSetup) -> Void) {
+        init(
+            from current: HostRoute, lastAddress: HostAddress?, setup: HostSetup, apply: @escaping (HostRoute) -> Void
+        ) {
             self.current = current
             self.setup = setup
             self.apply = apply
@@ -43,7 +45,7 @@
             guard stage == .choosing, canConfirm else { return }
             switch picked {
             case .client:
-                if let address = address.addressByHost { finish(.client(address)) }
+                if let address = address.addressByHost { finish(.remote(address: address)) }
             case .host:
                 stage = .preparing
                 await checkAgain()
@@ -64,7 +66,7 @@
         func switchAnyway() {
             guard stage == .preparing else { return }
             switch setup.readiness {
-            case .ready, .usable: finish(.host)
+            case .ready, .usable: finish(.thisMac)
             case .blocked, nil: break
             }
         }
@@ -74,14 +76,14 @@
         private func switchWhenReady() {
             guard stage == .preparing else { return }
             switch setup.readiness {
-            case .ready: finish(.host)
+            case .ready: finish(.thisMac)
             case .usable, .blocked, nil: break
             }
         }
 
-        private func finish(_ setup: MacSetup) {
+        private func finish(_ route: HostRoute) {
             stage = .closed
-            apply(setup)
+            apply(route)
         }
     }
 
@@ -95,9 +97,9 @@
 
         /// Opens it in the window's dialog.
         static func open(in actions: ActionHandler, from mac: MacConnection) {
-            let change = RoleChange(from: mac.setup, lastAddress: mac.lastAddress, setup: mac.hostSetup) { setup in
+            let change = RoleChange(from: mac.route, lastAddress: mac.lastAddress, setup: mac.hostSetup) { route in
                 actions.dialog = nil
-                mac.apply(setup)
+                mac.apply(route)
             }
             let close = {
                 change.cancel()
@@ -183,8 +185,8 @@
         private var ending: String {
             var text =
                 switch change.current {
-                case .host: "This app disconnects from this Mac. Its sessions keep running here"
-                case .client(let address): "This app disconnects from \(address.host). Its sessions keep running there"
+                case .thisMac: "This app disconnects from this Mac. Its sessions keep running here"
+                case .remote(let address): "This app disconnects from \(address.host). Its sessions keep running there"
                 }
             text += ", but you won't see them in this app until you switch back."
             switch store.unsentWork.messages.count {

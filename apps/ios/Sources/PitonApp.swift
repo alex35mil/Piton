@@ -35,23 +35,27 @@ struct PitonApp: App {
     }
 }
 
-/// The Mac's address, kept in `UserDefaults`, and the one store that follows it: a new address stops the old store, which
-/// would otherwise keep reconnecting to the old Mac. Owned by the app, not a window: iOS starts the app for a reply from
-/// a notification, with no window at all.
+/// The app's connections (`HostConnections`), and the one store that follows the current one: a new address stops the old
+/// store, which would otherwise keep reconnecting to the old Mac. Owned by the app, not a window: iOS starts the app for
+/// a reply from a notification, with no window at all.
 @MainActor
 @Observable
 final class Connection {
     static let shared = Connection()
 
     private(set) var store: Store?
-    private var address: HostAddress?
-    private let defaults = UserDefaults.standard
+    let connections = HostConnections()
 
     private init() {
-        address = HostAddress(
-            host: defaults.string(forKey: "macHost") ?? "",
-            port: defaults.object(forKey: "macPort") as? Int ?? Instance.current.port)
-        if let address { connect(to: address) }
+        connect()
+    }
+
+    /// The current connection's address; nil before a device's first.
+    private var address: HostAddress? {
+        switch connections.current?.route {
+        case .remote(let address): address
+        case .thisMac, nil: nil
+        }
     }
 
     /// The address in use, for the settings that change it.
@@ -60,14 +64,14 @@ final class Connection {
     }
 
     private func use(_ address: HostAddress) {
-        self.address = address
-        defaults.set(address.host, forKey: "macHost")
-        defaults.set(address.port, forKey: "macPort")
-        connect(to: address)
+        connections.connect(to: .remote(address: address))
+        connect()
     }
 
-    private func connect(to address: HostAddress) {
-        guard store?.endpoint != address.endpoint else { return }
+    private func connect() {
+        guard let current = connections.current else { return }
+        let endpoint = current.route.endpoint()
+        guard store?.endpoint != endpoint else { return }
         if let old = store {
             Task {
                 // What it hasn't sent waits on the device for its own host.
@@ -76,8 +80,9 @@ final class Connection {
                 old.stop()
             }
         }
-        store = Store(
-            endpoint: address.endpoint, client: UIDevice.current.name, device: .current, unsent: .device)
+        let store = Store(endpoint: endpoint, client: UIDevice.current.name, device: .current, unsent: .device)
+        self.store = store
+        connections.follow(store, connection: current.id)
     }
 }
 
