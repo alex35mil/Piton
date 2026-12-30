@@ -191,7 +191,8 @@ struct PitonPicker: View {
         let highlights = FuzzyMatch(model.query, title: item.title, keywords: item.keywords)?
             .highlights(subtitle: item.subtitle)
         return Button {
-            model.click(item.id, modifiers: Self.heldModifiers)
+            // ⌘ and ⌥ pick the ⌘↩ and ⌥↩ actions (⌃-click is the right click).
+            model.click(item.id, modifiers: KeyEquivalents.held)
         } label: {
             PitonRow(
                 item.title, subtitle: item.subtitle, systemImage: item.systemImage,
@@ -243,22 +244,6 @@ struct PitonPicker: View {
                 PitonEmptyState("No results", systemImage: "magnifyingglass", size: .compact)
             }
         }
-    }
-
-    /// The modifiers held with a click: ⌘ and ⌥ pick the ⌘↩ and ⌥↩ actions on the Mac (⌃-click is its right click).
-    /// iOS reports none to a button.
-    private static var heldModifiers: Set<Modifier> {
-        #if os(macOS)
-            let flags = NSEvent.modifierFlags
-            var held: Set<Modifier> = []
-            if flags.contains(.command) { held.insert(.command) }
-            if flags.contains(.option) { held.insert(.option) }
-            if flags.contains(.control) { held.insert(.control) }
-            if flags.contains(.shift) { held.insert(.shift) }
-            return held
-        #else
-            return []
-        #endif
     }
 
     // MARK: Footer

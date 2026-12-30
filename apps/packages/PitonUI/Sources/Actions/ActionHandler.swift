@@ -22,7 +22,10 @@ public final class ActionHandler {
             if let inspector, !inspector.belongs(to: selection) { self.inspector = nil }
             if let floating, floating.isSame(as: selected) { self.floating = nil }
             pruneFinders()
-            if selected?.isSame(as: oldValue) != true { keepOpenRow() }
+            if selected?.isSame(as: oldValue) != true {
+                sessionFilter.closeDialog()
+                keepOpenRow()
+            }
         }
     }
     /// The Review Panels left open, by session: a session's comes back with it, until it's closed or the app quits.
@@ -555,8 +558,8 @@ public final class ActionHandler {
 
     /// The session list's row the keys are on, while the sidebar has the focus: the open one's until they move it.
     var outlinedRow: SessionScreen? {
-        // While a filter's values are listed, the keys are on those.
-        guard showsFocus(.sidebar, in: nil), sessionFilter.list == nil else { return nil }
+        // While the filters' dialog is open, the keys are on its rows.
+        guard showsFocus(.sidebar, in: nil), sessionFilter.page == nil else { return nil }
         let rows = sessionOrder
         let wanted = [pointedRow, selected].compactMap { $0 }
         return wanted.first { row in rows.contains { $0.isSame(as: row) } } ?? rows.first
@@ -1174,7 +1177,8 @@ public final class ActionHandler {
             searchingSessions = true
         case .filterSidebar:
             sidebarRequests += 1
-            sessionFilter.takeFocus()
+            // Pressed again in the field, it's the button beside it.
+            if sessionFilter.focused { sessionFilter.toggleDialog() } else { sessionFilter.takeFocus() }
         case .clearSidebarFilter: sessionFilter.clear()
         case .findInSession:
             guard let conversationInFront else { return }
@@ -2005,7 +2009,7 @@ public final class ActionHandler {
         if top == frontModal { return promptSuggestions ?? areaKeys }
         if top == widgetsModal { return areaKeys }
         if let menu, top == menu.id { return menu.keys }
-        if let dialog = sessionFilter.dialog, top == dialog.sheet { return dialog }
+        if top == sessionFilter.sheet { return sessionFilter }
         if let explorer = explorerShown, top == explorer.modal { return explorer }
         if let flagging, top == flagging.modal { return flagging }
         if searchingSessions, top == searchBrowser.modal { return searchBrowser }

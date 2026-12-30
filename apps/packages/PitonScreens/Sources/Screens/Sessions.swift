@@ -100,6 +100,16 @@ private struct AnsweredInFilter: View {
     }
 }
 
+/// The list under its navigation bar, as the iPhone shows it: what scrolls goes under the title and the filter's field.
+private struct ListInBar: View {
+    let store: Store
+    @State private var selected: SessionScreen?
+
+    var body: some View {
+        NavigationStack { SessionListView(store: store, selected: $selected) }
+    }
+}
+
 /// The session list, and a session in each of its states.
 let sessionScreens: [Screen] = [
     list("list", "Sessions in every state, and the chats"),
@@ -109,6 +119,9 @@ let sessionScreens: [Screen] = [
     list("epics-compact", "Epics' chats with compact cards", data: Fixtures.compactEpics),
     list("stages-long-labels", "The longest status label on every card", data: Fixtures.longLabels.stages),
     list("epics-long-labels", "The longest status label on Epics' chats", data: Fixtures.longLabels.epics),
+    Screen(
+        "sessions/bar", "The list under the iPhone's navigation bar, to scroll", .phone(), data: Fixtures.projects
+    ) { ListInBar(store: $0.store).inAppWindow($0) },
     list("projects", "Many projects, the Assistant's button in the window's row", data: Fixtures.projects),
     list(
         "filtered", "What needs the user, an Epic dimmed over a session of it", data: Fixtures.projects,

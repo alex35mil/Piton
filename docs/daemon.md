@@ -814,8 +814,9 @@ delete` refuses without `--force`. Archived, it's in the project's History with 
 Type in the field over the session list (⌥⌘F) to keep only what matches: titles, projects, workers, issue numbers, flags and their
 notes, and the names of Epics. What was said in conversations is Search Sessions (⇧⌘F).
 
-**Filters.** Type the name of one, such as `proj`, and its values are listed with how many sessions each would show; `proj bil` narrows
-them. Or press the funnel for all of them.
+**Filters.** Type the name of one, such as `proj`, and a dialog lists its values with how many sessions each would show; `proj bil`
+narrows them. A value's own name works too: `need` opens Agent on Needs input. For all the filters, press ⌥⌘F again in the field,
+or the funnel.
 
 | Filter | Values |
 | --- | --- |
@@ -827,14 +828,15 @@ them. Or press the funnel for all of them.
 | Draft | with or without unsent text in the prompt box |
 | Last Activity | today, the 7 days before, older |
 
-Several values of one filter show more; several filters show less. In a list:
+Several values of one filter show more; several filters show less. In the dialog:
 
 - ⇥ checks or unchecks the row and goes to the next. ⇧⇥ right after takes that back; elsewhere it unchecks the row and goes up.
 - ↩ selects the row and closes. Once you checked something, it only closes.
-- Esc looks for what you typed instead, for a title that starts with a filter's name. Search as Text does the same.
+- Esc goes back to all the filters, and from there closes. ⌘W closes at once. What you checked stays.
+- When typing opened it, the last row looks for what you typed instead, for a title that starts with a filter's or a value's name.
 
-Other text offers the values it could mean under the field: ⇥ takes the first. ↑, ↓, and ↩ go through the sessions left and open one. Esc
-clears the text, then the filters, then goes back to the prompt box.
+With no dialog open, ↑, ↓, and ↩ go through the sessions left and open one. Esc clears the text, then the filters, then goes back to the
+prompt box. ⌫ or ⌥⌫ before any text removes the last value, and ⌘⌫ clears the filters with the text.
 
 **While a filter is on,** a line under the field says how many sessions show, and how many of the hidden ones are unread or need you. Next
 and Previous Session go through those shown. An Epic stays, dimmed, over a matching session of it. The session you're in keeps its place

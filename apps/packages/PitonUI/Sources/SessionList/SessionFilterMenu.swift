@@ -1,14 +1,14 @@
 import PitonKit
 import SwiftUI
 
-/// The values of one filter to check, each with how many sessions it would show: in the list a typed name opens, and on a
-/// page of the button's dialog. The highlighted row has an Enter keycap while Enter would take it.
+/// A filter's values to check, each with how many sessions it would show. The highlighted one has Enter's key while Enter
+/// would take it.
 private struct SessionFilterRows: View {
     let list: SessionFilterList
+    let kind: SessionCriterion.Kind
     let model: SessionFilterModel
     /// The height there is for them; nil: they fill what they're given, and scroll in it.
     let room: CGFloat?
-    let click: (SessionCriterion) -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -16,34 +16,20 @@ private struct SessionFilterRows: View {
             FittedScroll(min: 0, max: height, indicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(list.rows.enumerated()), id: \.element.id) { index, row in
-                        let on = model.filter.has(row.criterion)
                         let highlighted = PhysicalKeys.present && index == list.index
-                        Button {
-                            click(row.criterion)
-                        } label: {
-                            PitonRow(
-                                row.name, systemImage: on ? "checkmark.square.fill" : "square", selected: highlighted
-                            ) {
-                                // It takes no height: the row is as tall as the others.
-                                if highlighted, !list.changed { PitonKeycap(KeyChord(.return)).frame(height: 0) }
-                                if let color = flag(row.criterion) {
-                                    Image(systemName: "flag.fill").foregroundStyle(color).accessibilityHidden(true)
-                                }
-                                Text("\(row.count)")
-                                    .font(theme.typography.data(.caption))
-                                    .foregroundStyle(theme.dim)
+                        Group {
+                            switch row {
+                            case .value(let choice): value(choice, highlighted: highlighted)
+                            case .search(let text): search(text, highlighted: highlighted)
                             }
-                            .text(RowText.filters(model.presentation))
-                            .symbolColor(on ? theme.accent.fg : theme.dim)
-                            .opacity(row.count == 0 && !on ? 0.6 : 1)
                         }
                         .buttonStyle(.plain)
                         .focusable(false)
-                        .accessibilityAddTraits(on ? .isSelected : [])
                         .id(row.id)
                     }
+                    // A page that typing opened has its search row instead.
                     if list.rows.isEmpty {
-                        Text("No \(list.kind.name.lowercased()) with that name")
+                        Text("No \(kind.name.lowercased()) with that name")
                             .font(theme.typography.content(.menuRow(.title)))
                             .foregroundStyle(theme.dim)
                             .padding(theme.space.m)
@@ -51,7 +37,40 @@ private struct SessionFilterRows: View {
                 }
                 .padding(.vertical, theme.length("row.inset"))
             }
-            .onChange(of: list.highlighted?.id) { _, id in if let id { proxy.scrollTo(id) } }
+            .onChange(of: list.highlighted?.id) { _, id in proxy.scrollTo(id) }
+        }
+    }
+
+    private func value(_ choice: SessionFilterChoices.Choice, highlighted: Bool) -> some View {
+        let on = model.filter.has(choice.criterion)
+        return Button {
+            model.click(choice.criterion)
+        } label: {
+            PitonRow(choice.name, systemImage: on ? "checkmark.square.fill" : "square", selected: highlighted) {
+                if let color = flag(choice.criterion) {
+                    Image(systemName: "flag.fill").foregroundStyle(color).accessibilityHidden(true)
+                }
+                Text("\(choice.count)")
+                    .font(theme.typography.data(.caption))
+                    .foregroundStyle(theme.dim)
+                // It takes no height: the row is as tall as the others.
+                if highlighted, !list.changed { PitonKeyHint(KeyChord(.return)).frame(height: 0) }
+            }
+            .text(RowText.filters(model.presentation))
+            .symbolColor(on ? theme.accent.fg : theme.dim)
+            .opacity(choice.count == 0 && !on ? 0.6 : 1)
+        }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func search(_ text: String, highlighted: Bool) -> some View {
+        Button {
+            model.searchAsText()
+        } label: {
+            PitonRow("Search sessions for “\(text)”", systemImage: "magnifyingglass", selected: highlighted) {
+                if highlighted { PitonKeyHint(KeyChord(.return)).frame(height: 0) }
+            }
+            .text(RowText.filters(model.presentation))
         }
     }
 
@@ -89,37 +108,44 @@ extension View {
             .onKeyPress(.upArrow) { handle(KeyChord(.up)) }
             .onKeyPress(.downArrow) { handle(KeyChord(.down)) }
             .onKeyPress(.escape) { handle(KeyChord(.escape)) }
-            .onKeyPress(.delete) { handle(KeyChord(.delete)) }
+            .onKeyPress(keys: [.delete]) { event in
+                switch event.modifiers.intersection([.command, .option, .control, .shift]) {
+                case []: handle(KeyChord(.delete))
+                case .option: handle(KeyChord(.delete, [.option]))
+                case .command: handle(KeyChord(.delete, [.command]))
+                default: .ignored
+                }
+            }
     }
 }
 
-/// The list a filter's name opens as it's typed: beside the sidebar, so the sessions it leaves stay in sight; under the
-/// field on the iPhone. The caret stays in the field.
+/// The filters' dialog by the field, which keeps the caret: beside the sidebar, so the sessions it leaves stay in sight; under
+/// the field where the window has one column.
 struct SessionFilterPanel: View {
     let model: SessionFilterModel
     @Environment(\.theme) private var theme
 
     var body: some View {
         GeometryReader { window in
-            if let list = model.list {
+            if let page = model.page {
                 let place = place(in: window)
-                VStack(alignment: .leading, spacing: 0) {
-                    SectionLabel(list.kind.name)
-                        .padding(.horizontal, theme.space.m)
-                        .padding(.top, theme.space.m)
-                    SessionFilterRows(
-                        list: list, model: model, room: window.size.height - place.minY - Self.chrome,
-                        click: model.click)
-                    PitonDivider(weight: .separator)
-                    footer(list)
+                switch model.presentation {
+                // A press on what it's over closes it; the sidebar's own go on working.
+                case .floating:
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture { model.closeDialog() }
+                        .padding(.leading, place.minX)
+                        .accessibilityHidden(true)
+                case .sheet: EmptyView()
                 }
-                .menuSurface(width: place.width)
-                .offset(x: place.minX, y: place.minY)
+                SessionFilterPages(model: model, page: page, room: window.size.height - place.minY - Self.chrome)
+                    .menuSurface(width: place.width)
+                    .offset(x: place.minX, y: place.minY)
             }
         }
     }
 
-    /// Its title's and footer's height, and a margin under it.
+    /// Its head's and footer's height, and a margin under it.
     private static let chrome: CGFloat = 96
 
     private func place(in window: GeometryProxy) -> CGRect {
@@ -137,122 +163,29 @@ struct SessionFilterPanel: View {
                 width: field.width - 2 * SessionListInsets.side, height: 0)
         }
     }
-
-    private func footer(_ list: SessionFilterList) -> some View {
-        HStack(spacing: theme.space.s) {
-            if PhysicalKeys.present {
-                key(KeyChord(.tab), "check")
-                key(KeyChord(.return), list.changed ? "done" : "select")
-            } else {
-                Button("Done") { model.closeList() }.buttonStyle(PitonButton(.filled, size: .s))
-            }
-            Spacer(minLength: 0)
-            Button {
-                model.searchAsText()
-            } label: {
-                HStack(spacing: theme.space.xs) {
-                    if PhysicalKeys.present { PitonKeycap(KeyChord(.escape)) }
-                    Text("Search as Text")
-                }
-            }
-            .buttonStyle(PitonButton(.hover, role: .quiet))
-        }
-        .focusable(false)
-        .font(theme.typography.content(.menuRow(.detail)))
-        .foregroundStyle(theme.secondary)
-        .lineLimit(1)
-        .padding(.horizontal, theme.space.m)
-        .padding(.vertical, theme.space.s)
-    }
-
-    private func key(_ chord: KeyChord, _ what: String) -> some View {
-        HStack(spacing: theme.space.xs) {
-            PitonKeycap(chord)
-            Text(what)
-        }
-        .fixedSize()
-    }
 }
 
-/// The button's dialog: every filter with what's chosen in it, and a page of each one's values. Its keys are the typed
-/// list's; Enter and Esc on a page go back to the filters.
-@MainActor @Observable
-final class SessionFilterDialog: OverlayKeys {
-    enum Page {
-        case filters
-        case values(SessionFilterList)
-    }
-
+/// The dialog in a sheet, which the button opens where the window has one column.
+struct SessionFilterSheet: View {
     let model: SessionFilterModel
-    private(set) var page = Page.filters
-    /// The filter the keys are on, on the first page.
-    private(set) var index = 0
-    /// The window menu showing it; none in a sheet.
-    @ObservationIgnored var menu: UUID?
-    /// Its modal id in a sheet.
-    let sheet = UUID()
+    @Environment(\.theme) private var theme
 
-    init(model: SessionFilterModel) { self.model = model }
-
-    static let kinds = SessionCriterion.Kind.allCases
-
-    func open(_ kind: SessionCriterion.Kind) {
-        index = Self.kinds.firstIndex(of: kind) ?? 0
-        page = .values(model.values(kind))
-    }
-
-    func back() { page = .filters }
-
-    /// What's typed to find a value.
-    var query: String {
-        get { if case .values(let list) = page { list.query } else { "" } }
-        set { edit { list, _ in if list.query != newValue { list.narrow(newValue) } } }
-    }
-
-    func click(_ criterion: SessionCriterion) { edit { $0.click(criterion, &$1) } }
-
-    /// Lets go of the page's values, and stays on it.
-    func reset() { edit { $0.clear(&$1) } }
-
-    private func edit(_ edit: (inout SessionFilterList, inout SessionFilter) -> Void) {
-        guard case .values(var list) = page else { return }
-        model.change { edit(&list, &$0) }
-        page = .values(list)
-    }
-
-    var chords: [KeyChord] {
-        switch page {
-        case .filters: [KeyChord(.up), KeyChord(.down), KeyChord(.return)]
-        case .values:
-            [
-                KeyChord(.up), KeyChord(.down), KeyChord(.tab), KeyChord(.tab, [.shift]), KeyChord(.return),
-                KeyChord(.escape),
-            ]
+    var body: some View {
+        if let page = model.page {
+            SessionFilterPages(model: model, page: page, room: nil)
+                // Under the sheet's grabber, which takes the touches around it.
+                .padding(.top, theme.space.xl)
+                .background(theme.overlay)
+                .modifier(SheetKeys(searches: searches(page), press: model.press))
         }
     }
 
-    func press(_ chord: KeyChord) -> Bool {
-        guard chords.contains(chord) else { return false }
+    /// Whether the page has a search field, which has the keys then.
+    private func searches(_ page: SessionFilterInput.Page) -> Bool {
         switch page {
-        case .filters:
-            switch chord {
-            case KeyChord(.up): index = max(index - 1, 0)
-            case KeyChord(.down): index = min(index + 1, Self.kinds.count - 1)
-            default: open(Self.kinds[index])
-            }
-        case .values:
-            switch chord {
-            case KeyChord(.up): edit { list, _ in list.move(by: -1) }
-            case KeyChord(.down): edit { list, _ in list.move(by: 1) }
-            case KeyChord(.tab): edit { $0.tab(&$1) }
-            case KeyChord(.tab, [.shift]): edit { $0.shiftTab(&$1) }
-            case KeyChord(.return):
-                edit { $0.enter(&$1) }
-                back()
-            default: back()
-            }
+        case .filters: false
+        case .values(_, let list): list.isLong
         }
-        return true
     }
 }
 
@@ -279,69 +212,48 @@ private struct SheetKeys: ViewModifier {
     }
 }
 
-/// The dialog's content, over the window or in the iPhone's sheet. A page is as wide as the others, so nothing moves from
-/// one to the next. Saved presets would come first on its first page.
-struct SessionFilterDialogView: View {
-    @Bindable var dialog: SessionFilterDialog
+/// The dialog's pages, by the field or in a sheet. Saved presets would come first on the page of every filter.
+private struct SessionFilterPages: View {
+    @Bindable var model: SessionFilterModel
+    let page: SessionFilterInput.Page
+    /// The height there is for a page's values; nil: in a sheet, whose height they fill.
+    let room: CGFloat?
     @Environment(\.theme) private var theme
-    @Environment(\.windowMenuRoom) private var room
     @Environment(ActionHandler.self) private var actions
     @FocusState private var searching: Bool
 
-    private var model: SessionFilterModel { dialog.model }
-
     var body: some View {
-        switch model.presentation {
-        case .floating: content.menuSurface(width: 300)
-        // Under the sheet's grabber, which takes the touches around it.
-        case .sheet:
-            content.padding(.top, theme.space.xl).background(theme.overlay)
-                .modifier(SheetKeys(searches: searches, press: dialog.press))
-        }
-    }
-
-    /// Whether the page has a search field, which has the keys then.
-    private var searches: Bool {
-        switch dialog.page {
-        case .filters: false
-        case .values(let list): list.isLong
-        }
-    }
-
-    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            switch dialog.page {
-            case .filters:
-                switch model.presentation {
-                case .floating: EmptyView()
-                case .sheet:
+            switch page {
+            case .filters(let highlighted):
+                if model.sheet != nil {
                     Text("Filters")
                         .font(theme.typography.content(.headline))
                         .foregroundStyle(theme.text)
                         .padding(.horizontal, theme.space.l)
                         .padding(.vertical, theme.space.s)
                 }
-                filters
-                switch model.presentation {
-                case .floating: EmptyView()
-                case .sheet: Spacer(minLength: 0)
-                }
-            case .values(let list): values(list)
+                filters(highlighted)
+                if model.sheet != nil { Spacer(minLength: 0) }
+            case .values(let kind, let list):
+                head(kind)
+                if model.sheet != nil, list.isLong { search(kind) }
+                SessionFilterRows(list: list, kind: kind, model: model, room: room)
             }
             PitonDivider(weight: .separator)
             footer
         }
     }
 
-    private var filters: some View {
+    private func filters(_ highlighted: SessionCriterion.Kind) -> some View {
         let choices = model.choices(model.filter)
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(SessionFilterDialog.kinds.enumerated()), id: \.element) { index, kind in
+            ForEach(SessionCriterion.Kind.allCases, id: \.self) { kind in
                 let summary = choices.summary(kind)
                 Button {
-                    dialog.open(kind)
+                    model.open(kind)
                 } label: {
-                    PitonRow(kind.name, selected: PhysicalKeys.present && index == dialog.index) {
+                    PitonRow(kind.name, selected: PhysicalKeys.present && kind == highlighted) {
                         Text(summary?.text ?? "Any")
                             .font(theme.typography.content(.menuRow(.detail)))
                             .foregroundStyle(summary == nil ? theme.dim : theme.accent.fg)
@@ -359,15 +271,25 @@ struct SessionFilterDialogView: View {
         .padding(.vertical, theme.length("row.inset"))
     }
 
-    @ViewBuilder private func values(_ list: SessionFilterList) -> some View {
+    /// The way back to every filter, named after the one it's on.
+    private func head(_ kind: SessionCriterion.Kind) -> some View {
         HStack(spacing: theme.space.s) {
-            Button("Back", systemImage: "chevron.left") { dialog.back() }
-                .labelStyle(.iconOnly)
-                .buttonStyle(PitonButton(.bare, role: .quiet))
-            Text(list.kind.name).foregroundStyle(theme.text)
+            Button {
+                model.back()
+            } label: {
+                HStack(spacing: theme.space.s) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: theme.typography.points(.caption), weight: .semibold))
+                        .foregroundStyle(theme.dim)
+                    Text(kind.name).foregroundStyle(theme.text)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PitonButton(.bare, role: .quiet))
+            .accessibilityLabel("Back to All Filters")
             Spacer(minLength: 0)
-            if !model.filter.chosen(list.kind).isEmpty {
-                Button("Reset") { dialog.reset() }.buttonStyle(PitonButton(.bare))
+            if !model.filter.chosen(kind).isEmpty {
+                Button("Reset") { model.clear(kind) }.buttonStyle(PitonButton(.bare))
             }
         }
         .focusable(false)
@@ -375,45 +297,49 @@ struct SessionFilterDialogView: View {
         .padding(.horizontal, theme.space.m)
         .padding(.top, theme.space.m)
         .padding(.bottom, theme.space.xs)
-        if list.isLong {
-            PitonSearchField(
-                placeholder: "Find \(list.kind.name.lowercased())", text: $dialog.query, focus: $searching, equals: true
-            )
-            .searchText()
-            .onSubmit { if PhysicalKeys.present { _ = dialog.press(KeyChord(.return)) } }
-            .fieldKeys(dialog.press)
-            .fieldSurface(focused: searching)
-            .padding(.horizontal, theme.space.m)
-            .padding(.vertical, theme.space.xs)
-            .task {
-                // Touch alone: the list first, not a keyboard over it.
-                guard PhysicalKeys.present else { return }
-                await Task.yield()
-                searching = true
-            }
-        }
-        SessionFilterRows(list: list, model: model, room: listRoom, click: dialog.click)
     }
 
-    private var listRoom: CGFloat? {
-        switch model.presentation {
-        case .floating: room - 150
-        case .sheet: nil
+    private func search(_ kind: SessionCriterion.Kind) -> some View {
+        PitonSearchField(
+            placeholder: "Find \(kind.name.lowercased())", text: $model.query, focus: $searching, equals: true
+        )
+        .searchText()
+        .onSubmit { if PhysicalKeys.present { model.press(.enter) } }
+        .fieldKeys(model.press)
+        .fieldSurface(focused: searching)
+        .padding(.horizontal, theme.space.m)
+        .padding(.vertical, theme.space.xs)
+        .task {
+            // Touch alone: the list first, not a keyboard over it.
+            guard PhysicalKeys.present else { return }
+            await Task.yield()
+            searching = true
         }
     }
 
     private var footer: some View {
-        HStack(spacing: theme.space.s) {
-            if let count = actions.sessionList.filtered?.count {
-                Text("\(count.shown) of \(count.total)")
-                    .font(theme.typography.data(.caption))
-                    .foregroundStyle(theme.dim)
+        HStack(spacing: theme.space.m) {
+            if model.sheet != nil {
+                if let count = actions.sessionList.filtered?.count {
+                    Text("\(count.shown) of \(count.total)")
+                        .font(theme.typography.data(.caption))
+                        .foregroundStyle(theme.dim)
+                }
+            } else if PhysicalKeys.present {
+                switch page {
+                case .filters: PitonKeyHint(KeyChord(.escape), "close")
+                case .values:
+                    PitonKeyHint(KeyChord(.tab), "check")
+                    PitonKeyHint(KeyChord(.escape), "back")
+                }
             }
             Spacer(minLength: 0)
-            Button("Clear") { model.clear() }
-                .buttonStyle(PitonButton(.ghost, role: .quiet, size: .s))
-                .disabled(!model.filter.isOn)
-            Button("Done") { model.closeDialog() }.buttonStyle(PitonButton(.filled, size: .s))
+            HStack(spacing: theme.space.s) {
+                Button("Clear") { model.clear() }
+                    .buttonStyle(PitonButton(.ghost, role: .quiet, size: .s))
+                    .disabled(!model.filter.isOn)
+                Button("Done") { model.closeDialog() }.buttonStyle(PitonButton(.filled, size: .s))
+            }
         }
         .focusable(false)
         .padding(.horizontal, theme.space.m)

@@ -14,14 +14,12 @@ final class SessionFilterModel: OverlayKeys {
     private(set) var focused = false
     /// The field is to take the caret, once it's on screen.
     private(set) var wantsFocus = false
-    /// Where the field is in the window: a list opens beside it.
-    var place: CGRect = .zero {
-        didSet { if let menu = dialog?.menu, handler?.menu?.id == menu { handler?.menu?.anchor = place } }
-    }
-    /// The button's dialog, while it's open.
-    var dialog: SessionFilterDialog?
-    /// Where the lists and the dialog open: beside the sidebar, or, where the window has one column (an iPhone, a narrow
-    /// iPad window), under the field and in a sheet. The window says which.
+    /// Where the field is in the window: the dialog opens beside it.
+    var place: CGRect = .zero
+    /// The sheet the dialog is in, by its modal id; nil: it's by the field, or closed.
+    private(set) var sheet: UUID?
+    /// Where the button opens the dialog: beside the sidebar, or, where the window has one column (an iPhone, a narrow iPad
+    /// window), in a sheet; what's typed opens it under the field there. The window says which.
     var presentation = PanelPresentation.current {
         didSet { if presentation != oldValue { closeDialog() } }
     }
@@ -40,20 +38,10 @@ final class SessionFilterModel: OverlayKeys {
             current: handler?.shownProject)
     }
 
-    /// The values of `kind` for a page of the dialog.
-    func values(_ kind: SessionCriterion.Kind) -> SessionFilterList {
-        SessionFilterList(kind, filter: filter, choices: choices(filter))
-    }
-
     var flagKinds: [SessionFlagKind] { store.flagKinds }
 
-    /// The list of a filter's values, while its name is typed.
-    var list: SessionFilterList? { focused ? input.list : nil }
-
-    /// What the text offers instead of itself.
-    var offers: [SessionFilterChoices.Choice] {
-        focused && !input.typed.isEmpty ? input.offers(filter: filter, choices: choices) : []
-    }
+    /// The open dialog's page.
+    var page: SessionFilterInput.Page? { input.page }
 
     // MARK: Changes
 
@@ -72,6 +60,7 @@ final class SessionFilterModel: OverlayKeys {
         var result: Result?
         change { result = edit(&changed, &$0) }
         input = changed
+        if input.page == nil { sheet = nil }
         // `change` ran it.
         return result!
     }
@@ -86,28 +75,32 @@ final class SessionFilterModel: OverlayKeys {
         edit { $0.type(text, filter: &$1, choices: choices) }
     }
 
-    func take(_ criterion: SessionCriterion) { edit { $0.take(criterion, filter: &$1) } }
-
     func click(_ criterion: SessionCriterion) { edit { $0.click(criterion, filter: &$1) } }
 
     func clear(_ kind: SessionCriterion.Kind) { edit { $0.clear(kind, filter: &$1) } }
 
-    func searchAsText() { edit { $0.searchAsText(filter: &$1, choices: choices) } }
+    func searchAsText() { edit { $0.searchAsText(filter: &$1) } }
 
-    /// Closes the open list, what's checked kept.
-    func closeList() { input.close() }
-
-    /// Opens `kind`'s list in the field, as its name typed does.
+    /// Opens `kind`'s page, and the field for words that narrow it, unless the page is in a sheet, which has a field of its own.
     func open(_ kind: SessionCriterion.Kind) {
         edit { $0.open(kind, filter: &$1, choices: choices) }
-        takeFocus()
+        if sheet == nil, focused || PhysicalKeys.present || presentation == .sheet { takeFocus() }
+    }
+
+    /// From a filter's page to all of them.
+    func back() { edit { $0.back(filter: &$1) } }
+
+    /// What narrows a page the button opened, for the sheet's own field.
+    var query: String {
+        get { if case .values(let kind, _) = page { String(input.typed.dropFirst(kind.name.count + 1)) } else { "" } }
+        set { if case .values(let kind, _) = page { type("\(kind.name.lowercased()) \(newValue)") } }
     }
 
     /// The whole list again: no values, no text, and the dialog closed.
     func clear() {
         input = SessionFilterInput()
+        sheet = nil
         change { $0 = SessionFilter() }
-        closeDialog()
     }
 
     // MARK: Focus
@@ -121,55 +114,71 @@ final class SessionFilterModel: OverlayKeys {
         focused = has
         if has {
             handler?.focus(.sidebar)
-        } else if input.list != nil {
-            closeList()
+        } else if sheet == nil {
+            closeDialog()
         }
+    }
+
+    /// The field left the screen (Settings, a hidden sidebar): the dialog by it goes too, though by touch alone the caret was
+    /// never in the field.
+    func fieldGone() {
+        focusChanged(to: false)
+        if sheet == nil { closeDialog() }
     }
 
     // MARK: The dialog
 
-    /// Opens the filters beside the field, or in a sheet on the iPhone.
-    func openDialog() {
+    /// The button: opens the dialog on every filter, or closes it there.
+    func toggleDialog() {
         handler?.tooltip = nil
-        if input.list != nil { closeList() }
-        let dialog = SessionFilterDialog(model: self)
-        self.dialog = dialog
+        if case .filters = page { return closeDialog() }
+        edit { $0.openFilters(filter: &$1) }
         switch presentation {
-        case .sheet: break
-        case .floating:
-            let menu = WindowMenu(
-                anchor: place, placement: .beside, content: AnyView(SessionFilterDialogView(dialog: dialog)),
-                keys: dialog)
-            dialog.menu = menu.id
-            handler?.menu = menu
+        case .sheet: sheet = UUID()
+        // Touch alone: no keyboard over it before the user wants one.
+        case .floating: if PhysicalKeys.present { takeFocus() }
         }
     }
 
-    func closeDialog() {
-        if let menu = dialog?.menu, handler?.menu?.id == menu { handler?.menu = nil }
-        dialog = nil
-    }
+    /// Closes the dialog, what's checked kept.
+    func closeDialog() { edit { $0.dismiss(filter: &$1) } }
 
     // MARK: Keys
 
     private static let keys: [(KeyChord, SessionFilterInput.Key)] = [
         (KeyChord(.up), .up), (KeyChord(.down), .down), (KeyChord(.tab), .tab), (KeyChord(.tab, [.shift]), .shiftTab),
         (KeyChord(.return), .enter), (KeyChord(.escape), .escape), (KeyChord(.delete), .deleteBackward),
+        // With text in the field it's the text's own: it deletes a word.
+        (KeyChord(.delete, [.option]), .deleteBackward), (KeyChord(.delete, [.command]), .deleteAll),
     ]
 
     var chords: [KeyChord] {
-        Self.keys.filter { input.takes($0.1, filter: filter, choices: choices) }.map(\.0)
+        Self.keys.filter { takes($0.1) && input.takes($0.1, filter: filter, choices: choices) }.map(\.0)
+            + (page == nil ? [] : [Self.close])
     }
 
+    /// A sheet's own field has only a page's search in it: ⌘⌫ deletes that.
+    private func takes(_ key: SessionFilterInput.Key) -> Bool { key != .deleteAll || sheet == nil }
+
+    /// ⌘W closes the open dialog, before it's the window's.
+    private static let close = KeyChord(.w, [.command])
+
     func press(_ chord: KeyChord) -> Bool {
-        guard let key = Self.keys.first(where: { $0.0 == chord })?.1 else { return false }
+        if chord == Self.close, page != nil {
+            closeDialog()
+            return true
+        }
+        guard let key = Self.keys.first(where: { $0.0 == chord })?.1, takes(key) else { return false }
         return press(key)
     }
 
     @discardableResult
     func press(_ key: SessionFilterInput.Key) -> Bool {
+        let typed = input.typed
         switch edit({ $0.press(key, filter: &$1, choices: choices) }) {
-        case .done: return true
+        case .done:
+            // A filter's name came into the field: the caret goes after it.
+            if focused, input.typed != typed { takeFocus() }
         case .moveRow(let offset): handler?.moveOutlinedRow(by: offset)
         case .openRow: handler?.openOutlinedRow()
         case .leave: handler?.leaveArea()
@@ -180,7 +189,7 @@ final class SessionFilterModel: OverlayKeys {
 }
 
 /// The field over the session list: a tag per filter with a value, then the text, then the button for all the filters.
-/// Under it, the values a text could mean, and while the list is narrowed, how much of it shows and what's hidden.
+/// Under it, while the list is narrowed, how much of it shows and what's hidden.
 struct SessionFilterField: View {
     @Bindable var model: SessionFilterModel
     @Environment(ActionHandler.self) private var actions
@@ -195,7 +204,7 @@ struct SessionFilterField: View {
         VStack(alignment: .leading, spacing: theme.space.s) {
             PitonTagField(
                 placeholder: model.filter.criteria.isEmpty ? "Filter" : "",
-                text: $text, focus: $focused
+                text: $text, focus: $focused, press: model.takeFocus
             ) {
                 ForEach(model.filter.kinds, id: \.self) { kind in
                     if let summary = choices.summary(kind) {
@@ -213,8 +222,9 @@ struct SessionFilterField: View {
                             .labelStyle(.iconOnly)
                             .buttonStyle(PitonButton(.bare, role: .quiet))
                             .padding(.horizontal, theme.space.xs)
-                    } else if let chord, !focused, model.filter.criteria.isEmpty {
-                        PitonKeycap(chord)
+                    } else if let chord, model.filter.criteria.isEmpty {
+                        // A press on it is the field's.
+                        PitonKeyHint(chord).padding(.trailing, theme.space.xs).allowsHitTesting(false)
                     }
                     funnel
                 }
@@ -230,7 +240,6 @@ struct SessionFilterField: View {
             } action: {
                 model.place = $0.insetBy(dx: -SessionListInsets.side, dy: 0)
             }
-            offers
             if let filtered = actions.sessionList.filtered { count(filtered) }
         }
         .padding(.horizontal, SessionListInsets.side)
@@ -254,17 +263,8 @@ struct SessionFilterField: View {
         // The focus went to another area, or another session opened.
         .onChange(of: actions.focusedArea(in: nil) == .sidebar) { _, has in if !has { focused = false } }
         // The sheet has the keys, and the on-screen keyboard goes.
-        .onChange(of: model.dialog != nil) { _, open in
-            switch model.presentation {
-            case .sheet: if open { focused = false }
-            case .floating: break
-            }
-        }
-        // A click beside the dialog closed it.
-        .onChange(of: actions.menu?.id) { _, open in
-            if let menu = model.dialog?.menu, menu != open { model.dialog = nil }
-        }
-        .onDisappear { model.focusChanged(to: false) }
+        .onChange(of: model.sheet != nil) { _, open in if open { focused = false } }
+        .onDisappear { model.fieldGone() }
     }
 
     /// By touch nothing is highlighted, so the keyboard's key only ends the typing.
@@ -273,13 +273,13 @@ struct SessionFilterField: View {
             focused = false
             return
         }
-        let choosing = model.list != nil
+        let choosing = model.page != nil
         model.press(.enter)
         // iOS ends the typing with the key; the caret stays for the next filter, as on the Mac.
         if choosing { model.takeFocus() }
     }
 
-    /// The key that puts the caret here, where there's a keyboard.
+    /// The key that puts the caret here, and then opens every filter, where there's a keyboard.
     private var chord: KeyChord? {
         PhysicalKeys.present ? actions.keymap.menuChord(for: .filterSidebar, on: KeymapContext.app.path) : nil
     }
@@ -287,7 +287,7 @@ struct SessionFilterField: View {
     private var funnel: some View {
         let on = !model.filter.criteria.isEmpty
         return Button {
-            model.openDialog()
+            model.toggleDialog()
         } label: {
             Label {
                 Text("Filters")
@@ -295,30 +295,11 @@ struct SessionFilterField: View {
                 FunnelMark(size: theme.control.iconGlyph)
             }
         }
-        .buttonStyle(PitonButton(.glyph, role: on || model.dialog != nil ? .accent : .quiet))
+        .buttonStyle(PitonButton(.glyph, role: on || model.page != nil ? .accent : .quiet))
         // Open, the dialog says it.
-        .pitonTooltip(model.dialog == nil ? "Filters" : nil, tap: .containerTaps)
+        .pitonTooltip(model.page == nil ? "Filters" : nil, tap: .containerTaps)
         .accessibilityLabel("Filters")
         .accessibilityValue(on ? "On" : "Off")
-    }
-
-    @ViewBuilder private var offers: some View {
-        let offers = model.offers
-        if !offers.isEmpty {
-            PitonFlow(spacing: theme.space.xs + 1, lineSpacing: theme.space.xs + 1) {
-                ForEach(offers) { offer in
-                    PitonTag(
-                        name: offer.criterion.standsAlone ? nil : offer.criterion.kind.name, value: offer.name,
-                        form: .offered
-                    ) {
-                        model.take(offer.criterion)
-                    } trailing: {
-                        Text("\(offer.count)").font(typography.data(.caption)).foregroundStyle(theme.dim)
-                        if PhysicalKeys.present, offer.id == offers.first?.id { PitonKeycap(KeyChord(.tab)) }
-                    }
-                }
-            }
-        }
     }
 
     /// `3 of 19`, the hidden ones the user may want to know of, and Clear.
