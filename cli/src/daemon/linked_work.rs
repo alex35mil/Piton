@@ -41,7 +41,11 @@ impl Daemon {
                 let opens = opens(
                     own,
                     self.records.get(*key)?,
-                    |chat| self.records.get(lock(&self.state).chat(chat).ok().flatten()?.session?),
+                    |chat| {
+                        // The state's lock is let go first: saving a record takes the records', then the state's.
+                        let session = lock(&self.state).chat(chat).ok().flatten()?.session?;
+                        self.records.get(session)
+                    },
                     |shown| self.session_deletion(shown).is_some(),
                 )?;
                 Some((*key, opens))
