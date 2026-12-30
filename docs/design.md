@@ -1876,7 +1876,8 @@ changed a check: then it only closes. Shift-Tab right after Tab takes that back,
 the row it's on and goes up. Esc goes back to every filter, then closes; ⌘W closes. The field's keys come before the window's while it has the
 caret (`OverlayKeys`), and the sidebar is the focused area then. The caret stays in the field: the dialog is drawn beside the sidebar
 (`SessionFilterPanel`), so what it leaves stays in sight. In a window with one column (an iPhone's, a narrow one of an iPad), it's under the
-field when typing opened it and a sheet from the button (`SessionFilterModel.presentation`, which the window sets from its size class). There
+field when typing opened it and a sheet from the button (`SessionFilterModel.presentation`, which the window sets from its size class). The
+sheet is built as a prompt box's settings are (`PitonSheetPage`): a row per filter with what's chosen, which pushes a page of its values. There
 the field is part of the navigation bar (`safeAreaBar`), one surface with the title.
 
 **Chats in the list.** Each project's first row is its

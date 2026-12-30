@@ -160,6 +160,8 @@ struct SessionListView: View {
             #if os(macOS)
                 VStack(spacing: 0) {
                     SessionFilterField(model: model)
+                        // As far from what scrolls under it as from the sidebar's sides.
+                        .padding(.bottom, SessionListInsets.side)
                     list
                 }
                 .background(GridBackground())
@@ -167,19 +169,18 @@ struct SessionListView: View {
                 list
                     // Part of the bar: what scrolls under it goes out of sight as it does under the title.
                     .safeAreaBar(edge: .top, spacing: 0) {
-                        SessionFilterField(model: model).padding(.vertical, theme.space.xs)
+                        SessionFilterField(model: model)
+                            .padding(.top, theme.space.xs)
+                            .padding(.bottom, theme.space.s)
                     }
                     .overlay {
                         if model.presentation == .sheet, model.sheet == nil { SessionFilterPanel(model: model) }
                     }
                     .sheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.closeDialog() } })) {
-                        if let sheet = model.sheet {
-                            SessionFilterSheet(model: model)
-                                .presentationDetents([.medium, .large])
-                                .modalKeys()
-                                // With the sheet, whose id it is: it goes as that does.
-                                .modalDismissal(isPresented: true, id: sheet) { model.closeDialog() }
-                        }
+                        SessionFilterSheet(model: model)
+                            .modalKeys()
+                            // With the sheet, whose id it is: it goes as that does.
+                            .modalDismissal(isPresented: true, id: model.sheetID) { model.closeDialog() }
                     }
             #endif
         }

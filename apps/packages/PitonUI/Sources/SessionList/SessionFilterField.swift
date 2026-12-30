@@ -16,8 +16,12 @@ final class SessionFilterModel: OverlayKeys {
     private(set) var wantsFocus = false
     /// Where the field is in the window: the dialog opens beside it.
     var place: CGRect = .zero
-    /// The sheet the dialog is in, by its modal id; nil: it's by the field, or closed.
-    private(set) var sheet: UUID?
+    /// Whether the dialog is in a sheet: else it's by the field, or closed.
+    private var inSheet = false
+    /// The sheet's modal id.
+    let sheetID = UUID()
+    /// The open sheet, by its modal id.
+    var sheet: UUID? { inSheet ? sheetID : nil }
     /// Where the button opens the dialog: beside the sidebar, or, where the window has one column (an iPhone, a narrow iPad
     /// window), in a sheet; what's typed opens it under the field there. The window says which.
     var presentation = PanelPresentation.current {
@@ -60,7 +64,7 @@ final class SessionFilterModel: OverlayKeys {
         var result: Result?
         change { result = edit(&changed, &$0) }
         input = changed
-        if input.page == nil { sheet = nil }
+        if input.page == nil { inSheet = false }
         // `change` ran it.
         return result!
     }
@@ -99,7 +103,7 @@ final class SessionFilterModel: OverlayKeys {
     /// The whole list again: no values, no text, and the dialog closed.
     func clear() {
         input = SessionFilterInput()
-        sheet = nil
+        inSheet = false
         change { $0 = SessionFilter() }
     }
 
@@ -134,7 +138,7 @@ final class SessionFilterModel: OverlayKeys {
         if case .filters = page { return closeDialog() }
         edit { $0.openFilters(filter: &$1) }
         switch presentation {
-        case .sheet: sheet = UUID()
+        case .sheet: inSheet = true
         // Touch alone: no keyboard over it before the user wants one.
         case .floating: if PhysicalKeys.present { takeFocus() }
         }
@@ -243,7 +247,6 @@ struct SessionFilterField: View {
             if let filtered = actions.sessionList.filtered { count(filtered) }
         }
         .padding(.horizontal, SessionListInsets.side)
-        .padding(.bottom, theme.space.xs)
         .onChange(of: model.wantsFocus, initial: true) { _, wants in
             guard wants else { return }
             model.tookFocus()
