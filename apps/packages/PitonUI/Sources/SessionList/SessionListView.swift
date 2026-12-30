@@ -165,26 +165,20 @@ struct SessionListView: View {
                 .background(GridBackground())
             #else
                 list
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        SessionFilterField(model: model)
-                            .padding(.top, theme.space.xs)
-                            // Its own room only: the canvas would go on up, over the bar's title.
-                            .background(theme.base, ignoresSafeAreaEdges: [])
+                    // Part of the bar: what scrolls under it goes out of sight as it does under the title.
+                    .safeAreaBar(edge: .top, spacing: 0) {
+                        SessionFilterField(model: model).padding(.vertical, theme.space.xs)
                     }
                     .overlay {
-                        if model.presentation == .sheet, model.list != nil { SessionFilterPanel(model: model) }
+                        if model.presentation == .sheet, model.sheet == nil { SessionFilterPanel(model: model) }
                     }
-                    .sheet(
-                        isPresented: Binding(
-                            get: { model.presentation == .sheet && model.dialog != nil },
-                            set: { if !$0 { model.closeDialog() } })
-                    ) {
-                        if let dialog = model.dialog {
-                            SessionFilterDialogView(dialog: dialog)
+                    .sheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.closeDialog() } })) {
+                        if let sheet = model.sheet {
+                            SessionFilterSheet(model: model)
                                 .presentationDetents([.medium, .large])
                                 .modalKeys()
-                                // With the sheet, whose dialog the id is: it goes as that does.
-                                .modalDismissal(isPresented: true, id: dialog.sheet) { model.closeDialog() }
+                                // With the sheet, whose id it is: it goes as that does.
+                                .modalDismissal(isPresented: true, id: sheet) { model.closeDialog() }
                         }
                     }
             #endif

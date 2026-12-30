@@ -33,7 +33,7 @@ let windowScreens: [Screen] = [
         "filter-select", "A filter's values narrowed as they're typed, Enter on the first", data: Fixtures.projects,
         steps: ["key option+command+f", "wait 200", "type proj b", "wait 200"]),
     window(
-        "filter-offers", "Values that a text could mean", data: Fixtures.projects,
+        "filter-matches", "The values of any filter that a text could mean", data: Fixtures.projects,
         steps: ["key option+command+f", "wait 200", "type re", "wait 200"]),
     window(
         "filters", "Every filter, from the button", data: Fixtures.projects,

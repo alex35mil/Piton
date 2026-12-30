@@ -179,9 +179,9 @@ public struct RootView: View {
                 .id(start.id)
             }
         }
-        // The values of a filter, as its name is typed over the session list. With one column the list has them itself.
+        // The session list's filters. With one column the list has them itself.
         .overlay {
-            if actions.sessionFilter.presentation == .floating, actions.sessionFilter.list != nil {
+            if actions.sessionFilter.presentation == .floating, actions.sessionFilter.page != nil {
                 SessionFilterPanel(model: actions.sessionFilter)
             }
         }
