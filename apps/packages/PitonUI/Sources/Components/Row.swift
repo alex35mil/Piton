@@ -181,7 +181,7 @@ struct PitonRow<Trailing: View>: View {
     @ViewBuilder private func symbolView(_ symbol: PitonSymbol) -> some View {
         switch symbol {
         case .system(let name): Image(systemName: name).modifier(RowSymbolSize(text: text))
-        case .robot, .pi, .work, .clearFlag: symbol.view(size: theme.typography.points(text.title))
+        case .robot, .pi, .work, .clearFlag, .funnel: symbol.view(size: theme.typography.points(text.title))
         }
     }
 

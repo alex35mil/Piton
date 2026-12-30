@@ -1023,6 +1023,15 @@ pub static CATALOG: &[CatalogEntry] = &[
     )
     .described("The work is merged or completed"),
     host(
+        "sessions.status_labels.canceled",
+        at(Sessions, "Status Labels"),
+        "Canceled",
+        Text,
+        Live,
+        |c| json!(c.status_labels.canceled),
+    )
+    .described("The work was given up"),
+    host(
         "sessions.status_labels.working",
         at(Sessions, "Status Labels"),
         "Working",

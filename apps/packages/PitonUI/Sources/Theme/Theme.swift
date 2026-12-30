@@ -320,7 +320,7 @@ extension StatusLabels {
         case .stopped:
             switch session.stage {
             case .blocked: blocked
-            case .starting, .planning, .implementing, .ready, .shipped, nil: stopped
+            case .starting, .planning, .implementing, .ready, .shipped, .canceled, nil: stopped
             }
         case .creating, .failed, .deleting, .deleteFailed, .clearFailed: word(session.state)
         }

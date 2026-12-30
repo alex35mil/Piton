@@ -1,8 +1,9 @@
 import Foundation
 
 /// The Review Panel of one session: which of its previews it shows, in which revision and variant, at which size, and
-/// whether the user gave it the whole window. What's shown changes only when the user moves; a newer revision is offered
-/// (`newer`), never switched to.
+/// whether the user gave it the whole window. A new revision of the shown preview takes the shown one's place as it arrives,
+/// unless that would interrupt the user: they're commenting, the shown revision has comments they haven't sent, or they went
+/// to an older one themselves (`Following`). Then it's only offered (`newer`). Nothing else but the user changes what's shown.
 public struct PreviewPanel: Sendable, Hashable {
     /// What it was opened on.
     public enum Wanted: Sendable, Hashable {
@@ -24,13 +25,23 @@ public struct PreviewPanel: Sendable, Hashable {
         }
     }
 
+    /// What becomes of the shown revision as a newer one arrives.
+    public enum Following: Sendable, Hashable {
+        /// The newer one takes its place, unless that interrupts a comment.
+        case newest
+        /// It stays: the user went to it, and it's an older one.
+        case older
+        /// The user opened it from a list that may be old: the next one says which of the two it is.
+        case opened
+    }
+
     public enum State: Sendable, Hashable {
         case loading(Wanted)
         /// The previews couldn't be read, and why.
         case failed(Wanted, String)
         /// What it was opened on isn't kept any more.
         case gone
-        case showing(Shown)
+        case showing(Shown, Following)
     }
 
     /// Where it is in the window. Whether there's room beside the conversation is `PreviewPanelSplit`'s to say.
@@ -85,18 +96,66 @@ public struct PreviewPanel: Sendable, Hashable {
 
     /// Opened again, on something else: at once when it's here already.
     public mutating func open(_ wanted: Wanted) {
-        if let shown = resolve(wanted) { state = .showing(shown) } else { state = .loading(wanted) }
+        guard let shown = resolve(wanted) else {
+            state = .loading(wanted)
+            return
+        }
+        switch wanted {
+        case .newest: state = .showing(shown, .newest)
+        case .revision: state = .showing(shown, .opened)
+        }
     }
 
-    /// The session's previews as the host has them now. What's shown stays, unless it's gone.
-    public mutating func loaded(_ previews: [Preview]) {
+    /// The session's previews as the host has them now, while the user chooses a part or writes a comment (`commenting`) or
+    /// doesn't. A revision that wasn't in the last ones is shown, unless that interrupts the user; one that was only offered
+    /// stays so, whatever kept it from being shown.
+    public mutating func loaded(_ previews: [Preview], commenting: Bool) {
         self.previews = previews
         switch state {
         case .loading(let wanted), .failed(let wanted, _):
-            state = resolve(wanted).map(State.showing) ?? .gone
-        case .showing(let shown):
-            state = resolve(shown.page).map(State.showing) ?? .gone
+            state = resolve(wanted).map(Self.landed) ?? .gone
+        case .showing(let last, let following):
+            guard let shown = resolve(last.page) else {
+                state = .gone
+                return
+            }
+            switch following {
+            case .opened: state = Self.landed(on: shown)
+            case .older: state = .showing(shown, .older)
+            case .newest:
+                let arrived = Self.arrived(in: shown.preview, since: last.preview)
+                if let arrived, !commenting, !Self.hasDrafts(shown) {
+                    state = .showing(on(arrived, of: shown.preview, like: shown), .newest)
+                } else {
+                    state = .showing(shown, .newest)
+                }
+            }
         case .gone: break
+        }
+    }
+
+    /// The newest revision, when `last` didn't have it.
+    private static func arrived(in preview: Preview, since last: Preview) -> PreviewRevision? {
+        guard let newest = preview.revisions.last, newest.number > last.revisions.last?.number ?? 0 else { return nil }
+        return newest
+    }
+
+    /// Whether the shown revision, any variant of it, has comments that aren't sent.
+    private static func hasDrafts(_ shown: Shown) -> Bool {
+        shown.preview.comments.contains { $0.isDraft && $0.revision == shown.revision.number }
+    }
+
+    /// Showing what the user went to, in previews that are current.
+    private static func landed(on shown: Shown) -> State {
+        .showing(shown, shown.revision.number == shown.preview.revisions.last?.number ? .newest : .older)
+    }
+
+    /// The user goes to `shown`. On the same revision, what becomes of it stays as it was.
+    private mutating func go(to shown: Shown) {
+        switch state {
+        case .showing(let last, let following) where last.page.revision == shown.page.revision:
+            state = .showing(shown, following)
+        case .showing, .loading, .failed, .gone: state = Self.landed(on: shown)
         }
     }
 
@@ -110,7 +169,7 @@ public struct PreviewPanel: Sendable, Hashable {
 
     public var shown: Shown? {
         switch state {
-        case .showing(let shown): shown
+        case .showing(let shown, _): shown
         case .loading, .failed, .gone: nil
         }
     }
@@ -160,24 +219,24 @@ public struct PreviewPanel: Sendable, Hashable {
     }
 
     public mutating func make(_ move: Move) {
-        if let shown = after(move) { state = .showing(shown) }
+        if let shown = after(move) { go(to: shown) }
     }
 
     /// Shows a variant of the shown revision, by its place.
     public mutating func show(variant: Int) {
         guard let shown, shown.revision.variants.indices.contains(variant) else { return }
-        state = .showing(Shown(preview: shown.preview, revision: shown.revision, variant: variant))
+        go(to: Shown(preview: shown.preview, revision: shown.revision, variant: variant))
     }
 
     /// Shows a revision of the shown preview, on the variant of the same name when it has one.
     public mutating func show(revision number: Int) {
         guard let shown, let revision = shown.preview.revisions.first(where: { $0.number == number }) else { return }
-        state = .showing(on(revision, of: shown.preview, like: shown))
+        go(to: on(revision, of: shown.preview, like: shown))
     }
 
     /// Shows another preview, on its newest revision.
     public mutating func show(preview: PreviewID) {
-        if let shown = latest(of: preview) { state = .showing(shown) }
+        if let shown = latest(of: preview) { go(to: shown) }
     }
 
     private func on(_ revision: PreviewRevision, of preview: Preview, like shown: Shown) -> Shown {

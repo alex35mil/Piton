@@ -7,7 +7,8 @@ import Testing
 @Test func workMarksKeepTheirInkAndNegativeSpace() {
     let samples: [(WorkSymbol, CGPoint, CGPoint)] = [
         (.current, CGPoint(x: 10, y: 10), CGPoint(x: 4, y: 10)),
-        (.stage, CGPoint(x: 5, y: 10), CGPoint(x: 15, y: 10)),
+        (.blocked, CGPoint(x: 10, y: 10), CGPoint(x: 13, y: 7)),
+        (.blocks, CGPoint(x: 3, y: 10), CGPoint(x: 5, y: 10)),
         (.plan, CGPoint(x: 2, y: 10), CGPoint(x: 5, y: 10)),
         (.tasks, CGPoint(x: 6, y: 3), CGPoint(x: 4, y: 10)),
         (.branch, CGPoint(x: 10, y: 11), CGPoint(x: 15, y: 14)),

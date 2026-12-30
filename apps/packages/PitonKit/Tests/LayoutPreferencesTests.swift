@@ -34,7 +34,8 @@ private func state(width: JSON, cards: JSON = .null, diff: JSON = .null) throws 
         "status_labels": .object([
             "starting": .string("Starting"), "planning": .string("Planning"), "implementing": .string("Implementing"),
             "blocked": .string("Blocked"),
-            "ready": .string("Ready"), "shipped": .string("Shipped"), "working": .string("Working"),
+            "ready": .string("Ready"), "shipped": .string("Shipped"), "canceled": .string("Canceled"),
+            "working": .string("Working"),
             "idle": .string("Idle"), "needs_input": .string("Needs input"), "stopping": .string("Stopping"),
             "stopped": .string("Stopped"),
         ]),

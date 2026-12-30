@@ -14,10 +14,11 @@
                 var page = 0
                 var focused = false
                 var html = ""
+                var entrance = PageView.Entrance.atOnce
                 @ObservationIgnored var reads = 0
             }
 
-            /// The page as the panel has it: another page is another view.
+            /// The page as the panel has it: another page is another view, unless it comes over the last.
             struct Screen: View {
                 let shown: Shown
 
@@ -27,10 +28,11 @@
                             revision: PreviewRevisionRef(preview: 1, revision: 1), variant: shown.page),
                         html: Data("<p>\(shown.page)\(shown.html)".utf8),
                         fit: PreviewFit(layout: CGSize(width: 300, height: 200), scale: 1),
+                        entrance: shown.entrance,
                         focused: Binding(get: { shown.focused }, set: { shown.focused = $0 }), failed: { _ in },
                         loaded: { if $0 != nil { shown.reads += 1 } }
                     )
-                    .id(shown.page)
+                    .id(shown.entrance == .overLast ? 0 : shown.page)
                 }
             }
 
@@ -72,18 +74,22 @@
                 }
                 override var isVisible: Bool { true }
                 override var occlusionState: NSWindow.OcclusionState { isSeen ? .visible : [] }
+
+                convenience init(_ content: NSView) {
+                    self.init(
+                        contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                        backing: .buffered, defer: false)
+                    isReleasedWhenClosed = false
+                    contentView = content
+                }
             }
 
             /// Loaded, a web view is still white: the page shows, and is read, once it's painted. And it goes as it's closed,
             /// whatever still waits in it.
             @Test func aPageShowsOnceItsPainted() async throws {
                 let shown = Shown()
-                let window = SeenWindow(
-                    contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered,
-                    defer: false)
-                window.isReleasedWhenClosed = false
                 let host = NSHostingView(rootView: AnyView(Screen(shown: shown)))
-                window.contentView = host
+                let window = SeenWindow(host)
                 defer { window.close() }
                 func web(in view: NSView) -> PageWebView? {
                     view as? PageWebView ?? view.subviews.lazy.compactMap(web).first
@@ -102,6 +108,35 @@
                 host.rootView = AnyView(EmptyView())
                 try await settled(window) { closed == nil }
                 #expect(await waiting.value == false)
+            }
+
+            /// A page that comes over the last leaves it on screen until it's painted itself, and has its focus.
+            @Test func theLastPageStaysUntilTheNextIsPainted() async throws {
+                let shown = Shown()
+                shown.entrance = .overLast
+                shown.focused = true
+                let window = SeenWindow(NSHostingView(rootView: Screen(shown: shown)))
+                window.isSeen = true
+                defer { window.close() }
+                func webs(in view: NSView?) -> [PageWebView] {
+                    guard let view else { return [] }
+                    return (view as? PageWebView).map { [$0] } ?? view.subviews.flatMap(webs)
+                }
+                try await settled(window) { shown.reads == 1 }
+                weak var last = webs(in: window.contentView).first
+                #expect(last?.alphaValue == 1)
+                shown.page = 1
+                var sawBoth = false
+                for _ in 0..<2000 where shown.reads == 1 {
+                    let webs = webs(in: window.contentView)
+                    #expect(webs.contains { $0.alphaValue == 1 }, "never without a page")
+                    if webs.count == 2 { sawBoth = true }
+                    try await Task.sleep(for: .milliseconds(2))
+                }
+                #expect(sawBoth && shown.reads == 2 && shown.focused)
+                try await settled(window) { last == nil }
+                let next = webs(in: window.contentView)
+                #expect(next.count == 1 && window.firstResponder === next.first)
             }
 
             /// The page that takes another's place takes its focus over, and none takes it by itself.

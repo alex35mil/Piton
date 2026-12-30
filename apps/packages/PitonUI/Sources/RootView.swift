@@ -32,6 +32,9 @@ public struct RootView: View {
     @State private var images: ImageLibraries
     /// Each shown session's conversation rows (their heights and state), kept while the store keeps its model.
     @State private var conversationRows = ConversationRowCache()
+    #if os(iOS)
+        @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
     /// The window's width: the conversation column is centered on it (`SessionLayout`).
     @State private var windowWidth: CGFloat = 0
 
@@ -176,6 +179,16 @@ public struct RootView: View {
                 .id(start.id)
             }
         }
+        // The values of a filter, as its name is typed over the session list. With one column the list has them itself.
+        .overlay {
+            if actions.sessionFilter.presentation == .floating, actions.sessionFilter.list != nil {
+                SessionFilterPanel(model: actions.sessionFilter)
+            }
+        }
+        .onChange(of: actions.sidebarRequests) { showSidebar() }
+        .onChange(of: columnsFit, initial: true) { _, fit in
+            actions.sessionFilter.presentation = fit ? .floating : .sheet
+        }
         // The floating panel on the iPhone: a half-height sheet (elsewhere it floats over the main area).
         .sheet(
             isPresented: Binding(
@@ -278,8 +291,10 @@ public struct RootView: View {
                 .frame(maxWidth: covers ? .infinity : actions.reviewPanelBeside.map { CGFloat($0.panel) })
                 .padding(.top, covers ? 0 : actions.reviewPanelTop)
                 .ignoresSafeArea(.container, edges: panelIgnores(covers: covers))
-                // The agent showed something more, or it was opened on another device.
-                .onChange(of: store.entry(model.panel.session)?.previews) { model.refresh() }
+                // The agent showed something more, it was opened on another device, or the user is back at it.
+                .onChange(of: actions.previewsLookedAt, initial: true) { _, previews in
+                    if previews != nil { model.refresh() }
+                }
                 .id(model.panel.session)
                 // It slides as one: without this, what loads on the way is at its final place at once, ahead of the panel.
                 .geometryGroup()
@@ -325,6 +340,25 @@ public struct RootView: View {
         }
     }
 
+    /// Whether the window has room for the sidebar beside a session: an iPhone's hasn't, nor a narrow window of an iPad.
+    private var columnsFit: Bool {
+        #if os(macOS)
+            true
+        #else
+            sizeClass != .compact
+        #endif
+    }
+
+    /// Brings the session list on screen, for a key that goes to it: with one column, from the session over it.
+    private func showSidebar() {
+        mode = .sessions
+        if !columnsFit {
+            actions.selected = nil
+        } else if sidebarColumns == .detailOnly {
+            sidebarColumns = .all
+        }
+    }
+
     /// Shows the session a tapped notification is about.
     private func show(_ requested: NotificationReply.ShownSession) {
         mode = .sessions
@@ -337,10 +371,12 @@ public struct RootView: View {
     }
 
     #if os(macOS)
-        /// The sidebar's top row: the traffic lights' room, then the sidebar's toggle and New Session at its trailing end.
+        /// The sidebar's top row: the traffic lights' room, then the Assistant, New Session, and the sidebar's toggle at its
+        /// trailing end.
         private var sidebarHeader: some View {
             WindowHeader(trafficLights: true, roomBelow: true) {
                 Spacer(minLength: 0)
+                AssistantButton(store: store)
                 Button("New Session", systemImage: "plus") { actions.perform(.startSession, on: Self.listPath) }
                     .buttonStyle(PitonButton(.glyph, role: .quiet))
                     .disabled(!actions.canRun(.startSession, on: Self.listPath))

@@ -167,6 +167,38 @@
             #expect(clicked.extended)
         }
 
+        @Observable final class Opened {
+            var count = 0
+        }
+
+        struct SessionRow: View {
+            let opened: Opened
+
+            var body: some View {
+                // A page `Browser` never opens: the test mustn't reach the user's browser.
+                PitonWidgetRow("#500", link: .inside(open: { opened.count += 1 }, page: "test:page")) {
+                    PitonChip("Ready")
+                }
+                .frame(width: 300)
+            }
+        }
+
+        /// A row that opens in Piton: a click anywhere on it does, also on its chip, but on its arrow, which is the page's.
+        @Test func aRowOpensInPitonButForItsArrow() async throws {
+            let opened = Opened()
+            let host = try await clickable(SessionRow(opened: opened))
+            defer { host.window?.orderOut(nil) }
+            let middle = host.bounds.height / 2
+            try await click(host, x: 30, y: middle)
+            #expect(opened.count == 1)
+            try await click(host, x: 240, y: middle)
+            #expect(opened.count == 2, "its chip")
+            for x in [274, 296] as [CGFloat] {
+                try await click(host, x: x, y: middle)
+                #expect(opened.count == 2, "the arrow, to the row's edge: at \(x) of \(host.bounds.width)")
+            }
+        }
+
         /// A click on a tag or a row extends the widget; one on a row's button only acts.
         @Test func aClickExtendsExceptOnAButton() async throws {
             let clicked = Clicked()

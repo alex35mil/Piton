@@ -60,13 +60,15 @@ public struct SessionContext: Decodable, Sendable, Hashable {
     public struct CurrentItem: Decodable, Sendable, Hashable {
         public let item: WorkItem
         /// The open work it waits for, while it's being planned or done.
-        public let blockedBy: [Blocker]
+        public let blockedBy: [LinkedWork]
+        /// The open work that waits for it.
+        public let blocks: [LinkedWork]
         public let plan: String?
         public let pullRequest: PullRequest?
         public let children: [WorkChild]
 
         enum CodingKeys: String, CodingKey {
-            case item, plan, children
+            case item, blocks, plan, children
             case blockedBy = "blocked_by"
             case pullRequest = "pull_request"
         }
@@ -74,33 +76,43 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             item = try c.decode(WorkItem.self, forKey: .item)
-            blockedBy = try c.decodeIfPresent([Blocker].self, forKey: .blockedBy) ?? []
+            blockedBy = try c.decodeIfPresent([LinkedWork].self, forKey: .blockedBy) ?? []
+            blocks = try c.decodeIfPresent([LinkedWork].self, forKey: .blocks) ?? []
             plan = try c.decodeIfPresent(String.self, forKey: .plan)
             pullRequest = try c.decodeIfPresent(PullRequest.self, forKey: .pullRequest)
             children = try c.decodeIfPresent([WorkChild].self, forKey: .children) ?? []
         }
     }
 
-    /// Work that has to finish first; a local Task has only its title.
-    public struct Blocker: Decodable, Sendable, Hashable {
+    /// Work the widget names beside the session's own: it opens its session in Piton, or its page on the tracker.
+    public struct LinkedWork: Decodable, Sendable, Hashable {
+        /// Nil for a local Task and a Linear Project.
         public let reference: String?
         public let title: String
         public let url: String?
+        /// The session on it, when there was one to open.
+        public let session: SessionKey?
+        /// Where it stands with no agent running; nil for open work that never started here.
+        public let stage: WorkStage?
     }
 
     /// One of an Epic's or a parent Task's children, in plan order.
     public struct WorkChild: Decodable, Sendable, Hashable {
-        public let reference: String?
-        public let title: String
-        public let url: String?
-        public let status: String?
+        public let work: LinkedWork
         public let progress: ChildProgress
         /// Its latest pull request.
         public let pullRequest: PullRequest?
 
-        enum CodingKeys: String, CodingKey {
-            case reference, title, url, status, progress
+        private enum Keys: String, CodingKey {
+            case progress
             case pullRequest = "pull_request"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            work = try LinkedWork(from: decoder)
+            progress = try c.decode(ChildProgress.self, forKey: .progress)
+            pullRequest = try c.decodeIfPresent(PullRequest.self, forKey: .pullRequest)
         }
     }
 
@@ -123,23 +135,18 @@ public struct SessionContext: Decodable, Sendable, Hashable {
     }
 
     public struct HistoryItem: Decodable, Sendable, Hashable {
-        public let reference: String?
-        public let title: String
-        public let url: String?
+        public let work: LinkedWork
         /// Its pull requests, in the order they were recorded.
         public let pullRequests: [PullRequest]
         public let state: HistoryState
 
         private enum Keys: String, CodingKey {
-            case reference, title, url
             case pullRequests = "pull_requests"
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
-            reference = try c.decodeIfPresent(String.self, forKey: .reference)
-            title = try c.decode(String.self, forKey: .title)
-            url = try c.decodeIfPresent(String.self, forKey: .url)
+            work = try LinkedWork(from: decoder)
             pullRequests = try c.decodeIfPresent([PullRequest].self, forKey: .pullRequests) ?? []
             state = try HistoryState(from: decoder)
         }
@@ -149,13 +156,12 @@ public struct SessionContext: Decodable, Sendable, Hashable {
     public enum HistoryState: Decodable, Sendable, Hashable {
         /// The session's current item, lit.
         case current
-        /// Not finished: its Status as last known.
-        case open(status: String?)
-        /// Done or canceled: its Status, and when it finished (Unix ms).
-        case finished(status: String?, changedAt: UInt64?)
+        case open
+        /// Done or canceled, and when (Unix ms).
+        case finished(changedAt: UInt64?)
 
         private enum Keys: String, CodingKey {
-            case state, status
+            case state
             case changedAt = "changed_at"
         }
 
@@ -163,11 +169,9 @@ public struct SessionContext: Decodable, Sendable, Hashable {
             let c = try decoder.container(keyedBy: Keys.self)
             switch try c.decode(String.self, forKey: .state) {
             case "current": self = .current
-            case "open": self = .open(status: try c.decodeIfPresent(String.self, forKey: .status))
+            case "open": self = .open
             case "finished":
-                self = .finished(
-                    status: try c.decodeIfPresent(String.self, forKey: .status),
-                    changedAt: try c.decodeIfPresent(UInt64.self, forKey: .changedAt))
+                self = .finished(changedAt: try c.decodeIfPresent(UInt64.self, forKey: .changedAt))
             case let state: throw UnknownVariant(kind: "history state", value: state)
             }
         }
@@ -177,9 +181,6 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         public let reference: String?
         public let title: String
         public let url: String?
-        public let status: String?
-        /// Where the agent's work on it stands; nil when it's no workflow entity, or canceled.
-        public let stage: WorkStage?
     }
 
     public struct PullRequest: Decodable, Sendable, Hashable, Identifiable {

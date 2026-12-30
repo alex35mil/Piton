@@ -14,8 +14,8 @@ use super::{
 };
 use crate::{
     relations::{
-        BlockedBy, Change, Kept, RelationRefusal, Repository, Source, TrackerItem, TrackerItemId, TrackerItemStatus,
-        WorkflowEntityRef,
+        Change, Kept, LinkedRecord, RelationRefusal, Repository, Source, TrackerItem, TrackerItemId, TrackerItemStatus,
+        TrackerItemView, WorkflowEntityRef,
         blocker::{
             BlockerChange, BlockerKey, BlockerView, Hold, ItemBlocker, NewBlocker, ShownBlocker, Standing, Unblocked,
             UnblockedBy, finished, item_name,
@@ -61,7 +61,7 @@ impl Tx<'_> {
             .collect()
     }
 
-    fn waits(&self, entity: i64) -> Result<bool> {
+    pub(super) fn waits(&self, entity: i64) -> Result<bool> {
         Ok(self.blockers(entity)?.iter().any(|(_, hold)| match hold {
             Hold::Waits => true,
             Hold::Waived => false,
@@ -186,24 +186,24 @@ impl Tx<'_> {
     }
 
     /// What the entity waits for, for its Work widget.
-    pub(super) fn blocked_by(&self, row: &WorkflowEntityRow) -> Result<Vec<BlockedBy>> {
+    pub(super) fn blocked_by(&self, source: &Path, row: &WorkflowEntityRow) -> Result<Vec<LinkedRecord>> {
         if !self.undone(row)? {
             return Ok(Vec::new());
         }
-        let waits = |view: BlockerView| match (view.hold, view.blocker) {
-            (Hold::Waits, ShownBlocker::TrackerItem { item }) => Some(BlockedBy {
-                reference: item.reference,
-                title: item.title,
-                url: item.url,
-            }),
-            (Hold::Waits, ShownBlocker::Task { title, .. }) => Some(BlockedBy {
-                reference: None,
-                title,
-                url: None,
-            }),
-            (Hold::Waived, ShownBlocker::TrackerItem { .. } | ShownBlocker::Task { .. }) => None,
-        };
-        Ok(self.blocker_views(row.id)?.into_iter().filter_map(waits).collect())
+        let mut waited = Vec::new();
+        for (blocker, hold) in self.blockers(row.id)? {
+            match (hold, blocker) {
+                (Hold::Waits, BlockerKey::TrackerItem { item }) => {
+                    let entity = self.workflow_entity_by_tracker_item(source, &item)?;
+                    waited.push(self.linked_item(entity.as_ref(), &self.tracker_item_view(&item.to_string())?)?);
+                }
+                (Hold::Waits, BlockerKey::Task { entity }) => {
+                    waited.push(self.linked_local(&self.workflow_entity_by_id(entity)?)?);
+                }
+                (Hold::Waived, BlockerKey::TrackerItem { .. } | BlockerKey::Task { .. }) => {}
+            }
+        }
+        Ok(waited)
     }
 
     /// The entity as one nothing blocks any more; none when its work is done anyway.
@@ -437,6 +437,49 @@ impl State {
         Ok(waited)
     }
 
+    /// What waits for the work session `session` is on in `source` (its entity's, else `item`'s): the undone work started there,
+    /// then the items of `read`, the open ones the tracker says it blocks, that haven't started. One that started goes by its
+    /// own record: it may have been told to go on. None once the work is finished: nothing waits for it any more.
+    pub fn blocks(
+        &self,
+        source: &Path,
+        session: SessionKey,
+        item: Option<&TrackerItemId>,
+        read: &[TrackerItem],
+    ) -> Result<Vec<LinkedRecord>> {
+        let tx = self.transaction()?;
+        let key = match (item, tx.session_entity(session)?) {
+            (Some(item), _) => BlockerKey::TrackerItem { item: item.clone() },
+            (None, Some(row)) => tx.blocker_key(&row)?,
+            (None, None) => return Ok(Vec::new()),
+        };
+        if tx.blocker_finished(source, &key, &[])? {
+            return Ok(Vec::new());
+        }
+        let mut waiting = Vec::new();
+        for row in tx.blocked_entities(source)? {
+            if !tx.undone(&row)? || !tx.blockers(row.id)?.contains(&(key.clone(), Hold::Waits)) {
+                continue;
+            }
+            waiting.push(match &row.tracker_item {
+                Some(item) => tx.linked_item(Some(&row), &tx.tracker_item_view(item)?)?,
+                None => tx.linked_local(&row)?,
+            });
+        }
+        for item in read {
+            let entity = tx.workflow_entity_by_tracker_item(source, &item.id)?;
+            if entity.as_ref().is_some_and(|row| row.stage.is_some()) {
+                continue;
+            }
+            let view = TrackerItemView {
+                item: item.clone(),
+                status: None,
+            };
+            waiting.push(tx.linked_item(entity.as_ref(), &view)?);
+        }
+        Ok(waiting)
+    }
+
     /// The sessions whose entity waits for a blocker.
     pub fn blocked_sessions(&self) -> Result<BTreeSet<SessionKey>> {
         let tx = self.transaction()?;
@@ -460,7 +503,7 @@ impl State {
 mod tests {
     use super::*;
     use crate::{
-        relations::{Lifecycle, WorkflowEntityFacts, WorkflowEntityOwner, stage::StageEvent},
+        relations::{Lifecycle, ShownStage, WorkflowEntityFacts, WorkflowEntityOwner, stage::StageEvent},
         state::relations::tests::{SOURCE, id, item, open, pull, task},
     };
 
@@ -639,6 +682,52 @@ mod tests {
         );
         let remove = BlockerChange::Remove { blocker: at("1-t") };
         assert_eq!(change(&state, &at("a"), &remove).unblocked.unwrap().name, "a");
+    }
+
+    /// Work a local Task or an item blocks: what started here and waits, by its own record, then what the tracker says that
+    /// hasn't started. Nothing once the blocker is finished.
+    #[test]
+    fn blocked_work_comes_from_here_and_from_the_tracker() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        started(&state);
+        state.start_workflow_entity(source(), &task(2, None), 2, 1).unwrap();
+        state.start_workflow_entity(source(), &task(3, None), 3, 1).unwrap();
+        state.start_workflow_entity(source(), &local("a"), 4, 1).unwrap();
+        let at = |name: &str| WorkflowEntityRef::Directory {
+            directory: format!("tasks/{name}").into(),
+        };
+        let add = |name: &str| BlockerChange::Add {
+            blocker: NewBlocker::Directory(format!("tasks/{name}").into()),
+        };
+        // 1 blocks 2, which waits; 3, which was told to go on; and the local Task a, which blocks 1's sibling 2 too.
+        change(&state, &of(2), &read(&[(1, TODO)]));
+        change(&state, &of(3), &read(&[(1, TODO)]));
+        change(&state, &of(3), &BlockerChange::Waive);
+        change(&state, &at("a"), &add("1-t"));
+        change(&state, &of(2), &add("a"));
+        let blocks = |session, item: Option<u64>, read: &[u64]| -> Vec<_> {
+            let read: Vec<_> = read.iter().map(|n| super::tests::item(*n)).collect();
+            let item = item.map(id);
+            let found = state.blocks(source(), session, item.as_ref(), &read).unwrap();
+            found.into_iter().map(|l| (l.title, l.sessions, l.stage)).collect()
+        };
+        let waits = Some(ShownStage::Blocked);
+        let here = || {
+            vec![
+                ("Item 2".to_string(), vec![2], waits),
+                ("a".to_string(), vec![4], waits),
+            ]
+        };
+        assert_eq!(blocks(1, Some(1), &[]), here());
+        let all = [here(), vec![("Item 9".to_string(), vec![], None)]].concat();
+        assert_eq!(blocks(1, Some(1), &[2, 3, 9]), all, "3 goes by its own record");
+        assert_eq!(blocks(4, None, &[]), here()[..1], "a local Task's");
+        assert_eq!(blocks(99, None, &[9]), []);
+        state
+            .move_stage(source(), Path::new("tasks/1-t"), StageEvent::Shipped)
+            .unwrap();
+        assert_eq!(blocks(1, Some(1), &[9]), []);
     }
 
     /// The check asks the forge for the open pull requests of blockers started here, and a merge it finds unblocks.

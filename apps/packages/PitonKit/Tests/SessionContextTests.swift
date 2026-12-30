@@ -18,18 +18,19 @@ import Testing
     let context = full.context
     let current = context.work?.current
     #expect(current?.item.reference == "#514")
-    #expect(current?.item.status == "In Progress")
-    #expect(current?.item.stage == .implementing)
     #expect(current?.blockedBy.map(\.reference) == ["#500"])
+    #expect(current?.blockedBy.first?.session == 9 && current?.blockedBy.first?.stage == .implementing)
+    #expect(current?.blocks.map(\.reference) == [nil, "#530"], "a local Task has none")
+    #expect(current?.children.first?.work.stage == .shipped)
     #expect(current?.pullRequest == nil, "grouped PRs only appear in History")
     #expect(current?.children.map(\.progress) == [.done, .open])
     #expect(current?.children.first?.pullRequest?.state == .merged, "a child carries its latest PR")
     #expect(context.work?.branch == .working(name: "514-context", target: "main"))
     #expect(
         context.work?.history?.items.map(\.state) == [
-            .finished(status: "Done", changedAt: 1_793_000_000_000),
-            .open(status: "In Review"), .current,
+            .finished(changedAt: 1_793_000_000_000), .open, .current,
         ])
+    #expect(context.work?.history?.items.map(\.work.stage) == [.shipped, .ready, .implementing])
     #expect(context.work?.history?.items.first?.pullRequests.map(\.number) == [501], "an item carries its PRs")
     #expect(context.work?.history?.items.last?.pullRequests.map(\.number) == [560, 563])
     #expect(context.work?.history?.items.last?.pullRequests.last?.checks == .passing)

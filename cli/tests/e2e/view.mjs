@@ -2415,7 +2415,7 @@ const tests = {
             ],
             status_labels: {
                 starting: "Starting", planning: "Planning", implementing: "Implementing", blocked: "Blocked",
-                ready: "Ready", shipped: "Shipped", working: "Working", idle: "Idle", needs_input: "Needs input", stopping: "Stopping", stopped: "Stopped",
+                ready: "Ready", shipped: "Shipped", canceled: "Canceled", working: "Working", idle: "Idle", needs_input: "Needs input", stopping: "Stopping", stopped: "Stopped",
             },
         });
         c.close();
