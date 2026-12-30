@@ -1168,7 +1168,7 @@ chat extension registers there:
 
 **In the apps** (`Chats/` in PitonKit and PitonUI): the Assistant is a button beside New Session (`AssistantButton`), since it's in no project: in the accent while it's open in the
 window, with a dot while it's unread and one while it works, needs the user, or failed; its tooltip says its state, when it last moved, and its
-flag, and its menu is a chat's. In the sidebar each project's first
+flag, and its menu is a chat's. On the Mac ⌘-click opens it in the floating panel, which the tooltip says too. In the sidebar each project's first
 row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A parent's chat that ran is drawn as a
 session card (`CardLines`, which both fill): its kind as a chip where a session has its worker's name, then as there. Any other chat's row
 (`ChatRow`), and a parent's before its first run or with compact cards, is one line: its symbol or kind, its name, its session's status dot
@@ -1867,12 +1867,16 @@ While it's on:
 - the open session keeps its row, with a dashed outline, when it stops matching, until another opens or the filter changes;
 - a line under the field says how many show, and how many of the hidden are unread or need input.
 
-**The filter's field** is a state machine (`SessionFilterInput`): text, or the values of the filter whose name is typed (three letters of
-it), to check with the keys. Enter takes the row it's on, until Tab or a click changed a check: then it only closes. Shift-Tab right after Tab takes
-that back, by the values there were before it; elsewhere it unchecks the row it's on and goes up. The field's keys come before the window's while it has
-the caret (`OverlayKeys`), and the sidebar is the focused area then. The typed list and the button's dialog open beside the sidebar
-(`WindowMenu`'s `beside`), so what they leave stays in sight; in a window with one column (an iPhone's, a narrow one of an iPad), under the
-field and in a sheet (`SessionFilterModel.presentation`, which the window sets from its size class).
+**The filter's field and its dialog** are one state machine (`SessionFilterInput`): what's typed, and the dialog's page (every filter, or one's
+values to check with the keys). Three letters of a filter's name open its page, and so do two of a value's, on that value: the one of
+that name, else the first that starts with the text, else one with a later word that does. A filter's name isn't looked for in the
+sessions; a value's is, until a value is checked, and the page's last row looks for either. Enter takes the row it's on, until Tab or a click
+changed a check: then it only closes. Shift-Tab right after Tab takes that back, by the values there were before it; elsewhere it unchecks
+the row it's on and goes up. Esc goes back to every filter, then closes; ⌘W closes. The field's keys come before the window's while it has the
+caret (`OverlayKeys`), and the sidebar is the focused area then. The caret stays in the field: the dialog is drawn beside the sidebar
+(`SessionFilterPanel`), so what it leaves stays in sight. In a window with one column (an iPhone's, a narrow one of an iPad), it's under the
+field when typing opened it and a sheet from the button (`SessionFilterModel.presentation`, which the window sets from its size class). There
+the field is part of the navigation bar (`safeAreaBar`), one surface with the title.
 
 **Chats in the list.** Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or
@@ -2433,7 +2437,7 @@ still points at the view. On the Mac it shows after the pointer rests briefly an
 view: the window's tooltip layer watches the pointer itself, so a tooltip also ends when its view scrolls away under a
 still pointer, is hidden or replaced, or the window loses focus, even when its view never hears the pointer leave. A
 click on the view, or a tap on touch, toggles it (on touch it also hides after a few seconds). Where the click is the container's (`TooltipTap`), the Mac
-shows it on hover alone: a mode-switching header's age and warning mark (a tap on touch still toggles them), a link
+shows it on hover alone, and a press ends it until the pointer comes back: a mode-switching header's age and warning mark (a tap on touch still toggles them), a link
 row's cut label (on touch the tap opens the link). A text cut off with … shows in full in one, only while it's cut. The Work and Limits headers show their last update as an age (`2m ago`), the time in its tooltip
 (`Updated 10:42`); the age ticks every minute, like a session card's time (`PitonWidgetNote`). On the Mac the pointer turns into a hand over a clickable row or header. A widget whose facts are old (the Work widget after a failed tracker or
 forge read) shows a warning mark beside its title; its tooltip, a tap on touch, says what failed. The Context widget's

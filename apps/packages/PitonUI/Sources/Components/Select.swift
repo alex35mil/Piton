@@ -39,8 +39,6 @@ struct WindowMenu: Identifiable {
     enum Placement {
         case side(AnchorSide)
         case roomier
-        /// Past its control's trailing edge, their tops together: what the control is over stays in sight.
-        case beside
     }
 
     /// How it lines up with its control across: leading edges together (a select's options), or centered on it (a
@@ -365,13 +363,11 @@ private struct WindowMenuLayer: View {
         case (.centered, .side(.above)): return above >= size.height ? .above : .below
         case (.centered, .side(.below)): return below >= size.height ? .below : .above
         case (.leading, .roomier), (.centered, .roomier): return above >= below ? .above : .below
-        case (.leading, .beside), (.centered, .beside): return .below
         }
     }
 
     /// The space for the menu on its side of the control, excluding the gap and window margin.
     private var room: CGFloat {
-        if case .beside = menu.placement { return max(0, window.maxY - menu.anchor.minY - margin) }
         let space =
             switch side {
             case .above: menu.anchor.minY - window.minY
@@ -382,11 +378,6 @@ private struct WindowMenuLayer: View {
 
     /// Where the menu's top-leading corner goes, in the window.
     private var origin: CGPoint {
-        if case .beside = menu.placement {
-            return CGPoint(
-                x: min(menu.anchor.maxX - window.minX + gap, max(window.width - size.width - margin, margin)),
-                y: min(menu.anchor.minY - window.minY, max(window.height - size.height - margin, margin)))
-        }
         let wanted =
             switch menu.alignment {
             case .leading: menu.anchor.minX - window.minX

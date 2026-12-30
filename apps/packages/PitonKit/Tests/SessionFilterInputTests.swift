@@ -34,11 +34,26 @@ private struct Field {
 
     /// The names checked, in the order they were.
     var checked: [String] { filter.criteria.map { choices(filter).name($0) } }
-    var highlighted: String? { input.list?.highlighted?.name }
-    var offers: [String] { input.offers(filter: filter, choices: choices).map(\.name) }
+    /// The open page's values, and what its search row looks for, as `?text`.
+    var rows: [String]? { list?.rows.map(Self.name) }
+    var highlighted: String? { list?.highlighted.map(Self.name) }
+    var kind: SessionCriterion.Kind? {
+        if case .values(let kind, _) = input.page { kind } else { nil }
+    }
+
+    private var list: SessionFilterList? {
+        if case .values(_, let list) = input.page { list } else { nil }
+    }
+
+    private static func name(_ row: SessionFilterList.Row) -> String {
+        switch row {
+        case .value(let choice): choice.name
+        case .search(let text): "?\(text)"
+        }
+    }
 }
 
-/// Three letters of a filter's name open its values, which the words after it narrow; a card's word is a status.
+/// Three letters of a filter's name open its page, which the words after it narrow; a card's word is a status.
 @Test func aFiltersNameOpensItsList() {
     let asked = { (text: String) in SessionFilterInput.asked(text).map { "\($0.kind)|\($0.query)" } }
     #expect(asked("pr") == nil)
@@ -51,31 +66,34 @@ private struct Field {
     #expect(asked("projects") == nil && asked("fix project") == nil && asked("") == nil)
 }
 
-/// A tag opens its list on what's checked in it, though typing would start on the first value that leaves something.
+/// A tag opens its page on what's checked in it, though typing would start on the first value that leaves something.
 @Test func aTagOpensOnWhatsChecked() throws {
     var field = try Field([.stage(.ready), .project("/p/api")])
     field.type("stage")
     #expect(field.highlighted == "Planning", "api's only one")
     field.open(.stage)
-    #expect(field.highlighted == "Ready" && field.input.typed == "stage")
+    #expect(field.highlighted == "Ready" && field.input.typed == "stage ", "words after it narrow the page")
+    #expect(field.rows?.contains { $0.hasPrefix("?") } == false, "nothing was typed to look for")
     field.press(.enter)
     #expect(field.checked == ["Ready", "api"])
 }
 
-/// While a list is open its text isn't looked for in the sessions; any other is.
-@Test func aListsTextIsntLookedFor() throws {
+/// A filter's name isn't looked for in the sessions; any other text is.
+@Test func aFiltersNameIsntLookedFor() throws {
     var field = try Field()
     field.type("fix")
-    #expect(field.filter.text == "fix" && field.input.list == nil)
+    #expect(field.filter.text == "fix" && field.input.page == nil)
     field.type("proj")
-    #expect(field.filter.text.isEmpty && field.input.list?.kind == .project)
-    #expect(field.input.list?.rows.map(\.name) == ["api", "billing", "blog", "site"])
+    #expect(field.filter.text.isEmpty && field.kind == .project)
+    #expect(field.rows == ["api", "billing", "blog", "site", "?proj"])
     field.type("proj b")
-    #expect(field.input.list?.rows.map(\.name) == ["billing", "blog"] && field.highlighted == "billing")
+    #expect(field.rows == ["billing", "blog", "?proj b"] && field.highlighted == "billing")
     field.type("proj zebra")
-    #expect(field.input.list?.rows.isEmpty == true && field.highlighted == nil)
-    field.press(.tab, .shiftTab, .down, .enter)
-    #expect(field.filter.criteria.isEmpty && field.input.typed.isEmpty)
+    #expect(field.rows == ["?proj zebra"])
+    field.press(.tab, .shiftTab, .down)
+    #expect(field.filter.criteria.isEmpty, "nothing to check")
+    field.press(.enter)
+    #expect(field.input.page == nil && field.filter.text == "proj zebra", "it's looked for instead")
 }
 
 /// Enter takes the row it's on and closes, until a check was changed: then it only closes.
@@ -83,7 +101,7 @@ private struct Field {
     var field = try Field()
     field.type("proj bil")
     #expect(field.press(.enter) == .done)
-    #expect(field.checked == ["billing"] && field.input.typed.isEmpty && field.input.list == nil)
+    #expect(field.checked == ["billing"] && field.input.typed.isEmpty && field.input.page == nil)
     field.type("proj")
     #expect(field.highlighted == "billing", "the checked ones come first")
     field.press(.enter)
@@ -142,9 +160,9 @@ private struct Field {
     field.input.clear(.project, filter: &field.filter)
     field.press(.shiftTab)
     #expect(field.checked == ["Planning"], "nothing comes back")
-    // Another filter's, while a list is open: the list is as it was.
+    // Another filter's, while a page is open: the page is as it was.
     field.input.clear(.stage, filter: &field.filter)
-    #expect(field.checked.isEmpty && field.input.list?.kind == .project)
+    #expect(field.checked.isEmpty && field.kind == .project)
 }
 
 /// Anywhere else, Shift-Tab unchecks the row it's on and goes up, and never checks one.
@@ -161,18 +179,35 @@ private struct Field {
     #expect(field.checked.isEmpty, "checks were changed: done")
 }
 
-/// Esc in a list looks for its text instead, until the field is empty.
-@Test func escapeSearchesAsText() throws {
+/// Esc goes from a filter's page to all of them, on that filter, and then closes; what was checked stays.
+@Test func escapeGoesBack() throws {
+    var field = try Field()
+    field.type("proj")
+    field.press(.tab)
+    #expect(field.press(.escape) == .done)
+    #expect(field.input.page == .filters(.project) && field.input.typed.isEmpty && field.checked == ["api"])
+    field.press(.down, .enter)
+    #expect(field.kind == .agent && field.input.typed == "agent ")
+    field.press(.escape, .up, .up)
+    #expect(field.input.page == .filters(.lastActivity), "past the first, the last")
+    #expect(field.press(.tab) == .done && field.input.page == .filters(.lastActivity), "nothing to check here")
+    #expect(field.press(.escape) == .done && field.input.page == nil && field.checked == ["api"])
+}
+
+/// The last row looks for the text that names a filter, and nothing opens again until the field is empty.
+@Test func theSearchRowLooksForTheText() throws {
     var field = try Field()
     field.type("draft")
-    #expect(field.input.list?.kind == .draft)
-    #expect(field.press(.escape) == .done)
-    #expect(field.input.list == nil && field.filter.text == "draft" && field.input.typed == "draft")
+    #expect(field.rows == ["Has Draft", "No Draft", "?draft"] && field.highlighted == "No Draft")
+    field.press(.up, .up)
+    #expect(field.highlighted == "?draft", "before the first, the last")
+    #expect(field.press(.enter) == .done)
+    #expect(field.input.page == nil && field.filter.text == "draft" && field.input.typed == "draft")
     field.type("draft plan")
-    #expect(field.input.list == nil && field.filter.text == "draft plan")
+    #expect(field.input.page == nil && field.filter.text == "draft plan")
     field.type("")
     field.type("draft")
-    #expect(field.input.list?.kind == .draft)
+    #expect(field.kind == .draft)
 }
 
 /// In text, Esc clears it, then the filter, then leaves; the arrows and Enter are the session list's.
@@ -180,7 +215,7 @@ private struct Field {
     var field = try Field([.project("/p/api"), .stage(.ready), .project("/p/blog")])
     field.type("fix")
     #expect(field.press(.up) == .moveRow(-1) && field.press(.down) == .moveRow(1))
-    #expect(field.press(.enter) == .openRow && field.press(.shiftTab) == .ignored)
+    #expect(field.press(.enter) == .openRow && field.press(.tab) == .ignored && field.press(.shiftTab) == .ignored)
     #expect(field.press(.deleteBackward) == .ignored, "the text's own")
     #expect(field.press(.escape) == .done && field.input.typed.isEmpty && field.filter.text.isEmpty)
     #expect(field.checked.count == 3)
@@ -191,21 +226,78 @@ private struct Field {
     #expect(field.press(.deleteBackward) == .ignored)
 }
 
-/// Any other text offers the values it could mean, those that start with it first; Tab takes the first.
-@Test func textOffersValues() throws {
-    var field = try Field()
-    field.type("rea")
-    #expect(field.offers == ["Ready", "Read"], "every one that would leave something")
-    #expect(field.press(.tab) == .done)
-    #expect(field.checked == ["Ready"] && field.input.typed.isEmpty && !field.filter.isOn == false)
-    #expect(field.filter.text.isEmpty)
-    field.type("b")
-    #expect(field.offers.isEmpty, "none of them is Ready")
-    #expect(field.press(.tab) == .ignored)
+/// ⌘⌫ empties the field with its tags, whatever is open; without tags it's the text's own.
+@Test func deleteAllClearsTheTags() throws {
+    var field = try Field([.project("/p/api"), .stage(.ready)])
+    field.type("fix")
+    #expect(field.press(.deleteAll) == .done && !field.filter.isOn && field.input.typed.isEmpty)
+    #expect(field.press(.deleteAll) == .ignored)
     field.type("proj")
-    #expect(field.offers.isEmpty, "a list is open")
-    field = try Field()
-    field.type("draft")
-    field.press(.escape)
-    #expect(field.offers == ["No Draft"], "a word inside its name; Has Draft would leave nothing")
+    #expect(field.press(.deleteAll) == .ignored)
+    field.press(.tab)
+    #expect(field.press(.deleteAll) == .done && !field.filter.isOn && field.input.page == nil)
+}
+
+/// A value's name opens its filter's page on it, and is looked for in the sessions until a value is checked.
+@Test func aValuesNameOpensItsPage() throws {
+    var field = try Field()
+    field.type("n")
+    #expect(field.input.page == nil && field.filter.text == "n", "one letter could mean too much")
+    field.type("need")
+    #expect(field.kind == .agent && field.highlighted == "Needs input" && field.filter.text == "need")
+    #expect(field.rows == ["Needs input", "Failed", "Working", "Idle", "Stopped", "?need"], "all of the page")
+    field.press(.tab)
+    #expect(field.checked == ["Needs input"] && field.filter.text.isEmpty && field.input.typed == "need")
+    field.type("needs")
+    #expect(field.filter.text.isEmpty, "the value was meant")
+    field.press(.enter)
+    #expect(field.checked == ["Needs input"] && field.input.typed.isEmpty && field.input.page == nil)
+}
+
+/// The value a text means: the one of that name, else one that starts with it, else one with a later word that does,
+/// whatever it would leave.
+@Test func theValueATextMeans() throws {
+    var field = try Field()
+    let meant = [
+        "re": "Ready", "read": "Read", "bl": "blog", "blocked": "Blocked", "input": "Needs input", "week": "This Week",
+    ]
+    for (text, value) in meant {
+        field.type("")
+        field.type(text)
+        #expect(field.highlighted == value, "\(text)")
+    }
+    field.type("ead")
+    #expect(field.input.page == nil, "not inside a word")
+}
+
+/// Closing the dialog without its keys keeps a text that's looked for, and no filter's name, nor a text whose value was
+/// checked.
+@Test func dismissingKeepsTheText() throws {
+    var field = try Field()
+    field.type("need")
+    field.input.dismiss(filter: &field.filter)
+    #expect(field.input.page == nil && field.input.typed == "need" && field.filter.text == "need")
+    field.type("needs")
+    #expect(field.input.page == nil, "it stays closed")
+    field.type("")
+    field.type("need")
+    field.press(.tab)
+    field.input.dismiss(filter: &field.filter)
+    #expect(field.input.typed.isEmpty && field.filter.text.isEmpty && field.checked == ["Needs input"])
+    field.type("proj")
+    field.input.dismiss(filter: &field.filter)
+    #expect(field.input.typed.isEmpty && field.filter.text.isEmpty)
+}
+
+/// Every filter can be opened over a text that's looked for, which comes back after a page's name took its place.
+@Test func theFiltersKeepTheText() throws {
+    var field = try Field()
+    field.type("fix")
+    field.input.openFilters(filter: &field.filter)
+    #expect(field.input.page == .filters(.project) && field.filter.text == "fix")
+    field.press(.enter)
+    #expect(field.input.typed == "project " && field.filter.text == "fix")
+    field.press(.enter)
+    #expect(field.checked == ["api"] && field.input.typed == "fix" && field.filter.text == "fix")
+    #expect(field.input.page == nil)
 }
