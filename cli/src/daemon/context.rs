@@ -114,14 +114,23 @@ impl SessionReads {
         self.schedule()
     }
 
-    /// The live read to reuse for `items` and `pulls`: one younger than [`LIVE_FOR`] that read every one of them.
-    fn reusable(&self, items: &[TrackerItemId], pulls: &[u64]) -> Option<LastRead> {
+    /// What a live read said `item` blocks; `None` when that couldn't be read, which keeps the last answer.
+    fn blocks(&mut self, item: Option<&TrackerItemId>, read: Option<Vec<TrackerItem>>) {
+        if let (Some(item), Some(read)) = (item, read) {
+            self.blocking = Some((item.clone(), read));
+        }
+    }
+
+    /// The live read to reuse for `items` and `pulls`: one younger than [`LIVE_FOR`] that read every one of them, and asked
+    /// what `blocker` blocks.
+    fn reusable(&self, items: &[TrackerItemId], pulls: &[u64], blocker: Option<&TrackerItemId>) -> Option<LastRead> {
         self.live
             .as_ref()
             .filter(|(at, live)| {
                 at.elapsed() < LIVE_FOR
                     && items.iter().all(|i| live.items_read.contains(i))
                     && pulls.iter().all(|p| live.pull_requests_read.contains(p))
+                    && blocker.is_none_or(|b| live.blocker_read.as_ref() == Some(b))
             })
             .map(|(_, live)| live.clone())
     }
@@ -157,6 +166,8 @@ pub(super) struct LastRead {
     /// The items and pull requests it asked about: a list with one it didn't is read again.
     items_read: Vec<TrackerItemId>,
     pull_requests_read: Vec<u64>,
+    /// The item it asked what it blocks.
+    blocker_read: Option<TrackerItemId>,
     problems: Vec<Problem>,
     /// Unix ms.
     pub at: u64,
@@ -415,22 +426,22 @@ impl Daemon {
             return;
         };
         let (items, pulls) = local.live_scope();
+        let blocker = local.current.as_ref().map(|item| &item.id);
         // The last read when it covered every listed item and PR; otherwise a new one, kept only when no write came
         // during it.
         let (cached, writes) = {
             let reads = lock(&self.context_reads);
             let entry = reads.sessions.get(&key);
             (
-                entry.and_then(|e| e.reusable(&items, &pulls)),
+                entry.and_then(|e| e.reusable(&items, &pulls, blocker)),
                 entry.map_or(0, |e| e.writes),
             )
         };
         let read_now = match cached {
             Some(_) => false,
             None => {
-                let blocker = local.current.as_ref().map(|item| &item.id);
                 let mut read = self.read_live(&local.workspace, &items, &pulls, blocker).await;
-                let blocking = blocker.cloned().zip(read.live.blocking.take());
+                let blocking = read.live.blocking.take();
                 if let Some(item) = local
                     .current
                     .as_ref()
@@ -456,9 +467,7 @@ impl Daemon {
                 {
                     let mut reads = lock(&self.context_reads);
                     if let Some(entry) = reads.sessions.get_mut(&key).filter(|e| e.writes == writes) {
-                        if blocking.is_some() {
-                            entry.blocking = blocking;
-                        }
+                        entry.blocks(blocker, blocking);
                         // A held answer isn't reused: the read when the hold ends must ask again.
                         entry.live = match held {
                             Some(_) => None,
@@ -597,6 +606,7 @@ impl Daemon {
         let covered = LastRead {
             items_read: items.to_vec(),
             pull_requests_read: pulls.to_vec(),
+            blocker_read: blocker.cloned(),
             problems: Vec::new(),
             at,
         };
@@ -1106,6 +1116,7 @@ mod tests {
         LastRead {
             items_read: vec![id(514)],
             pull_requests_read: vec![563],
+            blocker_read: Some(id(514)),
             problems: vec![],
             at: 1,
         }
@@ -1539,7 +1550,7 @@ mod tests {
             )),
             ..SessionReads::default()
         };
-        assert!(reads.reusable(&[id(514)], &[563, 580]).is_some());
+        assert!(reads.reusable(&[id(514)], &[563, 580], None).is_some());
     }
 
     /// The last watcher leaving stops the session's reads: a pending reset timer is stale when it fires, the live cache
@@ -1593,29 +1604,54 @@ mod tests {
             live: Some((Instant::now(), answered())),
             ..SessionReads::default()
         };
-        assert_eq!(reads.reusable(&[id(514)], &[563]), Some(answered()));
+        assert_eq!(reads.reusable(&[id(514)], &[563], None), Some(answered()));
         assert_eq!(
-            reads.reusable(&[], &[]),
+            reads.reusable(&[], &[], None),
             Some(answered()),
             "nothing listed: still covered"
         );
-        assert_eq!(reads.reusable(&[id(514)], &[563, 570]), None, "#570 is new: read again");
         assert_eq!(
-            reads.reusable(&[id(514), id(1)], &[563]),
+            reads.reusable(&[id(514)], &[563, 570], None),
+            None,
+            "#570 is new: read again"
+        );
+        assert_eq!(
+            reads.reusable(&[id(514), id(1)], &[563], None),
             None,
             "a new child: read again"
         );
 
+        assert_eq!(reads.reusable(&[id(514)], &[563], Some(&id(514))), Some(answered()));
+        assert_eq!(
+            reads.reusable(&[id(514)], &[563], Some(&id(1))),
+            None,
+            "another item is current: what it blocks wasn't asked"
+        );
+
         let before = reads.writes;
         reads.written();
-        assert_eq!(reads.reusable(&[], &[563]), None, "a write drops it");
+        assert_eq!(reads.reusable(&[], &[563], None), None, "a write drops it");
         assert_ne!(
             reads.writes, before,
             "a read that began before the write sees it moved and keeps nothing"
         );
 
         reads.live = Some((Instant::now() - LIVE_FOR - Duration::from_secs(1), answered()));
-        assert_eq!(reads.reusable(&[], &[563]), None, "older than a minute");
+        assert_eq!(reads.reusable(&[], &[563], None), None, "older than a minute");
+    }
+
+    /// What an item blocks stays while it can't be read; an answer with nothing clears it.
+    #[test]
+    fn a_failed_read_keeps_what_the_item_blocks() {
+        let mut reads = SessionReads::default();
+        reads.blocks(Some(&id(514)), Some(vec![item(530)]));
+        assert_eq!(reads.blocking, Some((id(514), vec![item(530)])));
+        reads.blocks(Some(&id(514)), None);
+        assert_eq!(reads.blocking, Some((id(514), vec![item(530)])), "it failed");
+        reads.blocks(None, None);
+        assert_eq!(reads.blocking, Some((id(514), vec![item(530)])), "nothing was asked");
+        reads.blocks(Some(&id(514)), Some(vec![]));
+        assert_eq!(reads.blocking, Some((id(514), vec![])), "it blocks nothing any more");
     }
 
     /// Only a write through the project's tracker or forge server drops their answer and reads again, and only while an
@@ -1630,12 +1666,16 @@ mod tests {
         };
         let mut other = watched();
         assert!(!other.write_through("browser", &servers), "another server: no read");
-        assert_eq!(other.reusable(&[], &[563]), Some(answered()), "its answer stays");
+        assert_eq!(other.reusable(&[], &[563], None), Some(answered()), "its answer stays");
 
         for server in ["linear", "github"] {
             let mut reads = watched();
             assert!(reads.write_through(server, &servers), "{server}: a read");
-            assert_eq!(reads.reusable(&[], &[563]), None, "{server}: the answer is dropped");
+            assert_eq!(
+                reads.reusable(&[], &[563], None),
+                None,
+                "{server}: the answer is dropped"
+            );
         }
 
         let mut unwatched = SessionReads {

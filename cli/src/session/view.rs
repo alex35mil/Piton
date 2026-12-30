@@ -4460,6 +4460,13 @@ mod tests {
                 // A full context: an Epic with two PRs and two children, a History of three items, a diff, stats,
                 // limits from another session, a sandbox with fnox, two apps and an attached client, and a failed
                 // forge read.
+                let linked = |reference: Option<&str>, title: &str, url: Option<&str>, session, stage| LinkedWork {
+                    reference: reference.map(str::to_string),
+                    title: title.into(),
+                    url: url.map(str::to_string),
+                    session,
+                    stage,
+                };
                 let full = SessionContext {
                     work: Some(Work {
                         current: Some(CurrentItem {
@@ -4468,37 +4475,13 @@ mod tests {
                                 title: "Add a context panel".into(),
                                 url: Some("https://github.com/me/app/issues/514".into()),
                             },
-                            blocked_by: vec![LinkedWork {
- reference: Some("#500".into()),
- title: "Keep the relations".into(),
- url: Some("https://github.com/me/app/issues/500".into()),
- session: Some(9),
- stage: Some(ShownStage::Implementing),
- }],
-                            blocks: vec![LinkedWork {
- reference: None,
- title: "Tidy up".into(),
- url: None,
- session: None,
- stage: Some(ShownStage::Blocked),
- }, LinkedWork {
- reference: Some("#530".into()),
- title: "Show it on the phone".into(),
- url: Some("https://github.com/me/app/issues/530".into()),
- session: None,
- stage: None,
- }],
+                            blocked_by: vec![linked(Some("#500"), "Keep the relations", Some("https://github.com/me/app/issues/500"), Some(9), Some(ShownStage::Implementing))],
+                            blocks: vec![linked(None, "Tidy up", None, None, Some(ShownStage::Blocked)), linked(Some("#530"), "Show it on the phone", Some("https://github.com/me/app/issues/530"), None, None)],
                             plan: Some("https://github.com/me/app/issues/514#issuecomment-1".into()),
                             pull_request: None,
                             children: vec![
                                 WorkChild {
-                                    work: LinkedWork {
- reference: Some("#531".into()),
- title: "Read the relations".into(),
- url: Some("https://github.com/me/app/issues/531".into()),
- session: None,
- stage: Some(ShownStage::Shipped),
- },
+                                    work: linked(Some("#531"), "Read the relations", Some("https://github.com/me/app/issues/531"), None, Some(ShownStage::Shipped)),
                                     progress: ChildProgress::Done,
                                     pull_request: Some(PullRequest {
                                         number: 570,
@@ -4508,13 +4491,7 @@ mod tests {
                                     }),
                                 },
                                 WorkChild {
-                                    work: LinkedWork {
- reference: Some("#532".into()),
- title: "Draw the panel".into(),
- url: None,
- session: None,
- stage: None,
- },
+                                    work: linked(Some("#532"), "Draw the panel", None, None, None),
                                     progress: ChildProgress::Open,
                                     pull_request: None,
                                 },
@@ -4527,13 +4504,7 @@ mod tests {
                         history: Some(WorkHistory {
                             items: vec![
                                 HistoryItem {
-                                    work: LinkedWork {
- reference: Some("#500".into()),
- title: "First".into(),
- url: Some("https://github.com/me/app/issues/500".into()),
- session: None,
- stage: Some(ShownStage::Shipped),
- },
+                                    work: linked(Some("#500"), "First", Some("https://github.com/me/app/issues/500"), None, Some(ShownStage::Shipped)),
                                     pull_requests: vec![PullRequest {
                                         number: 501,
                                         url: "https://github.com/me/app/pull/501".into(),
@@ -4545,24 +4516,12 @@ mod tests {
                                     },
                                 },
                                 HistoryItem {
-                                    work: LinkedWork {
- reference: Some("#510".into()),
- title: "Second".into(),
- url: None,
- session: None,
- stage: Some(ShownStage::Ready),
- },
+                                    work: linked(Some("#510"), "Second", None, None, Some(ShownStage::Ready)),
                                     pull_requests: vec![],
                                     state: HistoryState::Open,
                                 },
                                 HistoryItem {
-                                    work: LinkedWork {
- reference: Some("#514".into()),
- title: "Add a context panel".into(),
- url: Some("https://github.com/me/app/issues/514".into()),
- session: None,
- stage: Some(ShownStage::Implementing),
- },
+                                    work: linked(Some("#514"), "Add a context panel", Some("https://github.com/me/app/issues/514"), None, Some(ShownStage::Implementing)),
                                     pull_requests: vec![
                                         PullRequest {
                                             number: 560,

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use super::{Daemon, lock};
 use crate::{
+    chat::ChatId,
     relations::LinkedRecord,
     session::{Owner, Placement, Record, SessionKey, WorkerPlacement, context::LinkedWork},
 };
@@ -37,40 +38,47 @@ impl Daemon {
         let keys = records.into_iter().flat_map(|record| &record.sessions);
         OpenSessions(
             keys.filter_map(|key| {
-                let opens = self.opens(&self.records.get(*key)?)?;
-                (opens != own).then_some((*key, opens))
+                let opens = opens(
+                    own,
+                    self.records.get(*key)?,
+                    |chat| self.records.get(lock(&self.state).chat(chat).ok().flatten()?.session?),
+                    |shown| self.session_deletion(shown).is_some(),
+                )?;
+                Some((*key, opens))
             })
             .collect(),
         )
     }
+}
 
-    /// The session that shows `record`'s work: itself, or its chat's current one. None for one that's archived, or whose
-    /// worker is being deleted.
-    fn opens(&self, record: &Record) -> Option<SessionKey> {
-        let shown = match record.owner {
-            Owner::Standalone => record.clone(),
-            Owner::Chat { chat } => {
-                let chat = lock(&self.state).chat(chat).ok().flatten()?;
-                self.records.get(chat.session?)?
-            }
-        };
-        let archived = match &shown.placement {
-            Placement::Worker {
-                worker: WorkerPlacement::Archived { .. },
-            } => true,
-            Placement::Source { .. }
-            | Placement::Worker {
-                worker: WorkerPlacement::Active { .. } | WorkerPlacement::Pending { .. },
-            } => false,
-        };
-        (!archived && self.session_deletion(&shown).is_none()).then_some(shown.key)
-    }
+/// The session that shows `record`'s work: itself, or its chat's current one (`current`). None for `own`, the session the row
+/// is in, one that's archived, or one whose worker is being deleted.
+fn opens(
+    own: SessionKey,
+    record: Record,
+    current: impl FnOnce(ChatId) -> Option<Record>,
+    deleting: impl FnOnce(&Record) -> bool,
+) -> Option<SessionKey> {
+    let shown = match record.owner {
+        Owner::Standalone => record,
+        Owner::Chat { chat } => current(chat)?,
+    };
+    let archived = match &shown.placement {
+        Placement::Worker {
+            worker: WorkerPlacement::Archived { .. },
+        } => true,
+        Placement::Source { .. }
+        | Placement::Worker {
+            worker: WorkerPlacement::Active { .. } | WorkerPlacement::Pending { .. },
+        } => false,
+    };
+    (shown.key != own && !archived && !deleting(&shown)).then_some(shown.key)
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::relations::ShownStage;
+    use crate::{relations::ShownStage, session::Lifecycle};
 
     /// A record on `sessions`.
     pub fn record(sessions: &[SessionKey]) -> LinkedRecord {
@@ -82,6 +90,69 @@ pub(super) mod tests {
             sessions: sessions.to_vec(),
             stage: Some(ShownStage::Implementing),
         }
+    }
+
+    fn session(key: SessionKey, owner: Owner, worker: WorkerPlacement) -> Record {
+        Record {
+            key,
+            owner,
+            project: "/p/app".into(),
+            runtime: crate::launch::SessionRuntime::Sandbox,
+            reviewer: Default::default(),
+            gates: Default::default(),
+            started_by: crate::session::StartedBy::User,
+            title: None,
+            item: None,
+            placement: Placement::Worker { worker },
+            created_at: 1,
+            updated_at: 1,
+            message_at: None,
+            model: None,
+        }
+    }
+
+    fn active() -> WorkerPlacement {
+        WorkerPlacement::Active {
+            name: "fix".into(),
+            lifecycle: Lifecycle::Stopped {
+                file: "/s/a.jsonl".into(),
+            },
+        }
+    }
+
+    /// A stopped session opens; the widget's own, an archived one, and one whose worker is being deleted don't. A chat's
+    /// opens the session the chat runs now, by the same rules.
+    #[test]
+    fn a_session_opens_unless_its_archived_going_or_this_one() {
+        let archived = || WorkerPlacement::Archived {
+            name: "fix".into(),
+            file: "/s/a.jsonl".into(),
+        };
+        let alone = |key, worker| session(key, Owner::Standalone, worker);
+        let no_chat = |_| -> Option<Record> { panic!("it's no chat's") };
+        assert_eq!(opens(1, alone(5, active()), no_chat, |_| false), Some(5));
+        assert_eq!(opens(5, alone(5, active()), no_chat, |_| false), None, "this one");
+        assert_eq!(opens(1, alone(5, archived()), no_chat, |_| false), None, "archived");
+        assert_eq!(
+            opens(1, alone(5, active()), no_chat, |shown| shown.key == 5),
+            None,
+            "going"
+        );
+
+        let earlier = || session(7, Owner::Chat { chat: 3 }, active());
+        let runs = |worker| move |chat| (chat == 3).then(|| session(8, Owner::Chat { chat: 3 }, worker));
+        assert_eq!(
+            opens(1, earlier(), runs(active()), |_| false),
+            Some(8),
+            "the chat's current one"
+        );
+        assert_eq!(
+            opens(8, earlier(), runs(active()), |_| false),
+            None,
+            "in the chat itself"
+        );
+        assert_eq!(opens(1, earlier(), runs(archived()), |_| false), None);
+        assert_eq!(opens(1, earlier(), |_| None, |_| false), None, "a chat with no session");
     }
 
     #[test]

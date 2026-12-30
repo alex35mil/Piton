@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{
     TrackerError,
     http::{Authorization, Client},
-    live::{github_item, item_state},
+    live::{github_item, holds, item_state},
 };
 use crate::{
     config::tables::tracker::TrackerProvider,
@@ -18,12 +18,16 @@ const LIMIT: usize = 50;
 /// A relation of any type counts for Linear's page, so it's a larger one.
 const RELATIONS: usize = 100;
 
-/// The open items `item` blocks.
+/// The open items `item` blocks; none for an item this tracker doesn't hold.
 pub(super) async fn blocking(
     client: &Client,
     tracker: &TrackerProvider,
     item: &TrackerItemId,
 ) -> Result<Vec<TrackerItem>, TrackerError> {
+    // The query names only the number, which another repository's issue may share.
+    if !holds(tracker, item) {
+        return Ok(Vec::new());
+    }
     let mut found = match (tracker, item) {
         (TrackerProvider::GitHub(config), TrackerItemId::GitHub { number, .. }) => {
             let query = format!(

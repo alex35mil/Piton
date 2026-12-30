@@ -1527,6 +1527,12 @@ async fn the_open_items_an_item_blocks() {
         read(found),
         [named("github:o/r#2", "#2"), named("github:o/lib#5", "O/lib#5")]
     );
+    // Taken up before the project's tracker moved: the configured repository's #1 is another issue.
+    let elsewhere = "github:old/r#1".parse().unwrap();
+    let found = blocking::blocking(&client(&url, "http://unused"), &github, &elsewhere)
+        .await
+        .unwrap();
+    assert_eq!(read(found), []);
 
     let (url, _) = graphql_server(|_, body| {
         let project = |id: &str, kind: &str| json!({"id": id, "name": id, "url": "u", "status": {"name": kind, "type": kind}});
