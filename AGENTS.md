@@ -25,6 +25,8 @@ Each area's code structure (where a new module, file, or type goes, and how it's
 
 - `docs/design.md`: problem, principles, architecture, scope, and what Piton relies on from pi.nvim. Read before
   changing architecture or protocols.
+- `docs/next-architecture.md`: the agreed design for local-first work, scopes, accounts, and runners, not built yet. Read before
+  planning work on the state database, trackers, or the workflow tools.
 - `docs/pi-findings.md`: pi RPC behavior Piton relies on, verified against real pi. Re-verify before relying on
   anything not listed.
 - `docs/development.md`: layout, tasks, sandbox, signing.
