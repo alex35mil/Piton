@@ -853,6 +853,7 @@ doing. The dot beside it says by its color whether the agent runs, needs you, or
 | `blocked` | Blocked | the agent stopped, and other work has to finish first |
 | `ready` | Ready | the result is reviewed and reported |
 | `shipped` | Shipped | merged, or an Epic completed |
+| `canceled` | Canceled | the work was given up |
 | `working` | Working | the agent runs on Ready or Shipped work, or on no workflow |
 | `idle` | Idle | the agent waits for your next message |
 | `needs_input` | Needs input | the agent asks you something |
@@ -867,6 +868,11 @@ says Blocked while the agent is stopped, and the Work widget names what it waits
 Piton tells the agent, which goes on, or tells you when the work waits for you. Work in Piton is known at once; what's finished
 elsewhere, or merged on GitHub by hand, is noticed within about five minutes. Tell the agent to continue anyway, and the card
 says so no more until something new blocks the work.
+
+**In the Work widget,** the first row says the same word as the session's card, and opens the issue on your tracker. Under it are
+what blocks the work and what it blocks, an Epic's Tasks, and the items the session took up before. Each says where that work
+stands. A click opens its session in Piton when it has one, and the ↗ beside it the tracker; without a session the whole row opens
+the tracker.
 
 **On your tracker.** Piton keeps where each Task and Epic stands, also with no tracker, and writes the matching Status to GitHub or
 Linear itself: In Progress; In Review while the pull request of Ready work is open; Done once it shipped; Canceled. It uses the

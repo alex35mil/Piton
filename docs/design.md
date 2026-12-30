@@ -1148,9 +1148,10 @@ chat extension registers there:
 **In the apps** (`Chats/` in PitonKit and PitonUI): the Assistant is a button beside New Session (`AssistantButton`), since it's in no project: in the accent while it's open in the
 window, with a dot while it's unread and one while it works, needs the user, or failed; its tooltip says its state, when it last moved, and its
 flag, and its menu is a chat's. In the sidebar each project's first
-row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
-its symbol, a parent's kind tag before the title, its name, its session's status dot until it's stopped, with a parent's stage on a second line (starting and
-failed too), a parent's reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
+row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A parent's chat that ran is drawn as a
+session card (`CardLines`, which both fill): its kind as a chip where a session has its worker's name, then as there. Any other chat's row
+(`ChatRow`), and a parent's before its first run or with compact cards, is one line: its symbol or kind, its name, its session's status dot
+until it's stopped, a parent's reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
 its row's: "Session menus" below) (`ChatView`). Once the chat has a
 session, that session's screen in any state (its conversation, read-only with Resume under it while it's stopped, or its progress); before its first message, the
 chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
@@ -2335,24 +2336,33 @@ widget with nothing to show is left out.
 
 - **Work:** what the session works on.
   - **Current item:** the latest item the session took up (`session_tracker_items`: the one it was created for, then each
-    Task its workflow tools start or resume), until it takes up another; a shipped item stays current, Done with its
-    PR merged. Its reference and Status (a click opens it), its stage (see "Stage"), and a single ordinary PR with its state
-    (`pull_request`). Extended adds the published plan and checks. Part PRs and groups of PRs go only in History.
+    Task its workflow tools start or resume), until it takes up another; a shipped item stays current, with its
+    PR merged. Its reference and title (a click opens its page), the word its session's card shows, from the session list, and a
+    single ordinary PR with its state (`pull_request`). The tracker's Status isn't shown: it follows from the stage and the PR. Extended adds the published plan and checks. Part PRs and groups of PRs go only in History.
+  - **Blocked by and Blocks:** the open work it waits for, and the open work that waits for it ("Blockers"), each while there is
+    any. What it blocks is the work started here that waits for it, by its own record, then the open items the tracker says it
+    blocks that haven't started (`tracker/blocking.rs`), which the live read asks for with the item; a failed read keeps the last
+    answer, in memory.
+  - **Linked work** (`LinkedWork`, `LinkedWorkRow`): what each of those rows, a child, and a History item is. The daemon sends the
+    newest session on it that can be opened (`daemon/linked_work.rs`: a chat's current one, never this session, an archived one, or
+    one whose worker is being deleted) and where the work stands with no agent running: its stage once it started here, else Shipped
+    or Canceled when the tracker has it finished. The app shows that session's word, but the stage for a stopped one, and a click
+    opens it, with the tracker behind a ↗ button. A session its list doesn't have is none, so one deleted meanwhile is no dead link:
+    the row says the stage, and a click on it, marked ↗, opens the tracker.
   - **Branch row:** the checked-out branch flowing into its base (two badges, names as written), or `Base main` on the
     base itself (a worker back on `main` after shipping) or a detached HEAD; `Base` stays whole and a long base name
     (an Epic's umbrella branch) is cut with …. With no item, Work shows only the base;
     with no item and no base, there's no Work widget.
   - **Tasks:** after the branch, an Epic or parent Task shows one row with its children's progress (`3/5 done`,
     canceled ones left out of both counts). Extended keeps that row and lists every child in plan order, planned
-    and started, each with its Status and its latest PR's number and state. A grandchild shows under its own
+    and started, each with where it stands and its latest PR's number and state. A grandchild shows under its own
     parent Task, not the Epic.
   - **History** (`WorkHistory`), always last, when the session took up multiple items or one item has multiple PRs
     or even one part PR. Extended lists the items in the order the session took them up, the first its main item,
     the last its current one (`Now` while it's open), each with its pull requests underneath, their state and any
-    checks. A finished one (Done or Canceled), the current one included, shows its Status
-    and when it finished, from the change log (its latest PR's state change, else its Status's); an earlier open one
-    its Status. A click opens the issue or the pull
-    request. The default shows one row, `History  3 tasks / 4 PRs` (each item and pull request counted once; the core
+    checks. Each says where it stands and opens as linked work does; a finished one, the current one
+    included, also says when it finished, from the change log (its latest PR's state change, else its Status's). A click on a pull
+    request opens it. The default shows one row, `History  3 tasks / 4 PRs` (each item and pull request counted once; the core
     counts them). History shows kept values; listing earlier items doesn't extend the live read.
 - **App Runs** (`AppRunsWidget`): the session's app runs, each with its state, a shield when it's on the host, its address,
   what last became of changed code when Piton reloads it (hot reloaded, opened again and why, or not built, with the
@@ -2442,8 +2452,8 @@ merge on github.com) show at the next of these events.
   hooks or fsmonitor run), pi's stats, and the session's own state.
 - **Live** (only while some app watches, with the tracker's and forge's MCP credentials as the creation route reads
   them, `tracker/live.rs`): the current item's and its children's Status (one query per tracker, an alias
-  per item; a child the tracker answers as missing, deleted or transferred, is left out and logged, while the current
-  item missing fails the read), the current item's own PRs' and each child's latest PR's state and checks, kept in the relations as a read
+  per item; one the tracker answers as missing, deleted or transferred, is left out and logged, and the current
+  item missing is a problem the widget shows), the current item's own PRs' and each child's latest PR's state and checks, kept in the relations as a read
   (a Status name mapped to the workflow's lifecycle by the tracker's configuration; one it
   doesn't list is kept by name). A value that differs from what's kept replaces it
   and is logged. With a GitHub tracker and forge, the forge's credential also reads each listed issue's part PRs, in
@@ -2456,7 +2466,7 @@ merge on github.com) show at the next of these events.
   covered every item and PR listed (the part PRs it found included); a newly listed
   item or PR, or a write through the tracker or forge, reads again (a read already running when the write lands keeps nothing). A
   failed role writes nothing, so the kept values stay, and the Work widget shows the problem. The widgets show what's
-  kept, named as the tracker names it.
+  kept.
 
 **Limits** come only from the turns sessions already make: the pi package's status extension publishes
 `status:limits` with the provider's windows, the provider, and `at` (when the report arrived, kept when it's re-sent on
@@ -4342,8 +4352,8 @@ outside a Piton session they refuse.
 own, for every workflow entity, with or without a tracker, and the tracker's Status is worked out from it.
 
 - **One record.** An entity's stage is `planning`, `implementing`, `ready` with what its branch would ship then, `shipped`, or
-  `canceled`. Ready and Shipped show only while the agent is stopped: whether a run changes the work is known once it
-  settles, so meanwhile the card says Working. Canceled work shows no stage. A session that takes up several entities
+  `canceled`. Ready, Shipped, and Canceled show only while the agent is stopped: whether a run changes the work is known once it
+  settles, so meanwhile the card says Working. A session that takes up several entities
   shows the newest one's.
 - **Starting** is no stage and never kept: a session for a tracker item shows it during its first run, until it has an entity
   (`Daemon::starting`). A daemon restart in between forgets it, and the session says Working.
@@ -4383,7 +4393,7 @@ own, for every workflow entity, with or without a tracker, and the tracker's Sta
   checked out (the checkout is on the base), is read when the session next launches, before its first run, or when its next
   run ends.
 - **Where it shows:** a session's list entry (`stage`), whose card shows it in place of Working and Idle while the dot and
-  color still say whether the agent runs; an Epic's or a parent Task's chat's row, on a second line; the session picker; and the Work
+  color still say whether the agent runs; an Epic's or a parent Task's chat's card; the session picker; the sidebar's filter; and the Work
   widget, a local Task's by its title. Another chat's session and a thread have none in the list.
 
 **Blockers** (`relations/blocker.rs`, `state/blockers.rs`, `daemon/blockers.rs`). What has to finish before a started entity's
