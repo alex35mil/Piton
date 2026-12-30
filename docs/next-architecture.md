@@ -649,6 +649,8 @@ Usage and stage history start here. Scopes exist here only as the default one.
 
 **3. Runners (#1090)**, after both: pairing, running a session elsewhere, copying conversations and commits, choosing a machine, then setup over SSH, which needs the standalone install (#403).
 
+**The last Epic to finish** closes this: what's still only here moves to `docs/design.md`, and this document, its schema file, and the temporary rules in `.piton/POLICIES.md` are removed.
+
 **How early scopes can ship:** they could come before #1070, on today's schema, with only their storage redone. The user chose to have them with accounts. If they're needed sooner, step 2 can go first without changing this design.
 
 Meanwhile, part of it works today: a folder can already have its own pi directory, tokens, and session limit through mise and Piton's configuration files.

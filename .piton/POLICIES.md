@@ -4,6 +4,8 @@
 
 Applies to planning, implementing, and reviewing every Task of these Epics, and any other work that builds a part of `docs/next-architecture.md`. Most of today's behavior was decided for a reason, often a bug or a leak that already happened. The design itself needed many corrections for forgetting such reasons, so neither the design nor an approved plan proves that a change is safe.
 
+**Temporary.** Whichever of the three Epics finishes last removes this section: its Task list has a closing Task for it, and the Epic isn't completed before that. The same Task removes `docs/next-architecture.md` and `.sql`, once what they say is in `docs/design.md`, and their mentions in `AGENTS.md` and `docs/design.md`. If an Epic is canceled, ask the user whether the rest still needs this.
+
 - **Always plan it.** These Tasks never take the direct path.
 - **One concern per Task.** Split a Task whose parts can be built and checked apart. A security change is never a side effect of another Task.
 - **`## Differences from today` in every plan.** For each behavior the Task adds, changes, drops, or moves:
