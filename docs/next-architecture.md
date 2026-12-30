@@ -23,17 +23,62 @@ flowchart LR
   runner[Runner: daemon and agents] --> daemon
 ```
 
+## What Piton fixes, and what users choose
+
+People work differently, so a habit or a tool of one user is a default at most.
+
+**Fixed for everyone,** because breaking one loses work, leaks something, or speaks for the user:
+
+1. One host holds the work.
+2. A repository's committed files can't choose logins or runners, or loosen anything the user hasn't trusted.
+3. Piton's database never holds a secret.
+4. A message from another agent never counts as the user's approval.
+5. Nothing that exists only in one place is deleted without saying so.
+6. When Piton can tell that two people changed the same thing, it doesn't silently drop one.
+
+**Chosen by the user,** each with a default, for everything, a scope, or a project:
+
+| What | Default | Also possible |
+| --- | --- | --- |
+| Tracker, forge | none | GitHub, Linear; one without the other |
+| Issues from others | wait in the inbox | straight to Backlog |
+| Plans and results on the tracker | published for shared items | never |
+| Agents' comments | private until shared | posted at once |
+| Approvals of plan, submit, ship | today's gates | none, or more |
+| Where agents run | in the sandbox | without it |
+| Agents in other projects | ask in a scope, off between scopes | any of off, ask, allow |
+| Where work happens | a worker's clone | the source |
+| How work lands | a pull request with a forge, else a local merge | commits straight on the target branch; push the branch only |
+| Merge method | squash | merge, rebase |
+| Plan and review steps | on | off: only items, the board, and sync |
+| Secrets | asked for | any source under [Accounts](#accounts) |
+| Git login | whatever the user's Git uses, SSH or HTTPS | a login of the scope |
+| Agents' own logins | as today: what the shell has | only chosen ones, placeholders with fnox, or none |
+| Connecting a runner | Tailscale, set up on the runner itself | set up and connected over SSH |
+
+### Checked against different users
+
+- **No tools at all:** signs in to a model provider, and has items and a board. Git uses the keychain over HTTPS, as macOS sets it up. No fnox, 1Password, mise, or Tailscale is needed.
+- **Careful:** links to secrets in a password manager, fnox to hide them from agents, the sandbox, and every approval on.
+- **Free:** no sandbox, no approvals, tokens in the environment, agents that post and read everywhere.
+- **Straight to main, no pull requests:** the item is done when its commits are on the target branch.
+- **Another forge,** such as GitLab: Piton only pushes the branch, and the user opens the merge request there. The part stays submitted until Piton finds its changes in the target, or the user says it's done.
+- **A company with rules:** GitHub Enterprise, required checks and reviews, GitHub's merge queue, and Piton's configuration kept out of the repository.
+- **No plans or reviews:** the user or an agent moves items by hand, and any session can work on one.
+
 ## Terms
 
 - **Scope:** projects kept apart, with their own logins, such as work and personal. Scopes nest. A project belongs to exactly one.
 - **Project:** a repository the user works on.
 - **Item:** one piece of the user's work, from Backlog to done. It's a Task, an Epic, or a review of someone else's pull request.
-- **Attempt:** one line of work on an item: its branch, checkouts, sessions, and deliveries. There's normally one, and the user doesn't see the word until there are two.
+- **Attempt:** one line of work on an item: its branch, clone, sessions, and deliveries. There's normally one, and the user doesn't see the word until there are two.
 - **Delivery:** one branch on its way into another. A Task in parts has several.
 - **Merge:** what landed in a branch, and when.
 - **Document:** a plan, notes, result, or report of an item.
-- **Checkout:** a folder with a project's code on one machine: the source, or a worker.
-- **Session:** an agent's work in a checkout. **Conversation:** one file pi writes for it.
+- **Source:** the folder where the user keeps the project on a machine.
+- **Clone:** the copy of the source that a worker works in.
+- **Project folder:** either of them, where the difference doesn't matter.
+- **Session:** an agent's work in a project folder. **Conversation:** one file pi writes for it.
 - **Subagent:** an agent that works for one session and reports back to it, such as a reviewer.
 - **Machine:** the host or a runner.
 - **Account:** a login to one service, on one machine, for one scope.
@@ -56,10 +101,10 @@ erDiagram
   DELIVERY ||--o{ PULL_REQUEST : "may have"
   ITEM ||--o{ DOCUMENT : "has"
   ITEM ||--o{ TRACKER_ITEM : "may be copied to"
-  MACHINE ||--o{ CHECKOUT : "holds"
-  PROJECT ||--o{ CHECKOUT : "is checked out in"
-  ATTEMPT ||--o{ CHECKOUT : "uses"
-  CHECKOUT ||--o{ SESSION : "runs"
+  MACHINE ||--o{ PROJECT_FOLDER : "holds"
+  PROJECT ||--o{ PROJECT_FOLDER : "has a source and clones"
+  ATTEMPT ||--o{ PROJECT_FOLDER : "uses a clone"
+  PROJECT_FOLDER ||--o{ SESSION : "runs"
   SESSION ||--o{ CONVERSATION : "writes"
   SESSION ||--o{ SUBAGENT : "uses"
   ATTEMPT ||--o{ REVIEW_ROUND : "is reviewed in"
@@ -71,50 +116,56 @@ erDiagram
 
 Every row has the host's own number, never reused. Paths, branches, issue numbers, and titles are facts about a row, so they can change or differ between machines.
 
-- **Items** also have a permanent number per project, written `T-12`. Once an item is linked, Piton shows its tracker reference instead (`#12`, `ENG-12`). Both find it, and so does `t12` in search.
-- **Branches** are named when work starts: after the tracker's reference when there is one, else after `T-12`. A second attempt's branch ends in `-2`. They're never renamed.
+- **Items** also have a permanent number per project, written `P-12`, for Piton. Once an item is linked, Piton shows its tracker reference instead (`#12`, `ENG-12`). Both find it, and so does `p12` in search.
+- **Branches** are named when work starts, in the format the user's configuration sets, as today: from the tracker's reference when there is one, else from `P-12`. A second attempt's branch ends in `-2`. They're never renamed.
 - **The host** keeps its `host_id`, and sessions and chats keep their numbers. Clients name a session by host and number, which stays unique with several hosts (#913).
 
 ### Lifecycles
 
 **Something in the inbox** is `waiting` or `declined`. Accepting makes it an item, in the state it has on the tracker. Neither answer changes anything on the tracker: declining only keeps it off the user's board. Closing the issue there is a separate action.
 
-**An item** is `backlog`, `todo`, `active`, `done`, or `canceled`.
+**An item** is Backlog, Todo, In Progress, Done, or Canceled, the same words as on the trackers.
 
-- It's `active` from its first attempt until it's finished, including between the parts of a Task. It's also active, with no attempt, when the tracker says someone is working on it outside Piton.
-- `done` and `canceled` can be reopened, and so can its last attempt.
+- It's In Progress from its first attempt until it's finished, including between the parts of a Task. While Piton works on it, it shows the attempt's stage: Planning, Implementing, or Ready. Finished work that was merged shows Shipped, and all these words can be changed, as today.
+- It's also In Progress, with no attempt, when the user moves it there, or when the tracker says someone works on it outside Piton.
+- Done and Canceled can be reopened, and so can its last attempt.
 
-**An attempt** is `planning`, `implementing`, `ready`, `kept`, or `dropped`. An item has at most one kept attempt. When an active item has several, it shows the furthest one's stage.
+**On Hold** is a mark on an open item, with an optional note, not a state of its own. The item gets its own place on the board and keeps its state and stage, so resuming goes on where it was. Its agent is told, and starts nothing new. Trackers rarely have this status, so there it shows as Todo, or as one the user picks. A Status changed there meanwhile doesn't take the mark off, except Done or Canceled. An agent can't resume an item the user put on hold.
+
+Nothing of a held item ships either, in any attempt: it gives up its merge turn, leaves the forge's merge queue, and keeps "ship it" for when it's resumed. If it was merged there anyway, Piton records that and says so.
+
+**An attempt** is `planning`, `implementing`, `ready`, `kept`, or `dropped`. An item has at most one kept attempt. When an item has several live ones, it shows the furthest one's stage.
 
 - Subtasks and the chat that manages them belong to the item. So an item with subtasks has one attempt at a time, and an attempt can split into subtasks only when it's the only one.
-- Dropping an attempt drops its open deliveries. Its branch and checkout stay until the user deletes them.
+- Dropping an attempt drops all its deliveries that haven't merged, submitted ones too. Their "ship it" is taken back, they leave the merge line and the forge's queue, and Piton offers to close their pull requests. What merged stays. Its branch and clone stay until the user deletes them.
 
 **A delivery** is `open`, `submitted`, `merged`, or `dropped`. It's merged exactly when it has a merge.
 
-**A checkout** is `planned`, `present`, `deleting`, or `deleted`. The row outlives the folder, so an archived session still knows where it ran.
+**A project folder** is `planned`, `present`, `deleting`, or `deleted`. The row outlives the folder, so an archived session still knows where it ran.
 
-**Deleting** empties a row and keeps it. A deleted item loses its title, text, documents, comments, and labels, and leaves its number, stages, cost, and which checkout was for it. A deleted session loses its title, drafts, and conversations. So history stays right, and no number is used again. Deleting an item with subtasks asks whether they go too or stay without a parent.
+**Deleting** empties a row and keeps it. A deleted item loses its title, text, documents, comments, and labels, and leaves its number, stages, cost, and which clone was for it. A deleted session loses its title, drafts, and conversations. So history stays right, and no number is used again. Deleting an item with subtasks asks whether they go too or stay without a parent.
 
 The tracker's Status is worked out from these, as it is today:
 
 | In Piton | On the tracker |
 | --- | --- |
 | Backlog, Todo | Backlog, Todo |
-| Active | In Progress |
-| Active, submitted, with an open pull request | In Review |
+| In Progress | In Progress |
+| In Progress, submitted, with an open pull request | In Review |
+| On Hold | Todo, or the Status the user picked |
 | Done, Canceled | Done, Canceled |
 
 A Status changed on the tracker comes in by today's rule:
 
 - **Done or Canceled** finishes the item. Its attempt ends as kept or dropped, and its agent is told. Nothing is deleted.
 - **Any other move of an item Piton is working on** stays there, and is shown, until Piton's next stage change. Piton doesn't invent or undo work for it, and doesn't move it back.
-- **A move of an item Piton isn't working on** moves the item. In Progress and In Review make it active, with no attempt.
+- **A move of an item Piton isn't working on** moves the item. In Progress and In Review make it In Progress, with no attempt.
 - **Reopening** opens the item again.
 
 ### Who owns what
 
 - **The host owns** scopes, projects, items, documents, attempts, deliveries, merges, sessions, chats, messages, the merge queue, usage, and history. It also has a full copy of every conversation.
-- **A runner owns** the folder of a checkout and any commits not sent yet, its running processes, and its logins. While a session runs there, it writes the conversation.
+- **A runner owns** its project folders and any commits not sent yet, its running processes, and its logins. While a session runs there, it writes the conversation.
 - **The tracker shares** an item's title, text, state, Priority, labels, parent, blockers, and comments, and the order in a project that mirrors it. Either side may change them. Everywhere else, the order is the host's.
 - **The tracker owns** the reference, the assignee, and who wrote an issue or a comment. Piton copies them. Starting an item assigns it to the user, as today.
 - **The forge owns** a pull request's state, checks, and reviews.
@@ -144,7 +195,7 @@ A project has at most one connected tracker. Connecting asks two things, and bot
 
 ### What is sent
 
-- **Shared items:** the fields above, and the plan and result, published as today.
+- **Shared items:** the fields above, and the plan and result, published as today unless the project turns that off.
 - **The order the user drags items into** is shared when the project mirrors its tracker: everything comes in, and new items are shared. There's no setting of its own. In any other project it stays in Piton, so the user's dragging doesn't reorder a team's board. See [Order](#order).
 - **Never sent:** private items, notes, reviews, and usage.
 - **Comments:** each is private or shared. Sharing an item doesn't publish its earlier comments.
@@ -222,17 +273,58 @@ The rule was simulated on 20,000 random cases, and both sides ended equal with n
 
 A prototype ran such cases against the real services. All 23 checks passed on GitHub. On Linear, 20 of 22 did, and the other two are the overwritten edit above, without and with a crash. It covered title, text, state, and Priority. Labels, comments, parents, blockers, Linear Projects, and the one-minute wait weren't run.
 
-## Shipping without a forge
+## Shipping
 
-- **Submitting** marks the delivery submitted, one part at a time. With a forge, it opens a pull request.
-- **Shipping** takes the merge turn, as today, checks the target again, and merges. With a forge, the forge merges. Without one, the daemon does, in the host's source checkout, and refuses when that has uncommitted changes in the way.
-- **Either way there's a merge record:** the target, the commit, and the time.
+The daemon ships, not the agent, so an agent needs no login for it.
+
+- **Submitting** marks the delivery submitted, one part at a time. With a forge, the daemon pushes the branch and opens a pull request.
+- **Shipping** takes the merge turn, as today, checks the target again, and merges. With a forge, the forge merges, by the project's merge method. Without one, the daemon does, in the host's source, and refuses when that has uncommitted changes in the way.
+- **Commits straight on the target** need neither. Shipping checks that they're there, and pushes when the user wants that.
+- **Only pushing the branch** is for a forge Piton doesn't know. The user or the forge does the rest.
+- **Merged by someone else,** on a forge or by hand: Piton notices, and records it for that part. The item is finished when its last part is, by the same rule as for Piton's own merges.
+- **Done without a merge Piton can find:** the user says so, and the part is dropped with that reason, not recorded as merged.
+- **Every way leaves a merge record:** the target, the commit, and the time.
+
+### Waiting for checks and reviews
+
+Today, a forge refuses a merge whose required checks failed, and nothing waits for the ones still running. The daemon will:
+
+- **Remember "ship it"** for the commit it was said about, across restarts, and merge once the forge allows it: required checks passed, and required reviews given. The user can take it back until then.
+- **Merge only the commit the approval covers.** That starts as the approved one. It moves on only for a fix this Task's agent made for the checks, and for Piton's own update from the target. Any other new commit, such as a teammate's push, stops the shipping and asks. The merge names the exact commit, so nothing pushed at the last moment slips in.
+- **Give the merge turn to others meanwhile.** A branch that waits doesn't hold it. When a repository demands that a branch is up to date, Piton updates it when its turn comes and waits for those checks with the turn. If they fail, or haven't finished after a limit the user can change, 30 minutes by default, the turn passes on. The approval stays, and the branch gets in line again once its checks have passed.
+- **Tell the agent when a check fails,** with the check's name and link. The approval still counts for a fix that only makes the checks pass. When the fix changes what the work does, or needs a decision, the agent asks. It says which it is, and the pull request shows the commits since the approval.
+- **Hand over to GitHub's merge queue** in a repository that requires it, and wait for the result there.
+- **Say what it's waiting for,** on the item and its session. A check that never reports, or a review nobody gives, waits visibly and doesn't time out into a merge.
+
+### Git's login
+
+The daemon's own Git, for clones, fetches, and pushes, uses the login the user's Git has, for any host:
+
+- **SSH:** the user's SSH agent and keys.
+- **HTTPS:** the user's own login helper: the keychain, `gh`, or another. It runs outside the sandbox, with only the user's and the system's Git configuration, so the keychain stays closed to sandboxed sessions.
+- **A scope with its own Git login,** a key or a token, uses only that.
+
+**A login never meets the repository's code.** Hooks and settings in a clone can run programs that agents wrote. So the daemon talks to remotes from a small repository of its own, and moves commits between it and the clone without a login. The clone's hooks and settings don't apply there. A hook the project wants before a push runs first, in the clone, in the sandbox, without the login. Large files (Git LFS) need the same treatment, which #1070 has to work out.
+
+**An agent's own Git:**
+
+- **SSH:** in the default scope as today, with the user's whole SSH agent. A scope that doesn't use the default logins gets only its own keys, through an agent socket of Piton's that offers no others, or none until #1089 has built that.
+- **HTTPS:** the user chooses whether it gets the host's login: behind fnox as a placeholder (#1076), or as it is, which the agent can then read.
+- **Without either,** only the daemon pushes and fetches.
+- **Signed commits** use what the user's Git signs with, and a sandboxed session asks to reach it, as today.
+
+Tried with a made-up login: Git used one handed to it for its host only. Pushed from a clone, the clone's hooks could read the login. Pushed from the daemon's own repository, nothing of the clone could. The real keychain wasn't tried.
 
 ## How agents reach work
 
 **Tools.** One small set, the same for every project: find, read, create, and change items, comment, set what blocks one, move its stage, submit, and ship. They answer from Piton at once. The steps that made agents read, write, and repair a tracker go, along with the approvals for them.
 
-**Documents are files while an agent works.** The daemon writes an item's documents into its checkout, under `.piton/.local/work/<item>/`, and saves each change as a revision. Agents keep using their usual file tools. If the user edits the same document in the app, the changes merge like synced text, from the revision the checkout was given. When lines clash, both versions are kept until the user chooses, on a private item too. Each checkout has its own `.piton/.local/`, so today's link from a worker to the source's folder goes.
+**Documents are files while an agent works.** Each project folder has its own `.piton/.local/`, so today's link from a worker's clone to the source goes. In it:
+
+- **`work/<item>/`** has the item's documents and other files, such as designs in HTML and images. The daemon writes them there and saves each change, so they outlive the clone and show on the item's page. A file over 20 MB isn't saved, and Piton says so.
+- **`scratch/`** has experiments. It stays in the clone and goes with it. Deleting the clone says how much is there.
+
+The daemon saves each change of a document as a revision, and only the newest version of other files. Each attempt has its own files, so two designs of the same name don't replace each other. When a file changed in two places, both versions are kept, the second under a name that says where it's from. Agents keep using their usual file tools. If the user edits the same document in the app, the changes merge like synced text, from the revision the folder was given. When lines clash, both versions are kept until the user chooses, on a private item too.
 
 **Permissions** apply to the tools as to any other. Changing a shared item reaches the tracker, so a project can ask first.
 
@@ -240,7 +332,7 @@ A prototype ran such cases against the real services. All 23 checks passed on Gi
 
 | Answered on the runner | Passed to the host |
 | --- | --- |
-| commands, the sandbox, file writes, processes, the browser, app runs | items, documents, messages, chats, starts, the merge turn, previews |
+| commands, the sandbox, file writes, processes, the browser, app runs | items, documents and other work files, messages, chats, starts, shipping, previews |
 
 Questions for the user always go to the host.
 
@@ -256,7 +348,7 @@ The apps still hold no logic. What's in the inbox, what an item is called, and w
 
 An agent can hand work to another agent in two ways:
 
-- **A subagent** works for one session, on the same machine, in the same checkout and scope, with the logins the project resolves to. The user sees it inside its session, not in the sidebar. It ends with its answer.
+- **A subagent** works for one session, on the same machine, in the same folder and scope, with the logins the project resolves to. The user sees it inside its session, not in the sidebar. It ends with its answer.
 - **A session** an agent starts, such as an Epic's Task, is work of its own, with its own chat and usually its own worker.
 
 A subagent records what it's for, its model and thinking level, its state, and its conversation when that's kept. A reviewer is one kind. Another kind needs no new table.
@@ -282,7 +374,7 @@ use_default_logins = false
 - **`id` is its identity.** The folder can move, and can differ on another Mac.
 - **In a project, only `config.local.toml` counts.** `[scope]` in a repository's committed file is ignored with a warning, even in a trusted repository. A cloned repository can't choose logins or runners.
 - **Everything else is in the default scope,** which the user never sees unless they add another.
-- **A project's workers and its checkouts on runners** are in the project's scope, wherever they are.
+- **A project's clones, and its folders on runners,** are in the project's scope, wherever they are.
 - **Moving a project** to another scope moves its items and history with it. Its earlier conversations stay readable.
 
 ### Inheriting
@@ -320,9 +412,10 @@ pi's settings and extensions are shared with the parent unless the user separate
 A login shell or a tool such as mise can hold a personal token, and today a session gets all of them. So one place in the daemon decides each project's logins, for every use: starting pi, preparing its environment, syncing, and runners.
 
 - **What wasn't chosen is removed** from the environment before anything of the project runs: the known variables of model providers, trackers, and forges, and pi's and Claude's folders.
+- **The daemon's logins and a session's are two lists,** in every scope. A token the user gives only to the daemon is taken out of sessions, also when it came from the shell. Each list inherits on its own, so the daemon can have a GitHub token that merges and sessions one that only reads.
 - **What the user's own files set** for a scope or project counts as that scope's account. What a repository's committed files set doesn't, by the check that already guards pi's directory.
 - **A missing login stops** what needs it, and says which one. Nothing falls back by itself.
-- **The default scope** keeps today's behavior: it uses the whole environment.
+- **The default scope** keeps today's behavior for the rest: sessions get the whole environment, until the user chooses otherwise.
 
 ### Access between projects
 
@@ -332,6 +425,7 @@ Reading and messaging are each off, ask, or allow:
 
 - **Inside a scope:** ask by default.
 - **Between scopes:** off by default. Both scopes have to turn it on. If either says ask, the user is asked.
+- **The defaults are the user's:** set once in the global configuration, they count for every scope that says nothing else, on both sides.
 - **A message is never an approval,** from any project.
 
 **What the sandbox does:** a sandboxed session can open only its own project's conversations and plans, on any machine. It can't open those of other projects, in its scope or outside it, or other scopes' logins. Allowed reading goes through Piton's tools, which ask one check in the daemon. Today, a sandboxed agent can open any project's conversation files directly.
@@ -343,11 +437,25 @@ Reading and messaging are each off, ask, or allow:
 
 ## Accounts
 
-An account says that a login exists: the service, its name, where the secret is kept, and whether it works. The secret stays with pi, Claude, the Mac's keychain, the environment, or fnox, and never in Piton's database.
+An account says that a login exists: the service, its name, where the secret is, and whether it works. The secret itself is never in Piton's database.
+
+A token or key comes from any of these, and none of them is required:
+
+- **A link to a secret,** such as `op://Agent/github/credential`. Piton keeps only the link. When the daemon needs the secret, it reads it through the password manager's own program, uses it, and forgets it.
+- **A link that Piton never resolves,** for users who want that: the daemon's requests go through fnox's proxy, as sessions' do today, and fnox puts the secret in. Piton only ever has a placeholder.
+- **A command** that prints it, such as `gh auth token` or `pass show github`.
+- **An environment variable,** from the shell, mise, or anything else.
+- **fnox,** for users who have it.
+- **Typed into Piton,** which puts it in the Mac's keychain, or into fnox.
+
+Piton tries a new one at once, and says when it can't be read or the service refuses it. Links and commands are taken only from the user's own files and the app, never from a repository. A program that asks for approval on the Mac each time, as 1Password's app does, can't answer while the user is away, and Piton says that too.
+
+**What agents get** is a separate choice. The daemon uses accounts for syncing, Git, and shipping, so an agent needs no tracker or forge login for its work. For its own tools, such as an MCP server or `gh`, the user gives a session the token, or with fnox only a placeholder. Without fnox, a token an agent is given can be read by it.
 
 - **Model providers** sign in through pi's own code. Run without a terminal, it offered links, device codes, and pasted codes for 8 of its 10 browser logins. The other two weren't reached: one needs an installation ID, and one had no connection.
 - **From another device:** use a device code or a pasted code where the provider has one. Otherwise the app can catch the browser's return, if the login offers that.
-- **Tokens for GitHub, Linear, and others** can be typed into Piton, which keeps them in the keychain. The environment and fnox keep working.
+- **Claude Code** signs in through `claude`'s own login. Run without a terminal, it printed its link and waited for the code, which the app can show and take. Signing in was not completed. A long-lived token from `claude setup-token`, an API key, or a cloud provider's settings work instead.
+- **The tracker and the forge** use the account of the project's scope. Today the daemon finds its token through the MCP server's configuration. That link goes, and MCP is only for agents.
 - **On a runner,** the same screen signs in there. Browser logins are never copied. The user can choose to send a key or a long-lived token.
 
 This changes the rule that Piton never touches pi's agent directory. It becomes: Piton changes logins there only through pi's own code and at the user's request, and manages only the directories it made.
@@ -358,9 +466,11 @@ This changes the rule that Piton never touches pi's agent directory. It becomes:
 - **Conversations:** the runner sends each new part of the file. pi sometimes rewrites a whole file, so each part comes with a check of what came before, and a mismatch sends the file again.
 - **When the host is away,** the session goes on until it needs the host. What it did is sent later, in order.
 - **Commits without a forge** travel over the same connection as Git bundles, in both directions.
-- **A checkout with work the host doesn't have** isn't deleted.
+- **A folder with work the host doesn't have** isn't deleted. That goes for commits, documents, and other work files.
+- **Setting one up** works in two ways: from the host over SSH, or on the runner itself, by installing Piton there and entering the host's address. Neither needs the other.
+- **The connection** goes over Tailscale, or over SSH for users without it.
 - **Where a session runs:** the host, unless the project or the user picks a runner that the scope allows. A scope inherits its parent's runners or has its own list, and an empty list means only the host.
-- **What a runner may ask for:** only what belongs to a session it was given: that session, its project's items it may use, and their documents. The host checks each request against the session, the machine, and the scope's rules as they are now. When a project's scope stops allowing the runner, its sessions there are stopped, and their work is brought back first.
+- **What a runner may ask for:** only what belongs to a session it was given: that session, its project's items it may use, and their documents and files. The host checks each request against the session, the machine, and the scope's rules as they are now. When a project's scope stops allowing the runner, its sessions there are stopped, and their work is brought back first.
 - **Linux:** a machine says which system it is, and a project can require macOS. The sandbox, the service, and the keychain need a Linux counterpart before one can join.
 
 ## History
@@ -381,7 +491,7 @@ Neither holds any message text.
 - Projects, workers, and work are found by their numbers instead of their paths.
 - `relations` becomes the work model, and its tracker items become copies.
 - `tracker` grows from reading lists to syncing.
-- A session's place becomes a checkout, and its pi file a conversation.
+- A session's place becomes a project folder, and its pi file a conversation.
 - Workflow skills keep the lifecycle and lose the tracker steps.
 
 **Goes:**
@@ -410,7 +520,7 @@ It runs once, for the one existing user, and its code is deleted afterwards. The
 
 **What carries over:** the host's identity, session and chat numbers, conversations, memories, previews, drafts, flags, messages, trust, and devices. So the apps stay connected, and a message waiting in an app still finds its session. Every issue becomes an item, linked, so nothing is created twice. A Task that never had an issue becomes a private item.
 
-**What stays as files:** scratch folders and reviewers' logs, about 5 GB. Only each review's findings are converted.
+**What stays as files:** scratch folders and reviewers' logs, about 5 GB. Only each review's findings are converted. Designs and other files of the work are copied in.
 
 ### Rehearsal
 
@@ -453,7 +563,7 @@ The new database has its own SQLite application ID, so an old and a new file can
 2. items, documents, and the agents' tools, with the workflows moved over and the old steps deleted;
 3. the board, inbox, search, and item page;
 4. GitHub sync, then Linear;
-5. shipping without a forge;
+5. shipping: waiting for checks and reviews, merge methods, Git's login, and without a forge;
 6. the conversion.
 
 Usage and stage history start here. Scopes exist here only as the default one.
@@ -473,16 +583,16 @@ None of these changes an identity or an owner:
 - **Change trackers (#35):** nothing to add. A new connection, and the old one kept.
 - **One Task resolving several issues (#198):** adds a table that links a delivery to the other items it resolves.
 - **Stacked pull requests (#446):** adds a column for the delivery that one is based on.
-- **Restore a deleted worker (#493):** nothing to add. The checkout's row gets its folder back.
+- **Restore a deleted worker (#493):** nothing to add. The clone's row gets its folder back.
 - **Start work from other apps (#515):** nothing to add. A linked issue names its item, and a tracker its projects. When several share it, the user chooses.
 - **Parked messages (#653):** adds a table under the session.
 - **Search by meaning (#740):** adds an index outside this database, over documents, comments, and conversations.
 - **Messages to other projects (#749):** nothing to add. Messages already name agents by the host's numbers.
-- **Archive (#768):** nothing to add. Sessions, their checkouts, and their work are all kept.
+- **Archive (#768):** nothing to add. Sessions, their folders' rows, and their work are all kept.
 - **What waits for the user (#867):** adds a table of what's waiting, for a session and item.
-- **Parts that never finish (#948):** nothing to add. The item stays active, and deleting its worker can say so.
+- **Parts that never finish (#948):** nothing to add. The item stays In Progress, and deleting its worker can say so.
 - **Agents' flags (#974):** nothing to add. A flag already says who set it.
-- **Review Panel (#981):** previews already belong to the item. App runs belong to a checkout.
+- **Review Panel (#981):** previews already belong to the item. App runs belong to a project folder.
 - **Walkthroughs (#996):** adds steps under a preview.
 - **Merging branches together (#1054):** nothing to add. One merge can have several deliveries.
 - **Questions and answers in history (#1058):** adds a table under the session.
@@ -540,7 +650,7 @@ The user's, unless marked as proposed:
 ## Left to the Epics
 
 - Screens, and the exact tools and requests.
-- How a sandboxed session gets a token kept in the keychain without being able to read others.
+- Hiding a token from agents without fnox.
 - Mixing an inherited browser login with a scope's own, for two model providers.
 - Whether the Assistant, which belongs to no project, follows the default scope's access or its own.
 - A runner on a Mac that nobody is logged in to.

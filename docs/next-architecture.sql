@@ -46,19 +46,19 @@ CREATE TABLE projects (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   scope INTEGER NOT NULL REFERENCES scopes (id),
   name TEXT NOT NULL,
-  next_item INTEGER NOT NULL DEFAULT 1,   -- the next T- number
+  next_item INTEGER NOT NULL DEFAULT 1,   -- the next P- number
   last_used_at INTEGER
 ) STRICT;
 
-CREATE TABLE checkouts (           -- a folder with the project's code on one machine; the row outlives the folder
+CREATE TABLE project_folders (     -- the source, a worker's clone, or the Assistant's folder, on one machine; the row outlives the folder
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER REFERENCES projects (id),              -- none: the Assistant's own folder
   machine INTEGER NOT NULL REFERENCES machines (id),
-  kind TEXT NOT NULL CHECK (kind IN ('source', 'worker', 'assistant')),
+  kind TEXT NOT NULL CHECK (kind IN ('source', 'clone', 'assistant')),
   name TEXT NOT NULL,
   path TEXT,                                             -- none until it's created
-  base TEXT,                                             -- a worker's base branch
-  item INTEGER,                                          -- the work a worker is for
+  base TEXT,                                             -- a clone's base branch
+  item INTEGER,                                          -- the work a clone is for
   attempt INTEGER,
   state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
   created_at INTEGER NOT NULL,
@@ -68,13 +68,13 @@ CREATE TABLE checkouts (           -- a folder with the project's code on one ma
   FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
   CHECK ((item IS NULL) = (attempt IS NULL)),
   CHECK ((project IS NULL) = (kind = 'assistant')),
-  CHECK (kind = 'worker' OR (attempt IS NULL AND base IS NULL)),
+  CHECK (kind = 'clone' OR (attempt IS NULL AND base IS NULL)),
   CHECK (state <> 'planned' OR path IS NULL),
   CHECK (state NOT IN ('present', 'deleting') OR path IS NOT NULL),
   CHECK ((state = 'deleted') = (deleted_at IS NOT NULL))
 ) STRICT;
-CREATE UNIQUE INDEX checkout_paths ON checkouts (machine, path) WHERE state IN ('present', 'deleting');
-CREATE UNIQUE INDEX one_source ON checkouts (project, machine) WHERE kind = 'source' AND state = 'present';
+CREATE UNIQUE INDEX folder_paths ON project_folders (machine, path) WHERE state IN ('present', 'deleting');
+CREATE UNIQUE INDEX one_source ON project_folders (project, machine) WHERE kind = 'source' AND state = 'present';
 
 CREATE TABLE trust (               -- the user's answer for a repository's committed grants
   project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
@@ -87,12 +87,12 @@ CREATE TABLE trust (               -- the user's answer for a repository's commi
 CREATE TABLE items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id),
-  number INTEGER NOT NULL,                               -- T-12, permanent
+  number INTEGER NOT NULL,                               -- P-12, permanent
   kind TEXT NOT NULL CHECK (kind IN ('task', 'epic', 'review')),
   work TEXT CHECK (work IN ('feature', 'bugfix', 'refactor', 'chore', 'research', 'audit')),
   title TEXT NOT NULL,
   text TEXT NOT NULL DEFAULT '',                         -- the request; the tracker's description
-  state TEXT NOT NULL CHECK (state IN ('backlog', 'todo', 'active', 'done', 'canceled')),
+  state TEXT NOT NULL CHECK (state IN ('backlog', 'todo', 'in_progress', 'done', 'canceled')),
   priority INTEGER CHECK (priority BETWEEN 1 AND 4),     -- 1 is the most urgent
   rank TEXT NOT NULL,                                    -- the order the user drags it into; synced only where the project mirrors its tracker
   parent INTEGER,
@@ -101,6 +101,9 @@ CREATE TABLE items (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   closed_at INTEGER,
+  held_at INTEGER,                                       -- on hold since; its state and stage stay
+  hold_note TEXT,
+  held_by TEXT CHECK (held_by IN ('user', 'agent')),
   deleted_at INTEGER,                                    -- emptied; only its number, state, and history are left
   UNIQUE (project, number),
   UNIQUE (id, project),
@@ -109,12 +112,15 @@ CREATE TABLE items (
   CHECK (parent IS NULL OR parent_remote IS NULL),
   CHECK (kind = 'task' OR work IS NULL),
   CHECK ((state IN ('done', 'canceled')) = (closed_at IS NOT NULL)),
+  CHECK (held_at IS NULL OR closed_at IS NULL),
+  CHECK ((held_at IS NULL) = (held_by IS NULL)),
+  CHECK (hold_note IS NULL OR held_at IS NOT NULL),
   CHECK (deleted_at IS NULL OR (title = '' AND text = '' AND closed_at IS NOT NULL AND parent IS NULL AND parent_remote IS NULL))
 ) STRICT;
 CREATE INDEX items_board ON items (project, state, rank) WHERE deleted_at IS NULL;
 CREATE INDEX items_parent ON items (parent);
 
-CREATE TABLE attempts (            -- one line of work on an item: its branch, checkouts, sessions, deliveries
+CREATE TABLE attempts (            -- one line of work on an item: its branch, project_folders, sessions, deliveries
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL,
   project INTEGER NOT NULL,
@@ -155,7 +161,7 @@ CREATE TABLE merges (              -- what landed in a branch, and when; the rec
   project INTEGER NOT NULL REFERENCES projects (id),
   target TEXT NOT NULL,
   commit_id TEXT,                                        -- none only for merges from before Piton kept it
-  how TEXT NOT NULL CHECK (how IN ('pull_request', 'local')),
+  how TEXT NOT NULL CHECK (how IN ('pull_request', 'local', 'direct', 'outside')),   -- direct: commits made on the target; outside: merged elsewhere, found there
   at INTEGER NOT NULL,
   UNIQUE (id, project)
 ) STRICT;
@@ -169,19 +175,27 @@ CREATE TABLE deliveries (          -- one branch on its way into another: a whol
   branch TEXT NOT NULL,
   target TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('open', 'submitted', 'merged', 'dropped')),
+  approved_commit TEXT,                                  -- "ship it" was said about this commit; it merges once the forge allows it
+  covered_commit TEXT,                                   -- the commit the approval covers now: the approved one, a fix for the checks, or an update from the target; only this one merges
+  approved_at INTEGER,
+  approved_by TEXT CHECK (approved_by IN ('user', 'gate')),   -- gate: the session's gate doesn't wait for the user
   merge INTEGER,
+  dropped_because TEXT CHECK (dropped_because IN ('replaced', 'attempt_dropped', 'landed_unseen')),   -- landed_unseen: the user says it's done, and no merge was found
   UNIQUE (attempt, position),
   UNIQUE (id, attempt),
   UNIQUE (id, project),
   FOREIGN KEY (attempt, project) REFERENCES attempts (id, project),
   FOREIGN KEY (merge, project) REFERENCES merges (id, project),
-  CHECK ((state = 'merged') = (merge IS NOT NULL))
+  CHECK ((state = 'merged') = (merge IS NOT NULL)),
+  CHECK ((approved_commit IS NULL) = (approved_at IS NULL) AND (approved_at IS NULL) = (approved_by IS NULL) AND (approved_at IS NULL) = (covered_commit IS NULL)),
+  CHECK (approved_at IS NULL OR state IN ('submitted', 'merged')),
+  CHECK (dropped_because IS NULL OR state = 'dropped')
 ) STRICT;
 
 CREATE TABLE pull_requests (       -- the forge's copy of a delivery, someone else's to review, or one waiting in the inbox
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id),
-  repository TEXT NOT NULL,                              -- github:owner/name
+  repository TEXT NOT NULL,                              -- github:github.com/owner/name; the host too, for GitHub Enterprise
   number INTEGER NOT NULL,
   url TEXT NOT NULL,
   title TEXT,
@@ -189,7 +203,7 @@ CREATE TABLE pull_requests (       -- the forge's copy of a delivery, someone el
   review INTEGER,
   inbox TEXT CHECK (inbox IN ('waiting', 'declined')),
   state TEXT CHECK (state IN ('open', 'merged', 'closed')),
-  checks TEXT,
+  checks TEXT,                                           -- each check and required review, as last read, JSON
   read_at INTEGER,
   UNIQUE (repository, number),
   FOREIGN KEY (delivery, project) REFERENCES deliveries (id, project),
@@ -197,7 +211,15 @@ CREATE TABLE pull_requests (       -- the forge's copy of a delivery, someone el
   CHECK ((delivery IS NOT NULL) + (review IS NOT NULL) + (inbox IS NOT NULL) = 1)
 ) STRICT;
 
-CREATE TABLE documents (           -- plan, notes, result, …: the host's record; files in a checkout are working copies
+-- Dropping an attempt stops whatever of it could still ship.
+CREATE TRIGGER dropped_attempt_ships_nothing AFTER UPDATE OF stage ON attempts WHEN NEW.stage = 'dropped'
+BEGIN
+  DELETE FROM merge_queue WHERE delivery IN (SELECT id FROM deliveries WHERE attempt = NEW.id);
+  UPDATE deliveries SET state = 'dropped', dropped_because = 'attempt_dropped', approved_commit = NULL, covered_commit = NULL, approved_at = NULL, approved_by = NULL
+    WHERE attempt = NEW.id AND state IN ('open', 'submitted');
+END;
+
+CREATE TABLE documents (           -- plan, notes, result, …: the host's record; files in a folder are working copies
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL,
   project INTEGER NOT NULL,
@@ -223,13 +245,13 @@ CREATE TABLE document_revisions (
   PRIMARY KEY (document, number)
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE working_copies (      -- the revision a checkout's file was written from or last saved as
-  checkout INTEGER NOT NULL,
+CREATE TABLE working_copies (      -- the revision a folder's file was written from or last saved as
+  folder INTEGER NOT NULL,
   document INTEGER NOT NULL,
   project INTEGER NOT NULL,
   revision INTEGER NOT NULL,
-  PRIMARY KEY (checkout, document),
-  FOREIGN KEY (checkout, project) REFERENCES checkouts (id, project),
+  PRIMARY KEY (folder, document),
+  FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
   FOREIGN KEY (document, project) REFERENCES documents (id, project) ON DELETE CASCADE,
   FOREIGN KEY (document, revision) REFERENCES document_revisions (document, number) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
@@ -240,16 +262,41 @@ CREATE TABLE document_conflicts (  -- the app and an agent changed the same line
   base INTEGER NOT NULL,                                 -- the revision both started from
   ours INTEGER NOT NULL,
   theirs TEXT NOT NULL,                                  -- the other version, not a revision until it's chosen
-  checkout INTEGER,                                      -- where the other version was written; none: in an app
+  folder INTEGER,                                      -- where the other version was written; none: in an app
   found_at INTEGER NOT NULL,
   settled_at INTEGER,
-  FOREIGN KEY (checkout, project) REFERENCES checkouts (id, project),
+  FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
   FOREIGN KEY (document, project) REFERENCES documents (id, project) ON DELETE CASCADE,
   FOREIGN KEY (document, base) REFERENCES document_revisions (document, number) ON DELETE CASCADE,
   FOREIGN KEY (document, ours) REFERENCES document_revisions (document, number) ON DELETE CASCADE,
   CHECK (ours > base)
 ) STRICT;
-CREATE UNIQUE INDEX one_open_document_conflict ON document_conflicts (document, ifnull(checkout, 0)) WHERE settled_at IS NULL;
+CREATE UNIQUE INDEX one_open_document_conflict ON document_conflicts (document, ifnull(folder, 0)) WHERE settled_at IS NULL;
+
+CREATE TABLE item_files (          -- designs, images, and other files of the work that aren't Markdown; the newest version, kept in the state folder
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item INTEGER NOT NULL,
+  project INTEGER NOT NULL,
+  attempt INTEGER,
+  path TEXT NOT NULL,                                    -- in the item's work folder: designs/a.html
+  content TEXT NOT NULL,                                 -- the kept file's name: its SHA-256
+  size INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  UNIQUE (id, project),
+  FOREIGN KEY (item, project) REFERENCES items (id, project),
+  FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
+  CHECK (path <> '' AND '/' || path || '/' NOT LIKE '%/../%' AND path NOT LIKE '/%')
+) STRICT;
+CREATE UNIQUE INDEX item_file_paths ON item_files (item, ifnull(attempt, 0), path);
+CREATE TABLE working_files (       -- the version a project folder was given or last saved, to tell a change on both sides
+  folder INTEGER NOT NULL,
+  file INTEGER NOT NULL,
+  project INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  PRIMARY KEY (folder, file),
+  FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
+  FOREIGN KEY (file, project) REFERENCES item_files (id, project) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE review_rounds (       -- one review of an attempt, by one or more reviewers
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -329,7 +376,7 @@ CREATE TABLE trackers (            -- a project's connection to one tracker; a p
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id),
   provider TEXT NOT NULL CHECK (provider IN ('github', 'linear')),
-  place TEXT NOT NULL,                                   -- github:owner/name, or linear:<team id>; projects may share one
+  place TEXT NOT NULL,                                   -- github:github.com/owner/name, or linear:<team id>; projects may share one
   brings_in TEXT NOT NULL CHECK (brings_in IN ('everything', 'mine', 'picked')),
   shares_new INTEGER NOT NULL CHECK (shares_new IN (0, 1)),
   background INTEGER NOT NULL DEFAULT 1 CHECK (background IN (0, 1)),
@@ -475,7 +522,7 @@ CREATE UNIQUE INDEX chat_item ON chats (item) WHERE about = 'item' AND deleted_a
 CREATE TABLE sessions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,                  -- today's keys carry over
   project INTEGER REFERENCES projects (id),              -- none: the Assistant's
-  checkout INTEGER NOT NULL REFERENCES checkouts (id),   -- and through it, the machine
+  folder INTEGER NOT NULL REFERENCES project_folders (id),   -- and through it, the machine
   chat INTEGER REFERENCES chats (id),                    -- the chat it runs
   item INTEGER,                                          -- the work it's on now
   attempt INTEGER,
@@ -493,7 +540,7 @@ CREATE TABLE sessions (
   message_at INTEGER,
   deleted_at INTEGER,                                    -- its title, drafts, and conversations are gone
   UNIQUE (id, project),
-  FOREIGN KEY (checkout, project) REFERENCES checkouts (id, project),
+  FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
   FOREIGN KEY (item, project) REFERENCES items (id, project),
   FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
   CHECK (attempt IS NULL OR item IS NOT NULL),
@@ -501,10 +548,10 @@ CREATE TABLE sessions (
   CHECK (deleted_at IS NULL OR (title IS NULL AND state = 'stopped'))
 ) STRICT;
 CREATE INDEX sessions_item ON sessions (item);
-CREATE INDEX sessions_checkout ON sessions (checkout);
+CREATE INDEX sessions_folder ON sessions (folder);
 CREATE TRIGGER session_with_no_project BEFORE INSERT ON sessions
-WHEN NEW.project IS NULL AND (SELECT project FROM checkouts WHERE id = NEW.checkout) IS NOT NULL
-BEGIN SELECT RAISE (ABORT, 'a session with no project in a project''s checkout'); END;
+WHEN NEW.project IS NULL AND (SELECT project FROM project_folders WHERE id = NEW.folder) IS NOT NULL
+BEGIN SELECT RAISE (ABORT, 'a session with no project in a project''s folder'); END;
 
 CREATE TABLE subagents (           -- an agent that works for one session, where that session runs, and reports back to it
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -632,9 +679,9 @@ CREATE TABLE devices (id TEXT PRIMARY KEY, address TEXT NOT NULL, registered_at 
 CREATE TABLE unread_sessions (session INTEGER PRIMARY KEY REFERENCES sessions (id), at INTEGER NOT NULL) STRICT;
 CREATE TABLE session_flags (session INTEGER NOT NULL REFERENCES sessions (id), by TEXT NOT NULL CHECK (by IN ('user', 'agent')), kind TEXT NOT NULL, note TEXT, at INTEGER NOT NULL, PRIMARY KEY (session, by)) STRICT;
 CREATE TABLE failed_starts (session INTEGER PRIMARY KEY REFERENCES sessions (id), start TEXT NOT NULL) STRICT;
-CREATE TABLE checkout_deletions (checkout INTEGER PRIMARY KEY REFERENCES checkouts (id), aside TEXT NOT NULL UNIQUE, deletion TEXT NOT NULL) STRICT;
+CREATE TABLE clone_deletions (folder INTEGER PRIMARY KEY REFERENCES project_folders (id), aside TEXT NOT NULL UNIQUE, deletion TEXT NOT NULL) STRICT;
 CREATE TABLE surviving_processes (machine INTEGER NOT NULL REFERENCES machines (id), pid INTEGER NOT NULL, started INTEGER NOT NULL, session INTEGER NOT NULL, name TEXT NOT NULL, command TEXT, PRIMARY KEY (machine, pid, started)) STRICT;
-CREATE TABLE app_runs (id TEXT PRIMARY KEY, checkout INTEGER NOT NULL REFERENCES checkouts (id), spec TEXT NOT NULL, processes TEXT NOT NULL) STRICT;
+CREATE TABLE app_runs (id TEXT PRIMARY KEY, folder INTEGER NOT NULL REFERENCES project_folders (id), spec TEXT NOT NULL, processes TEXT NOT NULL) STRICT;
 CREATE TABLE app_run_host_answers (project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE, name TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY (project, name)) STRICT;
 
 -- Added by #1089 (scopes and accounts), as migrations over the first schema.
@@ -647,11 +694,15 @@ CREATE TABLE accounts (            -- a login on one machine, for one scope; nev
   scope INTEGER NOT NULL REFERENCES scopes (id),
   service TEXT NOT NULL,                                 -- anthropic, claude-code, github, linear, mcp:<server>
   name TEXT NOT NULL,                                    -- what the user sees: "Client A's Linear"
-  kept_in TEXT NOT NULL CHECK (kept_in IN ('pi', 'claude', 'keychain', 'environment', 'fnox')),
+  used_by TEXT NOT NULL DEFAULT 'both' CHECK (used_by IN ('daemon', 'sessions', 'both')),
+  kept_in TEXT NOT NULL CHECK (kept_in IN ('pi', 'claude', 'git', 'ssh_key', 'link', 'proxied_link', 'command', 'environment', 'keychain', 'fnox')),   -- git: the user's own Git login
+  source TEXT,                                           -- where: the link, the command, the variable's or the entry's name; never the secret
   state TEXT NOT NULL CHECK (state IN ('ready', 'expired', 'signed_out')),
   checked_at INTEGER,
-  UNIQUE (machine, scope, service)
+  CHECK ((kept_in IN ('ssh_key', 'link', 'proxied_link', 'command', 'environment', 'keychain', 'fnox')) = (source IS NOT NULL))
 ) STRICT;
+CREATE UNIQUE INDEX one_daemon_login ON accounts (machine, scope, service) WHERE used_by IN ('daemon', 'both');
+CREATE UNIQUE INDEX one_session_login ON accounts (machine, scope, service) WHERE used_by IN ('sessions', 'both');
 
 -- Added by #1090 (runners).
 ALTER TABLE machines ADD COLUMN key TEXT;                -- the runner's public key, from pairing
