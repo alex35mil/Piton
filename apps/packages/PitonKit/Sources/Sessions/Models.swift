@@ -298,6 +298,21 @@ public struct ModelNames: Sendable, Hashable {
         }
     }
 
+    /// A model's name where there's little room: without what says whose it is (`Claude Opus` is `Opus`, `OpenAI: GPT-5` is
+    /// `GPT-5`, `openai/gpt-5` is `gpt-5`) and a note in parentheses after it (`(latest)`). Its version stays: two versions of
+    /// one model can be listed.
+    public static func short(_ name: String) -> String {
+        var short = Substring(name)
+        if let vendor = short.range(of: ": ") { short = short[vendor.upperBound...] }
+        // A `provider/id`, where there's no name.
+        if !short.contains(" "), let slash = short.lastIndex(of: "/") { short = short[short.index(after: slash)...] }
+        if short.hasPrefix("Claude ") { short = short.dropFirst("Claude ".count) }
+        if short.hasSuffix(")"), let note = short.range(of: " (", options: .backwards) {
+            short = short[..<note.lowerBound]
+        }
+        return short.isEmpty ? name : String(short)
+    }
+
     private static func key(_ provider: String, _ id: String) -> String {
         "\(provider)/\(id)".lowercased()
     }

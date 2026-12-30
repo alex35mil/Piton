@@ -45,9 +45,9 @@
                             placeholder: "Message",
                             state: box.state,
                             send: .live(
-                                working: false, send: { _, text in box.sent.append(text) }, abort: {}, editing: nil,
-                                editLast: nil)
-                        ) { EmptyView() }
+                                working: false, send: { _, text in box.sent.append(text) }, stop: {}, editing: nil,
+                                editLast: nil),
+                            settings: .testing)
                     }
                     .keyDispatch(box.actions).environment(box.actions)
                 }

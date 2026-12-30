@@ -587,8 +587,9 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(!stack.closeTop())
 }
 
-/// ⇧⌘↩ opens in the window what the floating panel shows, but in its prompt box, which it expands; ⌘T is the same session picker as the window's, whose rows ↩
-/// shows and ⌘↩ opens in the panel. ⇧⌘P opens the project's chat from anywhere.
+/// ⌃↩ opens in the window what the floating panel shows, from its prompt box too, where ⇧⌘↩ expands the box and ⇧↩ breaks the line;
+/// beside the conversation it gives the Review Panel the window. ⌘T is the same session picker as the window's, whose rows ↩ shows
+/// and ⌘↩ opens in the panel. ⇧⌘P opens the project's chat from anywhere.
 @Test func theFloatingPanelsKeys() throws {
     for device in ClientDevice.allCases {
         let keymap = Keymap(file: [], device: device)
@@ -596,10 +597,22 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         #expect(keymap.resolve(try seq("command+t"), on: floating) == .action(.switchSession))
         #expect(keymap.resolve(try seq("command+t"), on: window) == .action(.switchSession))
         #expect(keymap.resolve(try seq("shift+command+return"), on: floating) == .action(.toggleFullWindowPrompt))
-        #expect(
-            keymap.resolve(try seq("shift+command+return"), on: floating.dropLast()) == .action(.openFloatingInWindow))
-        #expect(
-            keymap.resolve(try seq("shift+command+return"), on: window) != .action(.openFloatingInWindow))
+        #expect(keymap.resolve(try seq("shift+return"), on: floating) == .action(.insertNewline))
+        #expect(keymap.resolve(try seq("shift+command+return"), on: floating.dropLast()) == .unbound)
+        for path in [floating, floating.dropLast(), [.app, .floatingPanel, .conversation, .question, .questionRows]] {
+            #expect(keymap.resolve(try seq("control+return"), on: path) == .action(.openFloatingInWindow))
+        }
+        #expect(keymap.resolve(try seq("control+return"), on: KeymapContext.prompt.path) == .unbound)
+        switch device {
+        case .mac, .ipad:
+            for path in [[.app, .reviewPanel, .conversation, .prompt], KeymapContext.focusedReviewPanel.path] {
+                #expect(
+                    keymap.resolve(try seq("control+return"), on: path) == .action(.reviewPanel(.toggleFullWindow)))
+                #expect(
+                    keymap.resolve(try seq("control+command+return"), on: path) == .action(.reviewPanel(.toggleFocus)))
+            }
+        case .iphone: break
+        }
         let rows = KeymapContext.sessionPicker.path
         #expect(keymap.resolve(try seq("return"), on: rows) == .action(.showSession))
         #expect(keymap.resolve(try seq("command+return"), on: rows) == .action(.openFloating))
@@ -827,6 +840,27 @@ private let conversation: [KeymapContext] = [.app, .conversation]
         #expect(keymap.resolve(try seq("command+period"), on: path) == .action(.quoteSelection), "\(path)")
     }
     #expect(keymap.resolve(try seq("command+period"), on: [.app]) == .unbound)
+}
+
+/// ⌃C stops the agent from the conversation and its box; a question with the keys has it for its own no. It can be rebound.
+@Test(arguments: ClientDevice.allCases) func controlCStopsTheAgent(device: ClientDevice) throws {
+    let keymap = Keymap(file: [], device: device)
+    let prompt: [KeymapContext] = [.app, .conversation, .prompt]
+    for path in [[.app, .conversation], prompt, [.app, .floatingPanel, .conversation, .prompt]] {
+        #expect(keymap.resolve(try seq("control+c"), on: path) == .action(.stopAgent), "\(path)")
+    }
+    for path in [KeymapContext.question.path, KeymapContext.questionRows.path] {
+        #expect(keymap.resolve(try seq("control+c"), on: path) == .action(.refuseQuestion), "\(path)")
+    }
+    let rebound = Keymap(
+        file: [
+            KeymapBlockWire(
+                context: ["conversation"], device: nil,
+                bindings: [("command+shift+period", .action("conversation.stop_agent"))])
+        ], device: device)
+    #expect(rebound.resolve(try seq("command+shift+period"), on: prompt) == .action(.stopAgent))
+    #expect(rebound.resolve(try seq("control+c"), on: prompt) == .unbound)
+    #expect(AppAction.builtIn.filter { !$0.runsWhileHeld } == [.stopAgent])
 }
 
 /// Esc in the prompt box cancels editing a queued message, by default; when no message is open, it goes on to the box.

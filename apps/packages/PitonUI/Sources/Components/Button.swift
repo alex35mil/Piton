@@ -27,11 +27,11 @@ enum ButtonSize: Equatable {
     case s, m
 }
 
-/// The shape of a button in a prompt box's row: all one height (`prompt.control.height`), with the same corners.
+/// The shape of a button in a prompt box's row: all one height (`PromptControlsLayout`), with the same corners.
 enum PromptButtonShape: Equatable {
     /// Text with an optional symbol: a select, a button with a label.
     case label
-    /// A symbol in a square: +, Send, Abort.
+    /// A symbol in a square: +, Send, Stop.
     case icon
     /// A symbol in a square off the box, over the conversation (Scroll to Bottom): on the box's own surface and outline
     /// (`prompt.border.color`), so it reads as the box's and not the conversation's.
@@ -44,7 +44,7 @@ enum PromptButtonShape: Equatable {
 enum PromptButtonTone: Equatable {
     /// Neutral and muted (`prompt.control.background`, `.text`): most of them.
     case neutral
-    /// A role's color for its text (Abort's danger, Host's warning).
+    /// A role's color for its text (Stop's danger, Host's warning).
     case role(Role)
     /// The accent fill, its on-fill symbol: Send and Steer.
     case send
@@ -182,11 +182,12 @@ private struct PromptButton: View {
     let tone: PromptButtonTone
     @State private var hovering = false
     @Environment(\.theme) private var theme
+    @Environment(\.promptControlsLayout) private var layout
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         let colors = ButtonColors(.prompt(shape, tone), enabled: isEnabled, theme: theme)
-        let height = theme.length("prompt.control.height")
+        let height = layout.height(theme)
         sized(height)
             .font(theme.typography.content(.footnote))
             .lineLimit(1)

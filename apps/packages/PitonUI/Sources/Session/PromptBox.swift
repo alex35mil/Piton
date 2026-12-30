@@ -18,11 +18,11 @@ enum PromptState: Equatable {
 enum PromptSend {
     /// The first prompt: a new session's submit, or a failed first run's retry.
     case first((MessageText) -> Void)
-    /// A live session's message: `working` shows Steer (Follow up in its menu) and Abort instead of Send. `editing` is
+    /// A live session's message: `working` shows Steer or Stop instead of Send (`PromptSendButton`). `editing` is
     /// the queued message open in the box, sent back to the queue as edited. `editLast` opens the queued message closest
     /// to the box (↑ in an empty box), when there is one.
     case live(
-        working: Bool, send: (SendMode, MessageText) -> Void, abort: () -> Void, editing: QueueEditing?,
+        working: Bool, send: (SendMode, MessageText) -> Void, stop: () -> Void, editing: QueueEditing?,
         editLast: (() -> Void)?)
 }
 
@@ -79,8 +79,8 @@ private struct BoxNoteView: View {
 
 /// Every session screen's prompt box: one surface with its images (thumbnails, `AttachmentsRow`) and its text, which
 /// grows with its content up to the theme's line count and then scrolls, above the buttons row: + (attach images), then
-/// the `leading` controls (model and thinking, and a new session's where and sandbox or host) on the left, Send (or
-/// Steer and Abort) on the right. Images also come by pasting (Paste with only images on the pasteboard; one that holds
+/// its `settings` (model and thinking, a new session's where and sandbox or host, and the gates) on the left, Send (or
+/// Steer or Stop) on the right. Images also come by pasting (Paste with only images on the pasteboard; one that holds
 /// text pastes the text) and dropping files on the box. Its text and images are a draft the host keeps (`PromptDraft`,
 /// `DraftImages`): the text saved after a pause in typing and when the box goes, each image as it's added or removed, all
 /// shown on every device.
@@ -90,7 +90,7 @@ private struct BoxNoteView: View {
 /// it up. iOS keeps the keyboard down until a tap.
 ///
 /// It opens over the whole window for a long draft (`ExpandedPrompt`), and is drawn there then: its screen keeps only its room.
-struct PromptBox<Leading: View>: View {
+struct PromptBox: View {
     let store: Store
     /// Whose box it is: what it offers after a `/` or an `@` is listed for it.
     let place: PromptPlace
@@ -99,7 +99,7 @@ struct PromptBox<Leading: View>: View {
     let placeholder: String
     var state: PromptState = .enabled
     let send: PromptSend
-    @ViewBuilder let leading: () -> Leading
+    let settings: PromptSettings
     @State private var memory: PromptBoxMemory
     /// The box's height in its screen.
     @State private var room: CGFloat = 0
@@ -107,7 +107,7 @@ struct PromptBox<Leading: View>: View {
 
     init(
         store: Store, place: PromptPlace, draft: PromptDraft, images: DraftImages, placeholder: String,
-        state: PromptState = .enabled, send: PromptSend, @ViewBuilder leading: @escaping () -> Leading
+        state: PromptState = .enabled, send: PromptSend, settings: PromptSettings
     ) {
         self.store = store
         self.place = place
@@ -116,7 +116,7 @@ struct PromptBox<Leading: View>: View {
         self.placeholder = placeholder
         self.state = state
         self.send = send
-        self.leading = leading
+        self.settings = settings
         _memory = State(initialValue: PromptBoxMemory(store: store))
     }
 
@@ -154,7 +154,7 @@ struct PromptBox<Leading: View>: View {
                 case .screen: expand()
                 case .window: actions.closeExpandedPrompt()
                 }
-            }, leading: leading)
+            }, settings: settings)
     }
 
     private func expand() {
@@ -205,7 +205,7 @@ final class PromptBoxMemory {
 }
 
 /// A prompt box as it's drawn, in its screen or over the window.
-private struct PromptBoxContent<Leading: View>: View {
+private struct PromptBoxContent: View {
     let store: Store
     let place: PromptPlace
     let draft: PromptDraft
@@ -217,11 +217,13 @@ private struct PromptBoxContent<Leading: View>: View {
     let memory: PromptBoxMemory
     /// To the other surface.
     let resize: () -> Void
-    let leading: () -> Leading
+    let settings: PromptSettings
     /// What it offers for what's typed. Its own: a list that's open closes as the box goes to the other surface.
     @State private var suggestions: PromptSuggestions
     /// The text's top in the box.
     @State private var textTop: CGFloat = 0
+    /// Its width; nil until it's measured.
+    @State private var width: CGFloat?
     @State private var saving: Task<Void, Never>?
     @FocusState private var focused: Bool
     /// The images selected by keyboard (`prompt.select_images`): while there's one, the keys are the selection's.
@@ -240,7 +242,7 @@ private struct PromptBoxContent<Leading: View>: View {
     init(
         store: Store, place: PromptPlace, draft: PromptDraft, images: DraftImages, placeholder: String,
         state: PromptState, send: PromptSend, surface: PromptBoxSurface, memory: PromptBoxMemory,
-        resize: @escaping () -> Void, leading: @escaping () -> Leading
+        resize: @escaping () -> Void, settings: PromptSettings
     ) {
         self.store = store
         self.place = place
@@ -252,11 +254,12 @@ private struct PromptBoxContent<Leading: View>: View {
         self.surface = surface
         self.memory = memory
         self.resize = resize
-        self.leading = leading
+        self.settings = settings
         _suggestions = State(
             initialValue: PromptSuggestions(editor: memory.editor, source: .init(store: store, place: place)))
     }
 
+    private var layout: PromptControlsLayout { PromptControlsLayout(device: store.device, width: width) }
     private var editor: PromptEditor { memory.editor }
     private var library: ImageLibrary { memory.library }
 
@@ -271,15 +274,22 @@ private struct PromptBoxContent<Leading: View>: View {
                     open: preview)
             }
             text
-            HStack(spacing: theme.space.xs) {
+            HStack(spacing: layout.spacing(theme)) {
                 AttachButton(images: images)
-                leading()
-                Spacer(minLength: theme.space.s)
-                buttons
+                PromptSettingsControls(store: store, settings: settings)
+                // The row's spacing is on both its sides already.
+                Spacer(minLength: 0)
+                PromptSendButton(send: send, empty: empty) { mode in submit(mode) }
             }
+            .environment(\.promptControlsLayout, layout)
             .disabled(state == .disabled)
         }
         .padding(theme.length("prompt.padding"))
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
         // A quiet outline, focused or not. Over the window, the window is its surface.
         .pitonShape(
             .m, fill: surface == .screen ? theme.raised : .clear,
@@ -365,13 +375,17 @@ private struct PromptBoxContent<Leading: View>: View {
         .onChange(of: actions.isFront(inModal)) { _, front in if !front { endImageSelection("modal") } }
         .onChange(of: actions.menu?.id) { _, menu in if menu != nil { endImageSelection("menu") } }
         .onChange(of: focused) { _, now in if !now { endImageSelection("focus") } }
+        #if os(iOS)
+            // A tap on the box where there's no control (its padding, the gaps in its row) is a tap on the text.
+            .onTapGesture { if state == .enabled { focused = true } }
+        #endif
         // A click anywhere on the box (between its controls too) puts the caret in the text, and ends an image selection.
         .simultaneousGesture(
             TapGesture().onEnded {
                 endImageSelection("click")
                 // On the Mac the text always has focus anyway; so does it on iOS with a hardware keyboard. Touch-only,
-                // a tap on a control (+, a select) isn't a tap on the text: raising the on-screen keyboard there would
-                // push the box up while the control's menu opens.
+                // a tap on a control (+, a select) isn't a tap on the text (one beside them is, above): raising the
+                // on-screen keyboard there would push the box up while the control's menu opens.
                 #if os(macOS)
                     if state == .enabled { focused = true }
                 #else
@@ -664,25 +678,6 @@ private struct PromptBoxContent<Leading: View>: View {
         return draft.text.isBlank && images.isEmpty
     }
 
-    @ViewBuilder private var buttons: some View {
-        switch send {
-        case .first:
-            Button("Send", systemImage: "arrow.up") { submit(.prompt) }
-                .buttonStyle(PitonButton(prompt: .icon, tone: .send))
-                .disabled(empty)
-        case .live(let working, _, let abort, _, _):
-            if working {
-                Button("Abort", systemImage: "stop.fill", action: abort)
-                    .buttonStyle(PitonButton(prompt: .icon, tone: .role(.danger)))
-                SteerButton(disabled: empty) { mode in submit(mode) }
-            } else {
-                Button("Send", systemImage: "arrow.up") { submit(.prompt) }
-                    .buttonStyle(PitonButton(prompt: .icon, tone: .send))
-                    .disabled(empty)
-            }
-        }
-    }
-
     #if os(macOS)
         /// Whether another text in the key window is being edited: it's the first responder while this box doesn't have
         /// focus.
@@ -801,52 +796,6 @@ private struct PromptBoxContent<Leading: View>: View {
         }
     }
 #endif
-
-/// Steer, with Follow up in its menu: one solid button with two sides, the symbol on the left (steers now) and a caret on
-/// the right (the menu: Steer now, Follow up after), a rule between them. What Send is while the agent works.
-private struct SteerButton: View {
-    let disabled: Bool
-    let send: (SendMode) -> Void
-    @State private var frame: CGRect = .zero
-    @Environment(\.theme) private var theme
-    @Environment(ActionHandler.self) private var actions
-
-    var body: some View {
-        let height = theme.length("prompt.control.height")
-        // One surface under both sides: the send button's.
-        let colors = ButtonColors(.prompt(.icon, .send), enabled: !disabled, theme: theme)
-        HStack(spacing: 0) {
-            Button("Steer", systemImage: "arrow.turn.up.right") { send(.steer) }
-                .buttonStyle(PitonButton(prompt: .side(width: height), tone: .send))
-            Rectangle()
-                .fill(colors.text.opacity(0.35))
-                .frame(width: theme.borderWidth, height: height * 0.55)
-            Button {
-                openMenu()
-            } label: {
-                Label("More", systemImage: "chevron.down")
-                    .font(.system(size: theme.typography.points(.caption) * 0.8, weight: .semibold))
-            }
-            .buttonStyle(PitonButton(prompt: .side(width: height * 0.75), tone: .send))
-        }
-        .background(colors.fill, in: PitonShape(.s, in: theme))
-        .disabled(disabled)
-        .onGeometryChange(for: CGRect.self) {
-            $0.frame(in: .global)
-        } action: {
-            frame = $0
-        }
-    }
-
-    private func openMenu() {
-        let list = PitonMenuList(
-            entries: [
-                MenuEntry(id: "steer", title: "Steer now", systemImage: "arrow.turn.up.right") { send(.steer) },
-                MenuEntry(id: "follow", title: "Follow up after", systemImage: "text.append") { send(.followUp) },
-            ], close: { actions.menu = nil })
-        actions.menu = WindowMenu(anchor: frame, content: AnyView(list))
-    }
-}
 
 /// Above an edited queued message's text: what it is (it isn't sent while it's here, nor what's after it in its lane),
 /// and Cancel. Sending the box (↩ or ⌥↩) saves it in its place and lane.

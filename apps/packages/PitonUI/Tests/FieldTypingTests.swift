@@ -129,6 +129,26 @@
             /// Whether there's a view named `label`.
             func has(_ label: String) async -> Bool { await !elements(label).isEmpty }
 
+            /// Where the button named `label` is on the screen; nil when there's none.
+            func frame(of label: String) async -> CGRect? {
+                await elements(label).first { $0.accessibilityRole?() == .button }?.accessibilityFrame?()
+            }
+
+            /// Whether `text` is in a view's label or value.
+            func shows(_ text: String) async -> Bool {
+                _ = await elements(text)
+                func shows(_ element: AnyObject) -> Bool {
+                    // A plain text says itself as its value, which SwiftUI's elements answer by name only.
+                    let value = (element as? NSObject)?.value(forKey: "accessibilityValue") as? String
+                    if [element.accessibilityLabel?(), value].contains(where: { $0?.contains(text) == true }) {
+                        return true
+                    }
+                    let children = (element.accessibilityChildren?() ?? nil) ?? []
+                    return children.contains { shows($0 as AnyObject) }
+                }
+                return contentView.map(shows) ?? false
+            }
+
             /// The views named `label`, from the top.
             private func elements(_ label: String) async -> [AnyObject] {
                 // SwiftUI describes its views only once an assistive app asks.

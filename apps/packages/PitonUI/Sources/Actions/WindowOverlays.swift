@@ -9,6 +9,28 @@ extension View {
     func windowOverlays(store: Store, isFront: Bool) -> some View {
         modifier(WindowOverlays(store: store, isFront: isFront))
     }
+
+    /// The window's open menu, tooltip, and dialog over this content, while it's the one in front: what `windowOverlays` has, and on
+    /// its own in a prompt's settings sheet, which leaves the rest (an expanded prompt it's opened from) on the screen under it.
+    func windowMenus(isFront: Bool) -> some View {
+        modifier(WindowMenus(isFront: isFront))
+    }
+}
+
+private struct WindowMenus: ViewModifier {
+    let isFront: Bool
+    @Environment(ActionHandler.self) private var actions
+
+    func body(content: Content) -> some View {
+        content
+            // A select's menu (the prompt box's model, thinking, where it runs), over everything.
+            .windowMenu(isFront ? actions.menu : nil) { actions.menu = nil }
+            // A tooltip, over everything but never in the way of a click.
+            .windowTooltip(isFront ? actions.tooltip : nil)
+            // A question over everything (the trust question, a new worker's protected files): over the sidebar and any
+            // picker too.
+            .modalDialog(isFront ? actions.dialog : nil)
+    }
 }
 
 private struct WindowOverlays: ViewModifier {
@@ -81,13 +103,7 @@ private struct WindowOverlays: ViewModifier {
                     FlagPanel(model: panel).id(panel.modal)
                 }
             }
-            // A select's menu (the prompt box's model, thinking, where it runs), over everything.
-            .windowMenu(isFront ? actions.menu : nil) { actions.menu = nil }
-            // A tooltip, over everything but never in the way of a click.
-            .windowTooltip(isFront ? actions.tooltip : nil)
-            // A question over everything (the trust question, a new worker's protected files): over the sidebar and any
-            // picker too.
-            .modalDialog(isFront ? actions.dialog : nil)
+            .windowMenus(isFront: isFront && actions.promptSettingsSheet == nil)
             #if os(iOS)
                 // Over the whole app, without a sheet: the conversation shows through as a swipe down fades the backdrop.
                 .overlay {

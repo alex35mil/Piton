@@ -44,8 +44,8 @@
                         PromptBox(
                             store: actions.store, place: .session(7), draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
-                            send: .live(working: true, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
-                        ) { EmptyView() }
+                            send: .live(working: true, send: { _, _ in }, stop: {}, editing: nil, editLast: nil),
+                            settings: .testing)
                     }
                     .onChange(of: asked.question == nil) { _, none in
                         if none { actions.noQuestion(at: place) }

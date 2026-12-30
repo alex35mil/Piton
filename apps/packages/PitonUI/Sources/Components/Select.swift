@@ -108,10 +108,6 @@ struct PitonSelect<Value: Hashable>: View {
     var open: () -> Void = {}
     /// A key's request to open it: each new value opens it.
     var opening: Int = 0
-    @State private var frame: CGRect = .zero
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(ActionHandler.self) private var actions
 
     init(
         selection: Binding<Value>, options: SelectOptions<Value>, label: SelectLabel, look: SelectLook,
@@ -141,7 +137,49 @@ struct PitonSelect<Value: Hashable>: View {
     }
 
     var body: some View {
-        explained
+        SelectOpener(
+            selection: $selection, options: options, title: title, open: open, opening: opening
+        ) { isOpen, show in
+            explained(isOpen: isOpen, show: show)
+        }
+    }
+
+    /// With a tooltip for what its control doesn't say: what a symbol stands for, that it's loading, or a text that's cut off.
+    @ViewBuilder private func explained(isOpen: Bool, show: @escaping () -> Void) -> some View {
+        let trigger = trigger(isOpen: isOpen, show: show)
+        switch label {
+        case .symbol(_, let name): trigger.pitonTooltip(name, tap: .containerTaps)
+        case .text(let text): trigger.tooltipWhenCut(text, tap: .containerTaps)
+        case .loading: trigger.pitonTooltip(title ?? "Loading", tap: .containerTaps)
+        }
+    }
+
+    @ViewBuilder private func trigger(isOpen: Bool, show: @escaping () -> Void) -> some View {
+        let button = Button(action: show) { SelectTriggerLabel(label: label, icon: icon) }
+        switch look {
+        case .prompt(let role):
+            button.buttonStyle(PitonButton(prompt: .label, tone: role.map { .role($0) } ?? .neutral))
+        case .field: button.buttonStyle(SelectField(open: isOpen))
+        }
+    }
+}
+
+/// Opens a select's menu beside `content`, which draws what opens it from whether it's open and how to open it: `PitonSelect`'s
+/// control, or another whose keys open the select too.
+struct SelectOpener<Value: Hashable, Content: View>: View {
+    @Binding var selection: Value
+    let options: SelectOptions<Value>
+    var title: String?
+    var open: () -> Void = {}
+    /// A key's request to open it: each new value opens it.
+    var opening: Int = 0
+    @ViewBuilder let content: (_ isOpen: Bool, _ show: @escaping () -> Void) -> Content
+    @State private var frame: CGRect = .zero
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
+        content(isShown, show)
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .global)
             } action: {
@@ -152,24 +190,6 @@ struct PitonSelect<Value: Hashable>: View {
             // The menu follows the options as they load.
             .onChange(of: optionsID) { if isShown { show() } }
             .onChange(of: opening) { if isEnabled { show() } }
-    }
-
-    /// With a tooltip for what its control doesn't say: what a symbol stands for, that it's loading, or a text that's cut off.
-    @ViewBuilder private var explained: some View {
-        switch label {
-        case .symbol(_, let name): trigger.pitonTooltip(name, tap: .containerTaps)
-        case .text(let text): trigger.tooltipWhenCut(text, tap: .containerTaps)
-        case .loading: trigger.pitonTooltip(title ?? "Loading", tap: .containerTaps)
-        }
-    }
-
-    @ViewBuilder private var trigger: some View {
-        let button = Button(action: show) { SelectTriggerLabel(label: label, icon: icon) }
-        switch look {
-        case .prompt(let role):
-            button.buttonStyle(PitonButton(prompt: .label, tone: role.map { .role($0) } ?? .neutral))
-        case .field: button.buttonStyle(SelectField(open: isShown))
-        }
     }
 
     @State private var shownID: UUID?

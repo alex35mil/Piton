@@ -308,7 +308,7 @@ struct PitonMenuList: View {
         }
         .text(.menu)
         .symbolColor(entry.symbolColor)
-        .foregroundStyle(entry.role == .quiet ? theme.text : entry.role.colors(theme).fg)
+        .role(entry.role)
     }
 
     /// The menu at its width: the standard one, or (`.fitting`) its widest row's natural width within the bounds,

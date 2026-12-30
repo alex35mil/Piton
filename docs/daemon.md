@@ -405,8 +405,7 @@ defaults:
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓), and on the Mac and the iPad `focus_left`, `focus_right`,
   `focus_up`, and `focus_down` ([below](#moving-the-focus)). What's in front is what the floating panel
   shows while it's open, else what the window shows.
-- **`floating_panel.`:** `open_in_window` (⇧⌘↩, but in the panel's prompt box, where that expands the box: what the panel shows, in the
-  window instead).
+- **`floating_panel.`:** `open_in_window` (⌃↩: what the panel shows, in the window instead, with what's written in its prompt box).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
   (⌘O).
 - **`session_picker.`:** `show_session` (↩: in the window, or in the floating panel while it's open) and
@@ -425,15 +424,16 @@ defaults:
 - **`session_action_picker.`:** `run_action` (↩).
 - **`search.`:** `open_result` (↩: the selected result in its session, in the window). `app.scroll_sidebar_up` and
   `app.scroll_sidebar_down` scroll the results there, with the keys they have in the window, or others you give them in this
-  context. `app.find_next`, `app.find_previous`, and the `conversation.` actions work on the conversation shown; no other
-  action does.
+  context. `app.find_next`, `app.find_previous`, and the `conversation.` actions but `stop_agent` work on the
+  conversation shown; no other action does.
 - **`find.`:** `close` (Esc: closes the find bar, or clears a search result's marks). In the bar's field (`find_bar`) ↩ is
   `app.find_previous` and ⇧↩ `app.find_next`: a conversation opens at its end, so ↩ goes up.
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
   `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), `toggle_message` (⇧⌘D: opens
   the lowest long message of yours on screen with its code, or folds them when nothing is folded), `quote_selection` (⌘.:
-  puts the text selected in the conversation in its prompt box as a Markdown quote), and `answer_question`
+  puts the text selected in the conversation in its prompt box as a Markdown quote), `stop_agent` (⌃C: stops the agent while it
+  works, and leaves the session running and the prompt box as it is; holding the key down does nothing), and `answer_question`
   (⇥: moves the keys to the question the session asks).
 - **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
   (⇥ and ⇧⇥: out of a text of several lines too), `send` (⌘↩: sends a form from any of its fields), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),
@@ -469,7 +469,7 @@ defaults:
   ⌃⌘←), `select_newer_revision` and `select_older_revision` (⌃⌘↑ and ⌃⌘↓), `select_next_mockup` and
   `select_previous_mockup` (⌃⌘] and ⌃⌘[), the size it's shown at with `show_panel_size`, `show_wide_size` (1440 × 900),
   `show_tablet_size` (820 × 1180), and `show_mobile_size` (390 × 844) (⌃⌘1 to ⌃⌘4), `toggle_focus` (⌃⌘↩: the keyboard into
-  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⇧⌘↩, but in the prompt box, which it expands), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
+  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⌃↩, or the floating panel's while that's open over it), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
   points, which the conversation beside it gives or takes). `comment` (⌃⌘C) turns comment mode on or off, where the arrows choose a part of the mockup, ↩ writes about it, and Esc
   goes back a step; `send_comments` (⌘↩, bound in `focused_review_panel`, so not in the prompt box) sends every unsent comment on the mockup, `select_next_comment` and
   `select_previous_comment` (⌃⌘. and ⌃⌘,) go through them, and `toggle_comments` (⌃⌘L) folds their list. When the agent asks for a

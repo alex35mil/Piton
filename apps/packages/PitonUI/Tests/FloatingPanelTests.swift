@@ -105,7 +105,8 @@ struct FloatingPanelTests {
         let actions = try window()
         #expect(!actions.canRun(.openFloatingInWindow, on: [.app, .floatingPanel]))
         let modal = open(.session(8), in: actions)
-        #expect(actions.press(KeyChord(.return, [.shift, .command])) == .run(.openFloatingInWindow))
+        actions.focused = .prompt
+        #expect(actions.press(KeyChord(.return, [.control])) == .run(.openFloatingInWindow), "from its prompt box")
         #expect(actions.selected == .session(8) && actions.floating == nil)
         actions.modals.remove(modal)
 

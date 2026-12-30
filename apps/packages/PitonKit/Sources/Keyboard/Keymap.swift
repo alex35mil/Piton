@@ -551,8 +551,10 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.down, [.control, .shift, .command])), .action(.focus(.down))),
         ]),
         KeymapBlock(
+            // ⌃↩ for the window, from the panel's prompt box too, where a text view's own ⌃↩ (a line break) gives way to it and ⇧⌘↩
+            // expands the box.
             context: [.floatingPanel],
-            values: [(KeySequence(KeyChord(.return, [.shift, .command])), .action(.openFloatingInWindow))]),
+            values: [(KeySequence(KeyChord(.return, [.control])), .action(.openFloatingInWindow))]),
         // The conversation's, so they work from its prompt box too. ⌥⌘ and the arrows: ⌘↑ and ⌘↓ are the box's own
         // (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
         KeymapBlock(
@@ -568,6 +570,8 @@ public struct Keymap: Sendable, Hashable {
                 // As a question's details, whose context is inside this one.
                 (KeySequence(KeyChord(.d, [.shift, .command])), .action(.toggleMessage)),
                 (KeySequence(KeyChord(.period, [.command])), .action(.quoteSelection)),
+                // As in a terminal. A question's own ⌃C, which says no, wins while it has the keys.
+                (KeySequence(KeyChord(.c, [.control])), .action(.stopAgent)),
                 // Only while the session asks something: otherwise ⇥ is the box's.
                 (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
             ]),
@@ -639,7 +643,7 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.return)), .action(.sendOrSteer)),
                 (KeySequence(KeyChord(.return, [.option])), .action(.sendOrFollowUp)),
                 (KeySequence(KeyChord(.return, [.shift])), .action(.insertNewline)),
-                // Over the floating panel's and the Review Panel's own ⇧⌘↩, while the box has the focus.
+                // The panels take the window with ⌃↩, so this is only the box's.
                 (KeySequence(KeyChord(.return, [.shift, .command])), .action(.toggleFullWindowPrompt)),
                 // In an empty box only; with text, ↑ moves the caret.
                 (KeySequence(KeyChord(.up)), .action(.editLastQueued)),
@@ -738,13 +742,13 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.up, [.option, .command])), .action(.scrollFileUp)),
                 (KeySequence(KeyChord(.down, [.option, .command])), .action(.scrollFileDown)),
             ]),
-        // The Review Panel's: ⌃⌘ for all that moves in it, so they work from the prompt box beside it. ⇧⌘↩ is the floating
-        // panel's key for the window too.
+        // The Review Panel's: ⌃⌘ for all that moves in it, so they work from the prompt box beside it. ⌃↩ is the floating
+        // panel's key for the window too, and with that one open over this it's that one's.
         KeymapBlock(
             context: [.reviewPanel],
             values: [
                 (KeySequence(KeyChord(.escape)), .action(.reviewPanel(.close))),
-                (KeySequence(KeyChord(.return, [.shift, .command])), .action(.reviewPanel(.toggleFullWindow))),
+                (KeySequence(KeyChord(.return, [.control])), .action(.reviewPanel(.toggleFullWindow))),
                 (KeySequence(KeyChord(.return, [.control, .command])), .action(.reviewPanel(.toggleFocus))),
                 (KeySequence(KeyChord(.right, [.control, .command])), .action(.reviewPanel(.selectNextVariant))),
                 (KeySequence(KeyChord(.left, [.control, .command])), .action(.reviewPanel(.selectPreviousVariant))),

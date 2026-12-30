@@ -563,6 +563,10 @@ pub const ACTION_TABLE: &[(&str, &str)] = &[
         "Quotes the text selected in the conversation in the prompt box.",
     ),
     (
+        "conversation.stop_agent",
+        "Stops the agent while it works; the session and what's in the prompt box stay.",
+    ),
+    (
         "conversation.answer_question",
         "Moves the keys from the prompt box to the question the session asks.",
     ),

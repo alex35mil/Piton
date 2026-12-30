@@ -167,6 +167,8 @@
             let card = card(try Self.command(), actions, clock: Clock(), boxIsEmpty: true)
             #expect(actions.press(KeyChord(.c, [.control])) == .run(.refuseQuestion))
             #expect(card.isSending)
+            #expect(
+                actions.press(KeyChord(.c, [.control]), held: true) == .run(.refuseQuestion), "never Stop meanwhile")
         }
 
         /// What sends and what breaks the line in a question's text is what does in the prompt box, rebound or not.
@@ -544,8 +546,8 @@
                             store: actions.store, place: .session(7), draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
                             send: .live(
-                                working: true, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
-                        ) { EmptyView() }
+                                working: true, send: { _, _ in }, stop: {}, editing: nil, editLast: nil),
+                            settings: .testing)
                     }
                     .keyDispatch(actions).environment(actions), size: CGSize(width: 600, height: 700))
                 try await Task.sleep(for: QuestionCardModel.settling)
@@ -586,9 +588,9 @@
                             store: actions.store, place: .session(7), draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
                             send: .live(
-                                working: true, send: { _, text in sent.append(text) }, abort: {}, editing: nil,
-                                editLast: nil)
-                        ) { EmptyView() }
+                                working: true, send: { _, text in sent.append(text) }, stop: {}, editing: nil,
+                                editLast: nil),
+                            settings: .testing)
                     }
                     .environment(actions), size: CGSize(width: 600, height: 700))
                 try await Task.sleep(for: QuestionCardModel.settling)

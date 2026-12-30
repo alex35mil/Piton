@@ -94,8 +94,9 @@
                         store: actions.store, place: .session(7), draft: draft,
                         images: DraftImages(store: actions.store, draft: draft),
                         placeholder: "Message",
-                        send: .live(working: false, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
-                    ) { EmptyView() }
+                        send: .live(working: false, send: { _, _ in }, stop: {}, editing: nil, editLast: nil),
+                        settings: .testing
+                    )
                     .keyDispatch(actions).environment(actions), size: CGSize(width: 600, height: 200))
                 let text = try #require(window.promptText)
                 #expect(window.firstResponder === text && text.selectedRange().location == 7)

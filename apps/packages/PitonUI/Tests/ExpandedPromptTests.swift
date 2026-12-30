@@ -31,7 +31,7 @@
                 var send: PromptSend {
                     if firstPrompt { return .first { self.sent.append($0) } }
                     return .live(
-                        working: working, send: { _, text in self.sent.append(text) }, abort: {},
+                        working: working, send: { _, text in self.sent.append(text) }, stop: {},
                         editing: editing ? QueueEditing(lane: .steer) { self.cancelled += 1 } : nil, editLast: nil)
                 }
             }
@@ -46,8 +46,8 @@
                         if box.shown {
                             PromptBox(
                                 store: box.actions.store, place: .session(7), draft: box.draft, images: box.images,
-                                placeholder: "Message", state: box.state, send: box.send
-                            ) { EmptyView() }
+                                placeholder: "Message", state: box.state, send: box.send,
+                                settings: .testing)
                         }
                     }
                     .windowOverlays(store: box.actions.store, isFront: true)
@@ -269,6 +269,54 @@
                 #expect(window.firstResponder === window.promptText)
                 try await press(text, code: code, modifiers, in: window)
                 #expect(actions.floating == nil, "the next is the panel's")
+            }
+
+            /// ⌃↩ in the floating panel's box opens the chat in the window, the draft with it: not a line break, and not ⇧⌘↩'s
+            /// expanding. An expanded prompt goes back first, and an open list goes with the box.
+            @Test(arguments: ["a draft", "expanded", "/"]) func controlReturnTakesThePanelToTheWindow(_ typed: String)
+                async throws
+            {
+                struct Panel: View {
+                    let actions: ActionHandler
+                    @State private var viewer = ImageViewerModel()
+
+                    var body: some View {
+                        Group {
+                            if case .chat(let id) = actions.selected, let chat = actions.store.chat(id) {
+                                ChatView(store: actions.store, chat: chat)
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .overlay {
+                            if let screen = actions.floating {
+                                FloatingPanel(store: actions.store, screen: screen, presentation: .floating)
+                            }
+                        }
+                        .windowOverlays(store: actions.store, isFront: true)
+                        .environment(viewer)
+                        .keyDispatch(actions).environment(actions)
+                    }
+                }
+                let actions = handler()
+                actions.store.chats = [ChatEntry(chat: 3, scope: .app, name: "Assistant")]
+                actions.float(.chat(3))
+                let window = await KeyWindow.showing(Panel(actions: actions), size: CGSize(width: 1200, height: 700))
+                try await focus(window, actions)
+                let text = try #require(window.promptText)
+                text.insertText(typed, replacementRange: text.selectedRange())
+                await window.settle()
+                switch typed {
+                case "expanded":
+                    try await press("\r", code: 36, [.shift, .command], in: window)
+                    #expect(actions.expandedPrompt != nil)
+                case "/": #expect(actions.promptSuggestions != nil)
+                default: break
+                }
+                try await press("\r", code: 36, [.control], in: window)
+                #expect(actions.floating == nil && actions.selected == .chat(3) && actions.expandedPrompt == nil)
+                #expect(window.promptText?.string == typed, "the draft came along, with no line break")
+                #expect(actions.store.chatDrafts[3] == MessageText(typed))
             }
 
             @Test func aTextThatFitsShowsFromItsTop() async throws {

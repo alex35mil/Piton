@@ -55,10 +55,10 @@ let previewScreens: [Screen] = [
         "put-away", "A window made too narrow for the panel beside the conversation",
         steps: [open, "resize 1100x800", "wait 400"]),
     window("mobile", "A mockup at a phone's size", steps: [open, "key control+command+4"]),
-    window("whole", "The Review Panel over the whole window", steps: [open, "key shift+command+return"]),
+    window("whole", "The Review Panel over the whole window", steps: [open, "key control+return"]),
     window(
         "whole-tablet", "A mockup at a tablet's size, over the whole window",
-        steps: [open, "key shift+command+return", "key control+command+3"]),
+        steps: [open, "key control+return", "key control+command+3"]),
     window("older", "An older revision, with a newer one to go to", steps: [open, "key control+command+down"]),
     window(
         "arrived", "Comments sent, and the panel went on to the revision that answers them",
@@ -119,7 +119,7 @@ let previewScreens: [Screen] = [
         steps: [open, "wait 600"]),
     window(
         "comments-whole", "Comments beside the page, over the whole window", size: .mac(1440, 900), data: grouped,
-        steps: [open, "key shift+command+return", "wait 600"]),
+        steps: [open, "key control+return", "wait 600"]),
     window(
         "focus-mockup", "The focus moved from the prompt box to a mockup at a wide screen's size",
         steps: [open, "key control+command+2", "wait 600", "key control+shift+right", "wait 200"]),

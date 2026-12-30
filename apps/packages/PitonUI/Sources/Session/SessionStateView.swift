@@ -52,18 +52,7 @@ struct SessionStateView: View {
                     PromptBox(
                         store: store, place: .session(session.key), draft: box.draft, images: box.images,
                         placeholder: "Prompt", state: promptState,
-                        send: .first { _ in retry() }
-                    ) {
-                        ModelControls(
-                            store: store, source: .firstRun(session.key, session.state), project: session.project,
-                            choice: session.choice,
-                            chat: store.chat(running: session.key).map { chat in
-                                (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
-                            }
-                        ) { pick in
-                            request { try await store.choose(session.key, pick.choice) }
-                        }
-                    }
+                        send: .first { _ in retry() }, settings: PromptSettings(model: models))
                 }
             }
             .padding(.horizontal)
@@ -76,6 +65,17 @@ struct SessionStateView: View {
             draft?.follow(session: host)
         }
         .onChange(of: session.draft?.images) { _, images in box?.images.follow(images) }
+    }
+
+    private var models: ModelSetting {
+        ModelSetting(
+            source: .firstRun(session.key, session.state), project: session.project, choice: session.choice,
+            chat: store.chat(running: session.key).map { chat in
+                (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
+            }
+        ) { pick in
+            request { try await store.choose(session.key, pick.choice) }
+        }
     }
 
     /// Disabled while the steps run; enabled once they failed, to edit and send again.

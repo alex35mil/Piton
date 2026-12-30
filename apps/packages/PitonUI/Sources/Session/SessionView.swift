@@ -531,47 +531,53 @@ private struct LiveBox: View {
             placeholder: isWorking ? "Steer or follow up…" : "Message",
             send: .live(
                 working: isWorking, send: { mode, text in send(mode, text) },
-                abort: { actions.run("Abort didn't run") { try await store.abort(session) } },
+                stop: { actions.stopAgent(of: session) },
                 editing: editing.map { message in
                     QueueEditing(lane: message.lane) { queue.change(.cancelEdit(draft: draft.key)) }
                 },
                 // The queued message closest to the box: the last one shown that can still change.
                 editLast: model?.state?.queue.messages.last(where: \.changeable).map { message in
                     { queue.open(message) }
-                })
-        ) {
-            // A live session's model is its state's: until that comes, nothing names it (no remembered name either: a
-            // live session's choice isn't kept, so the project's default could name another model). A chat's session's
-            // are its chat's: its own, or the followed default.
-            ModelControls(
-                store: store, source: .live(session), project: nil, choice: choice,
-                current: model?.state.map { ($0.model, $0.thinkingLevel) },
-                chat: store.chat(running: session).map { chat in
-                    (.init(chat), { change { try await store.chooseChatModels(chat.chat, .default) } })
-                }
-            ) { pick in
-                let choice = pick.choice
-                let chat = store.chat(running: session)?.chat
-                change {
-                    if let chat {
-                        try await store.chooseChatModels(chat, .own(choice))
-                    } else {
-                        try await store.choose(session, choice)
-                    }
+                }),
+            settings: PromptSettings(model: models, gates: gates))
+    }
+
+    /// A live session's model is its state's: until that comes, nothing names it (no remembered name either: a live
+    /// session's choice isn't kept, so the project's default could name another model). A chat's session's are its chat's: its
+    /// own, or the followed default.
+    private var models: ModelSetting {
+        ModelSetting(
+            source: .live(session), project: nil, choice: choice,
+            current: model?.state.map { ($0.model, $0.thinkingLevel) },
+            chat: store.chat(running: session).map { chat in
+                (.init(chat), { change { try await store.chooseChatModels(chat.chat, .default) } })
+            }
+        ) { pick in
+            let choice = pick.choice
+            let chat = store.chat(running: session)?.chat
+            change {
+                if let chat {
+                    try await store.chooseChatModels(chat, .own(choice))
+                } else {
+                    try await store.choose(session, choice)
                 }
             }
-            // A chat's session follows its chat's gates: changed here, they're the chat's. Only a parent's chat has
-            // them (the Assistant's and a project's drive no work of their own).
-            if let chat = store.chat(running: session) {
-                if let chatGates = chat.gates {
-                    GatesControl(gates: chatGates) { gates in
-                        actions.run("Gates didn't change") { try await store.setChatGates(chat.chat, gates) }
-                    }
+        }
+    }
+
+    /// A chat's session follows its chat's gates: changed here, they're the chat's. Only a parent's chat has them (the
+    /// Assistant's and a project's drive no work of their own).
+    private var gates: GatesSetting? {
+        if let chat = store.chat(running: session) {
+            return chat.gates.map { chatGates in
+                GatesSetting(gates: chatGates) { gates in
+                    actions.run("Gates didn't change") { try await store.setChatGates(chat.chat, gates) }
                 }
-            } else if let gates = store.entry(session)?.gates {
-                GatesControl(gates: gates) { gates in
-                    actions.run("Gates didn't change") { try await store.setGates(session, gates) }
-                }
+            }
+        }
+        return (store.entry(session)?.gates).map { current in
+            GatesSetting(gates: current) { gates in
+                actions.run("Gates didn't change") { try await store.setGates(session, gates) }
             }
         }
     }
