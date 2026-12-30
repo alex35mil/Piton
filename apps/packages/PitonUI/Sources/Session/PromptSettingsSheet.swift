@@ -4,60 +4,21 @@ import SwiftUI
 /// A prompt box's settings in a sheet, where its row has no room for them (`PromptSettingsButton`): each agent's model and
 /// thinking level and the profiles, where a new session runs, and the gates, a switch each. A setting's row shows its value and
 /// pushes a page with its options (`ChoicePage`); choosing one goes back. A change applies at once.
-///
-/// Every page has the system's bar, this first one too, and the sheet keeps its height from page to page: a bar that comes with a
-/// push, or a sheet that grows with one, jumps as the pages slide. The user can drag it to its full height.
 struct PromptSettingsSheet: View {
     let settings: PromptSettings
     /// The model's list, which whoever opens the sheet has read by then: rows that come late would move the others.
     let models: ModelsRead
     let done: () -> Void
-    @Environment(\.theme) private var theme
-
-    private static let title = "Prompt Settings"
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                #if os(macOS)
-                    // Only drawn there (`apps:render`): the Mac's sheets have no bar.
-                    PitonPanelHeader {
-                        Text(Self.title).font(theme.typography.content(.headline).weight(.semibold))
-                        Spacer()
-                        doneButton
-                    }
-                #endif
-                ScrollView {
-                    VStack(alignment: .leading, spacing: theme.space.l) {
-                        ModelPages(setting: settings.model, read: models)
-                        if let place = settings.place { self.place(place) }
-                        if let gates = settings.gates { self.gates(gates) }
-                    }
-                    .padding(.horizontal, theme.space.xl)
-                    .padding(.vertical, theme.space.m)
-                }
-                .scrollBounceBehavior(.basedOnSize)
+            PitonSheetPage(title: "Prompt Settings", done: done) {
+                ModelPages(setting: settings.model, read: models)
+                if let place = settings.place { self.place(place) }
+                if let gates = settings.gates { self.gates(gates) }
             }
-            .background(theme.surface(.base).ignoresSafeArea())
-            #if os(iOS)
-                .barTitle(Self.title, phone: .inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { doneButton }
-                    .sharedBackgroundVisibility(.hidden)
-                }
-            #endif
         }
-        .environment(\.surfaceLevel, .base)
-        // A pushed page's title is in the bar, beside its way back.
-        .environment(\.pageTitlePlace, .navigationBar)
-        .presentationDetents([height, .large])
-    }
-
-    private var doneButton: some View {
-        Button("Done", action: done)
-            .buttonStyle(PitonButton(.ghost, role: .accent))
-            // The bar offers it a symbol's width.
-            .fixedSize()
+        .pitonSheet(height: height)
     }
 
     /// About as tall as what it has, by its sections: measured, it would change as it opens.
