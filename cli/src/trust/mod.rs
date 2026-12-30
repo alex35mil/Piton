@@ -269,13 +269,18 @@ pub fn read_state(db: &Path, inputs: &TrustInputs) -> Result<TrustState, crate::
 }
 
 /// The filter `piton config resolve` and `piton sandbox` use: the session's (`facts`), when they run in one, so a
-/// session keeps exactly what its launch kept; otherwise the decision in the state database (none: nothing is kept).
+/// session keeps exactly what its launch kept; otherwise the decision in the state database (none: nothing is kept). When
+/// it can't be read, nothing is kept either, and stderr says why: the callers' own output doesn't.
 pub fn current_filter(view: &crate::agent::facts::View, db: &Path, inputs: &TrustInputs) -> GrantFilter {
     match view.grants() {
         Some(filter) => filter.clone(),
-        None => read_state(db, inputs)
-            .map(|state| state.filter())
-            .unwrap_or(GrantFilter::None),
+        None => match read_state(db, inputs) {
+            Ok(state) => state.filter(),
+            Err(e) => {
+                eprintln!("piton: can't read your trust decisions, so no repository's grants apply: {e}");
+                GrantFilter::None
+            }
+        },
     }
 }
 

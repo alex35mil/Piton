@@ -48,13 +48,16 @@ fs.writeFileSync(path.join(TEST_CONFIG_HOME, "config.host.toml"), TEST_HOST_FILE
  * apply, as in a session of a trusted repository.
  */
 export function trustRepository(dir: string): void {
-    const db = new DatabaseSync(path.join(TEST_STATE, "piton.db"))
+    const file = path.join(TEST_STATE, "piton.db")
+    const isNew = !fs.existsSync(file)
+    const db = new DatabaseSync(file)
     try {
-        db.exec(`CREATE TABLE IF NOT EXISTS host (id INTEGER PRIMARY KEY CHECK (id = 1), host_id TEXT NOT NULL);
-            INSERT OR IGNORE INTO host VALUES (1, 'a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0');
-            CREATE TABLE IF NOT EXISTS trust (source TEXT PRIMARY KEY, decision TEXT NOT NULL
-                CHECK (decision IN ('trusted', 'declined')), grants TEXT NOT NULL, decided_at TEXT NOT NULL);
-            PRAGMA user_version = 2;`)
+        if (isNew) {
+            const schema = path.resolve(import.meta.dirname, "../../cli/src/state/schema.sql")
+            db.exec(`BEGIN; ${fs.readFileSync(schema, "utf-8")}
+                INSERT INTO host VALUES (1, 'a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0');
+                PRAGMA user_version = 1; COMMIT;`)
+        }
         db.prepare("INSERT OR REPLACE INTO trust VALUES (?, 'trusted', '[]', '2026-01-01T00:00:00Z')").run(
             fs.realpathSync(dir),
         )

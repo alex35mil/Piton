@@ -2085,7 +2085,10 @@ sessions and drafts, the work relations the workflows record (tracker items, Tas
 Piton made), and your chats: their chains of pi sessions and the full-text archive of the earlier ones. Each chat's
 memory is a file next to it (`chats/<id>/memory.md`). It holds no
 preferences. Deleting it resets this host's state; configuration is unaffected. A database newer than the binary
-refuses to start; an older one is migrated after a `.v<N>.bak` copy.
+refuses to start; an older one is migrated after a `.v<N>.bak` copy. No command opens
+one from before Piton's one-time conversion: it stays exactly as it is, and what only wanted your trust decisions or
+workers from it goes on without them and says so. Nothing is created beside a `piton.db-wal` whose database was moved
+away either: it can hold that one's last changes, so move it along.
 
 `search.db` beside it is the index Search Sessions reads: the text of your and the agents' messages in every session,
 read from pi's own files. It's built in the background when the daemon starts without one, kept current as messages
@@ -2093,7 +2096,9 @@ arrive, and never exported. Delete it any time while the daemon is stopped: it's
 
 - `piton state export <file>` writes a copy (safe while the daemon runs).
 - `piton state import <file> [--force]` replaces the database on a replacement Mac, keeping `host_id` so clients
-  see the same host. Stop the daemon first. It refuses over a database that holds state unless forced.
+  see the same host. Stop the daemon first. It refuses over a database that holds state, or a file that isn't
+  a state database, unless forced. Over one from before the conversion it always refuses, and such an export can't be
+  imported.
 
 ## MCP server
 

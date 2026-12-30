@@ -5,7 +5,7 @@
 //
 // Sandboxes don't nest: inside a sandbox (`piton sandbox inside`) nothing here can apply one, so this fails at once
 // there, naming the group.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -17,25 +17,28 @@ requireHost(piton, "browser-host.mjs", "it runs a browser's stand-in in the real
 
 await runTests({
     async "a sandboxed session's browser has a command's access and its own folder"(ctx) {
-        const [login, state] = [join(ctx.dir, "agent/auth.json"), join(ctx.dir, "state/state.db")];
+        const [login, state] = [join(ctx.dir, "agent/auth.json"), join(ctx.dir, "state/piton.db")];
         writeFileSync(login, "{}");
+        assert.ok(readFileSync(state).length > 0, "the daemon's database is there to be refused");
         const can = (name, command) => `${command} 2>/dev/null && ${name}=true || ${name}=false`;
+        // Why it's refused, so a missing file doesn't pass for a closed one.
+        const denied = (name, file) => `case "$(cat "${file}" 2>&1 >/dev/null)" in *"not permitted"*) ${name}=true;; *) ${name}=false;; esac`;
         putBrowser(
             ctx,
             [
                 can("project", `cat "${ctx.source}/.git/HEAD" >/dev/null`),
                 can("own", 'touch "$TMPDIR/x"'),
-                can("logins", `cat "${login}" >/dev/null`),
-                can("state", `cat "${state}" >/dev/null`),
+                denied("logins", login),
+                denied("state", state),
                 can("change", 'touch "$0.x"'),
-                `printf '{"project":%s,"own":%s,"logins":%s,"state":%s,"change":%s}\\0' $project $own $logins $state $change >&4`,
+                `printf '{"project":%s,"own":%s,"loginsDenied":%s,"stateDenied":%s,"change":%s}\\0' $project $own $logins $state $change >&4`,
                 "exec cat <&3 >&4",
             ].join("\n"),
         );
         const session = await sessionAt(ctx, "sandbox");
         const browser = await browserConnection(session);
         assert.equal((await browser.next()).type, "browser_ready");
-        assert.deepEqual(await browser.next(), { project: true, own: true, logins: false, state: false, change: false });
+        assert.deepEqual(await browser.next(), { project: true, own: true, loginsDenied: true, stateDenied: true, change: false });
         browser.close();
     },
 });

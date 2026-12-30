@@ -6,16 +6,25 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, params};
 
 use super::{
-    StateError,
+    StateError, before_conversion,
     db::{MIGRATIONS, State},
-    io, set_owner_only, sqlite,
+    file::DatabaseFile,
+    io, not_a_state, remains, set_owner_only, sqlite,
 };
 
 /// Writes a consistent copy of the database at `from` to `to`, which must not exist. Opens it read-only and never
-/// migrates: a running daemon may hold it, at a version this binary would migrate.
+/// migrates: a running daemon may hold it, at a version this binary would migrate. Refuses beside the last changes of a
+/// database that was moved away from `to`: SQLite would delete them.
 pub fn export(from: &Path, to: &Path) -> Result<(), StateError> {
     if to.symlink_metadata().is_ok() {
         return Err(StateError::Exists { path: to.to_path_buf() });
+    }
+    match DatabaseFile::at(to)? {
+        DatabaseFile::Missing => {}
+        DatabaseFile::Remains => return Err(remains(to)),
+        DatabaseFile::Empty | DatabaseFile::State | DatabaseFile::Old | DatabaseFile::Other => {
+            return Err(StateError::Exists { path: to.to_path_buf() });
+        }
     }
     let conn = open_existing(from)?;
     conn.execute("VACUUM INTO ?1", params![to.to_string_lossy()])
@@ -23,7 +32,8 @@ pub fn export(from: &Path, to: &Path) -> Result<(), StateError> {
     set_owner_only(to)
 }
 
-/// Whether the database at `path` is one this binary can use: it exists, is a state database, and isn't newer.
+/// Whether the database at `path` is one this binary can use: it exists, is a state database, and is neither newer nor
+/// from before the conversion.
 /// Read-only; never migrates.
 pub fn check(path: &Path) -> Result<(), StateError> {
     open_existing(path).map(drop)
@@ -37,48 +47,34 @@ pub fn read_trust(path: &Path, source: &Path) -> Result<Option<super::TrustRecor
         Err(StateError::Missing { .. }) => return Ok(None),
         Err(e) => return Err(e),
     };
-    // A database from before trust was kept has no table yet: nothing decided.
-    let has_table: bool = conn
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'trust')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|source| sqlite(path, source))?;
-    match has_table {
-        true => super::db::read_trust(&conn, path, source),
-        false => Ok(None),
-    }
+    super::db::read_trust(&conn, path, source)
 }
 
-/// `source`'s worker rows, read-only, for `piton worker info` outside the daemon: none when there's no database yet, or
-/// it predates the `workers` table.
+/// `source`'s worker rows, read-only, for `piton worker info` outside the daemon: none when there's no database yet.
 pub fn read_workers(path: &Path, source: &Path) -> Result<Vec<crate::relations::WorkerRow>, StateError> {
     let conn = match open_existing(path) {
         Ok(conn) => conn,
         Err(StateError::Missing { .. }) => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    let has_table: bool = conn
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'workers')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|source| sqlite(path, source))?;
-    match has_table {
-        true => super::workers::workers(&conn, path, source),
-        false => Ok(Vec::new()),
-    }
+    super::workers::workers(&conn, path, source)
 }
 
-/// Opens an existing database read-only after checking its version.
+/// Opens an existing database read-only after checking what it is and its version.
 fn open_existing(path: &Path) -> Result<Connection, StateError> {
     use rusqlite::OpenFlags;
+    let missing = || StateError::Missing {
+        path: path.to_path_buf(),
+    };
     if !path.is_file() {
-        return Err(StateError::Missing {
-            path: path.to_path_buf(),
-        });
+        return Err(missing());
+    }
+    match DatabaseFile::at(path)? {
+        DatabaseFile::State => {}
+        DatabaseFile::Missing => return Err(missing()),
+        DatabaseFile::Empty | DatabaseFile::Other => return Err(not_a_state(path)),
+        DatabaseFile::Remains => return Err(remains(path)),
+        DatabaseFile::Old => return Err(before_conversion(path)),
     }
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .map_err(|source| sqlite(path, source))?;
@@ -93,57 +89,63 @@ fn open_existing(path: &Path) -> Result<Connection, StateError> {
             supported,
         });
     }
-    if found == 0 {
-        return Err(StateError::NotAState {
-            path: path.to_path_buf(),
-        });
-    }
     Ok(conn)
 }
 
 /// Replaces the database at `to` with the export at `from` (migrated to this version), keeping its `host_id`. Refuses
-/// over a database that holds state unless `force`. The daemon must not be running: it holds the database open.
+/// over a database that holds state unless `force`, and always over one from before the conversion, or the last changes
+/// of one. The daemon must not be running: it holds the database open.
 pub fn import(from: &Path, to: &Path, force: bool) -> Result<(), StateError> {
-    if !force && to.exists() {
-        let current = State::open(to)?;
-        let tables = current.tables_with_state()?;
-        if !tables.is_empty() {
-            return Err(StateError::HasState {
-                path: to.to_path_buf(),
-                tables: tables.join(", "),
-            });
+    match DatabaseFile::at(from)? {
+        // Copying a missing one says so below.
+        DatabaseFile::State | DatabaseFile::Missing => {}
+        DatabaseFile::Empty | DatabaseFile::Other => return Err(not_a_state(from)),
+        DatabaseFile::Remains => return Err(remains(from)),
+        DatabaseFile::Old => return Err(before_conversion(from)),
+    }
+    match (DatabaseFile::at(to)?, force) {
+        (DatabaseFile::Old, _) => return Err(before_conversion(to)),
+        (DatabaseFile::Remains, _) => return Err(remains(to)),
+        (DatabaseFile::Other, false) => return Err(not_a_state(to)),
+        (DatabaseFile::State, false) => {
+            let tables = State::open(to)?.tables_with_state()?;
+            if !tables.is_empty() {
+                return Err(StateError::HasState {
+                    path: to.to_path_buf(),
+                    tables: tables.join(", "),
+                });
+            }
         }
+        (DatabaseFile::Missing | DatabaseFile::Empty, _) | (DatabaseFile::State | DatabaseFile::Other, true) => {}
     }
     // Check and migrate a copy next to the target, then swap it in, so a failed import changes nothing.
-    let staged = to.with_extension("db.import");
-    let _ = std::fs::remove_file(&staged);
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(|source| io(dir, source))?;
     }
-    std::fs::copy(from, &staged).map_err(|source| io(from, source))?;
-    let checked = (|| {
-        let conn = Connection::open(&staged).map_err(|source| sqlite(from, source))?;
-        let has_host: bool = conn
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'host')",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|source| sqlite(from, source))?;
-        if !has_host {
-            return Err(StateError::NotAState {
-                path: from.to_path_buf(),
-            });
+    let staging = staging_folder(to)?;
+    let staged = staging.join(super::FILE);
+    let imported = std::fs::copy(from, &staged)
+        .map_err(|source| io(from, source))
+        .and_then(|_| State::open(&staged).map(drop))
+        .and_then(|()| remove_database(to))
+        .and_then(|()| std::fs::rename(&staged, to).map_err(|source| io(to, source)));
+    let _ = std::fs::remove_dir_all(&staging);
+    imported
+}
+
+/// A new, empty folder beside `to`, on the same volume. Never one that's there already, which could be the user's.
+fn staging_folder(to: &Path) -> Result<PathBuf, StateError> {
+    let mut number = 0;
+    loop {
+        let mut name = to.as_os_str().to_owned();
+        name.push(format!(".import-{}-{number}", std::process::id()));
+        let folder = PathBuf::from(name);
+        match std::fs::create_dir(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(source) => return Err(io(&folder, source)),
         }
-        drop(conn);
-        State::open(&staged).map(drop)
-    })();
-    if let Err(e) = checked {
-        let _ = remove_database(&staged);
-        return Err(e);
     }
-    remove_database(to)?;
-    std::fs::rename(&staged, to).map_err(|source| io(to, source))
 }
 
 /// Removes a database file and its WAL companions.
@@ -209,5 +211,141 @@ mod tests {
             .unwrap();
         assert!(matches!(import(&junk, &other, true), Err(StateError::NotAState { .. })));
         assert_eq!(State::open(&other).unwrap().host_id().unwrap(), host);
+
+        // Something that isn't a state database is replaced only with force, and otherwise stays as it is.
+        let before = std::fs::read(&junk).unwrap();
+        assert!(matches!(
+            import(&exported, &junk, false),
+            Err(StateError::NotAState { .. })
+        ));
+        assert_eq!(std::fs::read(&junk).unwrap(), before);
+        assert!(matches!(check(&junk), Err(StateError::NotAState { .. })));
+        import(&exported, &junk, true).unwrap();
+        assert_eq!(State::open(&junk).unwrap().host_id().unwrap(), host);
+    }
+
+    /// An earlier Piton's database is never read, replaced, or taken in, whatever is forced, and neither are the last
+    /// changes of one that was moved.
+    #[test]
+    fn leaves_a_database_from_before_the_conversion_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = dir.path().join("current.db");
+        drop(State::open(&current).unwrap());
+        let exported = dir.path().join("export.db");
+        export(&current, &exported).unwrap();
+
+        // Its last changes are only in its `-wal`, as a killed daemon leaves them.
+        let live = dir.path().join("live.db");
+        let conn = Connection::open(&live).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE host (id); PRAGMA user_version = 36;",
+        )
+        .unwrap();
+        let old = dir.path().join("old.db");
+        let wal = dir.path().join("old.db-wal");
+        std::fs::copy(&live, &old).unwrap();
+        std::fs::copy(dir.path().join("live.db-wal"), &wal).unwrap();
+        let (main, changes) = (std::fs::read(&old).unwrap(), std::fs::read(&wal).unwrap());
+
+        let refused =
+            |result: Result<(), StateError>| assert!(matches!(result, Err(StateError::BeforeConversion { .. })));
+        refused(check(&old));
+        refused(export(&old, &dir.path().join("copy.db")));
+        refused(read_trust(&old, Path::new("/p")).map(drop));
+        refused(read_workers(&old, Path::new("/p")).map(drop));
+        for force in [false, true] {
+            refused(import(&old, &current, force));
+            refused(import(&exported, &old, force));
+        }
+        assert_eq!(std::fs::read(&old).unwrap(), main);
+        assert_eq!(std::fs::read(&wal).unwrap(), changes);
+        assert!(!dir.path().join("old.db-shm").exists());
+        assert!(!dir.path().join("copy.db").exists());
+
+        std::fs::remove_file(&old).unwrap();
+        for force in [false, true] {
+            assert!(matches!(
+                import(&exported, &old, force),
+                Err(StateError::Remains { .. })
+            ));
+        }
+        // SQLite deletes a `-wal` it finds beside a database it creates.
+        assert!(matches!(export(&current, &old), Err(StateError::Remains { .. })));
+        assert!(matches!(import(&old, &current, true), Err(StateError::Remains { .. })));
+        assert!(matches!(check(&old), Err(StateError::Missing { .. })));
+        assert_eq!(read_trust(&old, Path::new("/p")).unwrap(), None);
+        assert_eq!(std::fs::read(&wal).unwrap(), changes);
+        assert!(!old.exists());
+
+        // The same with an empty file in its place.
+        std::fs::write(&old, "").unwrap();
+        let refused = |result: Result<(), StateError>| assert!(matches!(result, Err(StateError::Remains { .. })));
+        refused(check(&old));
+        refused(State::open(&old).map(drop));
+        refused(read_trust(&old, Path::new("/p")).map(drop));
+        refused(read_workers(&old, Path::new("/p")).map(drop));
+        for force in [false, true] {
+            refused(import(&exported, &old, force));
+            refused(import(&old, &current, force));
+        }
+        assert_eq!(std::fs::read(&wal).unwrap(), changes);
+    }
+
+    /// An empty file isn't a database to read or take in, though a new one can be made there.
+    #[test]
+    fn an_empty_file_is_only_a_place_for_a_new_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = dir.path().join("current.db");
+        let host = State::open(&current).unwrap().host_id().unwrap();
+        let exported = dir.path().join("export.db");
+        export(&current, &exported).unwrap();
+        let empty = dir.path().join("empty.db");
+        std::fs::write(&empty, "").unwrap();
+        assert!(matches!(check(&empty), Err(StateError::NotAState { .. })));
+        assert!(matches!(
+            read_trust(&empty, Path::new("/p")),
+            Err(StateError::NotAState { .. })
+        ));
+        for force in [false, true] {
+            assert!(matches!(
+                import(&empty, &current, force),
+                Err(StateError::NotAState { .. })
+            ));
+        }
+        import(&exported, &empty, false).unwrap();
+        assert_eq!(State::open(&empty).unwrap().host_id().unwrap(), host);
+    }
+
+    /// Importing stages its copy in a folder of its own: a database someone moved aside beside the target stays, and an
+    /// export kept there imports.
+    #[test]
+    fn importing_leaves_the_files_beside_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = dir.path().join("piton.db");
+        let host = State::open(&current).unwrap().host_id().unwrap();
+        let exported = dir.path().join("export.db");
+        export(&current, &exported).unwrap();
+        let aside = dir.path().join("piton.db.import");
+        Connection::open(&aside)
+            .unwrap()
+            .execute_batch("CREATE TABLE host (id); PRAGMA user_version = 36;")
+            .unwrap();
+        let before = std::fs::read(&aside).unwrap();
+        import(&exported, &current, false).unwrap();
+        assert_eq!(std::fs::read(&aside).unwrap(), before);
+
+        std::fs::rename(&exported, &aside).unwrap();
+        import(&aside, &current, false).unwrap();
+        assert!(aside.is_file());
+        assert_eq!(State::open(&current).unwrap().host_id().unwrap(), host);
+        let staged = std::fs::read_dir(dir.path()).unwrap().filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".import-")
+        });
+        assert_eq!(staged.count(), 0);
     }
 }

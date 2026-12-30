@@ -138,16 +138,15 @@ export function requireHost(piton, file, why) {
     process.exit(1);
 }
 
-/// A fixed host identity, so replies are comparable; the daemon opens the database at version 1 and migrates it. A
-/// database the daemon already opened is left alone: setting its version back would run its migrations again.
+/// A new database with a fixed host identity, so replies are comparable. One the daemon already opened is left alone.
 export function seedState(path) {
     if (existsSync(path)) return;
-    execFileSync("sqlite3", [
-        path,
-        `CREATE TABLE IF NOT EXISTS host (id INTEGER PRIMARY KEY CHECK (id = 1), host_id TEXT NOT NULL);
-         INSERT OR IGNORE INTO host VALUES (1, 'e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0');
-         PRAGMA user_version = 1;`,
-    ]);
+    const schema = readFileSync(resolve(import.meta.dirname, "../../src/state/schema.sql"), "utf8");
+    execFileSync("sqlite3", [path], {
+        input: `BEGIN; ${schema}
+            INSERT INTO host VALUES (1, 'e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0');
+            PRAGMA user_version = 1; COMMIT;`,
+    });
 }
 
 const isTable = (value) => value && typeof value === "object" && !Array.isArray(value);

@@ -33,8 +33,7 @@ pub enum ReadyContent {
     Recorded {
         shipped: ShippedContent,
     },
-    /// Not known: a stage that came from a migration, a checkout that couldn't be read, or one with the work's branch not
-    /// checked out. Read when the session next launches or its next run settles.
+    /// Not known: a checkout that couldn't be read, or one with the work's branch not checked out. Read when the session next launches or its next run settles.
     Unread,
 }
 

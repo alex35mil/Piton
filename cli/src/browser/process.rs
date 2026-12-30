@@ -196,7 +196,7 @@ mod tests {
         assert!(!allowed(&browser.program(), Access::Write));
         assert!(allowed(&mine.path().join("profile/x"), Access::Write));
         assert!(!allowed(&other.path().join("profile/x"), Access::Read));
-        assert!(!allowed(&state.join("state.db"), Access::Read));
+        assert!(!allowed(&state.join(crate::state::FILE), Access::Read));
         let registers = |policy: &Policy| {
             let rules = policy.seatbelt().unwrap();
             let own = rules.iter().filter(|rule| rule.contains("mach-register"));

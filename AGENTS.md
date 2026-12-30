@@ -39,6 +39,10 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   removed keys). Change formats in place. The exception is the state database (`cli/src/state/db.rs`): its schema
   changes only through a new migration appended to `MIGRATIONS`, never by editing an existing one, so a database
   already at that version is migrated instead of silently missing the change.
+  **One exception, for #1070:** the schema in `docs/next-architecture.sql` replaces `MIGRATIONS` as a new version 1, in a
+  new file. `piton` refuses to open the old database and names the conversion, which is the only code that reads it. From
+  then on, the rule applies as before. Until the conversion, Tasks of #1070 edit version 1 in place
+  (`cli/src/state/schema.sql`).
 - Clients hold no logic. Branches, names, and every other decision live in the piton core (`cli/`); the apps, the
   Neovim plugin, and the pi package's tools send intent and show results. Design for the native apps first; the
   Neovim plugin adapts to the core afterwards.

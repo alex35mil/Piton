@@ -657,6 +657,17 @@ mod tests {
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
         assert!(matches!(status(&check(&host), Step::State), Status::Failed { message } if message.contains("newer")));
+
+        // One from before the conversion fails it too, and isn't replaced by applying the step.
+        std::fs::remove_file(f.config.state_db()).unwrap();
+        let conn = rusqlite::Connection::open(f.config.state_db()).unwrap();
+        conn.execute_batch("CREATE TABLE host (id); PRAGMA user_version = 36;")
+            .unwrap();
+        drop(conn);
+        assert!(
+            matches!(status(&check(&host), Step::State), Status::Failed { message } if message.contains("conversion"))
+        );
+        assert!(matches!(apply(&host, "state"), Err(ApplyError::State(_))));
         assert!(matches!(apply(&host, "nope"), Err(ApplyError::Unknown(_))));
     }
 

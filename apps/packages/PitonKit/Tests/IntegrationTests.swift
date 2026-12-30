@@ -93,13 +93,14 @@ private final class Daemon: @unchecked Sendable {
         command = ["\(tailscale)"]
         port = 0
         """.write(to: config.appendingPathComponent("config.host.toml"), atomically: true, encoding: .utf8)
-        // A fixed host identity in the daemon's database (next to its socket).
+        // A new database with a fixed host identity (next to the daemon's socket).
+        let schema = repo.appendingPathComponent("cli/src/state/schema.sql").path
         let seed = Process()
         seed.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
         seed.arguments = [
             dir.appendingPathComponent("piton.db").path,
+            ".read '\(schema)'",
             """
-            CREATE TABLE host (id INTEGER PRIMARY KEY CHECK (id = 1), host_id TEXT NOT NULL);
             INSERT INTO host VALUES (1, 'a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0');
             PRAGMA user_version = 1;
             """,

@@ -327,4 +327,33 @@ mod tests {
         assert_eq!(View::NoSession.grants(), None);
         assert!(View::NoSession.protected().is_none());
     }
+
+    /// A session keeps its grants whatever the state database is; outside one, a database this binary can't read keeps
+    /// none, and reading the decision says why.
+    #[test]
+    fn a_session_keeps_its_grants_when_trust_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("piton.db");
+        rusqlite::Connection::open(&old)
+            .unwrap()
+            .execute_batch("CREATE TABLE host (id); PRAGMA user_version = 36;")
+            .unwrap();
+        let inputs = crate::config::TrustInputs {
+            source: "/r".into(),
+            checkout: "/r".into(),
+            grants: [crate::config::GrantEntry::item("sandbox.presets", "rust")].into(),
+            trust: Default::default(),
+            mcp_servers: Vec::new(),
+        };
+        let session = View::Session(Box::new(facts(Path::new("/g"))));
+        assert_eq!(crate::trust::current_filter(&session, &old, &inputs), GrantFilter::All);
+        assert_eq!(
+            crate::trust::current_filter(&View::NoSession, &old, &inputs),
+            GrantFilter::None
+        );
+        assert!(matches!(
+            crate::trust::read_state(&old, &inputs),
+            Err(crate::state::StateError::BeforeConversion { .. })
+        ));
+    }
 }
