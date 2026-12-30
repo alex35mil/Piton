@@ -833,7 +833,7 @@ Several values of one filter show more; several filters show less. In the dialog
 - ⇥ checks or unchecks the row and goes to the next. ⇧⇥ right after takes that back; elsewhere it unchecks the row and goes up.
 - ↩ selects the row and closes. Once you checked something, it only closes.
 - Esc goes back to all the filters, and from there closes. ⌘W closes at once. What you checked stays.
-- The last row looks for what you typed instead, for a title that starts with a filter's or a value's name.
+- When typing opened it, the last row looks for what you typed instead, for a title that starts with a filter's or a value's name.
 
 With no dialog open, ↑, ↓, and ↩ go through the sessions left and open one. Esc clears the text, then the filters, then goes back to the
 prompt box. ⌫ or ⌥⌫ before any text removes the last value, and ⌘⌫ clears the filters with the text.

@@ -5,6 +5,7 @@ import SwiftUI
 /// would take it.
 private struct SessionFilterRows: View {
     let list: SessionFilterList
+    let kind: SessionCriterion.Kind
     let model: SessionFilterModel
     /// The height there is for them; nil: they fill what they're given, and scroll in it.
     let room: CGFloat?
@@ -25,6 +26,13 @@ private struct SessionFilterRows: View {
                         .buttonStyle(.plain)
                         .focusable(false)
                         .id(row.id)
+                    }
+                    // A page that typing opened has its search row instead.
+                    if list.rows.isEmpty {
+                        Text("No \(kind.name.lowercased()) with that name")
+                            .font(theme.typography.content(.menuRow(.title)))
+                            .foregroundStyle(theme.dim)
+                            .padding(theme.space.m)
                     }
                 }
                 .padding(.vertical, theme.length("row.inset"))
@@ -230,7 +238,7 @@ private struct SessionFilterPages: View {
             case .values(let kind, let list):
                 head(kind)
                 if model.sheet != nil, list.isLong { search(kind) }
-                SessionFilterRows(list: list, model: model, room: room)
+                SessionFilterRows(list: list, kind: kind, model: model, room: room)
             }
             PitonDivider(weight: .separator)
             footer

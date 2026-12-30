@@ -119,6 +119,13 @@ final class SessionFilterModel: OverlayKeys {
         }
     }
 
+    /// The field left the screen (Settings, a hidden sidebar): the dialog by it goes too, though by touch alone the caret was
+    /// never in the field.
+    func fieldGone() {
+        focusChanged(to: false)
+        if sheet == nil { closeDialog() }
+    }
+
     // MARK: The dialog
 
     /// The button: opens the dialog on every filter, or closes it there.
@@ -257,7 +264,7 @@ struct SessionFilterField: View {
         .onChange(of: actions.focusedArea(in: nil) == .sidebar) { _, has in if !has { focused = false } }
         // The sheet has the keys, and the on-screen keyboard goes.
         .onChange(of: model.sheet != nil) { _, open in if open { focused = false } }
-        .onDisappear { model.focusChanged(to: false) }
+        .onDisappear { model.fieldGone() }
     }
 
     /// By touch nothing is highlighted, so the keyboard's key only ends the typing.

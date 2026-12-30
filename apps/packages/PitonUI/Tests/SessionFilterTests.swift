@@ -184,6 +184,21 @@ private func openKind(_ model: SessionFilterModel) -> SessionCriterion.Kind? {
     #expect(!model.filter.isOn && model.page == nil && model.sheet == nil)
 }
 
+/// By touch alone the caret is never in the field, and the dialog still goes with it, and when another session opens.
+@MainActor
+@Test func theDialogGoesWithoutTheCaret() throws {
+    let actions = try filtering()
+    let model = actions.sessionFilter
+    model.open(.agent)
+    model.click(.agent(.working))
+    #expect(!model.focused && model.page != nil)
+    actions.selected = .session(2)
+    #expect(model.page == nil && model.filter.criteria == [.agent(.working)])
+    model.open(.agent)
+    model.fieldGone()
+    #expect(model.page == nil && model.filter.criteria == [.agent(.working)])
+}
+
 /// A new window starts with the values chosen before, and not the text.
 @MainActor
 @Test func aNewWindowHasTheFilter() throws {

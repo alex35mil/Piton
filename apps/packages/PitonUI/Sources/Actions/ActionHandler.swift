@@ -22,7 +22,10 @@ public final class ActionHandler {
             if let inspector, !inspector.belongs(to: selection) { self.inspector = nil }
             if let floating, floating.isSame(as: selected) { self.floating = nil }
             pruneFinders()
-            if selected?.isSame(as: oldValue) != true { keepOpenRow() }
+            if selected?.isSame(as: oldValue) != true {
+                sessionFilter.closeDialog()
+                keepOpenRow()
+            }
         }
     }
     /// The Review Panels left open, by session: a session's comes back with it, until it's closed or the app quits.
