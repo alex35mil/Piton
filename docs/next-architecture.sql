@@ -3,6 +3,7 @@ PRAGMA application_id = 0x5049544F;   -- a database of this design, whatever its
 
 -- Times are Unix milliseconds. IDs are the host's, never reused, and never a path or a provider's number.
 -- Work rows carry their project, and references to other work rows include it, so work can't cross projects by mistake.
+-- Preferences are in the user's configuration files, never here: a scope's logins and runners, what a tracker brings in, label groups.
 -- Items, sessions, and chats are never removed: deleting one empties it, and history keeps pointing at the row.
 
 -- ───────────── Where things are ─────────────
@@ -21,26 +22,11 @@ CREATE TABLE machines (            -- the host is one; runners join with #1090
 ) STRICT;
 CREATE UNIQUE INDEX one_host ON machines (role) WHERE role = 'host';
 
-CREATE TABLE scopes (              -- one default scope until #1089 lets the user make others
+CREATE TABLE scopes (              -- the scopes seen so far; one default scope until #1089 lets the user make others. Their nesting is their folders'
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   key TEXT NOT NULL UNIQUE,        -- the id in the user's own configuration file; 'default' for the default one
-  name TEXT NOT NULL,
-  parent INTEGER REFERENCES scopes (id),
-  CHECK (parent IS NULL OR parent <> id),
-  CHECK (key <> 'default' OR parent IS NULL)
+  removed_at INTEGER               -- no configuration names it any more
 ) STRICT;
-CREATE TRIGGER scopes_no_cycle_added AFTER INSERT ON scopes WHEN NEW.parent IS NOT NULL
-BEGIN
-  SELECT RAISE (ABORT, 'a scope inside itself') WHERE EXISTS (
-    WITH RECURSIVE up (id) AS (SELECT NEW.parent UNION SELECT s.parent FROM scopes s JOIN up ON s.id = up.id WHERE s.parent IS NOT NULL)
-    SELECT 1 FROM up WHERE id = NEW.id);
-END;
-CREATE TRIGGER scopes_no_cycle_moved AFTER UPDATE OF parent ON scopes WHEN NEW.parent IS NOT NULL
-BEGIN
-  SELECT RAISE (ABORT, 'a scope inside itself') WHERE EXISTS (
-    WITH RECURSIVE up (id) AS (SELECT NEW.parent UNION SELECT s.parent FROM scopes s JOIN up ON s.id = up.id WHERE s.parent IS NOT NULL)
-    SELECT 1 FROM up WHERE id = NEW.id);
-END;
 
 CREATE TABLE projects (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,7 +44,7 @@ CREATE TABLE project_folders (     -- the source, a worker's clone, or the Assis
   name TEXT NOT NULL,
   path TEXT,                                             -- none until it's created
   base TEXT,                                             -- a clone's base branch
-  item INTEGER,                                          -- the work a clone is for
+  item INTEGER,                                          -- the work a clone is for, also before it starts
   attempt INTEGER,
   state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
   created_at INTEGER NOT NULL,
@@ -66,9 +52,9 @@ CREATE TABLE project_folders (     -- the source, a worker's clone, or the Assis
   UNIQUE (id, project),
   FOREIGN KEY (item, project) REFERENCES items (id, project),
   FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
-  CHECK ((item IS NULL) = (attempt IS NULL)),
+  CHECK (attempt IS NULL OR item IS NOT NULL),
   CHECK ((project IS NULL) = (kind = 'assistant')),
-  CHECK (kind = 'clone' OR (attempt IS NULL AND base IS NULL)),
+  CHECK (kind = 'clone' OR (item IS NULL AND base IS NULL)),
   CHECK (state <> 'planned' OR path IS NULL),
   CHECK (state NOT IN ('present', 'deleting') OR path IS NOT NULL),
   CHECK ((state = 'deleted') = (deleted_at IS NOT NULL))
@@ -95,10 +81,13 @@ CREATE TABLE items (
   work TEXT CHECK (work IN ('feature', 'bugfix', 'refactor', 'chore', 'research', 'audit')),
   title TEXT NOT NULL,
   text TEXT NOT NULL DEFAULT '',                         -- the request; the tracker's description
+  text_written_with TEXT,                                -- the harness and model that wrote it, for its signature; none: the user's own words
   state TEXT NOT NULL CHECK (state IN ('backlog', 'todo', 'in_progress', 'done', 'canceled')),
-  priority INTEGER CHECK (priority BETWEEN 1 AND 4),     -- 1 is the most urgent
+  priority INTEGER CHECK (priority >= 1),                -- its place in the configured Priorities; 1 is the most urgent
   rank TEXT NOT NULL,                                    -- the order the user drags it into; synced only where the project mirrors its tracker
   parent INTEGER,
+  plan_position INTEGER,                                 -- its place in the parent's agreed Task list; none: added outside of it
+  parent_untold TEXT,                                    -- the state its parent's agent hasn't been told of yet
   parent_remote INTEGER REFERENCES remote_items (id),    -- its parent is an issue Piton only knows about
   sharing TEXT NOT NULL CHECK (sharing IN ('private', 'shared')),
   created_at INTEGER NOT NULL,
@@ -132,6 +121,9 @@ CREATE TABLE attempts (            -- one line of work on an item: its branch, p
   branch TEXT,                                           -- the working branch, or an Epic's umbrella
   start TEXT,                                            -- the branch it starts from
   target TEXT,                                           -- the branch it ships into
+  in_parts INTEGER NOT NULL DEFAULT 0 CHECK (in_parts IN (0, 1)),   -- several deliveries one after another; set before the first is submitted, or when a Task that shipped whole is reopened; only the user says it's done
+  accepted_list TEXT,                                    -- the subtasks as the user accepted them: titles, kinds, blockers, order, and branch relation
+  subtasks_into TEXT CHECK (subtasks_into IN ('target', 'branch')),   -- where its subtasks ship: its target, or its own umbrella branch
   workflow TEXT NOT NULL DEFAULT '{}',                   -- the workflow's own notes; the daemon doesn't read them
   revision INTEGER NOT NULL DEFAULT 0,                   -- compared and raised by every write of `workflow`
   ready_content TEXT,                                    -- what the branch held when it was reported ready, to tell a later change
@@ -179,7 +171,10 @@ CREATE TABLE deliveries (          -- one branch on its way into another: a whol
   target TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('open', 'submitted', 'merged', 'dropped')),
   approved_commit TEXT,                                  -- "ship it" was said about this commit; it merges once the forge allows it
+  merge_message TEXT,                                    -- the merge's title and text, from the agent that asked to ship
+  merge_method TEXT CHECK (merge_method IN ('squash', 'merge', 'rebase', 'direct')),   -- the one that was approved, with the target above
   covered_commit TEXT,                                   -- the commit the approval covers now: the approved one, a fix for the checks, or an update from the target; only this one merges
+  approved_target_commit TEXT,                           -- someone else's PR: the target's commit it was reviewed with; another one needs a new approval
   approved_at INTEGER,
   approved_by TEXT CHECK (approved_by IN ('user', 'gate')),   -- gate: the session's gate doesn't wait for the user
   merge INTEGER,
@@ -192,10 +187,12 @@ CREATE TABLE deliveries (          -- one branch on its way into another: a whol
   CHECK ((state = 'merged') = (merge IS NOT NULL)),
   CHECK ((approved_commit IS NULL) = (approved_at IS NULL) AND (approved_at IS NULL) = (approved_by IS NULL) AND (approved_at IS NULL) = (covered_commit IS NULL)),
   CHECK (approved_at IS NULL OR state IN ('submitted', 'merged')),
+  CHECK (approved_at IS NULL OR merge_method IS NOT NULL),
+  CHECK (approved_target_commit IS NULL OR approved_at IS NOT NULL),
   CHECK (dropped_because IS NULL OR state = 'dropped')
 ) STRICT;
 
-CREATE TABLE pull_requests (       -- the forge's copy of a delivery, someone else's to review, or one waiting in the inbox
+CREATE TABLE pull_requests (       -- the forge's copy of a delivery, someone else's to review (with a delivery once it's to be merged), or one waiting in the inbox
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id),
   repository TEXT NOT NULL,                              -- github:github.com/owner/name; the host too, for GitHub Enterprise
@@ -205,22 +202,29 @@ CREATE TABLE pull_requests (       -- the forge's copy of a delivery, someone el
   delivery INTEGER,
   review INTEGER,
   inbox TEXT CHECK (inbox IN ('waiting', 'declined')),
-  state TEXT CHECK (state IN ('open', 'merged', 'closed')),
+  state TEXT CHECK (state IN ('draft', 'open', 'merged', 'closed')),
   checks TEXT,                                           -- each check and required review, as last read, JSON
   read_at INTEGER,
   UNIQUE (repository, number),
   FOREIGN KEY (delivery, project) REFERENCES deliveries (id, project),
   FOREIGN KEY (review, project) REFERENCES items (id, project),
-  CHECK ((delivery IS NOT NULL) + (review IS NOT NULL) + (inbox IS NOT NULL) = 1)
+  CHECK ((inbox IS NOT NULL) = (delivery IS NULL AND review IS NULL))
 ) STRICT;
 
 -- Dropping an attempt stops whatever of it could still ship.
 CREATE TRIGGER dropped_attempt_ships_nothing AFTER UPDATE OF stage ON attempts WHEN NEW.stage = 'dropped'
 BEGIN
   DELETE FROM merge_queue WHERE delivery IN (SELECT id FROM deliveries WHERE attempt = NEW.id);
-  UPDATE deliveries SET state = 'dropped', dropped_because = 'attempt_dropped', approved_commit = NULL, covered_commit = NULL, approved_at = NULL, approved_by = NULL
+  UPDATE deliveries SET state = 'dropped', dropped_because = 'attempt_dropped', approved_commit = NULL, covered_commit = NULL, approved_target_commit = NULL, approved_at = NULL, approved_by = NULL
     WHERE attempt = NEW.id AND state IN ('open', 'submitted');
 END;
+
+CREATE TRIGGER review_approval_names_its_target BEFORE UPDATE OF approved_at, approved_target_commit ON deliveries
+WHEN NEW.approved_at IS NOT NULL AND NEW.approved_target_commit IS NULL AND EXISTS (SELECT 1 FROM attempts a JOIN items i ON i.id = a.item WHERE a.id = NEW.attempt AND i.kind = 'review')
+BEGIN SELECT RAISE (ABORT, 'an approval of someone else''s PR names the target commit it was reviewed with'); END;
+CREATE TRIGGER review_approval_names_its_target_added BEFORE INSERT ON deliveries
+WHEN NEW.approved_at IS NOT NULL AND NEW.approved_target_commit IS NULL AND EXISTS (SELECT 1 FROM attempts a JOIN items i ON i.id = a.item WHERE a.id = NEW.attempt AND i.kind = 'review')
+BEGIN SELECT RAISE (ABORT, 'an approval of someone else''s PR names the target commit it was reviewed with'); END;
 
 CREATE TABLE documents (           -- plan, notes, result, …: the host's record; files in a folder are working copies
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -243,6 +247,7 @@ CREATE TABLE document_revisions (
   number INTEGER NOT NULL,
   text TEXT NOT NULL,
   by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'piton')),
+  written_with TEXT,                                     -- the harness and model, for the signature when it's published
   session INTEGER REFERENCES sessions (id),
   at INTEGER NOT NULL,
   PRIMARY KEY (document, number)
@@ -335,33 +340,25 @@ CREATE TABLE comments (
   item INTEGER NOT NULL REFERENCES items (id),
   author TEXT NOT NULL CHECK (author IN ('user', 'agent', 'person')),
   person TEXT,                                           -- a person's name on the tracker
+  written_with TEXT,                                     -- an agent's harness and model, for the signature when it's shared, however much later
   text TEXT NOT NULL,
   sharing TEXT NOT NULL CHECK (sharing IN ('private', 'shared')),
   created_at INTEGER NOT NULL,
   edited_at INTEGER,
   deleted_at INTEGER,
   UNIQUE (id, item),
-  CHECK ((author = 'person') = (person IS NOT NULL))
+  CHECK ((author = 'person') = (person IS NOT NULL)),
+  CHECK ((author = 'agent') = (written_with IS NOT NULL))
 ) STRICT;
 CREATE INDEX comments_item ON comments (item, created_at);
 
-CREATE TABLE label_groups (
+CREATE TABLE labels (              -- which group a label is in, and whether an item may have several of it, is configured; the daemon enforces it
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
-  key TEXT NOT NULL,
-  many INTEGER NOT NULL CHECK (many IN (0, 1)),          -- 0: an item has at most one of its labels
-  UNIQUE (project, key),
-  UNIQUE (id, project)
-) STRICT;
-CREATE TABLE labels (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
-  label_group INTEGER,
   name TEXT NOT NULL,
   color TEXT,
   UNIQUE (project, name),
-  UNIQUE (id, project),
-  FOREIGN KEY (label_group, project) REFERENCES label_groups (id, project)
+  UNIQUE (id, project)
 ) STRICT;
 CREATE TABLE item_labels (
   item INTEGER NOT NULL,
@@ -371,18 +368,8 @@ CREATE TABLE item_labels (
   FOREIGN KEY (item, project) REFERENCES items (id, project),
   FOREIGN KEY (label, project) REFERENCES labels (id, project) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
-CREATE TRIGGER one_label_of_a_group BEFORE INSERT ON item_labels
-WHEN EXISTS (SELECT 1 FROM labels n JOIN label_groups g ON g.id = n.label_group AND g.many = 0
-  JOIN labels o ON o.label_group = g.id JOIN item_labels x ON x.label = o.id AND x.item = NEW.item WHERE n.id = NEW.label AND o.id <> n.id)
-BEGIN SELECT RAISE (ABORT, 'a second label of a group that allows one'); END;
 CREATE TRIGGER item_labels_fixed BEFORE UPDATE ON item_labels
 BEGIN SELECT RAISE (ABORT, 'a label is added or removed, never changed into another'); END;
-CREATE TRIGGER one_label_after_moving AFTER UPDATE OF label_group ON labels WHEN EXISTS (
-  SELECT 1 FROM item_labels x JOIN labels l ON l.id = x.label JOIN label_groups g ON g.id = l.label_group AND g.many = 0 WHERE g.id = NEW.label_group GROUP BY x.item HAVING count(*) > 1)
-BEGIN SELECT RAISE (ABORT, 'a second label of a group that allows one'); END;
-CREATE TRIGGER one_label_after_limiting AFTER UPDATE OF many ON label_groups WHEN NEW.many = 0 AND EXISTS (
-  SELECT 1 FROM item_labels x JOIN labels l ON l.id = x.label WHERE l.label_group = NEW.id GROUP BY x.item HAVING count(*) > 1)
-BEGIN SELECT RAISE (ABORT, 'a second label of a group that allows one'); END;
 
 -- ───────────── Trackers ─────────────
 CREATE TABLE trackers (            -- a project's connection to one tracker; a project that switches keeps the old row
@@ -390,27 +377,23 @@ CREATE TABLE trackers (            -- a project's connection to one tracker; a p
   project INTEGER NOT NULL REFERENCES projects (id),
   provider TEXT NOT NULL CHECK (provider IN ('github', 'linear')),
   place TEXT NOT NULL,                                   -- github:github.com/owner/name, or linear:<team id>; projects may share one
-  brings_in TEXT NOT NULL CHECK (brings_in IN ('everything', 'mine', 'picked')),
-  shares_new INTEGER NOT NULL CHECK (shares_new IN (0, 1)),
-  background INTEGER NOT NULL DEFAULT 1 CHECK (background IN (0, 1)),
   seen TEXT NOT NULL DEFAULT '{}',                       -- where the last check stopped (times, ETags); the provider's own shape
   agreed_order TEXT,                                     -- the open items' order both sides last had, as their remote_items; only while the project mirrors it
   sending_order TEXT,                                    -- the items a write is moving, until it's confirmed
   checked_at INTEGER,
   connected_at INTEGER NOT NULL,
   disconnected_at INTEGER,
-  CHECK (agreed_order IS NULL OR (brings_in = 'everything' AND shares_new = 1)),
   CHECK (sending_order IS NULL OR agreed_order IS NOT NULL),
   UNIQUE (project, provider, place),                     -- connecting the same place again uses the row it had
   UNIQUE (id, project)
 ) STRICT;
 CREATE UNIQUE INDEX one_tracker ON trackers (project) WHERE disconnected_at IS NULL;
 
-CREATE TABLE remote_items (        -- an issue or a Linear Project: an item's other copy, or one Piton only knows about
+CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull request's own card on a GitHub Project: an item's other copy, or one Piton only knows about
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tracker INTEGER NOT NULL,
   project INTEGER NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('issue', 'project')),
+  kind TEXT NOT NULL CHECK (kind IN ('issue', 'project', 'pull_request')),
   item INTEGER,                                          -- none: only known about
   inbox TEXT CHECK (inbox IN ('waiting', 'declined')),   -- someone else's, for the user to accept; nothing is sent either way
   parent INTEGER,                                        -- someone else's Task under the user's item
@@ -421,6 +404,9 @@ CREATE TABLE remote_items (        -- an issue or a Linear Project: an item's ot
   url TEXT,
   title TEXT NOT NULL,
   status TEXT,                                           -- the tracker's own Status, also when Piton's state differs
+  status_written_at INTEGER,                             -- Piton's last Status write
+  status_check_at INTEGER,                               -- when to look whether it held, whoever is around; none: looked
+  status_repeated INTEGER NOT NULL DEFAULT 0 CHECK (status_repeated IN (0, 1)),   -- it was written once more; after that it's left alone
   assignee TEXT,
   assigned_to_user INTEGER NOT NULL DEFAULT 0 CHECK (assigned_to_user IN (0, 1)),
   author TEXT,
@@ -486,19 +472,18 @@ CREATE TABLE sync_conflicts (      -- a change on both sides that Piton won't se
   project INTEGER NOT NULL,
   comment INTEGER,                                       -- the clash is in this comment
   field TEXT NOT NULL CHECK (field IN ('title', 'text', 'state', 'priority', 'parent', 'label')),
-  label_group INTEGER,                                   -- which group's label
+  label_group TEXT,                                      -- which configured group's label
   agreed TEXT NOT NULL,
   ours TEXT NOT NULL,
   theirs TEXT NOT NULL,
   found_at INTEGER NOT NULL,
   settled_at INTEGER,
   FOREIGN KEY (remote_item, project) REFERENCES remote_items (id, project),
-  FOREIGN KEY (label_group, project) REFERENCES label_groups (id, project),
   FOREIGN KEY (comment, remote_item) REFERENCES remote_comments (comment, remote_item),
   CHECK (comment IS NULL OR field = 'text'),
   CHECK ((label_group IS NOT NULL) = (field = 'label'))
 ) STRICT;
-CREATE UNIQUE INDEX one_open_conflict ON sync_conflicts (remote_item, ifnull(comment, 0), field, ifnull(label_group, 0)) WHERE settled_at IS NULL;
+CREATE UNIQUE INDEX one_open_conflict ON sync_conflicts (remote_item, ifnull(comment, 0), field, ifnull(label_group, '')) WHERE settled_at IS NULL;
 
 CREATE TABLE blockers (            -- the item waits for another item, of any project, or for an issue Piton only knows about
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -625,14 +610,13 @@ CREATE TABLE messages (
   CHECK ((to_chat IS NULL) <> (to_session IS NULL))
 ) STRICT;
 
-CREATE TABLE merge_queue (         -- who ships into a branch next
-  project INTEGER NOT NULL,
+CREATE TABLE merge_queue (         -- who ships into a branch next; one line for a repository, also when it has several projects here
+  place TEXT NOT NULL,                                   -- github:github.com/owner/name, or project:<id> with no forge
   target TEXT NOT NULL,
   position INTEGER NOT NULL,
-  delivery INTEGER NOT NULL UNIQUE,
+  delivery INTEGER NOT NULL UNIQUE REFERENCES deliveries (id),
   state TEXT NOT NULL,
-  PRIMARY KEY (project, target, position),
-  FOREIGN KEY (delivery, project) REFERENCES deliveries (id, project)
+  PRIMARY KEY (place, target, position)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE previews (            -- mockups and, later, walkthroughs: the work's, or a session's with no work
@@ -697,22 +681,15 @@ CREATE TABLE surviving_processes (machine INTEGER NOT NULL REFERENCES machines (
 CREATE TABLE app_runs (id TEXT PRIMARY KEY, folder INTEGER NOT NULL REFERENCES project_folders (id), spec TEXT NOT NULL, processes TEXT NOT NULL) STRICT;
 CREATE TABLE app_run_host_answers (project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE, name TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY (project, name)) STRICT;
 
--- Added by #1089 (scopes and accounts), as migrations over the first schema.
-ALTER TABLE scopes ADD COLUMN uses_default_logins INTEGER NOT NULL DEFAULT 0 CHECK (uses_default_logins IN (0, 1));
-ALTER TABLE scopes ADD COLUMN removed_at INTEGER;
-
-CREATE TABLE accounts (            -- a login on one machine, for one scope; never the secret itself
+-- Added by #1089 (scopes and accounts), as a migration over the first schema.
+CREATE TABLE accounts (            -- how a configured login is doing on one machine; the configuration says where it comes from, and the secret is never here
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   machine INTEGER NOT NULL REFERENCES machines (id),
   scope INTEGER NOT NULL REFERENCES scopes (id),
-  service TEXT NOT NULL,                                 -- anthropic, claude-code, github, linear, mcp:<server>
-  name TEXT NOT NULL,                                    -- what the user sees: "Client A's Linear"
-  used_by TEXT NOT NULL DEFAULT 'both' CHECK (used_by IN ('daemon', 'sessions', 'both')),
-  kept_in TEXT NOT NULL CHECK (kept_in IN ('pi', 'claude', 'git', 'ssh_key', 'link', 'proxied_link', 'command', 'environment', 'keychain', 'fnox')),   -- git: the user's own Git login
-  source TEXT,                                           -- where: the link, the command, the variable's or the entry's name; never the secret
-  state TEXT NOT NULL CHECK (state IN ('ready', 'expired', 'signed_out')),
-  checked_at INTEGER,
-  CHECK ((kept_in IN ('ssh_key', 'link', 'proxied_link', 'command', 'environment', 'keychain', 'fnox')) = (source IS NOT NULL))
+  service TEXT NOT NULL,                                 -- anthropic, claude-code, github, linear, git:<host>, mcp:<server>
+  used_by TEXT NOT NULL CHECK (used_by IN ('daemon', 'sessions', 'both')),
+  state TEXT NOT NULL CHECK (state IN ('ready', 'expired', 'signed_out', 'unreadable')),
+  checked_at INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX one_daemon_login ON accounts (machine, scope, service) WHERE used_by IN ('daemon', 'both');
 CREATE UNIQUE INDEX one_session_login ON accounts (machine, scope, service) WHERE used_by IN ('sessions', 'both');
@@ -721,10 +698,3 @@ CREATE UNIQUE INDEX one_session_login ON accounts (machine, scope, service) WHER
 ALTER TABLE machines ADD COLUMN key TEXT;                -- the runner's public key, from pairing
 ALTER TABLE machines ADD COLUMN version TEXT;
 ALTER TABLE machines ADD COLUMN seen_at INTEGER;
-ALTER TABLE projects ADD COLUMN runs_on INTEGER REFERENCES machines (id);     -- none: the host
-ALTER TABLE scopes ADD COLUMN runners TEXT NOT NULL DEFAULT 'inherit' CHECK (runners IN ('inherit', 'listed'));   -- listed, with none in the list: the host only
-CREATE TABLE scope_runners (
-  scope INTEGER NOT NULL REFERENCES scopes (id) ON DELETE CASCADE,
-  machine INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
-  PRIMARY KEY (scope, machine)
-) STRICT, WITHOUT ROWID;
