@@ -148,6 +148,11 @@ public final class Store {
         guard let self else { throw Connection.RequestError.notSent }
         return try await self.read { try await $0.highlight(language: language, code: code) }
     }
+    /// What prompt boxes offer after a `/` (`commands`).
+    @ObservationIgnored private lazy var commandLists = CommandLists { [weak self] place in
+        guard let self else { throw Connection.RequestError.notSent }
+        return try await self.read { try await $0.commands(for: place) }
+    }
     /// The diffs of the files questions would change, by session and question (`fileReview`).
     @ObservationIgnored private var reviews: [ReviewKey: [FileDiff]] = [:]
     private struct ReviewKey: Hashable {
@@ -1607,9 +1612,14 @@ public final class Store {
         }
     }
 
-    /// The commands a prompt box offers after a `/`. Throws when the host can't list them.
+    /// The commands a prompt box offers after a `/`, as the host lists them now. Throws when it can't.
     public func commands(for place: PromptPlace) async throws -> [PromptCommand] {
-        try await read { try await $0.commands(for: place) }
+        try await commandLists.load(for: place)
+    }
+
+    /// The last ones it listed there, while the app runs; nil before the first.
+    public func keptCommands(for place: PromptPlace) -> [PromptCommand]? {
+        commandLists.kept(for: place)
     }
 
     /// A complete model choice: a live session's pi takes Main's model and level and the session its reviewer; a failed

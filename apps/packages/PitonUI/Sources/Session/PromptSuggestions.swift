@@ -30,26 +30,53 @@ final class PromptSuggestions: OverlayKeys {
             case .reference(let query): "@" + query.text
             }
         }
+
+        /// Whether both complete from the same list.
+        func sharesList(with other: Query) -> Bool {
+            switch (self, other) {
+            case (.command, .command), (.reference, .reference): true
+            case (.command, .reference), (.reference, .command): false
+            }
+        }
+    }
+
+    /// What was asked for before the query's rows are there.
+    private enum Choice {
+        case none
+        /// The best row, once they are: ↩ or ⇥ came first.
+        case best
     }
 
     private enum Phase: Equatable {
         case closed
         /// Esc or ⌘W, or a row chosen: closed while the same command or reference is typed on.
         case dismissed
-        case open(Query)
+        case open(Query, Choice)
     }
 
     /// Where a box's lists come from.
     struct Source {
+        /// The last commands listed there, by any box.
+        let keptCommands: @MainActor () -> [PromptCommand]?
         let commands: @MainActor () async throws -> [PromptCommand]
         let references: @MainActor () async throws -> ReferenceChoices
     }
 
-    /// What the host last listed: shown while a fresh list loads.
+    /// What the host listed.
     private enum Listed<Entries: Equatable>: Equatable {
         case none
+        /// A fresh list is on its way; `kept`, the earlier one, shows meanwhile.
+        case loading(kept: Entries?)
         case loaded(Entries)
         case failed(String)
+
+        var entries: Entries? {
+            switch self {
+            case .loading(let kept): kept
+            case .loaded(let entries): entries
+            case .none, .failed: nil
+            }
+        }
     }
 
     /// The references that match what's typed: found off the main actor, a moment after it's typed.
@@ -58,8 +85,8 @@ final class PromptSuggestions: OverlayKeys {
         case done
         /// Nothing matches this, nor will anything match more of it.
         case nothing(ReferenceQuery)
-        /// The rows are still an earlier query's; `choosing`: the best one is chosen once they aren't (↩ or ⇥ came first).
-        case under(Task<Void, Never>, choosing: Bool)
+        /// The rows are still an earlier query's.
+        case under(Task<Void, Never>)
     }
 
     private var phase = Phase.closed
@@ -86,14 +113,16 @@ final class PromptSuggestions: OverlayKeys {
         references = .none
         list = nil
         switch phase {
-        case .open(let query): fetch(query)
+        case .open(let query, let choice):
+            fetch(query)
+            show(query, choice)
         case .closed, .dismissed: break
         }
     }
 
     /// What it shows; nil when it's closed or nothing matches.
     var content: SuggestionContent? {
-        guard case .open(let query) = phase else { return nil }
+        guard case .open(let query, _) = phase else { return nil }
         return switch query {
         case .command: content(commands, loading: "Loading commands…")
         case .reference: content(references, loading: "Loading files and sessions…")
@@ -104,12 +133,18 @@ final class PromptSuggestions: OverlayKeys {
         switch listed {
         case .none: .loading(loading)
         case .failed(let message): .failed(message)
-        case .loaded:
-            switch (list, ranking) {
-            case (let list?, _): .rows(list)
-            case (nil, .under): .loading("Searching…")
-            case (nil, .done), (nil, .nothing): nil
-            }
+        // The fresh list may have what the kept one doesn't.
+        case .loading: rows ?? .loading(loading)
+        case .loaded: rows
+        }
+    }
+
+    /// The rows there are; nil when nothing matches.
+    private var rows: SuggestionContent? {
+        switch (list, ranking) {
+        case (let list?, _): .rows(list)
+        case (nil, .under): .loading("Searching…")
+        case (nil, .done), (nil, .nothing): nil
         }
     }
 
@@ -123,9 +158,9 @@ final class PromptSuggestions: OverlayKeys {
         switch phase {
         case .dismissed: break
         case .closed:
-            show(query)
             fetch(query)
-        case .open: show(query)
+            show(query, .none)
+        case .open(let shown, _): change(from: shown, to: query)
         }
     }
 
@@ -134,32 +169,47 @@ final class PromptSuggestions: OverlayKeys {
         guard phase != .closed else { return }
         guard let query else { return close() }
         switch phase {
-        case .open(let shown) where shown != query: show(query)
+        case .open(let shown, _) where shown != query: change(from: shown, to: query)
         case .open, .dismissed, .closed: break
         }
     }
 
-    private func show(_ query: Query) {
-        phase = .open(query)
+    private func change(from shown: Query, to query: Query) {
+        if !shown.sharesList(with: query) {
+            stopRanking()
+            fetch(query)
+        }
+        show(query, .none)
+    }
+
+    private func show(_ query: Query, _ choice: Choice) {
+        phase = .open(query, choice)
         switch query {
         case .command(let query):
             stopRanking()
-            list =
-                switch commands {
-                case .loaded(let commands): SuggestionList(query.matches(in: commands))
-                case .none, .failed: nil
-                }
+            list = commands.entries.flatMap { SuggestionList(query.matches(in: $0)) }
         case .reference(let query):
             switch ranking {
             case .nothing(let shorter) where query.text.hasPrefix(shorter.text): break
             case .nothing, .done, .under: rank(query)
             }
         }
+        settle()
+    }
+
+    /// Makes the choice that was asked for before the rows were there, or drops it when there will be none.
+    private func settle() {
+        guard case .open(let query, .best) = phase else { return }
+        switch (content, ranking) {
+        case (.rows(let list)?, .done), (.rows(let list)?, .nothing): choose(list.selected)
+        case (.failed?, _), (nil, _): phase = .open(query, .none)
+        case (.rows?, .under), (.loading?, _): break
+        }
     }
 
     private func rank(_ query: ReferenceQuery) {
         stopRanking()
-        guard case .loaded(let choices) = references else {
+        guard let choices = references.entries else {
             list = nil
             return
         }
@@ -178,22 +228,17 @@ final class PromptSuggestions: OverlayKeys {
             guard !Task.isCancelled, let rows else { return }
             ranked(rows, for: query)
         }
-        ranking = .under(task, choosing: false)
+        ranking = .under(task)
     }
 
     private func ranked(_ rows: [Suggestion], for query: ReferenceQuery) {
-        let chosen =
-            switch ranking {
-            case .under(_, let choosing): choosing
-            case .done, .nothing: false
-            }
         ranking = rows.isEmpty ? .nothing(query) : .done
         list = SuggestionList(rows)
-        if chosen, let list { choose(list.selected) }
+        settle()
     }
 
     private func stopRanking() {
-        if case .under(let task, _) = ranking { task.cancel() }
+        if case .under(let task) = ranking { task.cancel() }
         ranking = .done
     }
 
@@ -213,19 +258,36 @@ final class PromptSuggestions: OverlayKeys {
     private func fetch(_ query: Query) {
         loading?.cancel()
         let source = source
-        loading = Task {
-            switch query {
-            case .command:
+        switch query {
+        case .command:
+            commands = .loading(kept: source.keptCommands())
+            loading = Task {
                 let answer = await Self.answer("Commands didn't load", source.commands)
-                guard !Task.isCancelled, answer != commands else { return }
+                guard !Task.isCancelled else { return }
+                let kept = commands.entries
                 commands = answer
-            case .reference:
-                let answer = await Self.answer("Files and sessions didn't load", source.references)
-                guard !Task.isCancelled, answer != references else { return }
-                references = answer
-                stopRanking()
+                loaded(changed: kept == nil || kept != answer.entries)
             }
-            if case .open(let query) = phase { show(query) }
+        case .reference:
+            references = .loading(kept: references.entries)
+            loading = Task {
+                let answer = await Self.answer("Files and sessions didn't load", source.references)
+                guard !Task.isCancelled else { return }
+                let kept = references.entries
+                references = answer
+                loaded(changed: kept == nil || kept != answer.entries)
+            }
+        }
+    }
+
+    /// The open query's list came. The same one as before leaves its rows, and the selection in them.
+    private func loaded(changed: Bool) {
+        guard case .open(let query, let choice) = phase else { return }
+        if changed {
+            stopRanking()
+            show(query, choice)
+        } else {
+            settle()
         }
     }
 
@@ -244,7 +306,7 @@ final class PromptSuggestions: OverlayKeys {
     /// Puts what the row stands for in the box in place of what's typed of it: a command, ready for its arguments, or a
     /// reference's chip.
     func choose(_ row: Suggestion) {
-        guard case .open(let query) = phase else { return }
+        guard case .open(let query, _) = phase else { return }
         dismiss()
         editor.complete(last: query.typed, with: row.completion)
     }
@@ -253,14 +315,12 @@ final class PromptSuggestions: OverlayKeys {
 
     var chords: [KeyChord] {
         let closing = [KeyChord(.escape), KeyChord(.w, [.command])]
-        let choosing = [KeyChord(.up), KeyChord(.down), KeyChord(.tab)] + closing
-        switch (content, ranking) {
-        case (nil, _): return []
-        case (_, .under): return choosing + [KeyChord(.return)]
-        case (.rows(let list)?, .done), (.rows(let list)?, .nothing):
-            return choosing + (isWhole(list.selected) ? [] : [KeyChord(.return)])
-        case (.loading?, .done), (.failed?, .done), (.loading?, .nothing), (.failed?, .nothing):
-            return closing
+        let choosing = [KeyChord(.return), KeyChord(.tab)] + closing
+        return switch content {
+        case nil: []
+        case .rows: [KeyChord(.up), KeyChord(.down)] + choosing
+        case .loading: choosing
+        case .failed: closing
         }
     }
 
@@ -271,18 +331,11 @@ final class PromptSuggestions: OverlayKeys {
         case KeyChord(.up): list?.move(by: -1)
         case KeyChord(.down): list?.move(by: 1)
         default:
-            switch ranking {
-            case .under(let task, _): ranking = .under(task, choosing: true)
-            case .done, .nothing: if let list { choose(list.selected) }
-            }
+            guard case .open(let query, _) = phase else { return false }
+            phase = .open(query, .best)
+            settle()
         }
         return true
-    }
-
-    /// A command whose whole name is typed: there's nothing to complete, and ↩ sends the message.
-    private func isWhole(_ row: Suggestion) -> Bool {
-        guard case .open(.command(let query)) = phase else { return false }
-        return row.title == "/" + query.name
     }
 }
 
@@ -290,6 +343,7 @@ extension PromptSuggestions.Source {
     @MainActor
     init(store: Store, place: PromptPlace) {
         self.init(
+            keptCommands: { store.keptCommands(for: place) },
             commands: { try await store.commands(for: place) },
             references: { try await store.references(for: place) })
     }

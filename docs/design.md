@@ -2073,10 +2073,12 @@ extension commands, prompt templates, and skills, each with its description and 
 as it, on every device, never past its screen's top (`promptArea`), and over the conversation: it moves nothing. In the expanded box,
 which has nothing above it, it's right under the line that's typed on, or right over it when it doesn't fit under and there's more room above. The caret stays in
 the text. ↑ and ↓ move the selection, ↩ and ⇥ choose, Esc or ⌘W closes the list until another `/`; a click or a tap chooses, with the
-on-screen keyboard left up. Choosing puts `/name ` in place of what's typed, as one step to undo. With the whole name typed, ↩
-sends. While it shows its keys come before the keymap's (`ActionHandler.promptSuggestions`, one of the `OverlayKeys`).
+on-screen keyboard left up. Choosing puts `/name ` in place of what's typed, as one step to undo. ↩ chooses
+with the whole name typed too, and the next ↩ sends. Pressed while the list loads, ↩ or ⇥ waits and chooses the best match once it's there;
+typing on, Esc, or a failed load drops that, and ↩ never sends meanwhile. While it shows its keys come before the keymap's (`ActionHandler.promptSuggestions`, one of the `OverlayKeys`).
 
-- **What it lists** is `commands.list` (`pi/commands.rs`), asked at each `/`; the box's earlier list shows meanwhile. A live
+- **What it lists** is `commands.list` (`pi/commands.rs`), asked at each `/`, and for a new session as its box opens. The last list of the same
+  place shows meanwhile, whichever box asked for it, while the app runs (`CommandLists`); when nothing in it matches, the box waits for the fresh one. A live
   session's is its pi's `get_commands`. Before one runs, `pi/commands.mjs` asks pi's SDK in the launch a session there would have, the
   pi package included, with no session and no MCP connection: loading everything takes seconds, so the answer is kept until a
   file or folder it came from changes. pi's own terminal commands (`/model`) aren't in either: over RPC, pi passes them on as text.
@@ -2097,7 +2099,7 @@ is (`Paste`, "Pasted 42 lines"). A click, a tap, or Open Paste (⇧⌘E: the pas
 **Files and sessions in the prompt:** an `@` that starts a word lists the checkout's files and the project's other agents the same way, wherever it is in the message (`ReferenceQuery`):
 at its start, or after a space, a line break, or an opening bracket or quote, so an address doesn't. They're found by name and path as in the explorer
 (`FileSearch`), and agents by name, tracker item, and worker, all ranked together, best match first and an agent before a file that matches as
-well. With only `@` typed: the agents that run, the files, then the stopped agents. Ranking is off the main thread: ↩ or ⇥ pressed before what's typed is ranked chooses from the result, never from the rows still shown. Choosing
+well. With only `@` typed: the agents that run, the files, then the stopped agents. Ranking is off the main thread: ↩ or ⇥ pressed before the lists are loaded or what's typed is ranked chooses from the result, never from the rows still shown. Choosing
 puts a chip in place of what's typed.
 
 - **What it lists** is `files.list` (`project/files.rs`, `daemon/files.rs`), asked at each `@`. A session in a new worker gets its base branch's files as the
