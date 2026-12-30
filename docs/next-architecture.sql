@@ -94,7 +94,7 @@ CREATE TABLE items (
   text TEXT NOT NULL DEFAULT '',                         -- the request; the tracker's description
   state TEXT NOT NULL CHECK (state IN ('backlog', 'todo', 'active', 'done', 'canceled')),
   priority INTEGER CHECK (priority BETWEEN 1 AND 4),     -- 1 is the most urgent
-  rank TEXT NOT NULL,                                    -- the user's own order; never synced
+  rank TEXT NOT NULL,                                    -- the order the user drags it into; synced only where the project mirrors its tracker
   parent INTEGER,
   parent_remote INTEGER REFERENCES remote_items (id),    -- its parent is an issue Piton only knows about
   sharing TEXT NOT NULL CHECK (sharing IN ('private', 'shared')),

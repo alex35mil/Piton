@@ -113,9 +113,9 @@ A Status changed on the tracker comes in by today's rule:
 
 ### Who owns what
 
-- **The host owns** scopes, projects, items, their order, documents, attempts, deliveries, merges, sessions, chats, messages, the merge queue, usage, and history. It also has a full copy of every conversation.
+- **The host owns** scopes, projects, items, documents, attempts, deliveries, merges, sessions, chats, messages, the merge queue, usage, and history. It also has a full copy of every conversation.
 - **A runner owns** the folder of a checkout and any commits not sent yet, its running processes, and its logins. While a session runs there, it writes the conversation.
-- **The tracker shares** an item's title, text, state, Priority, labels, parent, blockers, and comments. Either side may change them.
+- **The tracker shares** an item's title, text, state, Priority, labels, parent, blockers, and comments, and the order in a project that mirrors it. Either side may change them. Everywhere else, the order is the host's.
 - **The tracker owns** the reference, the assignee, and who wrote an issue or a comment. Piton copies them. Starting an item assigns it to the user, as today.
 - **The forge owns** a pull request's state, checks, and reviews.
 - **The user's own files own** configuration, as today, including which folders are which scope.
@@ -145,9 +145,10 @@ A project has at most one connected tracker. Connecting asks two things, and bot
 ### What is sent
 
 - **Shared items:** the fields above, and the plan and result, published as today.
-- **Never sent:** private items, notes, reviews, usage, and the user's order, which is personal.
+- **The order the user drags items into** is shared when the project mirrors its tracker: everything comes in, and new items are shared. There's no setting of its own. In any other project it stays in Piton, so the user's dragging doesn't reorder a team's board. See [Order](#order).
+- **Never sent:** private items, notes, reviews, and usage.
 - **Comments:** each is private or shared. Sharing an item doesn't publish its earlier comments.
-- **An agent's comment starts private.** Sending it is a message to people, so it needs the user's approval, unless a permission rule allows it. Today only an instruction asks for that (#135).
+- **An agent's comment starts private.** Sending it is a message to people, so the user shares it, unless a permission rule lets agents post in that project. Today only an instruction asks for that (#135).
 
 ### Finding changes
 
@@ -191,6 +192,18 @@ For each field, Piton remembers the value both sides last agreed on, as a pair: 
 - **Both changed the text:** the changes are merged line by line. If the same lines clash, both versions are kept, nothing is sent for that field, and the item asks the user to choose.
 - **Both changed the title:** the item asks.
 - **Comments** follow the rule for text. Only the user's own can change on both sides.
+
+### Order
+
+Only in a project that mirrors its tracker:
+
+- **When it starts mirroring,** the tracker's order comes in. Private items keep their place between their neighbors, and are never sent.
+- **An item moved on one side** moves to the same place on the other, next to the same shared neighbor.
+- **The same item moved on both sides:** the later move wins when both times are known, else the tracker's. Order never asks.
+- **Noticing a move:** on GitHub it moves the board's change time and the item's. On Linear nothing moves, so Piton compares the order of open items when a board is opened and in the daily check.
+- **GitHub's board has one order for all columns,** so Piton uses that, and Linear's own order there.
+
+Both trackers took a move from the probes. Two-way order wasn't tried, so #1070 has to.
 
 ### When things go wrong
 
@@ -310,8 +323,10 @@ A login shell or a tool such as mise can hold a personal token, and today a sess
 
 Whether agents can read other projects' conversations and plans, and message their agents, is set in the user's own files:
 
-- **Between scopes:** off by default. Reading and messaging each need both scopes to allow it.
-- **Inside a scope:** the user chooses. The proposed default is to ask, as #749 suggests.
+Reading and messaging are each off, ask, or allow:
+
+- **Inside a scope:** ask by default.
+- **Between scopes:** off by default. Both scopes have to turn it on. If either says ask, the user is asked.
 - **A message is never an approval,** from any project.
 
 **What the sandbox does:** a sandboxed session can open only its own project's conversations and plans, on any machine. It can't open those of other projects, in its scope or outside it, or other scopes' logins. Allowed reading goes through Piton's tools, which ask one check in the daemon. Today, a sandboxed agent can open any project's conversation files directly.
@@ -506,15 +521,16 @@ The user's, unless marked as proposed:
 - **One host.** Several databases could start the same Task twice.
 - **Reviewers are a list,** and one report per round would have had to change for it.
 - **Attempts are in the model now,** because adding them later moves branches, sessions, and pull requests.
-- **Proposed: an item with subtasks has one attempt at a time,** so its subtasks never belong to only one of several.
+- **An item with subtasks has one attempt at a time,** so its subtasks never belong to only one of several.
 - **What comes in and what's shared are per project,** because a team's tracker isn't the user's list.
 - **Text conflicts ask, and for small fields the newer change wins.** Where Piton can't know which is newer, it asks too.
 - **Reading or messaging another scope needs both to allow it,** because information leaves one and arrives in the other.
 - **Code in other scopes stays readable** in the sandbox.
 - **Proposed: numbers instead of random IDs.** Only the host creates rows, and today's session numbers stay valid.
-- **Proposed: the user's order isn't synced,** because it's personal, and a team's board has its own.
-- **Proposed: an agent's comment starts private.**
-- **Proposed: a review of someone's pull request is an item,** so it has a place on the board and in the inbox.
+- **The order is synced only where the project mirrors its tracker,** because a team's board has its own.
+- **An agent's comment starts private.**
+- **A second sign-in is accepted** for a scope that mixes browser logins, and so is the small risk of an overwritten text on Linear.
+- **A review of someone's pull request is an item,** so it has a place on the board and in the inbox.
 
 ## Left to the Epics
 
@@ -522,5 +538,4 @@ The user's, unless marked as proposed:
 - How a sandboxed session gets a token kept in the keychain without being able to read others.
 - Mixing an inherited browser login with a scope's own, for two model providers.
 - Whether the Assistant, which belongs to no project, follows the default scope's access or its own.
-- The default for access between projects of one scope.
 - A runner on a Mac that nobody is logged in to.
