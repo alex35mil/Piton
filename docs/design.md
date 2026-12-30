@@ -227,6 +227,26 @@ conversation through rebuilds (it isn't in pi's session file); and for attached 
 `setStatus` entry, both in pi's `extension_ui_request` format, so pi.nvim shows them unchanged and replay carries the
 status to later clients.
 
+**When fnox doesn't answer** (`launch/fnox_daemon.rs`): fnox reads the secrets before it starts the command. Its daemon
+reads for one request at a time, and nothing limits how long the secret store's program may take (`docs/pi-findings.md`),
+so one hung read holds up every launch.
+
+- **Every wait for it has a limit.** The helper reports `launched` just before it becomes the program. A start still
+  without that report after 20 s is stopped and made once more with `fnox --no-daemon`, which reads its own secrets
+  outside the daemon's queue, for up to 25 s; then it fails with `FnoxError::Stalled`, which names the secrets.
+  `FnoxDaemon::read` is this rule for everything that makes fnox read: a session's launch, a one-off run (a title, a
+  lookup), and the tracker's `fnox get`. The time limits around them don't count the wait.
+- **A stuck daemon is remembered.** The first wait that runs out marks it stuck, and what starts next goes around it at
+  once. One `fnox daemon clear` of a name no secret has waits on the daemon's lock meanwhile; its return means the
+  daemon answers again. Clearing for a credential refresh gives up after 10 s, and nothing restarts.
+- **A session is live only once its pi runs** (`SessionHandle::pi_started`): until then it's `creating`, though a resume
+  knows its file from the start. A stalled launch is stopped with `StopReason::Stalled`: SIGTERM at once, since no pi has
+  a stdin to close, SIGKILL 2 s later. Its run goes on with the next try; a stop by the user meanwhile ends it.
+- **fnox's daemon belongs to no launch.** With none running, fnox starts it as its own child, in a session of its own.
+  `processes::Tree` leaves it out (`Leader::Fnox`), so it outlives the session, the one-off run, and the Piton that
+  started it, with the secrets it keeps; otherwise every restart would read them all from the store again. Nothing an
+  agent starts can pass for it: that descends from pi, and an orphan's parent becomes launchd, never fnox.
+
 **Refreshing credentials** (`daemon/credentials.rs`): the proxy reads each secret once when the session starts, and
 fnox's daemon, when the user turns it on, serves a value until it's cleared (8 h idle by default), so a rotated secret
 needs its cache cleared and every session behind the proxy restarted. The apps' Refresh Credentials action
@@ -235,7 +255,7 @@ needs its cache cleared and every session behind the proxy restarted. The apps' 
 - `credentials.list` names the secrets the live sessions' proxy rules use (`RuleSource::Secret`; a lease is minted
   per request, so it's never stale), each with its sessions. The user checks some, or all.
 - `credentials.refresh {secrets, wait}` takes the live sessions behind the proxy whose rules use a chosen secret. When
-  any is busy (working, waiting for an answer, stopping) and `wait` is false, it answers `busy` and changes nothing;
+  any is busy (starting, working, waiting for an answer, stopping) and `wait` is false, it answers `busy` and changes nothing;
   the app asks the user, then sends it again with `wait`. Otherwise fnox's daemon is cleared first, once per distinct
   fnox (program and base environment): `fnox daemon status --json`, then `fnox daemon clear [KEYS]` only while it
   runs (fnox 1.50's `clear` fails when none runs, and starts nothing). A failed clear refuses the refresh before
@@ -252,8 +272,9 @@ needs its cache cleared and every session behind the proxy restarted. The apps' 
   minutes, or whose launch fails, is listed as failed. While it stops, a prompt sent through the daemon (`session.send`,
   or `prompt`, `steer`, `follow_up`, `bash` from an attached client) is refused with "this session is
   restarting" instead of reaching a pi that's stopping. Attached clients end with `EndReason::Restart`, which
-  `piton attach` maps to exit 1, so pi.nvim reconnects and joins the resumed session. A turn pi or an extension
-  starts on its own between the all-idle check and the stop is lost: it doesn't pass through the daemon.
+  `piton attach` maps to exit 1, so pi.nvim reconnects and joins the resumed session. A turn or a question that began
+  after the all-idle check is waited for: the session task checks again in the step that begins the stop. Only a turn
+  pi or an extension starts on its own, which the daemon hasn't heard of yet, is lost.
 
 **Restarting a session** (`daemon/restart.rs`): the user restarts one live session the same way (`session.restart`), to
 read its extensions, settings, environment, credentials, and sandbox again. It isn't pi's `/reload`, which RPC mode
@@ -815,8 +836,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
     the session is live or discarded, so a daemon restart neither forgets to tell the user nor gives a second retry.
 - **pi ends** (a stop, an exit, a crash): `live` becomes `stopped`. A run still going fails at `launch`.
 - **The daemon shuts down:** its pis end, but each record keeps its state. At the next start, a `live` session resumes
-  on its own (a resume run on its pi file; a failure shows as a failed resume), and a `creating` one is `failed`
-  (`interrupted`) at its step, so a retry continues it; it's reported then, as any failed start, not at the
+  on its own (a resume run on its pi file; a failure shows as a failed resume), as does one that was still resuming, and
+  any other `creating` one is `failed` (`interrupted`) at its step, so a retry continues it; it's reported then, as any failed start, not at the
   shutdown. So a restart brings back what was running, and what was
   stopped stays stopped. At a macOS restart or logout every process is signalled, pi often a moment before the
   daemon, so a pi that exits by itself counts as ending with the daemon when the shutdown begins within 10 s of it

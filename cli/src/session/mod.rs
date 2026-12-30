@@ -560,6 +560,9 @@ pub enum StopReason {
     /// The daemon restarts it on its file (a credential refresh, the user's restart): attached clients reconnect, and
     /// prompts sent while it stops are refused with [`RESTARTING`].
     Restart,
+    /// fnox didn't read its secrets in time, so pi never started: the launch step starts it again another way. Nothing
+    /// can be lost, so it's stopped at once.
+    Stalled,
 }
 
 /// How a session's pi ended, as the session task tells the daemon.
@@ -578,7 +581,7 @@ impl PiEnd {
         match self {
             PiEnd::Stopped(StopReason::Requested) | PiEnd::Exited => EndReason::PiExited,
             PiEnd::Stopped(StopReason::DaemonShutdown) => EndReason::DaemonShutdown,
-            PiEnd::Stopped(StopReason::Restart) => EndReason::Restart,
+            PiEnd::Stopped(StopReason::Restart | StopReason::Stalled) => EndReason::Restart,
         }
     }
 }
@@ -660,9 +663,21 @@ pub struct SessionHandle {
     pub facts: Arc<crate::agent::facts::Facts>,
     /// The credential proxy pi started behind, when it did: its rules name the secrets pi's requests get.
     pub proxy: Option<Arc<launch::fnox::Proxy>>,
+    /// Whether pi's process runs: at once without fnox; behind it, once the helper reports that fnox read the secrets and
+    /// started it.
+    pub started: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 impl SessionHandle {
+    /// Waits until pi's process runs; false when the session ended before.
+    pub async fn pi_started(&self) -> bool {
+        let mut started = self.started.subscribe();
+        tokio::select! {
+            started = started.wait_for(|started| *started) => started.is_ok(),
+            () = self.tx.closed() => false,
+        }
+    }
+
     pub fn snapshot(&self) -> Shared {
         lock(&self.shared).clone()
     }
@@ -815,6 +830,8 @@ pub struct LaunchSpec {
     pub facts: crate::agent::facts::Facts,
     /// The credential proxy pi starts behind, when fnox is used for this workspace.
     pub proxy: Option<launch::fnox::Proxy>,
+    /// How fnox reads its secrets, behind the proxy.
+    pub reading: launch::fnox_daemon::Reading,
     /// What commands the user approves run with, for sandboxed launches.
     pub commands: Option<launch::sandbox::grant::CommandPolicies>,
     /// The source checkout and the workspace's checkout.

@@ -1313,6 +1313,12 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
   conversation ("fnox couldn't read these secrets when this session started: NAME (reason)"), and pi.nvim a
   notification and a status entry ("fnox: N secrets unavailable"). fnox retries a missing secret on the next request
   that needs it; the warning clears when the session restarts.
+- **When the secret store hangs.** 1Password's `op` can wait for an answer forever, and fnox's daemon reads one secret
+  at a time, so one hung read would hold up every session. A session stays starting until fnox has read its secrets.
+  After 20 s Piton starts it again without fnox's daemon (`fnox --no-daemon`), and later sessions skip the daemon too
+  until it answers. If the store doesn't answer that way either, the session fails about 50 s after it began waiting,
+  naming the secrets, and Retry starts it again. An approval 1Password's desktop app asks for has the same limits.
+  Piton leaves fnox's daemon running when it restarts, so the secrets it keeps are there for the next start.
 - fnox itself runs with the daemon's environment (the login shell's), never the workspace's: a repository's
   `mise.toml` can't pick fnox's profile or config, or the `HOME` it finds its config in. pi still gets the
   workspace's environment, with fnox's placeholders and proxy settings on top, except `FNOX_*` variables, which come

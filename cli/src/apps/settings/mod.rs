@@ -2400,6 +2400,7 @@ mod tests {
         crate::integrations::Integrations {
             mise: IntegrationState::Off(OffReason::Disabled),
             fnox: IntegrationState::Off(OffReason::Disabled),
+            fnox_daemon: Default::default(),
             tailscale: IntegrationState::Off(OffReason::Disabled),
         }
     }

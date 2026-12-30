@@ -37,13 +37,25 @@ pub enum Restarted {
 }
 
 impl Daemon {
-    /// Restarts a live session, whatever it's doing: prompts sent meanwhile are refused. Done once it's live again, or
-    /// failed with its launch's error.
+    /// Restarts a session the caller found idle: prompts sent meanwhile are refused. A turn or a question that began since
+    /// then is waited for, never cut: the session's task says so in the same step that begins the stop. Done once it's
+    /// live again, or failed with its launch's error.
     pub(super) async fn restart_session(self: &Arc<Self>, key: SessionKey) -> Result<(), RestartError> {
-        let handle = self.session(key).ok_or(RestartError::NotLive)?;
-        let changed = self.list_changed.subscribe();
-        handle.stop(StopReason::Restart).await;
-        self.live_again(key, &handle, changed).await
+        loop {
+            let handle = self.session(key).ok_or(RestartError::NotLive)?;
+            let mut changed = self.list_changed.subscribe();
+            let unfinished = match handle.restart(false).await.ok_or(RestartError::NotLive)? {
+                Ok(()) => return self.live_again(key, &handle, changed).await,
+                Err(unfinished) => unfinished,
+            };
+            if !unfinished.working && !unfinished.needs_input {
+                // Only queued messages, which nothing may ever take.
+                handle.stop(StopReason::Restart).await;
+                return self.live_again(key, &handle, changed).await;
+            }
+            // Not every end of what it's doing changes the list.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), changed.recv()).await;
+        }
     }
 
     /// The user's restart. Without `interrupt`, a session with something to lose isn't touched.
@@ -52,7 +64,7 @@ impl Daemon {
         key: SessionKey,
         interrupt: bool,
     ) -> Result<Restarted, RestartError> {
-        let handle = self.session(key).ok_or(RestartError::NotLive)?;
+        let handle = self.live_handle(key).ok_or(RestartError::NotLive)?;
         let changed = self.list_changed.subscribe();
         match handle.restart(interrupt).await.ok_or(RestartError::NotLive)? {
             Err(unfinished) => Ok(Restarted::Unfinished(unfinished)),

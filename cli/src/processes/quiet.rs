@@ -9,7 +9,7 @@ use std::{
 
 use tokio::{io::AsyncReadExt, process::Command};
 
-use super::{Ending, Tree, names, own_session, signal};
+use super::{Ending, Leader, Tree, names, own_session, signal};
 
 /// How long to wait for output still on its way once the command exited. Something it left running can hold its pipes
 /// open (ssh with `ControlPersist`), which isn't the command being silent.
@@ -63,7 +63,7 @@ pub async fn run(command: &mut Command, silence: Duration) -> Result<Output, Run
                 Some(status) => return Ok(Output { status, stdout, stderr }),
                 None => {
                     if let Some(pid) = root {
-                        let left = Tree::new(pid as i32).stop(Ending::Gently, signal).await;
+                        let left = Tree::new(pid as i32, Leader::Command).stop(Ending::Gently, signal).await;
                         if !left.is_empty() {
                             crate::log!("a silent command's processes wouldn't end: {}", names(&left));
                         }
