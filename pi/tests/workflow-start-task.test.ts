@@ -192,26 +192,21 @@ describe("start_task", () => {
         assert.deepEqual(
             result.next.map((call) => [call.tool, call.arguments.method ?? ""]),
             [
-                ["mcp__github__projects_write", "update_project_item"],
                 ["mcp__github__issue_write", "update"],
                 ["read_blockers", ""],
             ],
         )
-        assert.deepEqual(result.next[0].arguments.updated_field, { name: "Status", value: "In Progress" })
         // The derived Area label joins the Kind label; the login from get_me becomes the assignee.
-        assert.deepEqual(result.next[1].arguments.labels, ["Area: CLI", kindLabelNames.chore])
-        assert.deepEqual(result.next[1].arguments.assignees, ["alex"])
-        assert.deepEqual(result.next[2].arguments, { item: { issue: "#4" } })
+        assert.deepEqual(result.next[0].arguments.labels, ["Area: CLI", kindLabelNames.chore])
+        assert.deepEqual(result.next[0].arguments.assignees, ["alex"])
+        assert.deepEqual(result.next[1].arguments, { item: { issue: "#4" } })
         // start_task created the branch: the reply names the switch to it, not a create.
         assert.ok(result.then.includes("git switch 4-issue-4"))
         // The same directory, branch, and Resource IDs as init_task.
         const ids = (await readEntity(path.join(cwd, result.directory))).resourceIds
         assert.ok(JSON.stringify(ids).includes('"itemId":9004'))
-        // Starting it took its item up in this session, and kept its In Progress as intent.
+        // Starting it took its item up in this session.
         assert.deepEqual(fakeDaemon.source(cwd).sessionItems.at(-1), "github:example/project#4")
-        const item = fakeDaemon.source(cwd).items.get("github:example/project#4")
-        assert.deepEqual(item?.status?.value, { kind: "lifecycle", lifecycle: "in_progress" })
-        assert.equal("keptState" in result, false)
         // The project has a plan gate and the issue doesn't carry it: the session's gates (today's, outside a session) decide.
         assert.deepEqual(result.facts.gate, { gate: "continue", by: "session" })
     })
@@ -283,7 +278,6 @@ describe("start_task", () => {
             [
                 ["add_project_item", ""],
                 ["update_project_item", "Priority"],
-                ["update_project_item", "Status"],
                 ["read_blockers", ""],
             ],
         )
@@ -613,7 +607,6 @@ describe("start_task", () => {
         assert.equal(result.next[0].tool, "mcp__linear__save_issue")
         assert.deepEqual(result.next[0].arguments, {
             id: "eng-4-uuid",
-            state: "In Progress",
             assignee: "me",
             labels: ["customer", "chore"],
         })

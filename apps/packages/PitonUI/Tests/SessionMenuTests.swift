@@ -84,7 +84,7 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     let left = try sessionEntry(["state": .string("clear_failed"), "message": .string("no")])
     #expect(ids(left) == ["clear-worker"])
     #expect(ids(epic, left) == ["memory", "floating", "clear-worker"])
-    #expect(left.state.label == "Files not removed")
+    #expect(StatusLabels.builtIn.word(left.state) == "Files not removed")
 }
 
 /// A watched session's app runs are in its menu, and so in ⌘K: what can be done to each now, before the worker's.
@@ -136,10 +136,10 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     actions.store.sessions = [
         try stoppedSession(["key": .integer(1)]), try stoppedSession(["key": .integer(2), "flag": flag]),
     ]
-    let project = try #require(actions.store.projects.first)
-    #expect(actions.shownRows(in: project).flatMap(\.sessions).map(\.key) == [2])
-    actions.toggleStopped(in: project.path)
-    #expect(actions.shownRows(in: project).flatMap(\.sessions).map(\.key) == [2, 1])
+    #expect(actions.sessionList.order == [.session(2)])
+    #expect(actions.sessionList.projects.first?.fold?.count == 1)
+    actions.toggleStopped(in: try #require(actions.store.projects.first).path)
+    #expect(actions.sessionList.order == [.session(2), .session(1)])
     #expect(try !stoppedSession(atSource).showsUnderChat)
     #expect(try stoppedSession(atSource.merging(["flag": flag]) { $1 }).showsUnderChat)
 }

@@ -62,11 +62,30 @@ struct PreviewPanelModelTests {
         // Another size or place is the same page: it isn't read again, or it would start over.
         model.change { $0.size = .mobile }
         model.change { $0.place = .wholeWindow }
-        // Nor when the agent shows more: what's looked at stays.
-        host.previews = .success([preview(2)])
+        host.previews = .success([preview(1), Preview(id: 2, title: "Login", seen: 0, revisions: preview(1).revisions)])
         model.refresh()
-        try await settled(model) { $0.panel.newer != nil }
+        try await settled(model) { $0.panel.previews.count == 2 }
         #expect(shows("1.1")(model) && host.asked.count == 2)
+    }
+
+    /// A new revision takes the page's place by itself: the last page is there until it's read, and it counts as loading.
+    @Test func theLastPageStaysUntilTheNewRevisionsIsHere() async throws {
+        let host = Host()
+        let model = model(host)
+        try await settled(model, shows("1.0"))
+        #expect(model.entrance == .fading)
+        host.previews = .success([preview(2)])
+        var pages: [PreviewPanelModel.Page] = []
+        model.refresh()
+        for _ in 0..<1000 where !shows("2.0")(model) {
+            if pages.last != model.page { pages.append(model.page) }
+            await Task.yield()
+        }
+        #expect(shows("2.0")(model) && !pages.contains(.loading) && model.entrance == .overLast)
+        #expect(model.isLoading && model.hasMockup && model.panel.newer == nil)
+        // Where the user goes, the last page goes at once.
+        model.change { $0.make(.revision(-1)) }
+        #expect(model.page == .loading && model.entrance != .overLast)
     }
 
     /// One wait from the opening until the page is painted, and again for another page.
@@ -119,7 +138,7 @@ struct PreviewPanelModelTests {
         actions.focused = .prompt
         actions.roomMeasured(fits ? .roomy : nil)
         actions.openReviewPanel(.newest, of: 7)
-        actions.reviewPanel?.change { $0.loaded([preview(2)]) }
+        actions.reviewPanel?.change { $0.loaded([preview(2)], commenting: false) }
         return actions
     }
 
@@ -238,14 +257,32 @@ struct PreviewPanelModelTests {
         #expect(opened.panel.state == .loading(.revision(PreviewRevisionRef(preview: 1, revision: 1))))
         #expect(!actions.reviewPanelCovers && actions.promptHasKeys && !actions.mockupFocused, "the keyboard stays")
         #expect(actions.path.last == .prompt)
-        // An open one stays on what it shows.
-        opened.change { $0.loaded([preview(1)]) }
+        // An open one reads what's new itself.
+        opened.change { $0.loaded([preview(1)], commenting: false) }
         try following(actions) { actions.store.sessions = [try showing(2)] }
         #expect(actions.reviewPanel === opened && opened.panel.shown?.revision.number == 1)
+        #expect(actions.previewsLookedAt?.newest.revision == 2)
         // Closed, it opens on the next.
         #expect(actions.press(KeyChord(.r, [.command])) == .run(.toggleReviewPanel))
         try following(actions) { actions.store.sessions = [try showing(3)] }
         #expect(actions.reviewPanel != nil)
+    }
+
+    /// What came while the user was away, or while the panel was out of sight, is read once they're back.
+    @Test func thePanelReadsWhatsNewOnlyWhileItsLookedAt() throws {
+        let actions = try looking(at: 1)
+        #expect(actions.previewsLookedAt == nil, "it isn't open")
+        actions.openReviewPanel(.newest, of: 7)
+        #expect(actions.previewsLookedAt?.newest.revision == 1)
+        actions.store.presence.use = .away(since: .now)
+        actions.store.sessions = [try showing(2)]
+        #expect(actions.previewsLookedAt == nil)
+        actions.store.presence.use = .active
+        #expect(actions.previewsLookedAt?.newest.revision == 2)
+        actions.roomMeasured(nil)
+        #expect(actions.previewsLookedAt == nil, "put away")
+        actions.roomMeasured(.roomy)
+        #expect(actions.previewsLookedAt != nil)
     }
 
     @Test func aMockupDoesntOpenWhereItWouldBeInTheWay() throws {

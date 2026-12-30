@@ -15,12 +15,13 @@ private func comment(
 private func panel(_ comments: [PreviewComment]) -> PreviewPanel {
     let variants = ["Cards", "List"].map { PreviewVariant(name: $0, content: .page) }
     var panel = PreviewPanel(session: 7, .newest)
-    panel.loaded([
-        Preview(
-            id: 1, title: "Settings", seen: 0,
-            revisions: (1...3).map { PreviewRevision(number: $0, at: Int64($0), variants: variants) },
-            comments: comments)
-    ])
+    panel.loaded(
+        [
+            Preview(
+                id: 1, title: "Settings", seen: 0,
+                revisions: (1...3).map { PreviewRevision(number: $0, at: Int64($0), variants: variants) },
+                comments: comments)
+        ], commenting: false)
     return panel
 }
 

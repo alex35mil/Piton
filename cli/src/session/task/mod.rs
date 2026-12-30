@@ -81,8 +81,14 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
             serde_json::to_string(policy).map_err(encoding)?,
         );
     }
-    let launch::Process { program, args, env } =
-        launch::process(spec.runtime, argv, &spec.env, spec.proxy.as_ref(), extra, &helper)?;
+    let launch::Process { program, args, env } = launch::process(
+        spec.runtime,
+        argv,
+        &spec.env,
+        spec.proxy.as_ref().map(|proxy| (proxy, spec.reading)),
+        extra,
+        &helper,
+    )?;
     // Argument values can contain provider credentials; only structural metadata belongs in persistent logs.
     crate::debug!(
         "session {}: launching {:?} with {} arguments",
@@ -109,7 +115,11 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         })?;
 
     if let Some(pid) = child.id() {
-        spec.processes.pi_started(spec.key, pid as i32, spec.runtime);
+        let leader = match &spec.proxy {
+            Some(_) => crate::processes::Leader::Fnox,
+            None => crate::processes::Leader::Command,
+        };
+        spec.processes.pi_started(spec.key, pid as i32, leader, spec.runtime);
     }
     let shared = Arc::new(Mutex::new(Shared {
         key: spec.key,
@@ -137,6 +147,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         limits: spec.policy.as_ref().map(launch::sandbox::Limits::of).map(Arc::new),
         facts: Arc::new(spec.facts.clone()),
         proxy: spec.proxy.clone().map(Arc::new),
+        started: Arc::new(tokio::sync::watch::Sender::new(spec.proxy.is_none())),
     };
 
     let stdin = child.stdin.take().expect("piped stdin");

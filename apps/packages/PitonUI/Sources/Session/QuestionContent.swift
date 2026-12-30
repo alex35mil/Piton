@@ -71,7 +71,7 @@ private struct QuestionMockup: View {
                 Text("Revision \(shown.revision)").font(typography.content(.caption)).foregroundStyle(theme.dim)
             }
             Spacer(minLength: theme.space.s)
-            Button("Open Mockup", systemImage: "rectangle.on.rectangle") {
+            Button("Open Mockup", systemImage: "interface.window.on.rectangle") {
                 actions.openReviewPanel(.revision(shown), of: session)
             }
             .buttonStyle(PitonButton(.outline, size: .s))

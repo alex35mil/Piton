@@ -109,6 +109,8 @@ describe("workflow model-facing contracts", () => {
             "set_workflow_phase",
             "prepare_github_phase_mutation",
             "prepare_linear_phase_mutation",
+            "set_activity",
+            "prepare_lifecycle_mutation",
             "confirm_tracker_initialization",
             "provision_github_project",
             "incoming_pull_request_checkout",
@@ -154,7 +156,7 @@ describe("workflow model-facing contracts", () => {
         for (const name of ["record_resource_ids", "invalidate_resource_ids"])
             assert.deepEqual(inputs(name), ["entityDir", "evidence"], name)
         assert.deepEqual(inputs("resolve_resource_ids"), ["entityDir", "resource"])
-        assert.deepEqual(inputs("set_activity"), ["activity", "entityDir"])
+        assert.deepEqual(inputs("set_stage"), ["entityDir", "stage"])
         const mcp = tools.find((t) => t.name === "configure_mcp")!.parameters
         assert.ok(Type.IsObject(mcp))
         assert.ok("anyOf" in json(mcp).properties.registrations.items)
@@ -427,14 +429,14 @@ describe("workflow model-facing contracts", () => {
                 if (initial.entity !== "task") assert.fail("expected a Task")
                 git(h.root, "switch", initial.branch.name)
                 await invoke(`text(await tools.initialize_integration({entityDir:${JSON.stringify(directory)}}));`)
-                for (const activity of ["implementing", "planning"] as const) {
+                for (const stage of ["implementing", "planning"] as const) {
                     await invoke(
-                        `text(await tools.set_activity({entityDir:${JSON.stringify(directory)},activity:${JSON.stringify(activity)}}));`,
+                        `text(await tools.set_stage({entityDir:${JSON.stringify(directory)},stage:${JSON.stringify(stage)}}));`,
                     )
                     // The daemon keeps the stage beside the entity's record, which stays untouched.
                     assert.deepEqual(await recorded(), initial)
                     const row = fakeDaemon.source(sourceOf(path.join(h.root, directory))).entity("tasks/9-fixture-work")
-                    assert.deepEqual(row?.stage, { stage: activity })
+                    assert.deepEqual(row?.stage, { stage })
                 }
                 await h.session.reload()
                 await invoke(

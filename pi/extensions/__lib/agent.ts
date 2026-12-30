@@ -1373,8 +1373,34 @@ export type StageTarget =
     | { stage: "planning" }
     | { stage: "implementing" }
     | { stage: "ready" }
-    | { stage: "closed"; outcome: "done" | "canceled" }
+    | { stage: "shipped" }
+    | { stage: "canceled" }
 export type PullState = "open" | "draft" | "merged" | "closed"
+
+/** How a request names a workflow entity. */
+export type EntityRef = { kind: "directory"; directory: string } | { kind: "tracker_item"; item: TrackerItemId }
+
+/** A tracker item that blocks, with how far it is as just read (`relations/blocker.rs`). */
+export interface ItemBlocker {
+    item: TrackerItem
+    /** Its Status; off the board, whether the tracker has it closed. */
+    standing: { kind: "status"; lifecycle: Lifecycle } | { kind: "open" } | { kind: "closed" }
+}
+
+/** What a tool does to an entity's blockers (`BlockerRequest`). */
+export type BlockerChange =
+    /** The tracker's relations as just read: they replace the kept ones with tracker items. */
+    | { kind: "read"; blockers: ItemBlocker[] }
+    | { kind: "add"; blocker: { kind: "tracker_item"; read: ItemBlocker } | { kind: "directory"; directory: string } }
+    | { kind: "remove"; blocker: EntityRef }
+    /** The user said to go on despite the open ones. */
+    | { kind: "waive" }
+
+/** An open blocker as the daemon keeps it: the entity waits for it, or the user waived it. */
+export type BlockerView = (
+    | { kind: "tracker_item"; item: TrackerItem }
+    | { kind: "task"; directory: string; title: string }
+) & { hold: "waits" | "waived" }
 
 export interface TrackerItemView extends TrackerItem {
     status?: Kept<{ kind: "lifecycle"; lifecycle: Lifecycle } | { kind: "unmapped"; name: string }>
@@ -1418,6 +1444,7 @@ export type RelationRefusal =
     | { why: "outside_shared"; directory: string }
     | { why: "workflow_entity_conflict"; directory: string; item: TrackerItemId }
     | { why: "unknown_workflow_entity" }
+    | { why: "blocks_itself" }
     | { why: "unknown_tracker_item"; item: TrackerItemId }
     | { why: "unknown_pull_request"; repository: string; number: number }
     | { why: "unknown_parent"; item: TrackerItemId }
@@ -1479,21 +1506,18 @@ export type RelationRequest =
           part?: { title: string }
       }
     | { type: "pull_request_forgotten"; directory: string; repository: string; number: number }
-    | { type: "tracker_item_status"; item: TrackerItemId; status: Lifecycle }
     | { type: "workflow_entity_stage"; directory: string; to: StageTarget }
     | { type: "pull_request_state"; repository: string; number: number; state: PullState }
-    | {
-          type: "relations"
-          by: { kind: "directory"; directory: string } | { kind: "tracker_item"; item: TrackerItemId }
-      }
+    | { type: "workflow_entity_blockers"; of: EntityRef; change?: BlockerChange }
+    | { type: "relations"; by: EntityRef }
     | { type: "workflow_entities" }
 
 /** What the daemon answers a relation request with. */
 export type RelationLine =
     | { type: "relations"; workflow_entity: WorkflowEntityView }
     | { type: "workflow_entities"; workflow_entities: WorkflowEntitySummary[] }
-    | { type: "tracker_item"; tracker_item: TrackerItemView }
     | { type: "pull_request"; pull_request: PullRequestView }
+    | { type: "blockers"; blockers: BlockerView[] }
     | { type: "refused_relation"; refusal: RelationRefusal; message: string }
     | { type: "failed"; message: string }
     | { type: "ended" }
@@ -1536,7 +1560,7 @@ function relationAnswer<T>(
     line: RelationLine,
     request: RelationRequest,
     pick: (
-        line: Extract<RelationLine, { type: "relations" | "workflow_entities" | "tracker_item" | "pull_request" }>,
+        line: Extract<RelationLine, { type: "relations" | "workflow_entities" | "pull_request" | "blockers" }>,
     ) => T | undefined,
 ): T {
     switch (line.type) {
@@ -1548,8 +1572,8 @@ function relationAnswer<T>(
             throw new Error("the session ended")
         case "relations":
         case "workflow_entities":
-        case "tracker_item":
-        case "pull_request": {
+        case "pull_request":
+        case "blockers": {
             const value = pick(line)
             if (value === undefined) throw new Error(`piton's daemon answered ${request.type} with ${line.type}`)
             return value
@@ -1564,12 +1588,6 @@ export class Relations {
     private async workflowEntity(request: RelationRequest): Promise<WorkflowEntityView> {
         return relationAnswer(await this.transport(request), request, (line) =>
             line.type === "relations" ? line.workflow_entity : undefined,
-        )
-    }
-
-    private async trackerItem(request: RelationRequest): Promise<TrackerItemView> {
-        return relationAnswer(await this.transport(request), request, (line) =>
-            line.type === "tracker_item" ? line.tracker_item : undefined,
         )
     }
 
@@ -1638,14 +1656,18 @@ export class Relations {
         })
     }
 
-    trackerItemStatus(item: TrackerItemId, status: Lifecycle): Promise<TrackerItemView> {
-        return this.trackerItem({ type: "tracker_item_status", item, status })
-    }
-
     async pullRequestState(repository: string, number: number, state: PullState): Promise<PullRequestView> {
         const request: RelationRequest = { type: "pull_request_state", repository, number, state }
         return relationAnswer(await this.transport(request), request, (line) =>
             line.type === "pull_request" ? line.pull_request : undefined,
+        )
+    }
+
+    /** The open blockers of the entity `of` names, after `change`; none for one that hasn't started. */
+    async blockers(of: EntityRef, change?: BlockerChange): Promise<BlockerView[]> {
+        const request: RelationRequest = { type: "workflow_entity_blockers", of, ...(change ? { change } : {}) }
+        return relationAnswer(await this.transport(request), request, (line) =>
+            line.type === "blockers" ? line.blockers : undefined,
         )
     }
 

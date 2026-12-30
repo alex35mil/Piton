@@ -186,7 +186,7 @@ impl StepError {
     fn pi_ended(end: PiEnd) -> StepError {
         match end {
             PiEnd::Stopped(StopReason::Requested) => StepError::Stopped,
-            PiEnd::Stopped(StopReason::Restart | StopReason::DaemonShutdown) | PiEnd::Exited => {
+            PiEnd::Stopped(StopReason::Restart | StopReason::DaemonShutdown | StopReason::Stalled) | PiEnd::Exited => {
                 StepError::launch("pi ended before the session was ready")
             }
         }
@@ -202,6 +202,12 @@ impl From<LaunchError> for StepError {
             return StepError::TrustNeeded { needed: *needed };
         }
         StepError::Launch { message, cause }
+    }
+}
+
+impl From<crate::launch::fnox::FnoxError> for StepError {
+    fn from(e: crate::launch::fnox::FnoxError) -> Self {
+        LaunchError::from(e).into()
     }
 }
 
@@ -511,13 +517,18 @@ impl Lifecycle {
     }
 
     /// The state a saved session is in when the daemon starts: nothing runs yet, so a session that was live (its pi
-    /// ended with the daemon) resumes, and a step that was running was interrupted.
+    /// ended with the daemon) resumes, as does one that was resuming, and any other step that was running was
+    /// interrupted.
     fn at_start(self) -> Lifecycle {
         match self {
             Lifecycle::Live { file } => Lifecycle::Creating {
                 run: Run::Resume { file },
                 step: Step::Launch,
             },
+            resuming @ Lifecycle::Creating {
+                run: Run::Resume { .. },
+                step: Step::Launch,
+            } => resuming,
             Lifecycle::Creating { run, step } => Lifecycle::Failed {
                 run,
                 step,
@@ -1308,22 +1319,24 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_resumes_live_and_interrupts_creating() {
+    fn a_restart_resumes_live_and_resuming_and_interrupts_first_runs() {
+        let resuming = Lifecycle::Creating {
+            run: Run::Resume { file: file() },
+            step: Step::Launch,
+        };
         assert_eq!(
             source(Lifecycle::Live { file: file() }).at_start(),
-            source(Lifecycle::Creating {
-                run: Run::Resume { file: file() },
-                step: Step::Launch
-            })
+            source(resuming.clone())
         );
+        assert_eq!(active(resuming.clone()).at_start(), active(resuming));
         assert_eq!(
             active(Lifecycle::Creating {
-                run: Run::Resume { file: file() },
+                run: first_run(None),
                 step: Step::Launch
             })
             .at_start(),
             active(Lifecycle::Failed {
-                run: Run::Resume { file: file() },
+                run: first_run(None),
                 step: Step::Launch,
                 error: StepError::Interrupted { step: Step::Launch }
             })

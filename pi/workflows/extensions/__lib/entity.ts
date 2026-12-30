@@ -157,7 +157,7 @@ export function readPendingEntries(entityDirectory: string): PendingEntry[] {
         )
 }
 
-// Lifecycle, Priority, and Phase always live on the tracker; metadata never caches them.
+// Priority lives on the tracker, and the stage beside this record in piton's daemon; metadata never caches them.
 const baseMetadataProperties = {
     slug: OneLineSchema,
     title: OneLineSchema,
@@ -312,7 +312,7 @@ export function requireDelivery(status: EntityStatus, operation: string): Delive
                     }
                 case "between":
                     throw new Error(
-                        `${operation} needs a part branch, and this Task is between parts: start the next part with start_next_task_part, or set it Done`,
+                        `${operation} needs a part branch, and this Task is between parts: start the next part with start_next_task_part, or finish it with set_stage shipped`,
                     )
             }
         }

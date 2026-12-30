@@ -100,7 +100,7 @@ extension RowBuilder {
         var facts = [shown.revision > 1 ? "Revision \(shown.revision)" : nil].compactMap(\.self)
         if shown.variants.count > 1 { facts.append(shown.variants.joined(separator: ", ")) }
         let header: [LineItem] = [
-            .symbol("rectangle.on.rectangle", size: style.typography.points(.label), color: style.accent),
+            .symbol("interface.window.on.rectangle", size: style.typography.points(.label), color: style.accent),
             .label(style.sectionLabel("Mockup", color: style.accent)), .spacer(min: 0),
             .chevron(.block, expanded: false, size: style.typography.points(.label)),
         ]

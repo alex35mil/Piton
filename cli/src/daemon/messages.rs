@@ -87,7 +87,11 @@ impl Daemon {
             .ok_or(not_a_question.clone())?;
         match asked.kind {
             MessageKind::Question => {}
-            MessageKind::Message | MessageKind::Reply { .. } | MessageKind::Notice { .. } | MessageKind::MergeTurn => {
+            MessageKind::Message
+            | MessageKind::Reply { .. }
+            | MessageKind::Notice { .. }
+            | MessageKind::MergeTurn
+            | MessageKind::Unblocked => {
                 return Err(not_a_question);
             }
         }

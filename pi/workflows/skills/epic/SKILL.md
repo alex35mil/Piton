@@ -6,7 +6,7 @@ allowed-tools:
     - "start_epic"
     - "process_plan_tasks"
     - "publish_plan"
-    - "set_activity"
+    - "set_stage"
     - "preflight_epic"
     - "init_github_epic"
     - "init_linear_epic"
@@ -26,6 +26,7 @@ allowed-tools:
     - "read_blockers"
     - "read_blocked_items"
     - "add_blocker"
+    - "waive_blockers"
     - "remove_blocker"
     - "render_provider_body"
     - "prepare_tracker_publication"
@@ -54,7 +55,6 @@ allowed-tools:
     - "sync_umbrella_branch"
     - "push_umbrella_branch"
     - "inspect_delivery_gate"
-    - "prepare_lifecycle_mutation"
     - "prepare_priority_mutation"
     - "prepare_label_mutation"
     - "resolve_resource_ids"
@@ -86,7 +86,7 @@ An Epic needs the tracker: accepting its plan creates the Task issues. When the 
 Resume only an explicitly identified Epic under `.piton/.local/epics/`, and call `resume_integration` before reading its files; on unsafe Git membership stop, and for a missing preparation step call `prepare_artifacts` and retry. When this clone has no local directory for the Epic, [restore it](../../references/epic.md#restore-an-epic) first.
 
 1. **Read** the `entity` record `resume_integration` returned, `brief.md`, `notes.md`, `epic.md`, the newest review round, and `.piton/POLICIES.md` when present; `scratch/` only when relevant.
-2. **Board:** read lifecycle and Priority fresh, run the `blockers` step `resume_integration` returned, and call `set_activity` with `planning`, or `implementing` once the user accepted the plan. An Epic with an umbrella branch runs `sync_umbrella_branch` ([umbrella branches](../../references/umbrella.md)).
+2. **Board:** read lifecycle and Priority fresh, run the `blockers` step `resume_integration` returned, and call `set_stage` with `planning`, or `implementing` once the user accepted the plan. An Epic with an umbrella branch runs `sync_umbrella_branch` ([umbrella branches](../../references/umbrella.md)).
 3. **Published plan:** [compare](../../references/epic.md#compare-with-the-published-plan) the local `epic.md` with it.
 4. **Task issues:** once the Task list is accepted, call `process_plan_tasks` until it completes, before any publication ([Task issue processing](../../references/plan-tasks.md#task-issue-processing)).
 5. **Publication:** after `epic.md` changes, call `publish_plan`; every update takes a [plan-update note](../../references/planning.md#plan-update-notes).
@@ -160,7 +160,7 @@ Minimum shape:
 2. **Wait.** Summarize the plan and its Task list in chat, and wait for the user's acceptance. Under `umbrella`, say that acceptance creates and pushes the Epic's branch.
 3. **On acceptance:**
    - call `accept_plan_tasks`; under `umbrella`, it creates the Epic's branch: follow [umbrella branches](../../references/umbrella.md#creation);
-   - call `set_activity` with `implementing`;
+   - call `set_stage` with `implementing`;
    - call `process_plan_tasks` until it completes; accepting the Task list approves its creates, cancellations, and board updates;
    - call `publish_plan`.
 4. **Report** the `startable` Tasks. In the parent's chat, start them as [driving a parent](../../references/driving.md) says; elsewhere, start one only when the user asks, by following the Task skill's Initialize with its `read`.

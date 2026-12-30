@@ -13,24 +13,39 @@
 //!   environment, and its file name anywhere. The daemon answers anyone running as the user, and resolves misses itself.
 //! - A secret fnox can't resolve doesn't stop the launch (fnox starts pi anyway and refuses the requests that need it):
 //!   [`StartupLog`] reads fnox's warnings into the session's notice.
+//! - fnox reads the secrets before it starts pi, and may never finish: every wait for it has a limit (`fnox_daemon`).
 //!
 //! fnox's messages read here aren't a documented interface; the tests pin the forms fnox 1.48 prints. fnox 1.50's daemon
 //! (checked on the host): the socket is `<dir>/<16 hex>-fnoxd.sock`; with no daemon running, `daemon status --json`
 //! prints `{"running": false}` and exits 0, and `daemon clear` exits 1 ("Failed to connect to fnox daemon") and starts
 //! nothing.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use tokio::process::Command;
 
 use super::{
     Env,
+    fnox_daemon::{Attempt, FnoxDaemon, Reading, Stall},
     sandbox::{Access, Policy, Provenance, Source},
 };
-use crate::{agent::canonical_target, integrations::Program};
+use crate::{
+    agent::canonical_target,
+    integrations::Program,
+    processes::{Leader, StopOnDrop, own_session},
+};
 
 /// What fnox prints when no config with a `[proxy]` table applies to the folder.
 const NO_PROXY_TABLE: &str = "No [proxy] configuration found";
+
+/// How long fnox's daemon may take to clear secrets: it does nothing else meanwhile, but first ends the read it's at.
+const CLEAR_WAIT: Duration = Duration::from_secs(10);
+
+/// A name no secret has, for asking the daemon something that changes nothing.
+const NO_SECRET: &str = "PITON_NO_SUCH_SECRET";
 
 /// A launch behind the proxy: fnox's command, the config files it loads for this workspace, and the environment it
 /// runs with (the daemon's base environment: what those files were found with).
@@ -44,6 +59,8 @@ pub struct Proxy {
     /// Where each secret of the active profile is defined (`fnox list --sources --full`): what a limits scope keys on
     /// (`session/scope.rs`). Never a value.
     pub secrets: Vec<SecretDefinition>,
+    /// Whether fnox's daemon answers: shared by every launch.
+    pub daemon: FnoxDaemon,
 }
 
 /// Where one fnox secret is defined, without its value: its name, how it's stored (`fnox list`'s type: `provider (op)`,
@@ -170,8 +187,31 @@ impl Runner {
     }
 
     /// Clears `which` from fnox's daemon: first `fnox daemon status --json`, so a daemon that isn't running is left alone
-    /// (`daemon clear` fails then, and starts nothing); then `fnox daemon clear [KEYS]`.
+    /// (`daemon clear` fails then, and starts nothing); then `fnox daemon clear [KEYS]`. The daemon clears only between
+    /// reads, so one that's stuck is an error.
     pub async fn clear(&self, which: &Clear) -> Result<Cleared, FnoxError> {
+        tokio::time::timeout(CLEAR_WAIT, self.clear_now(which))
+            .await
+            .unwrap_or_else(|_| {
+                Err(FnoxError::Daemon {
+                    message: format!(
+                        "it didn't answer within {}s; it's probably stuck reading a secret from its store (such as \
+                         1Password)",
+                        CLEAR_WAIT.as_secs()
+                    ),
+                })
+            })
+    }
+
+    /// Waits until fnox's daemon answers, however long it takes, or isn't running: clearing a secret that doesn't exist
+    /// changes nothing, and waits for the read the daemon is at.
+    pub(super) async fn wait_for_daemon(&self) {
+        if let Err(e) = self.run(&["daemon", "clear", NO_SECRET]).await {
+            crate::log!("fnox: can't ask its daemon whether it answers: {e}");
+        }
+    }
+
+    async fn clear_now(&self, which: &Clear) -> Result<Cleared, FnoxError> {
         let status = self.run(&["daemon", "status", "--json"]).await?;
         let failed = |out: &std::process::Output| FnoxError::Daemon {
             message: first_error(&strip_ansi(&String::from_utf8_lossy(&out.stderr))),
@@ -265,17 +305,10 @@ impl Proxy {
     /// `fnox --non-interactive get <secret>`. An unresolved secret is an error with fnox's message, never an empty
     /// value.
     pub async fn get(&self, secret: &str, workspace: &Path) -> Result<String, FnoxError> {
-        let out = Command::new(&self.program.program)
-            .args(&self.program.args)
-            .args(["--non-interactive", "--if-missing", "error", "get", secret])
-            .current_dir(workspace)
-            .env_clear()
-            .envs(&self.env)
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await
-            .map_err(FnoxError::Spawn)?;
+        let out = self
+            .daemon
+            .read(|reading| self.try_get(secret, workspace, reading))
+            .await?;
         let value = String::from_utf8_lossy(&out.stdout)
             .trim_end_matches(['\r', '\n'])
             .to_string();
@@ -285,6 +318,38 @@ impl Proxy {
                 secret: secret.to_string(),
                 message: first_error(&strip_ansi(&String::from_utf8_lossy(&out.stderr))),
             }),
+        }
+    }
+
+    /// One run of `fnox get`, read as `reading` says: what it printed.
+    async fn try_get(
+        &self,
+        secret: &str,
+        workspace: &Path,
+        reading: Reading,
+    ) -> Result<Attempt<std::process::Output>, FnoxError> {
+        let mut command = Command::new(&self.program.program);
+        command
+            .args(&self.program.args)
+            .arg("--non-interactive")
+            .args(reading.args())
+            .args(["--if-missing", "error", "get", secret])
+            .current_dir(workspace)
+            .env_clear()
+            .envs(&self.env)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let child = own_session(&mut command).spawn().map_err(FnoxError::Spawn)?;
+        // The secret store's program goes with a read that's given up.
+        let _processes = child.id().map(|pid| StopOnDrop::new(pid as i32, Leader::Fnox));
+        match tokio::time::timeout(reading.wait(), child.wait_with_output()).await {
+            Ok(out) => Ok(Attempt::Done(out.map_err(FnoxError::Spawn)?)),
+            Err(_) => Ok(Attempt::Stalled(Stall {
+                runner: self.runner(),
+                secrets: vec![secret.to_string()],
+            })),
         }
     }
 }
@@ -301,13 +366,23 @@ fn first_error(stderr: &str) -> String {
 }
 
 impl Proxy {
-    /// The command line that starts `argv` behind the proxy. `--no-sandbox`: Piton's sandbox applies (sandboxes don't
+    /// What a start behind this proxy that waited too long for fnox was waiting for.
+    pub fn stall(&self) -> Stall {
+        Stall {
+            runner: self.runner(),
+            secrets: self.secrets().into_iter().map(str::to_string).collect(),
+        }
+    }
+
+    /// The command line that starts `argv` behind the proxy, its secrets read as `reading` says. `--no-sandbox`: Piton's sandbox applies (sandboxes don't
     /// nest), whatever `[proxy] sandbox` says. `argv` starts with this binary (`sandbox-exec` or `launch-exec`), which
     /// takes pi's environment from the handoff.
-    pub fn wrap(&self, argv: Vec<String>) -> Vec<String> {
+    pub fn wrap(&self, argv: Vec<String>, reading: Reading) -> Vec<String> {
         let mut out = vec![self.program.program.clone()];
         out.extend(self.program.args.iter().cloned());
-        out.extend(["--non-interactive", "proxy", "run", "--no-sandbox", "--"].map(String::from));
+        out.push("--non-interactive".into());
+        out.extend(reading.args().iter().map(|arg| arg.to_string()));
+        out.extend(["proxy", "run", "--no-sandbox", "--"].map(String::from));
         out.extend(argv);
         out
     }
@@ -390,11 +465,24 @@ pub enum FnoxError {
     Get { secret: String, message: String },
     #[error("fnox's daemon: {message}")]
     Daemon { message: String },
+    /// fnox didn't finish reading them, not even without its daemon.
+    #[error(
+        "fnox couldn't read the secrets in time ({}): their store, such as 1Password, didn't answer. Try again in a \
+         moment",
+        secrets.join(", ")
+    )]
+    Stalled { secrets: Vec<String> },
 }
 
 /// Whether `workspace`'s launches go behind the proxy: `None` when no `[proxy]` applies there. `env` is the daemon's
-/// base environment, so a workspace's environment can't change which config fnox reads.
-pub async fn prepare(program: &Program, env: &Env, workspace: &Path) -> Result<Option<Proxy>, FnoxError> {
+/// base environment, so a workspace's environment can't change which config fnox reads. `daemon` is what's known of
+/// fnox's daemon.
+pub async fn prepare(
+    program: &Program,
+    daemon: &FnoxDaemon,
+    env: &Env,
+    workspace: &Path,
+) -> Result<Option<Proxy>, FnoxError> {
     let run = |args: &'static [&'static str]| {
         Command::new(&program.program)
             .args(&program.args)
@@ -452,6 +540,7 @@ pub async fn prepare(program: &Program, env: &Env, workspace: &Path) -> Result<O
         env: env.clone(),
         rules: parse_rules(&strip_ansi(&String::from_utf8_lossy(&rules.stdout))),
         secrets,
+        daemon: daemon.clone(),
     }))
 }
 
@@ -731,9 +820,15 @@ mod tests {
             env: Env::new(),
             rules: vec![],
             secrets: vec![],
+            daemon: Default::default(),
         };
+        let argv = || vec!["pi".into(), "--mode".into(), "rpc".into()];
         assert_eq!(
-            proxy.wrap(vec!["pi".into(), "--mode".into(), "rpc".into()]),
+            proxy.wrap(argv(), Reading::Direct)[3..6],
+            ["--non-interactive", "--no-daemon", "proxy"]
+        );
+        assert_eq!(
+            proxy.wrap(argv(), Reading::AsConfigured),
             [
                 "/bin/fnox",
                 "-P",
@@ -747,6 +842,33 @@ mod tests {
                 "--mode",
                 "rpc"
             ]
+        );
+    }
+
+    /// `fnox get` waiting for a daemon that's stuck is given up with what it started, and read without the daemon. Takes
+    /// as long as the wait does.
+    #[tokio::test]
+    async fn a_get_goes_around_a_stuck_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let script =
+            "case \"$*\" in *--no-daemon*) echo value ;; *clear*) ;; *) sleep 300 & echo $! > waiting; wait ;; esac";
+        let proxy = Proxy {
+            program: Program {
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), script.into(), "fnox".into()],
+            },
+            files: vec![],
+            env: [("PATH".to_string(), "/usr/bin:/bin".to_string())].into(),
+            rules: vec![],
+            secrets: vec![],
+            daemon: Default::default(),
+        };
+        assert_eq!(proxy.get("TOKEN", dir.path()).await.unwrap(), "value");
+        let waiting = std::fs::read_to_string(dir.path().join("waiting")).unwrap();
+        let waiting = nix::unistd::Pid::from_raw(waiting.trim().parse().unwrap());
+        assert!(
+            nix::sys::signal::kill(waiting, None).is_err(),
+            "what the first try started is gone"
         );
     }
 
@@ -827,6 +949,7 @@ mod tests {
             env: Env::new(),
             rules,
             secrets: vec![],
+            daemon: Default::default(),
         };
         assert_eq!(
             proxy.variables().collect::<Vec<_>>(),
@@ -906,6 +1029,7 @@ mod tests {
             env: Env::new(),
             rules: vec![],
             secrets: vec![],
+            daemon: Default::default(),
         };
         let home = Path::new("/h");
         // Reads are open by default; deny the keychain as the built-in policy does.

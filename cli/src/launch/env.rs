@@ -490,6 +490,7 @@ mod tests {
         let tools = |mise: IntegrationState| Integrations {
             mise,
             fnox: IntegrationState::Off(OffReason::Disabled),
+            fnox_daemon: Default::default(),
             tailscale: IntegrationState::Off(OffReason::Disabled),
         };
         assert_eq!(

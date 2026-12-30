@@ -227,6 +227,26 @@ conversation through rebuilds (it isn't in pi's session file); and for attached 
 `setStatus` entry, both in pi's `extension_ui_request` format, so pi.nvim shows them unchanged and replay carries the
 status to later clients.
 
+**When fnox doesn't answer** (`launch/fnox_daemon.rs`): fnox reads the secrets before it starts the command. Its daemon
+reads for one request at a time, and nothing limits how long the secret store's program may take (`docs/pi-findings.md`),
+so one hung read holds up every launch.
+
+- **Every wait for it has a limit.** The helper reports `launched` just before it becomes the program. A start still
+  without that report after 20 s is stopped and made once more with `fnox --no-daemon`, which reads its own secrets
+  outside the daemon's queue, for up to 25 s; then it fails with `FnoxError::Stalled`, which names the secrets.
+  `FnoxDaemon::read` is this rule for everything that makes fnox read: a session's launch, a one-off run (a title, a
+  lookup), and the tracker's `fnox get`. The time limits around them don't count the wait.
+- **A stuck daemon is remembered.** The first wait that runs out marks it stuck, and what starts next goes around it at
+  once. One `fnox daemon clear` of a name no secret has waits on the daemon's lock meanwhile; its return means the
+  daemon answers again. Clearing for a credential refresh gives up after 10 s, and nothing restarts.
+- **A session is live only once its pi runs** (`SessionHandle::pi_started`): until then it's `creating`, though a resume
+  knows its file from the start. A stalled launch is stopped with `StopReason::Stalled`: SIGTERM at once, since no pi has
+  a stdin to close, SIGKILL 2 s later. Its run goes on with the next try; a stop by the user meanwhile ends it.
+- **fnox's daemon belongs to no launch.** With none running, fnox starts it as its own child, in a session of its own.
+  `processes::Tree` leaves it out (`Leader::Fnox`), so it outlives the session, the one-off run, and the Piton that
+  started it, with the secrets it keeps; otherwise every restart would read them all from the store again. Nothing an
+  agent starts can pass for it: that descends from pi, and an orphan's parent becomes launchd, never fnox.
+
 **Refreshing credentials** (`daemon/credentials.rs`): the proxy reads each secret once when the session starts, and
 fnox's daemon, when the user turns it on, serves a value until it's cleared (8 h idle by default), so a rotated secret
 needs its cache cleared and every session behind the proxy restarted. The apps' Refresh Credentials action
@@ -235,7 +255,7 @@ needs its cache cleared and every session behind the proxy restarted. The apps' 
 - `credentials.list` names the secrets the live sessions' proxy rules use (`RuleSource::Secret`; a lease is minted
   per request, so it's never stale), each with its sessions. The user checks some, or all.
 - `credentials.refresh {secrets, wait}` takes the live sessions behind the proxy whose rules use a chosen secret. When
-  any is busy (working, waiting for an answer, stopping) and `wait` is false, it answers `busy` and changes nothing;
+  any is busy (starting, working, waiting for an answer, stopping) and `wait` is false, it answers `busy` and changes nothing;
   the app asks the user, then sends it again with `wait`. Otherwise fnox's daemon is cleared first, once per distinct
   fnox (program and base environment): `fnox daemon status --json`, then `fnox daemon clear [KEYS]` only while it
   runs (fnox 1.50's `clear` fails when none runs, and starts nothing). A failed clear refuses the refresh before
@@ -252,8 +272,9 @@ needs its cache cleared and every session behind the proxy restarted. The apps' 
   minutes, or whose launch fails, is listed as failed. While it stops, a prompt sent through the daemon (`session.send`,
   or `prompt`, `steer`, `follow_up`, `bash` from an attached client) is refused with "this session is
   restarting" instead of reaching a pi that's stopping. Attached clients end with `EndReason::Restart`, which
-  `piton attach` maps to exit 1, so pi.nvim reconnects and joins the resumed session. A turn pi or an extension
-  starts on its own between the all-idle check and the stop is lost: it doesn't pass through the daemon.
+  `piton attach` maps to exit 1, so pi.nvim reconnects and joins the resumed session. A turn or a question that began
+  after the all-idle check is waited for: the session task checks again in the step that begins the stop. Only a turn
+  pi or an extension starts on its own, which the daemon hasn't heard of yet, is lost.
 
 **Restarting a session** (`daemon/restart.rs`): the user restarts one live session the same way (`session.restart`), to
 read its extensions, settings, environment, credentials, and sandbox again. It isn't pi's `/reload`, which RPC mode
@@ -815,8 +836,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
     the session is live or discarded, so a daemon restart neither forgets to tell the user nor gives a second retry.
 - **pi ends** (a stop, an exit, a crash): `live` becomes `stopped`. A run still going fails at `launch`.
 - **The daemon shuts down:** its pis end, but each record keeps its state. At the next start, a `live` session resumes
-  on its own (a resume run on its pi file; a failure shows as a failed resume), and a `creating` one is `failed`
-  (`interrupted`) at its step, so a retry continues it; it's reported then, as any failed start, not at the
+  on its own (a resume run on its pi file; a failure shows as a failed resume), as does one that was still resuming, and
+  any other `creating` one is `failed` (`interrupted`) at its step, so a retry continues it; it's reported then, as any failed start, not at the
   shutdown. So a restart brings back what was running, and what was
   stopped stays stopped. At a macOS restart or logout every process is signalled, pi often a moment before the
   daemon, so a pi that exits by itself counts as ending with the daemon when the shutdown begins within 10 s of it
@@ -1145,10 +1166,13 @@ chat extension registers there:
   unless it's unread or flagged (it's in the project's History). Each is one line, as a chat's row, whatever `[workspace.session_list] cards` says: its
   title, the draft and host marks, its status dot, and when it last moved (`SessionCard`), with its flag's line under it. ⌘T tags it `Thread`.
 
-**In the apps** (`Chats/` in PitonKit and PitonUI): the sidebar's first row is the Assistant; each project's first
-row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A chat's row (`ChatRow`) is compact:
-its symbol, a parent's kind tag before the title, its name, its session's status dot until it's stopped (starting and
-failed too), a parent's reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
+**In the apps** (`Chats/` in PitonKit and PitonUI): the Assistant is a button beside New Session (`AssistantButton`), since it's in no project: in the accent while it's open in the
+window, with a dot while it's unread and one while it works, needs the user, or failed; its tooltip says its state, when it last moved, and its
+flag, and its menu is a chat's. On the Mac ⌘-click opens it in the floating panel, which the tooltip says too. In the sidebar each project's first
+row is its chat, heading its threads; a parent's group is headed by its chat (see the session list). A parent's chat that ran is drawn as a
+session card (`CardLines`, which both fill): its kind as a chip where a session has its worker's name, then as there. Any other chat's row
+(`ChatRow`), and a parent's before its first run or with compact cards, is one line: its symbol or kind, its name, its session's status dot
+until it's stopped, a parent's reference, and when it last moved. Selecting one shows it under the chat's own bar (its name, and its menu, the same as
 its row's: "Session menus" below) (`ChatView`). Once the chat has a
 session, that session's screen in any state (its conversation, read-only with Resume under it while it's stopped, or its progress); before its first message, the
 chat's own screen: what the chat is for, that the agent starts with the first message, and Set Up Piton (it sends
@@ -1829,7 +1853,33 @@ agents' messages. A message's code blocks, and diagrams, which share their panel
 their fill. A queued message, which has no fill, keeps its dashed outline, and a question's card its own, which says
 whether it has the keys.
 
-**Chats in the list.** The Assistant is the list's first row, above every project. Each project's first row is its
+**What the list shows** is one value (`SessionListContent` in PitonKit): the projects, their rows, what's folded, and what a filter
+leaves. The list draws it and the keys go through its `order`, so they can't disagree.
+
+**The filter** (`SessionFilter`; `ActionHandler.sessionFilter` is the window's). A criterion is one value of one filter: Project,
+Agent, Stage, Flag, Unread, Draft, or Last Activity. A row has a set of them (`SessionListFacts`), and stays when it has one of the chosen in
+every filter that has any, and every word of the text in its title, project, worker, reference, flag and note, or its parents' names. What
+a row can't have hides it: a session not created yet has no agent, so any Agent value does. Agent is what the agent does, whatever word the
+card shows; Stage is the stage the daemon sends. The chosen values are kept on the device (`SessionFilterPreferences`), the text isn't.
+While it's on:
+
+- a parent that doesn't match stays over a child that does, dimmed; the keys pass it by and no count has it;
+- stopped sessions that match show without the fold, and each project's header has how many of its rows show;
+- the open session keeps its row, with a dashed outline, when it stops matching, until another opens or the filter changes;
+- a line under the field says how many show, and how many of the hidden are unread or need input.
+
+**The filter's field and its dialog** are one state machine (`SessionFilterInput`): what's typed, and the dialog's page (every filter, or one's
+values to check with the keys). Three letters of a filter's name open its page, and so do two of a value's, on that value: the one of
+that name, else the first that starts with the text, else one with a later word that does. A filter's name isn't looked for in the
+sessions; a value's is, until a value is checked, and the page's last row looks for either. Enter takes the row it's on, until Tab or a click
+changed a check: then it only closes. Shift-Tab right after Tab takes that back, by the values there were before it; elsewhere it unchecks
+the row it's on and goes up. Esc goes back to every filter, then closes; ⌘W closes. The field's keys come before the window's while it has the
+caret (`OverlayKeys`), and the sidebar is the focused area then. The caret stays in the field: the dialog is drawn beside the sidebar
+(`SessionFilterPanel`), so what it leaves stays in sight. In a window with one column (an iPhone's, a narrow one of an iPad), it's under the
+field when typing opened it and a sheet from the button (`SessionFilterModel.presentation`, which the window sets from its size class). There
+the field is part of the navigation bar (`safeAreaBar`), one surface with the title.
+
+**Chats in the list.** Each project's first row is its
 chat ("Chats"); a favorite project is listed even with nothing running, for its chat, and any project while an Epic's or
 parent Task's chat in it has a session.
 
@@ -2332,24 +2382,33 @@ widget with nothing to show is left out.
 
 - **Work:** what the session works on.
   - **Current item:** the latest item the session took up (`session_tracker_items`: the one it was created for, then each
-    Task its workflow tools start or resume), until it takes up another; a shipped item stays current, Done with its
-    PR merged. Its reference and Status (a click opens it), its Phase (see "Stage and Phase"), and a single ordinary PR with its state
-    (`pull_request`). Extended adds the published plan and checks. Part PRs and groups of PRs go only in History.
+    Task its workflow tools start or resume), until it takes up another; a shipped item stays current, with its
+    PR merged. Its reference and title (a click opens its page), the word its session's card shows, from the session list, and a
+    single ordinary PR with its state (`pull_request`). The tracker's Status isn't shown: it follows from the stage and the PR. Extended adds the published plan and checks. Part PRs and groups of PRs go only in History.
+  - **Blocked by and Blocks:** the open work it waits for, and the open work that waits for it ("Blockers"), each while there is
+    any. What it blocks is the work started here that waits for it, by its own record, then the open items the tracker says it
+    blocks that haven't started (`tracker/blocking.rs`), which the live read asks for with the item; a failed read keeps the last
+    answer, in memory.
+  - **Linked work** (`LinkedWork`, `LinkedWorkRow`): what each of those rows, a child, and a History item is. The daemon sends the
+    newest session on it that can be opened (`daemon/linked_work.rs`: a chat's current one, never this session, an archived one, or
+    one whose worker is being deleted) and where the work stands with no agent running: its stage once it started here, else Shipped
+    or Canceled when the tracker has it finished. The app shows that session's word, but the stage for a stopped one, and a click
+    opens it, with the tracker behind a ↗ button. A session its list doesn't have is none, so one deleted meanwhile is no dead link:
+    the row says the stage, and a click on it, marked ↗, opens the tracker.
   - **Branch row:** the checked-out branch flowing into its base (two badges, names as written), or `Base main` on the
     base itself (a worker back on `main` after shipping) or a detached HEAD; `Base` stays whole and a long base name
     (an Epic's umbrella branch) is cut with …. With no item, Work shows only the base;
     with no item and no base, there's no Work widget.
   - **Tasks:** after the branch, an Epic or parent Task shows one row with its children's progress (`3/5 done`,
     canceled ones left out of both counts). Extended keeps that row and lists every child in plan order, planned
-    and started, each with its Status and its latest PR's number and state. A grandchild shows under its own
+    and started, each with where it stands and its latest PR's number and state. A grandchild shows under its own
     parent Task, not the Epic.
   - **History** (`WorkHistory`), always last, when the session took up multiple items or one item has multiple PRs
     or even one part PR. Extended lists the items in the order the session took them up, the first its main item,
     the last its current one (`Now` while it's open), each with its pull requests underneath, their state and any
-    checks. A finished one (Done or Canceled), the current one included, shows its Status
-    and when it finished, from the change log (its latest PR's state change, else its Status's); an earlier open one
-    its Status. A click opens the issue or the pull
-    request. The default shows one row, `History  3 tasks / 4 PRs` (each item and pull request counted once; the core
+    checks. Each says where it stands and opens as linked work does; a finished one, the current one
+    included, also says when it finished, from the change log (its latest PR's state change, else its Status's). A click on a pull
+    request opens it. The default shows one row, `History  3 tasks / 4 PRs` (each item and pull request counted once; the core
     counts them). History shows kept values; listing earlier items doesn't extend the live read.
 - **App Runs** (`AppRunsWidget`): the session's app runs, each with its state, a shield when it's on the host, its address,
   what last became of changed code when Piton reloads it (hot reloaded, opened again and why, or not built, with the
@@ -2399,7 +2458,7 @@ still points at the view. On the Mac it shows after the pointer rests briefly an
 view: the window's tooltip layer watches the pointer itself, so a tooltip also ends when its view scrolls away under a
 still pointer, is hidden or replaced, or the window loses focus, even when its view never hears the pointer leave. A
 click on the view, or a tap on touch, toggles it (on touch it also hides after a few seconds). Where the click is the container's (`TooltipTap`), the Mac
-shows it on hover alone: a mode-switching header's age and warning mark (a tap on touch still toggles them), a link
+shows it on hover alone, and a press ends it until the pointer comes back: a mode-switching header's age and warning mark (a tap on touch still toggles them), a link
 row's cut label (on touch the tap opens the link). A text cut off with … shows in full in one, only while it's cut. The Work and Limits headers show their last update as an age (`2m ago`), the time in its tooltip
 (`Updated 10:42`); the age ticks every minute, like a session card's time (`PitonWidgetNote`). On the Mac the pointer turns into a hand over a clickable row or header. A widget whose facts are old (the Work widget after a failed tracker or
 forge read) shows a warning mark beside its title; its tooltip, a tap on touch, says what failed. The Context widget's
@@ -2439,8 +2498,8 @@ merge on github.com) show at the next of these events.
   hooks or fsmonitor run), pi's stats, and the session's own state.
 - **Live** (only while some app watches, with the tracker's and forge's MCP credentials as the creation route reads
   them, `tracker/live.rs`): the current item's and its children's Status (one query per tracker, an alias
-  per item; a child the tracker answers as missing, deleted or transferred, is left out and logged, while the current
-  item missing fails the read), the current item's own PRs' and each child's latest PR's state and checks, kept in the relations as a read
+  per item; one the tracker answers as missing, deleted or transferred, is left out and logged, and the current
+  item missing is a problem the widget shows), the current item's own PRs' and each child's latest PR's state and checks, kept in the relations as a read
   (a Status name mapped to the workflow's lifecycle by the tracker's configuration; one it
   doesn't list is kept by name). A value that differs from what's kept replaces it
   and is logged. With a GitHub tracker and forge, the forge's credential also reads each listed issue's part PRs, in
@@ -2453,7 +2512,7 @@ merge on github.com) show at the next of these events.
   covered every item and PR listed (the part PRs it found included); a newly listed
   item or PR, or a write through the tracker or forge, reads again (a read already running when the write lands keeps nothing). A
   failed role writes nothing, so the kept values stay, and the Work widget shows the problem. The widgets show what's
-  kept, named as the tracker names it.
+  kept.
 
 **Limits** come only from the turns sessions already make: the pi package's status extension publishes
 `status:limits` with the provider's windows, the provider, and `at` (when the report arrived, kept when it's re-sent on
@@ -2532,7 +2591,7 @@ open, else the selected session or chat: ↩ closes it and runs the entry. Its r
 
 A chat has the same heading on the Mac, with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
 title bar (`.windowStyle(.hiddenTitleBar)`): each column draws its own top row at one height (`WindowHeader`), which
-drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds New Session
+drags the window and zooms it on a double click. The sidebar's row leaves the traffic lights room and holds the Assistant, New Session,
 and the sidebar's toggle; the detail's is a session's or chat's heading (another screen's is empty); while the sidebar is
 hidden the detail's row leaves the traffic lights room and the toggle sits there; the Inspector's bar is its top row.
 In the main window both rows keep what's under them `space.s` apart, so the first message isn't against the title.
@@ -3132,7 +3191,13 @@ Piton window open. The Simulator runs in the session's sandbox, from pi's proces
   session's heading a button, with a dot until every preview's newest revision was opened on some device.
 - **It opens by itself** (`ActionHandler.newestMockupChanged`) when the user is looking at its session and the panel fits beside the
   conversation, with nothing over it; what came while they were away from the app opens as they're back, unless another device
-  opened it. The focus stays where it was. An open panel stays on the revision it shows and offers the newer one.
+  opened it. The focus stays where it was.
+- **An open panel goes on to a new revision** of the mockup it shows (`PreviewPanel.loaded`), on the variant of the same name: it usually
+  answers the comments just sent. The focus, the size, and the place stay, and where the focus is doesn't matter. It stays, and offers the
+  newer one, where that would interrupt the user: they're choosing a part or writing a comment, the shown revision has unsent comments,
+  or they went to an older revision themselves (`PreviewPanel.Following`). Once that ends nothing moves by itself: the next revision to
+  arrive does. It waits for the user to look at the session (`ActionHandler.previewsLookedAt`), since a shown revision counts as seen on every
+  device. The last page stays on screen until the new one is painted, unlike when the user switches: it would be under another's name.
 - **The panel** (`PreviewPanel` what it shows, `PreviewPanelView`) is the session's, beside the conversation or over the whole window. The
   window's root draws it (`RootView`), over the sidebar too, which never changes for it. It's one view in one place either way, so its
   page isn't loaded again.
@@ -3394,7 +3459,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Focus Left, Right, Up, and Down (⌃⇧ with an arrow) go to the nearest area by where they are on screen (`FocusMap`): a view takes part by
   `.focusArea(_:)`, which measures it, so nothing lists which is beside which. The mockup's is all the panel's room for the page, whatever
   size that has. Only what's in front takes part. An area with the focus has its plain keys (`AreaKeys`): ↑ and ↓ go
-  through what it has, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar or the
+  through what it has, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar (but its filter's field) or the
   widgets is the first responder then: the window's key handling has every key, and typing goes to the prompt box.
 - **The outlined card and widget** (`ActionHandler.outlinedRow`, `outlinedWidget`, drawn by `tileFocus`) are where the keys are in the sidebar
   and the widgets. The card is apart from the open session (`selected`): moving it opens nothing. Each starts anew as its area gets
@@ -3426,9 +3491,9 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   One resolution (`Keymap.resolve`) decides every key.
 - **Defaults:** New Session ⌘N (it replaces the Mac's File > New Window), New Session from Tracker ⌃N, and in the
   current project ⇧⌘N and ⌃⇧N, Rename Session ⌃⌘R, Flag Session ⌃F (F for flag; it takes macOS's Emacs-style "move right" from text fields, as → does the same), Stop Session ⇧⌘⌫ (the live session in front:
-  the floating panel's, else the one selected, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Search Sessions ⇧⌘F, Find in Session ⌘F, Find Next ⌘G, Find Previous ⇧⌘G (in a prompt box that's Gates unless matches are marked; in `find_bar`, ↩ goes up and ⇧↩ down; Esc closes it or clears the marks), Session Actions ⌘K (as ⌘K in a picker lists the selected
+  the floating panel's, else the one selected, after a confirmation), Command Palette ⌘P, Switch Session ⌘T, Search Sessions ⇧⌘F, Filter Sidebar ⌥⌘F, Find in Session ⌘F, Find Next ⌘G, Find Previous ⇧⌘G (in a prompt box that's Gates unless matches are marked; in `find_bar`, ↩ goes up and ⇧↩ down; Esc closes it or clears the marks), Session Actions ⌘K (as ⌘K in a picker lists the selected
   row's), Open Floating Chat ⌘J,
-  Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, and Workstream Chat have no key:
+  Assistant ⇧⌘A, Project's Chat ⇧⌘P, in the window (Restart Session, Compact Context, Clear Context, Edit Chat Memory, Clear Sidebar Filter, and Workstream Chat have no key:
   the session's or chat's menu and the palette run them, and the Assistant binds Workstream Chat when the user asks). Each
   kind of flag has an action too, `app.flag_session_as.<key>`, with no key: the only action name with a part of the user's
   (`AppAction.flagSessionAs`), so it's in no fixed list; a binding whose kind is gone opens the panel as
@@ -3825,8 +3890,8 @@ list); and the work relations (migration 6, `relations/`): `tracker_items` (a tr
 reference, title, and URL as last seen, and its last-known Status, with its source and time),
 `workflow_entities` (an Epic, Task, or parent Task per source checkout: planned, with no directory, or started, with
 its directory and branch contract as a JSON sum type; its tracker item, or a local Task's title; its parent; its plan's
-page; from migration 7, its workflow state as opaque JSON and that state's revision; and, from migration 34, its stage as a JSON
-sum type), `pull_requests` (a workflow
+page; from migration 7, its workflow state as opaque JSON and that state's revision; from migration 34, its stage as a JSON
+sum type; and, from migration 35, what its Status still owes the tracker, and the Status its parent wasn't told yet), `pull_requests` (a workflow
 entity's pull requests, a part's order and title, last-known state and checks), `state_changes` (every kept change,
 with its source and time), `session_tracker_items` (the tracker items each session took up, in order; the last is its current one, which the Work
 widget and the session list follow), `session_workflow_entities` (the entity each session works on, the newest it started or
@@ -4274,6 +4339,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `session_retry` | pi (the agent whose failed start it is to retry) | no | — |
 | `message_send` | pi | no | — |
 | `merge_turn` | pi | no (a turn approves no merge) | — |
+| `workflow_entity_blockers` | pi | no | — |
 | `process_stop` | pi | no | — |
 | `preview_show` | pi | no (the user opens it, or doesn't) | — |
 | `preview_pick` | pi | yes, and it approves nothing | — |
@@ -4282,7 +4348,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `changed` | pi | no | — |
 | `mcp_servers` | pi | no | — |
 | `form` | pi | yes, and it approves nothing | — |
-| `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `tracker_item_status`, `workflow_entity_stage`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
+| `workflow_entity_started`, `workflow_entity_changed`, `workflow_entity_workflow`, `plan_published`, `children_planned`, `pull_request_recorded`, `pull_request_forgotten`, `workflow_entity_stage`, `pull_request_state`, `relations`, `workflow_entities` | pi | no | — |
 
 The socket server (`agent/socket.rs`) only reads the peer, parses, accepts the token, authorizes the request for its
 caller (`channel::authorize`, exhaustive), and dispatches to the request's handler (`facts.rs`, `write.rs`, `run.rs`,
@@ -4315,29 +4381,55 @@ outside a Piton session they refuse.
 - `plan_published {directory, url}`; `children_planned {parent, children}` (a parent's planned Tasks, in plan order;
   every child planned before must stay listed, a canceled one included); `pull_request_recorded {directory,
   repository, number, url, head, target, part?}` (a part's PR takes the next part order).
-- `workflow_entity_stage {directory, to}` moves an entity's stage ("Stage and Phase" below): `to` is `{stage: "planning"}`,
-  `implementing`, `ready` (its result is reviewed and reported), or `closed` with an `outcome` (`done`, `canceled`). `ready` on a closed
-  entity is refused (`finished`): reopening it sets `implementing` first.
-- `tracker_item_status {item, status}`, `pull_request_state {repository, number,
-  state}`: the state a tool just set, kept at once as the tool's intent with the session and time; a live read later confirms or corrects
-  it, and every change is logged (`state_changes`). The tracker and forge stay the truth. A tool reports as it prepares
-  its write, so a read in the next minute that differs (one that ran before the write landed) leaves the intent; past
-  that minute a read that differs wins. A watched session whose read was held reads again just after the minute ends,
-  without reusing the held answer, so a report whose write never landed is corrected then. Without a watcher, a reported Status
-  the tracker hasn't confirmed by then gets one read of that item (`Daemon::confirm_status`).
+- `workflow_entity_stage {directory, to}` moves an entity's stage ("Stage" below): `to` is `{stage: "planning"}`,
+  `implementing`, `ready` (its result is reviewed and reported), `shipped`, or `canceled`. `ready` on a finished entity is
+  refused (`finished`): reopening it sets `implementing` first.
+- `workflow_entity_blockers {of, change?}` answers an entity's open blockers (`{type: "blockers", blockers}`), after a change:
+  `{kind: "read", blockers}` (the tracker's relations as just read, each an item with its Status or whether it's closed),
+  `add` or `remove` of one, or `waive` ("Blockers" below). `of` names the entity as `relations` does; one that hasn't started
+  has none.
+- `pull_request_state {repository, number, state}`: the state a tool just set, kept at once as the tool's intent with the
+  session and time; a live read later confirms or corrects it, and every change is logged (`state_changes`). The forge stays
+  the truth. A tool reports as it prepares its write, so a read in the next minute that differs (one that ran before the write
+  landed) leaves the intent; past that minute a read that differs wins. A watched session whose read was held reads again
+  just after the minute ends, without reusing the held answer, so a report whose write never landed is corrected then.
 - `relations {by: {kind: "directory", directory} | {kind: "tracker_item", item}}` reads a workflow entity with its
   tracker item's kept state, its parent, its children in plan order, its pull requests, and the sessions that took it up.
 
-**Stage and Phase** (`relations/stage.rs`, `daemon/stages.rs`). Phase is the state of the agent's work: Planning,
-Implementing, Ready, or Shipped. It's Piton's own, for every workflow entity, a local Task included; the tracker shows only Status.
+**Stage** (`relations/stage.rs`, `daemon/stages.rs`). Where an entity's work stands: Planning, Implementing, Ready, or Shipped. It's Piton's
+own, for every workflow entity, with or without a tracker, and the tracker's Status is worked out from it.
 
-- **The stage is kept, the Phase derived.** An entity's stage is `planning`, `implementing`, `ready` with what its branch would
-  ship then, or `closed` with its outcome. Planning and Implementing show as they are. `ready` shows Ready and an entity closed as
-  done Shipped while the agent is stopped. While it runs both have no Phase, since whether the run changes the work is known once it
-  settles, so the card says Working, the session's own word. Canceled work has no Phase. A session that takes up
-  several entities shows the newest one's.
-- **Steps move it,** so no agent has to remember a Phase: the start, the plan passing its gate, the delivery gate asked after a
-  finished final review, submission, shipping, and cancellation. `set_activity` is the one an agent calls itself.
+- **One record.** An entity's stage is `planning`, `implementing`, `ready` with what its branch would ship then, `shipped`, or
+  `canceled`. Ready, Shipped, and Canceled show only while the agent is stopped: whether a run changes the work is known once it
+  settles, so meanwhile the card says Working. A session that takes up several entities
+  shows the newest one's.
+- **Starting** is no stage and never kept: a session for a tracker item shows it during its first run, until it has an entity
+  (`Daemon::starting`). A daemon restart in between forgets it, and the session says Working.
+- **Blocked** is no stage either: Planning or Implementing work that waits for other work shows it while its agent is stopped,
+  in place of Stopped too (`SessionWork::shown`).
+- **Steps move it:** the start, the delivery gate asked after a finished final review, submission, shipping, and a parent's
+  cancellation of a child. An agent calls `set_stage` itself when it begins to build: a published plan stays in Planning, even one
+  that needs no approval, since it may wait for other work.
+- **A merge ships it.** When the pull request for the whole work (a whole Task's, a parent's umbrella branch's) becomes merged,
+  as a tool reports or a live read finds, the entity is shipped. A merged part leaves the Task ready.
+- **Status from the stage** (`Stage::lifecycle`): Planning and Implementing are In Progress; Ready is In Review while the
+  entity's latest pull request is open or a draft, else In Progress; Shipped is Done; Canceled is Canceled. What asks how far
+  work is (the chat list, a parent's children, History, worker deletion, a parent's notices) takes it from
+  `State::item_status`: worked out for work started here, else the tracker's Status as last read. Work that hasn't started
+  has no stage, so Backlog and Todo are the tracker's alone.
+- **The daemon writes it to the tracker** (`relations/publication.rs`, `daemon/status_publishing.rs`, `tracker/publish.rs`), the only
+  thing it writes there, with the credential it reads with. A move is owed in the transaction that made it, so a restart loses
+  nothing; what's written is always the Status worked out at that moment. A new entity owes its first one; a migrated or a restored one
+  owes none. A write that fails is tried three times in about two minutes, then again when the Status moves, when a write
+  through the tracker's or forge's MCP server succeeds, and at the daemon's start; meanwhile the Work widget says why
+  (a problem `during` `write`). An item that isn't on the board fails so: adding it is the workflow tools'.
+- **Moves made elsewhere.** A minute after a write one read checks it. If the tracker shows something else, an automation most
+  likely (a push, a pull request, a close), Piton writes its value once more, then leaves the item alone. After that, Done or Canceled
+  on the tracker makes the entity shipped or canceled; any other Status changes nothing, and the next move writes over
+  it. An item someone finished is noticed when something reads it, as below.
+- **A session's status** is the word it shows: its stage when it shows, else what its agent is doing. The user may change the
+  words (`[sessions.status_labels]`, `session/status_labels.rs`); the daemon's state carries them (`status_labels`), and only
+  the apps use them.
 - **Ready can't go stale.** When a session's run ends (its status goes to idle or stopping), a `ready` entity's work is compared
   with what was recorded; when it changed, the stage goes back to `implementing` until the result is reported again.
 - **What a branch would ship** (`project/shipped.rs`): per file it changes against the merge base, untracked files
@@ -4348,13 +4440,35 @@ Implementing, Ready, or Shipped. It's Piton's own, for every workflow entity, a 
 - **Unread content:** a `ready` from the migration to stages, or reported while the work couldn't be read or its branch wasn't
   checked out (the checkout is on the base), is read when the session next launches, before its first run, or when its next
   run ends.
-- **Where it shows:** a session's list entry (`phase`), whose card shows it in place of Working and Idle while the dot and
-  color still say whether the agent runs; and the Work widget. A chat's session and a thread have none in the list.
+- **Where it shows:** a session's list entry (`stage`), whose card shows it in place of Working and Idle while the dot and
+  color still say whether the agent runs; an Epic's or a parent Task's chat's card; the session picker; the sidebar's filter; and the Work
+  widget, a local Task's by its title. Another chat's session and a thread have none in the list.
+
+**Blockers** (`relations/blocker.rs`, `state/blockers.rs`, `daemon/blockers.rs`). What has to finish before a started entity's
+work goes on.
+
+- **What's kept.** `workflow_entity_blockers` (migration 36) has each started entity's open blockers: a tracker item, or a local
+  Task's entity, each with whether the entity waits for it or the user waived it. One that finished is dropped, so an entity is
+  blocked exactly when it has one it waits for.
+- **Whose relations they are.** Between two tracker items, the tracker's: the workflow tools write them there and report every
+  read, which replaces the kept ones and keeps their waivers. With a local Task on either side, Piton's alone; a read leaves those.
+  What blocks a queued item stays on the tracker until it starts and `read_blockers` runs.
+- **Finished** means Done or Canceled, by the blocker's stage once it started here, else by the tracker's Status; off the board,
+  that the tracker itself has it closed.
+- **Telling the agent.** Whenever something in the relations changed, the finished blockers are dropped. Work in Planning or
+  Implementing that waited and now doesn't gets a notice (kind `unblocked`, from "Piton") to its newest session that takes
+  messages, an Epic's to its chat, and it wakes as for any message. So does work whose last relation another agent removed. The
+  notice approves nothing: work that waits for the user has its agent tell them.
+- **The check.** At start and every five minutes, only for projects where work waits, one live read asks for the blockers'
+  Statuses and the open pull requests recorded for the ones started here, since a merge or a close made elsewhere reaches the
+  daemon no other way. It's kept as any live read is. An item that's gone is skipped.
+- **"Continue anyway"** (`waive_blockers`) waives the blockers open then. A new one blocks again.
+- **Not covered:** a relation removed on the tracker by hand, and a blocker in another repository, are noticed at the agent's next
+  `read_blockers`.
 
 Directories are absolute and must be under the session's source's `.piton/.local/epics/` or `tasks/` (a worker's
 link included); tracker items are stable IDs. Workflow entity requests answer `{type: "relations", workflow_entity}`
-(its pull requests under `pull_requests`), state requests `{type: "tracker_item", tracker_item}` or `{type:
-"pull_request", pull_request}`, and a request that breaks the relations' rules `{type: "refused_relation", refusal:
+(its pull requests under `pull_requests`), a state request `{type: "pull_request", pull_request}`, and a request that breaks the relations' rules `{type: "refused_relation", refusal:
 {why, …}, message}` with nothing changed (`outside_shared`, `workflow_entity_conflict`, `unknown_workflow_entity`,
 `unknown_tracker_item`, `unknown_pull_request`, `unknown_parent`, `parent_is_not_a_parent`, `local_not_task`,
 `tracker_item_elsewhere`, `child_missing`, `not_a_part_task`, `pull_request_elsewhere`, `stale_state`).

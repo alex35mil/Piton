@@ -364,7 +364,7 @@ export function formatInitializedEntity(initialized: Pick<InitializedEntity, "di
     const board =
         status.tracker.provider === "local"
             ? "This Task is local: skip board setup and every tracker step."
-            : "Next: set up the board (Project membership, Status, Priority, Assignee, and Phase and labels when configured), then run the blocker check initialize_integration returns."
+            : "Next: set up the board (Project membership, Priority, Assignee, and labels when configured; piton sets Status), then run the blocker check initialize_integration returns."
     switch (status.entity) {
         case "epic":
             return [

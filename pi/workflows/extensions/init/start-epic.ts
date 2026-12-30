@@ -25,9 +25,8 @@ import {
 import { createdTrackerItem } from "../integrations/created-item.js"
 import { requireProviderCall } from "../integrations/provider-evidence.js"
 import { trackerRecordFromObject } from "../integrations/records.js"
-import { type KeptStateReport, reportItemStatus } from "../integrations/kept-state.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
-import { planLifecycleMutation, planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
+import { planPriorityMutation, type ProviderMutation } from "../integrations/tracker-fields.js"
 import { preflightIssueConversion } from "./convert.js"
 import { type EntityInitialization, initializeEntity } from "./entity.js"
 import { seedInitializedEntityResourceIds } from "./resource-ids.js"
@@ -129,17 +128,17 @@ export type StartEpic =
     | Stop
     /** Clean the title and Request (and settle `ask` when present), then call again with `intake`. */
     | { state: "intakeRequired"; facts: EpicFacts; ask?: string }
-    | ({
+    | {
           state: "started"
           directory: string
           facts: EpicFacts
           next: ProviderMutation[]
           then: string
           skipped?: string[]
-      } & KeptStateReport)
+      }
 
 const THEN =
-    "Run next in order, in one script, recording the add_project_item with record_resource_ids when it's there. On read_blockers blocked, name each open blocker and ask whether to continue anyway. Then report the start in one line and plan the Epic."
+    "Run next in order, in one script, recording the add_project_item with record_resource_ids when it's there. On read_blockers blocked, name each open blocker and ask whether to continue anyway; when the user says so, call waive_blockers. Then report the start in one line and plan the Epic."
 
 /** What a converted Epic's reply says after the usual start. */
 const CONVERTED =
@@ -342,7 +341,6 @@ async function startGitHub(
         if (tracker.fields.priority.scope === "project" && wanted !== PRIORITY_NOT_SET)
             next.push(planPriorityMutation(tracker, entity, wanted, resolveTool))
     }
-    next.push(planLifecycleMutation(tracker, entity, "inProgress", resolveTool))
     if (!isNew) {
         // The create already set the assignee and labels; an adopted issue gets them here, in one update.
         const update: Record<string, unknown> = {}
@@ -452,14 +450,8 @@ async function startLinear(
     const record = trackerRecordFromObject({ provider: "linear", resource: "project", ...object }, undefined)
     const next: ProviderMutation[] = []
     if (!isNew) {
-        // One save: In Progress, the lead, and the derived labels.
-        const write = planLifecycleMutation(
-            tracker,
-            { entity: "epic", tracker: record },
-            "inProgress",
-            (s, operation) => call(s, operation, {}, tools).tool,
-        )
-        const fields: Record<string, unknown> = { ...write.arguments, lead: "me" }
+        // One save: the lead and the derived labels.
+        const fields: Record<string, unknown> = { id: projectId, lead: "me" }
         if (input.labels && tracker.labels) {
             const labelFacts = linearLabelFacts(input.labels)
             const planned = labelUpdateOutcome(() =>
@@ -468,7 +460,7 @@ async function startLinear(
             if ("reason" in planned) return { state: "stop", reason: planned.reason }
             fields.labels = planned.labels
         }
-        next.push({ tool: write.tool, arguments: fields })
+        next.push(call(server, "save_project", fields, tools))
     }
     // A new Project's create already set In Progress, Priority, the lead, and labels.
     next.push(blockerCheckCall(record))
@@ -500,11 +492,8 @@ async function started(
     next: ProviderMutation[],
     skipped: string[],
 ): Promise<StartEpic> {
-    // Every start leaves the Epic In Progress (its write, or a new Project's create): kept now. Its stage is Planning
-    // from its record on.
-    const kept = await reportItemStatus(path.join(root, initialized.directory), initialized.status, "inProgress")
+    // Its stage is Planning from its record on, and piton's daemon sets its Status.
     return {
-        ...kept,
         state: "started",
         directory: path.relative(root, path.join(root, initialized.directory)),
         facts,

@@ -57,7 +57,7 @@ struct SessionWidgetsView: View {
             if let work = context.work {
                 // The tracker and forge feed this widget alone: their failed reads are its warning mark.
                 WorkWidget(
-                    work: work, checkedAt: context.checkedAt, problems: context.problems,
+                    work: work, session: store.entry(session), checkedAt: context.checkedAt, problems: context.problems,
                     extended: extended(.work, context), extends: SessionWidget.work.extends(in: context))
             }
         case .appRuns:

@@ -154,7 +154,7 @@ enum SessionMenu {
     private static func mockups(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
         guard session.previews != nil, actions.selection == session.key, actions.floating == nil else { return [] }
         return [
-            MenuEntry(id: "review-panel", title: "Review Panel", systemImage: "rectangle.on.rectangle") {
+            MenuEntry(id: "review-panel", title: "Review Panel", systemImage: "interface.window.on.rectangle") {
                 actions.openReviewPanel(.newest, of: session.key)
             }
         ]

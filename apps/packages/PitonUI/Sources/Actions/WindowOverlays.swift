@@ -42,6 +42,12 @@ private struct WindowOverlays: ViewModifier {
     private var editingMemory: ChatEntry? { isFront ? actions.editingMemory : nil }
 
     func body(content: Content) -> some View {
+        overlaid(content)
+            // The window's content and everything over it name a session's status as the host says.
+            .environment(\.statusLabels, store.statusLabels)
+    }
+
+    private func overlaid(_ content: Content) -> some View {
         content
             // Under all the others: what the box opens (its menus, the palette, a dialog) is over it.
             .overlay {

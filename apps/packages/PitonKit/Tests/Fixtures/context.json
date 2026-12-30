@@ -8,17 +8,35 @@
           "item": {
             "reference": "#514",
             "title": "Add a context panel",
-            "url": "https://github.com/me/app/issues/514",
-            "status": "In Progress",
-            "phase": "implementing"
+            "url": "https://github.com/me/app/issues/514"
           },
+          "blocked_by": [
+            {
+              "reference": "#500",
+              "title": "Keep the relations",
+              "url": "https://github.com/me/app/issues/500",
+              "session": 9,
+              "stage": "implementing"
+            }
+          ],
+          "blocks": [
+            {
+              "title": "Tidy up",
+              "stage": "blocked"
+            },
+            {
+              "reference": "#530",
+              "title": "Show it on the phone",
+              "url": "https://github.com/me/app/issues/530"
+            }
+          ],
           "plan": "https://github.com/me/app/issues/514#issuecomment-1",
           "children": [
             {
               "reference": "#531",
               "title": "Read the relations",
               "url": "https://github.com/me/app/issues/531",
-              "status": "Done",
+              "stage": "shipped",
               "progress": "done",
               "pull_request": {
                 "number": 570,
@@ -44,6 +62,7 @@
               "reference": "#500",
               "title": "First",
               "url": "https://github.com/me/app/issues/500",
+              "stage": "shipped",
               "pull_requests": [
                 {
                   "number": 501,
@@ -52,19 +71,19 @@
                 }
               ],
               "state": "finished",
-              "status": "Done",
               "changed_at": 1793000000000
             },
             {
               "reference": "#510",
               "title": "Second",
-              "state": "open",
-              "status": "In Review"
+              "stage": "ready",
+              "state": "open"
             },
             {
               "reference": "#514",
               "title": "Add a context panel",
               "url": "https://github.com/me/app/issues/514",
+              "stage": "implementing",
               "pull_requests": [
                 {
                   "number": 560,
@@ -243,6 +262,7 @@
       "problems": [
         {
           "role": "forge",
+          "during": "read",
           "message": "timed out"
         }
       ]

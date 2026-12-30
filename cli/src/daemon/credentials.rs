@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::Daemon;
 use crate::{
     launch::fnox::{Clear, Cleared, Runner},
-    session::{SessionKey, SessionStatus, lock},
+    session::{Lifecycle, SessionKey, SessionStatus, lock},
 };
 
 /// Which secrets a refresh is for.
@@ -223,6 +223,22 @@ impl Refresh {
 }
 
 impl Daemon {
+    /// `handle`'s status as a refresh counts it: one that's still starting is working, on its start and then on its first
+    /// prompt, which a restart would lose.
+    fn refresh_status(&self, handle: &crate::session::SessionHandle) -> SessionStatus {
+        let starting = self
+            .records
+            .get(handle.key)
+            .is_some_and(|record| match record.placement.lifecycle() {
+                Some(Lifecycle::Creating { .. }) => true,
+                Some(Lifecycle::Live { .. } | Lifecycle::Failed { .. } | Lifecycle::Stopped { .. }) | None => false,
+            });
+        match starting {
+            true => SessionStatus::Working,
+            false => handle.snapshot().status,
+        }
+    }
+
     /// The live sessions behind fnox's proxy: each with what it is and the secrets its rules use, and the fnox that runs
     /// its proxy.
     fn behind_proxy(&self) -> Vec<(Affected, Vec<String>, Runner)> {
@@ -234,7 +250,7 @@ impl Daemon {
                 let affected = Affected {
                     session: handle.key,
                     title: shared.title.clone(),
-                    status: shared.status,
+                    status: self.refresh_status(handle),
                 };
                 let secrets = proxy.secrets().into_iter().map(str::to_string).collect();
                 Some((affected, secrets, proxy.runner()))
@@ -269,11 +285,11 @@ impl Daemon {
         let refresh = lock(&self.refresh);
         let live = lock(&self.sessions);
         let shown = |key: &SessionKey| {
-            let shared = live.get(key)?.snapshot();
+            let handle = live.get(key)?;
             Some(Affected {
                 session: *key,
-                title: shared.title,
-                status: shared.status,
+                title: handle.snapshot().title,
+                status: self.refresh_status(handle),
             })
         };
         match &*refresh {
@@ -381,7 +397,7 @@ impl Daemon {
     fn live_statuses(&self) -> BTreeMap<SessionKey, SessionStatus> {
         lock(&self.sessions)
             .iter()
-            .map(|(key, handle)| (*key, handle.snapshot().status))
+            .map(|(key, handle)| (*key, self.refresh_status(handle)))
             .collect()
     }
 

@@ -5,8 +5,8 @@
 
 use serde::Serialize;
 
-use super::{SessionStatus, limits::WindowNow};
-use crate::relations::{Phase, stage::Stage};
+use super::limits::WindowNow;
+use crate::relations::ShownStage;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct SessionContext {
@@ -48,6 +48,12 @@ pub struct Work {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CurrentItem {
     pub item: WorkItem,
+    /// The open blockers it waits for, while it's being planned or done.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocked_by: Vec<LinkedWork>,
+    /// The open work that waits for it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<LinkedWork>,
     /// The published plan's page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
@@ -59,17 +65,28 @@ pub struct CurrentItem {
     pub children: Vec<WorkChild>,
 }
 
-/// One of a parent's children.
+/// Work the widget names beside the session's own: it opens its session in Piton, or its page on the tracker.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct WorkChild {
+pub struct LinkedWork {
+    /// Absent for a local Task and a Linear Project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// The tracker's Status name, as last known.
+    /// The session on it, when there's one to open (a chat's current one).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
+    pub session: Option<super::SessionKey>,
+    /// Where it stands, as with no agent running; absent for open work that never started here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<ShownStage>,
+}
+
+/// One of a parent's children.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorkChild {
+    #[serde(flatten)]
+    pub work: LinkedWork,
     pub progress: ChildProgress,
     /// Its latest pull request.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,11 +113,8 @@ pub struct WorkHistory {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HistoryItem {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reference: Option<String>,
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
+    #[serde(flatten)]
+    pub work: LinkedWork,
     /// Its pull requests, in the order they were recorded, each with its state as last known.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pull_requests: Vec<PullRequest>,
@@ -114,15 +128,10 @@ pub struct HistoryItem {
 pub enum HistoryState {
     /// The session's current item, lit; Work shows it in full.
     Current,
-    /// Not finished: its Status as last known.
-    Open {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        status: Option<String>,
-    },
-    /// Done or canceled: its Status, and when it finished (its latest PR's state change, else its Status's; Unix ms).
+    /// Not finished.
+    Open,
+    /// Done or canceled, and when (its latest PR's state change, else its Status's; Unix ms).
     Finished {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        status: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         changed_at: Option<u64>,
     },
@@ -136,12 +145,6 @@ pub struct WorkItem {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// The tracker's Status name (live).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    /// The state of the agent's work on it, for a workflow entity ([`Parts::context`] fills it).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub phase: Option<Phase>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -312,15 +315,22 @@ pub enum Fnox {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
     pub role: crate::tracker::ListedRole,
+    pub during: During,
     pub message: String,
+}
+
+/// What failed: reading the role, or writing a Status to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum During {
+    Read,
+    Write,
 }
 
 /// The facts the daemon reads off the session task (Git, the workflow's records, the tracker and forge) and hands it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Facts {
     pub work: Option<Work>,
-    /// Where the work stands; none for a session with no workflow entity.
-    pub stage: Option<Stage>,
     pub diff: Option<crate::project::diff::Diff>,
     pub checked_at: Option<u64>,
     pub problems: Vec<Problem>,
@@ -330,8 +340,6 @@ pub struct Facts {
 #[derive(Debug, Clone, Default)]
 pub struct Parts {
     pub facts: Facts,
-    /// The session's status, which the Phase follows.
-    pub status: Option<SessionStatus>,
     pub stats: Option<ContextUse>,
     pub limits: Option<LimitsUse>,
     pub app_runs: Vec<crate::app_runs::ShownAppRun>,
@@ -340,16 +348,8 @@ pub struct Parts {
 
 impl Parts {
     pub fn context(&self) -> SessionContext {
-        let mut work = self.facts.work.clone();
-        if let Some(current) = work.as_mut().and_then(|work| work.current.as_mut()) {
-            current.item.phase = self
-                .facts
-                .stage
-                .as_ref()
-                .and_then(|stage| Phase::of(stage, self.status));
-        }
         SessionContext {
-            work,
+            work: self.facts.work.clone(),
             diff: self.facts.diff.clone(),
             context: self.stats.clone(),
             limits: self.limits.clone(),
@@ -364,43 +364,6 @@ impl Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The current item's Phase follows the work's stage and whether the agent runs; with no stage it has none.
-    #[test]
-    fn the_current_item_shows_its_phase() {
-        use crate::relations::stage::Outcome;
-        let phase = |stage, status| {
-            let parts = Parts {
-                facts: Facts {
-                    work: Some(Work {
-                        current: Some(CurrentItem {
-                            item: WorkItem {
-                                reference: None,
-                                title: "T".into(),
-                                url: None,
-                                status: None,
-                                phase: None,
-                            },
-                            plan: None,
-                            pull_request: None,
-                            children: Vec::new(),
-                        }),
-                        branch: None,
-                        history: None,
-                    }),
-                    stage,
-                    ..Facts::default()
-                },
-                status: Some(status),
-                ..Parts::default()
-            };
-            parts.context().work.unwrap().current.unwrap().item.phase
-        };
-        let shipped = || Some(Stage::Closed { outcome: Outcome::Done });
-        assert_eq!(phase(shipped(), SessionStatus::Idle), Some(Phase::Shipped));
-        assert_eq!(phase(shipped(), SessionStatus::Working), None);
-        assert_eq!(phase(None, SessionStatus::Working), None);
-    }
 
     /// pi 1.5.2's `get_session_stats` data, as its RPC docs show it; right after a compaction its tokens are null.
     #[test]

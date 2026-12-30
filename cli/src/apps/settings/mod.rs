@@ -968,6 +968,114 @@ pub static CATALOG: &[CatalogEntry] = &[
         |c| json!(c.flags.order()),
     )
     .described("The order you're offered the flags in"),
+    host(
+        "sessions.status_labels.starting",
+        at(Sessions, "Status Labels"),
+        "Starting",
+        Text,
+        Live,
+        |c| json!(c.status_labels.starting),
+    )
+    .described("A new session for a tracker item, until its workflow starts"),
+    host(
+        "sessions.status_labels.planning",
+        at(Sessions, "Status Labels"),
+        "Planning",
+        Text,
+        Live,
+        |c| json!(c.status_labels.planning),
+    )
+    .described("The work is being planned"),
+    host(
+        "sessions.status_labels.implementing",
+        at(Sessions, "Status Labels"),
+        "Implementing",
+        Text,
+        Live,
+        |c| json!(c.status_labels.implementing),
+    )
+    .described("The work is being done, reviewed, or fixed"),
+    host(
+        "sessions.status_labels.blocked",
+        at(Sessions, "Status Labels"),
+        "Blocked",
+        Text,
+        Live,
+        |c| json!(c.status_labels.blocked),
+    )
+    .described("The agent stopped, and other work has to finish first"),
+    host(
+        "sessions.status_labels.ready",
+        at(Sessions, "Status Labels"),
+        "Ready",
+        Text,
+        Live,
+        |c| json!(c.status_labels.ready),
+    )
+    .described("The result is reviewed and reported"),
+    host(
+        "sessions.status_labels.shipped",
+        at(Sessions, "Status Labels"),
+        "Shipped",
+        Text,
+        Live,
+        |c| json!(c.status_labels.shipped),
+    )
+    .described("The work is merged or completed"),
+    host(
+        "sessions.status_labels.canceled",
+        at(Sessions, "Status Labels"),
+        "Canceled",
+        Text,
+        Live,
+        |c| json!(c.status_labels.canceled),
+    )
+    .described("The work was given up"),
+    host(
+        "sessions.status_labels.working",
+        at(Sessions, "Status Labels"),
+        "Working",
+        Text,
+        Live,
+        |c| json!(c.status_labels.working),
+    )
+    .described("The agent runs, on no workflow or on finished work"),
+    host(
+        "sessions.status_labels.idle",
+        at(Sessions, "Status Labels"),
+        "Idle",
+        Text,
+        Live,
+        |c| json!(c.status_labels.idle),
+    )
+    .described("The agent waits for your next message"),
+    host(
+        "sessions.status_labels.needs_input",
+        at(Sessions, "Status Labels"),
+        "Needs Input",
+        Text,
+        Live,
+        |c| json!(c.status_labels.needs_input),
+    )
+    .described("The agent asks you something"),
+    host(
+        "sessions.status_labels.stopping",
+        at(Sessions, "Status Labels"),
+        "Stopping",
+        Text,
+        Live,
+        |c| json!(c.status_labels.stopping),
+    )
+    .described("The session is being stopped"),
+    host(
+        "sessions.status_labels.stopped",
+        at(Sessions, "Status Labels"),
+        "Stopped",
+        Text,
+        Live,
+        |c| json!(c.status_labels.stopped),
+    )
+    .described("No agent runs"),
     project(
         "sessions.defaults.gates.plan",
         at(Sessions, "Gates"),
@@ -2292,6 +2400,7 @@ mod tests {
         crate::integrations::Integrations {
             mise: IntegrationState::Off(OffReason::Disabled),
             fnox: IntegrationState::Off(OffReason::Disabled),
+            fnox_daemon: Default::default(),
             tailscale: IntegrationState::Off(OffReason::Disabled),
         }
     }

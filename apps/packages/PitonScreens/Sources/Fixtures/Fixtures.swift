@@ -76,6 +76,14 @@ enum Fixtures {
         return data
     }
 
+    /// `mockups()` with two drafts; sent, the agent answers them with a third revision.
+    static func answeringMockups() -> FixtureData {
+        var data = mockups(comments: Mockups.drafts)
+        let next = mockups(comments: Mockups.draftsAnswered, revisions: 3)
+        data.answered = next.replies["previews.list"].map { .init(sessions: next.sessions, previews: $0) }
+        return data
+    }
+
     /// Everything a window shows: every session of `Session`, two chats, and answers for what the pickers and the explorer
     /// ask. `question` is the one the asking session waits with.
     static func app(question: JSON = Questions.command) -> FixtureData {
@@ -131,24 +139,37 @@ enum Fixtures {
         return data
     }()
 
-    /// A session in each Phase, its agent running and stopped, and the states that keep their own word whatever the Phase.
-    static let phases: FixtureData = {
+    /// `app`, with messages from other agents in the idle session, one of each kind.
+    static let agentMessages: FixtureData = {
+        var data = app()
+        data.watched[Session.idle] = [
+            snapshot(Session.idle, "Keep the reading spot", .idle, Conversation.agentMessages), context,
+        ]
+        return data
+    }()
+
+    /// A session in each stage, its agent running and stopped, and the states that keep their own word whatever the stage.
+    static let stages: FixtureData = {
         var data = nothing
         let live: [(String, SessionStatus)] = [("runs", .working), ("stopped", .idle)]
-        let shown = [WorkPhase.planning, .implementing, .ready, .shipped].flatMap { phase in
+        let shown = [WorkStage.starting, .planning, .implementing, .blocked, .ready, .shipped, .canceled].flatMap {
+            stage in
             live.compactMap { agent, status -> (String, [String: JSON])? in
-                // The daemon never sends Ready or Shipped while the agent runs.
-                if phase == .ready || phase == .shipped, status == .working { return nil }
+                // The daemon never sends Blocked, Ready, Shipped, or Canceled while the agent runs.
+                if [.blocked, .ready, .shipped, .canceled].contains(stage), status == .working { return nil }
+                // Starting is only a run's.
+                if stage == .starting, status == .idle { return nil }
                 return (
-                    "\(phase.rawValue.capitalized), the agent \(agent)",
-                    Self.live(status, ["phase": .string(phase.rawValue)])
+                    "\(stage.rawValue.capitalized), the agent \(agent)",
+                    Self.live(status, ["stage": .string(stage.rawValue)])
                 )
             }
         }
         let own: [(String, [String: JSON])] = [
-            ("Planning, with a question", Self.live(.needsInput, ["phase": "planning"])),
-            ("Implementing, being stopped", Self.live(.stopping, ["phase": "implementing"])),
-            ("Ready, no pi runs", ["state": "stopped", "phase": "ready"]),
+            ("Planning, with a question", Self.live(.needsInput, ["stage": "planning"])),
+            ("Implementing, being stopped", Self.live(.stopping, ["stage": "implementing"])),
+            ("Ready, no pi runs", ["state": "stopped", "stage": "ready"]),
+            ("Blocked, no pi runs", ["state": "stopped", "stage": "blocked"]),
             ("Ready or no workflow, the agent runs", Self.live(.working)),
             ("No workflow, the agent stopped", Self.live(.idle)),
         ]
@@ -275,9 +296,228 @@ enum Fixtures {
             preconditionFailure("daemon.json isn't a daemon line")
         }
         state["keyboard_shortcuts"] = []
+        state["status_labels"] = statusLabels()
         state["settings"] = .array(settings(state["settings"]?.array ?? []))
         line["state"] = .object(state)
         return .object(line)
+    }()
+
+    /// Piton's word for each status, or `all` for every one.
+    private static func statusLabels(all: String? = nil) -> JSON {
+        let own = [
+            "starting": "Starting", "planning": "Planning", "implementing": "Implementing",
+            "blocked": "Blocked", "ready": "Ready", "shipped": "Shipped", "canceled": "Canceled", "working": "Working",
+            "idle": "Idle",
+            "needs_input": "Needs input",
+            "stopping": "Stopping", "stopped": "Stopped",
+        ]
+        return .object(own.mapValues { .string(all ?? $0) })
+    }
+
+    /// `stages` and `epics`, with the longest label the host takes for every status.
+    static let longLabels: (stages: FixtureData, epics: FixtureData) = {
+        func labeled(_ data: FixtureData) -> FixtureData {
+            var data = data
+            if case .object(var line) = data.daemon, case .object(var state)? = line["state"] {
+                state["status_labels"] = statusLabels(all: "Waiting for a review")
+                line["state"] = .object(state)
+                data.daemon = .object(line)
+            }
+            return data
+        }
+        return (labeled(stages), labeled(epics))
+    }()
+
+    /// `epics` with compact session cards.
+    static let compactEpics: FixtureData = {
+        var data = epics
+        guard case .object(var line) = data.daemon, case .object(var state)? = line["state"],
+            let settings = state["settings"]?.array, case .object(var cards)? = settings.first
+        else { preconditionFailure("the fixture's daemon has no settings") }
+        cards["key"] = .string(LayoutPreferences.sessionCardsKey)
+        cards["scope"] = "client"
+        cards["value"] = "compact"
+        state["settings"] = .array(
+            settings.filter { $0["key"]?.string != LayoutPreferences.sessionCardsKey } + [.object(cards)])
+        line["state"] = .object(state)
+        data.daemon = .object(line)
+        return data
+    }()
+
+    /// Epics' chats heading their groups: running, stopped, flagged, shipped, and one that never ran.
+    static let epics: FixtureData = {
+        var data = nothing
+        let epics: [(String, [String: JSON])] = [
+            ("Rework the login, end to end, on every platform", Self.live(.working, ["stage": "implementing"])),
+            ("Speed up search", ["state": "stopped", "stage": "implementing"]),
+            (
+                "Share the importer",
+                Self.live(
+                    .idle,
+                    [
+                        "stage": "blocked",
+                        "flag": [
+                            "key": "needs_review", "note": "Test each public-facing feature",
+                            "kind": ["name": "Needs Review", "color": "purple", "priority": "normal"], "at": 1,
+                        ],
+                    ])
+            ),
+            ("Move the docs", Self.live(.idle, ["stage": "shipped"])),
+            ("Never ran", [:]),
+        ]
+        func item(_ n: Int) -> [String: JSON] {
+            [
+                "id": .string("github:me/app#\(10 + n)"), "reference": .string("#\(10 + n)"),
+                "title": .string(epics[n].0),
+            ]
+        }
+        data.sessions = [
+            "type": "sessions", "drafts": [],
+            "groups": .array(
+                epics.indices.map { n in
+                    [
+                        "parent": .object(item(n).merging(["kind": "epic"]) { $1 }), "chat": .integer(Int64(10 + n)),
+                        "created_at": ago(minutes: Int64(n)),
+                        "children": [["kind": "session", "session": .integer(Int64(60 + n))]],
+                    ]
+                }),
+            "chats": .array(
+                epics.enumerated().map { n, epic in
+                    let chat: [String: JSON] = [
+                        "chat": .integer(Int64(10 + n)), "name": .string(epic.0), "parent": "epic", "favorite": false,
+                        "scope": ["kind": "parent", "source": .string(project), "item": .object(item(n))],
+                        "gates": ["plan": false, "submit": false, "ship": true],
+                        "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+                    ]
+                    let own: [String: JSON] =
+                        epic.1.isEmpty
+                        ? [:]
+                        : [
+                            "message_at": ago(minutes: 5),
+                            "session": session(SessionKey(80 + n), epic.0, minutes: 5, epic.1),
+                        ]
+                    return .object(chat.merging(own) { $1 })
+                }),
+            "sessions": .array(
+                epics.indices.map { n in
+                    session(SessionKey(60 + n), "A Task of it", minutes: 9, Self.live(.idle, ["stage": "ready"]))
+                }),
+        ]
+        return data
+    }()
+
+    /// Many projects, for what narrows the list: `app` with an Epic over sessions, a flagged and a blocked one, and a draft;
+    /// eleven others with one or two sessions. The Assistant is unread and waits for the user.
+    static let projects: FixtureData = {
+        var data = nothing
+        let epic: JSON = ["id": "github:me/app#200", "reference": "#200", "title": "Notifications"]
+        let item = { (reference: String, title: String) -> [String: JSON] in
+            [
+                "item": [
+                    "id": .string("github:me/app\(reference)"), "reference": .string(reference),
+                    "title": .string(title),
+                ]
+            ]
+        }
+        func at(_ name: String, _ worker: String, _ fields: [String: JSON]) -> [String: JSON] {
+            let source = "/Users/me/Projects/\(name)"
+            return fields.merging([
+                "project": .string(source), "workspace": .string("\(source).workers/\(worker)"),
+                "checkout": ["kind": "worker", "name": .string(worker)],
+            ]) { $1 }
+        }
+        let models: JSON = ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]]
+        let quiet = [
+            "api-gateway", "billing", "blog", "design-tokens", "dotfiles", "homebrew-tap", "infra", "kiddo", "recipes",
+            "relay", "site",
+        ]
+        let own: [JSON] = [
+            session(
+                41, "Filter the sidebar", minutes: 2,
+                at(
+                    "app", "958-filter-the-sidebar",
+                    live(.needsInput, ["stage": "planning", "unread": true]).merging(item("#958", "Filter")) { $1 })),
+            session(
+                42, "Relay install and token", minutes: 18,
+                at("app", "889-relay-token", live(.needsInput, ["stage": "implementing"]))),
+            session(
+                43, "Notifications are opt-in", minutes: 9_000,
+                at("app", "885-opt-in", ["state": "stopped", "stage": "shipped"])),
+            session(
+                44, "Merge queue keeps its order", minutes: 34,
+                at("app", "1069-merge-queue", live(.idle, ["stage": "ready", "unread": true]))),
+            session(
+                45, "Login window flashes on wake", minutes: 1,
+                at("app", "1071-login-window", live(.working, ["stage": "implementing"]))),
+            session(
+                46, "Queue of what waits for you", minutes: 4_000,
+                at(
+                    "app", "867-queue",
+                    [
+                        "state": "stopped", "stage": "blocked",
+                        "flag": [
+                            "key": "on_hold", "note": "after the filter ships",
+                            "kind": ["name": "On Hold", "color": "gray", "priority": "low"],
+                        ],
+                    ])),
+        ]
+        let others = quiet.enumerated().map { n, name in
+            let states: [[String: JSON]] = [
+                live(.idle, ["stage": "ready"]), ["state": "stopped", "stage": "shipped"],
+                live(.working, ["stage": "implementing"]), live(.idle),
+            ]
+            return session(
+                SessionKey(50 + n),
+                ["Upgrade dependencies", "Fix flaky tests", "Trim the build", "Add a changelog"][n % 4],
+                minutes: Int64(60 + n * 700), at(name, "\(n + 3)-worker", states[n % 4]))
+        }
+        data.sessions = [
+            "type": "sessions", "sessions": .array(own + others),
+            "drafts": [
+                [
+                    "key": "later", "text": [["text": "Try the sidebar with 200 sessions"]],
+                    "updated_at": ago(minutes: 300),
+                    "target": [
+                        "kind": "new_session", "project": .string(project), "checkout": ["kind": "new_worker"],
+                        "runtime": "sandbox", "gates": ["plan": false, "submit": true, "ship": true],
+                    ],
+                ]
+            ],
+            "groups": [
+                [
+                    "parent": [
+                        "id": "github:me/app#200", "reference": "#200", "title": "Notifications", "kind": "epic",
+                    ],
+                    "chat": 10, "created_at": ago(minutes: 559),
+                    "children": [["kind": "session", "session": 42], ["kind": "session", "session": 43]],
+                ]
+            ],
+            "chats": [
+                [
+                    "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false, "models": models,
+                    "message_at": ago(minutes: 7),
+                    "session": session(39, "Assistant", minutes: 7, live(.needsInput, ["unread": true])),
+                ],
+                [
+                    "chat": 2, "scope": ["kind": "project", "source": .string(project)], "name": "app's agent",
+                    "favorite": true, "message_at": ago(minutes: 90), "models": models,
+                ],
+                [
+                    "chat": 10, "scope": ["kind": "parent", "source": .string(project), "item": epic],
+                    "name": "Notifications", "parent": "epic", "favorite": false, "message_at": ago(minutes: 240),
+                    "gates": ["plan": false, "submit": false, "ship": true], "models": models,
+                    "session": session(38, "Notifications", minutes: 240, live(.idle, ["stage": "implementing"])),
+                ],
+            ],
+        ]
+        return data
+    }()
+
+    /// `projects`' first session that needs input, once it's answered: it works.
+    static let answered: SessionEntry = {
+        let entry = session(
+            41, "Filter the sidebar", minutes: 0, live(.working, ["stage": "planning"]))
+        do { return try entry.decode(SessionEntry.self) } catch { preconditionFailure("answered: \(error)") }
     }()
 
     /// The fixture's settings where Settings shows them: it has most under one section with one title, as its tests only
@@ -304,7 +544,21 @@ enum Fixtures {
             setting["description"] = "Run sessions through mise"
             return .object(setting)
         }
-        return (fixture + [mise].compactMap(\.self)).map { setting in
+        // Rows of text, one changed by the user; the fixture's daemon has no such setting.
+        let labels = [("working", "Working", "Working"), ("ready", "Ready", "Your turn")].compactMap {
+            key, title, value -> JSON? in
+            guard case .object(var setting)? = mise else { return nil }
+            setting["key"] = .string("sessions.status_labels.\(key)")
+            setting["value"] = .string(value)
+            setting["default"] = .string(title)
+            setting["value_type"] = ["kind": "text"]
+            setting["description"] = .string("What a session shows in place of \(title)")
+            setting["title"] = .string(title)
+            setting["place"] = ["section": "sessions", "subsection": "Status Labels", "advanced": false]
+            setting["applies"] = ["kind": "live"]
+            return .object(setting)
+        }
+        return (fixture + labels + [mise].compactMap(\.self)).map { setting in
             guard case .object(var placed) = setting, let key = setting["key"]?.string, let place = places[key] else {
                 return setting
             }
@@ -663,6 +917,16 @@ enum Fixtures {
                 2, on: 2, "Does this need to be here? The sidebar has a search already.", search, ["kind": "draft"]),
         ]
 
+        /// The same, answered with the third revision.
+        static let draftsAnswered: JSON = [
+            comment(
+                1, on: 2, "Make this the filled button, it's what people come for.", edit, answer(3, "It's filled now.")
+            ),
+            comment(
+                2, on: 2, "Does this need to be here? The sidebar has a search already.", search,
+                answer(3, "Removed it.")),
+        ]
+
         /// Sent on the first revision, answered with the second, and a new draft.
         static let answered: JSON = [
             comment(
@@ -790,6 +1054,23 @@ enum Fixtures {
                 read.item(id: 3, message: 2, status: .finished), broken.item(id: 4, message: 2, status: .finished),
                 test.item(id: 5, message: 2, status: .finished),
                 LongConversation.assistant(id: 6, text: Fixtures.answer, calls: [], streaming: false),
+            ]
+        }()
+
+        /// `finished`, then a message of each kind from other agents.
+        static let agentMessages: [JSON] = {
+            let sender: JSON = ["name": "Paint titles by state", "session": .integer(Int64(Session.working))]
+            let messages: [JSON] = [
+                ["id": 1, "kind": "message", "from": sender, "text": "The titles are painted."],
+                ["id": 2, "kind": "question", "from": sender, "text": "Should a stopped session's title be dimmed?"],
+                ["id": 3, "kind": "reply", "to": 1, "from": sender, "text": "Yes, the row's height stays the same."],
+                ["id": 4, "kind": "notice", "from": sender, "text": "Done."],
+            ]
+            return finished + [
+                [
+                    "type": "agent_message", "id": 7, "timestamp": .integer(LongConversation.time + 7),
+                    "messages": .array(messages),
+                ]
             ]
         }()
 

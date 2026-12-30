@@ -154,6 +154,6 @@ Once every Task is Done or Canceled, seen while driving the parent or on its res
 
 **Without an umbrella branch:**
 
-1. Set native Status straight from In Progress to Done: call `prepare_lifecycle_mutation` with `done` and run its `mutation`.
-2. Report the completion evidence, and run the `afterDone` step that `prepare_lifecycle_mutation` returned to list what the parent unblocked. Change no committed file; completion never creates a commit, push, PR, or CI run.
+1. Call `set_stage` with `shipped`, and run its `next` to list what the parent unblocked.
+2. Report the completion evidence. Change no committed file; completion never creates a commit, push, PR, or CI run.
 3. Call `inspect_session_analysis`. When it returns `enabled`, read [session analysis](./session-analysis.md).

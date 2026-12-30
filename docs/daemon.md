@@ -228,6 +228,10 @@ flag_order = ["needs_decision", "needs_review", "monitoring", "on_hold"]  # the 
 [sessions.flags]          # your flags, over the default ones ("Flags" below): add, change, or false to remove
 blocked = { name = "Blocked", color = "red" }  # red, orange, yellow, green, blue, purple, gray
 
+[sessions.status_labels]  # the words sessions show for how they're doing ("Status" below); a key left out keeps Piton's
+working = "Busy"
+ready = "Your turn"
+
 [workspace.runs.verbs]    # a run's verbs, picked at random per run (below)
 built_in = true           # pick from Piton's own too; false: only from yours
 custom = []               # [active, done], e.g. [["Brewing coffee", "Brewed coffee"]]
@@ -395,7 +399,7 @@ defaults:
   `toggle_review_panel` (⌘R: the Review Panel on the newest mockup the shown session's agent made, or on what it showed when a window too narrow put it away; or closed),
   `open_command_palette` (⌘P),
   `switch_session` (⌘T: with the floating panel open, it switches what the panel shows), `search_sessions` (⇧⌘F: the messages of every session and chat, running or not, in every
-  project, in a view over the window), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
+  project, in a view over the window), `filter_sidebar` (⌥⌘F: the field over the session list, see "Filtering the sidebar"), `clear_sidebar_filter` (no key), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
   (⇧⌘G, but in a prompt box, where it opens the gates unless matches are marked), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
   them), `select_next_session`, `select_previous_session`, `scroll_sidebar_up` and
   `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓), and on the Mac and the iPad `focus_left`, `focus_right`,
@@ -805,6 +809,80 @@ monitoring = false                              # removed
 deleted you're told what you flagged, also when an agent deletes it and `delete_worker = "allow"` would answer; `piton worker
 delete` refuses without `--force`. Archived, it's in the project's History with its flag.
 
+### Filtering the sidebar
+
+Type in the field over the session list (⌥⌘F) to keep only what matches: titles, projects, workers, issue numbers, flags and their
+notes, and the names of Epics. What was said in conversations is Search Sessions (⇧⌘F).
+
+**Filters.** Type the name of one, such as `proj`, and a dialog lists its values with how many sessions each would show; `proj bil`
+narrows them. A value's own name works too: `need` opens Agent on Needs input. For all the filters, press ⌥⌘F again in the field,
+or the funnel.
+
+| Filter | Values |
+| --- | --- |
+| Project | your projects |
+| Agent (`status` finds it too) | Needs input, Failed, Working, Idle, Stopped: what the agent is doing, whatever the card says |
+| Stage | Planning, Implementing, Blocked, Ready, Shipped |
+| Flag | any, one of yours, or none |
+| Unread | Unread, Read |
+| Draft | with or without unsent text in the prompt box |
+| Last Activity | today, the 7 days before, older |
+
+Several values of one filter show more; several filters show less. In the dialog:
+
+- ⇥ checks or unchecks the row and goes to the next. ⇧⇥ right after takes that back; elsewhere it unchecks the row and goes up.
+- ↩ selects the row and closes. Once you checked something, it only closes.
+- Esc goes back to all the filters, and from there closes. ⌘W closes at once. What you checked stays.
+- When typing opened it, the last row looks for what you typed instead, for a title that starts with a filter's or a value's name.
+
+With no dialog open, ↑, ↓, and ↩ go through the sessions left and open one. Esc clears the text, then the filters, then goes back to the
+prompt box. ⌫ or ⌥⌫ before any text removes the last value, and ⌘⌫ clears the filters with the text.
+
+**While a filter is on,** a line under the field says how many sessions show, and how many of the hidden ones are unread or need you. Next
+and Previous Session go through those shown. An Epic stays, dimmed, over a matching session of it. The session you're in keeps its place
+when it stops matching, with a dashed outline, until you open another. Your filters are remembered on each device; the text isn't.
+
+### Status
+
+A session's card, an Epic's row, ⌘T, and the Work widget say how it's doing in a word: where its work stands, else what its agent is
+doing. The dot beside it says by its color whether the agent runs, needs you, or is idle (gray).
+
+| Key | Word | When |
+| --- | --- | --- |
+| `starting` | Starting | a new session for an issue, until its workflow starts |
+| `planning` | Planning | until the agent starts building |
+| `implementing` | Implementing | implementation, reviews, fixes, conflicts |
+| `blocked` | Blocked | the agent stopped, and other work has to finish first |
+| `ready` | Ready | the result is reviewed and reported |
+| `shipped` | Shipped | merged, or an Epic completed |
+| `canceled` | Canceled | the work was given up |
+| `working` | Working | the agent runs on Ready or Shipped work, or on no workflow |
+| `idle` | Idle | the agent waits for your next message |
+| `needs_input` | Needs input | the agent asks you something |
+| `stopping` | Stopping | the session is being stopped |
+| `stopped` | Stopped | no agent runs |
+
+Change the words in Settings › Sessions › Status Labels, or under `[sessions.status_labels]` in `config.host.toml`: up to 20
+characters each, on every device at once. Agents, logs, and your tracker keep their own.
+
+**Blocked work.** When an agent records that its Task or Epic needs other work first, or finds that on your tracker, the card
+says Blocked while the agent is stopped, and the Work widget names what it waits for. Once the last of it ships or is canceled,
+Piton tells the agent, which goes on, or tells you when the work waits for you. Work in Piton is known at once; what's finished
+elsewhere, or merged on GitHub by hand, is noticed within about five minutes. Tell the agent to continue anyway, and the card
+says so no more until something new blocks the work.
+
+**In the Work widget,** the first row says the same word as the session's card, and opens the issue on your tracker. Under it are
+what blocks the work and what it blocks, an Epic's Tasks, and the items the session took up before. Each says where that work
+stands. A click opens its session in Piton when it has one, and the ↗ beside it the tracker; without a session the whole row opens
+the tracker.
+
+**On your tracker.** Piton keeps where each Task and Epic stands, also with no tracker, and writes the matching Status to GitHub or
+Linear itself: In Progress; In Review while the pull request of Ready work is open; Done once it shipped; Canceled. It uses the
+token your tracker's MCP server authorizes with, which needs to be allowed to change items (on GitHub, Projects). Work you
+haven't started keeps the Status you give it. When you set Done or Canceled on the tracker, the work is finished in Piton too;
+any other move stays until the work's next step. A Status that couldn't be written shows as a warning in the Work widget, with
+why, and Piton tries again.
+
 ### Models
 
 The apps and `piton start` use the same new-session defaults. Set them in the global `config.toml`, then
@@ -931,7 +1009,7 @@ Task (see "Chats" in [design.md](design.md)). The Assistant runs sandboxed in Pi
 `$XDG_DATA_HOME/piton/chat` (`~/.local/share/piton/chat` by default); a project's, sandboxed in the project's source
 checkout; a parent's, in the parent's worker (made from its item when there's none), in the project's default
 runtime. Their pi sessions never appear in the session list or a project's history: the apps show each chat as one
-conversation. The apps' sidebar lists the Assistant first, every favorite project with its chat (even with nothing
+conversation. The apps have the Assistant beside New Session, over the sidebar, which lists every favorite project with its chat (even with nothing
 running), every project with sessions with its chat, and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
 for New Session that Piton has never worked in opens its chat first.
 
@@ -1237,6 +1315,12 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
   conversation ("fnox couldn't read these secrets when this session started: NAME (reason)"), and pi.nvim a
   notification and a status entry ("fnox: N secrets unavailable"). fnox retries a missing secret on the next request
   that needs it; the warning clears when the session restarts.
+- **When the secret store hangs.** 1Password's `op` can wait for an answer forever, and fnox's daemon reads one secret
+  at a time, so one hung read would hold up every session. A session stays starting until fnox has read its secrets.
+  After 20 s Piton starts it again without fnox's daemon (`fnox --no-daemon`), and later sessions skip the daemon too
+  until it answers. If the store doesn't answer that way either, the session fails about 50 s after it began waiting,
+  naming the secrets, and Retry starts it again. An approval 1Password's desktop app asks for has the same limits.
+  Piton leaves fnox's daemon running when it restarts, so the secrets it keeps are there for the next start.
 - fnox itself runs with the daemon's environment (the login shell's), never the workspace's: a repository's
   `mise.toml` can't pick fnox's profile or config, or the `HOME` it finds its config in. pi still gets the
   workspace's environment, with fnox's placeholders and proxy settings on top, except `FNOX_*` variables, which come

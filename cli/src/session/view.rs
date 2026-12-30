@@ -4264,7 +4264,7 @@ mod tests {
                 None,
             )
             .map(|entry| SessionEntry {
-                phase: Some(crate::relations::Phase::Ready),
+                stage: Some(crate::relations::ShownStage::Ready),
                 ..entry
             });
             let failed_resume = SessionEntry::of(
@@ -4453,10 +4453,20 @@ mod tests {
             ("entries.json", entries_fixture()),
             ("changes.jsonl", lines.join("\n")),
             ("context.json", {
-                use crate::session::{context::*, limits::WindowNow};
+                use crate::{
+                    relations::ShownStage,
+                    session::{context::*, limits::WindowNow},
+                };
                 // A full context: an Epic with two PRs and two children, a History of three items, a diff, stats,
                 // limits from another session, a sandbox with fnox, two apps and an attached client, and a failed
                 // forge read.
+                let linked = |reference: Option<&str>, title: &str, url: Option<&str>, session, stage| LinkedWork {
+                    reference: reference.map(str::to_string),
+                    title: title.into(),
+                    url: url.map(str::to_string),
+                    session,
+                    stage,
+                };
                 let full = SessionContext {
                     work: Some(Work {
                         current: Some(CurrentItem {
@@ -4464,17 +4474,14 @@ mod tests {
                                 reference: Some("#514".into()),
                                 title: "Add a context panel".into(),
                                 url: Some("https://github.com/me/app/issues/514".into()),
-                                status: Some("In Progress".into()),
-                                phase: Some(crate::relations::Phase::Implementing),
                             },
+                            blocked_by: vec![linked(Some("#500"), "Keep the relations", Some("https://github.com/me/app/issues/500"), Some(9), Some(ShownStage::Implementing))],
+                            blocks: vec![linked(None, "Tidy up", None, None, Some(ShownStage::Blocked)), linked(Some("#530"), "Show it on the phone", Some("https://github.com/me/app/issues/530"), None, None)],
                             plan: Some("https://github.com/me/app/issues/514#issuecomment-1".into()),
                             pull_request: None,
                             children: vec![
                                 WorkChild {
-                                    reference: Some("#531".into()),
-                                    title: "Read the relations".into(),
-                                    url: Some("https://github.com/me/app/issues/531".into()),
-                                    status: Some("Done".into()),
+                                    work: linked(Some("#531"), "Read the relations", Some("https://github.com/me/app/issues/531"), None, Some(ShownStage::Shipped)),
                                     progress: ChildProgress::Done,
                                     pull_request: Some(PullRequest {
                                         number: 570,
@@ -4484,10 +4491,7 @@ mod tests {
                                     }),
                                 },
                                 WorkChild {
-                                    reference: Some("#532".into()),
-                                    title: "Draw the panel".into(),
-                                    url: None,
-                                    status: None,
+                                    work: linked(Some("#532"), "Draw the panel", None, None, None),
                                     progress: ChildProgress::Open,
                                     pull_request: None,
                                 },
@@ -4500,9 +4504,7 @@ mod tests {
                         history: Some(WorkHistory {
                             items: vec![
                                 HistoryItem {
-                                    reference: Some("#500".into()),
-                                    title: "First".into(),
-                                    url: Some("https://github.com/me/app/issues/500".into()),
+                                    work: linked(Some("#500"), "First", Some("https://github.com/me/app/issues/500"), None, Some(ShownStage::Shipped)),
                                     pull_requests: vec![PullRequest {
                                         number: 501,
                                         url: "https://github.com/me/app/pull/501".into(),
@@ -4510,23 +4512,16 @@ mod tests {
                                         checks: None,
                                     }],
                                     state: HistoryState::Finished {
-                                        status: Some("Done".into()),
                                         changed_at: Some(1_793_000_000_000),
                                     },
                                 },
                                 HistoryItem {
-                                    reference: Some("#510".into()),
-                                    title: "Second".into(),
-                                    url: None,
+                                    work: linked(Some("#510"), "Second", None, None, Some(ShownStage::Ready)),
                                     pull_requests: vec![],
-                                    state: HistoryState::Open {
-                                        status: Some("In Review".into()),
-                                    },
+                                    state: HistoryState::Open,
                                 },
                                 HistoryItem {
-                                    reference: Some("#514".into()),
-                                    title: "Add a context panel".into(),
-                                    url: Some("https://github.com/me/app/issues/514".into()),
+                                    work: linked(Some("#514"), "Add a context panel", Some("https://github.com/me/app/issues/514"), None, Some(ShownStage::Implementing)),
                                     pull_requests: vec![
                                         PullRequest {
                                             number: 560,
@@ -4649,6 +4644,7 @@ mod tests {
                     },
                     checked_at: Some(1_793_350_060_000),
                     problems: vec![Problem {
+                        during: crate::session::context::During::Read,
                         role: crate::tracker::ListedRole::Forge,
                         message: "timed out".into(),
                     }],
@@ -5069,7 +5065,7 @@ mod tests {
                             )
                             .unwrap();
                             let off = || IntegrationState::Off(OffReason::Disabled);
-                            let tools = Integrations { mise: off(), fnox: off(), tailscale: off() };
+                            let tools = Integrations { mise: off(), fnox: off(), fnox_daemon: Default::default(), tailscale: off() };
                             crate::apps::SettingsSnapshot::new(&paths, &tools)
                                 .info(crate::config::Device::Mac)
                                 .into_iter()
@@ -5306,6 +5302,9 @@ mod tests {
                     },
                     settings_sections: crate::apps::settings_sections(crate::config::Device::Mac),
                     session_flags: kinds.offered(),
+                    status_labels: crate::session::status_labels::StatusLabels::new(
+                        toml::from_str("ready = \"Your turn\"").unwrap(),
+                    ),
                     // Every block field, a sequence written in another spelling (read back canonically), and `false`.
                     keyboard_shortcuts: toml::from_str::<crate::config::model_client_file_for_tests::ClientFile>(
                         "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\

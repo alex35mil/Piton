@@ -113,7 +113,7 @@ describe("workflow guidance structure", () => {
                 "tools.md",
                 "artifacts.md",
                 "planning.md",
-                "phase.md",
+                "stage.md",
                 "review.md",
                 "communication.md",
                 "setup.md",
@@ -284,7 +284,7 @@ describe("workflow guidance structure", () => {
             umbrella: { files: [reference("umbrella.md")], limit: 5 * KB },
             recovery: { files: [reference("integrations/recovery.md")], limit: 7 * KB },
             linear: {
-                files: [reference("integrations/tracker/linear.md"), reference("phase.md")],
+                files: [reference("integrations/tracker/linear.md"), reference("stage.md")],
                 limit: 8 * KB,
             },
             localTaskOrRoleOff: { files: [reference("integrations/shared.md")], limit: 9 * KB },

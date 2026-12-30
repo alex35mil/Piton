@@ -36,6 +36,8 @@ public struct DaemonState: Codable, Sendable, Hashable {
     public let keyboardShortcuts: [KeymapBlockWire]
     /// The kinds of flags a session can have, in the order the user is offered them.
     public let sessionFlags: [SessionFlagKind]
+    /// The word each session status shows.
+    public let statusLabels: StatusLabels
     /// The theme this device draws with, and every theme for the selects.
     public let theme: ThemeState
     /// Why the host's configuration files can't be used right now (the settings are the last good values).
@@ -50,6 +52,7 @@ public struct DaemonState: Codable, Sendable, Hashable {
         case keepAwake = "keep_awake"
         case keyboardShortcuts = "keyboard_shortcuts"
         case sessionFlags = "session_flags"
+        case statusLabels = "status_labels"
         case settingsSections = "settings_sections"
         case settingsError = "settings_error"
         case credentialRefresh = "credential_refresh"

@@ -308,6 +308,10 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     case switchSession
     /// The search view over the window: the messages of every session and chat, running or not, in every project.
     case searchSessions
+    /// The caret in the field over the session list, which narrows it.
+    case filterSidebar
+    /// The session list whole again.
+    case clearSidebarFilter
     /// The find bar over the conversation in front, its text selected when it's open already.
     case findInSession
     /// The match after the current one, or before it, wrapping.
@@ -522,7 +526,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .stopSession,
             .restartSession, .compactContext, .clearContext, .editChatMemory, .openFloatingChat, .openAssistant,
             .openProjectChat, .openWorkstreamChat, .refreshCredentials, .openFiles, .openChanges, .toggleReviewPanel,
-            .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
+            .openCommandPalette, .switchSession, .searchSessions, .filterSidebar, .clearSidebarFilter, .findInSession,
+            .findNext, .findPrevious, .closeFind,
             .showSessionActions,
             .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .focus(.left),
             .focus(.right), .focus(.up), .focus(.down), .showPickerActions,
@@ -586,6 +591,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .openCommandPalette: "app.open_command_palette"
         case .switchSession: "app.switch_session"
         case .searchSessions: "app.search_sessions"
+        case .filterSidebar: "app.filter_sidebar"
+        case .clearSidebarFilter: "app.clear_sidebar_filter"
         case .findInSession: "app.find_in_session"
         case .findNext: "app.find_next"
         case .findPrevious: "app.find_previous"
@@ -753,6 +760,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
         case .openCommandPalette: "Command Palette"
         case .switchSession: "Switch Session…"
         case .searchSessions: "Search Sessions…"
+        case .filterSidebar: "Filter Sidebar"
+        case .clearSidebarFilter: "Clear Sidebar Filter"
         case .findInSession: "Find in Session…"
         case .findNext: "Find Next"
         case .findPrevious: "Find Previous"
@@ -889,7 +898,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openAssistant,
             .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
-            .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
+            .openCommandPalette, .switchSession, .searchSessions, .filterSidebar, .clearSidebarFilter, .findInSession,
+            .findNext, .findPrevious, .closeFind,
             .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
             .showSession, .openFloating, .chooseProject,
@@ -946,7 +956,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openAssistant,
             .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
-            .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
+            .openCommandPalette, .switchSession, .searchSessions, .filterSidebar, .clearSidebarFilter, .findInSession,
+            .findNext, .findPrevious, .closeFind,
             .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
             .showSession, .openFloating, .openTrackerPromptInNewWorker,
@@ -1001,7 +1012,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openProjectChat,
             .openWorkstreamChat, .openFloatingInWindow, .refreshCredentials,
             .openCommandPalette,
-            .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious, .closeFind,
+            .switchSession, .searchSessions, .filterSidebar, .clearSidebarFilter, .findInSession, .findNext,
+            .findPrevious, .closeFind,
             .selectNextSession, .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown,
             .openGates, .openModels, .changeModel, .changeThinking, .changeCheckout, .changeRuntime, .attachImages,
             .selectImages, .openPaste, .toggleFullWindowPrompt, .sendQuestion,
@@ -1045,7 +1057,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
             .openAssistant,
             .openProjectChat, .openWorkstreamChat, .openFloatingInWindow,
             .refreshCredentials,
-            .openCommandPalette, .switchSession, .searchSessions, .findInSession, .findNext, .findPrevious,
+            .openCommandPalette, .switchSession, .searchSessions, .filterSidebar, .clearSidebarFilter, .findInSession,
+            .findNext, .findPrevious,
             .selectNextSession,
             .selectPreviousSession, .scrollSidebarUp, .scrollSidebarDown, .showPickerActions, .showPickerMenu,
             .showSession, .openFloating, .chooseProject,

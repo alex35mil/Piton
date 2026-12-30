@@ -1,6 +1,6 @@
 import type { ProviderMutation } from "../integrations/tracker-fields.js"
 
-// The reply every workflow step tool returns (`start_task`, `publish_plan`, `set_activity`, `submit_task`,
+// The reply every workflow step tool returns (`start_task`, `publish_plan`, `set_stage`, `submit_task`,
 // `ship_task`): reads to run first, a stop for the user, or the calls to run in order. A step decides in code and
 // calls no provider; the agent runs what it returns in one script.
 

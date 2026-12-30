@@ -457,6 +457,9 @@ private let decoder = JSONDecoder()
     #expect(profiles.valueType == .modelProfiles && SettingEntries(profiles)?.rows.map(\.models) == [work])
     // The kinds of flags, a default one as the user changed it; a shortcut names one by its key.
     #expect(state.sessionFlags.map(\.label) == ["Needs Decision", "Needs Review", "Monitoring", "Hold"])
+    // Every status's word, with the user's own.
+    #expect(state.statusLabels.word(WorkStage.ready) == "Your turn")
+    #expect(state.statusLabels.word(SessionStatus.needsInput) == StatusLabels.builtIn.needsInput)
     let flags = try #require(state.setting(.host, "sessions.flags"))
     let entries = try #require(FlagEntries(flags))
     #expect(entries.colors == FlagColor.allCases.map { SettingChoice($0.rawValue) }, "every color")
@@ -1026,7 +1029,7 @@ private let decoder = JSONDecoder()
     #expect(live.messagesWaiting == 2, "other agents' messages its pi doesn't have yet")
     #expect(sessions[1].messagesWaiting == 0, "absent: none")
     #expect(live.unread && !sessions[1].unread, "absent: read")
-    #expect(sessions[4].phase == .ready && live.phase == nil, "absent: on no workflow entity")
+    #expect(sessions[4].stage == .ready && live.stage == nil, "absent: on no workflow entity")
     #expect(
         live.previews == PreviewsMark(newest: PreviewRevisionRef(preview: 3, revision: 2), unseen: true, changes: 4))
     #expect(sessions[1].previews == nil, "absent: its agent showed nothing")

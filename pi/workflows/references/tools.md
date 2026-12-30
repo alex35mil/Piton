@@ -3,7 +3,7 @@
 Workflow operations are native deferred tools, grouped under `workflows_<group>` namespaces such as `workflows_initialization`. In Codemode, read a tool's signature with `api("<name>")` before its first call ([core tool calls](./core.md#tool-calls)); `api("workflows_<group>")` lists a namespace's tools, and `api({ query })` searches by purpose. Discovering a tool grants no approval. The permissions-decorated Codemode is required: when an explicit tool allowlist excludes it, use `--tools +codemode`.
 
 - Each tool takes only its own operation's fields; optional fact fields may be omitted only when they were read and found empty.
-- **Step tools** return the calls to run: `start_task`, `start_epic`, `process_plan_tasks`, `publish_plan`, `set_activity`, `submit_task`, `ship_task`, and `start_pr_review`. How to run their replies is in [core tool calls](./core.md#tool-calls).
+- **Step tools** return the calls to run: `start_task`, `start_epic`, `process_plan_tasks`, `publish_plan`, `set_stage`, `submit_task`, `ship_task`, and `start_pr_review`. How to run their replies is in [core tool calls](./core.md#tool-calls).
 
 ## Initialization
 
@@ -38,7 +38,7 @@ Workflow operations are native deferred tools, grouped under `workflows_<group>`
 | Prepare plan publication | `prepare_integration_projection` |
 | Prepare PR submission | `prepare_integration_pull_request` |
 | Prepare shipping; validate PR merge evidence | `prepare_integration_shipping`, `prepare_integration_merge` |
-| Set lifecycle or Priority | `prepare_lifecycle_mutation`, `prepare_priority_mutation` |
+| Set the stage, which Status follows, or Priority | `set_stage`, `prepare_priority_mutation` |
 | Prepare an item's label change | `prepare_label_mutation` |
 | Decide whether a gate waits: a plan on resume, or delivery | `inspect_gate`, `inspect_delivery_gate` |
 | Check whether a finished workflow ends with session analysis | `inspect_session_analysis` |
@@ -47,7 +47,7 @@ Context tools return configuration, addressing, evidence requirements, or native
 
 ## Blocked-by relations
 
-`read_blockers`, `read_blocked_items`, `add_blocker`, and `remove_blocker` read and write native tracker relations between work items, addressed by tracker reference ([blocked-by relations](./integrations/shared.md#blocked-by-relations)). The official MCP servers have no dependency methods, so these call the tracker's API directly with the registered server's credential. Writes read first, so a rerun is safe.
+`read_blockers`, `read_blocked_items`, `add_blocker`, and `remove_blocker` read and write native tracker relations between work items, addressed by tracker reference; one with a local Task, addressed by its directory, is kept by Piton. `waive_blockers` records that the user said to continue despite the open ones ([blocked-by relations](./integrations/shared.md#blocked-by-relations)). The official MCP servers have no dependency methods, so these call the tracker's API directly with the registered server's credential. Writes read first, so a rerun is safe.
 
 ## Resource identity and publication
 

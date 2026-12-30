@@ -842,6 +842,100 @@ async fn real_tracker() {
     }
 }
 
+/// The Status written to GitHub is the configured option of the issue's item on the configured board, addressed by the IDs
+/// just read; an issue that isn't on it, and an option that isn't there, are said.
+#[tokio::test]
+async fn a_status_is_written_to_the_configured_board() {
+    let board = |number: u64, id: &str| {
+        json!({"id": format!("item-{id}"), "project": {"id": format!("project-{id}"), "number": number, "owner": {"login": "O"},
+            "field": {"id": format!("field-{id}"), "options": [{"id": "rev", "name": "In Review"}, {"id": "done", "name": "Done"}]}}})
+    };
+    let (url, seen) = graphql_server(move |_, body| {
+        let query = body["query"].as_str().unwrap_or_default();
+        let nodes = match body["variables"]["number"].as_u64() {
+            Some(12) => vec![board(9, "other"), board(2, "ours")],
+            _ => vec![board(9, "other")],
+        };
+        match query.starts_with("mutation") {
+            true => (
+                200,
+                json!({"data": {"updateProjectV2ItemFieldValue": {"projectV2Item": {"id": "x"}}}}),
+            ),
+            false => (
+                200,
+                json!({"data": {"repository": {"issue": {"projectItems": {"nodes": nodes}}}}}),
+            ),
+        }
+    })
+    .await;
+    let client = client(&url, "http://unused");
+    let tracker = TrackerProvider::GitHub(Box::new(github_config(false)));
+    let item = |n: u64| TrackerItemId::parse(&format!("github:o/r#{n}")).unwrap();
+    use crate::relations::Lifecycle;
+    let written = publish::write(&client, &tracker, &item(12), Lifecycle::InReview)
+        .await
+        .unwrap();
+    assert_eq!(written, publish::Published::Written);
+    let last = || seen.lock().unwrap().last().unwrap().1["variables"].clone();
+    assert_eq!(
+        last(),
+        json!({"project": "project-ours", "item": "item-ours", "field": "field-ours", "option": "rev"})
+    );
+    let requests = seen.lock().unwrap().len();
+    let missing = publish::write(&client, &tracker, &item(12), Lifecycle::Canceled).await;
+    assert!(missing.unwrap_err().to_string().contains("no option \"Canceled\""));
+    let off_board = publish::write(&client, &tracker, &item(13), Lifecycle::Done).await;
+    assert!(
+        off_board
+            .unwrap_err()
+            .to_string()
+            .contains("#13 isn't on the Project board")
+    );
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        requests + 2,
+        "only reads: nothing was written"
+    );
+    let elsewhere = TrackerItemId::parse("github:o/other#1").unwrap();
+    let written = publish::write(&client, &tracker, &elsewhere, Lifecycle::Done)
+        .await
+        .unwrap();
+    assert_eq!(written, publish::Published::NoTracker);
+}
+
+/// Linear's issues and Projects have their own statuses; one Linear doesn't take is an error.
+#[tokio::test]
+async fn a_status_is_written_to_linear_issues_and_projects() {
+    let statuses = json!([{"id": "s-progress", "name": "In Progress"}, {"id": "s-done", "name": "Done"}]);
+    let (url, seen) = graphql_server(move |_, body| {
+        let query = body["query"].as_str().unwrap_or_default();
+        let data = if query.contains("issueUpdate") {
+            json!({"issueUpdate": {"success": true}})
+        } else if query.contains("projectUpdate") {
+            json!({"projectUpdate": {"success": false}})
+        } else if query.contains("projectStatuses") {
+            json!({"projectStatuses": {"nodes": statuses}})
+        } else {
+            json!({"issue": {"team": {"states": {"nodes": statuses}}}})
+        };
+        (200, json!({"data": data}))
+    })
+    .await;
+    let client = client("http://unused", &url);
+    let tracker = TrackerProvider::Linear(Box::new(linear_config()));
+    use crate::relations::Lifecycle;
+    let issue = TrackerItemId::parse("linear:issue:i1").unwrap();
+    publish::write(&client, &tracker, &issue, Lifecycle::Done)
+        .await
+        .unwrap();
+    let last = || seen.lock().unwrap().last().unwrap().1["variables"].clone();
+    assert_eq!(last(), json!({"id": "i1", "state": "s-done"}));
+    let project = TrackerItemId::parse("linear:project:p1").unwrap();
+    let refused = publish::write(&client, &tracker, &project, Lifecycle::InProgress).await;
+    assert!(refused.is_err(), "Linear said no");
+    assert_eq!(last(), json!({"id": "p1", "status": "s-progress"}));
+}
+
 fn linear_project(id: &str, priority: u64, created: &str) -> Value {
     let labels = ["No priority", "Urgent", "High", "Medium", "Low"];
     json!({"id": id, "name": format!("Project {id}"), "url": "u", "priority": priority,
@@ -1325,6 +1419,7 @@ async fn the_live_read_keeps_the_items_a_partial_answer_has() {
         .await
         .unwrap();
     let statuses: Vec<_> = states
+        .states
         .iter()
         .map(|(id, s)| (id.to_string(), s.status.clone()))
         .collect();
@@ -1350,27 +1445,25 @@ async fn the_live_read_keeps_the_items_a_partial_answer_has() {
         );
     }
 
-    // The current item missing fails the read.
-    let first = live::item_states(&client(&url, "http://unused"), &github, &ids[1..2]).await;
-    assert!(matches!(first, Err(TrackerError::NotFound(_))), "{first:?}");
+    assert_eq!(states.missing, ids[1..2]);
 
     // Linear nulls the whole answer for a missing issue: asked again without it.
     let (url, seen) = graphql_server(|_, body| {
         let query = body["query"].as_str().unwrap_or("");
-        match query.contains("i1:") {
+        match query.contains("i0:") {
             true => (
                 200,
-                json!({"data": null, "errors": [{"path": ["i1"], "message": "Entity not found: Issue"}]}),
+                json!({"data": null, "errors": [{"path": ["i0"], "message": "Entity not found: Issue"}]}),
             ),
             false => (
                 200,
-                json!({"data": {"i0": {"url": "https://l", "state": {"name": "In Review"}}}}),
+                json!({"data": {"i1": {"url": "https://l", "state": {"name": "Shipped", "type": "completed"}}}}),
             ),
         }
     })
     .await;
     let linear = TrackerProvider::Linear(Box::new(linear_config()));
-    let ids: Vec<TrackerItemId> = ["linear:issue:a", "linear:issue:gone"]
+    let ids: Vec<TrackerItemId> = ["linear:issue:gone", "linear:issue:a"]
         .iter()
         .map(|id| id.parse().unwrap())
         .collect();
@@ -1379,16 +1472,103 @@ async fn the_live_read_keeps_the_items_a_partial_answer_has() {
         .unwrap();
     assert_eq!(
         states
+            .states
             .iter()
             .map(|(id, s)| (id.to_string(), s.status.clone()))
             .collect::<Vec<_>>(),
-        [("linear:issue:a".to_string(), lifecycle(Lifecycle::InReview))]
+        [(
+            "linear:issue:a".to_string(),
+            Some(TrackerItemStatus::Unmapped { name: "Shipped".into() })
+        )]
     );
+    assert!(states.states[0].1.closed, "the first one missing leaves the rest");
     assert_eq!(
         seen.lock().unwrap().len(),
         2,
         "asked, then asked again without the missing issue"
     );
+}
+
+/// What an item blocks, on each tracker: only open items, by the board's Status first; another repository's by its full
+/// reference; Linear's `blocks` relations and Project dependencies in the direction that blocks.
+#[tokio::test]
+async fn the_open_items_an_item_blocks() {
+    let issue = |number: u64, state: &str, status: Option<&str>, repo: &str| {
+        let items: Vec<Value> = status
+            .map(|name| json!({"project": {"number": 2, "owner": {"login": "o"}}, "status": {"name": name}}))
+            .into_iter()
+            .collect();
+        json!({"number": number, "title": format!("Issue {number}"), "url": format!("https://g/{number}"),
+               "state": state, "repository": {"name": repo, "owner": {"login": "O"}}, "projectItems": {"nodes": items}})
+    };
+    let nodes = json!([
+        issue(2, "OPEN", Some("Todo"), "R"),
+        issue(3, "OPEN", Some("Done"), "r"),
+        issue(4, "CLOSED", None, "r"),
+        issue(5, "OPEN", None, "lib"),
+    ]);
+    let (url, _) = graphql_server(move |_, _| {
+        (
+            200,
+            json!({"data": {"repository": {"issue": {"blocking": {"nodes": nodes}}}}}),
+        )
+    })
+    .await;
+    let github = TrackerProvider::GitHub(Box::new(github_config(false)));
+    let read = |found: Vec<crate::relations::TrackerItem>| -> Vec<(String, Option<String>)> {
+        found.into_iter().map(|i| (i.id.to_string(), i.reference)).collect()
+    };
+    let named = |id: &str, reference: &str| (id.to_string(), Some(reference.to_string()));
+    let one = "github:o/r#1".parse().unwrap();
+    let found = blocking::blocking(&client(&url, "http://unused"), &github, &one)
+        .await
+        .unwrap();
+    assert_eq!(
+        read(found),
+        [named("github:o/r#2", "#2"), named("github:o/lib#5", "O/lib#5")]
+    );
+    // Taken up before the project's tracker moved: the configured repository's #1 is another issue.
+    let elsewhere = "github:old/r#1".parse().unwrap();
+    let found = blocking::blocking(&client(&url, "http://unused"), &github, &elsewhere)
+        .await
+        .unwrap();
+    assert_eq!(read(found), []);
+
+    let (url, _) = graphql_server(|_, body| {
+        let project = |id: &str, kind: &str| json!({"id": id, "name": id, "url": "u", "status": {"name": kind, "type": kind}});
+        let edge = |from: &str, to: &str, side: &str, other: Value| {
+            json!({"type": "dependency", "anchorType": from, "relatedAnchorType": to, side: other})
+        };
+        let issue = |id: &str, kind: &str| json!({"id": id, "identifier": id, "title": id, "url": "u", "state": {"name": kind, "type": kind}});
+        let data = match body["query"].as_str().unwrap().contains("project(") {
+            true => json!({"project": {
+                "relations": {"nodes": [
+                    edge("end", "start", "relatedProject", project("waits", "started")),
+                    edge("start", "end", "relatedProject", project("blocks-it", "started")),
+                    edge("end", "start", "relatedProject", project("over", "completed")),
+                ]},
+                "inverseRelations": {"nodes": [edge("start", "end", "project", project("waits-too", "planned"))]},
+            }}),
+            false => json!({"issue": {"relations": {"nodes": [
+                {"type": "blocks", "relatedIssue": issue("ENG-2", "started")},
+                {"type": "related", "relatedIssue": issue("ENG-3", "started")},
+                {"type": "blocks", "relatedIssue": issue("ENG-4", "canceled")},
+            ]}}}),
+        };
+        (200, json!({ "data": data }))
+    })
+    .await;
+    let linear = TrackerProvider::Linear(Box::new(linear_config()));
+    let client = client("http://unused", &url);
+    let found = blocking::blocking(&client, &linear, &"linear:issue:a".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(read(found), [named("linear:issue:ENG-2", "ENG-2")]);
+    let found = blocking::blocking(&client, &linear, &"linear:project:p".parse().unwrap())
+        .await
+        .unwrap();
+    let projects = ["linear:project:waits", "linear:project:waits-too"].map(|id| (id.to_string(), None));
+    assert_eq!(read(found), projects);
 }
 
 /// The widgets' live read asks the forge, in one query under the tracker's repository, for each issue's timeline: a part

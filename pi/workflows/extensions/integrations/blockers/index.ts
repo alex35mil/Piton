@@ -2,10 +2,15 @@ import { type Static, Type } from "typebox"
 
 import { compile } from "../../../../extensions/__lib/schema.js"
 import * as project from "../../../../extensions/__lib/project.js"
-import { LINEAR_IDENTIFIER_PATTERN, type LifecycleState } from "../../__lib/domain.js"
+import type { BlockerView, TrackerItem, TrackerItemId } from "../../../../extensions/__lib/agent.js"
+import { LINEAR_IDENTIFIER_PATTERN, type LifecycleState, PROJECT_LOCAL_ROOT } from "../../__lib/domain.js"
+import { resolveEntityDirectory } from "../../__lib/entity.js"
+import { entityRelations, parseItemId } from "../../__lib/entity-record.js"
 import { loadIntegrationRoles, requireTracker, type TrackerConfig } from "../config.js"
+import { type KeptStateReport, report } from "../kept-state.js"
 import type { EntityTracker } from "../records.js"
 import { githubBlockers } from "./github.js"
+import { itemBlocker, keepRead, keptBlockers, startedAt } from "./kept.js"
 import { linearBlockers } from "./linear.js"
 
 const OneLineSchema = Type.String({ minLength: 1, pattern: "^[^\\r\\n]+$" })
@@ -29,8 +34,18 @@ export const WorkItemSchema = Type.Union([
 ])
 export type WorkItemInput = Static<typeof WorkItemSchema>
 
+// Either side of a relation, which may also be a local Task: only its directory names it.
+export const BlockableSchema = Type.Union([
+    WorkItemSchema,
+    Type.Object(
+        { task: Type.String({ minLength: 1, description: "A local Task's directory; it has no tracker item" }) },
+        { additionalProperties: false },
+    ),
+])
+export type BlockableInput = Static<typeof BlockableSchema>
+
 export const ReadBlockersSchema = Type.Object(
-    { item: Type.Union([WorkItemSchema], { description: "The work item whose blockers to read" }) },
+    { item: Type.Union([BlockableSchema], { description: "The work item whose blockers to read" }) },
     { additionalProperties: false },
 )
 export const ReadBlockersValidator = compile(ReadBlockersSchema)
@@ -41,8 +56,8 @@ export const ReadBlockedItemsSchema = Type.Object(
 export const ReadBlockedItemsValidator = compile(ReadBlockedItemsSchema)
 export const BlockerRelationSchema = Type.Object(
     {
-        item: Type.Union([WorkItemSchema], { description: "The blocked work item" }),
-        blocker: Type.Union([WorkItemSchema], { description: "The work item that blocks it" }),
+        item: Type.Union([BlockableSchema], { description: "The blocked work item" }),
+        blocker: Type.Union([BlockableSchema], { description: "The work item that blocks it" }),
     },
     { additionalProperties: false },
 )
@@ -66,6 +81,7 @@ export type ItemProgress =
 
 /** A related item: its address (null when it's outside the configured repository), and what it shows. */
 export interface RelatedItem {
+    id: TrackerItemId
     item: WorkItemInput | null
     reference: string
     title: string
@@ -100,7 +116,7 @@ export function blockerState(progress: ItemProgress): "open" | "closed" {
     throw new Error("unreachable: every progress has a state")
 }
 
-export type BlockerRefusal = "self" | "projectOnGitHub" | "mixedLinear" | "conflict"
+export type BlockerRefusal = "self" | "projectOnGitHub" | "mixedLinear" | "conflict" | "notLocal" | "notStarted"
 
 /** A relation the tracker can't hold, or one that would replace another relation. */
 export class BlockerRelationError extends Error {
@@ -115,6 +131,8 @@ export class BlockerRelationError extends Error {
 
 /** What a provider adapter does. Each write reads first, so a rerun after an uncertain outcome finishes. */
 export interface BlockerProvider {
+    /** The item itself. */
+    read(item: WorkItem): Promise<RelatedItem>
     /** The items that block `item`. */
     blockers(item: WorkItem): Promise<RelatedItem[]>
     /** The items `item` blocks. */
@@ -129,9 +147,20 @@ export interface BlockerOptions {
     env?: NodeJS.ProcessEnv
 }
 
-export type BlockersRead =
-    | { state: "clear"; closed: RelatedItem[] }
-    | { state: "blocked"; open: RelatedItem[]; closed: RelatedItem[] }
+/** A local Task that blocks. */
+export interface LocalBlocker {
+    item: { task: string }
+    title: string
+}
+type Blocker = RelatedItem | LocalBlocker
+
+/** `waived`: the open blockers the user said to go on despite, which nobody asks about again. */
+export type BlockersRead = KeptStateReport &
+    (
+        | { state: "clear"; closed: RelatedItem[] }
+        | { state: "waived"; waived: Blocker[]; closed: RelatedItem[] }
+        | { state: "blocked"; open: Blocker[]; waived?: Blocker[]; closed: RelatedItem[] }
+    )
 
 export interface BlockedItemsRead {
     // Open items this one blocks whose blockers are all closed now.
@@ -140,9 +169,77 @@ export interface BlockedItemsRead {
     stillBlocked: Array<{ item: RelatedItem; open: RelatedItem[] }>
 }
 
-export async function readBlockers(cwd: string, item: WorkItemInput, options: BlockerOptions): Promise<BlockersRead> {
-    const { tracker, provider } = connect(cwd, "read_blockers", options)
-    return splitBlockers(await provider.blockers(workItem(tracker, item)))
+export async function readBlockers(cwd: string, item: BlockableInput, options: BlockerOptions): Promise<BlockersRead> {
+    if ("task" in item) {
+        const root = project.resolveRootDir(cwd)
+        const directory = await localTask(root, cwd, item.task)
+        return blockersRead([], await keptBlockers(directory))
+    }
+    const { root, tracker, provider } = connect(cwd, "read_blockers", options)
+    const address = workItem(tracker, item)
+    const blockers = await provider.blockers(address)
+    const { kept, ...told } = await keepRead(root, address, blockers)
+    return { ...told, ...blockersRead(blockers, kept) }
+}
+
+/**
+ * The tracker's blockers with what the daemon keeps of a started entity's: its waivers, the local Tasks that block it, and
+ * which are finished by their own stage before the tracker shows it. Without that, the tracker's read decides.
+ */
+function blockersRead(read: RelatedItem[], kept: BlockerView[] | undefined): BlockersRead {
+    const held: Record<BlockerView["hold"], Blocker[]> = { waits: [], waived: [] }
+    const closed: RelatedItem[] = []
+    for (const blocker of read) {
+        const view = kept?.find((view) => view.kind === "tracker_item" && view.item.id === blocker.id)
+        if (view) held[view.hold].push(blocker)
+        else if (kept || blockerState(blocker.progress) === "closed") closed.push(blocker)
+        else held.waits.push(blocker)
+    }
+    for (const view of kept ?? []) {
+        switch (view.kind) {
+            case "task":
+                held[view.hold].push({
+                    item: { task: `${PROJECT_LOCAL_ROOT}/${view.directory}` },
+                    title: view.title,
+                })
+                break
+            case "tracker_item":
+                // A local Task's: it has no relations on the tracker to read.
+                if (!read.some((blocker) => blocker.id === view.item.id)) held[view.hold].push(keptItem(view.item))
+                break
+        }
+    }
+    const { waits: open, waived } = held
+    if (open.length) return { state: "blocked", open, ...(waived.length ? { waived } : {}), closed }
+    return waived.length ? { state: "waived", waived, closed } : { state: "clear", closed }
+}
+
+function keptAddress({ id, reference }: TrackerItem): WorkItemInput | null {
+    const item = parseItemId(id)
+    if (item.provider === "linear" && item.resource === "project") return { project: item.id }
+    return reference ? { issue: reference } : null
+}
+
+/** A tracker item that blocks a local Task, as the daemon keeps it: open by its last check. */
+const keptItem = (item: TrackerItem): RelatedItem => ({
+    id: item.id,
+    item: keptAddress(item),
+    reference: item.reference ?? item.title,
+    title: item.title,
+    url: item.url ?? "",
+    progress: { kind: "native", status: null, resolution: "open" },
+})
+
+/** The directory of local Task `raw`; an entity with a tracker item is named by that. */
+async function localTask(root: string, cwd: string, raw: string): Promise<string> {
+    const directory = resolveEntityDirectory(root, cwd, raw)
+    const { owner } = await entityRelations(directory).byDirectory(directory)
+    if (owner.kind === "tracked")
+        throw new BlockerRelationError(
+            "notLocal",
+            `${raw} is on the tracker; name it by its item, ${owner.item.reference ?? owner.item.title}`,
+        )
+    return directory
 }
 
 export async function readBlockedItems(
@@ -168,19 +265,87 @@ export async function readBlockedItems(
     return result
 }
 
-export async function addBlocker(cwd: string, input: BlockerRelationInput, options: BlockerOptions) {
-    const { tracker, provider } = connect(cwd, "add_blocker", options)
-    const [item, blocker] = pair(tracker, input)
-    return { state: await provider.add(item, blocker) }
+export async function addBlocker(
+    cwd: string,
+    { item, blocker }: BlockerRelationInput,
+    options: BlockerOptions,
+): Promise<KeptStateReport & { state: "added" | "exists" }> {
+    if ("task" in item || "task" in blocker) {
+        const local = await localRelation(cwd, "add_blocker", { item, blocker }, options)
+        const before = await keptBlockers(local.blocked)
+        const after = await keptBlockers(local.blocked, {
+            kind: "add",
+            blocker:
+                local.blocker.kind === "task"
+                    ? { kind: "directory", directory: local.blocker.directory }
+                    : { kind: "tracker_item", read: itemBlocker(local.blocker.read) },
+        })
+        return { state: after.length > before.length ? "added" : "exists" }
+    }
+    const { root, tracker, provider } = connect(cwd, "add_blocker", options)
+    const [blocked, by] = pair(tracker, item, blocker)
+    const state = await provider.add(blocked, by)
+    return { state, ...(await refreshKept(root, provider, blocked)) }
 }
 
-export async function removeBlocker(cwd: string, input: BlockerRelationInput, options: BlockerOptions) {
-    const { tracker, provider } = connect(cwd, "remove_blocker", options)
-    const [item, blocker] = pair(tracker, input)
-    return { state: await provider.remove(item, blocker) }
+/** Reads `item`'s relations again after a write, for the daemon. A failure never fails the write. */
+export async function refreshKept(root: string, provider: BlockerProvider, item: WorkItem): Promise<KeptStateReport> {
+    return report(async () => {
+        if (!(await startedAt(root, item))) return
+        const { keptState } = await keepRead(root, item, await provider.blockers(item))
+        if (keptState) throw new Error(keptState.reason)
+    })
 }
 
-function splitBlockers(blockers: RelatedItem[]): BlockersRead {
+/** A relation the tracker can't hold, since one side is a local Task: the blocked work's directory, and the blocker. */
+async function localRelation(
+    cwd: string,
+    operation: string,
+    { item, blocker }: BlockerRelationInput,
+    options: BlockerOptions,
+): Promise<{ blocked: string; blocker: { kind: "task"; directory: string } | { kind: "item"; read: RelatedItem } }> {
+    const root = project.resolveRootDir(cwd)
+    const startedWork = async (item: WorkItemInput) => {
+        const directory = await startedAt(root, workItem(requireTracker(loadIntegrationRoles(root), operation), item))
+        if (directory) return directory
+        throw new BlockerRelationError(
+            "notStarted",
+            "the tracker can't hold a relation with a local Task, and Piton keeps one only for work that has started here",
+        )
+    }
+    const blocked = "task" in item ? await localTask(root, cwd, item.task) : await startedWork(item)
+    if ("task" in blocker)
+        return { blocked, blocker: { kind: "task", directory: await localTask(root, cwd, blocker.task) } }
+    const { tracker, provider } = connect(cwd, operation, options)
+    return { blocked, blocker: { kind: "item", read: await provider.read(workItem(tracker, blocker)) } }
+}
+
+export async function removeBlocker(
+    cwd: string,
+    { item, blocker }: BlockerRelationInput,
+    options: BlockerOptions,
+): Promise<KeptStateReport & { state: "removed" | "absent" }> {
+    if ("task" in item || "task" in blocker) {
+        const local = await localRelation(cwd, "remove_blocker", { item, blocker }, options)
+        const before = await keptBlockers(local.blocked)
+        const after = await keptBlockers(local.blocked, {
+            kind: "remove",
+            blocker:
+                local.blocker.kind === "task"
+                    ? { kind: "directory", directory: local.blocker.directory }
+                    : { kind: "tracker_item", item: local.blocker.read.id },
+        })
+        return { state: after.length < before.length ? "removed" : "absent" }
+    }
+    const { root, tracker, provider } = connect(cwd, "remove_blocker", options)
+    const [blocked, by] = pair(tracker, item, blocker)
+    const state = await provider.remove(blocked, by)
+    return { state, ...(await refreshKept(root, provider, blocked)) }
+}
+
+function splitBlockers(
+    blockers: RelatedItem[],
+): { state: "clear"; closed: RelatedItem[] } | { state: "blocked"; open: RelatedItem[]; closed: RelatedItem[] } {
     const open = blockers.filter((blocker) => blockerState(blocker.progress) === "open")
     const closed = blockers.filter((blocker) => blockerState(blocker.progress) === "closed")
     return open.length ? { state: "blocked", open, closed } : { state: "clear", closed }
@@ -189,7 +354,7 @@ function splitBlockers(blockers: RelatedItem[]): BlockersRead {
 function connect(cwd: string, operation: string, options: BlockerOptions) {
     const root = project.resolveRootDir(cwd)
     const tracker = requireTracker(loadIntegrationRoles(root), operation)
-    return { tracker, provider: blockerProvider(root, tracker, options) }
+    return { root, tracker, provider: blockerProvider(root, tracker, options) }
 }
 
 /** The relation adapter for the configured tracker. */
@@ -202,9 +367,9 @@ export function blockerProvider(root: string, tracker: TrackerConfig, options: B
     }
 }
 
-function pair(tracker: TrackerConfig, input: BlockerRelationInput): [WorkItem, WorkItem] {
-    const item = workItem(tracker, input.item)
-    const blocker = workItem(tracker, input.blocker)
+function pair(tracker: TrackerConfig, blocked: WorkItemInput, by: WorkItemInput): [WorkItem, WorkItem] {
+    const item = workItem(tracker, blocked)
+    const blocker = workItem(tracker, by)
     if (sameItem(item, blocker)) throw new BlockerRelationError("self", "an item can't block itself")
     if (item.provider === "linear" && blocker.provider === "linear" && item.kind !== blocker.kind)
         throw new BlockerRelationError(
@@ -257,10 +422,11 @@ export function workItem(tracker: TrackerConfig, input: WorkItemInput): WorkItem
 
 /**
  * The blocker step a lifecycle point needs, returned by the tool the agent already calls there, so the check doesn't
- * depend on prose the agent may skim. `none` for a local Task or with the tracker off: there are no relations.
+ * depend on prose the agent may skim. A local Task's blockers are Piton's; the report of what it unblocks needs the tracker,
+ * and Piton tells those agents itself.
  */
 export type BlockerStep =
-    | { state: "check"; tool: "read_blockers"; item: WorkItemInput; then: string }
+    | { state: "check"; tool: "read_blockers"; item: BlockableInput; then: string }
     | { state: "report"; tool: "read_blocked_items"; item: WorkItemInput; then: string }
     | { state: "none"; reason: string }
 
@@ -291,19 +457,23 @@ export function blockerCheckCall(tracker: EntityTracker): {
     return { tool: "read_blockers", arguments: { item } }
 }
 
-export function blockerStep(point: "start" | "finish", tracker: EntityTracker | "trackerOff"): BlockerStep {
+export function blockerStep(
+    point: "start" | "finish",
+    tracker: EntityTracker | "trackerOff",
+    directory: string,
+): BlockerStep {
     if (tracker === "trackerOff") return { state: "none", reason: "The tracker is off: there are no relations." }
     const item = entityWorkItem(tracker)
-    if (!item) return { state: "none", reason: "This Task is local: it has no tracker relations." }
     switch (point) {
         case "start":
             return {
                 state: "check",
                 tool: "read_blockers",
-                item,
-                then: "Before planning or implementing: on `blocked`, name each open blocker and ask whether to continue anyway. The answer holds for this run only.",
+                item: item ?? { task: directory },
+                then: "Before planning or implementing: on `blocked`, name each open blocker and ask whether to continue anyway; when the user says so, call waive_blockers.",
             }
         case "finish":
+            if (!item) return { state: "none", reason: "This Task is local: it has no tracker relations." }
             return {
                 state: "report",
                 tool: "read_blocked_items",

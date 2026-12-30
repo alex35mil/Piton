@@ -12,6 +12,8 @@ private func window(
 ) -> Screen {
     Screen("previews/\(name)", about, size, chrome: .window, data: data, steps: steps) { stage in
         pageRules()
+        // The panel follows what the agent shows while its user is there.
+        stage.store.presence.use = .active
         return RootView(store: stage.store, initialSession: Fixtures.Session.idle)
     }
 }
@@ -58,6 +60,13 @@ let previewScreens: [Screen] = [
         "whole-tablet", "A mockup at a tablet's size, over the whole window",
         steps: [open, "key control+return", "key control+command+3"]),
     window("older", "An older revision, with a newer one to go to", steps: [open, "key control+command+down"]),
+    window(
+        "arrived", "Comments sent, and the panel went on to the revision that answers them",
+        data: Fixtures.answeringMockups(),
+        steps: [
+            open, "key control+command+right", "wait 600", "key control+shift+right", "wait 200", "key command+return",
+            "wait 900",
+        ]),
     window("narrow", "Opened in a window with no room beside the conversation", size: .mac(900, 700), steps: [open]),
     window(
         "loading", "The mockups take long to come", data: waiting(for: "previews.list"), steps: [open, "wait 900"]),

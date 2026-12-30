@@ -522,6 +522,7 @@ fn launched(
     {
         return LaunchedResponse::Ended;
     }
+    handle.started.send_replace(true);
     LaunchedResponse::Recorded
 }
 
