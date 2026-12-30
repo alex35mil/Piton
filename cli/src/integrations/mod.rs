@@ -162,6 +162,8 @@ pub fn resolve(integration: Integration, config: &DaemonConfig, env: &Env) -> In
 pub struct Integrations {
     pub mise: IntegrationState,
     pub fnox: IntegrationState,
+    /// Whether fnox's daemon answers, which every start behind fnox follows.
+    pub fnox_daemon: crate::launch::fnox_daemon::FnoxDaemon,
     pub tailscale: IntegrationState,
 }
 
@@ -170,7 +172,17 @@ impl Integrations {
         Self {
             mise: resolve(Integration::Mise, config, env),
             fnox: resolve(Integration::Fnox, config, env),
+            fnox_daemon: Default::default(),
             tailscale: resolve(Integration::Tailscale, config, env),
+        }
+    }
+
+    /// The longest `starts` starts in a row may wait for fnox to read secrets, for a time limit around them that's about
+    /// their own work: nothing without fnox.
+    pub fn fnox_waits(&self, starts: u32) -> std::time::Duration {
+        match &self.fnox {
+            IntegrationState::Used(_) => crate::launch::fnox_daemon::LONGEST_WAIT * starts,
+            IntegrationState::Off(_) | IntegrationState::Unavailable(_) => std::time::Duration::ZERO,
         }
     }
 

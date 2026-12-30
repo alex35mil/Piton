@@ -3384,6 +3384,7 @@ mod tests {
             env: Env::new(),
             rules: vec![],
             secrets: vec![],
+            daemon: Default::default(),
         };
         let f = fixture("", "");
         let global = f.home.join(".config/fnox/config.toml");

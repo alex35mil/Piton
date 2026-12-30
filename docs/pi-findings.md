@@ -509,6 +509,17 @@ Verified on the host with fnox 1.48.0, op 2.34.1, claude 2.1.309, pi 1.5.2 (#229
   substitute a placeholder inside Basic, so Git over HTTPS doesn't work behind it (jdx/fnox#1151 proposed it, closed
   unmerged).
 
+fnox's daemon, read in the source of fnox 1.52 (`src/daemon.rs`) and seen in the logs of a lockout (#1083):
+
+- It holds one lock while it answers a read, the secret store's program (`op`) included. Every other read waits for it,
+  and so do `daemon clear` and `daemon stop`; `daemon status` doesn't. A client that goes away doesn't end its read.
+- `--timeout` and `FNOX_TIMEOUT` limit `get`, `exec`, and `export` (and `render` in 1.58), never `proxy run`, up to 1.58.
+- `--no-daemon` makes any command read the secrets itself.
+- With no daemon running, a command that needs one starts it as its child, in a session of its own (`setsid`), under the
+  same name; without fnox's own sandbox, `proxy run` starts its command in fnox's session.
+- What it keeps is found by the path and content of every fnox file, among others, so each worker with a fnox file of its
+  own reads the store once.
+
 ## The network gate (#228)
 
 Checked in a sandboxed session with nono 0.82, fnox 1.50, pi 1.5.2, Node 24 (2026-11-23). Applying the Seatbelt rules is

@@ -3,17 +3,23 @@
 //! sandboxed launch, the same sandbox policy. A filtered network gets a gate of its own that decides as a session's
 //! does but has nobody to ask: `[sandbox.network.connections]` entries and pi's own hosts decide, the rest is refused
 //! and logged. Behind fnox it routes through fnox's proxy, reported by the helper with a one-time run token, exactly as
-//! a session's gate is.
+//! a session's gate is. Its time limit counts from the program's start: fnox reading its secrets before has limits of its
+//! own (`fnox_daemon`).
 
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 
 use tokio::{io::AsyncWriteExt, process::Command};
 
-use super::{Env, LaunchError, Prepared, SessionRuntime, fnox, sandbox};
+use super::{
+    Env, LaunchError, Prepared, SessionRuntime, fnox,
+    fnox_daemon::{Attempt, Reading},
+    sandbox,
+};
 use crate::{
     agent::Tokens,
     config::DaemonConfig,
     launch::sandbox::network::{self as gate, Verdict},
+    processes::{Leader, StopOnDrop},
 };
 
 /// A prepared launch, ready for one-off runs in its workspace.
@@ -43,6 +49,12 @@ pub enum RunError {
     Launch(#[from] LaunchError),
     #[error("it didn't finish within {}s", after.as_secs())]
     TimedOut { after: Duration },
+}
+
+impl From<fnox::FnoxError> for RunError {
+    fn from(e: fnox::FnoxError) -> Self {
+        RunError::Launch(e.into())
+    }
 }
 
 impl Launch {
@@ -98,7 +110,7 @@ impl Launch {
         &self.env
     }
 
-    /// Runs `argv` in `cwd`, writing `stdin` to it, and waits up to `timeout`. Everything it started is
+    /// Runs `argv` in `cwd`, writing `stdin` to it, and waits up to `timeout` once it started. Everything it started is
     /// stopped when the wait ends.
     pub async fn run(
         &self,
@@ -108,6 +120,27 @@ impl Launch {
         stdin: &str,
         timeout: Duration,
     ) -> Result<Output, RunError> {
+        // Without fnox, nothing is read and no attempt stalls.
+        let daemon = self
+            .proxy
+            .as_ref()
+            .map(|proxy| proxy.daemon.clone())
+            .unwrap_or_default();
+        daemon
+            .read(|reading| self.attempt(tokens, argv.clone(), cwd, stdin, timeout, reading))
+            .await
+    }
+
+    /// One try of a run, behind fnox with its secrets read as `reading` says.
+    async fn attempt(
+        &self,
+        tokens: &Arc<Tokens>,
+        argv: Vec<String>,
+        cwd: &Path,
+        stdin: &str,
+        timeout: Duration,
+        reading: Reading,
+    ) -> Result<Attempt<Output>, RunError> {
         let helper = super::helper()?;
         let mut extra = Env::new();
         // Behind fnox, the helper reports fnox's proxy with a one-time token, for the gate's route.
@@ -140,7 +173,8 @@ impl Launch {
             })?;
             extra.insert(sandbox::POLICY_ENV.into(), encoded);
         }
-        let process = super::process(self.runtime, argv, &env, self.proxy.as_ref(), extra, &helper)?;
+        let behind = self.proxy.as_ref().map(|proxy| (proxy, reading));
+        let process = super::process(self.runtime, argv, &env, behind, extra, &helper)?;
         let mut command = Command::new(&process.program);
         command
             .args(&process.args)
@@ -159,49 +193,49 @@ impl Launch {
             })?;
         // Everything it started goes with the run, however it ends: on its timeout, or when the caller stops waiting (fnox
         // and pi under it, which `kill_on_drop` alone wouldn't reach).
-        let _processes = child
-            .id()
-            .map(|pid| StopOnDrop(crate::processes::Tree::new(pid as i32)));
+        let leader = match &self.proxy {
+            Some(_) => Leader::Fnox,
+            None => Leader::Command,
+        };
+        let _processes = child.id().map(|pid| StopOnDrop::new(pid as i32, leader));
         let mut input = child.stdin.take().expect("piped stdin");
         let stdin = stdin.to_string();
         let feed = tokio::spawn(async move {
             // A program that exits without reading closes the pipe: nothing to report.
             let _ = input.write_all(stdin.as_bytes()).await;
         });
-        // Behind fnox the gate waits for fnox's proxy: take the helper's report as it comes.
-        let route = async {
-            if let (Some(token), Some(gate)) = (&mut token, &gate) {
-                match token
-                    .reported()
-                    .await
-                    .flatten()
-                    .and_then(|url| gate::parse_upstream(&url))
-                {
+        let _feed = AbortOnDrop(feed);
+        let output = |out: std::io::Result<std::process::Output>| {
+            let out = out.map_err(|source| LaunchError::Spawn {
+                program: process.program.clone(),
+                source,
+            })?;
+            Ok(Attempt::Done(Output {
+                status: out.status,
+                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            }))
+        };
+        let finished = child.wait_with_output();
+        tokio::pin!(finished);
+        // Behind fnox, the helper reports once fnox read the secrets and starts it: with fnox's proxy, which the gate
+        // waits for.
+        if let (Some(token), Some(proxy)) = (&mut token, &self.proxy) {
+            let upstream = tokio::select! {
+                out = &mut finished => return output(out),
+                reported = token.reported() => reported.flatten(),
+                () = tokio::time::sleep(reading.wait()) => return Ok(Attempt::Stalled(proxy.stall())),
+            };
+            if let Some(gate) = &gate {
+                match upstream.and_then(|url| gate::parse_upstream(&url)) {
                     Some(route) => gate.set_route(route),
                     None => crate::log!("one-off run: no fnox proxy reported; the gate refuses its connections"),
                 }
             }
-            std::future::pending::<()>().await
-        };
-        let finished = tokio::select! {
-            out = child.wait_with_output() => Some(out),
-            () = tokio::time::sleep(timeout) => None,
-            () = route => None,
-        };
-        feed.abort();
-        match finished {
-            Some(out) => {
-                let out = out.map_err(|source| LaunchError::Spawn {
-                    program: process.program.clone(),
-                    source,
-                })?;
-                Ok(Output {
-                    status: out.status,
-                    stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                    stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-                })
-            }
-            None => Err(RunError::TimedOut { after: timeout }),
+        }
+        tokio::select! {
+            out = &mut finished => output(out),
+            () = tokio::time::sleep(timeout) => Err(RunError::TimedOut { after: timeout }),
         }
     }
 
@@ -244,12 +278,12 @@ impl Launch {
     }
 }
 
-/// Stops everything a run started when dropped.
-struct StopOnDrop(crate::processes::Tree);
+/// Stops feeding a run its input when the run ends.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
-impl Drop for StopOnDrop {
+impl Drop for AbortOnDrop {
     fn drop(&mut self) {
-        self.0.kill_now();
+        self.0.abort();
     }
 }
 

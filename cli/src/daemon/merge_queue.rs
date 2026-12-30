@@ -91,6 +91,8 @@ impl Daemon {
     pub(super) fn merge_queue_pi_ended(self: &Arc<Self>, key: SessionKey, end: PiEnd) {
         match end {
             PiEnd::Stopped(StopReason::DaemonShutdown) => {}
+            // Its pi never ran, and starts again: no run ended.
+            PiEnd::Stopped(StopReason::Stalled) => {}
             PiEnd::Stopped(StopReason::Requested | StopReason::Restart) | PiEnd::Exited => self.merge_run_ended(key),
         }
     }

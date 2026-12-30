@@ -5075,7 +5075,7 @@ mod tests {
                             )
                             .unwrap();
                             let off = || IntegrationState::Off(OffReason::Disabled);
-                            let tools = Integrations { mise: off(), fnox: off(), tailscale: off() };
+                            let tools = Integrations { mise: off(), fnox: off(), fnox_daemon: Default::default(), tailscale: off() };
                             crate::apps::SettingsSnapshot::new(&paths, &tools)
                                 .info(crate::config::Device::Mac)
                                 .into_iter()

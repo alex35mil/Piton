@@ -38,6 +38,11 @@ impl Table {
         self.0.values()
     }
 
+    /// The process that has `pid` now.
+    pub fn get(&self, pid: i32) -> Option<&Process> {
+        self.0.get(&pid)
+    }
+
     /// The process that had `pid` and `started`, while it runs.
     pub fn same(&self, pid: i32, started: u64) -> Option<&Process> {
         self.0.get(&pid).filter(|p| p.started == started)

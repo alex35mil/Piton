@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 
 use super::Daemon;
 use crate::{
-    launch::{LaunchError, SessionRuntime},
+    launch::{
+        LaunchError, SessionRuntime,
+        fnox_daemon::{Attempt, Reading},
+    },
     project::{
         WorkerPhase, WorkerRefusal,
         deletion::{DeletionState, WorkerSessions},
@@ -33,7 +36,8 @@ use crate::{
 };
 
 /// How long each step may take; the title's own timeout (`pi::title::TIMEOUT`) is shorter. The worker step's counts only
-/// its work on this Mac: reading the remote has limits of its own (`project::remote`).
+/// its work on this Mac: reading the remote has limits of its own (`project::remote`). Nor does the launch step's count
+/// fnox reading secrets, nor the title's (`Integrations::fnox_waits`).
 const WORKER_TIMEOUT: Duration = Duration::from_secs(300);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1674,6 +1678,8 @@ impl Daemon {
             (PiEnd::Stopped(StopReason::DaemonShutdown), _) => return,
             (_, Some(Lifecycle::Failed { .. } | Lifecycle::Stopped { .. }) | None) => return,
             (PiEnd::Stopped(StopReason::Restart), Some(Lifecycle::Live { .. })) => AfterEnd::Resume,
+            // Its launch step starts it again: the run goes on.
+            (PiEnd::Stopped(StopReason::Stalled), Some(Lifecycle::Creating { .. })) => return,
             // It ended with the daemon: interrupted, as the next start finds it.
             (PiEnd::Exited, Some(Lifecycle::Creating { .. })) if exits.shutting_down() => return,
             // A run in progress fails at its launch, whatever ended it.
@@ -1681,7 +1687,9 @@ impl Daemon {
                 PiEnd::Stopped(StopReason::Requested | StopReason::Restart) | PiEnd::Exited,
                 Some(Lifecycle::Creating { .. }),
             )
-            | (PiEnd::Stopped(StopReason::Requested), Some(Lifecycle::Live { .. })) => AfterEnd::Stop,
+            | (PiEnd::Stopped(StopReason::Requested | StopReason::Stalled), Some(Lifecycle::Live { .. })) => {
+                AfterEnd::Stop
+            }
             (PiEnd::Exited, Some(Lifecycle::Live { file })) => {
                 match exits.exited(key, file.clone(), std::time::Instant::now()) {
                     ExitFate::Stop => AfterEnd::Stop,
@@ -1873,9 +1881,13 @@ impl Daemon {
                 self.set_retry(record.key, None);
                 done.unwrap_or(Err(timed(WORKER_TIMEOUT)))
             }
-            Step::Launch => tokio::time::timeout(LAUNCH_TIMEOUT, self.launch_step(record))
-                .await
-                .unwrap_or(Err(timed(LAUNCH_TIMEOUT))),
+            Step::Launch => {
+                // A model's lookup may come before pi.
+                let limit = LAUNCH_TIMEOUT + self.integrations.fnox_waits(2);
+                tokio::time::timeout(limit, self.launch_step(record))
+                    .await
+                    .unwrap_or(Err(timed(limit)))
+            }
             Step::Prompt => {
                 let first = Self::running_step(record).is_some_and(|(_, first)| first);
                 if first {
@@ -2018,25 +2030,11 @@ impl Daemon {
             Some(workspace) if workspace.is_dir() => workspace,
             Some(_) | None => return Ok(Done::CheckoutGone),
         };
-        let handle = match self.session(record.key) {
-            Some(handle) => handle,
-            None => {
-                if let Some(file) = run.file()
-                    && let Some(live) = self.live_with_file(&file.to_string_lossy(), record.key)
-                {
-                    return Err(StepError::FileInUse { session: live.key });
-                }
-                // pi's session is named with the session's title on every launch, so a rename made while it was
-                // stopped holds.
-                match self
-                    .launch_in(&workspace, record.runtime, run, record.key, record.title.clone())
-                    .await
-                {
-                    Ok(handle) => handle,
-                    Err(e) => return Err(e.into()),
-                }
-            }
-        };
+        let handle = self
+            .integrations
+            .fnox_daemon
+            .read(|reading| self.start_pi(record, run, &workspace, reading))
+            .await?;
         // pi names its file in its first `get_state`, which the session task asks for at start.
         let deadline = tokio::time::Instant::now() + FILE_TIMEOUT;
         loop {
@@ -2051,6 +2049,53 @@ impl Daemon {
                 return Err(StepError::launch("pi didn't name its session file"));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Launches the session unless its pi is there already, and waits until pi's process runs. One whose fnox doesn't
+    /// read its secrets in time is stopped, for the caller to try another way.
+    async fn start_pi(
+        self: &Arc<Self>,
+        record: &Record,
+        run: &Run,
+        workspace: &Path,
+        reading: Reading,
+    ) -> std::result::Result<Attempt<SessionHandle>, StepError> {
+        let handle = match self.session(record.key) {
+            Some(handle) => handle,
+            None => {
+                if let Some(file) = run.file()
+                    && let Some(live) = self.live_with_file(&file.to_string_lossy(), record.key)
+                {
+                    return Err(StepError::FileInUse { session: live.key });
+                }
+                // pi's session is named with the session's title on every launch, so a rename made while it was
+                // stopped holds.
+                let name = record.title.clone();
+                self.launch_in(workspace, record.runtime, run, record.key, name, reading)
+                    .await?
+            }
+        };
+        let ended = || Self::unless_stopped(&handle, StepError::launch("pi ended before it started"));
+        let Some(proxy) = &handle.proxy else {
+            return Ok(Attempt::Done(handle));
+        };
+        match tokio::time::timeout(reading.wait(), handle.pi_started()).await {
+            Ok(true) => Ok(Attempt::Done(handle)),
+            Ok(false) => Err(ended()),
+            Err(_) => {
+                let stall = proxy.stall();
+                handle.stop(StopReason::Stalled).await;
+                // Its task ends after telling the daemon, which then has no pi for this session.
+                handle.tx.closed().await;
+                match handle.snapshot().stopping {
+                    Some(StopReason::Stalled) => Ok(Attempt::Stalled(stall)),
+                    // The user, or the daemon's shutdown, ended it meanwhile; or it ended by itself.
+                    Some(StopReason::Requested | StopReason::DaemonShutdown | StopReason::Restart) | None => {
+                        Err(ended())
+                    }
+                }
+            }
         }
     }
 
@@ -2109,7 +2154,7 @@ impl Daemon {
     fn unless_stopped(handle: &SessionHandle, error: StepError) -> StepError {
         match handle.snapshot().stopping {
             Some(StopReason::Requested) => StepError::Stopped,
-            Some(StopReason::Restart | StopReason::DaemonShutdown) | None => error,
+            Some(StopReason::Restart | StopReason::DaemonShutdown | StopReason::Stalled) | None => error,
         }
     }
 

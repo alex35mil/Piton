@@ -9,7 +9,7 @@ use std::{
 
 use tokio::sync::{Notify, oneshot};
 
-use super::{Ending, Overuse, Process, Send, Table, Tree, table::footprint};
+use super::{Ending, Leader, Overuse, Process, Send, Table, Tree, table::footprint};
 use crate::{
     config::SessionRuntime,
     session::{SessionKey, lock},
@@ -173,8 +173,8 @@ impl Registry {
         }
     }
 
-    fn add(&self, session: SessionKey, kind: Kind, root: i32) -> u64 {
-        let tree = Tree::new(root);
+    fn add(&self, session: SessionKey, kind: Kind, root: i32, leader: Leader) -> u64 {
+        let tree = Tree::new(root, leader);
         let mut entries = lock(&self.entries);
         entries.next += 1;
         let id = entries.next;
@@ -186,9 +186,9 @@ impl Registry {
         lock(&self.entries).by_id.remove(&id)
     }
 
-    /// `session`'s pi started in its own session, with pid `root`.
-    pub fn pi_started(&self, session: SessionKey, root: i32, runtime: SessionRuntime) {
-        self.add(session, Kind::Pi { runtime }, root);
+    /// `session`'s pi, or the fnox that starts it (`leader`), started in its own session, with pid `root`.
+    pub fn pi_started(&self, session: SessionKey, root: i32, leader: Leader, runtime: SessionRuntime) {
+        self.add(session, Kind::Pi { runtime }, root, leader);
         self.started.notify_one();
     }
 
@@ -202,7 +202,7 @@ impl Registry {
     ) -> Running {
         let (tell, over) = oneshot::channel();
         let stage = Stage::Running { over: Some(tell) };
-        let id = self.add(session, Kind::Command { text, after, stage }, root);
+        let id = self.add(session, Kind::Command { text, after, stage }, root, Leader::Command);
         self.started.notify_one();
         Running {
             registry: self.clone(),
@@ -632,7 +632,7 @@ mod tests {
         let (registry, _) = registry();
         let (_child, mut tree) = start(&hung());
         let sleep = until_holds(&mut tree, "sleep").await;
-        registry.pi_started(1, sleep.session, SessionRuntime::Sandbox);
+        registry.pi_started(1, sleep.session, Leader::Command, SessionRuntime::Sandbox);
         registry.end_session(1).await;
         assert!(!running(&sleep));
     }
@@ -685,7 +685,7 @@ mod tests {
             .find(|p| p.pid == p.session && p.pid != job.pid)
             .unwrap()
             .clone();
-        registry.pi_started(7, pi.pid, SessionRuntime::Host);
+        registry.pi_started(7, pi.pid, Leader::Command, SessionRuntime::Host);
         registry.look(1).await;
         assert!(!running(&job));
         assert!(running(&pi));
