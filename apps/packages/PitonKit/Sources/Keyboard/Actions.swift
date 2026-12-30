@@ -1093,7 +1093,8 @@ public enum AppAction: RawRepresentable, Sendable, Hashable, Identifiable {
     public var runsWhileHeld: Bool {
         switch self {
         case .stopAgent: false
-        case .reviewPanel, .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
+        case .filterSidebar, .clearSidebarFilter, .reviewPanel, .startSession, .startSessionFromTracker,
+            .startSessionInCurrentProject,
             .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .flagSession,
             .clearSessionFlag, .stopSession, .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
