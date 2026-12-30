@@ -56,6 +56,8 @@ Each area's code structure (where a new module, file, or type goes, and how it's
 - Run tests only through those tasks, also a few of them or a temporary probe (`mise run apps:test:unit --filter <pattern>`):
   they end a hung run and name the test that hung. Never run a bare `swift test`. When a run times out, find out why that
   test hung before running it again.
+- Never load the machine on purpose (busy loops, stress tools, long repeated test runs) without asking the user first,
+  saying how heavy it is and for how long: they're working on it.
 - Look at every UI change before its PR opens: `mise run apps:render <screen>` draws the app's screens from fixed data to
   PNGs, in the sandbox, with nothing shown. Draw each screen the change touches, in every state and layout it affects,
   light and dark, open the PNGs with the read tool, and fix what's wrong. When the change concerns focus, keys, clicks, or

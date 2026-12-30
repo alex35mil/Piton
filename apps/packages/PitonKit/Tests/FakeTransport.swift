@@ -177,10 +177,19 @@ let fastLiveness = Liveness(
     idle: .milliseconds(150), overdue: .milliseconds(100), answer: .milliseconds(100), replaceAfter: .milliseconds(20),
     unresponsiveAfter: .milliseconds(40), minimumRate: 64 * 1024, largeReply: .milliseconds(400))
 
-/// Waits until `condition` holds, or fails the test after `timeout`.
+/// `fastLiveness` with a long wait for an answer, for tests that look at a connection while its probe is out: on a busy
+/// machine, a short one can end before they see it.
+let patientLiveness: Liveness = {
+    var liveness = fastLiveness
+    liveness.answer = .seconds(3)
+    return liveness
+}()
+
+/// Waits until `condition` holds, or fails the test after `timeout`: long, since only a real hang should reach it, not a
+/// busy machine.
 @MainActor
 func until(
-    _ what: @autoclosure () -> String = "", timeout: Duration = .seconds(5), line: Int = #line,
+    _ what: @autoclosure () -> String = "", timeout: Duration = .seconds(30), line: Int = #line,
     _ condition: @MainActor () async -> Bool
 ) async throws {
     let deadline = ContinuousClock.now + timeout

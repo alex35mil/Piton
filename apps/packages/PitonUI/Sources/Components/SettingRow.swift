@@ -56,8 +56,9 @@ enum SettingTrailing<Control: View> {
     case destination(String?, page: () -> AnyView)
     /// A row whose own page is `page` at every width: it shows the description, notes, and scope itself (a list's).
     case page(String?, page: () -> AnyView)
-    /// One of several choices, checked when chosen: a click or tap anywhere on the row chooses it.
-    case choice(chosen: Bool, choose: () -> Void)
+    /// One of several choices, checked when chosen: a click or tap anywhere on the row chooses it. `detail` is a short value
+    /// before the check (how many there are).
+    case choice(chosen: Bool, detail: String? = nil, choose: () -> Void)
     /// A row that is a button: its title in the role's color.
     case action(Role, run: () -> Void)
     /// Nothing: a row that only names something.
@@ -174,7 +175,7 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
 
     @ViewBuilder private var regular: some View {
         switch trailing {
-        case .navigation(_, let run), .choice(_, let run), .action(_, let run):
+        case .navigation(_, let run), .choice(_, _, let run), .action(_, let run):
             Button(action: run) { row }
                 .buttonStyle(.plain)
         case .destination(_, let page), .page(_, let page):
@@ -205,7 +206,7 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
 
     var compactTap: CompactTap {
         switch trailing {
-        case .navigation(_, let run), .choice(_, let run), .action(_, let run): .run(run)
+        case .navigation(_, let run), .choice(_, _, let run), .action(_, let run): .run(run)
         case .page(_, let page): .page(page)
         case .destination(_, let page): hasMore ? .settingPage : .page(page)
         case .select, .wide: .settingPage
@@ -423,12 +424,20 @@ struct PitonSettingRow<Control: View, Scope: View>: View {
                 }
                 chevron
             }
-        case .choice(let chosen, _):
-            if chosen {
+        case .choice(let chosen, let detail, _):
+            if let detail {
+                Text(detail)
+                    .font(theme.typography.data(.settings(.detail)))
+                    .foregroundStyle(theme.dim)
+            }
+            // After a detail it keeps its room: the details line up.
+            if chosen || detail != nil {
                 Image(systemName: "checkmark")
                     .font(.system(size: theme.typography.points(.settings(.detail)), weight: .semibold))
                     .foregroundStyle(theme.accent.fg)
+                    .opacity(chosen ? 1 : 0)
                     .accessibilityLabel("Chosen")
+                    .accessibilityHidden(!chosen)
             }
         case .action, .none:
             EmptyView()

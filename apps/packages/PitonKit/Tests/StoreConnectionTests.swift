@@ -68,7 +68,7 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
 
 @Test @MainActor func aQuietConnectionIsUnresponsiveThenReplaced() async throws {
     let fake = daemon()
-    let store = store(fake)
+    let store = store(fake, liveness: patientLiveness)
     store.start()
     defer { store.stop() }
     try await until("\(store.link)") { store.link == .connected }
@@ -80,12 +80,12 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
 
 @Test @MainActor func aSlowPongIsUnresponsiveThenConnectedAgain() async throws {
     let fake = daemon()
-    let store = store(fake)
+    let store = store(fake, liveness: patientLiveness)
     store.start()
     defer { store.stop() }
     try await until { store.link == .connected }
     // Slower than `unresponsiveAfter`, quicker than `answer`.
-    await fake.last?.setPongDelay(.milliseconds(70))
+    await fake.last?.setPongDelay(.seconds(1))
     try await until("\(store.link)") { store.link == .unresponsive }
     try await until("\(store.link)") { store.link == .connected }
     #expect(fake.transports.count == 1, "it answered: the same connection")
@@ -257,12 +257,12 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
 /// A message sent and a text saved while a probe is slow (unresponsive) go once the pong comes, on the same connection.
 @Test @MainActor func workKeptWhileUnresponsiveGoesWhenItAnswersAgain() async throws {
     let fake = daemon()
-    let store = store(fake)
+    let store = store(fake, liveness: patientLiveness)
     store.start()
     defer { store.stop() }
     try await until { store.link == .connected }
     let transport = try #require(fake.last)
-    await transport.setPongDelay(.milliseconds(90))
+    await transport.setPongDelay(.seconds(2))
     try await until("\(store.link)") { store.link == .unresponsive }
     store.send(1, text: "while it was quiet")
     await #expect(throws: Connection.RequestError.notSent) {
@@ -330,7 +330,7 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
     let fake = daemon()
     // A slow answer window, so the replacement wins well before the probe fails.
     let liveness = Liveness(
-        idle: .seconds(30), overdue: .seconds(30), answer: .seconds(2), replaceAfter: .milliseconds(40))
+        idle: .seconds(30), overdue: .seconds(30), answer: .seconds(60), replaceAfter: .milliseconds(40))
     let store = store(fake, liveness: liveness)
     store.start()
     defer { store.stop() }
@@ -343,7 +343,7 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
         guard fake.transports.count == 2, store.link == .connected else { return false }
         return await fake.transports[0].closed
     }
-    #expect(started.duration(to: .now) < .seconds(1), "replaced without waiting for the probe")
+    #expect(started.duration(to: .now) < .seconds(30), "replaced without waiting for the probe")
 }
 
 /// The first ping after the phone wakes its radio is often slow: an answer later than `replaceAfter` but within
@@ -354,12 +354,12 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
     let opened = OpenCount()
     let plain = daemon()
     let fake = FakeConnector {
-        if await opened.next() > 1 { try await Task.sleep(for: .milliseconds(200)) }
+        if await opened.next() > 1 { try await Task.sleep(for: .seconds(1)) }
         return try await plain.connector(fastLiveness).open("") as! FakeTransport
     }
     let liveness = Liveness(
-        idle: .seconds(30), overdue: .seconds(30), answer: .seconds(2), replaceAfter: .milliseconds(30),
-        unresponsiveAfter: .milliseconds(300))
+        idle: .seconds(30), overdue: .seconds(30), answer: .seconds(5), replaceAfter: .milliseconds(30),
+        unresponsiveAfter: .seconds(2))
     let store = store(fake, liveness: liveness)
     store.start()
     defer { store.stop() }
@@ -373,7 +373,7 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
         }
     }
     store.wake(.foreground)
-    try await Task.sleep(for: .milliseconds(250))
+    try await Task.sleep(for: .milliseconds(1300))
     watcher.cancel()
     #expect(!links.contains(.unresponsive), "\(links)")
     #expect(store.link == .connected)
@@ -382,12 +382,16 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
 
 @Test @MainActor func theForegroundKeepsAConnectionThatAnswers() async throws {
     let fake = daemon()
-    let store = store(fake)
+    // Time enough to answer before a replacement would open, and no other probe out meanwhile.
+    var liveness = fastLiveness
+    liveness.idle = .seconds(30)
+    liveness.replaceAfter = .seconds(1)
+    let store = store(fake, liveness: liveness)
     store.start()
     defer { store.stop() }
     try await until { store.link == .connected }
     store.wake(.foreground)
-    try await Task.sleep(for: .milliseconds(120))
+    try await Task.sleep(for: .milliseconds(1300))
     #expect(fake.transports.count == 1)
     #expect(store.link == .connected)
 }

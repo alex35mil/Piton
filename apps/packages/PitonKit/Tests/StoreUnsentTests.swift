@@ -142,16 +142,22 @@ private func image(_ id: String, draft: String = "box") -> UnsentImage {
 @Test @MainActor func textWaitingBehindAMessageIsKeptWhenTheConnectionDrops() async throws {
     let root = scratch()
     defer { try? FileManager.default.removeItem(at: root) }
-    let fake = daemon()
+    // Only the first connection opens: the next would deliver the text, and take it off the device.
+    let opened = OpenCount()
+    let plain = daemon()
+    let fake = FakeConnector {
+        if await opened.next() > 1 { throw TransportError.closed }
+        return try await plain.connector(fastLiveness).open("") as! FakeTransport
+    }
     let store = store(fake, root)
     store.start()
     defer { store.stop() }
     try await until { store.link == .connected }
     let first = try #require(fake.last)
     await first.setAnswer { type, _ in type == "session.send" ? .none : .ok(.object([:])) }
-    store.send(1, text: "hello")
+    store.send(1, text: "hello", at: 5)
     try await until { await first.count("session.send") == 1 }
-    let save = Task { try await store.saveDraft(key: "box", target: .session(1), text: "and more", at: .max) }
+    let save = Task { try await store.saveDraft(key: "box", target: .session(1), text: "and more", at: 6) }
     try await until { store.unsavedDrafts.count == 1 }
     #expect(await onDisk(root).texts.isEmpty, "waiting, on a live connection")
     // Nothing answers any more: once the drop is seen, the text is on the device.
@@ -351,8 +357,10 @@ private func image(_ id: String, draft: String = "box") -> UnsentImage {
     let next = store(fake, root)
     next.start()
     defer { next.stop() }
-    try await until { next.unsentWork.isEmpty && fake.last != nil }
+    try await until { fake.last != nil }
     let transport = try #require(fake.last)
+    // Delivered, not just nothing unsent: that's also so before what the first run left is loaded.
+    try await until { await transport.count("draft.save") > 0 && next.unsentWork.isEmpty }
     let types = await transport.types().filter { ["session.send", "draft.attach", "draft.save"].contains($0) }
     #expect(types == ["session.send", "draft.attach", "draft.save"])
     try await until { await onDisk(root).isEmpty }

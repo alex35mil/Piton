@@ -110,6 +110,21 @@ private struct ListInBar: View {
     }
 }
 
+/// What the filters' button opens in a window with one column, without the sheet around it.
+private struct FilterSheet: View {
+    let filter: SessionFilter
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
+        SessionFilterSheet(model: actions.sessionFilter)
+            .onAppear {
+                actions.sessionFilter.change { $0 = filter }
+                actions.sessionFilter.presentation = .sheet
+                actions.sessionFilter.toggleDialog()
+            }
+    }
+}
+
 /// The session list, and a session in each of its states.
 let sessionScreens: [Screen] = [
     list("list", "Sessions in every state, and the chats"),
@@ -119,6 +134,10 @@ let sessionScreens: [Screen] = [
     list("epics-compact", "Epics' chats with compact cards", data: Fixtures.compactEpics),
     list("stages-long-labels", "The longest status label on every card", data: Fixtures.longLabels.stages),
     list("epics-long-labels", "The longest status label on Epics' chats", data: Fixtures.longLabels.epics),
+    Screen("sessions/filter-sheet", "The filters, as their sheet has them", .phone(520), data: Fixtures.projects) {
+        stage in
+        FilterSheet(filter: SessionFilter([.stage(.ready), .stage(.blocked)])).inAppWindow(stage)
+    },
     Screen(
         "sessions/bar", "The list under the iPhone's navigation bar, to scroll", .phone(), data: Fixtures.projects
     ) { ListInBar(store: $0.store).inAppWindow($0) },

@@ -37,7 +37,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     (`PreviewSize`), a preview's comments in groups seen from the shown page, with the pick the agent waits for (`PreviewComments`), and
     whether they're beside the page or below it (`PreviewCommentsPlace`).
   - `Suggestions/`: what a prompt box offers to complete what's typed: the rows and their selection (`SuggestionList`), and when the
-    text before the caret asks for commands (`CommandQuery`) or for files and sessions, ranked together (`ReferenceQuery`). PitonUI's `Session/PromptSuggestions` is the box's side: loading, ranking, keys,
+    text before the caret asks for commands (`CommandQuery`) or for files and sessions, ranked together (`ReferenceQuery`), and each place's last commands with the load underway (`CommandLists`). PitonUI's `Session/PromptSuggestions` is the box's side: loading, ranking, keys,
     choosing; its look is the `PitonSuggestions` component.
   - `Notifications/`: whether the user is looking at a session (`Presence`), and what a response to a notification does
     (`NotificationReply`), and the rest of a device's side on every platform (`DeviceNotifications`: permission,

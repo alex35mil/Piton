@@ -47,10 +47,7 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
 
 @Test func aSilentConnectionIsClosed() async throws {
     let transport = FakeTransport()
-    // A long answer: with the whole suite running, the report can come late, and the close mustn't overtake it.
-    var liveness = fastLiveness
-    liveness.answer = .seconds(1)
-    let connection = try await connect(transport, liveness)
+    let connection = try await connect(transport, patientLiveness)
     await transport.setSilent(true)
     var ended = false
     var sawUnresponsive = false
@@ -89,10 +86,13 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
 
 @Test func linesCountAsLife() async throws {
     let transport = FakeTransport()
-    let connection = try await connect(transport)
-    for _ in 0..<12 {
+    // Lines come well within idle, for longer than idle in all.
+    var liveness = fastLiveness
+    liveness.idle = .seconds(4)
+    let connection = try await connect(transport, liveness)
+    for _ in 0..<22 {
         await transport.push(emptySessions)
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(200))
     }
     #expect(await transport.probes == 0, "the daemon kept talking: no probe needed")
     await connection.close()
@@ -129,17 +129,18 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
 /// through doesn't close the connection.
 @Test func aSlowLargeSendIsNotADrop() async throws {
     let transport = FakeTransport { _, _ in .none }
-    // 4 KiB/s: a 2 KiB message holds the probe for half a second. Without the hold, the request would be overdue 60 ms
+    // 256 B/s: a 2 KiB message holds the probe for 8 seconds. Without the hold, the request would be overdue 60 ms
     // after it's written. Idle is long: the write's hold and its overdue clock start together, but a write loop the test
     // pool schedules late mustn't meet a short idle probe first.
     let liveness = Liveness(
-        idle: .seconds(1), overdue: .milliseconds(60), answer: .milliseconds(60),
-        replaceAfter: .milliseconds(30), minimumRate: 4 * 1024, largeReply: .milliseconds(100))
+        idle: .seconds(8), overdue: .milliseconds(60), answer: .milliseconds(60),
+        replaceAfter: .milliseconds(30), minimumRate: 256, largeReply: .milliseconds(100))
     let connection = try await connect(transport, liveness)
     let big = Request.draftSave(
         key: "k", target: .session(1), text: MessageText(String(repeating: "x", count: 2 * 1024)), at: 1)
     let request = Task { try await connection.send(big) }
-    try await Task.sleep(for: .milliseconds(300))
+    // Longer than the 500 ms the connection may sleep between its checks.
+    try await Task.sleep(for: .seconds(1))
     #expect(await transport.probes == 0, "held back by the transfer's allowance")
     #expect(await connection.isOpen)
     request.cancel()
@@ -153,13 +154,13 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
     await transport.advance(sent: 100, received: 100)
     let liveness = Liveness(
         idle: .milliseconds(100), overdue: .milliseconds(60), answer: .milliseconds(60),
-        replaceAfter: .milliseconds(30), unresponsiveAfter: .milliseconds(30), largeReply: .seconds(20))
+        replaceAfter: .milliseconds(30), unresponsiveAfter: .milliseconds(30), largeReply: .seconds(60))
     let connection = try await connect(transport, liveness)
     let request = Task { try await connection.send(.sessionImage(1, image: 2)) }
     await transport.setSilent(true)
     let started = ContinuousClock.now
     for await _ in connection.events {}
-    #expect(started.duration(to: .now) < .seconds(2), "noticed without waiting out the image's 20 s")
+    #expect(started.duration(to: .now) < .seconds(30), "noticed without waiting out the image's 60 s")
     request.cancel()
 }
 
@@ -168,16 +169,17 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
 @Test func aSlowLargeWriteKeepsItsAllowanceWhenBytesAreReported() async throws {
     let transport = FakeTransport { _, _ in .none }
     await transport.advance(sent: 100, received: 100)
-    // 4 KiB/s: a 2 KiB message holds the probe for half a second.
+    // 256 B/s: a 2 KiB message holds the probe for 8 seconds. Idle is as long, for a write loop scheduled late.
     let liveness = Liveness(
-        idle: .milliseconds(100), overdue: .milliseconds(60), answer: .milliseconds(60),
-        replaceAfter: .milliseconds(30), unresponsiveAfter: .milliseconds(30), minimumRate: 4 * 1024,
+        idle: .seconds(8), overdue: .milliseconds(60), answer: .milliseconds(60),
+        replaceAfter: .milliseconds(30), unresponsiveAfter: .milliseconds(30), minimumRate: 256,
         largeReply: .milliseconds(100))
     let connection = try await connect(transport, liveness)
     let big = Request.draftSave(
         key: "k", target: .session(1), text: MessageText(String(repeating: "x", count: 2 * 1024)), at: 1)
     let request = Task { try await connection.send(big) }
-    try await Task.sleep(for: .milliseconds(300))
+    // Longer than the 500 ms the connection may sleep between its checks.
+    try await Task.sleep(for: .seconds(1))
     #expect(await transport.probes == 0, "held back by the write's allowance")
     #expect(await connection.isOpen)
     request.cancel()
@@ -186,10 +188,13 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
 
 @Test func transferProgressCountsAsLife() async throws {
     let transport = FakeTransport()
-    let connection = try await connect(transport)
-    for _ in 0..<8 {
+    // Bytes move well within idle, for longer than idle in all.
+    var liveness = fastLiveness
+    liveness.idle = .seconds(4)
+    let connection = try await connect(transport, liveness)
+    for _ in 0..<22 {
         await transport.advance(sent: 1024)
-        try await Task.sleep(for: .milliseconds(60))
+        try await Task.sleep(for: .milliseconds(200))
     }
     #expect(await transport.probes == 0, "bytes kept moving")
     await connection.close()

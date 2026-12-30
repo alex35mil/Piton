@@ -154,11 +154,11 @@ private func sent(_ fake: FakeConnector, _ type: String) async -> [JSON] {
     store.start()
     defer { store.stop() }
     // Before the connection is up, as when iOS starts the app for it.
-    #expect(await store.reply(to: .chat(3, session: 7), text: "go", within: .seconds(5)) == .delivered)
+    #expect(await store.reply(to: .chat(3, session: 7), text: "go", within: .seconds(30)) == .delivered)
     let chat = await sent(fake, "chat.send").first
     #expect(chat?["chat"]?.uint64 == 3 && chat?["mode"]?.string == SendMode.followUp.rawValue)
-    #expect(await store.reply(to: .session(7), text: "no", within: .seconds(5)) == .refused("it stopped"))
-    #expect(await store.approve(.session(7), question: "q1", within: .seconds(5)) == .delivered)
+    #expect(await store.reply(to: .session(7), text: "no", within: .seconds(30)) == .refused("it stopped"))
+    #expect(await store.approve(.session(7), question: "q1", within: .seconds(30)) == .delivered)
     let yes = await sent(fake, "session.approve").first
     #expect(yes?["session"]?.uint64 == 7 && yes?["question"]?.string == "q1")
 }

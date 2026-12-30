@@ -298,6 +298,13 @@ private struct PromptBoxContent: View {
         // Over the conversation's last lines, just above the box: it moves nothing.
         .overlay(alignment: .top) { noteLayer }
         .onChange(of: place) { _, place in suggestions.list(from: .init(store: store, place: place)) }
+        // A new session's commands can take the host seconds: asked for before a `/` is typed. A live session's pi has them.
+        .task(id: place) {
+            switch place {
+            case .target(.newSession): _ = try? await store.commands(for: place)
+            case .target(.session), .session, .chat: break
+            }
+        }
         // Another text from outside: what was typed of a command or a file may be gone.
         .onChange(of: draft.text) { suggestions.moved() }
         // Once it's over, the same note can show again.
