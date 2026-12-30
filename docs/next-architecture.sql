@@ -2,6 +2,8 @@
 PRAGMA application_id = 0x5049544F;   -- a database of this design, whatever its version
 
 -- Times are Unix milliseconds. IDs are the host's, never reused, and never a path or a provider's number.
+-- Work rows carry their project, and references to other work rows include it, so work can't cross projects by mistake.
+-- Items, sessions, and chats are never removed: deleting one empties it, and history keeps pointing at the row.
 
 -- ───────────── Where things are ─────────────
 CREATE TABLE host (
@@ -27,7 +29,13 @@ CREATE TABLE scopes (              -- one default scope until #1089 lets the use
   CHECK (parent IS NULL OR parent <> id),
   CHECK (key <> 'default' OR parent IS NULL)
 ) STRICT;
-CREATE TRIGGER scopes_no_cycle BEFORE UPDATE OF parent ON scopes WHEN NEW.parent IS NOT NULL
+CREATE TRIGGER scopes_no_cycle_added AFTER INSERT ON scopes WHEN NEW.parent IS NOT NULL
+BEGIN
+  SELECT RAISE (ABORT, 'a scope inside itself') WHERE EXISTS (
+    WITH RECURSIVE up (id) AS (SELECT NEW.parent UNION SELECT s.parent FROM scopes s JOIN up ON s.id = up.id WHERE s.parent IS NOT NULL)
+    SELECT 1 FROM up WHERE id = NEW.id);
+END;
+CREATE TRIGGER scopes_no_cycle_moved AFTER UPDATE OF parent ON scopes WHEN NEW.parent IS NOT NULL
 BEGIN
   SELECT RAISE (ABORT, 'a scope inside itself') WHERE EXISTS (
     WITH RECURSIVE up (id) AS (SELECT NEW.parent UNION SELECT s.parent FROM scopes s JOIN up ON s.id = up.id WHERE s.parent IS NOT NULL)
@@ -50,13 +58,19 @@ CREATE TABLE checkouts (           -- a folder with the project's code on one ma
   name TEXT NOT NULL,
   path TEXT,                                             -- none until it's created
   base TEXT,                                             -- a worker's base branch
-  attempt INTEGER REFERENCES attempts (id),              -- the work a worker is for
+  item INTEGER,                                          -- the work a worker is for
+  attempt INTEGER,
   state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
   created_at INTEGER NOT NULL,
   deleted_at INTEGER,
+  UNIQUE (id, project),
+  FOREIGN KEY (item, project) REFERENCES items (id, project),
+  FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
+  CHECK ((item IS NULL) = (attempt IS NULL)),
   CHECK ((project IS NULL) = (kind = 'assistant')),
   CHECK (kind = 'worker' OR (attempt IS NULL AND base IS NULL)),
-  CHECK ((state = 'planned') = (path IS NULL)),
+  CHECK (state <> 'planned' OR path IS NULL),
+  CHECK (state NOT IN ('present', 'deleting') OR path IS NOT NULL),
   CHECK ((state = 'deleted') = (deleted_at IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX checkout_paths ON checkouts (machine, path) WHERE state IN ('present', 'deleting');
@@ -78,27 +92,32 @@ CREATE TABLE items (
   work TEXT CHECK (work IN ('feature', 'bugfix', 'refactor', 'chore', 'research', 'audit')),
   title TEXT NOT NULL,
   text TEXT NOT NULL DEFAULT '',                         -- the request; the tracker's description
-  state TEXT NOT NULL CHECK (state IN ('inbox', 'backlog', 'todo', 'active', 'done', 'canceled')),
+  state TEXT NOT NULL CHECK (state IN ('backlog', 'todo', 'active', 'done', 'canceled')),
   priority INTEGER CHECK (priority BETWEEN 1 AND 4),     -- 1 is the most urgent
-  rank TEXT NOT NULL,                                    -- the user's order; never synced
-  parent INTEGER REFERENCES items (id),
-  parent_remote INTEGER REFERENCES remote_items (id) ON DELETE SET NULL,   -- its parent is an issue Piton only knows about
+  rank TEXT NOT NULL,                                    -- the user's own order; never synced
+  parent INTEGER,
+  parent_remote INTEGER REFERENCES remote_items (id),    -- its parent is an issue Piton only knows about
   sharing TEXT NOT NULL CHECK (sharing IN ('private', 'shared')),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   closed_at INTEGER,
+  deleted_at INTEGER,                                    -- emptied; only its number, state, and history are left
   UNIQUE (project, number),
+  UNIQUE (id, project),
+  FOREIGN KEY (parent, project) REFERENCES items (id, project),
   CHECK (parent IS NULL OR parent <> id),
   CHECK (parent IS NULL OR parent_remote IS NULL),
   CHECK (kind = 'task' OR work IS NULL),
-  CHECK ((state IN ('done', 'canceled')) = (closed_at IS NOT NULL))
+  CHECK ((state IN ('done', 'canceled')) = (closed_at IS NOT NULL)),
+  CHECK (deleted_at IS NULL OR (title = '' AND text = '' AND closed_at IS NOT NULL AND parent IS NULL AND parent_remote IS NULL))
 ) STRICT;
-CREATE INDEX items_board ON items (project, state, rank);
+CREATE INDEX items_board ON items (project, state, rank) WHERE deleted_at IS NULL;
 CREATE INDEX items_parent ON items (parent);
 
 CREATE TABLE attempts (            -- one line of work on an item: its branch, checkouts, sessions, deliveries
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  item INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+  item INTEGER NOT NULL,
+  project INTEGER NOT NULL,
   number INTEGER NOT NULL,
   stage TEXT NOT NULL CHECK (stage IN ('planning', 'implementing', 'ready', 'kept', 'dropped')),
   branch TEXT,                                           -- the working branch, or an Epic's umbrella
@@ -110,9 +129,26 @@ CREATE TABLE attempts (            -- one line of work on an item: its branch, c
   started_at INTEGER NOT NULL,
   ended_at INTEGER,
   UNIQUE (item, number),
+  UNIQUE (id, item),
+  UNIQUE (id, project),
+  FOREIGN KEY (item, project) REFERENCES items (id, project),
   CHECK ((stage IN ('kept', 'dropped')) = (ended_at IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX one_kept ON attempts (item) WHERE stage = 'kept';
+CREATE UNIQUE INDEX one_live_branch ON attempts (project, branch) WHERE ended_at IS NULL AND branch IS NOT NULL;
+-- An item with subtasks is worked on in one attempt at a time, so its subtasks never belong to only one of several.
+CREATE TRIGGER attempts_one_with_subtasks BEFORE INSERT ON attempts
+WHEN EXISTS (SELECT 1 FROM attempts WHERE item = NEW.item AND ended_at IS NULL) AND EXISTS (SELECT 1 FROM items WHERE parent = NEW.item)
+BEGIN SELECT RAISE (ABORT, 'several attempts at an item with subtasks'); END;
+CREATE TRIGGER attempts_one_with_subtasks_reopened BEFORE UPDATE ON attempts
+WHEN NEW.ended_at IS NULL AND EXISTS (SELECT 1 FROM attempts WHERE item = NEW.item AND ended_at IS NULL AND id <> NEW.id) AND EXISTS (SELECT 1 FROM items WHERE parent = NEW.item)
+BEGIN SELECT RAISE (ABORT, 'several attempts at an item with subtasks'); END;
+CREATE TRIGGER subtasks_one_attempt_added BEFORE INSERT ON items
+WHEN (SELECT count(*) FROM attempts WHERE item = NEW.parent AND ended_at IS NULL) > 1
+BEGIN SELECT RAISE (ABORT, 'several attempts at an item with subtasks'); END;
+CREATE TRIGGER subtasks_one_attempt_moved BEFORE UPDATE OF parent ON items
+WHEN (SELECT count(*) FROM attempts WHERE item = NEW.parent AND ended_at IS NULL) > 1
+BEGIN SELECT RAISE (ABORT, 'several attempts at an item with subtasks'); END;
 
 CREATE TABLE merges (              -- what landed in a branch, and when; the record a release is made from
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -120,44 +156,60 @@ CREATE TABLE merges (              -- what landed in a branch, and when; the rec
   target TEXT NOT NULL,
   commit_id TEXT,                                        -- none only for merges from before Piton kept it
   how TEXT NOT NULL CHECK (how IN ('pull_request', 'local')),
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  UNIQUE (id, project)
 ) STRICT;
 
 CREATE TABLE deliveries (          -- one branch on its way into another: a whole Task, or one part of it
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  attempt INTEGER NOT NULL REFERENCES attempts (id) ON DELETE CASCADE,
+  attempt INTEGER NOT NULL,
+  project INTEGER NOT NULL,
   position INTEGER NOT NULL,
   title TEXT,                                            -- a part's title
   branch TEXT NOT NULL,
   target TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('open', 'merged', 'dropped')),
-  merge INTEGER REFERENCES merges (id),
+  state TEXT NOT NULL CHECK (state IN ('open', 'submitted', 'merged', 'dropped')),
+  merge INTEGER,
   UNIQUE (attempt, position),
+  UNIQUE (id, attempt),
+  UNIQUE (id, project),
+  FOREIGN KEY (attempt, project) REFERENCES attempts (id, project),
+  FOREIGN KEY (merge, project) REFERENCES merges (id, project),
   CHECK ((state = 'merged') = (merge IS NOT NULL))
 ) STRICT;
 
-CREATE TABLE pull_requests (       -- the forge's copy of a delivery, or someone else's to review
+CREATE TABLE pull_requests (       -- the forge's copy of a delivery, someone else's to review, or one waiting in the inbox
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project INTEGER NOT NULL REFERENCES projects (id),
   repository TEXT NOT NULL,                              -- github:owner/name
   number INTEGER NOT NULL,
   url TEXT NOT NULL,
-  delivery INTEGER REFERENCES deliveries (id) ON DELETE CASCADE,
-  review INTEGER REFERENCES items (id) ON DELETE CASCADE,
+  title TEXT,
+  delivery INTEGER,
+  review INTEGER,
+  inbox TEXT CHECK (inbox IN ('waiting', 'declined')),
   state TEXT CHECK (state IN ('open', 'merged', 'closed')),
   checks TEXT,
   read_at INTEGER,
   UNIQUE (repository, number),
-  CHECK ((delivery IS NULL) <> (review IS NULL))
+  FOREIGN KEY (delivery, project) REFERENCES deliveries (id, project),
+  FOREIGN KEY (review, project) REFERENCES items (id, project),
+  CHECK ((delivery IS NOT NULL) + (review IS NOT NULL) + (inbox IS NOT NULL) = 1)
 ) STRICT;
 
 CREATE TABLE documents (           -- plan, notes, result, …: the host's record; files in a checkout are working copies
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  item INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
-  attempt INTEGER REFERENCES attempts (id) ON DELETE CASCADE,
-  delivery INTEGER REFERENCES deliveries (id) ON DELETE CASCADE,   -- a part's own result
+  item INTEGER NOT NULL,
+  project INTEGER NOT NULL,
+  attempt INTEGER,
+  delivery INTEGER,                                      -- a part's own result
   kind TEXT NOT NULL CHECK (kind IN ('plan', 'notes', 'pending', 'result', 'report', 'design', 'other')),
   name TEXT NOT NULL,                                    -- the file's name
-  published_as TEXT,                                     -- the tracker comment that carries it
+  UNIQUE (id, item),
+  UNIQUE (id, project),
+  FOREIGN KEY (item, project) REFERENCES items (id, project),
+  FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
+  FOREIGN KEY (delivery, attempt) REFERENCES deliveries (id, attempt),
   CHECK (delivery IS NULL OR attempt IS NOT NULL)
 ) STRICT;
 CREATE UNIQUE INDEX document_names ON documents (item, ifnull(attempt, 0), ifnull(delivery, 0), name);
@@ -166,32 +218,61 @@ CREATE TABLE document_revisions (
   number INTEGER NOT NULL,
   text TEXT NOT NULL,
   by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'piton')),
-  session INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
+  session INTEGER REFERENCES sessions (id),
   at INTEGER NOT NULL,
   PRIMARY KEY (document, number)
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE working_copies (      -- the revision a checkout's file was written from or last saved as
+  checkout INTEGER NOT NULL,
+  document INTEGER NOT NULL,
+  project INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  PRIMARY KEY (checkout, document),
+  FOREIGN KEY (checkout, project) REFERENCES checkouts (id, project),
+  FOREIGN KEY (document, project) REFERENCES documents (id, project) ON DELETE CASCADE,
+  FOREIGN KEY (document, revision) REFERENCES document_revisions (document, number) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE TABLE document_conflicts (  -- the app and an agent changed the same lines; `ours` is what the document shows meanwhile
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  document INTEGER NOT NULL,
+  project INTEGER NOT NULL,
+  base INTEGER NOT NULL,                                 -- the revision both started from
+  ours INTEGER NOT NULL,
+  theirs TEXT NOT NULL,                                  -- the other version, not a revision until it's chosen
+  checkout INTEGER,                                      -- where the other version was written; none: in an app
+  found_at INTEGER NOT NULL,
+  settled_at INTEGER,
+  FOREIGN KEY (checkout, project) REFERENCES checkouts (id, project),
+  FOREIGN KEY (document, project) REFERENCES documents (id, project) ON DELETE CASCADE,
+  FOREIGN KEY (document, base) REFERENCES document_revisions (document, number) ON DELETE CASCADE,
+  FOREIGN KEY (document, ours) REFERENCES document_revisions (document, number) ON DELETE CASCADE,
+  CHECK (ours > base)
+) STRICT;
+CREATE UNIQUE INDEX one_open_document_conflict ON document_conflicts (document, ifnull(checkout, 0)) WHERE settled_at IS NULL;
+
 CREATE TABLE review_rounds (       -- one review of an attempt, by one or more reviewers
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  attempt INTEGER NOT NULL REFERENCES attempts (id) ON DELETE CASCADE,
-  delivery INTEGER REFERENCES deliveries (id) ON DELETE CASCADE,   -- a part's own rounds
+  attempt INTEGER NOT NULL REFERENCES attempts (id),
+  delivery INTEGER,                                      -- a part's own rounds
   phase TEXT NOT NULL,
   number INTEGER NOT NULL,
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  FOREIGN KEY (delivery, attempt) REFERENCES deliveries (id, attempt)
 ) STRICT;
 CREATE UNIQUE INDEX review_round_numbers ON review_rounds (attempt, ifnull(delivery, 0), phase, number);
 CREATE TABLE review_reports (      -- a reviewer in a round, from the round's start, and what it found
   round INTEGER NOT NULL REFERENCES review_rounds (id) ON DELETE CASCADE,
   position INTEGER NOT NULL,                             -- the reviewer's place in the user's list
-  reviewer TEXT NOT NULL,                                -- its model, as shown; stays once the subagent is gone
-  subagent INTEGER UNIQUE REFERENCES subagents (id) ON DELETE SET NULL,
+  reviewer TEXT NOT NULL,                                -- its model, as shown
+  subagent INTEGER UNIQUE REFERENCES subagents (id),     -- none: a review from before Piton kept them
   report TEXT,                                           -- its findings and signoff, JSON; none while it runs, or when it failed
   PRIMARY KEY (round, position)
 ) STRICT;
 
 CREATE TABLE comments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  item INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+  item INTEGER NOT NULL REFERENCES items (id),
   author TEXT NOT NULL CHECK (author IN ('user', 'agent', 'person')),
   person TEXT,                                           -- a person's name on the tracker
   text TEXT NOT NULL,
@@ -199,6 +280,7 @@ CREATE TABLE comments (
   created_at INTEGER NOT NULL,
   edited_at INTEGER,
   deleted_at INTEGER,
+  UNIQUE (id, item),
   CHECK ((author = 'person') = (person IS NOT NULL))
 ) STRICT;
 CREATE INDEX comments_item ON comments (item, created_at);
@@ -207,98 +289,158 @@ CREATE TABLE label_groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
   key TEXT NOT NULL,
-  many INTEGER NOT NULL CHECK (many IN (0, 1)),
-  UNIQUE (project, key)
+  many INTEGER NOT NULL CHECK (many IN (0, 1)),          -- 0: an item has at most one of its labels
+  UNIQUE (project, key),
+  UNIQUE (id, project)
 ) STRICT;
 CREATE TABLE labels (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
-  label_group INTEGER REFERENCES label_groups (id) ON DELETE SET NULL,
+  label_group INTEGER,
   name TEXT NOT NULL,
   color TEXT,
-  UNIQUE (project, name)
+  UNIQUE (project, name),
+  UNIQUE (id, project),
+  FOREIGN KEY (label_group, project) REFERENCES label_groups (id, project)
 ) STRICT;
 CREATE TABLE item_labels (
-  item INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
-  label INTEGER NOT NULL REFERENCES labels (id) ON DELETE CASCADE,
-  PRIMARY KEY (item, label)
+  item INTEGER NOT NULL,
+  label INTEGER NOT NULL,
+  project INTEGER NOT NULL,
+  PRIMARY KEY (item, label),
+  FOREIGN KEY (item, project) REFERENCES items (id, project),
+  FOREIGN KEY (label, project) REFERENCES labels (id, project) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
+CREATE TRIGGER one_label_of_a_group BEFORE INSERT ON item_labels
+WHEN EXISTS (SELECT 1 FROM labels n JOIN label_groups g ON g.id = n.label_group AND g.many = 0
+  JOIN labels o ON o.label_group = g.id JOIN item_labels x ON x.label = o.id AND x.item = NEW.item WHERE n.id = NEW.label AND o.id <> n.id)
+BEGIN SELECT RAISE (ABORT, 'a second label of a group that allows one'); END;
+CREATE TRIGGER item_labels_fixed BEFORE UPDATE ON item_labels
+BEGIN SELECT RAISE (ABORT, 'a label is added or removed, never changed into another'); END;
+CREATE TRIGGER one_label_after_moving AFTER UPDATE OF label_group ON labels WHEN EXISTS (
+  SELECT 1 FROM item_labels x JOIN labels l ON l.id = x.label JOIN label_groups g ON g.id = l.label_group AND g.many = 0 WHERE g.id = NEW.label_group GROUP BY x.item HAVING count(*) > 1)
+BEGIN SELECT RAISE (ABORT, 'a second label of a group that allows one'); END;
+CREATE TRIGGER one_label_after_limiting AFTER UPDATE OF many ON label_groups WHEN NEW.many = 0 AND EXISTS (
+  SELECT 1 FROM item_labels x JOIN labels l ON l.id = x.label WHERE l.label_group = NEW.id GROUP BY x.item HAVING count(*) > 1)
+BEGIN SELECT RAISE (ABORT, 'a second label of a group that allows one'); END;
 
 -- ───────────── Trackers ─────────────
 CREATE TABLE trackers (            -- a project's connection to one tracker; a project that switches keeps the old row
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id),
   provider TEXT NOT NULL CHECK (provider IN ('github', 'linear')),
-  place TEXT NOT NULL,                                   -- github:owner/name, or linear:<team id>
+  place TEXT NOT NULL,                                   -- github:owner/name, or linear:<team id>; projects may share one
   brings_in TEXT NOT NULL CHECK (brings_in IN ('everything', 'mine', 'picked')),
   shares_new INTEGER NOT NULL CHECK (shares_new IN (0, 1)),
   background INTEGER NOT NULL DEFAULT 1 CHECK (background IN (0, 1)),
   seen TEXT NOT NULL DEFAULT '{}',                       -- where the last check stopped (times, ETags); the provider's own shape
   checked_at INTEGER,
   connected_at INTEGER NOT NULL,
-  disconnected_at INTEGER
+  disconnected_at INTEGER,
+  UNIQUE (project, provider, place),                     -- connecting the same place again uses the row it had
+  UNIQUE (id, project)
 ) STRICT;
 CREATE UNIQUE INDEX one_tracker ON trackers (project) WHERE disconnected_at IS NULL;
 
-CREATE TABLE remote_items (        -- an issue on a tracker: an item's other copy, or one Piton only knows about
+CREATE TABLE remote_items (        -- an issue or a Linear Project: an item's other copy, or one Piton only knows about
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tracker INTEGER NOT NULL REFERENCES trackers (id),
-  item INTEGER REFERENCES items (id) ON DELETE SET NULL, -- none: only known about
-  parent INTEGER REFERENCES items (id) ON DELETE SET NULL,   -- someone else's Task under the user's item
+  tracker INTEGER NOT NULL,
+  project INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('issue', 'project')),
+  item INTEGER,                                          -- none: only known about
+  inbox TEXT CHECK (inbox IN ('waiting', 'declined')),   -- someone else's, for the user to accept; nothing is sent either way
+  parent INTEGER,                                        -- someone else's Task under the user's item
   token TEXT NOT NULL UNIQUE,                            -- Piton's own ID for it, sent with its creation
+  creation TEXT CHECK (creation IN ('sending', 'unsure')),   -- asked for and not confirmed; an unsure one is never repeated by itself
   remote_id TEXT,                                        -- none until its creation is confirmed
-  reference TEXT,                                        -- #12, ENG-12
+  reference TEXT,                                        -- #12, ENG-12; a Linear Project has its name
   url TEXT,
   title TEXT NOT NULL,
-  status TEXT,
+  status TEXT,                                           -- the tracker's own Status, also when Piton's state differs
   assignee TEXT,
   assigned_to_user INTEGER NOT NULL DEFAULT 0 CHECK (assigned_to_user IN (0, 1)),
   author TEXT,
-  agreed TEXT NOT NULL DEFAULT '{}',                     -- each field's value both sides last had, as the tracker returned it
+  agreed TEXT NOT NULL DEFAULT '{}',                     -- each field's value both sides last had, as a pair: Piton's, and as the tracker returned it
+  sending TEXT,                                          -- what a creation or a write is sending, kept until it's confirmed and checked
   edited TEXT NOT NULL DEFAULT '{}',                     -- when each field was last changed in Piton; decides which change is newer
   remote_changed_at TEXT,
   gone_at INTEGER,                                       -- deleted there, or no longer readable
+  retired_at INTEGER,                                    -- replaced by another copy, or its tracker was disconnected
   push_after INTEGER,                                    -- when to send what differs; none: nothing to send
   push_failures INTEGER NOT NULL DEFAULT 0,
   push_error TEXT,
   UNIQUE (tracker, remote_id),
+  UNIQUE (id, item),
+  UNIQUE (id, project),
+  FOREIGN KEY (tracker, project) REFERENCES trackers (id, project),
+  FOREIGN KEY (item, project) REFERENCES items (id, project),
+  FOREIGN KEY (parent, project) REFERENCES items (id, project),
   CHECK ((remote_id IS NULL) = (reference IS NULL)),
   CHECK (remote_id IS NOT NULL OR item IS NOT NULL),
-  CHECK (item IS NULL OR parent IS NULL)                 -- an item's own parent is on the item
+  CHECK (remote_id IS NULL OR creation IS NULL),
+  CHECK (item IS NULL OR (parent IS NULL AND inbox IS NULL))
 ) STRICT;
-CREATE UNIQUE INDEX one_copy ON remote_items (tracker, item) WHERE item IS NOT NULL;
+CREATE UNIQUE INDEX one_copy ON remote_items (item) WHERE item IS NOT NULL AND retired_at IS NULL;
+CREATE UNIQUE INDEX one_owner ON remote_items (remote_id) WHERE item IS NOT NULL;   -- an issue is one item, when projects share a place and while a tracker is disconnected too
 CREATE INDEX remote_items_push ON remote_items (push_after) WHERE push_after IS NOT NULL;
 CREATE INDEX remote_items_reference ON remote_items (reference);
 
 CREATE TABLE remote_comments (
-  comment INTEGER NOT NULL REFERENCES comments (id) ON DELETE CASCADE,
-  remote_item INTEGER NOT NULL REFERENCES remote_items (id) ON DELETE CASCADE,
+  comment INTEGER NOT NULL,
+  remote_item INTEGER NOT NULL,
+  item INTEGER NOT NULL,
   token TEXT NOT NULL UNIQUE,
+  creation TEXT CHECK (creation IN ('sending', 'unsure')),
   remote_id TEXT,
   agreed TEXT NOT NULL DEFAULT '{}',                     -- its text both sides last had, as a pair
+  sending TEXT,
   PRIMARY KEY (comment, remote_item),
-  UNIQUE (remote_item, remote_id)
+  UNIQUE (remote_item, remote_id),
+  FOREIGN KEY (comment, item) REFERENCES comments (id, item),
+  FOREIGN KEY (remote_item, item) REFERENCES remote_items (id, item),
+  CHECK (remote_id IS NULL OR creation IS NULL)
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE sync_conflicts (      -- the same text changed on both sides, with lines that clash
+CREATE TABLE published_documents ( -- a plan or result as the tracker shows it: GitHub's comment, Linear's document
+  document INTEGER NOT NULL,
+  remote_item INTEGER NOT NULL,
+  item INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('comment', 'document')),
+  token TEXT NOT NULL UNIQUE,
+  creation TEXT CHECK (creation IN ('sending', 'unsure')),
+  remote_id TEXT,
+  revision INTEGER,                                      -- the revision shown there
+  PRIMARY KEY (document, remote_item),
+  FOREIGN KEY (document, item) REFERENCES documents (id, item) ON DELETE CASCADE,
+  FOREIGN KEY (remote_item, item) REFERENCES remote_items (id, item),
+  CHECK (remote_id IS NULL OR creation IS NULL)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE sync_conflicts (      -- a change on both sides that Piton won't settle by itself
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  remote_item INTEGER NOT NULL REFERENCES remote_items (id) ON DELETE CASCADE,
-  comment INTEGER REFERENCES comments (id) ON DELETE CASCADE,   -- the clash is in this comment
-  field TEXT NOT NULL CHECK (field IN ('title', 'text')),
+  remote_item INTEGER NOT NULL,
+  project INTEGER NOT NULL,
+  comment INTEGER,                                       -- the clash is in this comment
+  field TEXT NOT NULL CHECK (field IN ('title', 'text', 'state', 'priority', 'parent', 'label')),
+  label_group INTEGER,                                   -- which group's label
   agreed TEXT NOT NULL,
   ours TEXT NOT NULL,
   theirs TEXT NOT NULL,
   found_at INTEGER NOT NULL,
   settled_at INTEGER,
-  CHECK (comment IS NULL OR field = 'text')
+  FOREIGN KEY (remote_item, project) REFERENCES remote_items (id, project),
+  FOREIGN KEY (label_group, project) REFERENCES label_groups (id, project),
+  FOREIGN KEY (comment, remote_item) REFERENCES remote_comments (comment, remote_item),
+  CHECK (comment IS NULL OR field = 'text'),
+  CHECK ((label_group IS NOT NULL) = (field = 'label'))
 ) STRICT;
-CREATE UNIQUE INDEX one_open_conflict ON sync_conflicts (remote_item, ifnull(comment, 0), field) WHERE settled_at IS NULL;
+CREATE UNIQUE INDEX one_open_conflict ON sync_conflicts (remote_item, ifnull(comment, 0), field, ifnull(label_group, 0)) WHERE settled_at IS NULL;
 
-CREATE TABLE blockers (            -- the item waits for another item, or for an issue Piton only knows about
+CREATE TABLE blockers (            -- the item waits for another item, of any project, or for an issue Piton only knows about
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  item INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
-  by_item INTEGER REFERENCES items (id) ON DELETE CASCADE,
-  by_remote INTEGER REFERENCES remote_items (id) ON DELETE CASCADE,
+  item INTEGER NOT NULL REFERENCES items (id),
+  by_item INTEGER REFERENCES items (id),
+  by_remote INTEGER REFERENCES remote_items (id),
   waived_at INTEGER,
   CHECK ((by_item IS NULL) <> (by_remote IS NULL)),
   CHECK (by_item IS NULL OR by_item <> item),
@@ -312,45 +454,57 @@ CREATE TABLE chats (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   about TEXT NOT NULL CHECK (about IN ('app', 'project', 'item')),
   project INTEGER REFERENCES projects (id),
-  item INTEGER REFERENCES items (id),
+  item INTEGER,
   created_at INTEGER NOT NULL,
-  started_by INTEGER REFERENCES chats (id) ON DELETE SET NULL,
+  started_by INTEGER REFERENCES chats (id),
   retired_at INTEGER,
+  deleted_at INTEGER,
   gates TEXT, models TEXT, child_events TEXT,
+  FOREIGN KEY (item, project) REFERENCES items (id, project),
   CHECK ((about = 'app') = (project IS NULL)),
   CHECK ((about = 'item') = (item IS NOT NULL))
 ) STRICT;
-CREATE UNIQUE INDEX chat_app ON chats (about) WHERE about = 'app';
-CREATE UNIQUE INDEX chat_project ON chats (project) WHERE about = 'project';
-CREATE UNIQUE INDEX chat_item ON chats (item) WHERE about = 'item';
+CREATE UNIQUE INDEX chat_app ON chats (about) WHERE about = 'app' AND deleted_at IS NULL;
+CREATE UNIQUE INDEX chat_project ON chats (project) WHERE about = 'project' AND deleted_at IS NULL;
+CREATE UNIQUE INDEX chat_item ON chats (item) WHERE about = 'item' AND deleted_at IS NULL;
 
 CREATE TABLE sessions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,                  -- today's keys carry over
   project INTEGER REFERENCES projects (id),              -- none: the Assistant's
   checkout INTEGER NOT NULL REFERENCES checkouts (id),   -- and through it, the machine
-  chat INTEGER REFERENCES chats (id) ON DELETE SET NULL, -- the chat it runs
-  item INTEGER REFERENCES items (id) ON DELETE SET NULL, -- the work it's on now
-  attempt INTEGER REFERENCES attempts (id) ON DELETE SET NULL,
+  chat INTEGER REFERENCES chats (id),                    -- the chat it runs
+  item INTEGER,                                          -- the work it's on now
+  attempt INTEGER,
   title TEXT,
   runtime TEXT NOT NULL CHECK (runtime IN ('sandbox', 'host')),
   state TEXT NOT NULL CHECK (state IN ('creating', 'live', 'failed', 'stopped')),
   state_detail TEXT NOT NULL DEFAULT '{}',               -- the state's own facts: the step, the error
   started_by TEXT NOT NULL CHECK (started_by IN ('user', 'chat', 'session')),
-  started_by_chat INTEGER REFERENCES chats (id) ON DELETE SET NULL,
-  started_by_session INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
+  started_by_chat INTEGER REFERENCES chats (id),
+  started_by_session INTEGER REFERENCES sessions (id),
   model TEXT, gates TEXT NOT NULL,
   reviewers TEXT NOT NULL,                               -- the reviewers its reviews use, in order, JSON
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   message_at INTEGER,
-  CHECK (attempt IS NULL OR item IS NOT NULL)
+  deleted_at INTEGER,                                    -- its title, drafts, and conversations are gone
+  UNIQUE (id, project),
+  FOREIGN KEY (checkout, project) REFERENCES checkouts (id, project),
+  FOREIGN KEY (item, project) REFERENCES items (id, project),
+  FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
+  CHECK (attempt IS NULL OR item IS NOT NULL),
+  CHECK (item IS NULL OR project IS NOT NULL),
+  CHECK (deleted_at IS NULL OR (title IS NULL AND state = 'stopped'))
 ) STRICT;
 CREATE INDEX sessions_item ON sessions (item);
 CREATE INDEX sessions_checkout ON sessions (checkout);
+CREATE TRIGGER session_with_no_project BEFORE INSERT ON sessions
+WHEN NEW.project IS NULL AND (SELECT project FROM checkouts WHERE id = NEW.checkout) IS NOT NULL
+BEGIN SELECT RAISE (ABORT, 'a session with no project in a project''s checkout'); END;
 
 CREATE TABLE subagents (           -- an agent that works for one session, where that session runs, and reports back to it
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  session INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+  session INTEGER NOT NULL REFERENCES sessions (id),
   kind TEXT NOT NULL,                                    -- what it's for: review, and whatever comes later
   name TEXT,
   provider TEXT NOT NULL, model TEXT NOT NULL, thinking TEXT,
@@ -361,11 +515,11 @@ CREATE TABLE subagents (           -- an agent that works for one session, where
 ) STRICT;
 CREATE INDEX subagents_session ON subagents (session);
 
-CREATE TABLE conversations (       -- one pi file; a chat has a chain of them
+CREATE TABLE conversations (       -- one pi file; a chat has a chain of them; deleted with its session, chat, or subagent
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  session INTEGER REFERENCES sessions (id) ON DELETE CASCADE,
-  chat INTEGER REFERENCES chats (id) ON DELETE CASCADE,
-  subagent INTEGER REFERENCES subagents (id) ON DELETE CASCADE,   -- a subagent's own, when it's kept
+  session INTEGER REFERENCES sessions (id),
+  chat INTEGER REFERENCES chats (id),
+  subagent INTEGER REFERENCES subagents (id),            -- a subagent's own, when it's kept
   position INTEGER NOT NULL,                             -- in the chat, else in the session
   machine INTEGER NOT NULL REFERENCES machines (id),     -- where pi writes it
   path TEXT NOT NULL,                                    -- there
@@ -381,45 +535,53 @@ CREATE INDEX conversations_session ON conversations (session);
 CREATE INDEX conversations_chat ON conversations (chat, position);
 
 CREATE TABLE session_items (       -- the items a session took up, in order
-  session INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+  session INTEGER NOT NULL,
+  project INTEGER NOT NULL,
   position INTEGER NOT NULL,
-  item INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+  item INTEGER NOT NULL,
   at INTEGER NOT NULL,
-  PRIMARY KEY (session, position)
+  PRIMARY KEY (session, position),
+  FOREIGN KEY (session, project) REFERENCES sessions (id, project),
+  FOREIGN KEY (item, project) REFERENCES items (id, project)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE drafts (
   key TEXT PRIMARY KEY,
   text TEXT NOT NULL, images TEXT NOT NULL DEFAULT '[]', target TEXT NOT NULL,
-  session INTEGER UNIQUE REFERENCES sessions (id) ON DELETE CASCADE,
+  session INTEGER UNIQUE REFERENCES sessions (id),
   updated_at INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  to_chat INTEGER REFERENCES chats (id) ON DELETE CASCADE,
-  to_session INTEGER REFERENCES sessions (id) ON DELETE CASCADE,
+  to_chat INTEGER REFERENCES chats (id),
+  to_session INTEGER REFERENCES sessions (id),
   sender TEXT NOT NULL, sender_name TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
   sent_at INTEGER NOT NULL, delivery TEXT NOT NULL,
   CHECK ((to_chat IS NULL) <> (to_session IS NULL))
 ) STRICT;
 
 CREATE TABLE merge_queue (         -- who ships into a branch next
-  project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+  project INTEGER NOT NULL,
   target TEXT NOT NULL,
   position INTEGER NOT NULL,
-  delivery INTEGER NOT NULL UNIQUE REFERENCES deliveries (id) ON DELETE CASCADE,
+  delivery INTEGER NOT NULL UNIQUE,
   state TEXT NOT NULL,
-  PRIMARY KEY (project, target, position)
+  PRIMARY KEY (project, target, position),
+  FOREIGN KEY (delivery, project) REFERENCES deliveries (id, project)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE previews (            -- mockups and, later, walkthroughs: the work's, or a session's with no work
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  item INTEGER REFERENCES items (id) ON DELETE CASCADE,
-  session INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
-  title TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, changes INTEGER NOT NULL DEFAULT 0
+  project INTEGER REFERENCES projects (id),
+  item INTEGER,
+  session INTEGER NOT NULL REFERENCES sessions (id),
+  title TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, changes INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (session, title),
+  FOREIGN KEY (item, project) REFERENCES items (id, project),
+  FOREIGN KEY (session, project) REFERENCES sessions (id, project),
+  CHECK (item IS NULL OR project IS NOT NULL)
 ) STRICT;
-CREATE UNIQUE INDEX preview_titles ON previews (session, title);
 CREATE TABLE preview_revisions (
   preview INTEGER NOT NULL REFERENCES previews (id) ON DELETE CASCADE,
   number INTEGER NOT NULL, at INTEGER NOT NULL, variants TEXT NOT NULL, folder TEXT NOT NULL,
@@ -433,45 +595,45 @@ CREATE TABLE preview_comments (
   PRIMARY KEY (preview, number), UNIQUE (preview, key)
 ) STRICT;
 
--- ───────────── History ─────────────
+-- ───────────── History: only added to ─────────────
 CREATE TABLE runs (                -- what a run used; one row for each model in it
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  session INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
-  item INTEGER REFERENCES items (id) ON DELETE SET NULL,
-  attempt INTEGER REFERENCES attempts (id) ON DELETE SET NULL,
+  session INTEGER REFERENCES sessions (id),
+  item INTEGER REFERENCES items (id),
+  attempt INTEGER,
   stage TEXT,
   machine INTEGER NOT NULL REFERENCES machines (id),
   account TEXT,                                          -- the login's name, so it reads the same once the account is gone
-  subagent INTEGER REFERENCES subagents (id) ON DELETE SET NULL,
-  subagent_kind TEXT,                                    -- none: the session's main agent
+  subagent INTEGER REFERENCES subagents (id),            -- none: the session's main agent
   provider TEXT NOT NULL, model TEXT NOT NULL, thinking TEXT,
   started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
   cost REAL,                                             -- US dollars, as pi reports it; none: unknown
-  CHECK (subagent IS NULL OR subagent_kind IS NOT NULL)
+  FOREIGN KEY (attempt, item) REFERENCES attempts (id, item)
 ) STRICT;
 CREATE INDEX runs_item ON runs (item);
 CREATE TABLE stage_changes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  item INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
-  attempt INTEGER REFERENCES attempts (id) ON DELETE CASCADE,
+  item INTEGER NOT NULL REFERENCES items (id),
+  attempt INTEGER,
   was TEXT, became TEXT NOT NULL,
   by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'tracker', 'piton')),
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  FOREIGN KEY (attempt, item) REFERENCES attempts (id, item)
 ) STRICT;
 CREATE INDEX stage_changes_item ON stage_changes (item, at);
 
 -- ───────────── The daemon's own state, as today with real references ─────────────
 CREATE TABLE devices (id TEXT PRIMARY KEY, address TEXT NOT NULL, registered_at INTEGER NOT NULL) STRICT;
-CREATE TABLE unread_sessions (session INTEGER PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT;
-CREATE TABLE session_flags (session INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE, by TEXT NOT NULL CHECK (by IN ('user', 'agent')), kind TEXT NOT NULL, note TEXT, at INTEGER NOT NULL, PRIMARY KEY (session, by)) STRICT;
-CREATE TABLE failed_starts (session INTEGER PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE, start TEXT NOT NULL) STRICT;
+CREATE TABLE unread_sessions (session INTEGER PRIMARY KEY REFERENCES sessions (id), at INTEGER NOT NULL) STRICT;
+CREATE TABLE session_flags (session INTEGER NOT NULL REFERENCES sessions (id), by TEXT NOT NULL CHECK (by IN ('user', 'agent')), kind TEXT NOT NULL, note TEXT, at INTEGER NOT NULL, PRIMARY KEY (session, by)) STRICT;
+CREATE TABLE failed_starts (session INTEGER PRIMARY KEY REFERENCES sessions (id), start TEXT NOT NULL) STRICT;
 CREATE TABLE checkout_deletions (checkout INTEGER PRIMARY KEY REFERENCES checkouts (id), aside TEXT NOT NULL UNIQUE, deletion TEXT NOT NULL) STRICT;
 CREATE TABLE surviving_processes (machine INTEGER NOT NULL REFERENCES machines (id), pid INTEGER NOT NULL, started INTEGER NOT NULL, session INTEGER NOT NULL, name TEXT NOT NULL, command TEXT, PRIMARY KEY (machine, pid, started)) STRICT;
 CREATE TABLE app_runs (id TEXT PRIMARY KEY, checkout INTEGER NOT NULL REFERENCES checkouts (id), spec TEXT NOT NULL, processes TEXT NOT NULL) STRICT;
 CREATE TABLE app_run_host_answers (project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE, name TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY (project, name)) STRICT;
 
--- Added by #1089 (accounts, scopes): migrations over the first schema.
+-- Added by #1089 (scopes and accounts), as migrations over the first schema.
 ALTER TABLE scopes ADD COLUMN uses_default_logins INTEGER NOT NULL DEFAULT 0 CHECK (uses_default_logins IN (0, 1));
 ALTER TABLE scopes ADD COLUMN removed_at INTEGER;
 
@@ -492,7 +654,8 @@ ALTER TABLE machines ADD COLUMN key TEXT;                -- the runner's public 
 ALTER TABLE machines ADD COLUMN version TEXT;
 ALTER TABLE machines ADD COLUMN seen_at INTEGER;
 ALTER TABLE projects ADD COLUMN runs_on INTEGER REFERENCES machines (id);     -- none: the host
-CREATE TABLE scope_runners (       -- none for a scope and its parents: the host only
+ALTER TABLE scopes ADD COLUMN runners TEXT NOT NULL DEFAULT 'inherit' CHECK (runners IN ('inherit', 'listed'));   -- listed, with none in the list: the host only
+CREATE TABLE scope_runners (
   scope INTEGER NOT NULL REFERENCES scopes (id) ON DELETE CASCADE,
   machine INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
   PRIMARY KEY (scope, machine)
