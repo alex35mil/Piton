@@ -33,6 +33,9 @@ pub struct StatusLabelsTable {
     /// The work is merged or completed: `Shipped`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shipped: Option<String>,
+    /// The work was given up: `Canceled`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canceled: Option<String>,
     /// The agent runs, on no workflow or on finished work: `Working`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub working: Option<String>,
@@ -54,7 +57,7 @@ pub struct StatusLabelsTable {
 const MAX: usize = 20;
 
 impl StatusLabelsTable {
-    fn entries(&self) -> [(&'static str, &Option<String>); 11] {
+    fn entries(&self) -> [(&'static str, &Option<String>); 12] {
         [
             ("starting", &self.starting),
             ("planning", &self.planning),
@@ -62,6 +65,7 @@ impl StatusLabelsTable {
             ("blocked", &self.blocked),
             ("ready", &self.ready),
             ("shipped", &self.shipped),
+            ("canceled", &self.canceled),
             ("working", &self.working),
             ("idle", &self.idle),
             ("needs_input", &self.needs_input),
@@ -100,6 +104,7 @@ impl StatusLabelsTable {
         over(&mut self.blocked, nearer.blocked);
         over(&mut self.ready, nearer.ready);
         over(&mut self.shipped, nearer.shipped);
+        over(&mut self.canceled, nearer.canceled);
         over(&mut self.working, nearer.working);
         over(&mut self.idle, nearer.idle);
         over(&mut self.needs_input, nearer.needs_input);
@@ -117,6 +122,7 @@ pub struct StatusLabels {
     pub blocked: String,
     pub ready: String,
     pub shipped: String,
+    pub canceled: String,
     pub working: String,
     pub idle: String,
     pub needs_input: String,
@@ -134,6 +140,7 @@ impl StatusLabels {
             blocked: word(table.blocked, "Blocked"),
             ready: word(table.ready, "Ready"),
             shipped: word(table.shipped, "Shipped"),
+            canceled: word(table.canceled, "Canceled"),
             working: word(table.working, "Working"),
             idle: word(table.idle, "Idle"),
             needs_input: word(table.needs_input, "Needs input"),

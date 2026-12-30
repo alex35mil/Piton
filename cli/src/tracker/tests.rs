@@ -1489,6 +1489,82 @@ async fn the_live_read_keeps_the_items_a_partial_answer_has() {
     );
 }
 
+/// What an item blocks, on each tracker: only open items, by the board's Status first; another repository's by its full
+/// reference; Linear's `blocks` relations and Project dependencies in the direction that blocks.
+#[tokio::test]
+async fn the_open_items_an_item_blocks() {
+    let issue = |number: u64, state: &str, status: Option<&str>, repo: &str| {
+        let items: Vec<Value> = status
+            .map(|name| json!({"project": {"number": 2, "owner": {"login": "o"}}, "status": {"name": name}}))
+            .into_iter()
+            .collect();
+        json!({"number": number, "title": format!("Issue {number}"), "url": format!("https://g/{number}"),
+               "state": state, "repository": {"name": repo, "owner": {"login": "O"}}, "projectItems": {"nodes": items}})
+    };
+    let nodes = json!([
+        issue(2, "OPEN", Some("Todo"), "R"),
+        issue(3, "OPEN", Some("Done"), "r"),
+        issue(4, "CLOSED", None, "r"),
+        issue(5, "OPEN", None, "lib"),
+    ]);
+    let (url, _) = graphql_server(move |_, _| {
+        (
+            200,
+            json!({"data": {"repository": {"issue": {"blocking": {"nodes": nodes}}}}}),
+        )
+    })
+    .await;
+    let github = TrackerProvider::GitHub(Box::new(github_config(false)));
+    let read = |found: Vec<crate::relations::TrackerItem>| -> Vec<(String, Option<String>)> {
+        found.into_iter().map(|i| (i.id.to_string(), i.reference)).collect()
+    };
+    let named = |id: &str, reference: &str| (id.to_string(), Some(reference.to_string()));
+    let one = "github:o/r#1".parse().unwrap();
+    let found = blocking::blocking(&client(&url, "http://unused"), &github, &one)
+        .await
+        .unwrap();
+    assert_eq!(
+        read(found),
+        [named("github:o/r#2", "#2"), named("github:o/lib#5", "O/lib#5")]
+    );
+
+    let (url, _) = graphql_server(|_, body| {
+        let project = |id: &str, kind: &str| json!({"id": id, "name": id, "url": "u", "status": {"name": kind, "type": kind}});
+        let edge = |from: &str, to: &str, side: &str, other: Value| {
+            json!({"type": "dependency", "anchorType": from, "relatedAnchorType": to, side: other})
+        };
+        let issue = |id: &str, kind: &str| json!({"id": id, "identifier": id, "title": id, "url": "u", "state": {"name": kind, "type": kind}});
+        let data = match body["query"].as_str().unwrap().contains("project(") {
+            true => json!({"project": {
+                "relations": {"nodes": [
+                    edge("end", "start", "relatedProject", project("waits", "started")),
+                    edge("start", "end", "relatedProject", project("blocks-it", "started")),
+                    edge("end", "start", "relatedProject", project("over", "completed")),
+                ]},
+                "inverseRelations": {"nodes": [edge("start", "end", "project", project("waits-too", "planned"))]},
+            }}),
+            false => json!({"issue": {"relations": {"nodes": [
+                {"type": "blocks", "relatedIssue": issue("ENG-2", "started")},
+                {"type": "related", "relatedIssue": issue("ENG-3", "started")},
+                {"type": "blocks", "relatedIssue": issue("ENG-4", "canceled")},
+            ]}}}),
+        };
+        (200, json!({ "data": data }))
+    })
+    .await;
+    let linear = TrackerProvider::Linear(Box::new(linear_config()));
+    let client = client("http://unused", &url);
+    let found = blocking::blocking(&client, &linear, &"linear:issue:a".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(read(found), [named("linear:issue:ENG-2", "ENG-2")]);
+    let found = blocking::blocking(&client, &linear, &"linear:project:p".parse().unwrap())
+        .await
+        .unwrap();
+    let projects = ["linear:project:waits", "linear:project:waits-too"].map(|id| (id.to_string(), None));
+    assert_eq!(read(found), projects);
+}
+
 /// The widgets' live read asks the forge, in one query under the tracker's repository, for each issue's timeline: a part
 /// is a PR in the forge's repository whose body has the exact `Part of` line for it (`#N` in its own repository,
 /// `owner/repo#N` from another), each once, finished ones first in the order they closed, then open ones. An issue the

@@ -187,7 +187,9 @@ private struct Listed {
     #expect(names(SessionFilter(), "/p/site", .project) == ["site", "app"])
     #expect(names(SessionFilter([.agent(.needsInput)]), nil, .project) == ["app", "site"])
     #expect(names(SessionFilter([.project("/p/gone")]), "/p/site", .project) == ["gone", "site", "app"])
-    #expect(names(SessionFilter(), nil, .stage) == ["Planning", "Implementing", "Blocked", "Ready", "Shipped"])
+    #expect(
+        names(SessionFilter(), nil, .stage)
+            == ["Planning", "Implementing", "Blocked", "Ready", "Shipped", "Canceled"])
     #expect(names(SessionFilter(), nil, .flag) == ["Any Flag", "On Hold", "No Flag"])
     #expect(
         names(SessionFilter([.flag(.kind("old"))]), nil, .flag) == ["Any Flag", "On Hold", "Removed Flag", "No Flag"])
@@ -195,7 +197,7 @@ private struct Listed {
         StatusLabels.self,
         from: Data(
             """
-            {"starting":"a","planning":"b","implementing":"c","blocked":"d","ready":"Your turn","shipped":"f",
+            {"starting":"a","planning":"b","implementing":"c","blocked":"d","ready":"Your turn","shipped":"f","canceled":"g",
              "working":"Busy","idle":"h","needs_input":"i","stopping":"j","stopped":"k"}
             """.utf8))
     let renamed = SessionFilterChoices(listed.groups, filter: SessionFilter(), labels: labels, flags: [], current: nil)

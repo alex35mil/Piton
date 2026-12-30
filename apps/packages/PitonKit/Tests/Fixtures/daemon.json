@@ -1479,6 +1479,7 @@
       "blocked": "Blocked",
       "ready": "Your turn",
       "shipped": "Shipped",
+      "canceled": "Canceled",
       "working": "Working",
       "idle": "Idle",
       "needs_input": "Needs input",

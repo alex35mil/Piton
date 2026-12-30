@@ -2,7 +2,7 @@
 //! issue's part PRs (the forge's PRs that say `Part of` it). One round trip for the tracker (a missing item can take a
 //! Linear read one more) and two in parallel for the forge (its PRs, and the issues' timelines), read with the role's
 //! MCP credential as the lists are; a role that's off is skipped, and one that fails is a problem next to the other's
-//! facts. A Status name is mapped to the workflow's lifecycle by the tracker's configuration, which the daemon keeps ([`Names`] maps them back for display).
+//! facts. A Status name is mapped to the workflow's lifecycle by the tracker's configuration, which the daemon keeps.
 
 use serde_json::{Value, json};
 
@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     config::tables::tracker::{StatusValues, TrackerProvider},
-    relations::{FoundPart, Lifecycle, Repository, TrackerItemId, TrackerItemStatus},
+    relations::{FoundPart, Lifecycle, Repository, TrackerItem, TrackerItemId, TrackerItemStatus},
     session::context::{Checks, PullState},
 };
 
@@ -41,6 +41,8 @@ pub struct PullStateNow {
 pub struct Live {
     pub items: Vec<(TrackerItemId, ItemState)>,
     pub missing: Vec<TrackerItemId>,
+    /// The open items the asked-for item blocks (`blocking.rs`); none when it wasn't asked, or couldn't be read.
+    pub blocking: Option<Vec<TrackerItem>>,
     pub pulls: Option<(Repository, Vec<PullStateNow>)>,
     pub parts: Vec<(TrackerItemId, Vec<FoundPart>)>,
     pub problems: Vec<(ListedRole, String)>,
@@ -52,54 +54,6 @@ impl Live {
         self.parts
             .iter()
             .flat_map(|(_, parts)| parts.iter().map(|part| part.number))
-    }
-}
-
-/// The names a workspace's tracker shows for each lifecycle, to show a kept value as the tracker names it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Names {
-    issues: StatusValues,
-    /// A Linear Project's Status names; GitHub's are the issues'.
-    projects: StatusValues,
-}
-
-impl Names {
-    /// A kept Status as the tracker names it, for `item`'s kind.
-    pub fn status(&self, item: &TrackerItemId, status: &TrackerItemStatus) -> String {
-        let values = match item {
-            TrackerItemId::GitHub { .. } | TrackerItemId::LinearIssue { .. } => &self.issues,
-            TrackerItemId::LinearProject { .. } => &self.projects,
-        };
-        match status {
-            TrackerItemStatus::Lifecycle { lifecycle } => lifecycle_name(values, *lifecycle).to_string(),
-            TrackerItemStatus::Unmapped { name } => name.clone(),
-        }
-    }
-}
-
-/// `workspace`'s tracker's names; none when it has no tracker.
-pub fn names(context: &Context<'_>, workspace: &std::path::Path) -> Option<Names> {
-    let workspace = crate::launch::resolve_workspace(workspace).ok()?;
-    let trust = (context.trust)(&workspace).ok()?;
-    let resolved = crate::config::resolve(
-        &workspace,
-        &context.config.paths,
-        crate::config::SessionRuntime::Host,
-        &trust.filter(),
-    )
-    .ok()?;
-    match resolved.tracker.ok()? {
-        crate::config::Role::On { config, .. } => Some(match config {
-            TrackerProvider::GitHub(github) => Names {
-                issues: github.fields.status.values.clone(),
-                projects: github.fields.status.values.clone(),
-            },
-            TrackerProvider::Linear(linear) => Names {
-                issues: linear.statuses.issues.clone(),
-                projects: linear.statuses.projects.clone(),
-            },
-        }),
-        crate::config::Role::Off(_) => None,
     }
 }
 
@@ -134,8 +88,14 @@ fn status_of(values: &StatusValues, name: String) -> TrackerItemStatus {
 }
 
 /// The items `items` names (the session's current item first, then its children) and the pull requests `pulls` (numbers
-/// in the forge's repository), as `workspace`'s tracker and forge say now.
-pub async fn read(context: &Context<'_>, workspace: &std::path::Path, items: &[TrackerItemId], pulls: &[u64]) -> Live {
+/// in the forge's repository), as `workspace`'s tracker and forge say now, with what `blocker` blocks.
+pub async fn read(
+    context: &Context<'_>,
+    workspace: &std::path::Path,
+    items: &[TrackerItemId],
+    pulls: &[u64],
+    blocker: Option<&TrackerItemId>,
+) -> Live {
     let mut timings = super::Timings::default();
     let mut live = Live::default();
     let roles = match super::target(context, workspace, &mut timings).await {
@@ -167,10 +127,29 @@ pub async fn read(context: &Context<'_>, workspace: &std::path::Path, items: &[T
     .filter(|issues| !issues.items.is_empty());
     if let (Some(tracker), false) = (roles.tracker, items.is_empty()) {
         match tracker {
-            Ok(connection) => match item_states(&connection.client, &connection.tracker, items).await {
-                Ok(read) => (live.items, live.missing) = (read.states, read.missing),
-                Err(e) => live.problems.push((ListedRole::Tracker, e.to_string())),
-            },
+            Ok(connection) => {
+                let (states, blocking) =
+                    futures_util::join!(item_states(&connection.client, &connection.tracker, items), async {
+                        match blocker {
+                            Some(item) => {
+                                Some(super::blocking::blocking(&connection.client, &connection.tracker, item).await)
+                            }
+                            None => None,
+                        }
+                    });
+                match states {
+                    Ok(read) => (live.items, live.missing) = (read.states, read.missing),
+                    Err(e) => live.problems.push((ListedRole::Tracker, e.to_string())),
+                }
+                match blocking {
+                    Some(Ok(items)) => live.blocking = Some(items),
+                    // Said once: by the same tracker's other answer, or by the item missing there.
+                    Some(Err(e)) if live.problems.is_empty() && !blocker.is_some_and(|b| live.missing.contains(b)) => {
+                        live.problems.push((ListedRole::Tracker, e.to_string()));
+                    }
+                    Some(Err(_)) | None => {}
+                }
+            }
             Err(e) => live.problems.push((ListedRole::Tracker, e.to_string())),
         }
     }
@@ -497,7 +476,7 @@ async fn aliased_read(
 }
 
 /// An item's state from its node in the answer.
-fn item_state(tracker: &TrackerProvider, item: &TrackerItemId, node: &Value) -> ItemState {
+pub(super) fn item_state(tracker: &TrackerProvider, item: &TrackerItemId, node: &Value) -> ItemState {
     match tracker {
         TrackerProvider::GitHub(config) => github_item(node, config),
         TrackerProvider::Linear(linear) => {
@@ -523,7 +502,7 @@ fn item_state(tracker: &TrackerProvider, item: &TrackerItemId, node: &Value) -> 
 }
 
 /// The issue's URL and its item on the configured Project board: its Status there.
-fn github_item(issue: &Value, config: &crate::config::tables::tracker::GitHubTracker) -> ItemState {
+pub(super) fn github_item(issue: &Value, config: &crate::config::tables::tracker::GitHubTracker) -> ItemState {
     let item = issue
         .pointer("/projectItems/nodes")
         .and_then(Value::as_array)
@@ -622,14 +601,6 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    /// A GitHub tracker's names.
-    pub(crate) fn names() -> Names {
-        Names {
-            issues: statuses(),
-            projects: statuses(),
-        }
-    }
-
     /// Status names map to the lifecycle by the configured names, both ways; a name the configuration doesn't list is
     /// kept as found.
     #[test]
@@ -644,9 +615,6 @@ pub(crate) mod tests {
         );
         let blocked = status_of(&values, "Blocked".into());
         assert_eq!(blocked, TrackerItemStatus::Unmapped { name: "Blocked".into() });
-        let item: TrackerItemId = "github:o/r#1".parse().unwrap();
-        assert_eq!(names().status(&item, &progress), "In Progress");
-        assert_eq!(names().status(&item, &blocked), "Blocked");
     }
 
     /// A GitHub item's Status comes from its item on the configured board; an issue that isn't on the board has none.

@@ -377,7 +377,8 @@ public struct SessionFilterChoices: Sendable {
             }
         case .agent: return SessionCriterion.AgentActivity.allCases.map(SessionCriterion.agent)
         // Starting isn't one to look for: it's gone once the workflow starts, and the agent is working then.
-        case .stage: return [.planning, .implementing, .blocked, .ready, .shipped].map(SessionCriterion.stage)
+        case .stage:
+            return [.planning, .implementing, .blocked, .ready, .shipped, .canceled].map(SessionCriterion.stage)
         case .flag:
             let offered = flags.map { SessionCriterion.flag(.kind($0.key)) }
             let gone = filter.chosen(.flag).filter { chosen in

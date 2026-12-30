@@ -31,8 +31,8 @@ pub use self::{
     state::{Change, INTENT_HOLDS_MS, ItemRead, Keeping, Kept, KeptItem, Lifecycle, Source, TrackerItemStatus, keep},
     tracker_item::{TrackerItem, TrackerItemId, TrackerItemView},
     work::{
-        BlockedBy, ChildRecord, LocalWork, ParentKind, ParentRecord, RecordedPullRequest, SessionTrackerItem, WorkBase,
-        WorkRecord,
+        ChildRecord, LinkedRecord, LocalWork, ParentKind, ParentRecord, RecordedPullRequest, SessionTrackerItem,
+        WorkBase, WorkRecord,
     },
     workflow_entity::{
         ChildView, FoundPart, OwnerView, ParentView, Part, PartsRead, PullRequestFacts, PullRequestView, Repository,

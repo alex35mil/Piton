@@ -128,19 +128,6 @@ impl Daemon {
             .collect()
     }
 
-    /// The work session `key` is on.
-    pub(super) fn session_work(&self, key: SessionKey) -> Option<SessionWork> {
-        let stage = match lock(&self.state).session_stage(key) {
-            Ok(stage) => stage.map(|(stage, _)| stage)?,
-            Err(e) => {
-                crate::log!("session {key}: can't read its work's stage: {e}");
-                return None;
-            }
-        };
-        let blocked = self.blocked_sessions().contains(&key);
-        Some(SessionWork { stage, blocked })
-    }
-
     fn blocked_sessions(&self) -> BTreeSet<SessionKey> {
         match lock(&self.state).blocked_sessions() {
             Ok(sessions) => sessions,

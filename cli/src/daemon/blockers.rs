@@ -101,7 +101,7 @@ impl Daemon {
     async fn check_waited(self: &Arc<Self>, waited: WaitedFor) {
         let ids: Vec<TrackerItemId> = waited.items.iter().map(|item| item.id.clone()).collect();
         let pulls: Vec<u64> = waited.pull_requests.iter().map(|(_, number)| *number).collect();
-        let read = self.read_live(&waited.source, &ids, &pulls).await;
+        let read = self.read_live(&waited.source, &ids, &pulls, None).await;
         let mut closed = Vec::new();
         for (id, state) in read.live.items {
             let Some(item) = waited.items.iter().find(|item| item.id == id) else {

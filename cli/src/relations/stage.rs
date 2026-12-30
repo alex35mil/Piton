@@ -133,8 +133,8 @@ impl Stage {
         }
     }
 
-    /// The stage the user sees while the session on it is at `status` (none: no pi runs). Canceled work shows none.
-    /// Neither does Ready or Shipped work while the agent runs: whether the run changes it is known once it settles.
+    /// The stage the user sees while the session on it is at `status` (none: no pi runs). Ready, Shipped, and Canceled work
+    /// shows none while the agent runs: whether the run changes it is known once it settles.
     pub fn shown(&self, status: Option<SessionStatus>) -> Option<ShownStage> {
         let stopped = |stage| match status {
             Some(SessionStatus::Working | SessionStatus::NeedsInput) => None,
@@ -145,7 +145,7 @@ impl Stage {
             Stage::Implementing => Some(ShownStage::Implementing),
             Stage::Ready { .. } => stopped(ShownStage::Ready),
             Stage::Shipped => stopped(ShownStage::Shipped),
-            Stage::Canceled => None,
+            Stage::Canceled => stopped(ShownStage::Canceled),
         }
     }
 }
@@ -175,7 +175,8 @@ impl SessionWork {
                     | ShownStage::Implementing
                     | ShownStage::Blocked
                     | ShownStage::Ready
-                    | ShownStage::Shipped,
+                    | ShownStage::Shipped
+                    | ShownStage::Canceled,
                 )
                 | None,
                 _,
@@ -198,6 +199,8 @@ pub enum ShownStage {
     Ready,
     /// Merged, or a parent completed.
     Shipped,
+    /// Given up.
+    Canceled,
 }
 
 #[cfg(test)]
@@ -275,7 +278,11 @@ mod tests {
     #[test]
     fn finished_work_shows_ready_or_shipped_only_once_the_agent_stopped() {
         use SessionStatus::*;
-        for (stage, shown) in [(ready("1"), ShownStage::Ready), (Stage::Shipped, ShownStage::Shipped)] {
+        for (stage, shown) in [
+            (ready("1"), ShownStage::Ready),
+            (Stage::Shipped, ShownStage::Shipped),
+            (Stage::Canceled, ShownStage::Canceled),
+        ] {
             assert_eq!(stage.shown(Some(Working)), None);
             assert_eq!(stage.shown(Some(Idle)), Some(shown));
             assert_eq!(stage.shown(None), Some(shown));
@@ -283,7 +290,6 @@ mod tests {
         for status in [Some(Working), Some(Idle), None] {
             assert_eq!(Stage::Planning.shown(status), Some(ShownStage::Planning));
             assert_eq!(Stage::Implementing.shown(status), Some(ShownStage::Implementing));
-            assert_eq!(Stage::Canceled.shown(status), None);
         }
     }
 
@@ -304,7 +310,7 @@ mod tests {
         }
         assert_eq!(shown(ready("1"), Some(Idle)), Some(ShownStage::Ready));
         assert_eq!(shown(Stage::Shipped, None), Some(ShownStage::Shipped));
-        assert_eq!(shown(Stage::Canceled, None), None);
+        assert_eq!(shown(Stage::Canceled, None), Some(ShownStage::Canceled));
     }
 
     #[test]

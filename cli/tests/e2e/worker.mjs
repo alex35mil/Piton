@@ -880,7 +880,7 @@ await runCases({
         await run(`bash echo three >> ${join(worker, "work.txt")}`);
         await stage("implementing", "the edit after it");
         await move({ stage: "canceled" });
-        await stage(undefined, "canceled work has none");
+        await stage("canceled");
         assert.equal((await move({ stage: "ready" })).refusal.why, "finished");
         await move({ stage: "implementing" });
         await move({ stage: "shipped" });
