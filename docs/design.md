@@ -1,6 +1,7 @@
 # Piton: design
 
-Status: draft. Decisions below were settled in discussion; open questions are listed at the end.
+Status: draft. Decisions below were settled in discussion; open questions are listed at the end. What comes next for
+work, scopes, accounts, and runners is designed in [next-architecture.md](next-architecture.md).
 
 ## Problem
 
