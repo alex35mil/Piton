@@ -334,9 +334,13 @@ CREATE TABLE trackers (            -- a project's connection to one tracker; a p
   shares_new INTEGER NOT NULL CHECK (shares_new IN (0, 1)),
   background INTEGER NOT NULL DEFAULT 1 CHECK (background IN (0, 1)),
   seen TEXT NOT NULL DEFAULT '{}',                       -- where the last check stopped (times, ETags); the provider's own shape
+  agreed_order TEXT,                                     -- the open items' order both sides last had, as their remote_items; only while the project mirrors it
+  sending_order TEXT,                                    -- the items a write is moving, until it's confirmed
   checked_at INTEGER,
   connected_at INTEGER NOT NULL,
   disconnected_at INTEGER,
+  CHECK (agreed_order IS NULL OR (brings_in = 'everything' AND shares_new = 1)),
+  CHECK (sending_order IS NULL OR agreed_order IS NOT NULL),
   UNIQUE (project, provider, place),                     -- connecting the same place again uses the row it had
   UNIQUE (id, project)
 ) STRICT;

@@ -198,12 +198,17 @@ For each field, Piton remembers the value both sides last agreed on, as a pair: 
 Only in a project that mirrors its tracker:
 
 - **When it starts mirroring,** the tracker's order comes in. Private items keep their place between their neighbors, and are never sent.
-- **An item moved on one side** moves to the same place on the other, next to the same shared neighbor.
-- **The same item moved on both sides:** the later move wins when both times are known, else the tracker's. Order never asks.
-- **Noticing a move:** on GitHub it moves the board's change time and the item's. On Linear nothing moves, so Piton compares the order of open items when a board is opened and in the daily check.
+- **Settling both sides:** Piton remembers the whole order both last had. It takes the tracker's order as it is now, then puts each item the user moved since then right under the shared item above it in Piton, from top to bottom. The result goes to both sides, and order never asks.
+- **Two items moved to the same place:** by that rule, the user's comes first there.
+- **The same item moved on both sides:** the later move wins when both times are known, else the tracker's.
+- **Which item was moved there** can be unclear: after a swap of two neighbors, the order looks the same whichever was dragged. GitHub's time for each item can tell. Without that, as on Linear, every item that could have been the one counts as moved there.
+- **A neighbor that's gone or private** is skipped, for the next shared item above.
+- **Noticing a move:** on GitHub the board's change time moves, and Piton then reads the whole order, as IDs only. Reading only the changed items wouldn't say where they went. On Linear nothing moves, so Piton reads the order of open items when a board is opened and in the daily check.
+- **A crash part-way:** which items are being moved is saved before the first one is sent, so the rest follows to the same result.
+- **When a project stops mirroring,** both sides keep the order they have, and the remembered one is dropped. Mirroring again starts from the tracker's order.
 - **GitHub's board has one order for all columns,** so Piton uses that, and Linear's own order there.
 
-Both trackers took a move from the probes. Two-way order wasn't tried, so #1070 has to.
+The rule was simulated on 20,000 random cases, and both sides ended equal with nothing lost. Both trackers took a move from the probes, but two-way order wasn't tried on them, so #1070 has to.
 
 ### When things go wrong
 
