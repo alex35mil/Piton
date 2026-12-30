@@ -319,12 +319,14 @@ Tried with a made-up login: Git used one handed to it for its host only. Pushed 
 
 **Tools.** One small set, the same for every project: find, read, create, and change items, comment, set what blocks one, move its stage, submit, and ship. They answer from Piton at once. The steps that made agents read, write, and repair a tracker go, along with the approvals for them.
 
-**Documents are files while an agent works.** Each project folder has its own `.piton/.local/`, so today's link from a worker's clone to the source goes. In it:
+**Documents are files while an agent works.** They stay where work files are today: in the source's `.piton/.local/`, which every worker's clone links to. So all sessions of a project on one machine see the same files, an Epic's chat can read its Tasks' plans, deleting a clone deletes none of them, and the sandbox's rules stay as they are. In it:
 
-- **`work/<item>/`** has the item's documents and other files, such as designs in HTML and images. The daemon writes them there and saves each change, so they outlive the clone and show on the item's page. A file over 20 MB isn't saved, and Piton says so.
-- **`scratch/`** has experiments. It stays in the clone and goes with it. Deleting the clone says how much is there.
+- **`work/P-12/`** has the item's documents and other files, such as designs in HTML and images. The daemon writes them there and saves each change, so they show on the item's page and reach other machines. A second attempt has its own folder inside, `attempt-2/`. A file over 20 MB isn't saved to the host, and Piton says so.
+- **`work/P-12/scratch/`** has experiments. Piton doesn't save them. They stay on that machine until the user removes them, which Piton offers for finished items, with the size.
 
-The daemon saves each change of a document as a revision, and only the newest version of other files. Each attempt has its own files, so two designs of the same name don't replace each other. When a file changed in two places, both versions are kept, the second under a name that says where it's from. Agents keep using their usual file tools. If the user edits the same document in the app, the changes merge like synced text, from the revision the folder was given. When lines clash, both versions are kept until the user chooses, on a private item too.
+**On a runner,** the project has a source of its own, and the clones there link to that one. The runner's daemon keeps its files and the host's the same.
+
+The daemon saves each change of a document as a revision, and only the newest version of other files. Each attempt has its own files, so two designs of the same name don't replace each other. When a file changed in two places, both versions are kept, the second under a name that says where it's from. Agents keep using their usual file tools. If the user edits the same document in the app, the changes merge like synced text, from the revision that machine's file was given. When lines clash, both versions are kept until the user chooses, on a private item too.
 
 **Permissions** apply to the tools as to any other. Changing a shared item reaches the tracker, so a project can ask first.
 
@@ -497,7 +499,7 @@ Neither holds any message text.
 **Goes:**
 
 - The workflow tools that prepare, record, and recover tracker writes. `integrations` and `init` have 16,900 lines today, though the forge's part stays.
-- `metadata.json`, `resource-ids.json`, and the shared `.piton/.local/` folder.
+- `metadata.json` and `resource-ids.json`. The shared `.piton/.local/` stays, with `work/` in place of `tasks/` and `epics/`.
 - The tracker picker's live lists, replaced by the board, inbox, and search.
 - Setup's part that builds a tracker's fields and labels, except what sharing needs.
 
@@ -511,12 +513,11 @@ It runs once, for the one existing user, and its code is deleted afterwards. The
 2. Read all issues, comments, and pull requests from GitHub. Reading the 632 issues took 33 seconds.
 3. Build the new database as a new file. The old one is only read.
 4. Check it, as below: everything GitHub counts is there, down to each comment and label. If a check fails, stop: nothing has changed yet.
-5. Replace each worker's link to the source's `.piton/.local/` with a folder of its own, after writing down where every link pointed. The 30 workers that exist now all have that link.
-6. Put the new file in place, and start the new Piton in its trial.
+5. Put the new file in place, and start the new Piton in its trial.
 
 **The trial** lasts until the user says they're keeping it. Until then, nothing is removed for good: a deleted session's conversation, a deleted item's text, and a deleted preview are set aside instead.
 
-**The way back,** during the trial: one command stops the daemon, sets the new state aside, and puts back the old state folder, what was set aside, and the workers' links. It checks that every file the old database names is there before the old Piton starts. What Git and the tracker have stays there. What only the new Piton had is written out as files first: private items, their comments, and changed documents. The new database is kept.
+**The way back,** during the trial: one command stops the daemon, sets the new state aside, and puts back the old state folder and what was set aside. The workers' links to the source and the old work folders were never touched. It checks that every file the old database names is there before the old Piton starts. What Git and the tracker have stays there. What only the new Piton had is written out as files first: private items, their comments, and changed documents. The new database is kept.
 
 **What carries over:** the host's identity, session and chat numbers, conversations, memories, previews, drafts, flags, messages, trust, and devices. So the apps stay connected, and a message waiting in an app still finds its session. Every issue becomes an item, linked, so nothing is created twice. A Task that never had an issue becomes a private item.
 

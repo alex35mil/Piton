@@ -76,6 +76,9 @@ CREATE TABLE project_folders (     -- the source, a worker's clone, or the Assis
 CREATE UNIQUE INDEX folder_paths ON project_folders (machine, path) WHERE state IN ('present', 'deleting');
 CREATE UNIQUE INDEX one_source ON project_folders (project, machine) WHERE kind = 'source' AND state = 'present';
 
+CREATE TRIGGER folder_kind_fixed BEFORE UPDATE OF kind, project, machine ON project_folders WHEN NEW.kind <> OLD.kind OR NEW.project IS NOT OLD.project OR NEW.machine <> OLD.machine
+BEGIN SELECT RAISE (ABORT, 'a folder keeps its kind, project, and machine'); END;
+
 CREATE TABLE trust (               -- the user's answer for a repository's committed grants
   project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
   decision TEXT NOT NULL CHECK (decision IN ('trusted', 'declined')),
@@ -245,7 +248,7 @@ CREATE TABLE document_revisions (
   PRIMARY KEY (document, number)
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE working_copies (      -- the revision a folder's file was written from or last saved as
+CREATE TABLE working_copies (      -- the revision a machine's file was written from or last saved as; `folder` is the source there, which its clones link to
   folder INTEGER NOT NULL,
   document INTEGER NOT NULL,
   project INTEGER NOT NULL,
@@ -273,6 +276,11 @@ CREATE TABLE document_conflicts (  -- the app and an agent changed the same line
 ) STRICT;
 CREATE UNIQUE INDEX one_open_document_conflict ON document_conflicts (document, ifnull(folder, 0)) WHERE settled_at IS NULL;
 
+CREATE TRIGGER working_copies_in_a_source BEFORE INSERT ON working_copies WHEN (SELECT kind FROM project_folders WHERE id = NEW.folder) = 'clone'
+BEGIN SELECT RAISE (ABORT, 'work files are in the source, not in a clone'); END;
+CREATE TRIGGER working_copies_stay_in_a_source BEFORE UPDATE OF folder ON working_copies WHEN (SELECT kind FROM project_folders WHERE id = NEW.folder) = 'clone'
+BEGIN SELECT RAISE (ABORT, 'work files are in the source, not in a clone'); END;
+
 CREATE TABLE item_files (          -- designs, images, and other files of the work that aren't Markdown; the newest version, kept in the state folder
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL,
@@ -288,7 +296,7 @@ CREATE TABLE item_files (          -- designs, images, and other files of the wo
   CHECK (path <> '' AND '/' || path || '/' NOT LIKE '%/../%' AND path NOT LIKE '/%')
 ) STRICT;
 CREATE UNIQUE INDEX item_file_paths ON item_files (item, ifnull(attempt, 0), path);
-CREATE TABLE working_files (       -- the version a project folder was given or last saved, to tell a change on both sides
+CREATE TABLE working_files (       -- the same for the other files, to tell a change on both sides
   folder INTEGER NOT NULL,
   file INTEGER NOT NULL,
   project INTEGER NOT NULL,
@@ -297,6 +305,11 @@ CREATE TABLE working_files (       -- the version a project folder was given or 
   FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
   FOREIGN KEY (file, project) REFERENCES item_files (id, project) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
+
+CREATE TRIGGER working_files_in_a_source BEFORE INSERT ON working_files WHEN (SELECT kind FROM project_folders WHERE id = NEW.folder) = 'clone'
+BEGIN SELECT RAISE (ABORT, 'work files are in the source, not in a clone'); END;
+CREATE TRIGGER working_files_stay_in_a_source BEFORE UPDATE OF folder ON working_files WHEN (SELECT kind FROM project_folders WHERE id = NEW.folder) = 'clone'
+BEGIN SELECT RAISE (ABORT, 'work files are in the source, not in a clone'); END;
 
 CREATE TABLE review_rounds (       -- one review of an attempt, by one or more reviewers
   id INTEGER PRIMARY KEY AUTOINCREMENT,
