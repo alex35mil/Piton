@@ -551,9 +551,10 @@ Today, a plan is also a file and a comment on the tracker. With this design, a p
 - The daemon pushes, opens pull requests, and merges. Agents did, through Git and MCP.
 - Rules that ask before a push, a merge, or a tracker's tools have to be set for the new tools.
 - A sandboxed agent can't open other projects' conversations and plans. Today it can.
-- An agent's comment waits for Share, instead of an instruction to ask first.
+- The daemon signs in to the tracker, the forge, and Git with the logins of the project's scope. Today it takes the tracker's from the MCP server's configuration. What sessions get is a separate choice.
+- An agent's comment waits for Share, unless the user lets agents post in that project. Today only an instruction makes them ask first.
 - "Ship it" waits for checks and reviews. Today, a merge that isn't allowed yet fails.
-- The user's changes to an item reach the tracker by themselves, and others' come in.
+- Changes to a shared item reach the tracker by themselves, and others' come in. A private item stays in Piton.
 - Work files are in `work/P-12/` instead of `tasks/` and `epics/`.
 - Labels of an agreed Task can change without a new review.
 - Settings for what comes in from a tracker, and what's shared, are new questions when connecting one.
@@ -619,6 +620,17 @@ It ran on a copy of the real database, the real work folders, and this repositor
 > **One exception, for #1070:** the schema in `docs/next-architecture.sql` replaces `MIGRATIONS` as a new version 1, in a new file. `piton` refuses to open the old database and names the conversion, which is the only code that reads it. From then on, the rule applies as before.
 
 The new database has its own SQLite application ID, so an old and a new file can't be confused by their version numbers.
+
+## How it has to be built
+
+This is a large change to a system whose behavior mostly has reasons. While this design was written, comparing it with today's rules found more than 30 mistakes, some of them serious: work lost, a login leaked, a canceled Task turned into Done. There are surely more. So this document says where to go, and proves nothing about a change.
+
+- **Small Tasks,** each with one concern.
+- **Every Task lists its differences from today:** what happens now and why, what will happen and why that's better, and how it was checked that nothing breaks.
+- **Security work is its own Task.** It's tested by attacking it for real, and nothing is left open without the user's decision.
+- **When the code and this document disagree,** stop and ask.
+
+The binding rules are in `.piton/POLICIES.md`, which every agent and reviewer gets.
 
 ## What each Epic builds
 

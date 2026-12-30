@@ -1,5 +1,37 @@
 # Project Policies
 
+## Changing today's system (Epics #1070, #1089, #1090, and their Tasks)
+
+Applies to planning, implementing, and reviewing every Task of these Epics, and any other work that builds a part of `docs/next-architecture.md`. Most of today's behavior was decided for a reason, often a bug or a leak that already happened. The design itself needed many corrections for forgetting such reasons, so neither the design nor an approved plan proves that a change is safe.
+
+- **Always plan it.** These Tasks never take the direct path.
+- **One concern per Task.** Split a Task whose parts can be built and checked apart. A security change is never a side effect of another Task.
+- **`## Differences from today` in every plan.** For each behavior the Task adds, changes, drops, or moves:
+  - what happens today, with the place in the code and the documents;
+  - why it's so: from `docs/design.md`, `docs/daemon.md`, code comments, tests, and the commit or issue that introduced it. When no reason is found, say where you looked;
+  - what happens after the change, how that serves the Task's goal, and what will show that it's really better: something you can observe or measure, compared with today where that's possible;
+  - who or what depends on today's behavior, and how you check that it isn't broken or worse.
+
+  Read the code before writing it. "None" needs the same evidence.
+- **Ask before a difference the design doesn't name,** and when the code, the design, and a reason disagree. Never settle it quietly, or work around it.
+- **Prove it.** Behavior that stays has a test that passes before and after the change. Each improvement is shown by what the plan named: "should be faster" isn't a result. The result lists each difference with what was checked, how, and what wasn't. When a change turns out not to be better, stop and ask.
+- **An Epic's plan** gives every difference in the design's "What stays, changes, and goes" that belongs to it exactly one owning Task, and marks the security Tasks.
+
+**Security.** This covers the sandbox, permissions and approvals, trust, logins and secrets, scopes and access between projects, hooks and anything else a repository or an agent can make the daemon run, runners, what's published, and deleting data. For these, besides the above:
+
+- **The plan waits for the user's approval,** also when a tool answers `continue`. Only the user's yes to this plan counts. So that the tools hold it too, a parent's Task list, an Epic's or a parent Task's, gives such a Task the label `gate=plan`, which the user asked for here. The tools read the issue itself: when an existing issue joins the list, or a Task turns out to be about security, check that the issue has the label, and add it. A local Task has no issue, and gets none for this: its agent ends the turn and waits for the same yes.
+- **It says** what is protected and from whom, every way around it that you looked for, and what stays open.
+- **Doubt closes.** When a check fails or can't tell, access is refused and the user is told.
+- **Test the attack, not only the feature,** against the real mechanism: the real sandbox, a real hook, a real second process. A mock doesn't count as proof. Where that needs the host, ask for the run.
+- **No gap is left for later quietly.** A known one is closed, or the user decides about it in plain words before it ships.
+- **A second final review** by a model from another provider, with the `review` tool. Its target is the whole branch against the branch it ships into, also when parts are committed. Pass it this section, the approved plan, and the result with its evidence as `context`, since the tool adds none of them. Handle its findings as the first review's, and keep the model and what became of each finding in `notes.md`. When no other provider is set up, tell the user before shipping.
+
+**Reviewers** check today's code and documents themselves instead of trusting the plan's list. What blocks depends on what's reviewed:
+
+- **An Epic's plan:** a difference with no owning Task or several, a Task with several concerns, or a security Task that isn't marked.
+- **A Task's plan:** a difference that's missing or wrong, a reason nobody looked for, or no way given to prove an improvement, a kept behavior, or a closed attack. The proof itself can't exist yet.
+- **The final result:** anything of that unproven, or proven by something weaker than the plan said, and for security, any open gap the user hasn't decided about.
+
 ## Labels (intake and label corrections)
 
 Adds Area and Provider selection rules to the label step of Epic, Task, Gig, Backlog, and Todo intake.
