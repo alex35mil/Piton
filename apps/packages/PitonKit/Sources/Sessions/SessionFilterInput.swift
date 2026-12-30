@@ -1,7 +1,6 @@
 import Foundation
 
-/// Values to check with the keys: one filter's, narrowed by what's typed after its name, or those of every filter that a
-/// text could mean.
+/// One filter's values to check with the keys, narrowed by what's typed after its name.
 public struct SessionFilterList: Sendable, Hashable {
     public enum Row: Sendable, Hashable, Identifiable {
         case value(SessionFilterChoices.Choice)
@@ -61,9 +60,10 @@ public struct SessionFilterList: Sendable, Hashable {
         index = values.firstIndex { $0.count > 0 } ?? 0
     }
 
-    /// Goes to the first checked value, if there's one.
-    mutating func startOnChosen(_ filter: SessionFilter) {
-        if let chosen = values.firstIndex(where: { filter.has($0.criterion) }) { index = chosen }
+    /// Goes to the first value of which `wanted` is true, if there's one.
+    mutating func start(on wanted: (SessionCriterion) -> Bool) {
+        tabs = []
+        if let first = values.firstIndex(where: { wanted($0.criterion) }) { index = first }
     }
 
     mutating func move(by offset: Int) {
@@ -123,15 +123,13 @@ public struct SessionFilterList: Sendable, Hashable {
 
 /// The session list's field and the dialog it opens: what's typed, the dialog's page, and what the keys do with them. A
 /// filter's name opens that filter's page, which the words after it narrow; any other text is looked for in the sessions,
-/// and opens the values it could mean, if there are any.
+/// and one that could mean a value opens its filter's page too, on that value.
 public struct SessionFilterInput: Sendable, Hashable {
     /// What the dialog shows.
     public enum Page: Sendable, Hashable {
         /// Every filter, the keys on one.
         case filters(SessionCriterion.Kind)
         case values(SessionCriterion.Kind, SessionFilterList)
-        /// The values of any filter that the text could mean.
-        case matches(SessionFilterList)
     }
 
     public private(set) var typed = ""
@@ -148,7 +146,7 @@ public struct SessionFilterInput: Sendable, Hashable {
     public init() {}
 
     public enum Key: Sendable, Hashable, CaseIterable {
-        case up, down, tab, shiftTab, enter, escape, deleteBackward
+        case up, down, tab, shiftTab, enter, escape, deleteBackward, deleteAll
     }
 
     /// What's left for the window to do after a key.
@@ -164,6 +162,7 @@ public struct SessionFilterInput: Sendable, Hashable {
     }
 
     public mutating func type(_ text: String, filter: inout SessionFilter, choices: Choices) {
+        let looksFor = looksFor(filter)
         typed = text
         if text.allSatisfy(\.isWhitespace) {
             asText = false
@@ -171,18 +170,13 @@ public struct SessionFilterInput: Sendable, Hashable {
             filter.text = text
             switch page {
             case .filters, nil: break
-            case .values, .matches: page = nil
+            case .values: page = nil
             }
             return
         }
-        guard !asText, let asked = Self.asked(text) else {
-            setAside = ""
-            filter.text = text
-            let matches = asText ? [] : Self.matches(text, filter: filter, choices: choices)
-            page = matches.isEmpty ? nil : .matches(SessionFilterList(matches))
-            return
-        }
+        guard !asText, let asked = Self.asked(text) else { return look(for: text, filter: &filter, choices: choices) }
         if case .values(asked.kind, var list) = page {
+            if looksFor { filter.text = "" }
             if list.query != asked.query { list.narrow(asked.query) }
             if list.text != nil { list.text = text }
             page = .values(asked.kind, list)
@@ -194,40 +188,78 @@ public struct SessionFilterInput: Sendable, Hashable {
         }
     }
 
+    /// Looks for `text` in the sessions, and opens the page of the value it could mean, on it.
+    private mutating func look(for text: String, filter: inout SessionFilter, choices: Choices) {
+        setAside = ""
+        guard !asText, let meant = Self.meant(by: text, choices(SessionFilter(filter.criteria))) else {
+            filter.text = text
+            page = nil
+            return
+        }
+        var list: SessionFilterList
+        if case .values(meant.kind, let open) = page {
+            list = open
+            list.narrow("")
+            list.text = text
+        } else {
+            list = SessionFilterList(choices(SessionFilter(filter.criteria)).choices(meant.kind), text: text)
+        }
+        list.start { $0 == meant }
+        // Once a value was checked, those are what's meant, not the text.
+        filter.text = list.changed ? "" : text
+        page = .values(meant.kind, list)
+    }
+
+    /// Whether what's typed is itself looked for in the sessions: not a filter's name, nor once one of its values was
+    /// checked instead.
+    private func looksFor(_ filter: SessionFilter) -> Bool {
+        !typed.allSatisfy(\.isWhitespace) && filter.text == typed
+    }
+
+    /// A value was checked: it's what was meant, not the text.
+    private func valueChecked(_ filter: inout SessionFilter) {
+        if looksFor(filter) { filter.text = "" }
+    }
+
     /// What `key` does now; the text's own keys, and one that has nothing to do, are left to it.
     public mutating func press(_ key: Key, filter: inout SessionFilter, choices: Choices) -> Outcome {
+        if key == .deleteAll { return deleteAll(filter: &filter, choices: choices) }
         switch page {
         case nil: return pressInText(key, filter: &filter)
         case .filters(let kind): return press(key, on: kind, filter: &filter, choices: choices)
         case .values(let kind, var list):
-            switch key {
-            case .up, .down, .tab, .shiftTab:
-                list.press(key, &filter)
-                page = .values(kind, list)
-            case .enter:
-                if case .search = list.highlighted {
-                    searchAsText(filter: &filter)
-                } else {
-                    list.enter(&filter)
-                    close(filter: &filter)
-                }
-            case .escape: back(filter: &filter)
-            case .deleteBackward: return .ignored
-            }
-        case .matches(var list):
-            switch key {
-            case .up, .down, .tab, .shiftTab:
-                list.press(key, &filter)
-                page = .matches(list)
-                // Its values were meant, not the text.
-                if list.changed { filter.text = "" }
-            case .enter:
+            let outcome = press(key, in: &list, filter: &filter)
+            if case .values = page { page = .values(kind, list) }
+            return outcome
+        }
+    }
+
+    /// A key on a page of values.
+    private mutating func press(
+        _ key: Key, in list: inout SessionFilterList, filter: inout SessionFilter
+    ) -> Outcome {
+        switch key {
+        case .up, .down, .tab, .shiftTab:
+            list.press(key, &filter)
+            if list.changed { valueChecked(&filter) }
+        case .enter:
+            if case .search = list.highlighted {
+                searchAsText(filter: &filter)
+            } else {
                 list.enter(&filter)
                 close(filter: &filter)
-            case .escape: dismiss(filter: &filter)
-            case .deleteBackward: return .ignored
             }
+        case .escape: back(filter: &filter)
+        case .deleteBackward, .deleteAll: return .ignored
         }
+        return .done
+    }
+
+    /// Empties the field, its tags with the text. Without tags the text's own key does.
+    private mutating func deleteAll(filter: inout SessionFilter, choices: Choices) -> Outcome {
+        guard !filter.criteria.isEmpty else { return .ignored }
+        filter = SessionFilter()
+        type("", filter: &filter, choices: choices)
         return .done
     }
 
@@ -244,7 +276,7 @@ public struct SessionFilterInput: Sendable, Hashable {
         // Nothing to check here; the caret stays.
         case .tab, .shiftTab: break
         case .escape: dismiss(filter: &filter)
-        case .deleteBackward: return pressInText(key, filter: &filter)
+        case .deleteBackward, .deleteAll: return pressInText(key, filter: &filter)
         }
         return .done
     }
@@ -254,7 +286,7 @@ public struct SessionFilterInput: Sendable, Hashable {
         case .up: return .moveRow(-1)
         case .down: return .moveRow(1)
         case .enter: return .openRow
-        case .tab, .shiftTab: return .ignored
+        case .tab, .shiftTab, .deleteAll: return .ignored
         case .escape:
             if !typed.isEmpty {
                 close(filter: &filter)
@@ -289,11 +321,8 @@ public struct SessionFilterInput: Sendable, Hashable {
         switch page {
         case .values(let kind, var list):
             list.click(criterion, &filter)
+            valueChecked(&filter)
             page = .values(kind, list)
-        case .matches(var list):
-            list.click(criterion, &filter)
-            page = .matches(list)
-            filter.text = ""
         case .filters, nil: break
         }
     }
@@ -311,9 +340,9 @@ public struct SessionFilterInput: Sendable, Hashable {
     /// Opens the dialog on every filter. What's typed stays looked for.
     public mutating func openFilters(filter: inout SessionFilter) {
         switch page {
-        case .values: back(filter: &filter)
-        case .matches(let list):
-            if list.changed { close(filter: &filter) }
+        case .values:
+            // A text that's looked for stays.
+            dismiss(filter: &filter)
             page = .filters(Self.first)
         case .filters, nil: page = .filters(Self.first)
         }
@@ -323,32 +352,30 @@ public struct SessionFilterInput: Sendable, Hashable {
     public mutating func open(_ kind: SessionCriterion.Kind, filter: inout SessionFilter, choices: Choices) {
         switch page {
         case .values: break
-        case .filters, .matches, nil: setAside = filter.text
+        case .filters, nil: setAside = filter.text
         }
         typed = kind.name.lowercased() + " "
         asText = false
         var list = SessionFilterList(choices(filter).choices(kind))
-        list.startOnChosen(filter)
+        list.start(on: filter.has)
         page = .values(kind, list)
     }
 
-    /// From a filter's page to all of them. The filter's name goes from the field.
+    /// From a page of values to every filter. What opened the page goes from the field.
     public mutating func back(filter: inout SessionFilter) {
         guard case .values(let kind, _) = page else { return }
         close(filter: &filter)
         page = .filters(kind)
     }
 
-    /// Closes the dialog without its keys: a filter's name goes from the field, and a text stays looked for, unless one of its
-    /// values was checked instead.
+    /// Closes the dialog without its keys: a text that's looked for stays, a filter's name goes from the field.
     public mutating func dismiss(filter: inout SessionFilter) {
-        switch page {
-        case nil: break
-        case .values: close(filter: &filter)
-        case .matches(let list) where list.changed: close(filter: &filter)
-        case .matches, .filters:
+        guard page != nil else { return }
+        if looksFor(filter) {
             page = nil
-            asText = !typed.isEmpty
+            asText = true
+        } else {
+            close(filter: &filter)
         }
     }
 
@@ -364,30 +391,28 @@ public struct SessionFilterInput: Sendable, Hashable {
     /// The filter the first page starts on.
     private static let first = SessionCriterion.Kind.project
 
-    /// The fewest letters that open the values they could mean.
-    private static let fewestToMatch = 2
+    /// The fewest letters that open the value they could mean.
+    private static let fewestToMean = 2
 
-    /// The values whose names have a word that starts with the text, that would leave something and aren't chosen: those that
-    /// start with it first.
-    private static func matches(
-        _ text: String, filter: SessionFilter, choices: Choices
-    ) -> [SessionFilterChoices.Choice] {
+    /// The value `text` could mean: the one of that name, else the first whose name starts with it, else the first with a
+    /// later word that does. How many sessions have it doesn't count, so a text always opens the same page.
+    private static func meant(by text: String, _ offered: SessionFilterChoices) -> SessionCriterion? {
         let text = text.trimmingCharacters(in: .whitespaces)
-        guard text.count >= fewestToMatch else { return [] }
-        let without = SessionFilter(filter.criteria)
-        let offered = choices(without)
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .anchored]
-        let ranked = SessionCriterion.Kind.allCases.flatMap(offered.choices).compactMap {
-            choice -> (rank: Int, choice: SessionFilterChoices.Choice)? in
-            guard choice.count > 0, !without.has(choice.criterion) else { return nil }
-            if choice.name.range(of: text, options: options) != nil { return (0, choice) }
-            let starts = choice.name.indices.dropFirst().filter { index in
-                !choice.name[choice.name.index(before: index)].isLetter && choice.name[index].isLetter
-            }
-            return starts.contains { choice.name[$0...].range(of: text, options: options) != nil } ? (1, choice) : nil
+        guard text.count >= fewestToMean else { return nil }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        let choices = SessionCriterion.Kind.allCases.flatMap(offered.choices)
+        let wordStarts = { (name: String) in
+            name.indices.dropFirst().filter { !name[name.index(before: $0)].isLetter && name[$0].isLetter }
         }
-        return ranked.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }
-            .map(\.element.choice)
+        let found =
+            choices.first { $0.name.compare(text, options: options) == .orderedSame }
+            ?? choices.first { $0.name.range(of: text, options: options.union(.anchored)) != nil }
+            ?? choices.first { choice in
+                wordStarts(choice.name).contains {
+                    choice.name[$0...].range(of: text, options: options.union(.anchored)) != nil
+                }
+            }
+        return found?.criterion
     }
 
     /// The fewest letters of a filter's name that open its list.
@@ -418,7 +443,7 @@ extension SessionFilterList {
         case .down: move(by: 1)
         case .tab: tab(&filter)
         case .shiftTab: shiftTab(&filter)
-        case .enter, .escape, .deleteBackward: break
+        case .enter, .escape, .deleteBackward, .deleteAll: break
         }
     }
 }

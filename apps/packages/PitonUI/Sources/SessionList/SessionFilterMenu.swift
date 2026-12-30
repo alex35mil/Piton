@@ -1,12 +1,10 @@
 import PitonKit
 import SwiftUI
 
-/// Values to check, each with how many sessions it would show: one filter's, or those a text could mean, each with its
-/// filter's name. The highlighted one has Enter's key while Enter would take it.
+/// A filter's values to check, each with how many sessions it would show. The highlighted one has Enter's key while Enter
+/// would take it.
 private struct SessionFilterRows: View {
     let list: SessionFilterList
-    /// The filter they're all of; nil: each says its own.
-    let kind: SessionCriterion.Kind?
     let model: SessionFilterModel
     /// The height there is for them; nil: they fill what they're given, and scroll in it.
     let room: CGFloat?
@@ -44,17 +42,11 @@ private struct SessionFilterRows: View {
                 if let color = flag(choice.criterion) {
                     Image(systemName: "flag.fill").foregroundStyle(color).accessibilityHidden(true)
                 }
-                if kind == nil, !choice.criterion.standsAlone {
-                    Text(choice.criterion.kind.name)
-                        .font(theme.typography.content(.menuRow(.detail)))
-                        .foregroundStyle(theme.dim)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
                 Text("\(choice.count)")
                     .font(theme.typography.data(.caption))
                     .foregroundStyle(theme.dim)
-                if highlighted, !list.changed { PitonKeyHint(KeyChord(.return)) }
+                // It takes no height: the row is as tall as the others.
+                if highlighted, !list.changed { PitonKeyHint(KeyChord(.return)).frame(height: 0) }
             }
             .text(RowText.filters(model.presentation))
             .symbolColor(on ? theme.accent.fg : theme.dim)
@@ -68,7 +60,7 @@ private struct SessionFilterRows: View {
             model.searchAsText()
         } label: {
             PitonRow("Search sessions for “\(text)”", systemImage: "magnifyingglass", selected: highlighted) {
-                if highlighted { PitonKeyHint(KeyChord(.return)) }
+                if highlighted { PitonKeyHint(KeyChord(.return)).frame(height: 0) }
             }
             .text(RowText.filters(model.presentation))
         }
@@ -108,7 +100,13 @@ extension View {
             .onKeyPress(.upArrow) { handle(KeyChord(.up)) }
             .onKeyPress(.downArrow) { handle(KeyChord(.down)) }
             .onKeyPress(.escape) { handle(KeyChord(.escape)) }
-            .onKeyPress(.delete) { handle(KeyChord(.delete)) }
+            .onKeyPress(keys: [.delete]) { event in
+                switch event.modifiers.intersection([.command, .option, .control, .shift]) {
+                case []: handle(KeyChord(.delete))
+                case .command: handle(KeyChord(.delete, [.command]))
+                default: .ignored
+                }
+            }
     }
 }
 
@@ -176,7 +174,7 @@ struct SessionFilterSheet: View {
     /// Whether the page has a search field, which has the keys then.
     private func searches(_ page: SessionFilterInput.Page) -> Bool {
         switch page {
-        case .filters, .matches: false
+        case .filters: false
         case .values(_, let list): list.isLong
         }
     }
@@ -231,8 +229,7 @@ private struct SessionFilterPages: View {
             case .values(let kind, let list):
                 head(kind)
                 if model.sheet != nil, list.isLong { search(kind) }
-                SessionFilterRows(list: list, kind: kind, model: model, room: room)
-            case .matches(let list): SessionFilterRows(list: list, kind: nil, model: model, room: room)
+                SessionFilterRows(list: list, model: model, room: room)
             }
             PitonDivider(weight: .separator)
             footer
@@ -325,9 +322,6 @@ private struct SessionFilterPages: View {
                 case .values:
                     PitonKeyHint(KeyChord(.tab), "check")
                     PitonKeyHint(KeyChord(.escape), "back")
-                case .matches:
-                    PitonKeyHint(KeyChord(.tab), "check")
-                    PitonKeyHint(KeyChord(.escape), "close")
                 }
             }
             Spacer(minLength: 0)

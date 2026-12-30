@@ -81,13 +81,14 @@ struct PitonKeycap: View {
     }
 }
 
-/// A shortcut as dim text (`⌥⌘F`), where keycaps would be louder than what they're beside: in a field at rest, along a
-/// list's edge.
+/// A shortcut as one small muted chip (`⌥⌘F`), where keycaps would be louder than what they're beside: in a field at rest,
+/// along a list's edge.
 struct PitonKeyHint: View {
     let chord: KeyChord
     /// What it does, after it.
     var does: String?
     @Environment(\.theme) private var theme
+    @Environment(\.surfaceLevel) private var level
 
     init(_ chord: KeyChord, _ does: String? = nil) {
         self.chord = chord
@@ -98,13 +99,27 @@ struct PitonKeyHint: View {
         HStack(spacing: theme.space.xs) {
             // The system's font draws the keys' symbols at their full size; the data font's are tiny.
             // The selector keeps iOS from drawing Return's as an emoji.
-            Text(KeyEquivalents.display(chord) + "\u{FE0E}").font(theme.typography.content(.footnote))
+            Text(KeyEquivalents.display(chord) + "\u{FE0E}")
+                .font(theme.typography.content(.caption))
+                .padding(.horizontal, theme.space.xs)
+                .frame(minWidth: side, minHeight: side)
+                .pitonShape(.s, fill: fill, border: .clear, borderWidth: 0)
             if let does { Text(does).font(theme.typography.content(.footnote)) }
         }
         .foregroundStyle(theme.dim)
         .lineLimit(1)
         .fixedSize()
         .accessibilityElement(children: .combine)
+    }
+
+    private var side: CGFloat { (theme.typography.points(.caption) * 1.5).rounded() }
+
+    /// Half a keycap's fill.
+    private var fill: Color {
+        switch level {
+        case .base, .raised: theme.color("keycap.background").opacity(0.5)
+        case .overlay: theme.color("keycap.overlay.background").opacity(0.5)
+        }
     }
 }
 

@@ -141,14 +141,18 @@ final class SessionFilterModel: OverlayKeys {
     private static let keys: [(KeyChord, SessionFilterInput.Key)] = [
         (KeyChord(.up), .up), (KeyChord(.down), .down), (KeyChord(.tab), .tab), (KeyChord(.tab, [.shift]), .shiftTab),
         (KeyChord(.return), .enter), (KeyChord(.escape), .escape), (KeyChord(.delete), .deleteBackward),
+        (KeyChord(.delete, [.command]), .deleteAll),
     ]
 
     var chords: [KeyChord] {
-        Self.keys.filter { input.takes($0.1, filter: filter, choices: choices) }.map(\.0)
+        Self.keys.filter { takes($0.1) && input.takes($0.1, filter: filter, choices: choices) }.map(\.0)
     }
 
+    /// A sheet's own field has only a page's search in it: ⌘⌫ deletes that.
+    private func takes(_ key: SessionFilterInput.Key) -> Bool { key != .deleteAll || sheet == nil }
+
     func press(_ chord: KeyChord) -> Bool {
-        guard let key = Self.keys.first(where: { $0.0 == chord })?.1 else { return false }
+        guard let key = Self.keys.first(where: { $0.0 == chord })?.1, takes(key) else { return false }
         return press(key)
     }
 
