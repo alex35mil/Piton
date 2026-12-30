@@ -6,8 +6,14 @@ import PitonKit
 /// never set up. The host setup it checks and fixes is the dev instance's, inside its folder, never this Mac's own.
 @MainActor
 enum SetupSource {
-    static func load() -> MacSetup? {
-        CommandLine.arguments.contains("--onboarding") ? nil : .host
+    static func connections() -> HostConnections {
+        let connections = HostConnections()
+        if CommandLine.arguments.contains("--onboarding") {
+            connections.clear()
+        } else {
+            connections.connect(to: .thisMac)
+        }
+        return connections
     }
 
     static func hostSetup() -> HostSetup {

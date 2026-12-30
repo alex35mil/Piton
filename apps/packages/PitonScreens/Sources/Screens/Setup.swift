@@ -5,11 +5,11 @@
     @testable import PitonUI
 
     private let studio = HostAddress(host: "studio.ts.net", port: 7000)
-    private let client = studio.map(MacSetup.client) ?? .host
+    private let client = studio.map(HostRoute.remote(address:)) ?? .thisMac
 
     /// Changing what this Mac does, from `current` to `picked`; `confirmed`: once its check found `found`.
     private func role(
-        _ name: String, _ about: String, from current: MacSetup, picked: MacRole?, _ found: FixtureSetup.Found,
+        _ name: String, _ about: String, from current: HostRoute, picked: MacRole?, _ found: FixtureSetup.Found,
         address: String? = nil, confirmed: Bool = false
     ) -> Screen {
         Screen("setup/role-\(name)", about, .mac(860, 800)) { stage in
@@ -43,9 +43,9 @@
         onboarding("welcome-client", "First launch, using another Mac's Piton", .client, .ready),
         onboarding("welcome-broken", "First launch, with every step to fix", .host, .broken),
         onboarding("welcome-checking", "First launch, checking", .host, .ready, checking: true),
-        role("same", "The role it has", from: .host, picked: nil, .failure),
-        role("to-client", "From host to client", from: .host, picked: .client, .failure),
-        role("bad-address", "An address that isn't one", from: .host, picked: .client, .failure, address: "my mac"),
+        role("same", "The role it has", from: .thisMac, picked: nil, .failure),
+        role("to-client", "From host to client", from: .thisMac, picked: .client, .failure),
+        role("bad-address", "An address that isn't one", from: .thisMac, picked: .client, .failure, address: "my mac"),
         role("to-host", "From client to host", from: client, picked: .host, .failure),
         role("blocked", "To host, without a daemon", from: client, picked: .host, .noToolsOrDaemon, confirmed: true),
         role("usable", "To host, with steps left", from: client, picked: .host, .noTools, confirmed: true),

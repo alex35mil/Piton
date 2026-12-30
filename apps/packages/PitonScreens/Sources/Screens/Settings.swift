@@ -24,28 +24,28 @@ private func section(_ section: SettingsSection) -> Screen {
 @MainActor
 private func place(_ stage: Screen.Stage) -> ConnectionPlace {
     #if os(macOS)
-        if stage.layout == .mac { return .mac(connection(.host)) }
+        if stage.layout == .mac { return .mac(connection(.thisMac)) }
     #endif
     return .device(HostAddressSetting(hostAddress, save: { _ in }))
 }
 
 #if os(macOS)
-    /// This Mac's setup, on a Mac where everything's done.
+    /// The Mac's connection, on a Mac whose setup as a host is done.
     @MainActor
-    private func connection(_ setup: MacSetup) -> MacConnection {
+    private func connection(_ route: HostRoute) -> MacConnection {
         MacConnection(
-            setup: setup, lastAddress: hostAddress, hostSetup: HostSetup(runner: FixtureSetup(.ready)), apply: { _ in })
+            route: route, lastAddress: hostAddress, hostSetup: HostSetup(runner: FixtureSetup(.ready)), apply: { _ in })
     }
 
     /// What only the Mac's Settings have.
     private let macSettingsScreens = [
         Screen("settings/window", "The Mac's Settings window", .mac(860, 800), chrome: .window) {
-            MacSettings(store: $0.store, connection: connection(.host))
+            MacSettings(store: $0.store, connection: connection(.thisMac))
         },
         page("connection-client", "Connection on a Mac that uses another's Piton", .mac(645, 700)) { stage in
             SettingsPage(
                 section: .connection, store: stage.store,
-                connection: .mac(connection(hostAddress.map(MacSetup.client) ?? .host)))
+                connection: .mac(connection(hostAddress.map(HostRoute.remote(address:)) ?? .thisMac)))
         },
     ]
 #else

@@ -123,7 +123,7 @@ separately.
 
 **Onboarding.** On first launch the Mac app opens a small window, as tall as what it shows, before its own, that asks what this Mac does: host (runs the daemon; the app connects to
 its socket) or client (connects to another host over the tailnet, like the phone). The answer, a client's host address
-included, is kept on the Mac (`MacSetup`), and onboarding shows only while there's none: Settings and the menu bar then
+included, is kept on the Mac as its one connection (`HostConnections`, "Client storage"), and onboarding shows only while there's none: Settings and the menu bar then
 only point to that window, and Piton's own opens in its place once it's answered. An address is checked before it's kept, so there's always somewhere to connect.
 
 The role is changed in Settings > Connection (`ChangeRoleDialog`), from one role to the other, never through none. The
@@ -3914,7 +3914,7 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 
 #### Client storage
 
-The hosts it connects to and this device's own client preferences in `UserDefaults`; the cached host values for
+The hosts it connects to (below) and this device's own client preferences in `UserDefaults`; the cached host values for
 this device;
 imported fonts in Application Support; the phone's log capture in its `settings.json`; unsent work ("Lost replies") in
 `Piton/Unsent/<hash of the endpoint>/` in Application Support (`Sessions/UnsentStorage.swift`), so the local socket
@@ -3926,6 +3926,22 @@ file that doesn't decode or has another version is moved aside with its images, 
 no host check: session keys are never reused, so a kept message for a session the host doesn't have is refused and
 stays in its conversation, refused, for Retry or Delete.
 
+The hosts are one list in the same shape on every device (`hostConnections`, PitonKit's `HostConnections`):
+
+```json
+[
+  {"id": "<UUID>", "route": {"thisMac": {}}, "host": {"id": "<host_id>", "takesNotifications": true}},
+  {"id": "<UUID>", "route": {"remote": {"address": {"host": "my-mac.example.ts.net", "port": 7357}}}}
+]
+```
+
+A connection's `route` is this Mac's own daemon or another host's address. Its `host` is the one it last reached, absent
+until it reached one: a changed address keeps the connection and its host, until it reaches another. Whether this device
+takes a host's notifications is kept with that host. A Mac's role isn't kept: it's the route of its connection. The apps
+keep at most one connection for now, though the list can already say that a Mac is a host and also a client of others.
+A list that can't be read is none, and the app is set up again. `lastHostAddress` is the last remote address used, which
+fills the field when a Mac becomes a client again.
+
 #### A new or second Mac
 
 A host: clone the dotfiles (the global tier) and repositories, then run `piton setup` (the Mac app runs it on first
@@ -3936,8 +3952,9 @@ state (a replacement Mac imports it, above), `.local` files (secrets, per-host v
 by hand), and workflow artifacts, which resume from the tracker. `piton config check` warns about absolute paths
 under another user's home and secrets in tracked files.
 
-Several hosts in the clients are a later follow-up: a list of hosts keyed by `host_id`, with either a switch or one
-session list grouped by host. Hosts stay independent; nothing syncs between them.
+Several hosts in the clients are a later follow-up: the apps already keep their connections as a list, each with the
+`host_id` it reached ("Client storage"); what's left is using more than one, with either a switch or one session list
+grouped by host. Hosts stay independent; nothing syncs between them.
 
 #### Agent access
 

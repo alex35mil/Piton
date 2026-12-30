@@ -398,19 +398,19 @@ public struct HostAddressSetting {
 }
 
 #if os(macOS)
-    /// What the Mac app is set up as, for its Settings.
+    /// Where the Mac app connects, for its Settings.
     public struct MacConnection {
-        let setup: MacSetup
+        let route: HostRoute
         /// The last host this Mac was a client of.
         let lastAddress: HostAddress?
         let hostSetup: HostSetup
-        /// Puts another setup in use.
-        let apply: (MacSetup) -> Void
+        /// Puts another route in use.
+        let apply: (HostRoute) -> Void
 
         public init(
-            setup: MacSetup, lastAddress: HostAddress?, hostSetup: HostSetup, apply: @escaping (MacSetup) -> Void
+            route: HostRoute, lastAddress: HostAddress?, hostSetup: HostSetup, apply: @escaping (HostRoute) -> Void
         ) {
-            self.setup = setup
+            self.route = route
             self.lastAddress = lastAddress
             self.hostSetup = hostSetup
             self.apply = apply
@@ -426,20 +426,20 @@ public struct HostAddressSetting {
         var body: some View {
             PitonSection("This Mac") {
                 PitonSettingRow(
-                    "Role", description: mac.setup.role.explanation,
+                    "Role", description: mac.route.role.explanation,
                     trailing: .control(
                         HStack(spacing: theme.space.m) {
-                            Text(mac.setup.role.title)
+                            Text(mac.route.role.title)
                                 .font(theme.typography.data(.settings(.detail)))
                                 .foregroundStyle(theme.secondary)
                             Button("Change…") { ChangeRoleDialog.open(in: actions, from: mac) }
                                 .buttonStyle(PitonButton(.outline, size: .s))
                         }))
             }
-            switch mac.setup {
-            case .client(let address):
-                HostAddressSection(setting: HostAddressSetting(address) { mac.apply(.client($0)) })
-            case .host:
+            switch mac.route {
+            case .remote(let address):
+                HostAddressSection(setting: HostAddressSetting(address) { mac.apply(.remote(address: $0)) })
+            case .thisMac:
                 EmptyView()
             }
         }

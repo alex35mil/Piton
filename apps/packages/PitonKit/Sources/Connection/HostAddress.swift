@@ -33,3 +33,25 @@ public struct HostAddress: Sendable, Hashable {
 
     public var endpoint: Endpoint { .remote(url: url) }
 }
+
+/// Kept as its host and port alone; reading one checks it as typing it does.
+extension HostAddress: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case host, port
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let host = try c.decode(String.self, forKey: .host)
+        guard let address = HostAddress(host: host, port: try c.decode(Int.self, forKey: .port)) else {
+            throw DecodingError.dataCorruptedError(forKey: .host, in: c, debugDescription: "not a host address")
+        }
+        self = address
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(host, forKey: .host)
+        try c.encode(port, forKey: .port)
+    }
+}

@@ -117,18 +117,17 @@ private struct InPlaceOf: View {
     }
 }
 
-/// What this Mac is set up as (`MacSetup`, kept in `UserDefaults`), and the store that follows it. Another setup
-/// replaces the store: the old one is stopped (it would otherwise keep reconnecting to the old host) and one for the new
-/// endpoint starts. Once there's a setup there always is one, and a store with it.
+/// The app's connections (`HostConnections`), and the one store that follows the current one. Another route replaces the
+/// store: the old one is stopped (it would otherwise keep reconnecting to the old host) and one for the new endpoint
+/// starts. Once there's a connection there always is one, and a store with it.
 @MainActor
 @Observable
 final class Connection {
     private(set) var store: Store?
-    /// Nil until this Mac is first set up.
-    private var setup: MacSetup?
+    /// None until this Mac is first set up.
+    let connections = SetupSource.connections()
     /// This Mac's setup as a host, checked once for every window.
     let hostSetup = SetupSource.hostSetup()
-    private let defaults = MacSetupDefaults()
     /// Watches whether the user is at this Mac and what the host says, for as long as the app runs: with no window too.
     @ObservationIgnored private var watching: Task<Void, Never>?
     /// What notifications were last told.
@@ -136,8 +135,7 @@ final class Connection {
     @ObservationIgnored private var looking: SessionKey?
 
     init() {
-        setup = SetupSource.load()
-        if let setup { connect(to: setup.endpoint()) }
+        connect()
         watching = Task { [weak self] in
             while !Task.isCancelled {
                 self?.look()
@@ -186,23 +184,23 @@ final class Connection {
     }
 
     /// The last host this Mac was a client of.
-    var lastAddress: HostAddress? { defaults.lastAddress }
+    var lastAddress: HostAddress? { connections.lastAddress }
 
-    /// The setup as Settings shows and changes it; nil until there's one.
+    /// The connection as Settings shows and changes it; nil until there's one.
     var mac: MacConnection? {
-        guard let setup else { return nil }
-        return MacConnection(setup: setup, lastAddress: lastAddress, hostSetup: hostSetup) { self.use($0) }
+        guard let route = connections.current?.route else { return nil }
+        return MacConnection(route: route, lastAddress: lastAddress, hostSetup: hostSetup) { self.use($0) }
     }
 
-    /// Sets this Mac up, or changes what it's set up as.
-    func use(_ setup: MacSetup) {
-        guard setup != self.setup else { return }
-        defaults.save(setup)
-        self.setup = setup
-        connect(to: setup.endpoint())
+    /// Sets this Mac up, or changes where the app connects.
+    func use(_ route: HostRoute) {
+        connections.connect(to: route)
+        connect()
     }
 
-    private func connect(to endpoint: Endpoint) {
+    private func connect() {
+        guard let current = connections.current else { return }
+        let endpoint = current.route.endpoint()
         guard store?.endpoint != endpoint else { return }
         // Registered again even when the new address reaches the same host.
         reached = nil
@@ -219,6 +217,7 @@ final class Connection {
         let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
         let store = Store(endpoint: endpoint, client: name, device: .mac, unsent: .device)
         self.store = store
+        connections.follow(store, connection: current.id)
         store.start()
     }
 }

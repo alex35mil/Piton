@@ -8,16 +8,16 @@
     /// shows: an address, or every step with what's wrong. Steps too tall for the screen scroll above the buttons.
     public struct Onboarding: View {
         let setup: HostSetup
-        let done: (MacSetup) -> Void
+        let done: (HostRoute) -> Void
         @State private var picked: MacRole
         @State private var address: HostAddressDraft
         @Environment(\.theme) private var theme
 
-        public init(setup: HostSetup, lastAddress: HostAddress?, done: @escaping (MacSetup) -> Void) {
+        public init(setup: HostSetup, lastAddress: HostAddress?, done: @escaping (HostRoute) -> Void) {
             self.init(setup: setup, lastAddress: lastAddress, picked: .host, done: done)
         }
 
-        init(setup: HostSetup, lastAddress: HostAddress?, picked: MacRole, done: @escaping (MacSetup) -> Void) {
+        init(setup: HostSetup, lastAddress: HostAddress?, picked: MacRole, done: @escaping (HostRoute) -> Void) {
             self.setup = setup
             self.done = done
             _picked = State(initialValue: picked)
@@ -71,7 +71,7 @@
                 Button("Check Again") { Task { await setup.check() } }
                     .buttonStyle(PitonButton(.ghost, role: .quiet))
                     .disabled(isWorking)
-                Button(setup.readiness == .usable ? "Continue Anyway" : "Continue") { done(.host) }
+                Button(setup.readiness == .usable ? "Continue Anyway" : "Continue") { done(.thisMac) }
                     .buttonStyle(PitonButton(.filled))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canBeHost)
@@ -98,7 +98,7 @@
             HStack {
                 Spacer()
                 Button("Connect") {
-                    if let address = address.addressByHost { done(.client(address)) }
+                    if let address = address.addressByHost { done(.remote(address: address)) }
                 }
                 .buttonStyle(PitonButton(.filled))
                 .keyboardShortcut(.defaultAction)
