@@ -103,6 +103,7 @@ extension View {
             .onKeyPress(keys: [.delete]) { event in
                 switch event.modifiers.intersection([.command, .option, .control, .shift]) {
                 case []: handle(KeyChord(.delete))
+                case .option: handle(KeyChord(.delete, [.option]))
                 case .command: handle(KeyChord(.delete, [.command]))
                 default: .ignored
                 }

@@ -141,7 +141,8 @@ final class SessionFilterModel: OverlayKeys {
     private static let keys: [(KeyChord, SessionFilterInput.Key)] = [
         (KeyChord(.up), .up), (KeyChord(.down), .down), (KeyChord(.tab), .tab), (KeyChord(.tab, [.shift]), .shiftTab),
         (KeyChord(.return), .enter), (KeyChord(.escape), .escape), (KeyChord(.delete), .deleteBackward),
-        (KeyChord(.delete, [.command]), .deleteAll),
+        // With text in the field it's the text's own: it deletes a word.
+        (KeyChord(.delete, [.option]), .deleteBackward), (KeyChord(.delete, [.command]), .deleteAll),
     ]
 
     var chords: [KeyChord] {
@@ -206,7 +207,7 @@ struct SessionFilterField: View {
                             .labelStyle(.iconOnly)
                             .buttonStyle(PitonButton(.bare, role: .quiet))
                             .padding(.horizontal, theme.space.xs)
-                    } else if let chord, !focused, model.filter.criteria.isEmpty {
+                    } else if let chord, model.filter.criteria.isEmpty {
                         PitonKeyHint(chord).padding(.trailing, theme.space.xs)
                     }
                     funnel
@@ -262,7 +263,7 @@ struct SessionFilterField: View {
         if choosing { model.takeFocus() }
     }
 
-    /// The key that puts the caret here, where there's a keyboard.
+    /// The key that puts the caret here, and then opens every filter, where there's a keyboard.
     private var chord: KeyChord? {
         PhysicalKeys.present ? actions.keymap.menuChord(for: .filterSidebar, on: KeymapContext.app.path) : nil
     }

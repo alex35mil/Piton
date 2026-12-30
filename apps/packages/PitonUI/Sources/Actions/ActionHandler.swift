@@ -1174,7 +1174,8 @@ public final class ActionHandler {
             searchingSessions = true
         case .filterSidebar:
             sidebarRequests += 1
-            sessionFilter.takeFocus()
+            // Pressed again in the field, it's the button beside it.
+            if sessionFilter.focused { sessionFilter.toggleDialog() } else { sessionFilter.takeFocus() }
         case .clearSidebarFilter: sessionFilter.clear()
         case .findInSession:
             guard let conversationInFront else { return }

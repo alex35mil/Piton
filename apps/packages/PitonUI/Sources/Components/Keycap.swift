@@ -88,7 +88,6 @@ struct PitonKeyHint: View {
     /// What it does, after it.
     var does: String?
     @Environment(\.theme) private var theme
-    @Environment(\.surfaceLevel) private var level
 
     init(_ chord: KeyChord, _ does: String? = nil) {
         self.chord = chord
@@ -114,13 +113,9 @@ struct PitonKeyHint: View {
 
     private var side: CGFloat { (theme.typography.points(.caption) * 1.5).rounded() }
 
-    /// Half a keycap's fill.
-    private var fill: Color {
-        switch level {
-        case .base, .raised: theme.color("keycap.background").opacity(0.5)
-        case .overlay: theme.color("keycap.overlay.background").opacity(0.5)
-        }
-    }
+    /// A tint of the foreground on every surface: a keycap's own fill on a page is a small step from a field's, which only
+    /// its size makes show.
+    private var fill: Color { theme.color("keycap.overlay.background") }
 }
 
 /// An action's current shortcut on a focus path, as keycaps: the first one the keymap gives it there, so it follows a
