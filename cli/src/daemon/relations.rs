@@ -8,9 +8,9 @@ use std::path::Path;
 use super::chats::ParentRecorded;
 use crate::{
     relations::{
-        FoundPart, Kept, LocalWork, ParentKind, ParentRecord, PullRequestFacts, PullRequestView, RelationError,
-        Repository, SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView,
-        WorkBase, WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner,
+        FoundPart, Kept, LinkedRecord, LocalWork, ParentKind, ParentRecord, PullRequestFacts, PullRequestView,
+        RelationError, Repository, SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus,
+        TrackerItemView, WorkBase, WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner,
         WorkflowEntityRef, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
     },
     session::{
@@ -168,7 +168,23 @@ impl super::Daemon {
 
     /// The local Task `session` works on.
     pub(super) fn session_local_work(&self, source: &Path, session: SessionKey) -> Option<LocalWork> {
-        logged(source, "local work", lock(&self.state).session_local_work(session))
+        logged(
+            source,
+            "local work",
+            lock(&self.state).session_local_work(source, session),
+        )
+    }
+
+    /// What waits for the work `session` is on, with what the tracker says it blocks.
+    pub(super) fn blocks(
+        &self,
+        source: &Path,
+        session: SessionKey,
+        item: Option<&TrackerItemId>,
+        read: &[TrackerItem],
+    ) -> Vec<LinkedRecord> {
+        let found = lock(&self.state).blocks(source, session, item, read);
+        logged(source, "blocked work", found.map(Some)).unwrap_or_default()
     }
 
     /// The items `session` took up, in order, with what its Work widget's History shows.

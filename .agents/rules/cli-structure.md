@@ -77,7 +77,8 @@ every new file.
   `tracker/publish.rs` (one write), `session/status_labels.rs` (the words a session shows for its status),
   `project/shipped.rs` (what a branch would ship, to tell a later change), `daemon/stages.rs` (moving it), `agent/relations.rs`
   (the workflow tools' request). What blocks it: `relations/blocker.rs` (the model), `state/blockers.rs` (the table), `daemon/blockers.rs`
-  (telling the agent, and the check of the tracker and forge).
+  (telling the agent, and the check of the tracker and forge); what it blocks on the tracker is `tracker/blocking.rs`, and the session a
+  Work widget's row opens `daemon/linked_work.rs`.
 - **A user's message** is composed as `session/message_text.rs` (`MessageText`: text with typed references): the only place that writes a
   reference (a file, another agent, a long paste) as the text the agent gets, and finds it again. Another kind of reference is a variant of its `Reference`. The checkout whose files a
   prompt box offers is `daemon/files.rs`, over `project/files.rs`; the agents it offers are `daemon/messages.rs`'s, and where the apps find

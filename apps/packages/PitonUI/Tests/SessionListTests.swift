@@ -49,6 +49,7 @@
                 #expect(try label(status, .implementing) == "Implementing")
                 #expect(try label(status, .ready) == "Ready")
                 #expect(try label(status, .shipped) == "Shipped")
+                #expect(try label(status, .canceled) == "Canceled")
             }
             #expect(try label(.needsInput, .planning) == "Needs input")
             #expect(try label(.stopping, .implementing) == "Stopping")

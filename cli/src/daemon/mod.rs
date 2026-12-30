@@ -24,6 +24,7 @@ mod failed_starts;
 mod files;
 mod flags;
 mod limits;
+mod linked_work;
 mod lookup;
 mod merge_queue;
 mod messages;

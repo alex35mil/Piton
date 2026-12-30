@@ -74,6 +74,8 @@ public enum WorkStage: String, Codable, Sendable, Hashable {
     case ready
     /// Merged, or a parent completed.
     case shipped
+    /// Given up.
+    case canceled
 }
 
 /// What a session is to the user, decided by the daemon from its checkout: a session (in a worker, for work), a thread
@@ -100,7 +102,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public let item: SessionItem?
     public let state: SessionState
     /// Where its work stands; nil for a session on no workflow entity, a thread, a chat's but an Epic's or a parent Task's,
-    /// canceled work, and finished work while the agent runs.
+    /// and finished work while the agent runs.
     public let stage: WorkStage?
     /// Its prompt box's draft: a live session's composer, or a failed first run's kept prompt.
     public let draft: SessionDraft?

@@ -176,14 +176,24 @@ enum PitonWidgetLabel {
     }
 }
 
+/// Where a widget's row leads. Only a row that could lead either way says which: `outside` and `inside`.
+enum PitonWidgetLink {
+    /// A page, for a row that never leads anywhere else.
+    case page(String)
+    /// A page, marked with an arrow: rows beside it open in Piton.
+    case outside(String)
+    /// Something in Piton, with its page behind an arrow of its own when it has one.
+    case inside(open: () -> Void, page: String?)
+}
+
 /// A row of a widget: an optional leading symbol, its label, and trailing content. An indented row starts one symbol's width
 /// in, so its label lines up with the labels of rows that have a symbol; one with a symbol too nests a level deeper (a
-/// History item's pull requests). A link row opens its page; on the Mac the pointer turns into a hand over it. A label
+/// History item's pull requests). A row with a link opens it (`PitonWidgetLink`); on the Mac the pointer turns into a hand over it. A label
 /// cut off with … shows in full in a tooltip.
 struct PitonWidgetRow<Trailing: View>: View {
     let label: PitonWidgetLabel
     var symbol: PitonSymbol?
-    var link: String?
+    var link: PitonWidgetLink?
     var indent = false
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.theme) private var theme
@@ -208,12 +218,14 @@ struct PitonWidgetRow<Trailing: View>: View {
                 // The label fills the row and ends with its name, at the trailing edge where a chip sits.
                 EmptyView()
             case .text, .flow:
-                Spacer(minLength: theme.space.s)
+                // It takes what the label leaves: at the label's own priority it would take half of the room first.
+                Spacer(minLength: 0).layoutPriority(-1)
             }
             // The trailing value (a status chip, a count) keeps its whole width: the label is what gets cut.
             trailing()
                 .fixedSize()
                 .layoutPriority(1)
+            arrow.layoutPriority(1)
         }
         .padding(.horizontal, theme.space.m)
         .padding(.vertical, theme.space.s)
@@ -222,11 +234,41 @@ struct PitonWidgetRow<Trailing: View>: View {
         // Without a link, a click is the widget's.
         .gesture(
             TapGesture().onEnded {
-                if let link { Browser.open(link) }
+                switch link {
+                case .page(let page), .outside(let page): Browser.open(page)
+                case .inside(let open, _): open()
+                case nil: break
+                }
             }, including: link == nil ? .subviews : .all
         )
         .pointingCursor(link != nil)
         .accessibilityAddTraits(link != nil ? .isLink : [])
+    }
+
+    /// The arrow out of Piton: a mark where the whole row leads out, a button of its own where the row opens in Piton. A row
+    /// that opens in Piton and has no page keeps its room, so the values line up.
+    @ViewBuilder
+    private var arrow: some View {
+        let mark = Image(systemName: "arrow.up.right")
+            .font(theme.typography.data(.widget(.value)))
+            .frame(width: theme.typography.points(.body))
+        switch link {
+        case .page, nil: EmptyView()
+        case .outside: mark.foregroundStyle(theme.dim).accessibilityHidden(true)
+        case .inside(_, let page?):
+            Button {
+                Browser.open(page)
+            } label: {
+                // As tall as the row, and to its edge: easy to hit.
+                mark.padding(.vertical, theme.space.s).padding(.trailing, theme.space.m)
+            }
+            .buttonStyle(PitonButton(.bare, role: .quiet))
+            .pitonTooltip("Open on Tracker", tap: .containerTaps)
+            .accessibilityLabel("Open on Tracker")
+            .padding(.vertical, -theme.space.s)
+            .padding(.trailing, -theme.space.m)
+        case .inside(_, nil): mark.hidden()
+        }
     }
 
     @ViewBuilder
@@ -238,7 +280,9 @@ struct PitonWidgetRow<Trailing: View>: View {
                     .font(theme.typography.content(.widget(.text)))
                     .foregroundStyle(theme.text)
                 if let detail {
+                    // Words, read from their start: a name with a telling end (a branch) is a badge, cut in its middle.
                     Text(detail)
+                        .truncationMode(.tail)
                         .font(theme.typography.data(.widget(.value)))
                         .foregroundStyle(theme.dim)
                 }
@@ -303,26 +347,28 @@ private struct SourceTargetLayout: Layout {
 
 extension PitonWidgetRow where Trailing == EmptyView {
     init(
-        _ text: String, detail: String? = nil, symbol: PitonSymbol? = nil, link: String? = nil, indent: Bool = false
+        _ text: String, detail: String? = nil, symbol: PitonSymbol? = nil, link: PitonWidgetLink? = nil,
+        indent: Bool = false
     ) {
         self.init(.text(text, detail: detail), symbol: symbol, link: link, indent: indent) { EmptyView() }
     }
 
-    init(_ label: PitonWidgetLabel, symbol: PitonSymbol? = nil, link: String? = nil, indent: Bool = false) {
+    init(_ label: PitonWidgetLabel, symbol: PitonSymbol? = nil, link: PitonWidgetLink? = nil, indent: Bool = false) {
         self.init(label, symbol: symbol, link: link, indent: indent) { EmptyView() }
     }
 }
 
 extension PitonWidgetRow {
     init(
-        _ text: String, detail: String? = nil, symbol: PitonSymbol? = nil, link: String? = nil, indent: Bool = false,
+        _ text: String, detail: String? = nil, symbol: PitonSymbol? = nil, link: PitonWidgetLink? = nil,
+        indent: Bool = false,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.init(.text(text, detail: detail), symbol: symbol, link: link, indent: indent, trailing: trailing)
     }
 
     init(
-        _ label: PitonWidgetLabel, symbol: PitonSymbol? = nil, link: String? = nil, indent: Bool = false,
+        _ label: PitonWidgetLabel, symbol: PitonSymbol? = nil, link: PitonWidgetLink? = nil, indent: Bool = false,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.label = label

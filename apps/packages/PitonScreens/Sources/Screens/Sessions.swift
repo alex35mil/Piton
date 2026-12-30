@@ -106,6 +106,7 @@ let sessionScreens: [Screen] = [
     list("empty", "No session yet", data: Fixtures.nothing),
     list("stages", "Every stage, running and stopped, and what keeps its own word", data: Fixtures.stages),
     list("epics", "Epics' chats with their stage, over their groups", data: Fixtures.epics),
+    list("epics-compact", "Epics' chats with compact cards", data: Fixtures.compactEpics),
     list("stages-long-labels", "The longest status label on every card", data: Fixtures.longLabels.stages),
     list("epics-long-labels", "The longest status label on Epics' chats", data: Fixtures.longLabels.epics),
     list("projects", "Many projects, the Assistant's button in the window's row", data: Fixtures.projects),

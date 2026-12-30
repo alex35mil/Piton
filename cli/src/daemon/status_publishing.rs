@@ -189,7 +189,7 @@ impl Daemon {
 
     /// Reads `item`'s Status on the tracker and keeps it, with what it means for the work.
     async fn read_status(self: &Arc<Self>, source: &Path, item: &TrackerItem) {
-        let read = self.read_live(source, std::slice::from_ref(&item.id), &[]).await;
+        let read = self.read_live(source, std::slice::from_ref(&item.id), &[], None).await;
         for (id, state) in read.live.items {
             if id == item.id {
                 let facts = TrackerItem {

@@ -7,6 +7,7 @@ public struct StatusLabels: Codable, Sendable, Hashable {
     public let blocked: String
     public let ready: String
     public let shipped: String
+    public let canceled: String
     public let working: String
     public let idle: String
     public let needsInput: String
@@ -14,14 +15,16 @@ public struct StatusLabels: Codable, Sendable, Hashable {
     public let stopped: String
 
     enum CodingKeys: String, CodingKey {
-        case starting, planning, implementing, blocked, ready, shipped, working, idle, stopping, stopped
+        case starting, planning, implementing, blocked, ready, shipped, canceled, working, idle, stopping,
+            stopped
         case needsInput = "needs_input"
     }
 
     /// Piton's own, until the daemon said.
     public static let builtIn = StatusLabels(
         starting: "Starting", planning: "Planning", implementing: "Implementing", blocked: "Blocked",
-        ready: "Ready", shipped: "Shipped", working: "Working", idle: "Idle", needsInput: "Needs input",
+        ready: "Ready", shipped: "Shipped", canceled: "Canceled", working: "Working", idle: "Idle",
+        needsInput: "Needs input",
         stopping: "Stopping", stopped: "Stopped")
 
     public func word(_ stage: WorkStage) -> String {
@@ -32,6 +35,7 @@ public struct StatusLabels: Codable, Sendable, Hashable {
         case .blocked: blocked
         case .ready: ready
         case .shipped: shipped
+        case .canceled: canceled
         }
     }
 

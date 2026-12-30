@@ -334,11 +334,12 @@ struct SessionListView: View {
                 Button {
                     selected = .chat(chat.chat)
                 } label: {
-                    ChatRow(chat: chat, selected: chatSelection == chat.chat)
+                    ChatRow(chat: chat, selected: chatSelection == chat.chat, cards: cards)
                 }
                 .buttonStyle(.plain)
             #else
-                ChatRow(chat: chat, selected: chatSelection == chat.chat).tag(SessionListRow.chat(chat.chat))
+                ChatRow(chat: chat, selected: chatSelection == chat.chat, cards: cards).tag(
+                    SessionListRow.chat(chat.chat))
             #endif
         }
         .modifier(RowMatch(row: .chat(chat.chat)))

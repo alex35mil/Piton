@@ -1,6 +1,6 @@
 # Stage
 
-Stage is where the work stands, as the user sees it in Piton: Planning, Implementing, Ready, or Shipped. Piton keeps it for every entity, a local Task's too, and writes the tracker's Status from it. Nothing waits on it.
+Stage is where the work stands, as the user sees it in Piton: Planning, Implementing, Ready, Shipped, or Canceled. Piton keeps it for every entity, a local Task's too, and writes the tracker's Status from it. Nothing waits on it.
 
 Never write the Status of started work yourself. The steps move the stage, and Status follows:
 
@@ -12,7 +12,7 @@ Never write the Status of started work yourself. The steps move the stage, and S
 | The result is reported: `inspect_delivery_gate` with `submit` | Ready | In Progress |
 | `submit_task`, or a submitted PR's work reported ready again: `set_stage` with `ready` | Ready | In Review, while the PR is open |
 | `ship_task`, the merge of the whole work's PR, or `set_stage` with `shipped` | Shipped | Done |
-| `set_stage` with `canceled` | none shown | Canceled |
+| `set_stage` with `canceled` | Canceled | Canceled |
 
 - **Ready needs a finished final review.** Without one, `inspect_delivery_gate` answers `notReady` and `set_stage` stops, with the reason: finish the review and call it again.
 - **A plan that's ready but can't be built yet,** because it waits for other work, stays in Planning: call `set_stage` with `implementing` only when you begin.

@@ -5,8 +5,11 @@
 
 use serde::Serialize;
 
-use super::{Kept, TrackerItemId, TrackerItemStatus, TrackerItemView};
-use crate::session::context::{Checks, PullState};
+use super::{Kept, ShownStage, TrackerItemId, TrackerItemStatus, TrackerItemView};
+use crate::session::{
+    SessionKey,
+    context::{Checks, PullState},
+};
 
 /// Where a work item's base came from in the relations, with the branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +38,7 @@ pub struct WorkRecord {
     /// Why that Status isn't on the tracker yet, when the last try to write it failed.
     pub unpublished: Option<String>,
     /// The open blockers it waits for, while it's being planned or done.
-    pub blocked_by: Vec<BlockedBy>,
+    pub blocked_by: Vec<LinkedRecord>,
     /// The published plan's page (a GitHub issue comment, a Linear document).
     pub plan: Option<String>,
     /// Its own pull requests, in the order they were recorded.
@@ -44,14 +47,19 @@ pub struct WorkRecord {
     pub children: Vec<ChildRecord>,
 }
 
-/// A blocker as the Work widget lists it; a local Task has only its title.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BlockedBy {
-    #[serde(skip_serializing_if = "Option::is_none")]
+/// Work the Work widget names beside the session's own: what it's called, who works on it, and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedRecord {
+    /// None for a local Task, which has only its title.
+    pub item: Option<TrackerItemId>,
     pub reference: Option<String>,
     pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The sessions that work on it now, newest first, archived ones too: which one to open is the daemon's
+    /// (`daemon/linked_work.rs`).
+    pub sessions: Vec<SessionKey>,
+    /// Its stage as one with no agent running shows it; for work that never started here, how it finished on the tracker.
+    pub stage: Option<ShownStage>,
 }
 
 /// A local Task a session works on: it has no tracker item, so its title names it.
@@ -65,6 +73,7 @@ pub struct LocalWork {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildRecord {
     pub item: TrackerItemView,
+    pub link: LinkedRecord,
     /// Worked out from its stage once it started here, else the tracker's Status as last known; none when neither says.
     pub status: Option<TrackerItemStatus>,
     pub pull_request: Option<RecordedPullRequest>,
@@ -76,6 +85,7 @@ pub struct ChildRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTrackerItem {
     pub item: TrackerItemView,
+    pub link: LinkedRecord,
     /// How far it is ([`ChildRecord::status`]).
     pub status: Option<TrackerItemStatus>,
     pub pull_requests: Vec<RecordedPullRequest>,

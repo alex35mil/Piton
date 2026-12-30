@@ -62,7 +62,6 @@ impl SessionTask {
     /// Sends watchers the context when it differs from what they were last sent.
     pub(super) fn publish_context(&mut self) {
         self.refresh_clients();
-        self.context.status = Some(self.status());
         if self.watchers.is_empty() {
             self.context_sent = None;
             return;
@@ -86,7 +85,6 @@ impl SessionTask {
     /// The context as it is now, to a watcher that just got its snapshot.
     pub(super) fn context_line(&mut self) -> Arc<str> {
         self.refresh_clients();
-        self.context.status = Some(self.status());
         let key = lock(&self.shared).key;
         json!({"type": "context", "session": key, "context": self.context.context()})
             .to_string()

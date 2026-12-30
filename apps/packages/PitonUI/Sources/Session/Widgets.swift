@@ -4,10 +4,12 @@ import SwiftUI
 /// The session's widgets, one view each. Each takes its slice of the session's context and whether it's extended;
 /// `SessionWidgetsView` orders them and hides the ones with nothing to show.
 
-/// The current item, what blocks it, and its inline PR, then the branch, Tasks and finally History. Extended adds the plan,
+/// The current item with the word its session's card shows, its inline PR, what blocks it and what it blocks, then the branch, Tasks and finally History. Extended adds the plan,
 /// checks and the rows under each summary.
 struct WorkWidget: View {
     let work: SessionContext.Work
+    /// The session it's about, as the list has it.
+    let session: SessionEntry?
     let checkedAt: UInt64?
     /// Failed tracker or forge reads (the live facts shown are the last good ones), and a Status that couldn't be written. A warning mark in the header says so.
     let problems: [SessionContext.Problem]
@@ -57,32 +59,28 @@ struct WorkWidget: View {
         PitonWidgetRow(
             current.item.reference ?? current.item.title,
             detail: current.item.reference == nil ? nil : current.item.title,
-            symbol: .work(.current), link: current.item.url
+            symbol: .work(.current), link: current.item.url.map(PitonWidgetLink.page)
         ) {
-            if let status = current.item.status { PitonChip(status, role: .accent) }
-        }
-        if let stage = current.item.stage {
-            PitonWidgetDivider()
-            PitonWidgetRow("Stage", symbol: .work(.stage)) { PitonChip(labels.word(stage)) }
-        }
-        if !current.blockedBy.isEmpty {
-            PitonWidgetDivider()
-            PitonWidgetRow("Blocked by", symbol: .work(.blocked))
-            ForEach(Array(current.blockedBy.enumerated()), id: \.offset) { _, blocker in
-                PitonWidgetRow(
-                    blocker.reference ?? blocker.title, detail: blocker.reference == nil ? nil : blocker.title,
-                    link: blocker.url, indent: true)
-            }
+            if let session { PitonChip(labels.word(session), role: session.state.role) }
         }
         if extended, let plan = current.plan {
             PitonWidgetDivider()
-            PitonWidgetRow("Plan", symbol: .work(.plan), link: plan) {
-                Text("↗").font(theme.typography.content(.widget(.text))).foregroundStyle(theme.text)
-            }
+            PitonWidgetRow("Plan", symbol: .work(.plan), link: .outside(plan))
         }
         if let pull = current.pullRequest {
             PitonWidgetDivider()
             WorkPullRow(pull: pull, placement: .inline(extended: extended))
+        }
+        linked("Blocked by", .blocked, current.blockedBy)
+        linked("Blocks", .blocks, current.blocks)
+    }
+
+    @ViewBuilder
+    private func linked(_ title: String, _ symbol: WorkSymbol, _ items: [SessionContext.LinkedWork]) -> some View {
+        if !items.isEmpty {
+            PitonWidgetDivider()
+            PitonWidgetRow(title, symbol: .work(symbol))
+            ForEach(Array(items.enumerated()), id: \.offset) { _, work in LinkedWorkRow(work: work) }
         }
     }
 
@@ -103,17 +101,12 @@ struct WorkWidget: View {
         return "\(done.count)/\(counted.count) done"
     }
 
-    /// A child: its reference and title, its PR in the detail (`#570 merged`), its Status as a chip.
+    /// A child: its reference and title, its PR after them (`#570 merged`), and where it stands.
     private func childRow(_ child: SessionContext.WorkChild) -> some View {
         let pull = child.pullRequest.map { pull in
             ["#\(pull.number)", pull.state.map { $0.label.lowercased() }].compactMap { $0 }.joined(separator: " ")
         }
-        let detail = [child.reference == nil ? nil : child.title, pull].compactMap { $0 }.joined(separator: " · ")
-        return PitonWidgetRow(
-            child.reference ?? child.title, detail: detail.isEmpty ? nil : detail, link: child.url, indent: true
-        ) {
-            if let status = child.status { PitonChip(status) }
-        }
+        return LinkedWorkRow(work: child.work, more: pull)
     }
 
     /// What failed, said for a tooltip: each role's message, and, when a read did, that what's shown is the last good one.
@@ -132,7 +125,7 @@ struct WorkWidget: View {
             }
         }
         let unread = problems.contains { $0.during == .read }
-        return (lines + (unread ? ["Status and pull requests are as of the last read that worked."] : []))
+        return (lines + (unread ? ["Pull requests and blocked work are as of the last read that worked."] : []))
             .joined(separator: "\n")
     }
 
@@ -158,7 +151,7 @@ struct WorkPullRow: View {
             case .history: (pull.checks.map(checks), true)
             }
         PitonWidgetRow(
-            "#\(pull.number)", detail: detail, symbol: .work(.pullRequest), link: pull.url, indent: indent
+            "#\(pull.number)", detail: detail, symbol: .work(.pullRequest), link: .page(pull.url), indent: indent
         ) {
             if let state = pull.state { PitonChip(state.label, role: state.role) }
         }

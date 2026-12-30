@@ -13,12 +13,12 @@ use serde::{Deserialize, Serialize};
 use super::{StateError, db::State, sqlite};
 use crate::{
     relations::{
-        Change, ChildRecord, ChildView, Finish, FoundPart, ItemRead, Keeping, Kept, KeptItem, Lifecycle, LocalWork,
-        OwnerView, ParentKind, ParentRecord, ParentView, Part, PartsRead, Publication, PullRequestFacts,
+        Change, ChildRecord, ChildView, Finish, FoundPart, ItemRead, Keeping, Kept, KeptItem, Lifecycle, LinkedRecord,
+        LocalWork, OwnerView, ParentKind, ParentRecord, ParentView, Part, PartsRead, Publication, PullRequestFacts,
         PullRequestView, RecordedPullRequest, RelationError, RelationRefusal, Repository, Seen, SessionTrackerItem,
-        Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase, WorkRecord,
-        WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape,
-        WorkflowEntityState, WorkflowEntitySummary, WorkflowEntityView, WorkflowState, keep,
+        SessionWork, ShownStage, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase,
+        WorkRecord, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef,
+        WorkflowEntityShape, WorkflowEntityState, WorkflowEntitySummary, WorkflowEntityView, WorkflowState, keep,
         stage::{Stage, StageEvent},
         workflow_entity::BranchRelation,
     },
@@ -211,7 +211,7 @@ impl Tx<'_> {
     }
 
     /// The entity `session` works on.
-    fn session_entity(&self, session: SessionKey) -> Result<Option<WorkflowEntityRow>> {
+    pub(super) fn session_entity(&self, session: SessionKey) -> Result<Option<WorkflowEntityRow>> {
         self.workflow_entity_where(
             "id = (SELECT workflow_entity FROM session_workflow_entities WHERE session = ?1)",
             params![session as i64],
@@ -679,6 +679,76 @@ impl Tx<'_> {
         })
     }
 
+    /// `item`'s work, for a link to it; `entity` is its entity in the source, when it has one there.
+    pub(super) fn linked_item(
+        &self,
+        entity: Option<&WorkflowEntityRow>,
+        item: &TrackerItemView,
+    ) -> Result<LinkedRecord> {
+        let started = match entity {
+            Some(row) => self.shown_stopped(row)?,
+            None => None,
+        };
+        // The tracker's Status is only asked how work that never started here finished.
+        let on_tracker = || match &item.status.as_ref()?.value {
+            TrackerItemStatus::Lifecycle { lifecycle } => match lifecycle {
+                Lifecycle::Done => Some(ShownStage::Shipped),
+                Lifecycle::Canceled => Some(ShownStage::Canceled),
+                Lifecycle::Backlog | Lifecycle::Todo | Lifecycle::InProgress | Lifecycle::InReview => None,
+            },
+            TrackerItemStatus::Unmapped { .. } => None,
+        };
+        let id = &item.item.id;
+        Ok(LinkedRecord {
+            item: Some(id.clone()),
+            reference: item.item.reference.clone(),
+            title: item.item.title.clone(),
+            url: item.item.url.clone(),
+            sessions: self.sessions_on(entity.map(|row| row.id), Some(id))?,
+            stage: started.or_else(on_tracker),
+        })
+    }
+
+    /// A local Task's work, for a link to it.
+    pub(super) fn linked_local(&self, row: &WorkflowEntityRow) -> Result<LinkedRecord> {
+        Ok(LinkedRecord {
+            item: None,
+            reference: None,
+            title: row.title.clone().unwrap_or_default(),
+            url: None,
+            sessions: self.sessions_on(Some(row.id), None)?,
+            stage: self.shown_stopped(row)?,
+        })
+    }
+
+    /// The stage a started entity shows while no agent runs on it.
+    fn shown_stopped(&self, row: &WorkflowEntityRow) -> Result<Option<ShownStage>> {
+        let Some(stage) = &row.stage else { return Ok(None) };
+        let work = SessionWork {
+            stage: self.decode("entity stage", stage)?,
+            blocked: self.waits(row.id)?,
+        };
+        Ok(work.shown(None))
+    }
+
+    /// The sessions on `entity` now, and those whose current item is `item` and that have no entity yet, newest first.
+    fn sessions_on(&self, entity: Option<i64>, item: Option<&TrackerItemId>) -> Result<Vec<SessionKey>> {
+        let mut statement = self
+            .tx
+            .prepare(
+                "SELECT session FROM session_workflow_entities WHERE workflow_entity = ?1 \
+                 UNION SELECT session FROM session_tracker_items t WHERE tracker_item = ?2 \
+                 AND position = (SELECT MAX(position) FROM session_tracker_items WHERE session = t.session) \
+                 AND session NOT IN (SELECT session FROM session_workflow_entities) ORDER BY session DESC",
+            )
+            .map_err(|e| self.sql(e))?;
+        let sessions = statement
+            .query_map(params![entity, item.map(ToString::to_string)], |r| r.get::<_, i64>(0))
+            .and_then(Iterator::collect::<rusqlite::Result<Vec<i64>>>)
+            .map_err(|e| self.sql(e))?;
+        Ok(sessions.into_iter().map(|key| key as SessionKey).collect())
+    }
+
     /// An entity's latest recorded pull request.
     fn latest_pull_request(&self, entity: i64) -> Result<Option<RecordedPullRequest>> {
         Ok(self.pull_request_views(entity)?.pop().map(recorded))
@@ -963,12 +1033,12 @@ impl State {
     }
 
     /// The local Task `session` works on, for its Work widget; none when its entity has a tracker item, or it has none.
-    pub fn session_local_work(&self, session: SessionKey) -> Result<Option<LocalWork>> {
+    pub fn session_local_work(&self, source: &Path, session: SessionKey) -> Result<Option<LocalWork>> {
         let tx = self.transaction()?;
         let Some(row) = tx.session_entity(session)? else {
             return Ok(None);
         };
-        let blocked_by = tx.blocked_by(&row)?;
+        let blocked_by = tx.blocked_by(source, &row)?;
         let Some(title) = row.title else { return Ok(None) };
         let pull_requests = tx.pull_request_views(row.id)?.into_iter().map(recorded).collect();
         Ok(Some(LocalWork {
@@ -1775,6 +1845,7 @@ impl State {
             };
             let item = tx.tracker_item_view(item)?;
             children.push(ChildRecord {
+                link: tx.linked_item(Some(&child), &item)?,
                 status: tx.item_status(Some(&child), &item)?,
                 item,
                 pull_request: tx.latest_pull_request(child.id)?,
@@ -1787,7 +1858,7 @@ impl State {
         Ok(Some(WorkRecord {
             status,
             unpublished,
-            blocked_by: tx.blocked_by(&row)?,
+            blocked_by: tx.blocked_by(source, &row)?,
             plan: row.plan,
             pull_requests,
             children,
@@ -1813,6 +1884,7 @@ impl State {
                 let item = tx.tracker_item_view(id)?;
                 let entity = tx.workflow_entity_by_tracker_item(source, &item.item.id)?;
                 let status = tx.item_status(entity.as_ref(), &item)?;
+                let link = tx.linked_item(entity.as_ref(), &item)?;
                 let pull_requests = match entity {
                     Some(row) => tx.pull_request_views(row.id)?.into_iter().map(recorded).collect(),
                     None => Vec::new(),
@@ -1839,6 +1911,7 @@ impl State {
                 };
                 Ok(SessionTrackerItem {
                     item,
+                    link,
                     status,
                     pull_requests,
                     changed_at,
@@ -3151,7 +3224,7 @@ pub(super) mod tests {
         state
             .record_pull_request(source, Path::new("tasks/local"), &pull(8, None), 210)
             .unwrap();
-        let local = state.session_local_work(2).unwrap().unwrap();
+        let local = state.session_local_work(Path::new(SOURCE), 2).unwrap().unwrap();
         assert_eq!((local.title.as_str(), local.work.pull_requests[0].number), ("Local", 8));
         assert_eq!(
             state.session_stages().unwrap(),
@@ -3166,7 +3239,7 @@ pub(super) mod tests {
             "the newest"
         );
         assert_eq!(
-            state.session_local_work(2).unwrap(),
+            state.session_local_work(Path::new(SOURCE), 2).unwrap(),
             None,
             "a tracked one is the item's"
         );

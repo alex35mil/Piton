@@ -152,10 +152,11 @@ enum Fixtures {
     static let stages: FixtureData = {
         var data = nothing
         let live: [(String, SessionStatus)] = [("runs", .working), ("stopped", .idle)]
-        let shown = [WorkStage.starting, .planning, .implementing, .blocked, .ready, .shipped].flatMap { stage in
+        let shown = [WorkStage.starting, .planning, .implementing, .blocked, .ready, .shipped, .canceled].flatMap {
+            stage in
             live.compactMap { agent, status -> (String, [String: JSON])? in
-                // The daemon never sends Blocked, Ready, or Shipped while the agent runs.
-                if [.blocked, .ready, .shipped].contains(stage), status == .working { return nil }
+                // The daemon never sends Blocked, Ready, Shipped, or Canceled while the agent runs.
+                if [.blocked, .ready, .shipped, .canceled].contains(stage), status == .working { return nil }
                 // Starting is only a run's.
                 if stage == .starting, status == .idle { return nil }
                 return (
@@ -305,7 +306,8 @@ enum Fixtures {
     private static func statusLabels(all: String? = nil) -> JSON {
         let own = [
             "starting": "Starting", "planning": "Planning", "implementing": "Implementing",
-            "blocked": "Blocked", "ready": "Ready", "shipped": "Shipped", "working": "Working", "idle": "Idle",
+            "blocked": "Blocked", "ready": "Ready", "shipped": "Shipped", "canceled": "Canceled", "working": "Working",
+            "idle": "Idle",
             "needs_input": "Needs input",
             "stopping": "Stopping", "stopped": "Stopped",
         ]
@@ -326,13 +328,40 @@ enum Fixtures {
         return (labeled(stages), labeled(epics))
     }()
 
-    /// Epics' chats heading their groups: running, stopped, shipped, and one that never ran.
+    /// `epics` with compact session cards.
+    static let compactEpics: FixtureData = {
+        var data = epics
+        guard case .object(var line) = data.daemon, case .object(var state)? = line["state"],
+            let settings = state["settings"]?.array, case .object(var cards)? = settings.first
+        else { preconditionFailure("the fixture's daemon has no settings") }
+        cards["key"] = .string(LayoutPreferences.sessionCardsKey)
+        cards["scope"] = "client"
+        cards["value"] = "compact"
+        state["settings"] = .array(
+            settings.filter { $0["key"]?.string != LayoutPreferences.sessionCardsKey } + [.object(cards)])
+        line["state"] = .object(state)
+        data.daemon = .object(line)
+        return data
+    }()
+
+    /// Epics' chats heading their groups: running, stopped, flagged, shipped, and one that never ran.
     static let epics: FixtureData = {
         var data = nothing
         let epics: [(String, [String: JSON])] = [
             ("Rework the login, end to end, on every platform", Self.live(.working, ["stage": "implementing"])),
             ("Speed up search", ["state": "stopped", "stage": "implementing"]),
-            ("Share the importer", Self.live(.idle, ["stage": "blocked"])),
+            (
+                "Share the importer",
+                Self.live(
+                    .idle,
+                    [
+                        "stage": "blocked",
+                        "flag": [
+                            "key": "needs_review", "note": "Test each public-facing feature",
+                            "kind": ["name": "Needs Review", "color": "purple", "priority": "normal"], "at": 1,
+                        ],
+                    ])
+            ),
             ("Move the docs", Self.live(.idle, ["stage": "shipped"])),
             ("Never ran", [:]),
         ]
@@ -357,11 +386,16 @@ enum Fixtures {
                     let chat: [String: JSON] = [
                         "chat": .integer(Int64(10 + n)), "name": .string(epic.0), "parent": "epic", "favorite": false,
                         "scope": ["kind": "parent", "source": .string(project), "item": .object(item(n))],
-                        "message_at": ago(minutes: 5), "gates": ["plan": false, "submit": false, "ship": true],
+                        "gates": ["plan": false, "submit": false, "ship": true],
                         "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
                     ]
                     let own: [String: JSON] =
-                        epic.1.isEmpty ? [:] : ["session": session(SessionKey(80 + n), epic.0, minutes: 5, epic.1)]
+                        epic.1.isEmpty
+                        ? [:]
+                        : [
+                            "message_at": ago(minutes: 5),
+                            "session": session(SessionKey(80 + n), epic.0, minutes: 5, epic.1),
+                        ]
                     return .object(chat.merging(own) { $1 })
                 }),
             "sessions": .array(
