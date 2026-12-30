@@ -684,6 +684,7 @@ impl Daemon {
         session: SessionArg,
         key: SessionKey,
         name: Option<String>,
+        reading: launch::fnox_daemon::Reading,
     ) -> Result<SessionHandle, LaunchError> {
         let SessionLaunch {
             config,
@@ -986,6 +987,7 @@ impl Daemon {
             policy,
             facts,
             proxy,
+            reading,
             commands,
             source: launch_config.source.clone(),
             checkout: launch_config.checkout.clone(),
@@ -1056,7 +1058,8 @@ impl Daemon {
     }
 
     /// Launches the pi of session `key` in `workspace`, its pi session named `name` (the session's title). A repository
-    /// whose trust the user hasn't decided refuses with [`LaunchError::TrustNeeded`], so the client asks.
+    /// whose trust the user hasn't decided refuses with [`LaunchError::TrustNeeded`], so the client asks. Behind fnox,
+    /// its secrets are read as `reading` says, and pi starts only once they are ([`SessionHandle::pi_started`]).
     async fn launch_in(
         self: &Arc<Self>,
         workspace: &Path,
@@ -1064,6 +1067,7 @@ impl Daemon {
         run: &session::Run,
         key: SessionKey,
         name: Option<String>,
+        reading: launch::fnox_daemon::Reading,
     ) -> Result<SessionHandle, LaunchError> {
         let launch = self.prepare_session(workspace, runtime).await?;
         // Every launch names the model, so pi never picks one: on a resume, pi restores its file's model only when that
@@ -1114,7 +1118,7 @@ impl Daemon {
             Some(file) => SessionArg::Resume(file.clone(), main),
             None => SessionArg::New(main),
         };
-        self.launch(launch, session, key, name)
+        self.launch(launch, session, key, name, reading)
     }
 
     /// A resumed chat session's reviewer, with the rest of its chat's models. One that can't be saved stays as it was.

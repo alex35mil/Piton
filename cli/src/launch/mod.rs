@@ -3,6 +3,7 @@
 pub mod claude_sockets;
 pub mod env;
 pub mod fnox;
+pub mod fnox_daemon;
 pub mod git;
 pub mod handoff;
 pub mod oneoff;
@@ -318,7 +319,7 @@ async fn proxy_for(
         return Ok(None);
     };
     fnox::strip_workspace_variables(env, base);
-    Ok(fnox::prepare(program, base, workspace).await?)
+    Ok(fnox::prepare(program, &integrations.fnox_daemon, base, workspace).await?)
 }
 
 /// pi's environment for a host launch in `workspace`: the base environment and the environment tools' for that folder,
@@ -353,7 +354,7 @@ pub async fn prepare_sandbox(
     };
     // fnox's checks run with the base environment only, so the proxy is known before any policy.
     let proxy = match all_tools.fnox.optional()? {
-        Some(program) => fnox::prepare(program, base, workspace).await?,
+        Some(program) => fnox::prepare(program, &all_tools.fnox_daemon, base, workspace).await?,
         None => None,
     };
     let fnox = FnoxClosed::of(proxy.as_ref());
@@ -541,14 +542,14 @@ pub struct Process {
 
 /// `argv` (a program and its arguments, found through `env`'s `PATH`) started in a launch in `runtime` with the
 /// environment `env`: a sandboxed one through `helper sandbox-exec` (this binary), which applies the policy in
-/// [`sandbox::POLICY_ENV`] and runs the program; behind fnox's `proxy` when the launch has one, with the environment
-/// travelling past fnox in the handoff (`launch-exec` for a host launch). `extra` is the helper's own variables (the
+/// [`sandbox::POLICY_ENV`] and runs the program; behind fnox's proxy when the launch has one (`behind`, with how it reads
+/// its secrets), with the environment travelling past fnox in the handoff (`launch-exec` for a host launch). `extra` is the helper's own variables (the
 /// policy, the launch token): they never reach the program.
 pub fn process(
     runtime: SessionRuntime,
     argv: Vec<String>,
     env: &Env,
-    proxy: Option<&fnox::Proxy>,
+    behind: Option<(&fnox::Proxy, fnox_daemon::Reading)>,
     extra: Env,
     helper: &Path,
 ) -> Result<Process, LaunchError> {
@@ -561,7 +562,7 @@ pub fn process(
         through.extend(argv);
         through
     };
-    let (argv, launched_env) = match (proxy, runtime) {
+    let (argv, launched_env) = match (behind, runtime) {
         (None, SessionRuntime::Host) => (argv, env.clone()),
         // The helper is unsandboxed until it applies the policy, and the environment includes the workspace's (which a
         // sandboxed agent could have set, `DYLD_*` included): it reaches only the program, through the handoff.
@@ -571,12 +572,12 @@ pub fn process(
         ),
         // Behind fnox, fnox runs with the daemon's base environment and the program's travels past it in the handoff,
         // which this binary unpacks.
-        (Some(proxy), SessionRuntime::Sandbox) => (
-            proxy.wrap(through("sandbox-exec", argv)),
+        (Some((proxy, reading)), SessionRuntime::Sandbox) => (
+            proxy.wrap(through("sandbox-exec", argv), reading),
             proxy.environment(env, &extra).map_err(encoding)?,
         ),
-        (Some(proxy), SessionRuntime::Host) => (
-            proxy.wrap(through("launch-exec", argv)),
+        (Some((proxy, reading)), SessionRuntime::Host) => (
+            proxy.wrap(through("launch-exec", argv), reading),
             proxy.environment(env, &extra).map_err(encoding)?,
         ),
     };
@@ -933,6 +934,7 @@ mod tests {
                 })
                 .collect(),
             secrets: vec![],
+            daemon: Default::default(),
         };
 
         assert!(launch_warnings(&resolution(None), &Env::new(), None).is_empty());

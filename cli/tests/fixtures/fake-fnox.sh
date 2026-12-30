@@ -5,19 +5,39 @@
 # - `fake-fnox-broken`: the config is invalid (`proxy rules` and `proxy run` fail);
 # - `fake-fnox-missing`: one secret name per line that fnox can't read: `proxy run` warns about each, as fnox does,
 #   and starts the command anyway.
+# and by files in `FAKE_FNOX_DIR` (the daemon's environment), which its daemon's commands also read and write:
 # - `fake-fnox-daemon`: fnox's daemon runs (`daemon status --json` says so, and `daemon clear` works); without it,
 #   `daemon clear` fails as fnox 1.50 does with no daemon, and starts nothing.
+# - `fake-fnox-stuck`: that daemon hangs on a read while the file is there: so does everything that waits for it, which
+#   is `proxy run` without `--no-daemon`, and `daemon clear`.
+# - `fake-fnox-queue`: that daemon's queue is long while the file is there: `proxy run` without `--no-daemon` waits, and
+#   `daemon clear` gets its turn.
+# - `fake-fnox-direct-seconds`: how long `proxy run --no-daemon` takes to read.
+# - `fake-fnox-silent`: the secret store never answers while the file is there: `proxy run --no-daemon` hangs too.
+# - `fake-fnox-starts-daemon`: `proxy run` without `--no-daemon` starts a daemon process, as fnox does when none runs:
+#   its child, in a session of its own. Its pid goes to `fake-fnox-daemon-pid`; it ends when the file is gone.
 # `proxy rules` lists one secret rule, GITHUB_TOKEN for api.github.com.
 # `proxy run` sets FAKE_FNOX=1 and a placeholder in GITHUB_TOKEN, records its arguments in `fake-fnox-args`, and
-# whether it saw PITON_WORKSPACE_MARKER in `fake-fnox-env`; each start appends a line to `fake-fnox-starts`.
-# `daemon clear` appends its arguments to `fake-fnox-cleared`. The daemon's commands run outside the workspace:
-# `FAKE_FNOX_DIR` (the daemon's environment) names the folder they read and write.
+# whether it saw PITON_WORKSPACE_MARKER in `fake-fnox-env`; each start appends a line to `fake-fnox-starts`: how it reads
+# its secrets, `daemon` or `direct`; and its pid to `fake-fnox-pids`.
+# `daemon clear` appends its arguments to `fake-fnox-cleared`.
+reading=daemon
 while [ "$#" -gt 0 ]; do
     case "$1" in
     --non-interactive) shift ;;
+    --no-daemon)
+        reading=direct
+        shift
+        ;;
     *) break ;;
     esac
 done
+
+# Hangs while `$1` is in FAKE_FNOX_DIR.
+hang_while() {
+    while [ -e "$FAKE_FNOX_DIR/$1" ]; do sleep 0.1; done
+}
+
 case "$1 $2" in
 "proxy rules")
     if [ -e fake-fnox-no-proxy ]; then
@@ -48,7 +68,11 @@ case "$1 $2" in
         echo '  × Configuration error: Failed to connect to fnox daemon at /tmp/fnox-501/fnox/0-fnoxd.sock: Connection refused (os error 61)' >&2
         exit 1
     fi
+    hang_while fake-fnox-stuck
     echo "clear $*" >> "$FAKE_FNOX_DIR/fake-fnox-cleared"
+    ;;
+"daemon serve")
+    hang_while fake-fnox-starts-daemon
     ;;
 "config-files "*)
     echo "$PWD/fnox.toml"
@@ -58,9 +82,21 @@ case "$1 $2" in
     printf '%s\n' "$@" > fake-fnox-args
     # What fnox itself sees: the daemon's base environment, never the workspace's.
     printf '%s\n' "FNOX_SEES_MARKER=${PITON_WORKSPACE_MARKER-unset}" > fake-fnox-env
-    echo start >> fake-fnox-starts
+    echo "$reading" >> fake-fnox-starts
+    echo "$$" >> fake-fnox-pids
     [ "$1" = --no-sandbox ] && shift
     [ "$1" = -- ] && shift
+    if [ "$reading" = daemon ]; then
+        if [ -e "$FAKE_FNOX_DIR/fake-fnox-starts-daemon" ] && [ ! -e "$FAKE_FNOX_DIR/fake-fnox-daemon-pid" ]; then
+            /usr/bin/perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$0" daemon serve < /dev/null > /dev/null 2>&1 &
+            echo "$!" > "$FAKE_FNOX_DIR/fake-fnox-daemon-pid"
+        fi
+        hang_while fake-fnox-stuck
+        hang_while fake-fnox-queue
+    else
+        [ -e "$FAKE_FNOX_DIR/fake-fnox-direct-seconds" ] && sleep "$(cat "$FAKE_FNOX_DIR/fake-fnox-direct-seconds")"
+        hang_while fake-fnox-silent
+    fi
     if [ -e fake-fnox-missing ]; then
         while read -r name; do
             printf '\033[2m2026-11-18T18:45:38.441779Z\033[0m \033[33m WARN\033[0m fnox_core::secret_resolver: Error resolving secret '\''%s'\'': op: not signed in\n' "$name" >&2
@@ -68,6 +104,11 @@ case "$1 $2" in
         while read -r name; do
             printf '2026-11-18T18:45:38.442312Z  WARN fnox::commands::proxy: fnox proxy: '\''%s'\'' is not set; requests that need it are refused until it is (for example, run `fnox set %s`)\n' "$name" "$name" >&2
         done < fake-fnox-missing
+    fi
+    # fnox stays, with its command as its child.
+    if [ -e "$FAKE_FNOX_DIR/fake-fnox-starts-daemon" ]; then
+        FAKE_FNOX=1 GITHUB_TOKEN=fnox_proxy_0000 "$@"
+        exit
     fi
     FAKE_FNOX=1 GITHUB_TOKEN=fnox_proxy_0000 exec "$@"
     ;;

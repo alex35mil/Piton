@@ -21,7 +21,8 @@ pub struct Context<'a> {
 }
 
 /// The title for `prompt` in `workspace`'s launch in `runtime`, with its selected title model, within [`TIMEOUT`]
-/// (preparing the launch, looking up the provider, and pi's answer together). `trust` reads the user's decision for
+/// (preparing the launch, looking up the provider, and pi's answer together) and what the lookup and pi may wait for fnox
+/// to read secrets. `trust` reads the user's decision for
 /// the workspace's repository: the run gets the grants and project trust a session there would.
 pub async fn for_workspace(
     context: &Context<'_>,
@@ -32,9 +33,10 @@ pub async fn for_workspace(
     pattern: Option<&str>,
 ) -> Result<Title, TitleError> {
     // One deadline for the whole title; the children of a run that's dropped are killed with it.
-    tokio::time::timeout(TIMEOUT, within(context, workspace, runtime, trust, prompt, pattern))
+    let limit = TIMEOUT + context.integrations.fnox_waits(2);
+    tokio::time::timeout(limit, within(context, workspace, runtime, trust, prompt, pattern))
         .await
-        .unwrap_or(Err(TitleError::TimedOut { after: TIMEOUT }))
+        .unwrap_or(Err(TitleError::TimedOut { after: limit }))
 }
 
 /// Reads the user's trust decision for a workspace's repository.
