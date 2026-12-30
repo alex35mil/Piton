@@ -92,6 +92,18 @@
       "subsections": []
     },
     {
+      "section": "projects",
+      "group": "agents",
+      "group_title": "Agents",
+      "title": "Projects",
+      "subsections": [
+        {
+          "title": "Projects",
+          "caption": "config.host.toml › [projects]"
+        }
+      ]
+    },
+    {
       "section": "sessions",
       "group": "agents",
       "group_title": "Agents",
@@ -102,24 +114,28 @@
           "caption": "config.toml › [sessions.defaults]"
         },
         {
+          "title": "Model Profiles",
+          "caption": "config.toml › [models.profiles]"
+        },
+        {
+          "title": "Flags",
+          "caption": "config.host.toml › [sessions]"
+        },
+        {
+          "title": "Status Labels",
+          "caption": "config.host.toml › [sessions.status_labels]"
+        },
+        {
           "title": "Gates",
           "caption": "config.toml › [sessions.defaults.gates]"
-        },
-        {
-          "title": "Projects",
-          "caption": "config.host.toml › [projects]"
-        },
-        {
-          "title": "Approvals",
-          "caption": "config.host.toml › [approvals]"
         },
         {
           "title": "Permissions",
           "caption": "config.toml › [sessions]"
         },
         {
-          "title": "Model Profiles",
-          "caption": "config.toml › [models.profiles]"
+          "title": "Approvals",
+          "caption": "config.host.toml › [approvals]"
         }
       ]
     },
@@ -214,8 +230,8 @@
           "caption": "config.host.toml › [pi.stop]"
         },
         {
-          "title": "Commands",
-          "caption": "config.host.toml › [pi.commands]"
+          "title": "Bash Tool",
+          "caption": "config.toml, config.host.toml › [tools.bash]"
         }
       ]
     },
@@ -338,6 +354,18 @@
       ]
     },
     {
+      "section": "projects",
+      "group": "agents",
+      "group_title": "Agents",
+      "title": "Projects",
+      "subsections": [
+        {
+          "title": "Projects",
+          "caption": "config.host.toml › [projects]"
+        }
+      ]
+    },
+    {
       "section": "sessions",
       "group": "agents",
       "group_title": "Agents",
@@ -348,24 +376,28 @@
           "caption": "config.toml › [sessions.defaults]"
         },
         {
+          "title": "Model Profiles",
+          "caption": "config.toml › [models.profiles]"
+        },
+        {
+          "title": "Flags",
+          "caption": "config.host.toml › [sessions]"
+        },
+        {
+          "title": "Status Labels",
+          "caption": "config.host.toml › [sessions.status_labels]"
+        },
+        {
           "title": "Gates",
           "caption": "config.toml › [sessions.defaults.gates]"
-        },
-        {
-          "title": "Projects",
-          "caption": "config.host.toml › [projects]"
-        },
-        {
-          "title": "Approvals",
-          "caption": "config.host.toml › [approvals]"
         },
         {
           "title": "Permissions",
           "caption": "config.toml › [sessions]"
         },
         {
-          "title": "Model Profiles",
-          "caption": "config.toml › [models.profiles]"
+          "title": "Approvals",
+          "caption": "config.host.toml › [approvals]"
         }
       ]
     },
@@ -460,8 +492,8 @@
           "caption": "config.host.toml › [pi.stop]"
         },
         {
-          "title": "Commands",
-          "caption": "config.host.toml › [pi.commands]"
+          "title": "Bash Tool",
+          "caption": "config.toml, config.host.toml › [tools.bash]"
         }
       ]
     },
@@ -591,6 +623,18 @@
       "subsections": []
     },
     {
+      "section": "projects",
+      "group": "agents",
+      "group_title": "Agents",
+      "title": "Projects",
+      "subsections": [
+        {
+          "title": "Projects",
+          "caption": "config.host.toml › [projects]"
+        }
+      ]
+    },
+    {
       "section": "sessions",
       "group": "agents",
       "group_title": "Agents",
@@ -601,24 +645,28 @@
           "caption": "config.toml › [sessions.defaults]"
         },
         {
+          "title": "Model Profiles",
+          "caption": "config.toml › [models.profiles]"
+        },
+        {
+          "title": "Flags",
+          "caption": "config.host.toml › [sessions]"
+        },
+        {
+          "title": "Status Labels",
+          "caption": "config.host.toml › [sessions.status_labels]"
+        },
+        {
           "title": "Gates",
           "caption": "config.toml › [sessions.defaults.gates]"
-        },
-        {
-          "title": "Projects",
-          "caption": "config.host.toml › [projects]"
-        },
-        {
-          "title": "Approvals",
-          "caption": "config.host.toml › [approvals]"
         },
         {
           "title": "Permissions",
           "caption": "config.toml › [sessions]"
         },
         {
-          "title": "Model Profiles",
-          "caption": "config.toml › [models.profiles]"
+          "title": "Approvals",
+          "caption": "config.host.toml › [approvals]"
         }
       ]
     },
@@ -713,8 +761,8 @@
           "caption": "config.host.toml › [pi.stop]"
         },
         {
-          "title": "Commands",
-          "caption": "config.host.toml › [pi.commands]"
+          "title": "Bash Tool",
+          "caption": "config.toml, config.host.toml › [tools.bash]"
         }
       ]
     },

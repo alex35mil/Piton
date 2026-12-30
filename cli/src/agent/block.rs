@@ -281,6 +281,10 @@ pub enum Connecting {
     Command(Option<String>),
     /// A run from pi's process.
     PiRun,
+    /// The project's app, run by the daemon (`crate::app_runs`).
+    AppRun,
+    /// A web page the agent opened (`crate::browser`).
+    Page,
     /// pi, or something it runs.
     Pi,
 }
@@ -291,6 +295,8 @@ impl Connecting {
         match self {
             Connecting::Command(_) => "a command",
             Connecting::PiRun => "a run of an extension or a workflow tool",
+            Connecting::AppRun => "an app run",
+            Connecting::Page => "a web page the agent opened",
             Connecting::Pi => "pi, an MCP server, or an extension",
         }
     }
@@ -305,7 +311,7 @@ pub fn network_question(who: &Connecting, to: &crate::launch::sandbox::Destinati
             .iter()
             .map(|command| Detail::approved("The command", command.lines().map(str::to_string).collect()))
             .collect(),
-        Connecting::PiRun | Connecting::Pi => Vec::new(),
+        Connecting::PiRun | Connecting::AppRun | Connecting::Page | Connecting::Pi => Vec::new(),
     };
     Question {
         class: Class::Approval,

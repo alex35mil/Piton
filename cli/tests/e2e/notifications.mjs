@@ -1,17 +1,17 @@
 // End-to-end tests of notifications: the debug daemon with real pi (the faux model), the relay as it runs on a Mac
 // (`relay/src/`), and a stand-in for Apple over HTTP/2. Usage (in cli/): cargo build && node tests/e2e/notifications.mjs, or `mise run cli:test`.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import http2 from "node:http2";
 import net from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
 import { http2Post, serve } from "../../../relay/src/node.ts";
 import { Relay } from "../../../relay/src/relay.ts";
-import { configHome, liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { runCases, startDaemon, withDaemon } from "./cases.mjs";
+import { asParts, configHome, liveSession, newSession, testEnv, writeConfig } from "./config.mjs";
 import { picking } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -71,8 +71,7 @@ async function pushService() {
 /// `options.push` replaces the host file's `[notifications.push]`: on, with the relay. `options.hold` is how long a
 /// notification is held while the user seems to be there, `options.approvals` how long an approval waits for its answer.
 /// `options.slowPi` is an extension's source every pi loads first: one that takes a while keeps a session at its launch.
-function setup(service, options = {}) {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-notify-")));
+function setup(dir, service, options = {}) {
     const projects = join(dir, "Projects");
     const ws = join(projects, "ws");
     const agent = join(dir, "agent");
@@ -106,17 +105,6 @@ function setup(service, options = {}) {
         project: { sessions: { defaults: { runtime: "host" }, permissions: { start_session: "allow" } } },
     });
     return { dir, ws, origin, socket, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40" }) };
-}
-
-async function startDaemon(ctx) {
-    const daemon = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    daemon.stderr.on("data", (c) => (err += c));
-    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
-    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
-    daemon.exited = new Promise((r) => daemon.on("exit", r));
-    daemon.err = () => err;
-    return daemon;
 }
 
 /// How long a request may go without its reply, and a test may take: a hang fails there, naming itself.
@@ -156,7 +144,7 @@ function viewClient(ctx, name, device) {
                     clearTimeout(late);
                     res(reply);
                 });
-                sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+                sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
             }),
         req: async (type, args) => {
             const reply = await c.reqRaw(type, args);
@@ -265,6 +253,7 @@ async function epicChat(ctx, c) {
     const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
     const recorded = await pi({
         type: "workflow_entity_started",
+        start: "new",
         directory: join(ctx.ws, ".piton/.local/epics/40-e"),
         owner: { kind: "tracked", item },
         shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -292,6 +281,34 @@ async function startChild(epic, title) {
 /// Takes 4 s to load, so a session stays at its launch that long.
 const SLOW_PI = "export default async () => { await new Promise((r) => setTimeout(r, 4000)); };\n";
 
+/// Each departure gets its own daemon and clock. A run finishes about a second after sending. Leave before
+/// or after the three-second notice window, then observe through the full five-second hold plus delivery.
+function heldNews(expected, depart, wait = QUIET) {
+    return {
+        options: { hold: "5s" },
+        async run(ctx, service) {
+            const { phone, key } = await told(ctx, service, "Held");
+            const mac = viewClient(ctx, "mac", "mac");
+            const here = (user) => mac.req("presence", { user });
+            await here({ at: key });
+            const from = service.pushes.length;
+            const count = () => service.pushes.slice(from).filter(shows(key)).length;
+            await send(phone, key, "hello");
+            await sleep(wait);
+            assert.equal(count(), 0, "held");
+            const session = await entryOf(phone, key);
+            assert.equal(session.status, "idle", "the run finished before leaving");
+            await depart({ here, phone, mac, key });
+            await sleep(7500 - wait);
+            assert.equal(count(), expected);
+            phone.close();
+            mac.close();
+        },
+    };
+}
+
+const noticed = 4800;
+const leaveIdle = (here) => here({ left: { idle_ms: 60_000 } });
 const tests = {
     async "a session the user started that can't start is told, and unread"(ctx, service) {
         const phone = viewClient(ctx, "phone", "iphone");
@@ -380,6 +397,7 @@ const tests = {
         const item = { id: "github:o/r#41", reference: "#41", title: "Task 41" };
         const recorded = await thread({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.ws, ".piton/.local/epics/40-e/tasks/41-t"),
             owner: { kind: "tracked", item },
             shape: { kind: "task", branch: { name: "41-t", start: "main", target: "main" } },
@@ -494,11 +512,13 @@ const tests = {
         const task = await pi({ type: "session_start", work: { kind: "prompt", text: "hello", title: "Task" } });
         assert.equal(task.type, "session_started", JSON.stringify(task));
         const taskKey = task.started.session.key;
-        await idle(async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === taskKey));
+        const task1 = await idle(async () => (await phone.req("sessions.list")).sessions.find((s) => s.key === taskKey));
+        assert.ok(!task1.unread, "a session's quiet finish isn't marked");
 
         const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
         const recorded = await pi({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.ws, ".piton/.local/epics/40-e"),
             owner: { kind: "tracked", item },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -522,6 +542,53 @@ const tests = {
         assert.equal(told.body.piton.chat, chat);
         assert.equal(told.body.aps.alert.title, "Epic 40");
         phone.close();
+    },
+    async "an Epic's chat is unread after a run an agent started, and pushes only its news"(ctx, service) {
+        const phone = viewClient(ctx, "phone", "iphone");
+        await register(phone, "phone", "aa01");
+        const { recorder, epic } = await epicChat(ctx, phone);
+        const scope = { kind: "parent", source: ctx.ws, item: { id: "github:o/r#40", reference: "#40", title: "Epic 40" } };
+        const { key } = (await phone.req("chat.open", { scope })).session;
+        await service.wait(shows(key));
+        // A chat's session isn't among the list's sessions: its chat's entry has it.
+        const unread = async () => {
+            const { session } = await phone.req("chat.open", { scope });
+            assert.equal(session.key, key);
+            return session.unread === true;
+        };
+        assert.equal(await unread(), true, "its first run was the user's");
+        const mac = viewClient(ctx, "mac", "mac");
+        const read = async () => {
+            await mac.req("presence", { user: { at: key } });
+            await mac.req("presence", { user: { left: { idle_ms: 60_000 } } });
+            assert.equal(await unread(), false, "opened");
+        };
+        const byAgent = async () => {
+            const started = await recorder.pi({ type: "session_start", work: { kind: "item", item: "#40" } });
+            assert.equal(started.type, "session_started", JSON.stringify(started));
+        };
+
+        await read();
+        let from = service.pushes.length;
+        await byAgent();
+        await until(unread, "unread");
+        await sleep(QUIET);
+        assert.deepEqual(service.pushes.slice(from).filter(shows(key)), [], "only marked");
+
+        await read();
+        from = service.pushes.length;
+        const news = { headline: "The Epic is finished", context: "All of it." };
+        assert.deepEqual(await epic({ type: "user_news", news }), { type: "noted" });
+        // The work going on takes back a request, never news.
+        await epic({ type: "user_request", op: { kind: "withdraw" } });
+        await byAgent();
+        const push = await service.wait(shows(key), from);
+        assert.equal(push.body.aps.alert.body, "The Epic is finished\n\nAll of it.");
+        assert.equal(await unread(), true);
+        await sleep(QUIET);
+        assert.equal(service.pushes.slice(from).filter(shows(key)).length, 1, "once");
+        phone.close();
+        mac.close();
     },
     async "a restart keeps what the user hasn't dealt with"(ctx, service) {
         const { phone, key } = await told(ctx, service, "Waiting");
@@ -718,38 +785,17 @@ const tests = {
         await service.wait(shows(key), from);
         phone.close();
     },
-    "what happens while the user seems to be there is told once it's clear they weren't": {
-        // Seven runs, each waited out.
-        options: { hold: "5s", limit: 90_000 },
-        async run(ctx, service) {
-            const { phone, key } = await told(ctx, service, "Held");
-            const mac = viewClient(ctx, "mac", "mac");
-            const here = (user) => mac.req("presence", { user });
-            /// From sending to past when what the run ends with, about a second later, is due.
-            const DUE = 7500;
-            /// Its result was on screen long enough to be noticed.
-            const NOTICED = 4800;
-            /// A run that ends with the user at the session, then `then`: how many notifications came by the time it's due.
-            const after = async (then, wait = QUIET) => {
-                await here({ at: key });
-                const from = service.pushes.length;
-                await send(phone, key, "hello");
-                await sleep(wait);
-                assert.equal(service.pushes.slice(from).filter(shows(key)).length, 0, "held");
-                await then();
-                await sleep(DUE - wait);
-                return service.pushes.slice(from).filter(shows(key)).length;
-            };
-            assert.equal(await after(() => here({ left: { idle_ms: 60_000 } })), 1, "no input since, whatever took the front");
-            assert.equal(await after(() => here({ left: { idle_ms: 0 } })), 1, "it came as they left");
-            assert.equal(await after(() => here({ left: { idle_ms: 0 } }), NOTICED), 0, "they saw it, then left or quit");
-            assert.equal(await after(() => here({ at: key + 1000 }), NOTICED), 0, "they saw it and went to another session");
-            assert.equal(await after(async () => {}), 0, "still at it");
-            assert.equal(await after(() => phone.req("session.abort", { session: key })), 0, "they acted on it");
-            assert.equal(await after(() => mac.close()), 1, "a lost connection says nothing about them");
-            phone.close();
-        },
-    },
+    "held news: no input since, whatever took the front": heldNews(1, ({ here }) => leaveIdle(here)),
+    "held news: it came as they left": heldNews(1, ({ here }) => here({ left: { idle_ms: 0 } })),
+    "held news: they saw it, then left or quit": heldNews(0, ({ here }) => here({ left: { idle_ms: 0 } }), noticed),
+    "held news: they saw it and went to another session": heldNews(0, ({ here, key }) => here({ at: key + 1000 }), noticed),
+    "held news: still at it": heldNews(0, () => {}),
+    "held news: they acted on it": heldNews(0, async ({ phone, key, here }) => {
+        await phone.req("session.abort", { session: key });
+        // Staying would suppress delivery even if the abort didn't clear it. Without abort this delivers once.
+        await leaveIdle(here);
+    }),
+    "held news: a lost connection says nothing about them": heldNews(1, ({ mac }) => mac.close()),
     "a question the user leaves unanswered is told, whenever they leave": {
         options: { hold: "3s" },
         async run(ctx, service) {
@@ -1043,35 +1089,22 @@ const tests = {
     },
 };
 
-const only = process.argv.slice(2);
-let failed = 0;
-for (const [name, test] of Object.entries(tests)) {
-    if (only.length && !only.some((o) => name.includes(o))) continue;
-    // A test is a function, or `{ options, run }` when its setup differs.
+await runCases(tests, async (test, dir) => {
     const { options, run } = typeof test === "function" ? { run: test } : test;
     const service = await pushService();
-    const ctx = setup(service, options);
-    ctx.daemon = await startDaemon(ctx);
-    console.log(`run  ${name}`);
-    let late;
     try {
-        const limit = new Promise((_, reject) => {
-            const most = options?.limit ?? TEST_LIMIT;
-            late = setTimeout(() => reject(new Error(`took over ${most / 1000} s`)), most);
+        await withDaemon(setup(dir, service, options), async (ctx) => {
+            let late;
+            const limit = new Promise((_, reject) => {
+                late = setTimeout(() => reject(new Error(`took over ${TEST_LIMIT / 1000} s`)), TEST_LIMIT);
+            });
+            try {
+                await Promise.race([run(ctx, service), limit]);
+            } finally {
+                clearTimeout(late);
+            }
         });
-        await Promise.race([run(ctx, service), limit]);
-        console.log(`ok   ${name}`);
-    } catch (e) {
-        failed++;
-        console.log(`FAIL ${name}\n     ${e.stack}\n     daemon: ${ctx.daemon.err().slice(-1500)}`);
     } finally {
-        clearTimeout(late);
-        ctx.daemon.kill("SIGTERM");
-        // One that doesn't stop is ended, so nothing is left running.
-        const stuck = setTimeout(() => ctx.daemon.kill("SIGKILL"), REPLY_LIMIT);
-        await ctx.daemon.exited;
-        clearTimeout(stuck);
         service.close();
     }
-}
-process.exit(failed ? 1 : 0);
+});

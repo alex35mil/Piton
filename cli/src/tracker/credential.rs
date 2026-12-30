@@ -135,7 +135,15 @@ pub async fn resolve(
     launch::check_workspace_links(&workspace.path)?;
     // fnox's rules first (milliseconds): a rule that supplies the variable needs no environment preparation.
     let proxy = match context.integrations.fnox.optional()? {
-        Some(program) => launch::fnox::prepare(program, context.base_env, &workspace.path).await?,
+        Some(program) => {
+            launch::fnox::prepare(
+                program,
+                &context.integrations.fnox_daemon,
+                context.base_env,
+                &workspace.path,
+            )
+            .await?
+        }
         None => None,
     };
     let rules = proxy.as_ref().map_or(&[][..], |p| p.rules.as_slice());

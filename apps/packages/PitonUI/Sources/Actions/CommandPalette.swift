@@ -2,7 +2,8 @@ import PitonKit
 import SwiftUI
 
 /// The command palette: a picker over what can run on the focus path it was opened from, each action a row with its
-/// shortcuts as keycaps; ↩ runs it. The palette itself isn't listed. It closes before the action runs, so an action
+/// shortcuts as keycaps; ↩ runs it. The palette itself isn't listed, nor Quote in Prompt: the palette's field takes the focus,
+/// which ends the selection it quotes. It closes before the action runs, so an action
 /// that opens a modal opens it over the window, not over the palette.
 struct CommandPalette: View {
     let handler: ActionHandler
@@ -27,17 +28,20 @@ struct CommandPalette: View {
     @MainActor
     private static func page(handler: ActionHandler, path: [KeymapContext]) -> PickerPage {
         let keymap = handler.keymap
-        let actions = AppAction.available(on: path, device: handler.store.device)
-            .filter { $0 != .openCommandPalette && !$0.context.isWithin(.picker) && handler.canRun($0, on: path) }
+        let flags = handler.store.flagKinds
+        let actions = AppAction.available(on: path, device: handler.store.device, flags: flags)
+            .filter {
+                $0 != .openCommandPalette && $0 != .quoteSelection && !$0.context.isWithin(.picker)
+                    && handler.canRun($0, on: path)
+            }
         let items = actions.map { action in
             PickerItem(
-                id: action.rawValue, title: action.title,
+                id: action.rawValue, title: action.title(flags),
                 accessories: keymap.sequences(for: action, on: path).map { .keys($0.sequence) },
                 keywords: [action.context.title],
                 actions: [
                     PickerAction(.runCommand) { [weak handler] in
-                        handler?.palette = nil
-                        handler?.perform(action, on: path)
+                        handler?.runFromPalette(action, on: path)
                     }
                 ])
         }

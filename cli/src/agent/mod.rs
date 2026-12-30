@@ -12,6 +12,7 @@
 //! - [`client`]: the Rust client of the channel, for `piton` running inside a session.
 //! - [`facts`]: the session's view (runtime, kept grants, protected files, global tier, workspace), asked over the
 //!   channel.
+//! - [`sandbox_limits`]: what the session's sandbox closes, for what pi's process has run outside it.
 //! - [`answer`]: the answers every approval-gated request shares.
 //! - [`approval`]: anything else code in pi's process asks the user to approve: a permission prompt, a file review, a
 //!   chat's memory change.
@@ -26,15 +27,24 @@
 //! - [`session_starts`]: sessions a chat's agent starts for the user: `[sessions.permissions]`, the user's question,
 //!   and the start.
 //! - [`failed_starts`]: an agent retries the failed start of a session it started or manages.
+//! - [`merge_queue`]: an agent asks for its turn to merge into a branch, or leaves the line.
 //! - [`messages`]: a message an agent sends to its parent or a child, or its answer to a question it got.
 //! - [`user_request`]: why the session's agent or workflow stops for the user.
+//! - [`user_news`]: what the session's agent or workflow has to tell the user, though nothing is needed from them.
+//! - [`app_runs`]: the session's app runs: starting one, its output, and reloading, resetting, or stopping it.
+//! - [`browser`]: the session's browser for web pages, and DevTools' messages to and from it.
 //! - [`form`]: a form the agent or other code in pi's process asks the user to fill in, and its typed answer.
+//! - [`previews`]: what the agent shows the user, for them to open.
+//! - [`preview_picks`]: the agent needs one of its variants picked.
 //! - [`config`]: configuration keys an agent or a process pi started asks to change: planned by the daemon, approved
 //!   by the user as a protected write.
 
+mod agent_conversations;
 pub mod answer;
+pub mod app_runs;
 pub mod approval;
 pub mod block;
+mod browser;
 mod channel;
 mod chats;
 pub mod client;
@@ -47,17 +57,22 @@ mod filter;
 pub mod form;
 mod git;
 pub mod lift;
+mod merge_queue;
 mod messages;
 pub mod open;
+pub mod preview_picks;
+mod previews;
 mod processes;
 mod protected;
 pub mod queue;
-mod relations;
+pub(crate) mod relations;
 pub mod run;
+mod sandbox_limits;
 pub mod save;
 pub mod session_starts;
 mod socket;
 pub mod source_updates;
+mod user_news;
 mod user_request;
 pub mod workers;
 mod write;

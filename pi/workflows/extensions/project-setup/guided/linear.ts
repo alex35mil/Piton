@@ -1,4 +1,4 @@
-/** The Linear setup sheet: the team, its statuses matched to Piton's steps, phase, labels' scope, and branch names. */
+/** The Linear setup sheet: the team, its statuses matched to Piton's steps, labels' scope, and branch names. */
 
 import type { Option, Setting } from "../../../../extensions/__lib/form.js"
 import type { LinearTracker } from "../../integrations/config.js"
@@ -9,7 +9,7 @@ import {
     projectStatusesForTeam,
     type StatusProposalEntry,
 } from "../../integrations/tracker/linear/workspace.js"
-import { ask, providerOptions, repeated, row, type SetupHost, warnings, yesNo } from "./asking.js"
+import { ask, providerOptions, repeated, row, type SetupHost, warnings } from "./asking.js"
 import { branchRow, readBranches, usernameProblem } from "./branches.js"
 import { type LinearSheet, STATUS_KEYS, type Tools } from "./progress.js"
 
@@ -94,9 +94,8 @@ export async function askLinearSheet(
         workspace.teams.find(({ name }) => name === wanted) ??
         (workspace.teams.length === 1 ? workspace.teams[0] : undefined)
     let draft = team ? (kept ? structuredClone(kept.statuses) : opening(team, workspace, current)) : undefined
-    let sheet: Pick<LinearSheet, "phase" | "scope" | "branches"> = kept ?? {
-        phase: current ? current.phase !== undefined : true,
-        scope: current?.phase?.issues.scope ?? Object.values(current?.labels?.groups ?? {})[0]?.scope ?? "workspace",
+    let sheet: Pick<LinearSheet, "scope" | "branches"> = kept ?? {
+        scope: Object.values(current?.labels?.groups ?? {})[0]?.scope ?? "workspace",
         branches: undefined as never,
     }
     let problems = state.problems
@@ -150,9 +149,6 @@ export async function askLinearSheet(
                             },
                         ),
                         branchRow(host.cwd, sheet.branches, "linear"),
-                        yesNo("phase", "Show the current phase", sheet.phase, {
-                            description: "Planning, Execution, Self-Review, as labels",
-                        }),
                         row(
                             "scope",
                             "Create labels for",
@@ -181,7 +177,6 @@ export async function askLinearSheet(
         if (!answers) return undefined
         const branches = readBranches(answers, sheet.branches)
         sheet = {
-            phase: answers.option("setup", "phase") === "yes",
             scope: answers.option("setup", "scope") as LinearSheet["scope"],
             branches,
         }

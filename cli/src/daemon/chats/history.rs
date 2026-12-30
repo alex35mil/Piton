@@ -6,15 +6,31 @@
 //! own, and every earlier item sorts before a later one's. Between two files, a `rotation` item (when the newer
 //! file started, and why) takes the last id of the older range, so it sits right before the newer file's first item.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use serde_json::{Value, json};
 
-use super::super::Daemon;
+use super::super::{
+    Daemon,
+    conversation::{self, Conversation},
+};
 use crate::{
-    chat::{ChainLink, Chat},
+    chat::{ChainLink, Chat, ChatId},
+    search::Said,
     session::{self, CHAT_SESSION_IDS, Item, ItemId, Owner, SessionCmd, SessionKey, chat_base, lock},
 };
+
+/// The searched messages of the chat Find last looked in, before its current file: those files don't change, and reading
+/// them again for each letter typed would take seconds in a chat with many. Another chat's take their place.
+#[derive(Default)]
+pub struct EarlierMessages(tokio::sync::Mutex<Option<Earlier>>);
+
+struct Earlier {
+    chat: ChatId,
+    /// How many of the chain's files they're of.
+    files: usize,
+    messages: Arc<Vec<(ItemId, Said)>>,
+}
 
 impl Daemon {
     /// How a launching session's view numbers its items. A chat's session it already holds (a resume, a restart)
@@ -47,38 +63,72 @@ impl Daemon {
         let _ = handle.tx.send(SessionCmd::Earlier(earlier));
     }
 
-    /// A page of a chat session's conversation before item `before`: the live view's own items while it has them,
-    /// then the chain's earlier files, newest first, each after its `rotation` item. `None` for a session that isn't
-    /// a chat's: it pages its own view only.
-    pub(crate) async fn chat_conversation_history(
-        self: &Arc<Self>,
-        key: SessionKey,
-        before: ItemId,
-        limit: usize,
-    ) -> Option<Result<Value, String>> {
+    /// The chat whose session `key` is.
+    fn chat_of(&self, key: SessionKey) -> Option<Chat> {
         let Some(Owner::Chat { chat }) = self.records.get(key).map(|r| r.owner) else {
             return None;
         };
-        let chat = match lock(&self.state).chat(chat) {
-            Ok(Some(chat)) => chat,
-            Ok(None) | Err(_) => return None,
+        lock(&self.state).chat(chat).ok().flatten()
+    }
+
+    /// The current file of the chat whose session `key` is, as its view is numbered (`chat_numbering`): `None` when its
+    /// next session has none yet.
+    pub(in crate::daemon) fn chat_current_file(&self, key: SessionKey) -> Option<PathBuf> {
+        let chat = self.chat_of(key)?;
+        match chat.session == Some(key) {
+            true => chat
+                .current()
+                .filter(|link| link.last_message_at.is_some())
+                .map(|link| link.file.clone()),
+            false => None,
+        }
+    }
+
+    /// The searched messages of a chat's files before its current one, oldest first, by the ids its history pages give
+    /// their items. None for a session that isn't a chat's.
+    pub(in crate::daemon) async fn chat_earlier_messages(
+        &self,
+        key: SessionKey,
+    ) -> Result<Arc<Vec<(ItemId, Said)>>, String> {
+        let Some(chat) = self.chat_of(key) else {
+            return Ok(Arc::default());
         };
+        let files = current_position(&chat);
+        let mut kept = self.earlier_messages.0.lock().await;
+        if let Some(kept) = kept.as_ref()
+            && (kept.chat, kept.files) == (chat.id, files)
+        {
+            return Ok(kept.messages.clone());
+        }
+        let id = chat.id;
+        let messages = tokio::task::spawn_blocking(move || Arc::new(earlier_messages(key, &chat, files)))
+            .await
+            .map_err(|e| e.to_string())?;
+        *kept = Some(Earlier {
+            chat: id,
+            files,
+            messages: messages.clone(),
+        });
+        Ok(messages)
+    }
+
+    /// A page of a chat session's conversation before item `before`: its current view's own items while it has them,
+    /// then the chain's earlier files, newest first, each after its `rotation` item. `None` for a session that isn't
+    /// a chat's: it pages its own view only.
+    pub(crate) async fn chat_conversation_history(
+        &self,
+        key: SessionKey,
+        conversation: &Conversation,
+        before: ItemId,
+        limit: usize,
+    ) -> Option<Result<Value, String>> {
+        let chat = self.chat_of(key)?;
         let current = chat_base(current_position(&chat));
         if before > current {
-            // Inside the running view: its own page while it has older items.
-            let handle = self.session(key)?;
-            let (reply, rx) = tokio::sync::oneshot::channel();
-            if handle
-                .tx
-                .send(SessionCmd::ConversationHistory { before, limit, reply })
-                .is_err()
-            {
-                return Some(Err("session ended".into()));
-            }
-            let page = match rx.await {
-                Ok(Ok(page)) => page,
-                Ok(Err(e)) => return Some(Err(e)),
-                Err(_) => return Some(Err("session ended".into())),
+            // Inside the current view: its own page while it has older items.
+            let page = match conversation.history(before, limit).await {
+                Ok(page) => page,
+                Err(e) => return Some(Err(e)),
             };
             if page["items"].as_array().is_some_and(|items| !items.is_empty()) {
                 return Some(Ok(with_earlier(page, has_earlier(&chat, current))));
@@ -98,13 +148,7 @@ impl Daemon {
     /// file. `None` for a session that isn't a chat's, or an id in the current file's range or after: the running view
     /// serves those.
     pub(crate) async fn chat_image(&self, key: SessionKey, image: session::ImageId) -> Option<Result<Value, String>> {
-        let Some(Owner::Chat { chat }) = self.records.get(key).map(|r| r.owner) else {
-            return None;
-        };
-        let chat = match lock(&self.state).chat(chat) {
-            Ok(Some(chat)) => chat,
-            Ok(None) | Err(_) => return None,
-        };
+        let chat = self.chat_of(key)?;
         let position = earlier_position(&chat, image)?;
         let link = chat.chain.get(position).cloned();
         let found = tokio::task::spawn_blocking(move || {
@@ -163,6 +207,18 @@ fn with_earlier(mut page: Value, earlier: bool) -> Value {
     let more = page["has_more"].as_bool().unwrap_or(false);
     page["has_more"] = json!(more || earlier);
     page
+}
+
+/// The searched messages of the chain's first `files` files, oldest first, numbered as `file_page` numbers their items.
+fn earlier_messages(key: SessionKey, chat: &Chat, files: usize) -> Vec<(ItemId, Said)> {
+    let earlier = chat.chain.iter().take(files).enumerate();
+    earlier
+        .filter(|(_, link)| link.last_message_at.is_some())
+        .flat_map(|(position, link)| {
+            let messages = session::file_messages(key, &link.file, chat_base(position));
+            conversation::said(&messages).collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// A page from the chain's earlier files, before `before`, starting in the file at `position` and going back: at most
@@ -320,6 +376,61 @@ mod tests {
             "the current file's: the live view's"
         );
         assert_eq!(earlier_position(&chat, 1), None, "below every range");
+    }
+
+    /// What Find says of an earlier file is an item its history page has, however far back: a file longer than a page is
+    /// paged whole.
+    #[test]
+    fn an_earlier_files_messages_are_its_pages_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, count: usize| {
+            let path = dir.path().join(name);
+            let lines: String = (0..count)
+                .map(|n| {
+                    let parent = n.checked_sub(1).map(|p| p.to_string());
+                    let message = json!({"role": "user", "timestamp": n, "content": format!("{name} says {n}")});
+                    json!({"type": "message", "id": n.to_string(), "parentId": parent, "message": message}).to_string()
+                        + "\n"
+                })
+                .collect();
+            std::fs::write(&path, lines).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let mut chain = vec![
+            link(&file("first", 500), 1, true, None),
+            link("/never-written", 3, false, None),
+            link(&file("second", 2), 5, true, Some(Rotation::Clear)),
+            link("/current", 7, true, Some(Rotation::Clear)),
+        ];
+        for link in &mut chain[..3] {
+            link.ended_at = Some(8);
+        }
+        let chat = chat(chain);
+        let messages = earlier_messages(9, &chat, current_position(&chat));
+        let texts: Vec<&str> = messages.iter().map(|(_, said)| said.text.as_str()).collect();
+        assert_eq!(texts.len(), 502);
+        assert_eq!(
+            (texts[0], texts[499], texts[501]),
+            ("first says 0", "first says 499", "second says 1")
+        );
+        // Back through the pages, from the current file's start, to the first message.
+        let (mut before, mut pages, mut items) = (chat_base(3), 0, Vec::new());
+        loop {
+            let position = ((before - 1) / CHAT_SESSION_IDS - 1) as usize;
+            let page = earlier_page(9, &chat, position, before, 200);
+            let page_items = page["items"].as_array().unwrap().clone();
+            before = page_items[0]["id"].as_u64().unwrap();
+            items.splice(0..0, page_items);
+            pages += 1;
+            if page["has_more"] == json!(false) {
+                break;
+            }
+            assert!(pages < 20, "never ends");
+        }
+        for (item, said) in &messages {
+            let shown = items.iter().find(|i| i["id"] == json!(item)).unwrap();
+            assert_eq!(shown["content"], json!(said.text));
+        }
     }
 
     #[test]

@@ -24,8 +24,8 @@ use nix::{
 };
 
 pub use self::{
-    registry::{AfterExit, Registry, Report, Survivor, shown_command},
-    table::{Process, Table, descends_from},
+    registry::{AfterExit, Registry, Report, Running, Survivor, shown_command},
+    table::{Process, Table, descends_from, executable},
 };
 
 /// How long stopped processes may take to end: SIGKILL ends all but one stuck in the kernel, or another user's, at once.
@@ -41,6 +41,16 @@ pub fn own_session(command: &mut tokio::process::Command) -> &mut tokio::process
     // SAFETY: the closure runs between fork and exec, where only async-signal-safe calls are allowed: `setsid` is one,
     // and turning its error into an `io::Error` allocates nothing.
     unsafe { command.pre_exec(|| nix::unistd::setsid().map(drop).map_err(std::io::Error::from)) }
+}
+
+/// What the process at a tree's root is, which decides whether some of what it starts isn't the tree's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leader {
+    /// A command: everything it starts is the tree's.
+    Command,
+    /// fnox, with the command it was given under it. Its daemon isn't the tree's: fnox starts one when none runs, to
+    /// keep secrets for every program of the user's, and it outlives the fnox that started it.
+    Fnox,
 }
 
 /// How a tree's processes are ended.
@@ -59,6 +69,9 @@ pub enum Ending {
 pub struct Tree {
     /// The session the command started, its pid's number.
     root: i32,
+    leader: Leader,
+    /// The root's process as last seen running: its name is known after it ended too.
+    root_process: Option<Process>,
     /// The tree's sessions with a process left at the last look: a number no process has may become another's.
     sessions: BTreeSet<i32>,
     seen: BTreeMap<i32, Process>,
@@ -66,25 +79,59 @@ pub struct Tree {
 
 impl Tree {
     /// The tree of a command started in its own session with pid `root`, still running or not waited for.
-    pub fn new(root: i32) -> Self {
-        let mut tree = Self::unseen(root);
+    pub fn new(root: i32, leader: Leader) -> Self {
+        let mut tree = Self::unseen(root, leader);
         tree.refresh(&Table::read());
         tree
     }
 
-    fn unseen(root: i32) -> Self {
+    fn unseen(root: i32, leader: Leader) -> Self {
         Self {
             root,
+            leader,
+            root_process: None,
             sessions: BTreeSet::from([root]),
             seen: BTreeMap::new(),
         }
     }
 
+    /// The tree of `processes`, each by its pid and when it started: those that still run, with everything they started
+    /// and everything in their sessions.
+    fn of(processes: &[(i32, u64)], table: &Table) -> Self {
+        let seen: BTreeMap<i32, Process> = processes
+            .iter()
+            .filter_map(|(pid, started)| table.same(*pid, *started))
+            .map(|p| (p.pid, p.clone()))
+            .collect();
+        let mut tree = Self {
+            root: 0,
+            leader: Leader::Command,
+            root_process: None,
+            sessions: seen
+                .values()
+                .map(|p| p.session)
+                .filter(|session| *session != 0)
+                .collect(),
+            seen,
+        };
+        tree.refresh(table);
+        tree
+    }
+
     /// Follows the tree to `table`: ended processes go, new ones come.
     pub fn refresh(&mut self, table: &Table) {
+        // Followed while it runs: a script that starts the program has another name first.
+        self.root_process = match self.root_process.take() {
+            Some(root) => Some(table.same(root.pid, root.started).cloned().unwrap_or(root)),
+            None => table.get(self.root).cloned(),
+        };
         self.seen = std::mem::take(&mut self.seen)
             .into_values()
-            .filter_map(|seen| table.same(seen.pid, seen.started))
+            .filter_map(|seen| Some((table.same(seen.pid, seen.started)?, seen.parent)))
+            // fnox's daemon was in fnox's session for a moment, before it started its own; its parent was fnox then, which
+            // may have ended since.
+            .filter(|(now, parent)| !self.is_fnox_daemon(now, *parent))
+            .map(|(now, _)| now)
             .map(|now| (now.pid, now.clone()))
             .collect();
         // Members of its sessions and children of its processes, which bring sessions and children of their own, until a
@@ -94,6 +141,7 @@ impl Tree {
                 .iter()
                 .filter(|p| !self.seen.contains_key(&p.pid))
                 .filter(|p| self.sessions.contains(&p.session) || self.seen.contains_key(&p.parent))
+                .filter(|p| !self.is_fnox_daemon(p, p.parent))
                 .cloned()
                 .collect();
             if new.is_empty() {
@@ -109,6 +157,21 @@ impl Tree {
             .map(|p| p.session)
             .filter(|session| *session != 0)
             .collect();
+    }
+
+    /// Whether `process`, which `parent` started, is the daemon of this tree's fnox: a fnox too, its own child, leading a
+    /// session of its own.
+    /// Nothing an agent starts can pass for it: that descends from fnox's command, and an orphan's parent becomes
+    /// launchd, never fnox.
+    fn is_fnox_daemon(&self, process: &Process, parent: i32) -> bool {
+        match self.leader {
+            Leader::Command => false,
+            Leader::Fnox => {
+                parent == self.root
+                    && process.session == process.pid
+                    && self.root_process.as_ref().is_some_and(|fnox| fnox.name == process.name)
+            }
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -131,6 +194,8 @@ impl Tree {
             .filter(|session| **session != self.root)
             .map(|session| Tree {
                 root: *session,
+                leader: Leader::Command,
+                root_process: None,
                 sessions: BTreeSet::from([*session]),
                 seen: self
                     .processes()
@@ -195,6 +260,23 @@ impl Tree {
     }
 }
 
+/// Stops everything a command started when dropped: however its wait ends, which `kill_on_drop` alone does only for the
+/// command itself.
+pub struct StopOnDrop(Tree);
+
+impl StopOnDrop {
+    /// The command started in its own session with pid `root`.
+    pub fn new(root: i32, leader: Leader) -> Self {
+        Self(Tree::new(root, leader))
+    }
+}
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.kill_now();
+    }
+}
+
 /// The memory a tree uses, and the process that uses the most of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Usage {
@@ -214,7 +296,7 @@ impl std::fmt::Display for Overuse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "its processes used {} of memory, over the limit of {} ([pi.commands] memory_percent); the largest was {} \
+            "its processes used {} of memory, over the limit of {} ([tools.bash] memory_percent); the largest was {} \
              with {}",
             gigabytes(self.usage.bytes),
             gigabytes(self.limit),
@@ -253,7 +335,7 @@ pub(crate) mod tests {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null());
         let child = own_session(&mut shell).spawn().unwrap();
-        let tree = Tree::new(child.id().unwrap() as i32);
+        let tree = Tree::new(child.id().unwrap() as i32, Leader::Command);
         (child, tree)
     }
 
@@ -296,7 +378,7 @@ pub(crate) mod tests {
     async fn an_orphan_stops_with_its_command() {
         let (mut child, tree) = start(&format!("({} &) ; exit 0", in_own_group("sleep 30")));
         child.wait().await.unwrap();
-        let mut late = Tree::unseen(tree.root);
+        let mut late = Tree::unseen(tree.root, Leader::Command);
         let sleep = until_holds(&mut late, "sleep").await;
         assert_eq!(late.stop(Ending::Now, signal).await, []);
         assert!(!running(&sleep));
@@ -325,7 +407,7 @@ pub(crate) mod tests {
     /// is: pi starts each command in a session of its own.
     #[test]
     fn an_orphan_in_a_member_s_session_is_the_tree_s() {
-        let mut tree = Tree::unseen(10);
+        let mut tree = Tree::unseen(10, Leader::Command);
         // 20 leads a session of its own; 21 is its orphan, seen for the first time.
         tree.refresh(&Table::of([
             process(10, 1, 1, 10),
@@ -386,7 +468,7 @@ pub(crate) mod tests {
     /// a session lives, the kernel gives no new process its number.)
     #[test]
     fn reused_numbers_are_not_the_tree_s() {
-        let mut tree = Tree::unseen(10);
+        let mut tree = Tree::unseen(10, Leader::Command);
         tree.refresh(&Table::of([
             process(10, 1, 1, 10),
             process(11, 2, 10, 11),
@@ -406,10 +488,62 @@ pub(crate) mod tests {
         assert_eq!(pids(&tree), [11]);
     }
 
+    /// What another daemon started is found by the processes it kept, never by a pid someone else has now.
+    #[test]
+    fn a_tree_is_found_again_by_its_processes() {
+        let table = Table::of([
+            process(11, 2, 1, 10),
+            process(12, 3, 1, 10),
+            process(13, 4, 11, 13),
+            process(20, 9, 1, 20),
+        ]);
+        assert_eq!(pids(&Tree::of(&[(10, 1), (11, 2), (20, 5)], &table)), [11, 12, 13]);
+        assert!(Tree::of(&[(20, 5)], &table).is_empty());
+    }
+
+    /// fnox's daemon and what runs under it aren't a launch's; everything under fnox's command is, a program that names
+    /// itself fnox and leads a session included.
+    #[test]
+    fn fnox_s_daemon_is_not_the_tree_s() {
+        let named = |name: &str, process: Process| Process {
+            name: name.into(),
+            ..process
+        };
+        let fnox = named("fnox", process(10, 1, 1, 10));
+        let pi = named("node", process(11, 2, 10, 10));
+        // Before it starts its own session, the daemon can't be told apart yet.
+        let starting = named("fnox", process(12, 3, 10, 10));
+        let daemon = Process {
+            session: 12,
+            ..starting.clone()
+        };
+        let op = named("op", process(13, 4, 12, 12));
+        let posing = named("fnox", process(14, 5, 11, 14));
+        let own_session = named("node", process(15, 6, 10, 15));
+        let mut tree = Tree::unseen(10, Leader::Fnox);
+        tree.refresh(&Table::of([fnox.clone(), starting]));
+        assert_eq!(pids(&tree), [10, 12]);
+        let table = Table::of([fnox, pi, daemon, op, posing, own_session]);
+        tree.refresh(&table);
+        assert_eq!(pids(&tree), [10, 11, 14, 15]);
+        // Seen only before that, with its fnox gone since.
+        let mut late = Tree::unseen(10, Leader::Fnox);
+        late.refresh(&Table::of([named("sh", process(10, 1, 1, 10))]));
+        late.refresh(&Table::of([
+            named("fnox", process(10, 1, 1, 10)),
+            named("fnox", process(12, 3, 10, 10)),
+        ]));
+        late.refresh(&Table::of([named("fnox", process(12, 3, 1, 12))]));
+        assert!(late.is_empty());
+        let mut command = Tree::unseen(10, Leader::Command);
+        command.refresh(&table);
+        assert_eq!(pids(&command), [10, 11, 12, 13, 14, 15]);
+    }
+
     /// A tree's jobs are the sessions its programs started; its own isn't one.
     #[test]
     fn jobs_are_the_other_sessions() {
-        let mut tree = Tree::unseen(10);
+        let mut tree = Tree::unseen(10, Leader::Command);
         tree.refresh(&Table::of([
             process(10, 1, 1, 10),
             process(11, 2, 10, 10),

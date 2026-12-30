@@ -182,6 +182,51 @@ private func store(_ fake: FakeConnector, liveness: Liveness = fastLiveness, uns
     #expect(store.watchFailures.isEmpty, "no screen shows it")
 }
 
+/// A stopped session is read from its file: the lists, which don't have it live (or at all), leave it, its older pages
+/// load up to an item asked for, and it's let go once it goes live, for its screen to watch its view.
+@Test @MainActor func aStoppedSessionsConversationStaysThroughListsUntilItsLive() async throws {
+    let items = { @Sendable (ids: ClosedRange<Int64>) -> JSON in
+        .array(
+            ids.map { id in
+                .object([
+                    "type": .string("user"), "id": .integer(id), "timestamp": .integer(id),
+                    "content": .string("message \(id)"),
+                ])
+            })
+    }
+    let fake = daemon(sessions: liveSessions(8)) { type, json in
+        guard type == "conversation.history", case .integer(let before)? = json["before"] else {
+            return .ok(.object([:]))
+        }
+        // Two at a time, down to the first.
+        let first = max(before - 2, 1)
+        return .ok(.object(["items": items(first...(before - 1)), "has_more": .bool(first > 1)]))
+    }
+    let store = store(fake)
+    store.start()
+    defer { store.stop() }
+    try await until { store.link == .connected && store.sessions.count == 1 }
+    let transport = try #require(fake.last)
+    store.watch(7, as: .stopped)
+    try await until { await transport.count("session.watch") == 1 }
+    await transport.push(
+        .object([
+            "type": .string("snapshot"), "session": .integer(7), "view": .integer(70), "seq": .integer(0),
+            "items": items(9...10), "has_more": .bool(true), "first_id": .integer(1), "state": .null,
+        ]))
+    try await until { store.models[7]?.items.count == 2 }
+    #expect(store.models[7]?.state == nil)
+    #expect(try await store.load(7, through: 5))
+    #expect(store.models[7]?.items.map(\.id) == Array(5...10), "no further than it was asked")
+    #expect(try await !store.load(7, through: 0), "the conversation doesn't go back to it")
+    await transport.push(liveSessions(8, 9))
+    try await until { store.sessions.count == 2 }
+    #expect(store.models[7] != nil)
+    await transport.push(liveSessions(7, 8))
+    try await until { store.entry(7) != nil }
+    #expect(store.models[7] == nil)
+}
+
 /// Work lost with the connection goes again after reconnecting, in the order it was made: a text save typed before a
 /// message to another session goes first; one for the message's own session is dropped by it (sending ends the draft).
 @Test @MainActor func lostWorkGoesAgainInTheOrderItWasMade() async throws {

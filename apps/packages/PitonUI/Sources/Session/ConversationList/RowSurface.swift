@@ -35,8 +35,8 @@ final class RowSurface {
         marker.removeFromSuperlayer()
     }
 
-    /// Draws it in `rect` at corner `size` (square when nil: a tool's output box, a rule): `fill` and `border` (the
-    /// hairline when nil), dashed by the theme's dash when `dashed`, and the marker at `marker` in `markerColor` when
+    /// Draws it in `rect` at corner `size` (square when nil: a tool's output box, a rule): `fill` and `border` (none
+    /// when nil), dashed by the theme's dash when `dashed`, and the marker at `marker` in `markerColor` when
     /// given, all at `opacity`. Nil `rect` hides it.
     func show(
         _ rect: CGRect?, corner: CornerSize?, style: RowStyle, fill fillColor: PlatformColor, border: PlatformColor?,
@@ -66,7 +66,7 @@ final class RowSurface {
             outline.path = CGPath(rect: rect.insetBy(dx: width / 2, dy: width / 2), transform: nil)
         }
         fill.fillColor = fillColor.cgColor
-        outline.strokeColor = (border ?? style.hairline).cgColor
+        outline.strokeColor = border?.cgColor
         outline.lineWidth = width
         let dash = style.theme.length("queued.border.dash")
         outline.lineDashPattern = dashed ? [NSNumber(value: Double(dash)), NSNumber(value: Double(dash))] : nil

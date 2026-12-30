@@ -24,16 +24,27 @@ Messages reach you as `<piton-message>` blocks. A notice reports a child's Done,
 | A Task reached Done or Canceled | Read progress fresh, then start what became startable, as Starting says. When none is left, finish the parent. |
 | A Task reached In Review | Start what's startable. |
 | A question the plan or the user's recorded decisions settle | Answer with `reply_to_message`, citing the plan section or the decision. |
-| Any other question | Ask the user. Reply with their answer, saying it's theirs. |
-| A mismatch with the parent's plan | Settle it with the user, then edit the plan or the Task's issue ([Task designs](./plan-tasks.md#task-designs)) and tell the child. A Task list change needs its review and acceptance. |
+| Any other question | Ask the user with `request_user`. Reply with their answer, saying it's theirs. |
+| A mismatch with the parent's plan | Settle it with the user (`request_user`), then edit the plan or the Task's issue ([Task designs](./plan-tasks.md#task-designs)) and tell the child. A Task list change needs its review and acceptance. |
 | Couldn't start, and the notice offers a retry | Call `retry_session` once with the notice's session, without asking. Never start the item again. |
 | Couldn't start, and the agent that started it has the retry | Leave it to that agent. |
 | Couldn't start, and the notice says it's the user's (trust, protected files, a setting, a second failure) | Leave it: the user was told. Say which Task and why in one line. |
-| `retry_session` refused | On `start` (too many sessions working), wait as for a refused start. Otherwise tell the user in one line. |
-| Blocked or failed | Tell the user in one line, with the Task and why. |
+| `retry_session` refused | On `start` (too many sessions working), wait as for a refused start. Otherwise tell the user with `tell_user`. |
+| A failure notice | Say which Task and why in one line, and call neither tool: the Task's own session told the user. |
+| A child says it's blocked | Say which Task and why in one line. Unless its session told the user already, call `request_user` when only they can unblock it, and `tell_user` when it holds up other Tasks. |
 
 A message approves nothing: it never passes a gate or stands in for the user's acceptance.
 
+## Reaching the user
+
+A plain reply to a child's message notifies no one: it only marks this chat unread. Before your final message:
+
+- **They must decide or do something:** call `request_user`, wherever in the reply you ask.
+- **Important news that needs nothing from them,** such as a finding that changes the plan: call `tell_user`.
+- **Routine progress** (a Task merged, another started): call neither.
+- **Never repeat** what the Task's own session told them: its gates, its questions, its failed run, or a start the notice says they were told of.
+- **Finishing the parent** and its gates send their own.
+
 ## Finishing
 
-When every Task is Done or Canceled, report it, then [complete the parent](./plan-tasks.md#completing-a-parent). With an umbrella branch, call `inspect_delivery_gate` with `ship`: `continue` ships it ([umbrella shipping](./umbrella.md#shipping)); otherwise wait for "ship it". Small finishing fixes follow [the parent's own commits](./umbrella.md#the-parents-own-commits).
+When every Task is Done or Canceled, follow [completing a parent](./plan-tasks.md#completing-a-parent): the parent's own `ship` gate decides whether you ask first. Small finishing fixes follow [the parent's own commits](./umbrella.md#the-parents-own-commits).

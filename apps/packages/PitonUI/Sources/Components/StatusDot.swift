@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A session's state as a dot in its color, glowing as much as the palette says.
+/// A state as a dot in its color, glowing as much as the palette says.
 struct PitonStatusDot: View {
     let color: Color
     let label: String

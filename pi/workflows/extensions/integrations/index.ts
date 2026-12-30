@@ -18,7 +18,6 @@ import {
     resolveEntityDirectory,
     startEntity,
 } from "../__lib/entity.js"
-import { partsDoneRefusal } from "../__lib/parts.js"
 import { type EntityTracker, requireTrackerItem } from "./records.js"
 import type { PlanComment } from "./publication/plan-comment.js"
 import type { PlanDocument } from "./publication/plan-document.js"
@@ -46,27 +45,15 @@ import {
     planLinearLabelUpdate,
     selectedLabelNames,
 } from "./labels/selection.js"
-import { type LifecycleState, LifecycleStateSchema, projectedPhase } from "../__lib/domain.js"
-import { reportItemState } from "./kept-state.js"
-import {
-    type NativePhaseFacts,
-    NativePhaseFactsSchema,
-    LinearPhaseInputSchema,
-    LinearPhaseInputValidator,
-    linearPhaseFacts,
-    linearPhaseGroup,
-    phaseSummary,
-    planPhaseMutation,
-    type TargetPhase,
-    TargetPhaseSchema,
-    targetPhase,
-} from "./phase.js"
-import { GitHubPhaseInputSchema, GitHubPhaseInputValidator, githubPhaseFacts } from "./tracker/github/phase-evidence.js"
-import { type McpToolResolver, planLifecycleMutation, planPriorityMutation, trackerItem } from "./tracker-fields.js"
-import { decideGate, type GateOutcome, labelMark } from "./gate.js"
+import { reportStage } from "./stage.js"
+import { type McpToolResolver, planPriorityMutation, trackerItem } from "./tracker-fields.js"
+import { decideGate, deliveryGate, deliveryWait, type GateOutcome, labelMark } from "./gate.js"
 import { goOn, type UserWait, waitForUser } from "../__lib/user-wait.js"
 import { DeliveryGateSchema } from "../__lib/domain.js"
-import { sessionGates } from "../../../extensions/__lib/agent.js"
+import { mergeQueue, releaseMergeTurn, takeMergeTurn, type Waiting } from "../__lib/merge-turn.js"
+import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
+import type { Stop } from "../__lib/steps.js"
+import { gateFacts, sessionGates } from "../../../extensions/__lib/agent.js"
 import {
     LinearIssueRetirementSchema,
     LinearIssueRetirementValidator,
@@ -84,7 +71,7 @@ import { pullRequestIssueReference } from "./forge/github/issue-link.js"
 import { renderProviderBody, verifyMarkdownProjection } from "./publication/projection.js"
 import { renderEntityProviderBody } from "./publication/provider-body.js"
 import { publishPlan, PublishPlanSchema, PublishPlanValidator } from "./publication/publish-plan.js"
-import { setActivity, SetActivitySchema, SetActivityValidator } from "./activity.js"
+import { reportReady, setStage, SetStageSchema, SetStageValidator } from "./set-stage.js"
 import { processPlanTasks, ProcessPlanTasksSchema, ProcessPlanTasksValidator } from "./plan-tasks/process.js"
 import { isResourceIdsKind, OperationResourceIdsMemo, readCachedResourceIds } from "./resource-ids/resource-ids.js"
 import { shippingReadDecision, resolveResourceIdsContext } from "./resource-ids/operations.js"
@@ -107,6 +94,7 @@ import {
     ReadBlockersValidator,
     removeBlocker,
 } from "./blockers/index.js"
+import { waiveBlockers, WaiveBlockersSchema, WaiveBlockersValidator } from "./blockers/kept.js"
 import {
     orderLinearPlanTaskIssues,
     OrderLinearPlanTaskIssuesSchema,
@@ -185,7 +173,7 @@ export const InspectDeliveryGateSchema = Type.Object(
     {
         entityDir: Type.String({
             minLength: 1,
-            description: "The Task's, or the parent's shipping its umbrella branch",
+            description: "The Task's, or the parent's completing or shipping its umbrella branch",
         }),
         gate: DeliveryGateSchema,
     },
@@ -228,16 +216,7 @@ export const IntegrationContextSchema = Type.Union([
             operation: Type.Literal("shippingMerge"),
             entityDir: Type.String({ minLength: 1 }),
             evidence: EvidenceSchema,
-        },
-        { additionalProperties: false },
-    ),
-    Type.Object(
-        {
-            operation: Type.Literal("lifecycleMutation"),
-            entityDir: Type.String({ minLength: 1 }),
-            lifecycle: Type.Union([LifecycleStateSchema], {
-                description: "The lifecycle to set: its configured Status is written",
-            }),
+            acceptedTarget: Type.Optional(AcceptedTargetSchema),
         },
         { additionalProperties: false },
     ),
@@ -263,16 +242,6 @@ export const IntegrationContextSchema = Type.Union([
                 }),
             ),
             current: LabelFactsSchema,
-        },
-        { additionalProperties: false },
-    ),
-    Type.Object(
-        {
-            operation: Type.Literal("phaseMutation"),
-            entityDir: Type.String({ minLength: 1 }),
-            phase: TargetPhaseSchema,
-            lifecycle: LifecycleStateSchema,
-            native: NativePhaseFactsSchema,
         },
         { additionalProperties: false },
     ),
@@ -318,22 +287,23 @@ export default function (pi: ExtensionAPI): void {
             "Publish the entity's current plan.md or epic.md; an update to a published plan takes summary, its one-line note.",
         parameters: PublishPlanSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
-            const result = await publishPlan(ctx.cwd, parse(PublishPlanValidator, params), tools, {
-                projectTrusted: ctx.isProjectTrusted(),
-            })
+            const input = parse(PublishPlanValidator, params)
+            const result = await publishPlan(ctx.cwd, input, tools, { projectTrusted: ctx.isProjectTrusted() })
+            // The work stays in Planning, also when the plan waits for nobody: it may still wait for something else, and
+            // `set_stage` says when its implementation begins.
             if (result.state === "ready" && result.facts?.gate) await tellGate("plan", result.facts.gate)
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
     toolsApi.registerTool({
-        name: "set_activity",
-        label: "set_activity",
+        name: "set_stage",
+        label: "set_stage",
         description:
-            "Show the current activity on the board: In Progress with the planning, execution, or selfReview Phase.",
-        parameters: SetActivitySchema,
+            "Say where the work stands: planning; implementing (also reviews, fixes, conflicts, and corrections of submitted work); ready, once the final review of the reported result finished; shipped, to complete an Epic, a parent Task, or a Task in parts, or a Task the user merged while the forge is off; or canceled. Piton keeps it and writes the tracker's Status from it. Finishing returns the calls it leaves in `next`.",
+        parameters: SetStageSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
-            const result = await setActivity(ctx.cwd, parse(SetActivityValidator, params), tools)
-            if (result.state === "ready") await goOn()
+            const result = await setStage(ctx.cwd, parse(SetStageValidator, params), tools)
+            await goOn()
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
@@ -349,43 +319,6 @@ export default function (pi: ExtensionAPI): void {
         },
     })
 
-    for (const queue of [
-        {
-            command: "backlog",
-            label: "Backlog",
-            usage: "potential work",
-            skill: "backlog",
-            description: "Add potential work to the configured external Backlog",
-        },
-        {
-            command: "todo",
-            label: "Todo",
-            usage: "queued work",
-            skill: "todo",
-            description: "Add queued work to the configured external Todo queue",
-        },
-    ] as const) {
-        pi.registerCommand(queue.command, {
-            description: `${queue.description} without initializing workflow work`,
-            handler: async (args, ctx) => {
-                const request = args.trim()
-                if (!request) {
-                    ctx.ui.notify(`Usage: /${queue.command} <${queue.usage}>`, "error")
-                    return
-                }
-                pi.sendUserMessage(
-                    [
-                        `${queue.label} intake:`,
-                        "",
-                        request,
-                        "",
-                        `Use the ${queue.skill} skill. This is external ${queue.label} intake, not Epic or Task initialization.`,
-                    ].join("\n"),
-                )
-            },
-        })
-    }
-
     toolsApi.registerTool({
         name: "accept_plan_tasks",
         label: "accept_plan_tasks",
@@ -397,10 +330,9 @@ export default function (pi: ExtensionAPI): void {
             const root = project.resolveRootDir(ctx.cwd)
             const projectConfig = assertArtifactPersistencePrepared(root)
             assertWorkerArtifactsLinked(root)
-            const result = await acceptPlanTasks(resolveEntityDirectory(root, ctx.cwd, input.entityDir), {
-                root,
-                projectConfig,
-            })
+            const directory = resolveEntityDirectory(root, ctx.cwd, input.entityDir)
+            const result = await acceptPlanTasks(directory, { root, projectConfig })
+            await reportStage(directory, { stage: "implementing" })
             await goOn()
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
@@ -453,7 +385,7 @@ export default function (pi: ExtensionAPI): void {
     toolsApi.registerTool({
         name: "read_blockers",
         label: "read_blockers",
-        description: `Read a work item's blockers fresh, each with its lifecycle: \`blocked\` with the open ones (anything not Done or Canceled) and the closed ones, or \`clear\`. Before starting or continuing an Epic or Task. ${BLOCKER_API} Read-only.`,
+        description: `Read a work item's blockers fresh, each with its lifecycle: \`blocked\` with the open ones (anything not Done or Canceled) and the closed ones, \`waived\` when the user already said to go on despite the open ones, or \`clear\`. Before starting or continuing an Epic or Task. Piton keeps the open ones of started work, so the user sees that it waits. ${BLOCKER_API} Changes nothing on the tracker.`,
         parameters: ReadBlockersSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const input = parse(ReadBlockersValidator, params)
@@ -475,11 +407,22 @@ export default function (pi: ExtensionAPI): void {
     toolsApi.registerTool({
         name: "add_blocker",
         label: "add_blocker",
-        description: `Record that a work item is blocked by another, as a native tracker relation: a GitHub issue dependency, a Linear \`blocks\` issue relation, or a Linear Project dependency. Returns \`added\`, or \`exists\` when it's already there, so a rerun is safe. Refuses an item blocking itself, a Linear issue paired with a Project, and a Linear pair that already has another relation. ${BLOCKER_API}`,
+        description: `Record that a work item is blocked by another, as a native tracker relation: a GitHub issue dependency, a Linear \`blocks\` issue relation, or a Linear Project dependency. Returns \`added\`, or \`exists\` when it's already there, so a rerun is safe. Refuses an item blocking itself, a Linear issue paired with a Project, and a Linear pair that already has another relation. A relation with a local Task is kept by Piton only. The blocked work's agent is told once nothing blocks it any more. ${BLOCKER_API}`,
         parameters: BlockerRelationSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const input = parse(BlockerRelationValidator, params)
             const result = await addBlocker(ctx.cwd, input, blockerOptions(ctx))
+            return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
+        },
+    })
+    toolsApi.registerTool({
+        name: "waive_blockers",
+        label: "waive_blockers",
+        description:
+            "Record that the user said to go on despite the work's open blockers, only on their word: it isn't shown as Blocked any more, and later reads answer `waived` instead of asking again. A blocker added later blocks again. Returns the `waived` ones. Changes nothing on the tracker.",
+        parameters: WaiveBlockersSchema,
+        async execute(_id, params, _signal, _onUpdate, ctx) {
+            const result = await waiveBlockers(ctx.cwd, parse(WaiveBlockersValidator, params))
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
@@ -510,7 +453,7 @@ export default function (pi: ExtensionAPI): void {
         name: "prepare_linear_issue_retirement",
         label: "prepare_linear_issue_retirement",
         description:
-            "After a Linear Task or queued issue became an Epic: the calls that cancel the issue the Epic records, drop its Phase label, keep its other labels, and comment a link to the Project. An issue already canceled without Phase gets only the comment. Takes a fresh get_issue read and its label facts; runs nothing.",
+            "After a Linear Task or queued issue became an Epic: the calls that cancel the issue the Epic records and comment a link to the Project. An issue already canceled gets only the comment. Takes a fresh get_issue read; runs nothing.",
         parameters: LinearIssueRetirementSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const result = await prepareLinearIssueRetirement(
@@ -617,33 +560,21 @@ export default function (pi: ExtensionAPI): void {
         name: "inspect_delivery_gate",
         label: "inspect_delivery_gate",
         description:
-            "Decide whether submitting or shipping waits for the user's approval, from the session's gates: `awaitApproval` or `continue` (`by: session`). Serves a Task and a parent shipping its umbrella branch, with or without a tracker. Never calls providers.",
+            "Decide whether submitting or shipping waits for the user's approval, from the session's gates: `awaitApproval` or `continue` (`by: session`). An Epic's or a parent Task's `ship` is completing it, with or without an umbrella branch: outside its own chat it always waits (`by: parent`). Tells the user's devices when it waits. With `submit`, after a finished final review, it also marks the work ready. Never calls providers.",
         parameters: InspectDeliveryGateSchema,
         async execute(_id, params, _signal, _onUpdate, ctx) {
             const input = parse(InspectDeliveryGateValidator, params)
             assertArtifactPersistencePrepared(ctx.cwd)
-            // Checks the directory is an entity's; any entity delivers something.
-            await readWorkflowEntity(ctx.cwd, input.entityDir)
-            const result = decideGate(input.gate, await sessionGates(), { kind: "unconfigured" })
-            await tellGate(input.gate, result)
+            const { status } = await readWorkflowEntity(ctx.cwd, input.entityDir)
+            const gate = deliveryGate(status, input.gate, await gateFacts())
+            await tellGate(deliveryWait(status, input.gate), gate)
+            const result = { ...gate, ...(await deliveryStage(entityDirectory(ctx.cwd, input.entityDir), input.gate)) }
             return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
         },
     })
 
-    const [
-        merge,
-        ,
-        incoming,
-        inspect,
-        queue,
-        adopt,
-        shippingMerge,
-        lifecycleMutation,
-        priorityMutation,
-        labelMutation,
-        phase,
-        entity,
-    ] = IntegrationContextSchema.anyOf
+    const [merge, , incoming, inspect, queue, adopt, shippingMerge, priorityMutation, labelMutation, entity] =
+        IntegrationContextSchema.anyOf
     const registerContextTool = (
         name: string,
         operation: IntegrationContextInput["operation"],
@@ -667,12 +598,6 @@ export default function (pi: ExtensionAPI): void {
     }
     // Field writes say what they return; the context tools share one description.
     const fieldWrites = [
-        [
-            "prepare_lifecycle_mutation",
-            "lifecycleMutation",
-            lifecycleMutation,
-            "Set an entity's native lifecycle: returns `mutation`, the registered call that writes the configured Status (GitHub Project field, Linear issue or Project state), to run unchanged. Setting done on an Epic, a parent Task, or a Task in parts also returns its completion report (`afterDone`, and `partsCompletion` for a Task in parts, which has no `mutation` while blocked). Never executes a provider call.",
-        ],
         [
             "prepare_priority_mutation",
             "priorityMutation",
@@ -706,13 +631,13 @@ export default function (pi: ExtensionAPI): void {
             "initialize_integration",
             "initialize",
             entity,
-            "Set up the board for a newly initialized entity: returns where the tracker's and forge's calls go (or why a role is off), whether and where it shows Phase, and the blocker step to run before planning.",
+            "Set up the board for a newly initialized entity: returns where the tracker's and forge's calls go (or why a role is off), and the blocker step to run before planning.",
         ],
         [
             "resume_integration",
             "resume",
             entity,
-            "Resume an entity: checks its artifacts can be used here, and returns where the tracker's and forge's calls go (or why a role is off), whether and where it shows Phase, and the blocker step to run before continuing.",
+            "Resume an entity: checks its artifacts can be used here, and returns where the tracker's and forge's calls go (or why a role is off), and the blocker step to run before continuing.",
         ],
         [
             "prepare_integration_projection",
@@ -736,7 +661,7 @@ export default function (pi: ExtensionAPI): void {
             "prepare_integration_merge",
             "shippingMerge",
             shippingMerge,
-            "Check a fresh PR read against the recorded PR and the local branch: returns `shipping`, which is merge-needed with the squash-merge arguments pinned to the head, merged with the proof, or blocked with the reason.",
+            "Check a fresh PR read against the recorded PR and the local branch: returns `shipping`, which is merge-needed with the squash-merge arguments pinned to the head, merged with the proof, waiting while others merge into the target first, targetMoved with the target's commits the branch must take in first, stop for the user, or blocked with the reason.",
         ],
         [
             "prepare_label_mutation",
@@ -759,64 +684,6 @@ export default function (pi: ExtensionAPI): void {
     ] as const
     for (const [name, operation, schema, description] of contexts)
         registerContextTool(name, operation, schema, `${description} Never calls a provider or changes configuration.`)
-    const phaseMutation = async (
-        ctx: ExtensionContext,
-        entityDir: string,
-        phase: TargetPhase,
-        lifecycle: LifecycleState,
-        native: NativePhaseFacts,
-    ) => {
-        const input = parse(IntegrationContextValidator, {
-            operation: "phaseMutation",
-            entityDir,
-            phase,
-            lifecycle,
-            native,
-        })
-        resourceIdsMemo.reset()
-        const result = await buildIntegrationContext(ctx, input, tools)
-        return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result }
-    }
-    const githubPhase = "prepare_github_phase_mutation"
-    toolsApi.registerTool({
-        name: githubPhase,
-        label: githubPhase,
-        description:
-            "Set native Phase: a Phase while the item is In Progress, none to clear it otherwise. Checks the target against the actual Project item read, which gives both lifecycle (its Status) and the current Phase. A changed assignment carries the registered provider call as `mutation`, to run unchanged. Never execute a provider mutation or change lifecycle.",
-        parameters: Type.Object(
-            { entityDir: phase.properties.entityDir, phase: phase.properties.phase, native: GitHubPhaseInputSchema },
-            { additionalProperties: false },
-        ),
-        async execute(_id, params, _signal, _onUpdate, ctx) {
-            const facts = githubPhaseFacts(
-                requireTracker(loadIntegrationRoles(project.resolveRootDir(ctx.cwd)), githubPhase),
-                entityName(await readWorkflowEntity(ctx.cwd, params.entityDir)),
-                parse(GitHubPhaseInputValidator, params.native),
-                tools,
-            )
-            return phaseMutation(ctx, params.entityDir, params.phase, facts.lifecycle, facts.native)
-        },
-    })
-    const linearPhase = "prepare_linear_phase_mutation"
-    toolsApi.registerTool({
-        name: linearPhase,
-        label: linearPhase,
-        description:
-            "Set native Phase: a Phase while the item is In Progress, none to clear it otherwise. Checks the target against fresh lifecycle and the label catalog and selection facts; omit only observed empty native leaves. A changed assignment carries the registered provider call as `mutation`, to run unchanged. Never execute a provider mutation or change lifecycle.",
-        parameters: Type.Object(
-            {
-                entityDir: phase.properties.entityDir,
-                phase: phase.properties.phase,
-                lifecycle: phase.properties.lifecycle,
-                native: LinearPhaseInputSchema,
-            },
-            { additionalProperties: false },
-        ),
-        async execute(_id, params, _signal, _onUpdate, ctx) {
-            const native = linearPhaseFacts(parse(LinearPhaseInputValidator, params.native))
-            return phaseMutation(ctx, params.entityDir, params.phase, params.lifecycle, native)
-        },
-    })
     const [intake, projectAction] = IncomingProjectContextSchema.anyOf
     const projects = [
         ["plan_incoming_pr_intake", "intake", intake],
@@ -942,9 +809,7 @@ function persistsEntityArtifacts(operation: WorkflowContextInput["operation"]): 
         case "pullRequest":
         case "shippingRead":
         case "shippingMerge":
-        case "lifecycleMutation":
         case "priorityMutation":
-        case "phaseMutation":
         case "labelMutation":
             return true
     }
@@ -956,9 +821,7 @@ function operationRole(operation: WorkflowContextInput["operation"]): "tracker" 
         case "queueIntake":
         case "adopt":
         case "artifactProjection":
-        case "lifecycleMutation":
         case "priorityMutation":
-        case "phaseMutation":
         case "labelMutation":
             return "tracker"
         case "pullRequest":
@@ -969,6 +832,45 @@ function operationRole(operation: WorkflowContextInput["operation"]): "tracker" 
         case "initialize":
         case "resume":
             return "both"
+    }
+}
+
+/** What `prepare_integration_merge` answers: the merge decision, held back while others merge first or the target must be settled. */
+type ShippingMerge = GitHubMergeDecision | Waiting | TargetMoved | Stop
+
+async function shippingMergeOnto(
+    decision: GitHubMergeDecision,
+    root: string,
+    directory: string,
+    repository: { owner: string; repo: string },
+    branch: string,
+    target: string,
+    accepted: string | undefined,
+): Promise<ShippingMerge> {
+    const queue = mergeQueue(root)
+    switch (decision.state) {
+        case "blocked":
+            return decision
+        case "merged":
+            await releaseMergeTurn(queue, directory)
+            return decision
+        case "merge-needed": {
+            const turn = await takeMergeTurn(queue, { directory, repository, target }, "prepare_integration_merge")
+            switch (turn.state) {
+                case "waiting":
+                    return turn
+                case "yours":
+                    break
+            }
+            const check = checkTarget(root, { branch, target, accepted, before: "merge" })
+            switch (check.state) {
+                case "settled":
+                    return decision
+                case "targetMoved":
+                case "stop":
+                    return check
+            }
+        }
     }
 }
 
@@ -998,13 +900,13 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
     if (entity && configuredForge && role !== "tracker") assertEntityForge(entity.status, configuredForge)
     if ((operation === "shippingRead" || operation === "shippingMerge") && entity)
         requireDelivery(entity.status, "Shipping")
-    let shipping: GitHubMergeDecision | undefined
+    let shipping: ShippingMerge | undefined
     if (input.operation === "shippingMerge") {
         const delivery = requireDelivery(entity!.status, "Shipping")
         const context = await resolveResourceIdsContext(cwd, input.entityDir, "github-pull-request")
         if (context.scope.kind !== "github-pull-request") throw new Error("shipping requires PR addressing")
         const saved = await readCachedResourceIds(context.directory, context.scope)
-        shipping =
+        const decision: GitHubMergeDecision =
             saved && isResourceIdsKind(saved, "github-pull-request")
                 ? shippingReadDecision(
                       context.scope,
@@ -1017,6 +919,15 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
                       state: "blocked",
                       reason: "shipping requires locally recorded PR resource IDs; investigate and record the exact PR first",
                   }
+        shipping = await shippingMergeOnto(
+            decision,
+            project.resolveRootDir(cwd),
+            context.directory,
+            context.scope.repository,
+            delivery.branch,
+            delivery.target,
+            input.acceptedTarget,
+        )
     }
     // Compact roles: only where the agent's own provider calls go, never the value maps the prepare tools resolve.
     const trackerCalls = () =>
@@ -1078,8 +989,11 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
                 ...(input.operation === "resume" && entity ? { entity: entity.status } : {}),
                 tracker: trackerCalls(),
                 forge: forgeCalls(),
-                ...(entityTracker ? { phase: phaseSummary(entityTracker, entity!.status.entity) } : {}),
-                blockers: blockerStep("start", entityTracker ? entity!.status.tracker : "trackerOff"),
+                blockers: blockerStep(
+                    "start",
+                    trackedEntity && !entityTracker ? "trackerOff" : entity!.status.tracker,
+                    entity!.directory,
+                ),
             }
         }
         case "artifactProjection":
@@ -1101,21 +1015,12 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
                 ...base(input.operation),
                 forge: forgeCalls(),
                 delivery: { kind: delivery.kind, branch: delivery.branch, target: delivery.target },
-                ...afterShippedMerge(entity!.status, entityTracker),
+                ...afterShippedMerge(entity!.status, entityTracker, entity!.directory),
             }
         }
         case "shippingMerge":
             // A forge operation already required the forge, so shipping always comes with an enabled forge.
             return { ...base(input.operation), shipping: shipping! }
-        case "lifecycleMutation": {
-            const write = lifecycleWrite(entity!.status, configuredTracker!, input.lifecycle, name, resolveTool)
-            // The Status this write sets is kept as intent now; a blocked Done has no write and nothing to keep.
-            const kept =
-                "mutation" in write
-                    ? await reportItemState(entityPath(cwd, entity!), entity!.status, { lifecycle: input.lifecycle })
-                    : {}
-            return { ...base(input.operation), ...write, ...kept }
-        }
         case "priorityMutation":
             return {
                 ...base(input.operation),
@@ -1126,24 +1031,6 @@ async function readProjectIntegrationContext(cwd: string, input: WorkflowContext
                     resolveTool,
                 ),
             }
-        case "phaseMutation": {
-            const phase = targetPhase(input.phase)
-            const write = planPhaseMutation(
-                configuredTracker!,
-                trackerItem(entity!.status, name),
-                phase,
-                input.lifecycle,
-                input.native,
-                resolveTool,
-            )
-            // The Phase this write sets is kept as intent now; an unchanged Phase has no write and nothing to keep.
-            const kept = write.nativeChanged
-                ? await reportItemState(entityPath(cwd, entity!), entity!.status, {
-                      phase: projectedPhase(input.lifecycle, phase),
-                  })
-                : {}
-            return { ...base(input.operation), ...write, ...kept }
-        }
         case "labelMutation":
             return {
                 ...base(input.operation),
@@ -1174,12 +1061,12 @@ function adoptionChecks(config: TrackerConfig, entity: "epic" | "task") {
 }
 
 /**
- * What follows a delivery's merge. A whole Task or umbrella goes to Done, the unblocking report (after Done, before
- * cleanup, so a failed cleanup can't skip it), and cleanup. A part goes to `record_task_part` and the user's choice of
- * another part or Done, which reports through `prepare_lifecycle_mutation`.
+ * What follows a delivery's merge. A whole Task or umbrella gets the unblocking report (before cleanup, so a
+ * failed cleanup can't skip it) and cleanup. A part goes to `record_task_part` and the user's choice of
+ * another part or finishing it, which reports through `set_stage`.
  */
-function afterShippedMerge(status: EntityStatus, tracker: TrackerConfig | undefined) {
-    const finish = blockerStep("finish", tracker ? status.tracker : "trackerOff")
+function afterShippedMerge(status: EntityStatus, tracker: TrackerConfig | undefined, directory: string) {
+    const finish = blockerStep("finish", tracker ? status.tracker : "trackerOff", directory)
     switch (prDelivery(status)) {
         case "whole":
             return { afterDone: finish }
@@ -1187,95 +1074,25 @@ function afterShippedMerge(status: EntityStatus, tracker: TrackerConfig | undefi
             return {
                 afterMerge: {
                     tool: "record_task_part",
-                    then: "Don't set Done or run cleanup_delivery_branch. Record the part with record_task_part, post its partComment, republish the plan when its plan step says so, set native Status to In Progress and Phase to Execution, and ask the user: another part, or is the Task done? 'Ship it and finish' already answered done.",
+                    then: "Don't set the Task shipped or run cleanup_delivery_branch. Record the part with record_task_part, post its partComment, republish the plan when its plan step says so, and ask the user: another part, or is the Task done? 'Ship it and finish' already answered done.",
                 },
             }
     }
 }
 
 /**
- * The Status write for a lifecycle target. Done completes a parent (an Epic or a parent Task) or a Task that ships in
- * parts, so its report comes with the write; a Task in parts must be between parts with a merged part, and gets no
- * write until it is. A whole Task's Done reports through shipping, and every other target carries no report.
+ * The agent reported its result and asks whether to submit it: the work is ready, when its final review finished.
+ * Without one the reply says why it isn't, and the gate's answer stands.
  */
-function lifecycleWrite(
-    status: EntityStatus,
-    tracker: TrackerConfig,
-    lifecycle: LifecycleState,
-    operation: string,
-    resolveTool: McpToolResolver,
-) {
-    const mutation = () => planLifecycleMutation(tracker, trackerItem(status, operation), lifecycle, resolveTool)
-    switch (lifecycle) {
-        case "backlog":
-        case "todo":
-        case "inProgress":
-        case "inReview":
-        case "canceled":
-            return { mutation: mutation() }
-        case "done":
-            break
-    }
-    const completion = doneCompletion(status, tracker, resolveTool)
-    switch (completion.state) {
-        case "none":
-            return { mutation: mutation() }
-        case "report":
-            return { mutation: mutation(), ...completion.report }
-        case "blocked":
-            return { partsCompletion: { state: "blocked" as const, reason: completion.reason } }
-    }
-}
-
-/**
- * What completing an entity reports: a parent's unblocking report, or a Task in parts' completion, which must be
- * between parts with a merged part. A GitHub issue is also closed as completed, since no PR of a Task in parts closes
- * it. A whole Task completes through shipping and reports nothing here.
- */
-function doneCompletion(status: EntityStatus, tracker: TrackerConfig, resolveTool: McpToolResolver) {
-    switch (status.entity) {
-        case "epic":
-        case "parentTask":
-            return { state: "report" as const, report: { afterDone: blockerStep("finish", status.tracker) } }
-        case "task": {
-            const parts = status.parts
-            if (!parts) return { state: "none" as const }
-            const refusal = partsDoneRefusal(parts)
-            if (refusal) return { state: "blocked" as const, reason: refusal }
-            const record = status.tracker
-            const close = (() => {
-                switch (record.provider) {
-                    case "github":
-                        if (tracker.provider !== "github") return undefined
-                        return {
-                            tool: resolveTool(tracker.mcpServer, "issue_write"),
-                            arguments: {
-                                method: "update",
-                                owner: record.repository.owner,
-                                repo: record.repository.repo,
-                                issue_number: record.external.issueNumber,
-                                state: "closed",
-                                state_reason: "completed",
-                            },
-                        }
-                    // Linear's completed status closes the issue; there's nothing more to call.
-                    case "linear":
-                    case "local":
-                        return undefined
-                }
-            })()
-            return {
-                state: "report" as const,
-                report: {
-                    partsCompletion: {
-                        state: "ready" as const,
-                        ...(close ? { closeIssue: close } : {}),
-                        then: "Only when the user said the Task is done: run mutation, then closeIssue when present, clear Phase, then the afterDone report.",
-                    },
-                    afterDone: blockerStep("finish", record),
-                },
-            }
-        }
+async function deliveryStage(
+    directory: string,
+    gate: Static<typeof DeliveryGateSchema>,
+): ReturnType<typeof reportReady> {
+    switch (gate) {
+        case "ship":
+            return {}
+        case "submit":
+            return reportReady(directory)
     }
 }
 
@@ -1339,7 +1156,6 @@ function planLabelMutation(
     if (current.provider !== "linear") throw new Error("label facts don't match the configured Linear tracker")
     const update = planLinearLabelUpdate(
         tracker.labels,
-        linearPhaseGroup(tracker.phase, status.entity),
         tracker.team,
         itemType,
         kind,
@@ -1355,6 +1171,11 @@ async function readWorkflowEntity(cwd: string, raw: string) {
     return { directory: path.relative(root, resolved), status: await readEntityStatus(resolved) }
 }
 
+/** The absolute directory a tool's `entityDir` names. */
+function entityDirectory(cwd: string, raw: string): string {
+    return resolveEntityDirectory(project.resolveRootDir(cwd), cwd, raw)
+}
+
 /** The entity's absolute directory. */
 function entityPath(cwd: string, entity: { directory: string }): string {
     return path.join(project.resolveRootDir(cwd), entity.directory)
@@ -1363,7 +1184,7 @@ function entityPath(cwd: string, entity: { directory: string }): string {
 /** The entity, started again in this session: the session takes its item up. */
 async function takeUp(directory: string): Promise<void> {
     const entity = await readEntity(directory)
-    await startEntity(directory, entity.status, entity)
+    await startEntity(directory, entity.status, { kind: "resumed", entity })
 }
 function entityName(entity: Awaited<ReturnType<typeof readWorkflowEntity>>) {
     return { name: path.basename(entity.directory), status: entity.status }

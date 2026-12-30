@@ -249,7 +249,15 @@ fn part_json(resolved: &Resolved, table: Table) -> Result<serde_json::Value, Str
 /// rules, `[workflows.tracker]` and `[workflows.forge]` to the role's state) map back to what the file's keys mean.
 fn resolved_table(table: Table, part: serde_json::Value) -> serde_json::Value {
     match table {
-        Table::Tools => serde_json::json!({ "permissions": part["permissions"]["merged"].clone() }),
+        Table::Tools => {
+            // The limit as the file writes it: `"10m"`, or its kind, `"never"`.
+            let limit = &part["bash"]["timeout"];
+            let timeout = limit.get("text").or_else(|| limit.get("kind"));
+            serde_json::json!({
+                "permissions": part["permissions"]["merged"].clone(),
+                "bash": { "timeout": timeout },
+            })
+        }
         Table::Tracker | Table::Forge => part.get("config").cloned().unwrap_or(serde_json::Value::Null),
         Table::Sandbox
         | Table::Workers
@@ -260,7 +268,8 @@ fn resolved_table(table: Table, part: serde_json::Value) -> serde_json::Value {
         | Table::Workflows
         | Table::Models
         | Table::Sessions
-        | Table::Chats => part,
+        | Table::Chats
+        | Table::AppRuns => part,
     }
 }
 
@@ -273,7 +282,8 @@ fn merge_rule(table: Table) -> &'static str {
         }
         Table::Tools => {
             "allow, ask, and deny lists add up across levels (deny and ask beat allow); default_mode and skill_grants \
-             from the nearest table that sets them; the runtime's own table after each file's"
+             from the nearest table that sets them; the runtime's own table after each file's; bash.timeout from the \
+             nearest level that sets it"
         }
         Table::Workers => "clone.skipped_paths adds up; each permission from the nearest level that sets it",
         Table::Tracker | Table::Forge => "the nearest level's table replaces farther ones whole",
@@ -283,7 +293,7 @@ fn merge_rule(table: Table) -> &'static str {
         }
         Table::Workflows => "the nearest enabled wins; unset everywhere is on",
         Table::Rules => "each rule's switch from the nearest level that sets it",
-        Table::Branches | Table::WebSearch | Table::Trust | Table::Chats => {
+        Table::Branches | Table::WebSearch | Table::Trust | Table::Chats | Table::AppRuns => {
             "per key: the nearest level that sets it wins"
         }
     }

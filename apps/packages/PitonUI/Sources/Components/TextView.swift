@@ -160,6 +160,19 @@ final class TextState<Source: TextSource> {
         private func placeEmbedded() {
             guard let manager = textLayoutManager, let storage = textStorage else { return }
             embedded.place(in: self, manager: manager, storage: storage, origin: textContainerOrigin)
+            placeMarks()
+        }
+
+        /// The matches it marks, its embedded blocks' included.
+        var marks: MatchMarks? {
+            didSet { if marks != oldValue { placeMarks() } }
+        }
+        private let marked = MarkedText()
+
+        private func placeMarks() {
+            guard let manager = textLayoutManager, let storage = textStorage else { return }
+            marked.place(
+                marks, in: self, manager: manager, storage: storage, origin: textContainerOrigin, embedded: embedded)
         }
 
         /// A block scrolled near the window's visible area gets its view: the conversation's scrolling moves this
@@ -238,7 +251,7 @@ final class TextState<Source: TextSource> {
             let used = manager.usageBoundsForTextContainer
             guard !wraps else {
                 lineWidth = nil
-                return CGSize(width: width, height: ceil(used.height))
+                return CGSize(width: width, height: ceil(manager.usedHeight))
             }
             let longest = ceil(used.maxX)
             lineWidth = longest
@@ -293,6 +306,24 @@ final class TextState<Source: TextSource> {
             return resigned
         }
 
+        /// The system's menu for the selected text, with Quote first where it's offered.
+        override func menu(for event: NSEvent) -> NSMenu? {
+            let menu = super.menu(for: event)
+            guard let menu, selectionQuoting != nil else { return menu }
+            let item = NSMenuItem(title: QuoteOffer.title, action: #selector(quoteSelection), keyEquivalent: "")
+            item.target = self
+            menu.insertItem(item, at: 0)
+            menu.insertItem(.separator(), at: 1)
+            return menu
+        }
+
+        @objc func quoteSelection() { selectionQuoting?() }
+
+        override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+            if item.action == #selector(quoteSelection) { return selectionQuoting != nil }
+            return super.validateUserInterfaceItem(item)
+        }
+
         override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
 
         override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
@@ -320,6 +351,22 @@ final class TextState<Source: TextSource> {
         override func mouseMoved(with event: NSEvent) {
             super.mouseMoved(with: event)
             setCursor(at: event)
+            tooltip.hover(reference(under: event, ReferenceText.reference), in: self, offer: references)
+        }
+
+        private let tooltip = ReferenceTooltip()
+
+        override func mouseDown(with event: NSEvent) {
+            press(reference(under: event, ReferenceText.reference), event, offer: references) {
+                super.mouseDown(with: event)
+                return NSApp.currentEvent
+            }
+        }
+
+        /// A reference's link is only its look (`ReferenceText.run`): the press opened it.
+        override func clicked(onLink link: Any, at charIndex: Int) {
+            guard let storage = textStorage, ReferenceText.reference(at: charIndex, in: storage) == nil else { return }
+            super.clicked(onLink: link, at: charIndex)
         }
 
         override func cursorUpdate(with event: NSEvent) {
@@ -341,18 +388,13 @@ final class TextState<Source: TextSource> {
             return link(at: point) ? .pointingHand : .iBeam
         }
 
-        /// Whether `point` is on a link's text: inside the glyphs of the character there, not just nearest to it.
+        /// Whether `point` is on a link's text.
         private func link(at point: NSPoint) -> Bool {
-            guard let storage = textStorage, storage.length > 0 else { return false }
-            let index = characterIndexForInsertion(at: point)
-            for candidate in [index, index - 1] where candidate >= 0 && candidate < storage.length {
-                guard storage.attribute(.link, at: candidate, effectiveRange: nil) != nil else { continue }
-                let rect = firstRect(forCharacterRange: NSRange(location: candidate, length: 1), actualRange: nil)
-                guard let window else { return false }
-                let local = convert(window.convertFromScreen(rect), from: nil)
-                if local.insetBy(dx: -1, dy: -2).contains(point) { return true }
-            }
-            return false
+            guard let storage = textStorage, let index = character(under: point)?.index,
+                storage.attribute(.link, at: index, effectiveRange: nil) != nil
+            else { return false }
+            // A reference that can't be opened now is only text.
+            return ReferenceText.reference(at: index, in: storage).map { references?.canOpen($0) ?? false } ?? true
         }
     }
 #else
@@ -380,13 +422,26 @@ final class TextState<Source: TextSource> {
     }
 
     /// iOS's text view: read-only, selectable, transparent, not scrolling, laid out by TextKit 2.
-    final class TextKitView: UITextView {
+    final class TextKitView: UITextView, UITextViewDelegate {
         /// A text view on TextKit 2. Not `usingTextLayoutManager:`: on iOS it's a class factory, which makes a
         /// `UITextView`, not this subclass (its own properties were never set: the probe crashed reading them). A text
         /// view made with no container uses TextKit 2.
         static func make() -> TextKitView { TextKitView(frame: .zero, textContainer: nil) }
 
         private let embedded = EmbeddedViews()
+
+        /// The matches it marks, its embedded blocks' included.
+        var marks: MatchMarks? {
+            didSet { if marks != oldValue { placeMarks() } }
+        }
+        private let marked = MarkedText()
+
+        private func placeMarks() {
+            guard let manager = textLayoutManager else { return }
+            marked.place(
+                marks, in: self, manager: manager, storage: textStorage,
+                origin: CGPoint(x: textContainerInset.left, y: textContainerInset.top), embedded: embedded)
+        }
 
         func configure() {
             isEditable = false
@@ -401,6 +456,37 @@ final class TextState<Source: TextSource> {
             // until something resized it; checked in a simulator probe).
             textContainer.heightTracksTextView = false
             textLayoutManager?.delegate = DecoratingLayout.shared
+            delegate = self
+        }
+
+        /// The system's menu for the selected text, with Quote first where it's offered.
+        func textView(
+            _ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            guard selectionQuoting != nil else { return nil }
+            let quote = UIAction(title: QuoteOffer.title, image: UIImage(systemName: "text.quote")) { [weak self] _ in
+                self?.selectionQuoting?()
+            }
+            return UIMenu(children: [quote] + suggestedActions)
+        }
+
+        /// A tap on a reference opens what it points at, not its link.
+        func textView(
+            _ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction
+        ) -> UIAction? {
+            guard let reference = ReferenceText.reference(at: textItem.range.location, in: textStorage) else {
+                return defaultAction
+            }
+            guard let references, references.canOpen(reference) else { return nil }
+            return UIAction { _ in references.open(reference) }
+        }
+
+        /// Nor is there a menu for its link.
+        func textView(
+            _ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu
+        ) -> UITextItem.MenuConfiguration? {
+            ReferenceText.reference(at: textItem.range.location, in: textStorage) == nil
+                ? UITextItem.MenuConfiguration(menu: defaultMenu) : nil
         }
 
         func replace(from offset: Int, with tail: NSAttributedString) {
@@ -440,7 +526,7 @@ final class TextState<Source: TextSource> {
             let used = manager.usageBoundsForTextContainer
             guard !wraps else {
                 lineWidth = nil
-                return CGSize(width: width, height: ceil(used.height))
+                return CGSize(width: width, height: ceil(manager.usedHeight))
             }
             let longest = ceil(used.maxX)
             lineWidth = longest
@@ -464,6 +550,7 @@ final class TextState<Source: TextSource> {
             embedded.place(
                 in: self, manager: manager, storage: textStorage,
                 origin: CGPoint(x: textContainerInset.left, y: textContainerInset.top))
+            placeMarks()
         }
 
         /// Its selection goes when it loses the focus, as on the Mac: UIKit only hides it, and showed it again the next
@@ -480,6 +567,19 @@ final class TextState<Source: TextSource> {
     }
 #endif
 
+extension NSTextLayoutManager {
+    /// How tall the laid-out text is: where its last part ends. `usageBoundsForTextContainer` keeps the height it had when a
+    /// block is replaced by a shorter one (a code block folded), so the text measured too tall.
+    var usedHeight: CGFloat {
+        var end: CGFloat = 0
+        enumerateTextLayoutFragments(from: documentRange.endLocation, options: [.reverse, .ensuresLayout]) {
+            end = $0.layoutFragmentFrame.maxY
+            return false
+        }
+        return end
+    }
+}
+
 /// A block drawn by its own native view inside the text: a code block, a diagram, or a table too wide for the text,
 /// never a hosted SwiftUI view. Its character holds an `EmbeddedPlace` attachment, which only takes the block's room,
 /// and the block itself (under `pitonEmbedded`); the text view puts the block's view there (`EmbeddedViews`). TextKit 2's
@@ -492,6 +592,10 @@ final class EmbeddedBlock: NSObject, @unchecked Sendable {
     let slot: AnyHashable
     let content: Content
     let size: CGSize
+    /// Its height with all of its text showing: its own height, unless it's folded.
+    let unfolded: CGFloat
+    /// The text it shows, for what's searched for in it, what a fold hides included; nil for a drawing.
+    let text: String?
 
     /// What draws the block: a view made by `make` and given each new block by `update`, which says whether the view
     /// could take it: a slot whose block changes kind (a `mermaid` fence that closes into a diagram) gets a new view.
@@ -500,10 +604,12 @@ final class EmbeddedBlock: NSObject, @unchecked Sendable {
         let update: @MainActor (PlatformView) -> Bool
     }
 
-    init(slot: AnyHashable, content: Content, size: CGSize) {
+    init(slot: AnyHashable, content: Content, size: CGSize, unfolded: CGFloat, text: String?) {
         self.slot = slot
         self.content = content
         self.size = size
+        self.unfolded = unfolded
+        self.text = text
     }
 
     /// The block's character: its room, and its view.
@@ -635,6 +741,53 @@ private final class EmbeddedViews {
 
     /// Whether a block has no view yet: the text view then places its blocks again as the conversation scrolls.
     private(set) var pending = false
+
+    /// Gives each block's view its marks, by slot; a block without any has none.
+    func mark(_ marks: [AnyHashable: MatchMarks]) {
+        for (slot, kept) in views { (kept.view as? any EmbeddedBlockView)?.markedText?.marks = marks[slot] }
+    }
+}
+
+/// A text view's marks: its own matches in a view over its text, its embedded blocks' in theirs. Nothing is made for a
+/// text that never had any.
+@MainActor
+private final class MarkedText {
+    private var view: MatchMarksView?
+
+    func place(
+        _ marks: MatchMarks?, in parent: PlatformView, manager: NSTextLayoutManager, storage: NSAttributedString,
+        origin: CGPoint, embedded: EmbeddedViews
+    ) {
+        guard let marks else {
+            guard let view else { return }
+            view.removeFromSuperview()
+            self.view = nil
+            embedded.mark([:])
+            return
+        }
+        let matches = TextMatch.all(marks.matcher, in: storage)
+        let current = marks.current.map { min($0, matches.count - 1) }
+        var rects: [CGRect] = []
+        var currentRects: [CGRect] = []
+        var blocks: [AnyHashable: MatchMarks] = [:]
+        for (index, match) in matches.enumerated() {
+            switch match {
+            case .text(let range):
+                let lines = TextMatch.rects(of: range, in: manager).map { $0.offsetBy(dx: origin.x, dy: origin.y) }
+                if index == current { currentRects = lines } else { rects += lines }
+            case .embedded(let block, _, let own, _):
+                var inside = blocks[block.slot] ?? MatchMarks(matcher: marks.matcher, current: nil, color: marks.color)
+                if index == current { inside.current = own }
+                blocks[block.slot] = inside
+            }
+        }
+        embedded.mark(blocks)
+        let view = self.view ?? MatchMarksView()
+        if view.superview !== parent { parent.addSubview(view) }
+        self.view = view
+        view.frame = parent.bounds
+        view.show(rects, current: currentRects, color: marks.color)
+    }
 }
 
 #if os(macOS)

@@ -58,9 +58,9 @@ public final class Store {
     /// Every session the host keeps, in any state but archived.
     public internal(set) var sessions: [SessionEntry] = []
     /// The drafts of sessions not created yet, newest first.
-    public private(set) var drafts: [Draft] = []
+    public internal(set) var drafts: [Draft] = []
     /// Sessions under their Epic or parent Task, as the daemon groups them.
-    public private(set) var sessionGroups: [SessionGroup] = []
+    public internal(set) var sessionGroups: [SessionGroup] = []
     /// The chats: the app's first, then by name, as the daemon lists them.
     public internal(set) var chats: [ChatEntry] = []
     /// Daemon-wide state (keep-awake); nil until the daemon sends it. Setting it updates the key bindings.
@@ -81,7 +81,7 @@ public final class Store {
     public var keymap: Keymap { Keymap(file: keymapBlocks, device: device) }
     /// Models of watched sessions, and of the last few shown before them (`kept`), by key. A kept session's model is what
     /// it was when it stopped being watched: watching it again shows it at once and catches it up.
-    public private(set) var models: [SessionKey: SessionModel] = [:]
+    public internal(set) var models: [SessionKey: SessionModel] = [:]
     /// The model names loaded lists have given, while the app runs: what a model select shows before its list loads.
     public private(set) var modelNames = ModelNames()
     /// The sessions no longer watched whose models stay, most recent last.
@@ -91,13 +91,16 @@ public final class Store {
     /// a view reading it doesn't redraw for every streamed change.
     public var shown: Set<SessionKey> { Set(watchers.keys).union(kept.sessions) }
     /// What watched live sessions' widgets show, by key: the daemon's latest.
-    public private(set) var contexts: [SessionKey: SessionContext] = [:]
+    public internal(set) var contexts: [SessionKey: SessionContext] = [:]
     /// The widgets switched in each session, kept while the app runs; a session's switches outlive its watch.
     public var widgetModes = SessionWidgetModes()
     /// Where the user left each conversation reading, while the app runs: it opens there again. A conversation left
     /// following its end has none. Not observed: the conversation reads it as it opens, and writes it as it scrolls. Kept
     /// with the view its item is of, so a spot from before pi started again is never looked for among new ids.
     @ObservationIgnored public var readingSpots: [SessionKey: SavedSpot] = [:]
+    /// What's written to a chat that has no session yet to keep a draft under, while the app runs: its prompt box has it again
+    /// wherever the chat shows next (in the window, from the floating panel). Not observed: the box reads it as it opens.
+    @ObservationIgnored public var chatDrafts: [ChatID: MessageText] = [:]
     /// The questions the user started to answer, by session and question: one that an approval pushed aside, or that's
     /// left for another session, comes back as it was.
     @ObservationIgnored private var openQuestions: [SessionKey: [String: OpenQuestion]] = [:]
@@ -155,6 +158,10 @@ public final class Store {
     /// one (unwatch) for the same session, so a set would drop the newer screen's watch.
     private var watchers: [SessionKey: Int] = [:]
     private var watched: Dictionary<SessionKey, Int>.Keys { watchers.keys }
+    /// The watched sessions no pi runs: read from their files, whatever the session list says of them, until they're live.
+    private var stopped: Set<SessionKey> = []
+    /// The watched sessions the host answered the watch of: what's asked of their conversations is read where it's watched.
+    private var answered: Set<SessionKey> = []
     private var runner: Task<Void, Never>?
     private let diagnostics = Diagnostics()
     private var pathMonitor: NWPathMonitor?
@@ -448,11 +455,21 @@ public final class Store {
         }
     }
 
+    /// What a screen shows of a session: a live one's view as it changes, or a stopped one's conversation, read from its
+    /// file (one the session list doesn't have too: archived, or a pi file no session has).
+    public enum WatchKind: Sendable, Hashable {
+        case live, stopped
+    }
+
     /// A screen starts showing `session`. Balanced by `unwatch` when it goes away. A kept session shows its model at once
     /// and is caught up from it.
-    public func watch(_ session: SessionKey) {
+    public func watch(_ session: SessionKey, as kind: WatchKind = .live) {
         let count = watchers[session, default: 0]
         watchers[session] = count + 1
+        switch kind {
+        case .live: stopped.remove(session)
+        case .stopped: stopped.insert(session)
+        }
         let wasKept = kept.take(session)
         diagnostics.record(
             "watch.requested session=\(session) watchers=\(count + 1) kept=\(wasKept) connected=\(connection != nil)")
@@ -466,10 +483,19 @@ public final class Store {
             } else {
                 try await connection.watch(session)
             }
+            if self?.watchers[session] != nil { self?.answered.insert(session) }
         } failed: { [weak self] error in
             // A screen still shows it: its conversation says why it doesn't come.
             guard let self, self.watchers[session] != nil else { return }
             self.watchFailures[session] = String(describing: error)
+        }
+    }
+
+    /// Waits until a screen's watch of `session` was answered and its conversation is here; throws why it won't be.
+    public func shown(_ session: SessionKey) async throws {
+        while !(answered.contains(session) && models[session]?.resumePoint != nil) {
+            if let failure = watchFailures[session] { throw Connection.RequestError.refused(failure) }
+            try await Task.sleep(for: .milliseconds(20))
         }
     }
 
@@ -482,9 +508,11 @@ public final class Store {
             return
         }
         watchers[session] = nil
+        answered.remove(session)
         contexts[session] = nil
         watchFailures[session] = nil
-        if models[session]?.resumePoint != nil {
+        // A stopped one's isn't kept: the next session list would say it isn't live.
+        if stopped.remove(session) == nil, models[session]?.resumePoint != nil {
             if let dropped = kept.keep(session) { models[dropped] = nil }
         } else {
             models[session] = nil
@@ -499,6 +527,8 @@ public final class Store {
     /// Forgets a session that ended or that the daemon refused, whoever was watching it.
     private func forget(_ session: SessionKey) {
         watchers[session] = nil
+        answered.remove(session)
+        stopped.remove(session)
         models[session] = nil
         _ = kept.take(session)
         contexts[session] = nil
@@ -533,7 +563,7 @@ public final class Store {
         /// The session it's shown in: a chat's current one.
         public let session: SessionKey
         public let route: Route
-        public let text: String
+        public let text: MessageText
         public let mode: SendMode
         /// The prompt box's draft: its images go with the message (the host reads them when it sends).
         public let draft: String?
@@ -549,7 +579,7 @@ public final class Store {
         public internal(set) var written: Bool
 
         public init(
-            id: String, session: SessionKey, route: Route = .session, text: String, mode: SendMode, draft: String?,
+            id: String, session: SessionKey, route: Route = .session, text: MessageText, mode: SendMode, draft: String?,
             images: [String], at: Int64 = 0, place: Place = .conversation, state: State = .sending,
             written: Bool = false
         ) {
@@ -616,7 +646,7 @@ public final class Store {
     private func markdown(of message: Outgoing) -> MarkdownDocument? {
         guard !message.text.isEmpty else { return nil }
         if let kept = pendingMarkdown[message.id] { return kept }
-        let document = MarkdownDocument(message.text, streaming: false, breaks: .hard)
+        let document = MarkdownDocument(message.text)
         pendingMarkdown[message.id] = document
         // Only what's pending stays: the rest went with its message.
         let pending = Set(outbox.map(\.id)).union(landing.bySession.values.flatMap { $0.map(\.message.id) })
@@ -730,7 +760,7 @@ public final class Store {
             case .session: .session
             case .chat(let chat, _): .chat(chat)
             }
-        let id = send(session.key, text: text, mode: .followUp, route: route)
+        let id = send(session.key, text: MessageText(text), mode: .followUp, route: route)
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
             guard let message = outbox.first(where: { $0.id == id }) else { return .delivered }
@@ -777,7 +807,7 @@ public final class Store {
     /// `route` is worked out from the session list unless given.
     @discardableResult
     public func send(
-        _ session: SessionKey, text: String, mode: SendMode = .prompt, draft: String? = nil, images: [String] = [],
+        _ session: SessionKey, text: MessageText, mode: SendMode = .prompt, draft: String? = nil, images: [String] = [],
         at: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000), route: Outgoing.Route? = nil
     ) -> Outgoing.ID {
         let message = Outgoing(
@@ -1037,7 +1067,7 @@ public final class Store {
     /// Saves the queued message open in `session`'s prompt box as edited (`text`; the box's images, under `draft`, go
     /// with it): it keeps its place and lane. The box's content as it is after (what it had before the edit); throws when
     /// the request failed. Not through the outbox: the edit is this box's, now.
-    public func saveEdit(_ session: SessionKey, text: String, draft: String) async throws -> SentMessage {
+    public func saveEdit(_ session: SessionKey, text: MessageText, draft: String) async throws -> SentMessage {
         try await require().sendMessage(session, text: text, draft: draft)
     }
 
@@ -1190,7 +1220,7 @@ public final class Store {
     /// A save the connection loses (`notSent` or `unconfirmed`) is kept and sent again after reconnecting, with its
     /// `at`, so the host's newer-save-wins rule settles it; a newer save of the same key replaces it. The host settles
     /// a repeat of one it already has.
-    public func saveDraft(key: String, target: DraftTarget, text: String, at: UInt64) async throws -> Draft? {
+    public func saveDraft(key: String, target: DraftTarget, text: MessageText, at: UInt64) async throws -> Draft? {
         let draft = UnsavedDraft(key: key, target: target, text: text, at: at)
         unsentWork.save(draft)
         // Not connected: kept, and sent once the link is.
@@ -1338,8 +1368,8 @@ public final class Store {
         chats.first { $0.session?.key == key }
     }
 
-    /// What's on screen, for the floating chat.
-    public enum FloatingFocus: Sendable, Hashable {
+    /// What the window shows, for the chats around it.
+    public enum ChatFocus: Sendable, Hashable {
         case chat(ChatID)
         case session(SessionKey)
         /// A session not created yet: its project.
@@ -1350,14 +1380,14 @@ public final class Store {
     /// The chats around what's on screen, nearest first, one level up from it: for a session, its parent Task's or Epic's
     /// chat (the nearest group it's in); for a parent Task's chat, its Epic's; then the project's, then the app's. A chat
     /// on screen is never one of them (it's already shown): from a project's chat only the app's is around, from the
-    /// app's none. The others follow, as the list has them.
-    public func floatingTargets(for focus: FloatingFocus) -> (around: [ChatEntry], others: [ChatEntry]) {
-        Self.floatingTargets(for: focus, chats: chats, groups: sessionGroups, project: { self.entry($0)?.project })
+    /// app's none.
+    func chatsAround(_ focus: ChatFocus) -> [ChatEntry] {
+        Self.chatsAround(focus, chats: chats, groups: sessionGroups, project: { self.entry($0)?.project })
     }
 
-    nonisolated static func floatingTargets(
-        for focus: FloatingFocus, chats: [ChatEntry], groups: [SessionGroup], project projectOf: (SessionKey) -> String?
-    ) -> (around: [ChatEntry], others: [ChatEntry]) {
+    nonisolated static func chatsAround(
+        _ focus: ChatFocus, chats: [ChatEntry], groups: [SessionGroup], project projectOf: (SessionKey) -> String?
+    ) -> [ChatEntry] {
         var around: [ChatEntry] = []
         func add(_ chat: ChatEntry?) {
             if let chat, !around.contains(where: { $0.chat == chat.chat }) { around.append(chat) }
@@ -1379,24 +1409,21 @@ public final class Store {
             break
         }
         add(chats.first { $0.scope == .app })
-        let shown: ChatID? =
-            switch focus {
-            case .chat(let id): id
-            case .session, .project, .nothing: nil
-            }
-        around.removeAll { $0.chat == shown }
-        let others = chats.filter { chat in chat.chat != shown && !around.contains { $0.chat == chat.chat } }
-        return (around, others)
+        switch focus {
+        case .chat(let shown): around.removeAll { $0.chat == shown }
+        case .session, .project, .nothing: break
+        }
+        return around
     }
 
     /// The project whose chat Project's Chat opens for what's on screen: a session's, a chat's (an Epic's chat runs in its
     /// project), or a new session's. None over the Assistant or the project's own chat, or with nothing on screen.
-    public func projectChatSource(for focus: FloatingFocus) -> String? {
+    public func projectChatSource(for focus: ChatFocus) -> String? {
         Self.projectChatSource(for: focus, chats: chats, project: { self.entry($0)?.project })
     }
 
     nonisolated static func projectChatSource(
-        for focus: FloatingFocus, chats: [ChatEntry], project projectOf: (SessionKey) -> String?
+        for focus: ChatFocus, chats: [ChatEntry], project projectOf: (SessionKey) -> String?
     ) -> String? {
         switch focus {
         case .chat(let id):
@@ -1413,11 +1440,11 @@ public final class Store {
 
     /// The chat of the Epic or parent Task holding what's on screen: a session's nearest group's, or, for a parent Task's
     /// chat, its Epic's. None when nothing holds it.
-    public func parentChat(for focus: FloatingFocus) -> ChatID? {
+    public func parentChat(for focus: ChatFocus) -> ChatID? {
         Self.parentChat(for: focus, groups: sessionGroups)
     }
 
-    nonisolated static func parentChat(for focus: FloatingFocus, groups: [SessionGroup]) -> ChatID? {
+    nonisolated static func parentChat(for focus: ChatFocus, groups: [SessionGroup]) -> ChatID? {
         switch focus {
         case .chat(let id): groups.lazy.compactMap { $0.headChat(around: id) }.first
         case .session(let key): groups.lazy.compactMap { $0.headChat(holding: key) }.first
@@ -1425,13 +1452,13 @@ public final class Store {
         }
     }
 
-    /// The chat the floating chat opens on: the first chat around what's on screen. Over a chat, none when nothing is
-    /// above it (the app's); elsewhere the list's first when nothing is around.
-    public func floatingChat(for focus: FloatingFocus) -> ChatID? {
-        let (around, others) = floatingTargets(for: focus)
+    /// The chat Floating Chat opens: the first chat around what the window shows. Over a chat, none when nothing is above
+    /// it (the app's); elsewhere the list's first when nothing is around.
+    public func floatingChat(for focus: ChatFocus) -> ChatID? {
+        let nearest = chatsAround(focus).first?.chat
         switch focus {
-        case .chat: return around.first?.chat
-        case .session, .project, .nothing: return around.first?.chat ?? others.first?.chat
+        case .chat: return nearest
+        case .session, .project, .nothing: return nearest ?? chats.first?.chat
         }
     }
 
@@ -1472,6 +1499,11 @@ public final class Store {
         try await require().mcpServer(session, server, action)
     }
 
+    /// Opens, resets, or stops one of a session's app runs. Throws when the daemon refused or couldn't.
+    public func appRun(_ session: SessionKey, _ name: String, _ action: AppRunAction) async throws {
+        try await require().appRun(session, name, action)
+    }
+
     /// Lists a chat in History again; throws when it failed.
     public func restoreChat(_ chat: ChatID) async throws {
         try await require().restoreChat(chat)
@@ -1499,7 +1531,7 @@ public final class Store {
 
     /// Sends a chat's first message: it starts the chat's session. Later messages go to that session like any other
     /// (`send`). The session it went to, or the trust question; throws when it failed.
-    public func startChat(_ chat: ChatID, text: String, draft: String? = nil) async throws -> ChatSent {
+    public func startChat(_ chat: ChatID, text: MessageText, draft: String? = nil) async throws -> ChatSent {
         try await require().sendToChat(chat, messageID: UUID().uuidString, text: text, mode: .prompt, draft: draft)
     }
 
@@ -1531,6 +1563,32 @@ public final class Store {
         try await require().markUnread(session)
     }
 
+    /// The kinds of flags a session can have, in the order they're offered; none until the host's state is here.
+    public var flagKinds: [SessionFlagKind] { daemon?.sessionFlags ?? [] }
+    /// The word each session status shows.
+    public var statusLabels: StatusLabels { daemon?.statusLabels ?? .builtIn }
+
+    /// Flags a session with the kind of that key, or changes its flag: it stays until it's cleared. An empty note is none.
+    public func flag(_ session: SessionKey, kind: String, note: String) async throws {
+        try await require().flag(session, kind: kind, note: note)
+    }
+
+    public func clearFlag(_ session: SessionKey) async throws {
+        try await require().clearFlag(session)
+    }
+
+    /// Every session with this kind of flag gets another one, or none.
+    public func replaceFlag(_ kind: String, with: String?) async throws {
+        try await require().replaceFlag(kind, with: with)
+    }
+
+    /// How many listed sessions and chats have this kind of flag.
+    public func flagged(_ kind: String) -> Int {
+        let own = sessions.filter { $0.flag?.key == kind }.map(\.key)
+        let chats = chats.filter { $0.flag?.key == kind }.compactMap { $0.session?.key }
+        return Set(own + chats).count
+    }
+
     /// The models a session can use, and what it starts with. Throws when the host can't list them.
     public func models(for target: ModelsFor) async throws -> ModelList {
         let list = try await read { try await $0.models(for: target) }
@@ -1542,11 +1600,16 @@ public final class Store {
     /// settings).
     private func project(of target: ModelsFor) -> String? {
         switch target {
-        case .target(.newSession(let session)): session.project
-        case .target(.session(let key)), .session(let key): entry(key)?.project
-        case .chat(let id): chat(id)?.scope.project
+        case .prompt(.target(.newSession(let session))): session.project
+        case .prompt(.target(.session(let key))), .prompt(.session(let key)): entry(key)?.project
+        case .prompt(.chat(let id)): chat(id)?.scope.project
         case .settings: nil
         }
+    }
+
+    /// The commands a prompt box offers after a `/`. Throws when the host can't list them.
+    public func commands(for place: PromptPlace) async throws -> [PromptCommand] {
+        try await read { try await $0.commands(for: place) }
     }
 
     /// A complete model choice: a live session's pi takes Main's model and level and the session its reviewer; a failed
@@ -1579,6 +1642,11 @@ public final class Store {
     /// Keeps a worker whose deletion failed: its sessions are as they were, stopped.
     public func keepWorker(_ path: String) async throws {
         try await require().keepWorker(path)
+    }
+
+    /// Tries again to remove what's left of a deleted worker's files: the session list shows how it goes on.
+    public func clearWorker(_ path: String) async throws {
+        try await require().clearWorker(path)
     }
 
     /// Favorites and recent projects. Throws when the daemon refuses or isn't connected.
@@ -1636,6 +1704,35 @@ public final class Store {
         }
     }
 
+    /// The newest messages of any session, running or not, with every word of `query`.
+    public func searchSessions(_ query: String) async throws -> SearchResults {
+        try await read { try await $0.searchSessions(query) }
+    }
+
+    /// Where `text` is in the whole conversation of a watched session, oldest first.
+    public func find(_ session: SessionKey, _ sought: TextMatcher) async throws -> [FindMatch] {
+        try await read { try await $0.find(session, sought) }
+    }
+
+    /// The item that shows `message` in a watched session's conversation; nil when it doesn't have it.
+    public func locate(_ session: SessionKey, _ message: MessageRef) async throws -> ItemID? {
+        try await read { try await $0.locate(session, message) }
+    }
+
+    /// Loads a watched session's conversation back to `item`, and returns once its model here has it; false when the
+    /// conversation doesn't go back to it, or no screen shows the session any more.
+    public func load(_ session: SessionKey, through item: ItemID) async throws -> Bool {
+        let has = { self.models[session]?.items.contains { $0.id == item } ?? false }
+        if has() { return true }
+        guard try await read({ try await $0.load(session, through: item) }) else { return false }
+        // The model with the pages comes after the reply, as every change does.
+        for _ in 0..<200 where watchers[session] != nil {
+            if has() { return true }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return has()
+    }
+
     /// A tool call's full output; throws when it can't be read.
     public func toolOutput(_ session: SessionKey, callID: String) async throws -> JSON {
         try await read { try await $0.toolOutput(session, callID: callID) }
@@ -1683,9 +1780,58 @@ public final class Store {
         try await read { try await $0.toolDiff(session, callID: callID) }
     }
 
-    /// The files of the session's checkout.
-    public func files(_ session: SessionKey) async throws -> CheckoutFiles {
-        try await read { try await $0.files(session) }
+    /// What the session's agent showed the user, oldest first.
+    public func previews(_ session: SessionKey) async throws -> [Preview] {
+        try await read { try await $0.previews(session) }
+    }
+
+    /// One variant's HTML, which the user opens: the host marks its revision seen, for every device.
+    public func previewPage(_ page: PreviewPageRef) async throws -> Data {
+        try await read { try await $0.previewPage(page) }
+    }
+
+    /// Begins a comment as a draft: its number. Repeated when its reply is lost: its key makes it one comment.
+    public func addComment(_ comment: NewPreviewComment) async throws -> Int {
+        try await read { try await $0.addComment(comment) }
+    }
+
+    /// A draft's text. Repeated when its reply is lost: the same text again changes nothing.
+    public func editComment(_ of: PreviewCommentRef, text: String) async throws {
+        try await read { try await $0.editComment(of, text: text) }
+    }
+
+    public func deleteComment(_ of: PreviewCommentRef) async throws { try await require().deleteComment(of) }
+
+    /// Sends a preview's drafts to its session's agent. When the reply is lost, the comments themselves say whether they
+    /// went: they're sent, or still drafts.
+    public func sendComments(_ preview: PreviewID) async throws { try await require().sendComments(preview) }
+
+    /// The files of the checkout a prompt box's session has or will have.
+    public func files(for place: PromptPlace) async throws -> FileListing {
+        try await read { try await $0.files(for: place) }
+    }
+
+    /// What a message in a prompt box can reference.
+    public func references(for place: PromptPlace) async throws -> ReferenceChoices {
+        async let listing = files(for: place)
+        let agents = try await read { try await $0.agents(for: place) }
+        switch try await listing {
+        case .files(let listed): return ReferenceChoices(files: listed.files, agents: agents)
+        case .noCheckout: return ReferenceChoices(files: [], agents: agents)
+        }
+    }
+
+    /// Where a referenced agent is found when the session list doesn't have it; nil once it was deleted.
+    public func find(_ agent: AgentAddress) async throws -> FoundSession? {
+        try await read { try await $0.find(agent) }
+    }
+
+    /// The files of a live session's checkout, for the explorer.
+    public func files(of session: SessionKey) async throws -> CheckoutFiles {
+        switch try await files(for: .session(session)) {
+        case .files(let files): return files
+        case .noCheckout: throw Connection.RequestError.refused("This folder isn't in a Git checkout.")
+        }
     }
 
     /// The unstaged and staged changes in the session's checkout.
@@ -1837,6 +1983,8 @@ public final class Store {
         trace.record("connect.subscribing")
         try await connection.subscribeSessions()
         trace.record("connect.subscribed elapsed=\(started.duration(to: .now))", detail: .info)
+        // An earlier connection's watches are asked for again.
+        answered = []
         for key in Array(watched) {
             do {
                 if let model = models[key], model.resumePoint != nil {
@@ -1846,6 +1994,7 @@ public final class Store {
                     trace.record("watch.snapshot session=\(key)")
                     try await connection.watch(key)
                 }
+                if watchers[key] != nil { answered.insert(key) }
             } catch Connection.RequestError.refused {
                 trace.record("watch.refused session=\(key)")
                 forget(key)
@@ -1875,9 +2024,11 @@ public final class Store {
             // A chat's session is live through its chat's entry.
             let live = Set(
                 (list.sessions + list.chats.compactMap(\.session)).filter { $0.live != nil }.map(\.key))
-            for key in Array(watched) + kept.sessions where !live.contains(key) {
+            // One read from its file is let go the other way round: as it goes live.
+            for key in Array(watched) + kept.sessions where live.contains(key) == stopped.contains(key) {
                 forget(key)
             }
+            diagnostics.record("list.applied \(Diagnostics.summary(list))")
         case .session(let model):
             guard watchers[model.session] != nil else { return }
             if models[model.session] == nil {
@@ -1919,12 +2070,12 @@ public final class Store {
         (a.createdAt, a.key) > (b.createdAt, b.key)
     }
 
-    /// The session picker's rows (⌘T): the unread sessions and chats first, then the rest. Both in the same order: the
-    /// live sessions and chats needing input, the drafts of sessions not created yet, then the working and the idle
-    /// ones, then the chats that aren't running, then those never used; within each group, the latest activity first (a
-    /// live session's last status change, a draft's last edit, a chat's last message). Sessions on their way out
-    /// (stopping) or not running (creating, failed, stopped) aren't offered: the sidebar has them. Every chat is: it's
-    /// always there.
+    /// The session picker's rows (⌘T): the unread sessions and chats first, then those with a flag of high priority,
+    /// then the rest, then those with one of low priority (`FlagPriority`). All in the same order: the live sessions and chats needing input, the drafts of sessions not created yet, then the working
+    /// and the idle ones, then the chats and flagged sessions that aren't running, then the chats never used; within each
+    /// group, the latest activity first (a live session's last status change, a draft's last edit, a chat's or a session's
+    /// last message). Sessions on their way out (stopping) or not running (creating, failed, stopped) aren't offered
+    /// unless they're flagged: the sidebar has them. Every chat is: it's always there.
     public var switchable: [Switchable] {
         Self.switchable(sessions, drafts: drafts, chats: chats)
     }
@@ -1933,10 +2084,11 @@ public final class Store {
         _ sessions: [SessionEntry], drafts: [Draft], chats: [ChatEntry] = []
     ) -> [Switchable] {
         let live = sessions.compactMap { session -> Switchable? in
-            guard let live = session.live else { return nil }
+            let flagged = session.flag == nil ? nil : Switchable.flagged(session)
+            guard let live = session.live else { return flagged }
             switch live.status {
             case .needsInput, .working, .idle: return .session(session, live)
-            case .stopping: return nil
+            case .stopping: return flagged
             }
         }
         let drafted = drafts.compactMap { draft -> Switchable? in
@@ -1947,7 +2099,7 @@ public final class Store {
         }
         let chatted = chats.map(Switchable.chat)
         return (live + drafted + chatted).sorted { a, b in
-            if a.unread != b.unread { return a.unread }
+            if a.marked != b.marked { return a.marked < b.marked }
             return a.group != b.group ? a.group < b.group : (a.activeAt, a.id) > (b.activeAt, b.id)
         }
     }
@@ -1980,8 +2132,8 @@ public final class Store {
         }
         let chatsByID = Dictionary(uniqueKeysWithValues: chats.map { ($0.chat, $0) })
         let favorites = projectChats.filter { $0.value.favorite }.keys
-        // An unread chat shows its project, so what the app's icon counts can be found.
-        let unread = chats.filter(\.unread).compactMap(\.scope.project)
+        // An unread chat shows its project, so what the app's icon counts can be found; so does a flagged one.
+        let marked = chats.filter { $0.unread || $0.flag != nil }.compactMap(\.scope.project)
         // A parent's chat's session isn't among `sessions`: an Epic started where nothing else runs lists its project.
         let parents = chats.compactMap { chat -> String? in
             switch chat.scope {
@@ -1989,7 +2141,7 @@ public final class Store {
             case .app, .project: nil
             }
         }
-        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(unread).union(parents)
+        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(marked).union(parents)
         let groups = paths.map { path in
             let all = (byProject[path] ?? []).sorted(by: order)
             let threads = all.filter { $0.kind == .thread }
@@ -2039,15 +2191,18 @@ struct KeptSessions: Sendable, Equatable {
     }
 }
 
-/// A row of the session picker (⌘T): a live session, a draft of a session not created yet, or a chat.
+/// A row of the session picker (⌘T): a live session, a flagged one that isn't, a draft of a session not created yet, or a
+/// chat.
 public enum Switchable: Sendable, Hashable, Identifiable {
     case session(SessionEntry, LiveSession)
+    /// A flagged session that isn't running: the user meant to come back to it.
+    case flagged(SessionEntry)
     case draft(Draft, project: String)
     case chat(ChatEntry)
 
     public var id: String {
         switch self {
-        case .session(let session, _): "session:\(session.key)"
+        case .session(let session, _), .flagged(let session): "session:\(session.key)"
         case .draft(let draft, _): "draft:\(draft.key)"
         case .chat(let chat): "chat:\(chat.chat)"
         }
@@ -2056,23 +2211,43 @@ public enum Switchable: Sendable, Hashable, Identifiable {
     /// Its project's source checkout; nil for the Assistant.
     public var project: String? {
         switch self {
-        case .session(let session, _): session.project
+        case .session(let session, _), .flagged(let session): session.project
         case .draft(_, let project): project
         case .chat(let chat): chat.scope.project
         }
     }
 
     /// Whether something happened in it the user hasn't seen: listed before everything seen. A draft is the user's own.
-    var unread: Bool {
+    public var unread: Bool {
         switch self {
-        case .session(let session, _): session.unread
+        case .session(let session, _), .flagged(let session): session.unread
         case .draft: false
         case .chat(let chat): chat.unread
         }
     }
 
-    /// Its group in the picker, among the unread or the rest: needing input, drafts (waiting on the user to send them),
-    /// working, idle, then chats that aren't running, then chats never used.
+    /// The user's flag on it. A draft has none.
+    public var flag: SessionFlag? {
+        switch self {
+        case .session(let session, _), .flagged(let session): session.flag
+        case .draft: nil
+        case .chat(let chat): chat.flag
+        }
+    }
+
+    /// Where the user's marks put it: the unread first, whatever their flag, then by the flag's priority. One without a
+    /// flag, or whose flag's kind is gone, is as one of normal priority.
+    var marked: Int {
+        if unread { return 0 }
+        return switch flag?.kind?.priority ?? .normal {
+        case .high: 1
+        case .normal: 2
+        case .low: 3
+        }
+    }
+
+    /// Its group in the picker, among those marked as it is: needing input, drafts (waiting on the user to
+    /// send them), working, idle, then chats and flagged sessions that aren't running, then chats never used.
     var group: Int {
         func of(_ status: SessionStatus) -> Int {
             switch status {
@@ -2084,6 +2259,7 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
         switch self {
         case .session(_, let live): return of(live.status)
+        case .flagged: return 5
         case .draft: return 1
         case .chat(let chat):
             if let live = chat.live { return of(live.status) }
@@ -2092,10 +2268,11 @@ public enum Switchable: Sendable, Hashable, Identifiable {
     }
 
     /// Its last activity, in Unix milliseconds: a live session's last status change, a draft's last edit, a chat's
-    /// running session's, else its last message.
+    /// running session's, else its last message, as one that isn't running.
     var activeAt: UInt64 {
         switch self {
         case .session(_, let live): live.activeAt
+        case .flagged(let session): session.messageAt ?? session.updatedAt
         case .draft(let draft, _): draft.updatedAt
         case .chat(let chat): chat.live?.activeAt ?? chat.messageAt ?? 0
         }
@@ -2119,7 +2296,8 @@ public struct ProjectGroup: Sendable, Hashable, Identifiable {
     public let rows: [ProjectRow]
 
     public var id: String { path }
-    public var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    public var name: String { Self.name(path) }
+    public static func name(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
     public var sessionCount: Int { threads.count + sessions.count + drafts.count }
 
     /// The project's chat with the threads `shown` keeps under it, as the list's rows: the chat's row heads them with
@@ -2180,10 +2358,13 @@ public enum ProjectRow: Sendable, Hashable, Identifiable {
 
     public var id: String {
         switch self {
-        case .session(let session): "session:\(session.key)"
+        case .session(let session): Self.id(ofSession: session.key)
         case .group(let group): "group:\(group.parent.id)"
         }
     }
+
+    /// The id of a session's row, in a group (`GroupLine`) or in none: what the list scrolls to.
+    public static func id(ofSession key: SessionKey) -> String { "session:\(key)" }
 
     /// Its sessions, top to bottom, nested groups' included.
     public var sessions: [SessionEntry] {
@@ -2259,7 +2440,7 @@ public struct GroupLine: Sendable, Hashable, Identifiable {
         switch item {
         case .chat(_, let parent), .header(let parent): "group:\(parent.id)"
         case .projectChat(let chat): "chat:\(chat.chat)"
-        case .session(let session): "session:\(session.key)"
+        case .session(let session): ProjectRow.id(ofSession: session.key)
         }
     }
 }
@@ -2285,7 +2466,7 @@ public struct GroupedSessions: Sendable, Hashable {
 
         public var id: String {
             switch self {
-            case .session(let session): "session:\(session.key)"
+            case .session(let session): ProjectRow.id(ofSession: session.key)
             case .group(let group): "group:\(group.parent.id)"
             }
         }
@@ -2361,15 +2542,18 @@ public struct GroupedSessions: Sendable, Hashable {
         return out
     }
 
-    /// The group with only the sessions `shown` keeps; nil when neither a session nor its chat is left.
-    public func filtered(_ shown: (SessionEntry) -> Bool) -> GroupedSessions? {
+    /// The group with only the sessions `shown` keeps; nil when neither a session is left nor a chat `keeping` keeps: one
+    /// it doesn't stays over the sessions left.
+    public func filtered(
+        _ shown: (SessionEntry) -> Bool, keeping: (ChatEntry) -> Bool = { _ in true }
+    ) -> GroupedSessions? {
         let children = self.children.compactMap { child -> Child? in
             switch child {
             case .session(let session): shown(session) ? child : nil
-            case .group(let group): group.filtered(shown).map(Child.group)
+            case .group(let group): group.filtered(shown, keeping: keeping).map(Child.group)
             }
         }
-        guard chat != nil || !children.isEmpty else { return nil }
+        guard chat.map(keeping) == true || !children.isEmpty else { return nil }
         return GroupedSessions(parent: parent, chat: chat, children: children)
     }
 }
@@ -2383,7 +2567,7 @@ extension SessionEntry {
             case .needsInput: .needsInput
             case .idle, .working, .stopping: nil
             }
-        case .failed, .deleteFailed: .failed
+        case .failed, .deleteFailed, .clearFailed: .failed
         case .creating, .stopped, .deleting: nil
         }
     }

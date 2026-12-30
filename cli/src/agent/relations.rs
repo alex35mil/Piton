@@ -1,5 +1,5 @@
 //! Relation requests a session's workflow tools send (`workflow_entity_started`, `pull_request_recorded`,
-//! `tracker_item_status`, …): the daemon checks what the session may name (a workflow entity directory under its
+//! `workflow_entity_stage`, …): the daemon checks what the session may name (a workflow entity directory under its
 //! source's shared folder) and runs the shared operation (`daemon/relations.rs`). Nothing asks the user: the tools report what they did, and the tracker and forge
 //! stay the truth. Every answer carries the relation as stored.
 
@@ -7,16 +7,32 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{facts::FactRelation, protected::lexical};
+use super::{
+    facts::{FactRelation, FactWorkspace},
+    protected::lexical,
+};
 use crate::{
     daemon::Daemon,
     relations::{
-        Lifecycle, Phase, PullRequestFacts, PullRequestView, RelationError, RelationRefusal, Repository, Source,
-        TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkflowEntityFacts, WorkflowEntityOwner,
-        WorkflowEntityRef, WorkflowEntityShape, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        PullRequestFacts, PullRequestView, RelationError, RelationRefusal, Repository, Source, TrackerItem,
+        TrackerItemId, WorkflowEntityFacts, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape,
+        WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        blocker::{BlockerChange, BlockerView, ItemBlocker, NewBlocker},
     },
     session::{SessionKey, context::PullState},
 };
+
+/// Where a workflow tool's step moves an entity's stage. The daemon reads what the branch would ship itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StageRequest {
+    Planning,
+    Implementing,
+    /// Its result is reviewed and reported.
+    Ready,
+    Shipped,
+    Canceled,
+}
 
 /// A started entity's facts as a request carries them; `directory` is absolute.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -43,6 +59,23 @@ pub struct PartRequest {
     pub title: String,
 }
 
+/// What a workflow tool does to an entity's blockers ([`BlockerChange`]); directories are absolute.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BlockerRequest {
+    Read { blockers: Vec<ItemBlocker> },
+    Add { blocker: NewBlockerRequest },
+    Remove { blocker: ByRequest },
+    Waive,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NewBlockerRequest {
+    TrackerItem { read: ItemBlocker },
+    Directory { directory: PathBuf },
+}
+
 /// How the `relations` read names an entity; a directory is absolute.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -54,7 +87,10 @@ pub enum ByRequest {
 /// What a session's workflow tools ask about relations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelationRequest {
-    WorkflowEntityStarted(WorkflowEntityRequest),
+    WorkflowEntityStarted {
+        entity: WorkflowEntityRequest,
+        start: WorkflowEntityStart,
+    },
     WorkflowEntityChanged(WorkflowEntityRequest),
     WorkflowEntityWorkflow {
         directory: PathBuf,
@@ -83,18 +119,19 @@ pub enum RelationRequest {
         repository: Repository,
         number: u64,
     },
-    TrackerItemStatus {
-        item: TrackerItemId,
-        status: Lifecycle,
-    },
-    TrackerItemPhase {
-        item: TrackerItemId,
-        phase: Option<Phase>,
+    WorkflowEntityStage {
+        directory: PathBuf,
+        to: StageRequest,
     },
     PullRequestState {
         repository: Repository,
         number: u64,
         state: PullState,
+    },
+    /// What blocks an entity: changed, or only read.
+    WorkflowEntityBlockers {
+        of: ByRequest,
+        change: Option<BlockerRequest>,
     },
     Relations {
         by: ByRequest,
@@ -120,10 +157,10 @@ pub enum RelationAnswer {
     WorkflowEntities {
         workflow_entities: Vec<WorkflowEntitySummary>,
     },
-    /// A tracker item with its kept state.
-    TrackerItem { tracker_item: TrackerItemView },
     /// A pull request with its kept state.
     PullRequest { pull_request: PullRequestView },
+    /// An entity's open blockers, as kept after the request; none for one that hasn't started.
+    Blockers { blockers: Vec<BlockerView> },
     /// The request breaks the relations' rules; nothing changed.
     RefusedRelation { refusal: RelationRefusal, message: String },
     /// The state database failed.
@@ -146,14 +183,24 @@ impl From<RelationError> for RelationAnswer {
 
 /// The session's checkouts: where it runs, and its source, whose shared folder holds the entities (a worker's links to
 /// it).
-struct Checkouts {
+pub(super) struct Checkouts {
     checkout: PathBuf,
-    source: PathBuf,
+    pub(super) source: PathBuf,
 }
 
 impl Checkouts {
+    pub(super) fn of(workspace: &FactWorkspace) -> Self {
+        Checkouts {
+            checkout: workspace.checkout.clone(),
+            source: match &workspace.relation {
+                FactRelation::Source => workspace.checkout.clone(),
+                FactRelation::Worker { source, .. } => source.clone(),
+            },
+        }
+    }
+
     /// `directory` as the relations keep it: relative to the shared folder, under `epics/` or `tasks/`, with a name.
-    fn workflow_entity_directory(&self, directory: &Path) -> Result<PathBuf, RelationRefusal> {
+    pub(super) fn workflow_entity_directory(&self, directory: &Path) -> Result<PathBuf, RelationRefusal> {
         let outside = || RelationRefusal::OutsideShared {
             directory: directory.to_path_buf(),
         };
@@ -169,6 +216,35 @@ impl Checkouts {
             }
             (Some(_) | None, _) => Err(outside()),
         }
+    }
+
+    fn entity_ref(&self, by: ByRequest) -> Result<WorkflowEntityRef, RelationRefusal> {
+        Ok(match by {
+            ByRequest::Directory { directory } => WorkflowEntityRef::Directory {
+                directory: self.workflow_entity_directory(&directory)?,
+            },
+            ByRequest::TrackerItem { item } => WorkflowEntityRef::TrackerItem { item },
+        })
+    }
+
+    fn blocker_change(&self, request: BlockerRequest) -> Result<BlockerChange, RelationRefusal> {
+        Ok(match request {
+            BlockerRequest::Read { blockers } => BlockerChange::Read { blockers },
+            BlockerRequest::Add {
+                blocker: NewBlockerRequest::TrackerItem { read },
+            } => BlockerChange::Add {
+                blocker: NewBlocker::TrackerItem(read),
+            },
+            BlockerRequest::Add {
+                blocker: NewBlockerRequest::Directory { directory },
+            } => BlockerChange::Add {
+                blocker: NewBlocker::Directory(self.workflow_entity_directory(&directory)?),
+            },
+            BlockerRequest::Remove { blocker } => BlockerChange::Remove {
+                blocker: self.entity_ref(blocker)?,
+            },
+            BlockerRequest::Waive => BlockerChange::Waive,
+        })
     }
 
     fn workflow_entity(&self, request: WorkflowEntityRequest) -> Result<WorkflowEntityFacts, RelationRefusal> {
@@ -191,29 +267,24 @@ impl Checkouts {
 /// and the session list read again.
 pub fn serve(daemon: &std::sync::Arc<Daemon>, session: SessionKey, request: RelationRequest) -> RelationAnswer {
     let effect = match &request {
-        RelationRequest::WorkflowEntityStarted(_)
+        RelationRequest::WorkflowEntityStarted { .. }
         | RelationRequest::WorkflowEntityChanged(_)
         | RelationRequest::WorkflowEntityWorkflow { .. }
         | RelationRequest::PlanPublished { .. }
         | RelationRequest::ChildrenPlanned { .. }
         | RelationRequest::PullRequestRecorded { .. }
         | RelationRequest::PullRequestForgotten { .. }
-        | RelationRequest::TrackerItemStatus { .. }
-        | RelationRequest::TrackerItemPhase { .. }
-        | RelationRequest::PullRequestState { .. } => Effect::Records,
-        RelationRequest::Relations { .. } | RelationRequest::WorkflowEntities => Effect::Reads,
+        | RelationRequest::WorkflowEntityStage { .. }
+        | RelationRequest::PullRequestState { .. }
+        | RelationRequest::WorkflowEntityBlockers { change: Some(_), .. } => Effect::Records,
+        RelationRequest::Relations { .. }
+        | RelationRequest::WorkflowEntities
+        | RelationRequest::WorkflowEntityBlockers { change: None, .. } => Effect::Reads,
     };
     let Some(handle) = daemon.session(session) else {
         return RelationAnswer::Ended;
     };
-    let workspace = &handle.facts.workspace;
-    let checkouts = Checkouts {
-        checkout: workspace.checkout.clone(),
-        source: match &workspace.relation {
-            FactRelation::Source => workspace.checkout.clone(),
-            FactRelation::Worker { source, .. } => source.clone(),
-        },
-    };
+    let checkouts = Checkouts::of(&handle.facts.workspace);
     let source = checkouts.source.clone();
     let answer = answer(daemon, session, &checkouts, request);
     match (effect, &answer) {
@@ -221,8 +292,8 @@ pub fn serve(daemon: &std::sync::Arc<Daemon>, session: SessionKey, request: Rela
             Effect::Records,
             RelationAnswer::Relations { .. }
             | RelationAnswer::WorkflowEntities { .. }
-            | RelationAnswer::TrackerItem { .. }
-            | RelationAnswer::PullRequest { .. },
+            | RelationAnswer::PullRequest { .. }
+            | RelationAnswer::Blockers { .. },
         ) => daemon.relations_changed(&source),
         (
             Effect::Records,
@@ -250,12 +321,12 @@ fn answer(
     };
     let refused = |refusal: RelationRefusal| RelationAnswer::from(RelationError::from(refusal));
     match request {
-        RelationRequest::WorkflowEntityStarted(request) => match checkouts.workflow_entity(request) {
-            Ok(facts) => workflow_entity(daemon.workflow_entity_started(&source, &facts, session)),
+        RelationRequest::WorkflowEntityStarted { entity, start } => match checkouts.workflow_entity(entity) {
+            Ok(facts) => workflow_entity(daemon.workflow_entity_started(&source, &facts, start, session)),
             Err(refusal) => refused(refusal),
         },
         RelationRequest::WorkflowEntityChanged(request) => match checkouts.workflow_entity(request) {
-            Ok(facts) => workflow_entity(daemon.workflow_entity_changed(&source, &facts)),
+            Ok(facts) => workflow_entity(daemon.workflow_entity_changed(&source, &facts, session)),
             Err(refusal) => refused(refusal),
         },
         RelationRequest::WorkflowEntityWorkflow {
@@ -307,21 +378,14 @@ fn answer(
             }
             Err(refusal) => refused(refusal),
         },
-        RelationRequest::TrackerItemStatus { item, status } => {
-            match daemon.tracker_item_status(
-                &source,
-                &item,
-                TrackerItemStatus::Lifecycle { lifecycle: status },
-                intent,
-            ) {
-                Ok(tracker_item) => RelationAnswer::TrackerItem { tracker_item },
-                Err(e) => e.into(),
+        RelationRequest::WorkflowEntityStage { directory, to } => {
+            match checkouts.workflow_entity_directory(&directory) {
+                Ok(directory) => {
+                    workflow_entity(daemon.workflow_entity_stage(&source, &directory, &checkouts.checkout, to))
+                }
+                Err(refusal) => refused(refusal),
             }
         }
-        RelationRequest::TrackerItemPhase { item, phase } => match daemon.tracker_item_phase(&item, phase, intent) {
-            Ok(tracker_item) => RelationAnswer::TrackerItem { tracker_item },
-            Err(e) => e.into(),
-        },
         RelationRequest::PullRequestState {
             repository,
             number,
@@ -330,16 +394,23 @@ fn answer(
             Ok(pull_request) => RelationAnswer::PullRequest { pull_request },
             Err(e) => e.into(),
         },
-        RelationRequest::Relations { by } => {
-            let by = match by {
-                ByRequest::Directory { directory } => match checkouts.workflow_entity_directory(&directory) {
-                    Ok(directory) => WorkflowEntityRef::Directory { directory },
-                    Err(refusal) => return refused(refusal),
+        RelationRequest::WorkflowEntityBlockers { of, change } => {
+            let request = checkouts.entity_ref(of).and_then(|of| {
+                let change = change.map(|change| checkouts.blocker_change(change)).transpose()?;
+                Ok((of, change))
+            });
+            match request {
+                Ok((of, change)) => match daemon.change_blockers(&source, &of, change.as_ref(), session) {
+                    Ok(blockers) => RelationAnswer::Blockers { blockers },
+                    Err(e) => e.into(),
                 },
-                ByRequest::TrackerItem { item } => WorkflowEntityRef::TrackerItem { item },
-            };
-            workflow_entity(daemon.workflow_entity_relations(&source, &by))
+                Err(refusal) => refused(refusal),
+            }
         }
+        RelationRequest::Relations { by } => match checkouts.entity_ref(by) {
+            Ok(by) => workflow_entity(daemon.workflow_entity_relations(&source, &by)),
+            Err(refusal) => refused(refusal),
+        },
     }
 }
 

@@ -44,7 +44,7 @@
         let holder = Holder(frame: window.contentLayoutRect)
         window.contentView = holder
         holder.addSubview(block)
-        block.frame = CGRect(x: 0, y: 0, width: 500, height: look.height(code))
+        block.frame = CGRect(x: 0, y: 0, width: 500, height: look.height(code, width: 500))
         block.layoutSubtreeIfNeeded()
         let event = try verticalScroll(in: window)
         #expect(SidewaysScroll.isVertical(event))
@@ -70,7 +70,8 @@
         let holder = Holder(frame: CGRect(x: 0, y: 0, width: 600, height: 300))
         holder.addSubview(block)
         block.frame = CGRect(
-            x: 0, y: 0, width: 500, height: DiagramBlockView.height(diagram, drawn: drawn, page: .source, look: look))
+            x: 0, y: 0, width: 500,
+            height: DiagramBlockView.height(diagram, drawn: drawn, page: .source, width: 500, look: look))
         block.layoutSubtreeIfNeeded()
         let window = NSWindow(
             contentRect: holder.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -108,7 +109,7 @@
                 style: MarkdownStyle(theme: theme, typography: theme.typography, tone: .primary),
                 embeds: .blocks(
                     theme: theme, typography: theme.typography, highlighter: highlighter(), openInspector: .none,
-                    showingSource: [], show: { _, _ in }))
+                    showingSource: [], folding: .whole, show: { _, _ in }))
             let size = try #require(
                 state.size(source, proposal: ProposedViewSize(width: 500, height: nil), view: view))
             view.frame = CGRect(origin: .zero, size: size)

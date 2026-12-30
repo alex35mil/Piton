@@ -15,14 +15,14 @@ struct NewSessionView: View {
     @State private var busy = false
     @Environment(ActionHandler.self) private var actions
     @State private var error: String?
-    let created: (Selected) -> Void
+    let created: (SessionScreen) -> Void
     /// The prompt was sent as it opened: its owner marks it sent, so it isn't sent again.
     let sent: () -> Void
     @Environment(\.typography) private var typography
 
     init(
         store: Store, prompt: NewPrompt, sent: @escaping () -> Void = {},
-        created: @escaping (Selected) -> Void
+        created: @escaping (SessionScreen) -> Void
     ) {
         self.store = store
         self.created = created
@@ -74,30 +74,16 @@ struct NewSessionView: View {
         .background(GridBackground())
         .safeAreaInset(edge: .bottom) {
             PromptBox(
-                store: store, draft: draft, images: images, placeholder: "What should the agent do?",
+                store: store, place: .target(listTarget), draft: draft, images: images,
+                placeholder: "What should the agent do?",
                 state: busy ? .disabled : .enabled,
-                send: .first { text in Task { await submit(text) } }
-            ) {
-                ModelControls(
-                    store: store, source: .draft(listTarget), project: project, choice: prompt.session.choice
-                ) { pick in
-                    var session = prompt.session
-                    session.choice = pick.choice
-                    apply(session)
-                }
-                placement
-                runtime
-                GatesControl(gates: prompt.session.gates) { gates in
-                    var session = prompt.session
-                    session.gates = gates
-                    apply(session)
-                }
-            }
+                send: .first { text in Task { await submit(text) } }, settings: settings
+            )
             .padding(.horizontal)
             .inConversationColumn()
             .padding(.vertical, theme.space.s)
         }
-        .barTitle("New Session", phone: .large)
+        .promptArea()
         .task { workers = (try? await store.projectWorkers(project)) ?? [] }
         // Sent as it opens (a tracker item's Start): the same submit the user would make, so a failure leaves the text
         // in the box with the error, to send again. Once only: `prompt` keeps its id across retargets.
@@ -122,7 +108,7 @@ struct NewSessionView: View {
 
     /// What the host has for this prompt's key.
     private enum HostState: Equatable {
-        case draft(text: String, images: [DraftImage], target: DraftTarget)
+        case draft(text: MessageText, images: [DraftImage], target: DraftTarget)
         /// Submitted (here or on another device): the session it created.
         case session(SessionKey)
         case none
@@ -151,42 +137,30 @@ struct NewSessionView: View {
 
     private var checkoutLabel: String { prompt.session.checkout.label }
 
-    /// Where the model list comes from: the project and where it runs, whatever's chosen (a choice doesn't change the
-    /// list, so the list isn't fetched again for one).
+    /// Where the model list comes from: the project and where it runs, whatever models and gates are chosen (they don't change
+    /// the list, so it isn't fetched again for them).
     private var listTarget: DraftTarget {
         var session = prompt.session
         session.choice = .defaults
+        session.gates = .defaults
         return session.target
     }
 
-    /// Where it runs: a new worker (the default), the source checkout, or an existing worker.
-    private var placement: some View {
-        PitonSelect(
-            selection: Binding(get: { prompt.session.checkout }, set: { retarget($0) }),
-            options: [(CheckoutChoice.newWorker, "New worker"), (.source, "Source")]
-                + workers.map { (CheckoutChoice.worker($0.name), $0.name) },
-            look: .prompt(role: nil), icon: .system("arrow.triangle.branch"), opening: actions.promptRequests.checkout)
+    private var settings: PromptSettings {
+        PromptSettings(
+            model: ModelSetting(
+                source: .draft(listTarget), project: project, choice: prompt.session.choice,
+                choose: { change(\.choice, to: $0.choice) }),
+            place: SessionPlaceSetting(
+                checkout: Binding(get: { prompt.session.checkout }, set: { change(\.checkout, to: $0) }),
+                runtime: Binding(get: { prompt.session.runtime }, set: { change(\.runtime, to: $0) }),
+                workers: workers.map(\.name)),
+            gates: GatesSetting(gates: prompt.session.gates, change: { change(\.gates, to: $0) }))
     }
 
-    /// Sandbox or host; host in the warning color, the one control that isn't neutral: it's a choice to notice.
-    private var runtime: some View {
-        PitonSelect(
-            selection: Binding(
-                get: { prompt.session.runtime },
-                set: { runtime in
-                    var session = prompt.session
-                    session.runtime = runtime
-                    apply(session)
-                }),
-            options: [(SessionRuntime.sandbox, "Sandbox"), (.host, "Host")],
-            look: .prompt(role: prompt.session.runtime == .sandbox ? nil : .warning),
-            icon: .system(prompt.session.runtime == .sandbox ? "lock.shield" : "exclamationmark.shield"),
-            opening: actions.promptRequests.runtime)
-    }
-
-    private func retarget(_ checkout: CheckoutChoice) {
+    private func change<Value>(_ part: WritableKeyPath<NewSession, Value>, to value: Value) {
         var session = prompt.session
-        session.checkout = checkout
+        session[keyPath: part] = value
         apply(session)
     }
 
@@ -203,7 +177,7 @@ struct NewSessionView: View {
 
     /// Saves the text (so the draft exists), then creates the session from it. The box is disabled meanwhile; a failure
     /// enables it again with the text, and shows the error where the progress was.
-    private func submit(_ text: String) async {
+    private func submit(_ text: MessageText) async {
         // The session is made from the host's draft at once: images still on their way wouldn't be in it.
         guard images.waiting.isEmpty else {
             error = "Images are still uploading: send once they're attached."

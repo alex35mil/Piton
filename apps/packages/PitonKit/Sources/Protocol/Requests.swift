@@ -37,7 +37,7 @@ public enum Request: Sendable, Hashable {
     case projectOpen(project: String)
     /// Saves a prompt box's text under its draft id: creates, saves, or (empty) deletes the draft. `at` is when it was
     /// typed (Unix ms).
-    case draftSave(key: String, target: DraftTarget, text: String, at: UInt64)
+    case draftSave(key: String, target: DraftTarget, text: MessageText, at: UInt64)
     /// Changes what a new session's draft is for.
     case draftRetarget(key: String, target: DraftTarget)
     /// Adds an image to a draft as `image` (this client's id for it), creating the draft for `target` when needed. Sent
@@ -60,14 +60,22 @@ public enum Request: Sendable, Hashable {
     case sessionRename(SessionKey, title: String)
     /// Marks a session unread, to keep it for later.
     case sessionMarkUnread(SessionKey)
+    /// Flags a session with one of the host's kinds, or changes its flag; an empty note is none.
+    case sessionFlag(SessionKey, kind: String, note: String)
+    case sessionClearFlag(SessionKey)
+    /// Every session with this kind of flag gets another, or none: the user removes the kind.
+    case sessionReplaceFlag(kind: String, with: String?)
     /// The models a session can use, and what it starts with.
     case modelsList(ModelsFor)
+    /// What a prompt box offers after a `/`.
+    case commandsList(PromptPlace)
     /// A complete model choice: a live session's pi takes it from its next turn; a failed first run's retry launches
     /// with it.
     case sessionChoose(SessionKey, ModelChoice)
     /// Which workflow gates wait for the user in a session, live or stopped.
     case sessionSetGates(SessionKey, Gates)
     case sessionMcpServer(SessionKey, server: String, McpServerAction)
+    case sessionAppRun(SessionKey, name: String, AppRunAction)
     /// Deletes a session for good: its record and pi's file.
     case sessionDelete(SessionKey)
     /// Deletes a project's pi session file that no record has.
@@ -78,6 +86,8 @@ public enum Request: Sendable, Hashable {
     case workerDelete(path: String, seen: JSON, deleteSessions: Bool)
     /// Keep a worker whose deletion failed.
     case workerKeep(path: String)
+    /// Try again to remove what's left of a deleted worker's files.
+    case workerClear(path: String)
     /// The user's answer to a create that came back `trustNeeded`, for the grants they were shown.
     case trustDecide(workspace: String, decision: TrustDecision, grants: [String])
     case sessionStop(SessionKey)
@@ -89,16 +99,36 @@ public enum Request: Sendable, Hashable {
     case sessionWatch(SessionKey, from: ResumePoint?, limit: Int?)
     case sessionUnwatch(SessionKey)
     case conversationHistory(SessionKey, before: ItemID, limit: Int?)
+    /// The newest messages of any session, running or not, with every word of `query`.
+    case sessionsSearch(query: String)
+    /// Where `text` is in a session's whole conversation.
+    case conversationFind(SessionKey, TextMatcher)
+    /// The item that shows a message in a session's conversation.
+    case conversationLocate(SessionKey, MessageRef)
     case sessionToolOutput(SessionKey, callID: String)
     /// One image's data, by the id in its reference block.
     case sessionImage(SessionKey, image: ImageID)
+    /// What a session's agent showed the user, running or not.
+    case previewsList(SessionKey)
+    /// One variant's page, which the user opens: its revision is seen from now on.
+    case previewPage(PreviewPageRef)
+    /// Begins a comment on a preview, as a draft.
+    case commentAdd(NewPreviewComment)
+    /// A draft's text.
+    case commentEdit(PreviewCommentRef, text: String)
+    /// Deletes a draft.
+    case commentDelete(PreviewCommentRef)
+    /// Sends a preview's drafts to its session's agent.
+    case commentsSend(PreviewID)
     /// The diff of the change a question is about, highlighted, by the question's id.
     case sessionFileReview(SessionKey, question: String)
     /// An `edit` or `write` call's diff, highlighted, by its call id.
     case sessionToolDiff(SessionKey, callID: String)
     /// The files of the session's checkout.
-    case sessionFiles(SessionKey)
-    /// One of them, highlighted; `preview`: only its first lines.
+    case filesList(PromptPlace)
+    case agentsList(PromptPlace)
+    case agentFind(AgentAddress)
+    /// One of a session's, highlighted; `preview`: only its first lines.
     case sessionFile(SessionKey, path: String, preview: Bool)
     /// The checkout's unstaged and staged changes.
     case sessionChanges(SessionKey)
@@ -109,7 +139,7 @@ public enum Request: Sendable, Hashable {
     /// `messageID` is this client's id for the message: the daemon passes a message to pi once however often it's sent
     /// with the same id, so a send whose reply was lost can be repeated safely.
     /// A message; `draft` is the prompt box's draft, whose images go with it.
-    case sessionSend(SessionKey, messageID: String, text: String, mode: SendMode, draft: String?)
+    case sessionSend(SessionKey, messageID: String, text: MessageText, mode: SendMode, draft: String?)
     case sessionAbort(SessionKey)
     /// A change to a queued message (the state's `queue`).
     case queue(SessionKey, QueueChange)
@@ -126,7 +156,7 @@ public enum Request: Sendable, Hashable {
     /// Opens the chat of a scope: finds or saves it; no pi starts.
     case chatOpen(ChatScope)
     /// Sends a message to a chat: its session starts on the first one.
-    case chatSend(ChatID, messageID: String, text: String, mode: SendMode, draft: String?)
+    case chatSend(ChatID, messageID: String, text: MessageText, mode: SendMode, draft: String?)
     /// Stops a chat's session; the next message resumes it.
     case chatStop(ChatID)
     /// Clear Context: the Assistant's or a project's chat starts a new session now.
@@ -156,21 +186,26 @@ public enum Request: Sendable, Hashable {
     /// arrives (`Liveness.largeReply`).
     var hasLargeReply: Bool {
         switch self {
-        case .sessionImage, .draftImage, .sessionFiles, .sessionFile, .sessionChangeDiff: true
-        case .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry, .keyboardEdit,
+        case .sessionImage, .draftImage, .previewPage, .filesList, .sessionFile, .sessionChangeDiff: true
+        case .agentsList, .agentFind, .sessionsList, .sessionsSubscribe, .daemonState, .settingsSet, .settingsEntry,
+            .keyboardEdit,
             .daemonLogging,
             .workspacesTree, .trackerIssues, .trackerSearch, .projectsList, .projectFavorite, .projectWorkers,
             .projectSessions, .projectOpen, .draftSave, .draftRetarget, .draftAttach, .draftDetach, .sessionCreate,
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .sessionMarkUnread,
-            .modelsList,
-            .sessionChoose, .sessionSetGates, .sessionMcpServer,
+            .sessionFlag, .sessionClearFlag, .sessionReplaceFlag,
+            .modelsList, .commandsList,
+            .sessionChoose, .sessionSetGates, .sessionMcpServer, .sessionAppRun,
             .sessionDelete,
             .sessionDeleteFile,
             .workerDeleteCheck,
-            .workerDelete, .workerKeep, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact, .sessionWatch,
+            .workerDelete, .workerKeep, .workerClear, .trustDecide, .sessionStop, .sessionRestart, .sessionCompact,
+            .sessionWatch,
             .sessionUnwatch,
-            .conversationHistory,
-            .sessionToolOutput, .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight, .sessionSend,
+            .conversationHistory, .sessionsSearch, .conversationFind, .conversationLocate,
+            .sessionToolOutput, .previewsList, .commentAdd, .commentEdit, .commentDelete, .commentsSend,
+            .sessionFileReview, .sessionToolDiff, .sessionChanges, .codeHighlight,
+            .sessionSend,
             .sessionAbort,
             .queue,
             .sessionAnswer, .sessionApprove, .credentialsList, .credentialsRefresh, .credentialsCancel, .chatOpen,
@@ -185,6 +220,10 @@ public enum Request: Sendable, Hashable {
     public func json(id: String) -> JSON {
         var fields: [String: JSON] = ["id": .string(id)]
         func session(_ key: SessionKey) { fields["session"] = .integer(Int64(key)) }
+        func comment(_ of: PreviewCommentRef) {
+            fields["preview"] = .integer(Int64(of.preview))
+            fields["number"] = .integer(Int64(of.number))
+        }
         switch self {
         case .sessionsList:
             fields["type"] = .string("sessions.list")
@@ -208,6 +247,7 @@ public enum Request: Sendable, Hashable {
             fields["change"] =
                 switch change {
                 case .set(let value): .object(["kind": .string("set"), "value": value])
+                case .add(let value): .object(["kind": .string("add"), "value": value])
                 case .rename(let to): .object(["kind": .string("rename"), "to": .string(to)])
                 case .remove: .object(["kind": .string("remove")])
                 case .move: .object(["kind": .string("move")])
@@ -287,14 +327,14 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("chat.send")
             fields["chat"] = .integer(Int64(chat))
             fields["message_id"] = .string(messageID)
-            fields["text"] = .string(text)
+            fields["text"] = text.json
             fields["mode"] = .string(mode.rawValue)
             if let draft { fields["draft"] = .string(draft) }
         case .draftSave(let key, let target, let text, let at):
             fields["type"] = .string("draft.save")
             fields["draft"] = .string(key)
             fields["target"] = target.json
-            fields["text"] = .string(text)
+            fields["text"] = text.json
             fields["at"] = .integer(Int64(at))
         case .draftAttach(let key, let image, let target, let mimeType, let data, let at):
             fields["type"] = .string("draft.attach")
@@ -341,14 +381,27 @@ public enum Request: Sendable, Hashable {
         case .sessionMarkUnread(let key):
             fields["type"] = .string("session.mark_unread")
             session(key)
+        case .sessionFlag(let key, let kind, let note):
+            fields["type"] = .string("session.flag")
+            session(key)
+            fields["kind"] = .string(kind)
+            fields["note"] = .string(note)
+        case .sessionClearFlag(let key):
+            fields["type"] = .string("session.clear_flag")
+            session(key)
+        case .sessionReplaceFlag(let kind, let with):
+            fields["type"] = .string("session.replace_flag")
+            fields["kind"] = .string(kind)
+            fields["with"] = with.map(JSON.string)
         case .modelsList(let target):
             fields["type"] = .string("models.list")
             switch target {
-            case .session(let key): session(key)
-            case .chat(let chat): fields["chat"] = .integer(Int64(chat))
-            case .target(let target): fields["target"] = target.json
+            case .prompt(let place): fields[place.field.name] = place.field.value
             case .settings: fields["settings"] = .string("models")
             }
+        case .commandsList(let place):
+            fields["type"] = .string("commands.list")
+            fields[place.field.name] = place.field.value
         case .sessionChoose(let key, let choice):
             fields["type"] = .string("session.choose")
             session(key)
@@ -363,6 +416,11 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.mcp_server")
             session(key)
             fields["server"] = .string(server)
+            fields["action"] = .string(action.rawValue)
+        case .sessionAppRun(let key, let name, let action):
+            fields["type"] = .string("session.app_run")
+            session(key)
+            fields["name"] = .string(name)
             fields["action"] = .string(action.rawValue)
         case .sessionDelete(let key):
             fields["type"] = .string("session.delete")
@@ -381,6 +439,9 @@ public enum Request: Sendable, Hashable {
             fields["delete_sessions"] = .bool(deleteSessions)
         case .workerKeep(let path):
             fields["type"] = .string("worker.keep")
+            fields["path"] = .string(path)
+        case .workerClear(let path):
+            fields["type"] = .string("worker.clear")
             fields["path"] = .string(path)
         case .trustDecide(let workspace, let decision, let grants):
             fields["type"] = .string("trust.decide")
@@ -412,6 +473,21 @@ public enum Request: Sendable, Hashable {
             session(key)
             fields["before"] = .integer(Int64(before))
             if let limit { fields["limit"] = .integer(Int64(limit)) }
+        case .sessionsSearch(let query):
+            fields["type"] = .string("sessions.search")
+            fields["query"] = .string(query)
+        case .conversationFind(let key, let sought):
+            fields["type"] = .string("conversation.find")
+            session(key)
+            switch sought {
+            case .phrase(let text): fields["text"] = .string(text)
+            case .words(let words): fields["words"] = .array(words.map(JSON.string))
+            }
+        case .conversationLocate(let key, let message):
+            fields["type"] = .string("conversation.locate")
+            session(key)
+            fields["role"] = .string(message.role.rawValue)
+            fields["at"] = .integer(message.at)
         case .sessionToolOutput(let key, let callID):
             fields["type"] = .string("session.tool_output")
             session(key)
@@ -420,6 +496,34 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.image")
             session(key)
             fields["image"] = .integer(Int64(image))
+        case .previewsList(let key):
+            fields["type"] = .string("previews.list")
+            session(key)
+        case .previewPage(let page):
+            fields["type"] = .string("preview.page")
+            fields["preview"] = .integer(Int64(page.revision.preview))
+            fields["revision"] = .integer(Int64(page.revision.revision))
+            fields["variant"] = .integer(Int64(page.variant))
+        case .commentAdd(let comment):
+            fields["type"] = .string("comment.add")
+            fields["preview"] = .integer(Int64(comment.on.revision.preview))
+            fields["revision"] = .integer(Int64(comment.on.revision.revision))
+            fields["variant"] = .integer(Int64(comment.on.variant))
+            fields["key"] = .string(comment.key)
+            fields["size"] = comment.size.json
+            fields["target"] = comment.target.json
+            fields["text"] = .string(comment.text)
+            fields["picture"] = .string(comment.picture.base64EncodedString())
+        case .commentEdit(let of, let text):
+            fields["type"] = .string("comment.edit")
+            comment(of)
+            fields["text"] = .string(text)
+        case .commentDelete(let of):
+            fields["type"] = .string("comment.delete")
+            comment(of)
+        case .commentsSend(let preview):
+            fields["type"] = .string("comments.send")
+            fields["preview"] = .integer(Int64(preview))
         case .sessionFileReview(let key, let question):
             fields["type"] = .string("session.file_review")
             session(key)
@@ -428,9 +532,15 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.tool_diff")
             session(key)
             fields["call_id"] = .string(callID)
-        case .sessionFiles(let key):
-            fields["type"] = .string("session.files")
-            session(key)
+        case .filesList(let place):
+            fields["type"] = .string("files.list")
+            fields[place.field.name] = place.field.value
+        case .agentsList(let place):
+            fields["type"] = .string("agents.list")
+            fields[place.field.name] = place.field.value
+        case .agentFind(let agent):
+            fields["type"] = .string("agent.find")
+            fields["agent"] = agent.json
         case .sessionFile(let key, let path, let preview):
             fields["type"] = .string("session.file")
             session(key)
@@ -453,7 +563,7 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("session.send")
             session(key)
             fields["message_id"] = .string(messageID)
-            fields["text"] = .string(text)
+            fields["text"] = text.json
             fields["mode"] = .string(mode.rawValue)
             if let draft { fields["draft"] = .string(draft) }
         case .chatStop(let chat):

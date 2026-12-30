@@ -81,6 +81,43 @@ struct PitonKeycap: View {
     }
 }
 
+/// A shortcut as one small muted chip (`⌥⌘F`), where keycaps would be louder than what they're beside: in a field at rest,
+/// along a list's edge.
+struct PitonKeyHint: View {
+    let chord: KeyChord
+    /// What it does, after it.
+    var does: String?
+    @Environment(\.theme) private var theme
+
+    init(_ chord: KeyChord, _ does: String? = nil) {
+        self.chord = chord
+        self.does = does
+    }
+
+    var body: some View {
+        HStack(spacing: theme.space.xs) {
+            // The system's font draws the keys' symbols at their full size; the data font's are tiny.
+            // The selector keeps iOS from drawing Return's as an emoji.
+            Text(KeyEquivalents.display(chord) + "\u{FE0E}")
+                .font(theme.typography.content(.caption))
+                .padding(.horizontal, theme.space.xs)
+                .frame(minWidth: side, minHeight: side)
+                .pitonShape(.s, fill: fill, border: .clear, borderWidth: 0)
+            if let does { Text(does).font(theme.typography.content(.footnote)) }
+        }
+        .foregroundStyle(theme.dim)
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+
+    private var side: CGFloat { (theme.typography.points(.caption) * 1.5).rounded() }
+
+    /// A tint of the foreground on every surface: a keycap's own fill on a page is a small step from a field's, which only
+    /// its size makes show.
+    private var fill: Color { theme.color("keycap.overlay.background") }
+}
+
 /// An action's current shortcut on a focus path, as keycaps: the first one the keymap gives it there, so it follows a
 /// rebinding. Nothing when the action has no shortcut there.
 struct PitonActionKeycap: View {

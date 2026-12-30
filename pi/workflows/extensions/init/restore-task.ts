@@ -40,6 +40,7 @@ import {
     type TrackerRecord,
 } from "../integrations/records.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
+import { reportStage } from "../integrations/stage.js"
 import { resolveDefaultBranch } from "./entity.js"
 import { restorePublishedPlan } from "../integrations/publication/published-plan.js"
 import { resourceIdsFromTrackerObject } from "./resource-ids.js"
@@ -206,8 +207,9 @@ export async function restoreTask(
         )
         fs.writeFileSync(path.join(directory, LOCAL_PENDING_FILE), "# Pending\n")
         if (plan.state === "found") writeTextAtomically(path.join(directory, "plan.md"), plan.source)
-        await startEntity(directory, status)
+        await startEntity(directory, status, { kind: "restored" })
         await recordPublishedPlan(directory, status.tracker)
+        if (plan.state === "found") await reportStage(directory, { stage: "implementing" })
         // The local branch tracks the pushed one; nothing is checked out or changed in the working tree.
         Git.run(root, ["branch", "--track", name, `origin/${name}`])
         createdBranch = true
@@ -284,8 +286,9 @@ async function restoreParentTask(
             "# Notes\n\nRestored from the tracker and its published plan. Review rounds and earlier notes stay in the clone that wrote them.\n",
         )
         writeTextAtomically(path.join(directory, "plan.md"), plan.source)
-        await startEntity(directory, status)
+        await startEntity(directory, status, { kind: "restored" })
         await recordPublishedPlan(directory, status.tracker)
+        await reportStage(directory, { stage: "implementing" })
         await readEntityStatus(directory)
     } catch (error) {
         fs.rmSync(directory, { recursive: true, force: true })
@@ -408,8 +411,10 @@ async function restoreTaskInParts(
         )
         fs.writeFileSync(path.join(directory, LOCAL_PENDING_FILE), "# Pending\n")
         if (input.plan !== undefined) writeTextAtomically(path.join(directory, "plan.md"), input.plan)
-        await startEntity(directory, status)
+        await startEntity(directory, status, { kind: "restored" })
         await recordPublishedPlan(directory, status.tracker)
+        // A part shipped or is submitted, so the Task is past its plan.
+        await reportStage(directory, { stage: "implementing" })
         if (current) {
             Git.run(root, ["branch", "--track", current.head, `origin/${current.head}`])
             createdBranch = current.head

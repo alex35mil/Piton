@@ -38,6 +38,29 @@ export type BoardStep =
     | { state: "none" }
 
 type Action = "review" | "shipping"
+type Board = ReturnType<typeof incomingPullRequestContext>["project"]
+
+/**
+ * The board reads that depend on nothing else: the next membership and field pages, until both are complete. A step asks
+ * for their first pages with the PR read. None when there's no board to read.
+ */
+export function boardPages(board: Board, reads: BoardReads): Read<BoardReadKey>[] {
+    if (board.state !== "enabled" || board.lookup.state === "unavailable") return []
+    const { tool, arguments: membership } = board.lookup
+    const fields = { method: "list_project_fields", ...projectArguments(board.project), per_page: 50 }
+    const pages: Read<BoardReadKey>[] = []
+    const membershipNext = nextPage(reads.membership ?? [], { ...membership })
+    if (membershipNext) pages.push({ tool, arguments: membershipNext, as: "membership", list: true })
+    const fieldsNext = nextPage(reads.fields ?? [], fields)
+    if (fieldsNext) pages.push({ tool, arguments: fieldsNext, as: "fields", list: true })
+    return pages
+}
+
+const projectArguments = (project: Extract<Board, { state: "enabled" }>["project"]) => ({
+    owner: project.owner,
+    owner_type: project.ownerType,
+    project_number: project.number,
+})
 
 export function boardStep(
     cwd: string,
@@ -59,18 +82,10 @@ export function boardStep(
     if (board.state !== "enabled") return { state: "none" }
     if (board.lookup.state === "unavailable") return { state: "blocked", reason: board.lookup.reason }
     const lookup = board.lookup
-    const projectArgs = {
-        owner: board.project.owner,
-        owner_type: board.project.ownerType,
-        project_number: board.project.number,
-    }
+    const projectArgs = projectArguments(board.project)
 
     // Round 1: membership and the field list, every page.
-    const round1: Read<BoardReadKey>[] = []
-    const membershipNext = nextPage(reads.membership ?? [], { ...lookup.arguments })
-    if (membershipNext) round1.push({ tool: lookup.tool, arguments: membershipNext, as: "membership", list: true })
-    const fieldsNext = nextPage(reads.fields ?? [], { method: "list_project_fields", ...projectArgs, per_page: 50 })
-    if (fieldsNext) round1.push({ tool: lookup.tool, arguments: fieldsNext, as: "fields", list: true })
+    const round1 = boardPages(board, reads)
     if (round1.length) return { state: "readRequired", reads: round1 }
 
     // Round 2: the Status field's own read, and the PR item's read when it's on the board.

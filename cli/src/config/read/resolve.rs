@@ -11,14 +11,16 @@ use crate::{
     config::{
         ConfigError,
         model::{
+            duration::Timeout,
             grants::{GrantEntry, GrantFilter, Grants},
             key::Location,
             level::{Chain, Level, LevelKind},
-            paths::{FilePair, Paths, Sharing},
+            paths::{FilePair, PITON_DIR, Paths, Sharing},
             tables::{
-                BranchesTable, ChatsTable, Merge, ModelsTable, Origin, PermissionSettings, RoleTable, RulesTable,
-                SandboxSettings, SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrustTable,
+                AppRunsTable, BranchesTable, ChatsTable, Merge, ModelsTable, Origin, PermissionSettings, RoleTable,
+                RulesTable, SandboxSettings, SandboxTable, SessionsTable, Table, TableValue, ToolsTable, TrustTable,
                 WebSearchTable, WorkersTable, Workflows, WorkflowsTable,
+                bash::{self, BashTable},
                 forge::ForgeProvider,
                 sessions::{CapPool, DEFAULT_MAX_WORKING, WorkingCap},
                 tracker::TrackerProvider,
@@ -97,6 +99,9 @@ pub struct Resolved {
     pub working_cap: Section<WorkingCap>,
     #[serde(serialize_with = "section")]
     pub chats: Section<ChatsTable>,
+    /// `[app_runs]`, each run whole.
+    #[serde(serialize_with = "section")]
+    pub app_runs: Section<AppRunsTable>,
     /// Every level's servers.
     #[serde(serialize_with = "section")]
     pub mcp: Section<ResolvedMcp>,
@@ -148,7 +153,7 @@ impl Resolved {
     }
 
     /// Every part's name, for messages.
-    pub const PARTS: [&'static str; 18] = [
+    pub const PARTS: [&'static str; 19] = [
         "sandbox",
         "workers",
         "tools",
@@ -160,6 +165,7 @@ impl Resolved {
         "models",
         "sessions",
         "chats",
+        "app_runs",
         "mcp",
         "mcp_global",
         "policies",
@@ -185,6 +191,7 @@ impl Resolved {
             // Its error is `sessions`'.
             working_cap: _,
             chats,
+            app_runs,
             mcp,
             mcp_global,
             policies,
@@ -214,6 +221,7 @@ impl Resolved {
             ("models", models.as_ref().err()),
             ("sessions", sessions.as_ref().err()),
             ("chats", chats.as_ref().err()),
+            ("app_runs", app_runs.as_ref().err()),
             ("mcp", mcp.as_ref().err()),
             ("mcp_global", mcp_global.as_ref().err()),
             ("policies", policies.as_ref().err()),
@@ -250,10 +258,37 @@ pub(super) fn section<T: Serialize, S: serde::Serializer>(
     map.end()
 }
 
-/// `[tools]` resolved: its permission rules.
+/// `[tools]` resolved: its permission rules, and the bash tool's settings.
 #[derive(Debug, Clone, Serialize)]
 pub struct ResolvedTools {
     pub permissions: ResolvedPermissions,
+    pub bash: ResolvedBash,
+}
+
+/// `[tools.bash]` resolved, its default filled in.
+#[derive(Debug, Clone, Serialize)]
+pub struct ResolvedBash {
+    /// The limit of a command the agent gave none.
+    #[serde(serialize_with = "time_limit")]
+    pub timeout: Timeout,
+}
+
+/// A time limit for the pi package, which passes it on in seconds and names it as the file writes it.
+fn time_limit<S: serde::Serializer>(timeout: &Timeout, serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum Limit {
+        After { seconds: f64, text: String },
+        Never,
+    }
+    match timeout {
+        Timeout::After(limit) => Limit::After {
+            seconds: limit.get().as_secs_f64(),
+            text: limit.to_string(),
+        },
+        Timeout::Never => Limit::Never,
+    }
+    .serialize(serializer)
 }
 
 /// The merged permission rules, and each table they came from.
@@ -797,6 +832,15 @@ fn read_chain(
         working_cap: docs.working_cap(),
         sessions,
         chats: docs.merged(Table::Chats),
+        app_runs: docs
+            .merged::<AppRunsTable>(Table::AppRuns)
+            .and_then(|table| match table.definitions() {
+                Ok(_) => Ok(table),
+                Err(issue) => Err(ConfigError::invalid(
+                    chain.source.join(PITON_DIR),
+                    format!("{}: {}", issue.key, issue.reason),
+                )),
+            }),
         mcp,
         mcp_global,
         policies,
@@ -916,11 +960,18 @@ fn read_role_files(files: &mut Vec<FileOrigin>, levels: &[Level], role: ChatRole
     })
 }
 
-/// Per file: `[tools.permissions]`, then the runtime's `[tools.permissions.<runtime>]`; files in merge order.
+/// Per file: `[tools.permissions]`, then the runtime's `[tools.permissions.<runtime>]`; files in merge order. The nearest
+/// `[tools.bash]` value wins.
 fn read_tools(docs: &Docs, runtime: SessionRuntime) -> Section<ResolvedTools> {
     let mut merged = PermissionSettings::default();
     let mut sources = Vec::new();
-    for (ToolsTable { permissions: table }, doc) in docs.parts::<ToolsTable>(Table::Tools)? {
+    let mut nearest = BashTable::default();
+    for (tools, doc) in docs.parts::<ToolsTable>(Table::Tools)? {
+        let ToolsTable {
+            permissions: table,
+            bash,
+        } = tools;
+        nearest.merge(bash);
         let shared = PermissionSettings::shared(&table);
         let (rules, scope) = match runtime {
             SessionRuntime::Host => (table.host, PermissionScope::Host),
@@ -945,6 +996,9 @@ fn read_tools(docs: &Docs, runtime: SessionRuntime) -> Section<ResolvedTools> {
     }
     Ok(ResolvedTools {
         permissions: ResolvedPermissions { merged, sources },
+        bash: ResolvedBash {
+            timeout: nearest.timeout.unwrap_or(bash::DEFAULT_TIMEOUT),
+        },
     })
 }
 
@@ -1292,7 +1346,7 @@ default_mode = "ask"
         );
         write(
             &t.global.join("config.local.toml"),
-            "[workflows.branches]\nusername = \"me\"\n[rules]\ncode-structure = false\nclaims = false\n[workflows]\nenabled = false\n",
+            "[workflows.branches]\nusername = \"me\"\n[rules]\ncode-structure = false\nclaims = false\n[workflows]\nenabled = false\n[tools.bash]\ntimeout = \"20m\"\n",
         );
         write(
             &t.global.join("mcp.json"),
@@ -1318,6 +1372,8 @@ presets = ["swift"]
 [tools.permissions]
 allow = ["read"]
 default_mode = "ask"
+[tools.bash]
+timeout = "30m"
 [workflows.branches]
 format = "username/identifier-title"
 [workflows.tracker]
@@ -1381,6 +1437,7 @@ canceled = "Canceled"
         assert_eq!(r.workers.as_ref().unwrap().clone.skipped_paths, ["apps/.build"]);
 
         // Sandbox runtime: the host table isn't read; the repository's default_mode is nearest.
+        assert_eq!(r.tools.as_ref().unwrap().bash.timeout.to_string(), "30m", "the nearest");
         let permissions = &r.tools.as_ref().unwrap().permissions;
         assert_eq!(permissions.merged.deny, ["bash(rm -rf *)"]);
         assert_eq!(permissions.merged.ask, ["write", "bash(git push *)"]);
@@ -1433,7 +1490,7 @@ canceled = "Canceled"
         );
         assert_eq!(
             resolve_workflows(&source(repo.clone()), &t.paths).unwrap(),
-            Workflows::On
+            Workflows::On { merge_queue: true }
         );
         // An invalid value is the part's own error.
         write(

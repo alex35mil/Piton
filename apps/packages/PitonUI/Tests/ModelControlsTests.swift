@@ -91,7 +91,7 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     let lowered = try option(applied, .reviewer, .thinking, "Medium").choice
     #expect(lowered.reviewer == .fixed(.pattern("p/b"), .medium))
     #expect(lowered.model == mixed.model && lowered.thinking == mixed.thinking && lowered.titles == mixed.titles)
-    #expect(ModelMenu.label(current: nil, list: .loaded(list), choice: lowered, remembered: nil) == "A / High")
+    #expect(ModelMenu.shown(current: nil, list: .loaded(list), choice: lowered, remembered: nil)?.label == "A / High")
 }
 
 @Test func optionsApplyCompleteChoicesAndPinDisplayedDefaults() throws {
@@ -404,7 +404,7 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     let configured = ModelChoice(model: .pattern("claude-code/opus"))
     let unlisted = ModelChoice(model: .pattern("other/model"))
     func label(_ load: ModelControls.Load, _ choice: ModelChoice, remembered: String? = nil) -> String? {
-        ModelMenu.label(current: nil, list: load, choice: choice, remembered: remembered)
+        ModelMenu.shown(current: nil, list: load, choice: choice, remembered: remembered)?.label
     }
     #expect(label(.idle, configured) == nil)
     #expect(label(.loading, configured) == nil)
@@ -417,8 +417,22 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
     #expect(label(.failed("offline"), configured, remembered: "Opus") == "Opus")
     #expect(label(.failed("offline"), .defaults) == "Default model")
     // A live session's own model shows before its list ever loads; a live state without one keeps the remembered name.
-    #expect(ModelMenu.label(current: (opus, .high), list: .idle, choice: .defaults, remembered: nil) == "Opus / High")
-    #expect(ModelMenu.label(current: (nil, nil), list: .idle, choice: configured, remembered: "Opus") == "Opus")
+    #expect(
+        ModelMenu.shown(current: (opus, .high), list: .idle, choice: .defaults, remembered: nil)?.label == "Opus / High"
+    )
+    #expect(ModelMenu.shown(current: (nil, nil), list: .idle, choice: configured, remembered: "Opus")?.label == "Opus")
     // A live session before its state comes: nothing names it (it passes no remembered name), so the spinner shows.
-    #expect(ModelMenu.label(current: nil, list: .idle, choice: .defaults, remembered: nil) == nil)
+    #expect(ModelMenu.shown(current: nil, list: .idle, choice: .defaults, remembered: nil)?.label == nil)
+}
+
+/// Where there's little room, a name loses what says whose it is, and nothing that tells two models apart.
+@Test(arguments: [
+    ("Claude Opus", "Opus"), ("Claude Opus 4.5 (latest)", "Opus 4.5"), ("Anthropic: Claude Sonnet 4.5", "Sonnet 4.5"),
+    ("GPT-5.2 Codex", "GPT-5.2 Codex"), ("claude-code/opus", "opus"), ("Default model", "Default model"),
+    ("Claude ", "Claude "),
+])
+func aModelsShortName(name: String, short: String) {
+    #expect(ModelNames.short(name) == short)
+    #expect(ModelMenu.Shown(model: name, level: .high).shortLabel == "\(short) · High")
+    #expect(ModelMenu.Shown(model: name, level: nil).shortLabel == short)
 }

@@ -142,7 +142,10 @@
 
     /// The conversation's scroll view: it reports the user's scroll gestures (a wheel, a trackpad, its momentum, the
     /// scroll bar), which only the user makes.
-    final class ConversationScrollView: NSScrollView {
+    final class ConversationScrollView: NSScrollView, OffersQuotes, OffersReferences {
+        var quoting: QuoteOffer?
+        var references: ReferenceOffer?
+
         enum Phase {
             case began, ended
         }

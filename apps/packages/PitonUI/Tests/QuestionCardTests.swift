@@ -1,9 +1,9 @@
 #if os(macOS)
     import AppKit
-    import PitonKit
     import SwiftUI
     import Testing
 
+    @testable import PitonKit
     @testable import PitonUI
 
     /// A question's card: its keys through the keymap, when it takes them, and how tall it is.
@@ -17,10 +17,15 @@
         static func command(_ text: String = "git push origin main", id: String = "c", waiting: Int = 0) throws
             -> Question
         {
+            try commandLine(text, id: id, waiting: waiting).decode(Question.self)
+        }
+
+        /// The same as the host sends it.
+        static func commandLine(_ text: String = "git push origin main", id: String = "c", waiting: Int = 0) -> JSON {
             let side = { (id: String, label: String) -> JSON in
                 .object(["id": .string(id), "label": .string(label), "recommended": .bool(false)])
             }
-            return try JSON.object([
+            return .object([
                 "id": .string(id), "class": .string("approval"),
                 "title": .string("Run this on the host, outside the sandbox?"),
                 "asker": .object([
@@ -61,7 +66,7 @@
                 ]),
                 "deadline": .integer(Int64(Date.now.timeIntervalSince1970 * 1000) + 540_000),
                 "waiting": .integer(Int64(waiting)),
-            ]).decode(Question.self)
+            ])
         }
 
         private func card(
@@ -162,6 +167,8 @@
             let card = card(try Self.command(), actions, clock: Clock(), boxIsEmpty: true)
             #expect(actions.press(KeyChord(.c, [.control])) == .run(.refuseQuestion))
             #expect(card.isSending)
+            #expect(
+                actions.press(KeyChord(.c, [.control]), held: true) == .run(.refuseQuestion), "never Stop meanwhile")
         }
 
         /// What sends and what breaks the line in a question's text is what does in the prompt box, rebound or not.
@@ -184,6 +191,54 @@
             #expect(!card.isSending)
             card.text(.reason).wrappedValue = "Not yet"
             #expect(actions.press(KeyChord(.return)) == .run(.sendOrSteer))
+            #expect(card.isSending)
+        }
+
+        /// A form with a field that opens a step: \u{21A9} goes into it, and \u{2318}\u{21A9} sends, from a text too and
+        /// also when it's what sends the prompt box.
+        @Test(arguments: [false, true]) func commandReturnSendsAFormWithSteps(boxSendsOnIt: Bool) throws {
+            let options = JSON.array(
+                ["S", "M"].map {
+                    .object(["id": .string($0), "label": .string($0), "recommended": .bool(false)])
+                })
+            let question = try JSON.object([
+                "id": .string("n"), "class": .string("input"), "title": .string("Set up"),
+                "asker": .object(["kind": .string("agent")]), "waiting": .integer(0),
+                "fields": .array([
+                    .object([
+                        "id": .string("size"), "label": .string("Size"), "kind": .string("choice"),
+                        "own": .bool(true), "chosen": .object(["option": .string("S")]), "options": options,
+                    ]),
+                    .object([
+                        "id": .string("name"), "label": .string("Name"), "kind": .string("text"),
+                        "value": .string("a"), "multiline": .bool(false), "required": .bool(false),
+                    ]),
+                ]),
+                "answers": .array([.object(["label": .string("Send"), "answer": .string("send")])]),
+            ]).decode(Question.self)
+            let actions = handler()
+            if boxSendsOnIt {
+                let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                    .appending(path: "../../PitonKit/Tests/Fixtures/daemon.json")
+                let line = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: fixture))
+                guard case .object(var state)? = line["state"] else { throw CancellationError() }
+                state["keyboard_shortcuts"] = .array([
+                    .object([
+                        "context": .array([.string("prompt")]),
+                        "bindings": .object(["command+return": .string("prompt.send_or_steer")]),
+                    ])
+                ])
+                actions.store.daemon = try JSON.object(state).decode(DaemonState.self)
+                #expect(actions.textKey(KeyChord(.return, [.command]))?.key == .submit)
+            }
+            let card = card(question, actions, clock: Clock(), boxIsEmpty: true)
+            #expect(actions.press(KeyChord(.return)) == .run(.chooseQuestionRow))
+            #expect(card.open.step == .options(.init("size")) && !card.isSending)
+            _ = actions.press(KeyChord(.return))
+            #expect(card.open.step == nil && !card.isSending)
+            _ = actions.press(KeyChord(.tab))
+            #expect(card.open.isTyping)
+            #expect(actions.press(KeyChord(.return, [.command])) == .run(.sendQuestion))
             #expect(card.isSending)
         }
 
@@ -245,7 +300,7 @@
             #expect(actions.path == KeymapContext.prompt.path)
         }
 
-        /// In the floating chat, Esc leaves a question's step before it closes the chat; the window's question under it
+        /// In the floating panel, Esc leaves a question's step before it closes the panel; the window's question under it
         /// has no keys.
         @Test func theQuestionInFrontHasTheKeys() throws {
             let actions = handler()
@@ -255,16 +310,16 @@
             actions.modals.push(chat) {}
             actions.floatingModal = chat
             #expect(!window.hasKeys)
-            #expect(!actions.escapeInFloatingQuestion())
+            #expect(!actions.escapeInFloatingPanel())
             let floating = card(try Self.command(id: "f"), actions, clock: Clock(), modal: chat)
             _ = actions.press(KeyChord(.tab))
             #expect(floating.hasKeys)
-            #expect(actions.path.prefix(2) == [.app, .floatingChat])
+            #expect(actions.path.prefix(2) == [.app, .floatingPanel])
             _ = actions.press(KeyChord(.digit5))
             #expect(floating.open.step == .deny)
-            #expect(actions.escapeInFloatingQuestion())
+            #expect(actions.escapeInFloatingPanel())
             #expect(floating.open.step == nil && floating.hasKeys)
-            #expect(!actions.escapeInFloatingQuestion(), "now it closes the chat")
+            #expect(!actions.escapeInFloatingPanel(), "now it closes the panel")
         }
 
         /// The title and the answers stay in place while they fit with some of the rest; else all of it scrolls.
@@ -301,18 +356,14 @@
                         }
                     Spacer(minLength: 0)
                 }
-                .environment(actions).environment(\.keyScrollAnimates, false), size: CGSize(width: 375, height: 700))
+                .environment(actions).environment(\.scrollAnimates, false), size: CGSize(width: 375, height: 700))
             #expect(sized.height <= room + 0.5)
             #expect(sized.height > room - 2)
             clock.wait()
             _ = actions.press(KeyChord(.tab))
             #expect(model.overflows)
             let scroll = try #require(window.contentView.flatMap(Self.scroll))
-            for _ in 0..<60 {
-                model.press(.scroll(1))
-                await window.settle()
-            }
-            let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
+            let end = try await scrollToEnd(model, in: scroll, limit: 60)
             #expect(abs(scroll.contentView.bounds.minY - end) < 2, "\(scroll.contentView.bounds.minY) of \(end)")
         }
 
@@ -349,17 +400,40 @@
                         diffs: { Array(repeating: change, count: files) })
                     Spacer(minLength: 0)
                 }
-                .environment(actions).environment(\.keyScrollAnimates, false), size: CGSize(width: 375, height: 700))
+                .environment(actions).environment(\.scrollAnimates, false), size: CGSize(width: 375, height: 700))
             let scroll = try #require(window.contentView.flatMap(Self.scroll))
             #expect(model.overflows)
             #expect(
                 (scroll.documentView?.frame.width ?? .infinity) <= scroll.contentView.bounds.width, "nothing sideways")
-            for _ in 0..<(30 * files) {
-                model.press(.scroll(1))
-                await window.settle()
-            }
-            let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
+            let end = try await scrollToEnd(model, in: scroll, limit: 30 * files)
             #expect(end > CGFloat(800 * files) && abs(scroll.contentView.bounds.minY - end) < 2)
+        }
+
+        /// Animation is off. Wait for each key to move the viewport before the next; don't issue another
+        /// screenful of keys once it reaches the bottom. A missing document or a stuck scroll is a failure.
+        private func scrollToEnd(_ model: QuestionCardModel, in scroll: NSScrollView, limit: Int) async throws
+            -> CGFloat
+        {
+            let document = try #require(scroll.documentView)
+            func bottom() -> CGFloat { document.frame.height - scroll.contentView.bounds.height }
+            try #require(bottom() > scroll.contentView.bounds.minY + 2)
+            for _ in 0..<limit {
+                let before = scroll.contentView.bounds.minY
+                model.press(.scroll(1))
+                let deadline = ContinuousClock.now + .seconds(2)
+                var passes = 0
+                repeat {
+                    passes += 1
+                    try await Task.sleep(for: .milliseconds(5))
+                    scroll.window?.contentView?.layoutSubtreeIfNeeded()
+                } while scroll.contentView.bounds.minY <= before && (passes < 8 || ContinuousClock.now < deadline)
+                try #require(scroll.contentView.bounds.minY > before, "stuck at \(before) of \(bottom())")
+                // SwiftUI receives the new geometry after the clip view moves.
+                scroll.window?.contentView?.layoutSubtreeIfNeeded()
+                await Task.yield()
+                if abs(scroll.contentView.bounds.minY - bottom()) < 2 { break }
+            }
+            return bottom()
         }
 
         private final class Sized { var height: CGFloat = 0 }
@@ -469,11 +543,11 @@
                     VStack {
                         QuestionCard(model: model, question: question, room: 500, diffs: { throw CancellationError() })
                         PromptBox(
-                            store: actions.store, draft: draft,
+                            store: actions.store, place: .session(7), draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
                             send: .live(
-                                working: true, send: { _, _ in }, abort: {}, editing: nil, editLast: nil)
-                        ) { EmptyView() }
+                                working: true, send: { _, _ in }, stop: {}, editing: nil, editLast: nil),
+                            settings: .testing)
                     }
                     .keyDispatch(actions).environment(actions), size: CGSize(width: 600, height: 700))
                 try await Task.sleep(for: QuestionCardModel.settling)
@@ -506,17 +580,17 @@
                 let model = QuestionCardModel(
                     question, at: QuestionPlace(session: 7, modal: nil), store: actions.store, actions: actions,
                     boxIsEmpty: { false }, layout: { .keys })
-                var sent: [String] = []
+                var sent: [MessageText] = []
                 let window = await KeyWindow.showing(
                     VStack {
                         QuestionCard(model: model, question: question, room: 500, diffs: { throw CancellationError() })
                         PromptBox(
-                            store: actions.store, draft: draft,
+                            store: actions.store, place: .session(7), draft: draft,
                             images: DraftImages(store: actions.store, draft: draft), placeholder: "Message",
                             send: .live(
-                                working: true, send: { _, text in sent.append(text) }, abort: {}, editing: nil,
-                                editLast: nil)
-                        ) { EmptyView() }
+                                working: true, send: { _, text in sent.append(text) }, stop: {}, editing: nil,
+                                editLast: nil),
+                            settings: .testing)
                     }
                     .environment(actions), size: CGSize(width: 600, height: 700))
                 try await Task.sleep(for: QuestionCardModel.settling)

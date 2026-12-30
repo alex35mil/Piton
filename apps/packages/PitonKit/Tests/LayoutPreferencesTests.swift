@@ -30,7 +30,15 @@ private func state(width: JSON, cards: JSON = .null, diff: JSON = .null) throws 
         "logging": .object(["policy": .object(["mode": .string("info")]), "default": .string("info")]),
         "settings_error": .null,
         "credential_refresh": .object(["state": .string("none")]),
-        "keyboard_shortcuts": .array([]),
+        "keyboard_shortcuts": .array([]), "session_flags": .array([]),
+        "status_labels": .object([
+            "starting": .string("Starting"), "planning": .string("Planning"), "implementing": .string("Implementing"),
+            "blocked": .string("Blocked"),
+            "ready": .string("Ready"), "shipped": .string("Shipped"), "canceled": .string("Canceled"),
+            "working": .string("Working"),
+            "idle": .string("Idle"), "needs_input": .string("Needs input"), "stopping": .string("Stopping"),
+            "stopped": .string("Stopped"),
+        ]),
         "settings_sections": .array([]),
         "theme": .object([
             "error": .string("no theme"), "contrast": .array([]), "themes": .array([]), "tokens": .array([]),

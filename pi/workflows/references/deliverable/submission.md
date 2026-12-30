@@ -4,10 +4,10 @@ Read this when the user asks to submit or ship, or the `submit` gate answers `co
 
 ## What authorizes submission
 
-Submission commits the work, pushes the stored branch, creates or recovers the PR, sets In Review, and stops: the path for team review.
+Submission commits the work, pushes the stored branch, creates or recovers the PR, and stops: the path for team review.
 
-- It needs no prior acceptance of the completion artifact. Once started, don't ask again about delivery, title, or body.
-- A request to ship ("ship it", "ship this", "finish it") covers submission and then shipping: when you reach that point, read [shipping](./shipping.md).
+- It needs no acceptance of the completion artifact. Don't ask about delivery, title, or body.
+- A request to ship ("ship it", "ship this", "finish it") covers submission, then [shipping](./shipping.md).
 - When the user asks for commit-only, no push, or no PR, stop after committing.
 
 ## Commits
@@ -15,11 +15,11 @@ Submission commits the work, pushes the stored branch, creates or recovers the P
 - Each commit stays within the plan's scope. Commit steps are committed locally in order; nothing is pushed before submission.
 - Use the available `commit` skill for selection and message rules. Without one, use plain Git and the repository's conventions.
 - Stage only the reviewed implementation. Preserve every unrelated staged change and path. Never amend another commit unless the user asks.
-- **No repository changes** (typically research or audit): make one empty commit (`git commit --allow-empty`) so GitHub can open the PR. The completion artifact is the PR body.
+- **No repository changes** (often research or audit): make one empty commit (`git commit --allow-empty`) so GitHub can open the PR. The completion artifact is the PR body.
 
 ## Open the PR
 
-After the last commit, call `submit_task` and run its `next` in one script: the push, the PR create and its record, and In Review with Phase cleared. A part passes its own PR title as `partTitle` ([parts](./parts.md)). Its reply says whether to [ship](./shipping.md) now.
+After the last commit, call `submit_task`, with `shipNext` when the user asked to ship, and run its `next`: the push, and the PR create with its record. On `waiting` or `targetMoved`, follow its `then`. A part passes its own PR title as `partTitle` ([parts](./parts.md)). Its reply says whether to [ship](./shipping.md) now.
 
 - Run the create once and record it. A rejected record changes nothing: correct the evidence and record again, never create again.
 - When it stops on existing intent or missing IDs, investigate through the configured tools; never prepare a replacement. When investigation finds a PR that might be the right one, ask the user, then pass its read to `select_pull_request_resource`.
@@ -29,6 +29,5 @@ A parent's umbrella branch submits as [umbrella branches](../umbrella.md#shippin
 
 ## Revisions on an open PR
 
-- Corrections return to In Progress and Execution, then Self-Review for any final review; stop with the result again.
-- Resubmit only on an explicit request. After a change to the completion artifact, render and publish the PR body again. Return to In Review after a successful resubmission.
-- When resolving a merge conflict with the target, read [conflict resolution](./conflicts.md).
+- For corrections, follow [a change the user asks for](../deliverable.md#implementation-and-verification), and stop with the result again.
+- Resubmit only on an explicit request. After a change to the completion artifact, render and publish the PR body again. After a successful resubmission, call `set_stage` with `ready`.

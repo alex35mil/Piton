@@ -2,14 +2,17 @@
 //! transport, the Unix socket or the tailnet WebSocket ([`websocket`], admitting only the owner's devices through
 //! [`tailnet`]); browsing the workspace roots ([`workspaces`]); and the Settings list ([`settings`]).
 //!
-//! This file is one connection. Requests carry an `id` and get one `reply`; session lists and session views are
-//! pushed. Requests are taken in order: whatever a request does to a session (queue a message for pi, watch, unwatch) happens
+//! This file is one connection. Requests carry an `id` and get one `reply`; session lists ([`pushed`]) and session views
+//! are pushed. Requests are taken in order: whatever a request does to a session (queue a message for pi, watch, unwatch) happens
 //! before the next request is read, so a client's messages reach pi in the order it sent them. Waiting for the outcome
 //! (pi's response, a launch, a stop) happens off the connection's loop, so a slow request never holds up the others or
 //! the pushed session list.
 
 mod chats;
+mod previews;
 mod protocol;
+mod pushed;
+mod search;
 mod settings;
 mod tailnet;
 mod websocket;
@@ -30,7 +33,7 @@ pub use self::settings::{
 };
 pub use self::{
     protocol::{
-        DaemonState, ModelsFor, ModelsSettings, ResumeTarget, SendModeWire, TrustDecisionWire, UserAtWire,
+        DaemonState, ModelsFor, ModelsSettings, PromptPlace, ResumeTarget, SendModeWire, TrustDecisionWire, UserAtWire,
         ViewEnvelope, ViewRequest,
     },
     settings::{
@@ -44,7 +47,7 @@ pub use self::{
     workspaces::{by_name as folder_by_name, check_start as check_workspace, roots as workspace_roots},
 };
 use crate::{
-    daemon::Daemon,
+    daemon::{Conversation, Daemon},
     project::{changes, files},
     session::{
         ClientId, DEFAULT_VIEW_WINDOW, GivenAnswer, QueueCommand, QueueOutcome, SendMode, SessionCmd, SessionHandle,
@@ -62,10 +65,11 @@ pub async fn serve(
     out: mpsc::UnboundedSender<Arc<str>>,
 ) {
     let watcher: ClientId = daemon.next_client_id();
-    let mut watching: BTreeMap<u64, SessionHandle> = BTreeMap::new();
-    let mut subscribed = false;
-    let mut last_list: Option<String> = None;
-    let mut last_state: Option<String> = None;
+    let mut watching: BTreeMap<u64, Conversation> = BTreeMap::new();
+    let mut pushed = {
+        let daemon = daemon.clone();
+        pushed::Pushed::new(move || pushed_lines(&daemon, device))
+    };
     // The app's own id for its device, once it registered for notifications.
     let mut notified: Option<String> = None;
     let changed = daemon.status_changed_broadcast();
@@ -76,7 +80,6 @@ pub async fn serve(
         crate::config::Device::Iphone | crate::config::Device::Ipad => None,
     };
     loop {
-        let mut notification = None;
         tokio::select! {
             line = lines.recv() => {
                 let Some(line) = line else { break };
@@ -102,37 +105,41 @@ pub async fn serve(
                         });
                     }
                 }
-                if subscribes {
-                    subscribed = true;
-                    last_list = None;
-                    last_state = None;
+                match subscribes {
+                    true => pushed.subscribe(),
+                    false => pushed.changed(),
                 }
             }
-            _ = changed.recv() => {}
+            _ = changed.recv() => pushed.changed(),
             // None on a phone, and when some were missed: their sessions are unread all the same.
-            shown = next_notification(&mut notifications) => notification = shown,
-        }
-        if subscribed {
-            let list = sessions_line(&daemon);
-            if last_list.as_deref() != Some(list.as_str()) {
-                let _ = out.send(list.clone().into());
-                last_list = Some(list);
-            }
-            let state = json!({"type": "daemon", "state": daemon.state(device)}).to_string();
-            if last_state.as_deref() != Some(state.as_str()) {
-                let _ = out.send(state.clone().into());
-                last_state = Some(state);
-            }
-            // After the list that marks its session unread: the app drops the notifications of sessions that aren't.
-            if let Some(notification) = notification {
-                let line = json!({"type": "notification", "notification": *notification});
-                let _ = out.send(line.to_string().into());
+            shown = next_notification(&mut notifications) => match shown {
+                Some(notification) => {
+                    let line = json!({"type": "notification", "notification": *notification});
+                    pushed.notify(line.to_string().into());
+                }
+                None => pushed.changed(),
+            },
+            lines = pushed.next() => {
+                for line in lines {
+                    let _ = out.send(line);
+                }
             }
         }
     }
     daemon.app_gone(watcher);
-    for handle in watching.values() {
-        let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
+    for conversation in watching.values() {
+        unwatch(conversation, watcher);
+    }
+}
+
+/// The connection stops watching `conversation`: a running session stops sending it; a stopped one sent nothing after
+/// its snapshot.
+fn unwatch(conversation: &Conversation, watcher: ClientId) {
+    match conversation {
+        Conversation::Live(handle) => {
+            let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
+        }
+        Conversation::Stopped(_) => {}
     }
 }
 
@@ -184,12 +191,17 @@ fn handle(
     device: crate::config::Device,
     name: Option<&str>,
     watcher: ClientId,
-    watching: &mut BTreeMap<u64, SessionHandle>,
+    watching: &mut BTreeMap<u64, Conversation>,
     notified: &mut Option<String>,
     out: &mpsc::UnboundedSender<Arc<str>>,
     request: ViewRequest,
 ) -> Handled {
     let find = |key: u64| daemon.session(key).ok_or_else(|| format!("no live session {key}"));
+    // Where a session's conversation is read from: the file this connection watches it in, else its running pi.
+    let reading = |watching: &BTreeMap<u64, Conversation>, key: u64| match watching.get(&key) {
+        Some(stopped @ Conversation::Stopped(_)) => Ok(stopped.clone()),
+        Some(Conversation::Live(_)) | None => find(key).map(Conversation::Live),
+    };
     match request {
         ViewRequest::SessionsList => Ok(sessions_value(daemon)).into(),
         ViewRequest::DaemonState => Ok(json!({"state": daemon.state(device)})).into(),
@@ -509,7 +521,22 @@ fn handle(
             .map(|()| json!({}))
             .map_err(|e| e.to_string())
             .into(),
-        ViewRequest::ModelsList(ModelsFor::Session { session }) => {
+        ViewRequest::SessionFlag { session, kind, note } => daemon
+            .flag_session(session, &kind, &note)
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::SessionClearFlag { session } => daemon
+            .clear_flag(session)
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::SessionReplaceFlag { kind, with } => daemon
+            .replace_flag(&kind, with.as_ref())
+            .map(|()| json!({}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Session { session })) => {
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
@@ -522,7 +549,7 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::ModelsList(ModelsFor::Chat { chat }) => chats::models(daemon, chat),
+        ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Chat { chat })) => chats::models(daemon, chat),
         ViewRequest::ModelsList(ModelsFor::Settings {
             settings: ModelsSettings::Models,
         }) => {
@@ -538,7 +565,7 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::ModelsList(ModelsFor::Target { target }) => {
+        ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Target { target })) => {
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
@@ -547,6 +574,23 @@ fn handle(
                         .await
                         .map(|list| json!(list))
                         .map_err(|e| e.to_string())
+                }
+                .boxed(),
+            )
+        }
+        ViewRequest::CommandsList(place) => {
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    match place {
+                        PromptPlace::Session { session } => daemon.session_commands(session).await,
+                        PromptPlace::Chat { chat } => daemon.chat_commands(chat).await,
+                        PromptPlace::Target { target } => {
+                            daemon.target_commands(target, crate::daemon::Caller::Apps).await
+                        }
+                    }
+                    .map(|list| json!(list))
+                    .map_err(|e| e.to_string())
                 }
                 .boxed(),
             )
@@ -570,6 +614,20 @@ fn handle(
         } => {
             crate::log!("view client {watcher}: session {session}: {action:?} MCP server {server}");
             view_command(find(session), watcher, ViewCommand::McpServer { server, action })
+        }
+        ViewRequest::SessionAppRun { session, name, action } => {
+            crate::log!("view client {watcher}: session {session}: {action:?} app run {name}");
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    daemon
+                        .act_on_app_run(session, &name, action)
+                        .await
+                        .map(|()| json!({}))
+                        .map_err(|e| e.to_string())
+                }
+                .boxed(),
+            )
         }
         ViewRequest::SessionSetModel { session, model } => {
             crate::log!("view client {watcher}: session {session} uses {}", model.pattern());
@@ -619,7 +677,9 @@ fn handle(
                     let consent = crate::daemon::DeleteConsent::Confirmed { seen, sessions };
                     match daemon.accept_deletion(path, consent).await {
                         // The session list shows how it goes on.
-                        Ok(crate::daemon::DeletionAccepted::Deleting(_)) => Ok(json!({"state": "deleting"})),
+                        Ok(
+                            crate::daemon::DeletionAccepted::Deleting(_) | crate::daemon::DeletionAccepted::Clearing,
+                        ) => Ok(json!({"state": "deleting"})),
                         Ok(crate::daemon::DeletionAccepted::Gone) => Ok(json!({"state": "gone"})),
                         // `changed`: the client asks and sends again.
                         Err(refusal) => Ok(json!({"refused": refusal, "message": refusal.to_string()})),
@@ -630,6 +690,12 @@ fn handle(
         }
         ViewRequest::WorkerKeep { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
             daemon.keep_worker(&path);
+            json!({})
+        })),
+        // The session list shows how it goes on.
+        ViewRequest::WorkerClear { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
+            crate::log!("view client {watcher}: remove what's left of worker {}", path.display());
+            drop(daemon.clear_worker(&path));
             json!({})
         })),
         ViewRequest::SessionStop { session } => {
@@ -661,10 +727,16 @@ fn handle(
             )
         }
         ViewRequest::SessionCompact { session } => view_command(find(session), watcher, ViewCommand::Compact),
+        ViewRequest::SessionsSearch { query } => search::sessions(daemon, query),
+        ViewRequest::ConversationFind { session, sought } => {
+            search::find(daemon, session, reading(watching, session), sought)
+        }
+        ViewRequest::ConversationLocate { session, message } => {
+            search::locate(daemon, session, reading(watching, session), message)
+        }
         ViewRequest::SessionWatch { session, from, limit } => {
-            let handle = match find(session) {
-                Ok(handle) => handle,
-                Err(e) => return Err(e).into(),
+            let Some(conversation) = daemon.conversation(session) else {
+                return Err(format!("no live session {session}")).into();
             };
             crate::log!(
                 "view client {watcher}: watch session {session}{}",
@@ -674,9 +746,24 @@ fn handle(
                 )
             );
             if let Some(previous) = watching.remove(&session) {
-                let _ = previous.tx.send(SessionCmd::Unwatch { watcher });
+                unwatch(&previous, watcher);
             }
+            watching.insert(session, conversation.clone());
             let limit = limit.unwrap_or(DEFAULT_VIEW_WINDOW);
+            let handle = match conversation {
+                Conversation::Live(handle) => handle,
+                Conversation::Stopped(stopped) => {
+                    let out = out.clone();
+                    return Handled::Later(
+                        async move {
+                            let from = from.map(|from| (ViewId::new(from.view), from.seq));
+                            let _ = out.send(stopped.watched(from, limit).await?);
+                            Ok(json!({}))
+                        }
+                        .boxed(),
+                    );
+                }
+            };
             let from = match from {
                 Some(from) => WatchFrom::Resume {
                     view: ViewId::new(from.view),
@@ -698,15 +785,15 @@ fn handle(
                 })
                 .is_err()
             {
+                watching.remove(&session);
                 return Err(format!("session {session} ended")).into();
             }
-            watching.insert(session, handle);
             Ok(json!({})).into()
         }
         ViewRequest::SessionUnwatch { session } => {
             crate::log!("view client {watcher}: unwatch session {session}");
-            if let Some(handle) = watching.remove(&session) {
-                let _ = handle.tx.send(SessionCmd::Unwatch { watcher });
+            if let Some(conversation) = watching.remove(&session) {
+                unwatch(&conversation, watcher);
             }
             Ok(json!({})).into()
         }
@@ -714,52 +801,72 @@ fn handle(
             let limit = limit.unwrap_or(DEFAULT_VIEW_WINDOW);
             // A chat's session pages on into its chain's earlier files; any other pages its own view.
             let daemon = daemon.clone();
+            let conversation = reading(watching, session);
             Handled::Later(
                 async move {
-                    match daemon.chat_conversation_history(session, before, limit).await {
+                    let conversation = conversation?;
+                    let page = daemon.chat_conversation_history(session, &conversation, before, limit);
+                    match page.await {
                         Some(page) => page,
-                        None => {
-                            let handle = daemon
-                                .session(session)
-                                .ok_or_else(|| format!("no live session {session}"))?;
-                            let (reply, rx) = oneshot::channel();
-                            if handle
-                                .tx
-                                .send(SessionCmd::ConversationHistory { before, limit, reply })
-                                .is_err()
-                            {
-                                return Err("session ended".to_string());
-                            }
-                            rx.await.map_err(|_| "session ended".to_string())?
-                        }
+                        None => conversation.history(before, limit).await,
                     }
                 }
                 .boxed(),
             )
         }
         ViewRequest::SessionToolOutput { session, call_id } => {
-            ask(find(session), |reply| SessionCmd::ToolOutput { call_id, reply })
+            let conversation = reading(watching, session);
+            Handled::Later(async move { conversation?.tool_output(call_id).await }.boxed())
         }
         ViewRequest::SessionImage { session, image } => {
-            // A chat's earlier file serves its own images; the running view serves the rest.
+            // A chat's earlier file serves its own images; its current view serves the rest.
             let daemon = daemon.clone();
+            let conversation = reading(watching, session);
             Handled::Later(
                 async move {
-                    if let Some(found) = daemon.chat_image(session, image).await {
-                        return found;
+                    match daemon.chat_image(session, image).await {
+                        Some(found) => found,
+                        None => conversation?.image(image).await,
                     }
-                    let handle = daemon
-                        .session(session)
-                        .ok_or_else(|| format!("no live session {session}"))?;
-                    let (reply, rx) = oneshot::channel();
-                    if handle.tx.send(SessionCmd::Image { image, reply }).is_err() {
-                        return Err("session ended".to_string());
-                    }
-                    rx.await.map_err(|_| "session ended".to_string())?
                 }
                 .boxed(),
             )
         }
+        ViewRequest::PreviewsList { session } => previews::list(daemon, session),
+        ViewRequest::PreviewPage {
+            preview,
+            revision,
+            variant,
+        } => previews::page(daemon, crate::previews::RevisionRef { preview, revision }, variant),
+        ViewRequest::CommentAdd {
+            preview,
+            revision,
+            variant,
+            key,
+            size,
+            target,
+            text,
+            picture,
+        } => previews::add_comment(
+            daemon,
+            crate::previews::comments::NewComment {
+                on: crate::previews::RevisionRef { preview, revision },
+                variant,
+                key,
+                size,
+                target: *target,
+                text,
+                picture: Vec::new(),
+            },
+            picture,
+        ),
+        ViewRequest::CommentEdit { preview, number, text } => {
+            previews::edit_comment(daemon, crate::previews::comments::CommentRef { preview, number }, text)
+        }
+        ViewRequest::CommentDelete { preview, number } => {
+            previews::delete_comment(daemon, crate::previews::comments::CommentRef { preview, number })
+        }
+        ViewRequest::CommentsSend { preview } => previews::send_comments(daemon, preview),
         ViewRequest::SessionFileReview { session, question } => {
             let handle = match find(session) {
                 Ok(handle) => handle,
@@ -784,18 +891,11 @@ fn handle(
             )
         }
         ViewRequest::SessionToolDiff { session, call_id } => {
-            let handle = match find(session) {
-                Ok(handle) => handle,
-                Err(e) => return Err(e).into(),
-            };
-            let (tx, rx) = oneshot::channel();
-            if handle.tx.send(SessionCmd::ToolDiff { call_id, reply: tx }).is_err() {
-                return Err("session ended".to_string()).into();
-            }
+            let conversation = reading(watching, session);
             // As a review's: reading the file, diffing, and highlighting happen off the session's task.
             Handled::Later(
                 async move {
-                    let (change, before, workspace) = rx.await.map_err(|_| "session ended".to_string())??;
+                    let (change, before, workspace) = conversation?.tool_change(call_id).await?;
                     tokio::task::spawn_blocking(move || {
                         serde_json::to_value(crate::session::file_change::diff(&change, &before, &workspace))
                             .map_err(|e| e.to_string())
@@ -806,7 +906,22 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::SessionFiles { session } => in_checkout(find(session), files::list),
+        ViewRequest::FilesList(place) => {
+            let daemon = daemon.clone();
+            Handled::Later(
+                async move {
+                    let checkout = daemon.prompt_checkout(place).await.map_err(|e| e.to_string())?;
+                    read_checkout(move || files::list(&checkout)).await
+                }
+                .boxed(),
+            )
+        }
+        ViewRequest::AgentsList(place) => daemon
+            .prompt_agents(place)
+            .map(|agents| json!({"agents": agents}))
+            .map_err(|e| e.to_string())
+            .into(),
+        ViewRequest::AgentFind { agent } => Ok(json!({"found": daemon.find_agent(agent)})).into(),
         ViewRequest::SessionFile { session, path, preview } => in_checkout(find(session), move |workspace| {
             files::read(workspace, &path, extent(preview))
         }),
@@ -856,7 +971,7 @@ fn handle(
             };
             let command = ViewCommand::Send {
                 message: message_id,
-                text,
+                text: text.written(),
                 images,
                 mode,
                 from: crate::session::SentBy::User,
@@ -882,7 +997,7 @@ fn handle(
                                 });
                                 if let (Some(restore), Some(key)) = (restore, key) {
                                     let content = crate::session::queue::BoxContent {
-                                        text: restore["text"].as_str().unwrap_or_default().to_string(),
+                                        text: serde_json::from_value(restore["text"].clone()).unwrap_or_default(),
                                         images: restore["images"].as_array().cloned().unwrap_or_default(),
                                     };
                                     match daemon.fill_session_box(session, key, &content) {
@@ -1084,7 +1199,7 @@ fn queue_change(
 }
 
 /// Reads the session's checkout, off its task and the connection's loop: Git runs, files are highlighted.
-fn in_checkout<T: serde::Serialize>(
+fn in_checkout<T: serde::Serialize + 'static>(
     handle: Result<SessionHandle, String>,
     read: impl FnOnce(&std::path::Path) -> Result<T, files::CheckoutError> + Send + 'static,
 ) -> Handled {
@@ -1092,17 +1207,18 @@ fn in_checkout<T: serde::Serialize>(
         Ok(handle) => crate::session::lock(&handle.shared).workspace.clone(),
         Err(e) => return Handled::Now(Err(e)),
     };
-    Handled::Later(
-        async move {
-            tokio::task::spawn_blocking(move || {
-                let read = read(&workspace).map_err(|e| e.to_string())?;
-                serde_json::to_value(read).map_err(|e| e.to_string())
-            })
-            .await
-            .map_err(|e| e.to_string())?
-        }
-        .boxed(),
-    )
+    Handled::Later(read_checkout(move || read(&workspace)).boxed())
+}
+
+async fn read_checkout<T: serde::Serialize>(
+    read: impl FnOnce() -> Result<T, files::CheckoutError> + Send + 'static,
+) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        let read = read().map_err(|e| e.to_string())?;
+        serde_json::to_value(read).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn extent(preview: bool) -> files::Extent {
@@ -1135,12 +1251,25 @@ fn sessions_value(daemon: &Daemon) -> Value {
     json!({"sessions": sessions, "drafts": daemon.new_session_drafts(), "groups": groups, "chats": chats})
 }
 
-fn sessions_line(daemon: &Daemon) -> String {
-    let mut value = sessions_value(daemon);
-    if let Value::Object(map) = &mut value {
+/// A build this slow is logged: the apps show what changed that much later.
+const SLOW_LIST: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The session list and the daemon's state, as an app on `device` is sent them.
+fn pushed_lines(daemon: &Daemon, device: crate::config::Device) -> pushed::Built {
+    let began = std::time::Instant::now();
+    let mut list = sessions_value(daemon);
+    if let Value::Object(map) = &mut list {
         map.insert("type".into(), json!("sessions"));
     }
-    value.to_string()
+    let built = pushed::Built {
+        list: list.to_string(),
+        state: json!({"type": "daemon", "state": daemon.state(device)}).to_string(),
+    };
+    let took = began.elapsed();
+    if took >= SLOW_LIST {
+        crate::log!("the session list took {}ms to build", took.as_millis());
+    }
+    built
 }
 
 fn reply(id: &Value, result: Result<Value, String>) -> Arc<str> {

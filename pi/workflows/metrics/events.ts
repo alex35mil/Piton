@@ -8,13 +8,14 @@ export type Event = {
     /** The index of the turn the call was made in. */
     turn: number
     name: string
-    /** For a Phase change (a Phase mutation, or `set_activity`'s `activity`), the target Phase; for a review, its phase. */
+    /** For a stage change (`set_stage`, or an older session's call), the target stage; for a review, its phase. */
     phase?: string
 }
 
-const PHASED = /^(prepare_github_phase_mutation|prepare_linear_phase_mutation|set_activity|review_task|review_epic)$/
-/** The field naming a phased call's phase: `set_activity` calls it `activity`. */
-const PHASE_FIELD = "(?:phase|activity)"
+const PHASED =
+    /^(prepare_github_phase_mutation|prepare_linear_phase_mutation|set_activity|set_stage|review_task|review_epic)$/
+/** The field naming a phased call's phase: `set_stage` calls it `stage`, and older sessions' `set_activity` `activity`. */
+const PHASE_FIELD = "(?:phase|activity|stage)"
 
 /**
  * Every successful call, in order, with its phase when it names one. The nth call to a phased tool in a script pairs
@@ -74,11 +75,18 @@ export function isCall(...names: string[]) {
     return (event: Event) => names.includes(event.name)
 }
 
-/** A Phase change to `phase`: a Phase mutation, or `set_activity`. A step tool's start sets Planning itself. */
-export function isPhase(phase: string) {
-    return (event: Event) =>
-        (/phase_mutation$/.test(event.name) || event.name === "set_activity") && event.phase === phase
+/** The calls that move the work's stage: `set_stage`, and older sessions' `set_activity` and Phase mutations. */
+export function isStageChange(event: Event): boolean {
+    return /phase_mutation$/.test(event.name) || event.name === "set_activity" || event.name === "set_stage"
 }
+
+/** A stage change to one of `phases`. A step tool's start sets Planning itself. */
+export function isPhase(...phases: string[]) {
+    return (event: Event) => isStageChange(event) && event.phase !== undefined && phases.includes(event.phase)
+}
+
+/** The implementation begins: `implementing`, which older sessions called `execution`. */
+export const isImplementing = isPhase("implementing", "execution")
 
 export function isReview(phase: string) {
     return (event: Event) => /^review_(task|epic)$/.test(event.name) && event.phase === phase

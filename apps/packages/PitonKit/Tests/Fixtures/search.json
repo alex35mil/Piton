@@ -1,0 +1,63 @@
+{
+  "results": {
+    "results": [
+      {
+        "session": 7,
+        "place": {
+          "kind": "session"
+        },
+        "title": "Test builds",
+        "project": "/p/app",
+        "role": "user",
+        "at": 1700000000000,
+        "text": "…get signing past the firewall?"
+      },
+      {
+        "session": 7,
+        "place": {
+          "kind": "chat",
+          "chat": 3
+        },
+        "role": "agent",
+        "at": 1700000000000,
+        "text": "…get signing past the firewall?"
+      },
+      {
+        "session": 7,
+        "place": {
+          "kind": "archived"
+        },
+        "title": "Test builds",
+        "project": "/p/app",
+        "role": "user",
+        "at": 1700000000000,
+        "text": "…get signing past the firewall?"
+      },
+      {
+        "session": 7,
+        "place": {
+          "kind": "file",
+          "file": "/s/old.jsonl",
+          "resumable": true
+        },
+        "title": "Test builds",
+        "project": "/p/app",
+        "role": "agent",
+        "at": 1700000000000,
+        "text": "…get signing past the firewall?"
+      }
+    ],
+    "words": [
+      "firewall",
+      "sign"
+    ],
+    "more": true,
+    "reading": false
+  },
+  "matches": [
+    {
+      "item": 4,
+      "count": 2
+    }
+  ]
+}

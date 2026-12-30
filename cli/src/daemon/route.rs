@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 
 use super::Daemon;
 use crate::{
-    launch::{LaunchError, SessionRuntime},
+    launch::{
+        LaunchError, SessionRuntime,
+        fnox_daemon::{Attempt, Reading},
+    },
     project::{
         WorkerPhase, WorkerRefusal,
         deletion::{DeletionState, WorkerSessions},
@@ -24,7 +27,7 @@ use crate::{
         remote::RemoteRetry,
         update::{ProtectedFilesAnswer, Sha},
     },
-    relations::TrackerItem,
+    relations::{SessionWork, ShownStage, TrackerItem},
     session::{
         self, CheckoutOf, Draft, DraftKey, DraftTarget, Event, Identity, Lifecycle, NewCheckout, Next,
         PendingWorkerStatus, Placement, Record, Run, SessionCmd, SessionEntry, SessionHandle, SessionKey, Step,
@@ -33,7 +36,8 @@ use crate::{
 };
 
 /// How long each step may take; the title's own timeout (`pi::title::TIMEOUT`) is shorter. The worker step's counts only
-/// its work on this Mac: reading the remote has limits of its own (`project::remote`).
+/// its work on this Mac: reading the remote has limits of its own (`project::remote`). Nor does the launch step's count
+/// fnox reading secrets, nor the title's (`Integrations::fnox_waits`).
 const WORKER_TIMEOUT: Duration = Duration::from_secs(300);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -64,7 +68,7 @@ pub enum CreateRequest {
     },
     Direct {
         target: Box<super::drafts::TargetRequest>,
-        text: String,
+        text: session::message_text::MessageText,
         /// The session's title; else the tracker item's, else one generated from the first prompt.
         #[serde(default)]
         title: Option<String>,
@@ -128,6 +132,11 @@ pub enum RouteError {
     /// An image wasn't attached, or isn't there.
     #[error(transparent)]
     Image(#[from] crate::session::attachments::AttachError),
+    /// Flagging with a kind there isn't (any more).
+    #[error("there's no flag {key}")]
+    NoFlag { key: crate::session::flag::FlagKey },
+    #[error(transparent)]
+    Note(#[from] crate::session::flag::NoteTooLong),
 }
 
 impl From<crate::state::StateError> for RouteError {
@@ -392,13 +401,16 @@ impl Daemon {
         let state = lock(&self.state);
         let mut records = lock(&self.records.records);
         for record in state.sessions()? {
-            let worker = match (
-                record.workspace().is_some_and(|w| w.is_dir()),
-                self.session_deletion(&record),
-            ) {
-                (false, _) => CheckoutAtStart::Gone,
-                (true, Some(_)) => CheckoutAtStart::InDeletion,
-                (true, None) => CheckoutAtStart::There,
+            let there = record.workspace().is_some_and(|w| w.is_dir());
+            let worker = match (self.session_deletion(&record), there) {
+                // Its folder may be moved aside already: its session goes when the deletion is over.
+                (
+                    Some(DeletionState::Deleting | DeletionState::Clearing | DeletionState::NotCleared { .. }),
+                    true | false,
+                )
+                | (Some(DeletionState::Failed { .. }), true) => CheckoutAtStart::InDeletion,
+                (Some(DeletionState::Failed { .. }) | None, false) => CheckoutAtStart::Gone,
+                (None, true) => CheckoutAtStart::There,
             };
             let key = record.key;
             match at_start(&record.placement, worker) {
@@ -574,12 +586,20 @@ impl Daemon {
         }
     }
 
-    /// Removes a session's record and draft.
+    /// Removes a session's record, draft, and previews.
     pub(super) fn forget(&self, key: SessionKey) -> Result<()> {
         let mut records = lock(&self.records.records);
-        lock(&self.state).delete_session(key)?;
+        let pages = {
+            let state = lock(&self.state);
+            let pages = state.session_preview_folders(key)?;
+            state.delete_session(key)?;
+            pages
+        };
         records.remove(&key);
         drop(records);
+        for folder in &pages {
+            self.preview_files.remove(folder);
+        }
         if let Some(draft) = self.drafts.of_session(key) {
             self.drop_draft(&draft.key)?;
         }
@@ -599,13 +619,17 @@ impl Daemon {
         self.entries_of(self.records.all())
     }
 
-    fn entries_of(&self, records: Vec<Record>) -> Vec<SessionEntry> {
+    /// The records' entries. What the list needs of every session is read once, so several are cheaper together.
+    pub(super) fn entries_of(&self, records: Vec<Record>) -> Vec<SessionEntry> {
         let live: BTreeMap<SessionKey, session::LiveInfo> = lock(&self.sessions)
             .iter()
             .map(|(key, handle)| (*key, handle.snapshot().info()))
             .collect();
         let current = self.current_tracker_items();
+        let works = self.session_works();
         let unread = self.unread_sessions();
+        let mut flags = self.shown_flags();
+        let previews = self.preview_marks();
         let drafts = self.drafts.all();
         let draft_of = |key: SessionKey| {
             drafts
@@ -630,12 +654,19 @@ impl Daemon {
                 let waiting = self.messages_waiting(recipient);
                 entry.messages_waiting = waiting.total;
                 entry.unread = unread.contains(&r.key);
+                entry.flag = flags.remove(&r.key);
+                entry.previews = previews.get(&r.key).copied();
                 match self.session_deletion(r) {
-                    Some(DeletionState::Deleting) => entry.state = session::ListedState::Deleting,
+                    Some(DeletionState::Deleting | DeletionState::Clearing) => {
+                        entry.state = session::ListedState::Deleting
+                    }
                     Some(DeletionState::Failed { message }) => {
                         entry.state = session::ListedState::DeleteFailed { message }
                     }
-                    Some(DeletionState::Clearing) | None => {}
+                    Some(DeletionState::NotCleared { message }) => {
+                        entry.state = session::ListedState::ClearFailed { message }
+                    }
+                    None => {}
                 }
                 match &mut entry.state {
                     session::ListedState::Live { live } => live.status = waiting.listed_status(live.status),
@@ -650,8 +681,20 @@ impl Daemon {
                     | session::ListedState::Failed { .. }
                     | session::ListedState::Stopped
                     | session::ListedState::Deleting
-                    | session::ListedState::DeleteFailed { .. } => {}
+                    | session::ListedState::DeleteFailed { .. }
+                    | session::ListedState::ClearFailed { .. } => {}
                 }
+                let status = entry.state.status();
+                let shown = |work: Option<&SessionWork>| work.and_then(|work| work.shown(status));
+                entry.stage = match entry.kind {
+                    session::SessionKind::Session => match works.get(&r.key) {
+                        Some(work) => shown(Some(work)),
+                        None => self.starting(r, &entry.state).then_some(ShownStage::Starting),
+                    },
+                    // An Epic's or a parent Task's own; another chat drives no work of its own.
+                    session::SessionKind::Chat if self.is_parent_chat(recipient) => shown(works.get(&r.key)),
+                    session::SessionKind::Thread | session::SessionKind::Chat => None,
+                };
                 Some(entry)
             })
             .collect()
@@ -850,7 +893,7 @@ impl Daemon {
             }
         };
         let draft = prompt.draft();
-        if draft.text.trim().is_empty() && draft.images.is_empty() {
+        if draft.text.is_blank() && draft.images.is_empty() {
             return Err(RouteError::WrongState {
                 state: "draft",
                 message: "the first prompt is empty".into(),
@@ -1062,7 +1105,7 @@ impl Daemon {
     /// Whether a model choice changes session `key` now: it's live, or its first run's launch still has a choice. A stopped
     /// session has nothing to change until it resumes.
     pub(super) fn takes_choice(&self, key: SessionKey) -> bool {
-        self.live_model_source(key).is_some()
+        self.live_handle(key).is_some()
             || self
                 .records
                 .get(key)
@@ -1082,7 +1125,7 @@ impl Daemon {
 
     /// Applies `choice` to session `key`, whose lock the caller holds: live, or a failed first run.
     async fn take_choice(&self, key: SessionKey, choice: &crate::pi::models::ModelChoice) -> Result<()> {
-        match self.live_model_source(key) {
+        match self.live_handle(key) {
             Some(handle) => {
                 let record = self.record(key)?;
                 self.apply_main(&record, &handle, choice)
@@ -1110,7 +1153,7 @@ impl Daemon {
             Some(model) => Some(
                 model
                     .resolve(async |pattern| {
-                        self.prepare_session(&record.models_workspace(), record.runtime)
+                        self.prepare_session(&record.lookup_workspace(), record.runtime)
                             .await?
                             .main_model(&self.agent_tokens, pattern)
                             .await
@@ -1135,7 +1178,7 @@ impl Daemon {
         match (&main.model, main.thinking) {
             (Some(_), Some(_)) => Ok(main),
             (Some(_) | None, Some(_) | None) => {
-                let list = self.list_models(&record.models_workspace(), record.runtime).await?;
+                let list = self.list_models(&record.lookup_workspace(), record.runtime).await?;
                 Ok(list.complete(main))
             }
         }
@@ -1415,7 +1458,7 @@ impl Daemon {
     }
 
     /// Deletes a session for good: its record, its draft, and pi's file. Not while pi runs or its steps do.
-    pub async fn delete_session(&self, key: SessionKey) -> Result<()> {
+    pub async fn delete_session(self: &Arc<Self>, key: SessionKey) -> Result<()> {
         let _held = self.records.lock_of(key).lock_owned().await;
         let record = self.record(key)?;
         let refuse = |state: &'static str| RouteError::WrongState {
@@ -1461,6 +1504,7 @@ impl Daemon {
         }
         self.forget(key)?;
         crate::log!("session {key}: deleted");
+        self.merge_queue_agents_gone();
         Ok(())
     }
 
@@ -1487,8 +1531,9 @@ impl Daemon {
     }
 
     /// Waits for the route lock of every session in `project`'s worker `name`, in key order: a step running there ends
-    /// first, and no step starts until the guards drop. A worker deletion holds them from before it stops the pis until
-    /// `archive_worker_sessions` has run, so no launch slips in between.
+    /// first, and no step starts until the guards drop. A worker deletion holds them while it stops the pis and moves the
+    /// folder aside, and again for `archive_worker_sessions` once its files are gone; in between, nothing launches in a
+    /// worker in deletion (`enter_worker`, the launch step).
     pub(super) async fn hold_worker_sessions(&self, project: &Path, name: &str) -> HeldSessions {
         let mut keys: Vec<SessionKey> = self.records.in_worker(project, name).iter().map(|r| r.key).collect();
         keys.sort_unstable();
@@ -1592,6 +1637,9 @@ impl Daemon {
             }
         }
         if let Some(at) = identity.message_at {
+            if let Some(file) = self.records.get(key).and_then(|r| r.placement.file().cloned()) {
+                self.search.changed(file);
+            }
             // It follows the conversation on screen: after `switch_session` to an older file, its newest message is
             // older, and that's the conversation's last activity now.
             let saved = self.update(key, |record| {
@@ -1630,6 +1678,8 @@ impl Daemon {
             (PiEnd::Stopped(StopReason::DaemonShutdown), _) => return,
             (_, Some(Lifecycle::Failed { .. } | Lifecycle::Stopped { .. }) | None) => return,
             (PiEnd::Stopped(StopReason::Restart), Some(Lifecycle::Live { .. })) => AfterEnd::Resume,
+            // Its launch step starts it again: the run goes on.
+            (PiEnd::Stopped(StopReason::Stalled), Some(Lifecycle::Creating { .. })) => return,
             // It ended with the daemon: interrupted, as the next start finds it.
             (PiEnd::Exited, Some(Lifecycle::Creating { .. })) if exits.shutting_down() => return,
             // A run in progress fails at its launch, whatever ended it.
@@ -1637,7 +1687,9 @@ impl Daemon {
                 PiEnd::Stopped(StopReason::Requested | StopReason::Restart) | PiEnd::Exited,
                 Some(Lifecycle::Creating { .. }),
             )
-            | (PiEnd::Stopped(StopReason::Requested), Some(Lifecycle::Live { .. })) => AfterEnd::Stop,
+            | (PiEnd::Stopped(StopReason::Requested | StopReason::Stalled), Some(Lifecycle::Live { .. })) => {
+                AfterEnd::Stop
+            }
             (PiEnd::Exited, Some(Lifecycle::Live { file })) => {
                 match exits.exited(key, file.clone(), std::time::Instant::now()) {
                     ExitFate::Stop => AfterEnd::Stop,
@@ -1829,13 +1881,26 @@ impl Daemon {
                 self.set_retry(record.key, None);
                 done.unwrap_or(Err(timed(WORKER_TIMEOUT)))
             }
-            Step::Launch => tokio::time::timeout(LAUNCH_TIMEOUT, self.launch_step(record))
-                .await
-                .unwrap_or(Err(timed(LAUNCH_TIMEOUT))),
-            Step::Prompt => tokio::time::timeout(PROMPT_TIMEOUT, self.prompt_step(record))
-                .await
-                .unwrap_or(Err(timed(PROMPT_TIMEOUT)))
-                .map(|()| Done::Step),
+            Step::Launch => {
+                // A model's lookup may come before pi.
+                let limit = LAUNCH_TIMEOUT + self.integrations.fnox_waits(2);
+                tokio::time::timeout(limit, self.launch_step(record))
+                    .await
+                    .unwrap_or(Err(timed(limit)))
+            }
+            Step::Prompt => {
+                let first = Self::running_step(record).is_some_and(|(_, first)| first);
+                if first {
+                    lock(&self.first_runs).insert(record.key);
+                }
+                let prompted = tokio::time::timeout(PROMPT_TIMEOUT, self.prompt_step(record))
+                    .await
+                    .unwrap_or(Err(timed(PROMPT_TIMEOUT)));
+                if prompted.is_err() {
+                    lock(&self.first_runs).remove(&record.key);
+                }
+                prompted.map(|()| Done::Step)
+            }
         }
     }
 
@@ -1864,7 +1929,11 @@ impl Daemon {
 
     /// The title from the draft, made in the project's source checkout in the session's runtime.
     async fn title_step(&self, record: &Record) -> std::result::Result<(), StepError> {
-        let prompt = self.drafts.of_session(record.key).map(|d| d.text).unwrap_or_default();
+        let prompt = self
+            .drafts
+            .of_session(record.key)
+            .map(|d| d.text.written())
+            .unwrap_or_default();
         // A prompt of images only has nothing to title: the title model takes text.
         let title = match prompt.trim().is_empty() {
             true => crate::pi::title::Title::named("Images"),
@@ -1949,34 +2018,23 @@ impl Daemon {
         let Some(Lifecycle::Creating { run, .. }) = record.placement.lifecycle() else {
             return Err(StepError::launch("the session isn't launching"));
         };
+        // Its deletion may have been accepted since the run began: the user ended it, so no one is told it failed. Before
+        // its folder is looked at: it may be moved aside already, and the deletion decides what becomes of the session.
+        match self.session_deletion(record) {
+            Some(DeletionState::Deleting | DeletionState::Clearing | DeletionState::NotCleared { .. }) => {
+                return Err(StepError::Stopped);
+            }
+            Some(DeletionState::Failed { .. }) | None => {}
+        }
         let workspace = match record.workspace() {
             Some(workspace) if workspace.is_dir() => workspace,
             Some(_) | None => return Ok(Done::CheckoutGone),
         };
-        // Its deletion may have been accepted since the run began: the user ended it, so no one is told it failed.
-        match self.session_deletion(record) {
-            Some(DeletionState::Deleting) => return Err(StepError::Stopped),
-            Some(DeletionState::Failed { .. } | DeletionState::Clearing) | None => {}
-        }
-        let handle = match self.session(record.key) {
-            Some(handle) => handle,
-            None => {
-                if let Some(file) = run.file()
-                    && let Some(live) = self.live_with_file(&file.to_string_lossy(), record.key)
-                {
-                    return Err(StepError::FileInUse { session: live.key });
-                }
-                // pi's session is named with the session's title on every launch, so a rename made while it was
-                // stopped holds.
-                match self
-                    .launch_in(&workspace, record.runtime, run, record.key, record.title.clone())
-                    .await
-                {
-                    Ok(handle) => handle,
-                    Err(e) => return Err(e.into()),
-                }
-            }
-        };
+        let handle = self
+            .integrations
+            .fnox_daemon
+            .read(|reading| self.start_pi(record, run, &workspace, reading))
+            .await?;
         // pi names its file in its first `get_state`, which the session task asks for at start.
         let deadline = tokio::time::Instant::now() + FILE_TIMEOUT;
         loop {
@@ -1994,6 +2052,53 @@ impl Daemon {
         }
     }
 
+    /// Launches the session unless its pi is there already, and waits until pi's process runs. One whose fnox doesn't
+    /// read its secrets in time is stopped, for the caller to try another way.
+    async fn start_pi(
+        self: &Arc<Self>,
+        record: &Record,
+        run: &Run,
+        workspace: &Path,
+        reading: Reading,
+    ) -> std::result::Result<Attempt<SessionHandle>, StepError> {
+        let handle = match self.session(record.key) {
+            Some(handle) => handle,
+            None => {
+                if let Some(file) = run.file()
+                    && let Some(live) = self.live_with_file(&file.to_string_lossy(), record.key)
+                {
+                    return Err(StepError::FileInUse { session: live.key });
+                }
+                // pi's session is named with the session's title on every launch, so a rename made while it was
+                // stopped holds.
+                let name = record.title.clone();
+                self.launch_in(workspace, record.runtime, run, record.key, name, reading)
+                    .await?
+            }
+        };
+        let ended = || Self::unless_stopped(&handle, StepError::launch("pi ended before it started"));
+        let Some(proxy) = &handle.proxy else {
+            return Ok(Attempt::Done(handle));
+        };
+        match tokio::time::timeout(reading.wait(), handle.pi_started()).await {
+            Ok(true) => Ok(Attempt::Done(handle)),
+            Ok(false) => Err(ended()),
+            Err(_) => {
+                let stall = proxy.stall();
+                handle.stop(StopReason::Stalled).await;
+                // Its task ends after telling the daemon, which then has no pi for this session.
+                handle.tx.closed().await;
+                match handle.snapshot().stopping {
+                    Some(StopReason::Stalled) => Ok(Attempt::Stalled(stall)),
+                    // The user, or the daemon's shutdown, ended it meanwhile; or it ended by itself.
+                    Some(StopReason::Requested | StopReason::DaemonShutdown | StopReason::Restart) | None => {
+                        Err(ended())
+                    }
+                }
+            }
+        }
+    }
+
     /// The draft as pi's first prompt, its images with it, through the session's prompt queue; pi's answer decides it.
     async fn prompt_step(&self, record: &Record) -> std::result::Result<(), StepError> {
         let draft = self.drafts.of_session(record.key);
@@ -2003,7 +2108,7 @@ impl Daemon {
                 .map_err(|e| StepError::Prompt { message: e.to_string() })?,
             None => Vec::new(),
         };
-        let text = draft.map(|d| d.text).unwrap_or_default();
+        let text = draft.map(|d| d.text.written()).unwrap_or_default();
         let handle = self.session(record.key).ok_or_else(|| StepError::Prompt {
             message: "pi isn't running".into(),
         })?;
@@ -2049,7 +2154,7 @@ impl Daemon {
     fn unless_stopped(handle: &SessionHandle, error: StepError) -> StepError {
         match handle.snapshot().stopping {
             Some(StopReason::Requested) => StepError::Stopped,
-            Some(StopReason::Restart | StopReason::DaemonShutdown) | None => error,
+            Some(StopReason::Restart | StopReason::DaemonShutdown | StopReason::Stalled) | None => error,
         }
     }
 
@@ -2100,7 +2205,7 @@ impl Daemon {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckoutAtStart {
     There,
-    /// Its worker is being deleted, or that failed and waits for the user.
+    /// Its worker is being deleted (its folder may be moved aside already), or that failed and waits for the user.
     InDeletion,
     Gone,
 }
@@ -2135,6 +2240,13 @@ fn at_start(placement: &Placement, checkout: CheckoutAtStart) -> Option<Placemen
 
 /// The route locks of a worker's sessions, held for a deletion (`hold_worker_sessions`).
 pub(super) struct HeldSessions(Vec<(SessionKey, tokio::sync::OwnedMutexGuard<()>)>);
+
+impl HeldSessions {
+    /// Whether session `key` is one of the worker's.
+    pub(super) fn has(&self, key: SessionKey) -> bool {
+        self.0.iter().any(|(held, _)| *held == key)
+    }
+}
 
 /// What a step that succeeded comes to.
 enum Done {
@@ -2315,9 +2427,9 @@ mod tests {
         assert!(matches!(
             parse(serde_json::json!({
                 "target": {"kind": "new_session", "project": "/p", "checkout": {"kind": "new_worker"}},
-                "text": "hi"
+                "text": [{"text": "hi"}]
             })),
-            CreateRequest::Direct { text, title: None, .. } if text == "hi"
+            CreateRequest::Direct { text, title: None, .. } if text.written() == "hi"
         ));
         assert!(serde_json::from_value::<CreateRequest>(serde_json::json!({"draft": "a/b"})).is_err());
     }

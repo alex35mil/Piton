@@ -9,8 +9,16 @@ struct SelectOption<Value: Hashable>: Identifiable {
     var description: String?
     /// An inherited value may be highlighted even though choosing it pins an explicit value.
     var highlighted: Bool?
+    /// A symbol in a color of its own, before its title.
+    var symbol: ColoredSymbol?
 
     var id: String { subtitle.map { "\(title)\n\($0)" } ?? title }
+}
+
+/// A system symbol in a color of its own: a flag, which its color tells from others.
+struct ColoredSymbol: Equatable {
+    let name: String
+    let color: Color
 }
 
 /// Where a select's options come from: given, or loaded when it opens (the progress line sweeps meanwhile, and a
@@ -68,9 +76,11 @@ struct WindowMenu: Identifiable {
     }
 }
 
-/// What a select's control shows: its value's text, or a spinner while nothing names the value yet.
+/// What a select's control shows: its value's text, its symbol alone where that says it (`name`: for the tooltip and VoiceOver), or a
+/// spinner while nothing names the value yet.
 enum SelectLabel: Equatable {
     case text(String)
+    case symbol(ColoredSymbol, name: String)
     case loading
 }
 
@@ -98,10 +108,6 @@ struct PitonSelect<Value: Hashable>: View {
     var open: () -> Void = {}
     /// A key's request to open it: each new value opens it.
     var opening: Int = 0
-    @State private var frame: CGRect = .zero
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(ActionHandler.self) private var actions
 
     init(
         selection: Binding<Value>, options: SelectOptions<Value>, label: SelectLabel, look: SelectLook,
@@ -131,8 +137,49 @@ struct PitonSelect<Value: Hashable>: View {
     }
 
     var body: some View {
-        trigger
-            .help(title ?? helpText)
+        SelectOpener(
+            selection: $selection, options: options, title: title, open: open, opening: opening
+        ) { isOpen, show in
+            explained(isOpen: isOpen, show: show)
+        }
+    }
+
+    /// With a tooltip for what its control doesn't say: what a symbol stands for, that it's loading, or a text that's cut off.
+    @ViewBuilder private func explained(isOpen: Bool, show: @escaping () -> Void) -> some View {
+        let trigger = trigger(isOpen: isOpen, show: show)
+        switch label {
+        case .symbol(_, let name): trigger.pitonTooltip(name, tap: .containerTaps)
+        case .text(let text): trigger.tooltipWhenCut(text, tap: .containerTaps)
+        case .loading: trigger.pitonTooltip(title ?? "Loading", tap: .containerTaps)
+        }
+    }
+
+    @ViewBuilder private func trigger(isOpen: Bool, show: @escaping () -> Void) -> some View {
+        let button = Button(action: show) { SelectTriggerLabel(label: label, icon: icon) }
+        switch look {
+        case .prompt(let role):
+            button.buttonStyle(PitonButton(prompt: .label, tone: role.map { .role($0) } ?? .neutral))
+        case .field: button.buttonStyle(SelectField(open: isOpen))
+        }
+    }
+}
+
+/// Opens a select's menu beside `content`, which draws what opens it from whether it's open and how to open it: `PitonSelect`'s
+/// control, or another whose keys open the select too.
+struct SelectOpener<Value: Hashable, Content: View>: View {
+    @Binding var selection: Value
+    let options: SelectOptions<Value>
+    var title: String?
+    var open: () -> Void = {}
+    /// A key's request to open it: each new value opens it.
+    var opening: Int = 0
+    @ViewBuilder let content: (_ isOpen: Bool, _ show: @escaping () -> Void) -> Content
+    @State private var frame: CGRect = .zero
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(ActionHandler.self) private var actions
+
+    var body: some View {
+        content(isShown, show)
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .global)
             } action: {
@@ -145,24 +192,7 @@ struct PitonSelect<Value: Hashable>: View {
             .onChange(of: opening) { if isEnabled { show() } }
     }
 
-    @ViewBuilder private var trigger: some View {
-        let button = Button(action: show) { SelectTriggerLabel(label: label, icon: icon) }
-        switch look {
-        case .prompt(let role):
-            button.buttonStyle(PitonButton(prompt: .label, tone: role.map { .role($0) } ?? .neutral))
-        case .field: button.buttonStyle(SelectField(open: isShown))
-        }
-    }
-
     @State private var shownID: UUID?
-
-    /// The tooltip's text, with no title: the label's, or that it's loading.
-    private var helpText: String {
-        switch label {
-        case .text(let text): text
-        case .loading: "Loading"
-        }
-    }
 
     private var isShown: Bool { shownID != nil && actions.menu?.id == shownID }
 
@@ -191,6 +221,7 @@ struct PitonSelect<Value: Hashable>: View {
         options.map { option in
             MenuEntry(
                 id: option.id, title: option.title, subtitle: option.subtitle, description: option.description,
+                systemImage: option.symbol?.name, symbolColor: option.symbol?.color,
                 chosen: option.highlighted ?? (option.value == selection), run: { selection = option.value })
         }
     }
@@ -262,6 +293,11 @@ struct SelectTriggerLabel: View {
             if let icon { icon.view(size: theme.typography.points(.footnote)).opacity(0.7) }
             switch label {
             case .text(let text): Text(text)
+            case .symbol(let symbol, let name):
+                // One width whatever the symbol, so selects under each other line up.
+                Image(systemName: symbol.name).foregroundStyle(symbol.color)
+                    .frame(width: theme.typography.points(.footnote) * 1.25)
+                    .accessibilityLabel(name)
             case .loading: PitonSpinner(.inline, tone: .muted, label: "Loading")
             }
             if fills { Spacer(minLength: 0) }

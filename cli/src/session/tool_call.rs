@@ -11,7 +11,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use super::tool_view::{Signoff, ToolView};
+use super::tool_view::{CallWords, Signoff, ToolView};
 
 /// Tool output preview bounds.
 const PREVIEW_LINES: usize = 40;
@@ -100,7 +100,8 @@ pub enum ToolKind {
         code: String,
         calls: Vec<NestedCall>,
     },
-    /// Any other tool: its most telling argument, else its arguments as JSON; none when it has no arguments.
+    /// Any other tool: what its result says it was about, else its most telling argument, else its arguments as JSON; none
+    /// when it has no arguments.
     Other {
         #[serde(skip_serializing_if = "Option::is_none")]
         input: Option<String>,
@@ -111,7 +112,7 @@ pub enum ToolKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NestedCall {
     pub name: String,
-    /// Its arguments as compact JSON, cut short by pi.
+    /// What it says it was about and what came of it, else its arguments as compact JSON, cut short by pi.
     pub args: String,
     pub status: NestedStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -170,7 +171,8 @@ impl ToolKind {
         }
     }
 
-    /// What a result (partial or final) adds: read's line count once it's done, codemode's calls with their views.
+    /// What a result (partial or final) adds: read's line count once it's done, codemode's calls with their views, and
+    /// what another tool's call was about, in its own words.
     pub fn with_result(&mut self, args: &Value, result: &Value, status: ToolStatus) {
         let details = result.get("details");
         match self {
@@ -190,7 +192,12 @@ impl ToolKind {
                     *calls = nested.iter().filter_map(|call| nested_call(call, views)).collect();
                 }
             }
-            ToolKind::Bash { .. } | ToolKind::Edit { .. } | ToolKind::Write { .. } | ToolKind::Other { .. } => {}
+            ToolKind::Other { input } => {
+                if let Some(about) = CallWords::of(details).and_then(CallWords::about) {
+                    *input = Some(about);
+                }
+            }
+            ToolKind::Bash { .. } | ToolKind::Edit { .. } | ToolKind::Write { .. } => {}
         }
     }
 }
@@ -198,7 +205,7 @@ impl ToolKind {
 /// A finished call's result in a few words, as an expanded tool block's row shows it after the call: `read`'s lines
 /// ("42 lines"), a failed `bash`'s exit code ("exit 2", from pi's "Command exited with code N", `docs/pi-findings.md`),
 /// an `edit`'s or a `write`'s lines added and removed ("+3 −1", from its arguments: a `write` counts its content as
-/// added). None for anything else.
+/// added). Another tool's is what it says came of it, when it says so.
 pub fn summary(name: &str, kind: &ToolKind, args: &Value, result: &Value) -> Option<String> {
     match kind {
         ToolKind::Read { lines: Some(lines), .. } => Some(match lines {
@@ -217,7 +224,8 @@ pub fn summary(name: &str, kind: &ToolKind, args: &Value, result: &Value) -> Opt
             let (added, removed) = change.counts();
             Some(format!("+{added} −{removed}"))
         }
-        ToolKind::Codemode { .. } | ToolKind::Other { .. } => None,
+        ToolKind::Other { .. } => CallWords::of(result.get("details"))?.outcome(),
+        ToolKind::Codemode { .. } => None,
     }
 }
 
@@ -261,11 +269,12 @@ fn read_lines(args: &Value, result: &Value) -> Option<usize> {
 /// A script's call from its `details.calls` entry, with the view its script carried for it in `views` (by the call's id).
 fn nested_call(call: &Value, views: Option<&Value>) -> Option<NestedCall> {
     let name = call.get("name").and_then(Value::as_str)?.to_string();
-    let view = call
+    let declared = call
         .get("id")
         .and_then(Value::as_str)
-        .and_then(|id| views.and_then(|views| views.get(id)))
-        .and_then(ToolView::declared);
+        .and_then(|id| views.and_then(|views| views.get(id)));
+    let view = declared.and_then(ToolView::declared);
+    let words = declared.and_then(CallWords::declared).and_then(CallWords::line);
     let error = call.get("error").and_then(Value::as_str);
     let (status, error) = match call.get("status").and_then(Value::as_str) {
         Some("running") => (NestedStatus::Running, error),
@@ -279,7 +288,7 @@ fn nested_call(call: &Value, views: Option<&Value>) -> Option<NestedCall> {
     };
     Some(NestedCall {
         name,
-        args: call.get("args").and_then(Value::as_str).unwrap_or_default().to_string(),
+        args: words.unwrap_or_else(|| call.get("args").and_then(Value::as_str).unwrap_or_default().to_string()),
         status,
         duration_ms: call
             .get("durationMs")
@@ -310,6 +319,8 @@ pub enum ToolAction {
     Called { server: String },
     /// A review, by its report's signoff: any call whose result declares a review view.
     Reviewed { signoff: Signoff },
+    /// A mockup shown to the user, by its title: any call whose result declares a preview view.
+    Showed { title: String },
     /// Any other tool, by its name.
     Used { tool: String },
 }
@@ -334,6 +345,7 @@ impl ToolAction {
     fn named(name: &str, view: Option<&ToolView>) -> ToolAction {
         match view {
             Some(ToolView::Review { signoff, .. }) => return ToolAction::Reviewed { signoff: *signoff },
+            Some(ToolView::Preview { title, .. }) => return ToolAction::Showed { title: title.clone() },
             None => {}
         }
         if let Some(rest) = name.strip_prefix("mcp__")
@@ -529,6 +541,36 @@ mod tests {
             [ToolAction::Used { tool: "review".into() }],
             "a review without its report yet"
         );
+    }
+
+    /// A tool that says in words what its call was about and what came of it: in place of its arguments, and as its summary;
+    /// a script's call has both in one line.
+    #[test]
+    fn a_call_in_words() {
+        let args = json!({"target": {"ref": "e12"}});
+        let words = json!({"type": "words", "about": "button \"Save\"", "outcome": "nothing changed"});
+        let mut kind = ToolKind::of("press_in_app", &args);
+        let result = json!({"content": [], "details": {"view": words}});
+        kind.with_result(&args, &result, ToolStatus::Done);
+        let about = Some("button \"Save\"".to_string());
+        assert_eq!(kind, ToolKind::Other { input: about });
+        assert_eq!(
+            summary("press_in_app", &kind, &args, &result).as_deref(),
+            Some("nothing changed")
+        );
+        assert_eq!(ToolView::of(result.get("details")), None, "not a view of its own");
+        let mut script = ToolKind::of("codemode", &json!({"code": "x"}));
+        let calls = ["c/1", "c/2"].map(|id| json!({"id": id, "name": "press_in_app", "args": "{}", "status": "ok"}));
+        script.with_result(
+            &json!({}),
+            &json!({"details": {"calls": calls, "views": {"c/1": words}}}),
+            ToolStatus::Done,
+        );
+        let ToolKind::Codemode { calls, .. } = script else {
+            panic!("codemode")
+        };
+        assert_eq!(calls[0].args, "button \"Save\" · nothing changed");
+        assert_eq!(calls[1].args, "{}");
     }
 
     #[test]

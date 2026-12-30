@@ -1,5 +1,5 @@
 //! Work relations in the state database (`crate::relations`): `tracker_items`, `workflow_entities`, `pull_requests`,
-//! `state_changes`, and `session_tracker_items`. Each operation runs in one transaction and answers with what's stored; rows decode into the
+//! `state_changes`, `session_tracker_items`, and `session_workflow_entities`. Each operation runs in one transaction and answers with what's stored; rows decode into the
 //! relations' types here, and a value this binary doesn't know is a typed encoding error.
 //!
 //! A workflow entity is one row for its whole life, from planned to started, through kind, branch, parent, and directory
@@ -13,12 +13,14 @@ use serde::{Deserialize, Serialize};
 use super::{StateError, db::State, sqlite};
 use crate::{
     relations::{
-        Change, ChildRecord, ChildView, FoundPart, ItemRead, Keeping, Kept, KeptItem, OwnerView, ParentKind,
-        ParentRecord, ParentView, Part, PartsRead, Phase, PhaseRead, PullRequestFacts, PullRequestView,
-        RecordedPullRequest, RelationError, RelationRefusal, Repository, SessionTrackerItem, Source, TrackerItem,
-        TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase, WorkRecord, WorkflowEntityFacts,
-        WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState,
-        WorkflowEntitySummary, WorkflowEntityView, WorkflowState, keep, workflow_entity::BranchRelation,
+        Change, ChildRecord, ChildView, Finish, FoundPart, ItemRead, Keeping, Kept, KeptItem, Lifecycle, LinkedRecord,
+        LocalWork, OwnerView, ParentKind, ParentRecord, ParentView, Part, PartsRead, Publication, PullRequestFacts,
+        PullRequestView, RecordedPullRequest, RelationError, RelationRefusal, Repository, Seen, SessionTrackerItem,
+        SessionWork, ShownStage, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase,
+        WorkRecord, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef,
+        WorkflowEntityShape, WorkflowEntityState, WorkflowEntitySummary, WorkflowEntityView, WorkflowState, keep,
+        stage::{Stage, StageEvent},
+        workflow_entity::BranchRelation,
     },
     session::{
         Draft, Record, SessionKey,
@@ -26,7 +28,7 @@ use crate::{
     },
 };
 
-type Result<T> = std::result::Result<T, RelationError>;
+pub(super) type Result<T> = std::result::Result<T, RelationError>;
 
 /// What a `state_changes` row is about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +45,17 @@ enum ChangeKind {
     PullState,
 }
 
+/// An entity whose Status the tracker doesn't have yet, or whose written one isn't checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusPublication {
+    /// The entity's row.
+    pub entity: i64,
+    pub item: TrackerItem,
+    /// Its Status, worked out now.
+    pub lifecycle: Lifecycle,
+    pub publication: Publication,
+}
+
 /// A pull request as the widgets' readers take it.
 fn recorded(pull: PullRequestView) -> RecordedPullRequest {
     RecordedPullRequest {
@@ -57,19 +70,21 @@ fn recorded(pull: PullRequestView) -> RecordedPullRequest {
 
 /// A `workflow_entities` row as stored.
 #[derive(Debug, Clone)]
-struct WorkflowEntityRow {
-    id: i64,
-    directory: Option<String>,
-    tracker_item: Option<String>,
-    title: Option<String>,
+pub(super) struct WorkflowEntityRow {
+    pub(super) id: i64,
+    pub(super) directory: Option<String>,
+    pub(super) tracker_item: Option<String>,
+    pub(super) title: Option<String>,
     parent: Option<i64>,
     shape: Option<String>,
     plan: Option<String>,
     workflow: Option<String>,
     revision: i64,
+    pub(super) stage: Option<String>,
 }
 
-const WORKFLOW_ENTITY_COLUMNS: &str = "id, directory, tracker_item, title, parent, shape, plan, workflow, revision";
+const WORKFLOW_ENTITY_COLUMNS: &str =
+    "id, directory, tracker_item, title, parent, shape, plan, workflow, revision, stage";
 
 impl WorkflowEntityRow {
     fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
@@ -83,13 +98,14 @@ impl WorkflowEntityRow {
             plan: row.get(6)?,
             workflow: row.get(7)?,
             revision: row.get(8)?,
+            stage: row.get(9)?,
         })
     }
 }
 
 /// The connection's operations for one transaction, with the database's path for errors.
-struct Tx<'a> {
-    tx: Transaction<'a>,
+pub(super) struct Tx<'a> {
+    pub(super) tx: Transaction<'a>,
     path: &'a Path,
 }
 
@@ -101,19 +117,19 @@ fn encoding(path: &Path, reason: String) -> StateError {
 }
 
 impl Tx<'_> {
-    fn sql(&self, e: rusqlite::Error) -> RelationError {
+    pub(super) fn sql(&self, e: rusqlite::Error) -> RelationError {
         sqlite(self.path, e).into()
     }
 
-    fn json<T: Serialize>(&self, value: &T) -> Result<String> {
+    pub(super) fn json<T: Serialize>(&self, value: &T) -> Result<String> {
         serde_json::to_string(value).map_err(|e| encoding(self.path, e.to_string()).into())
     }
 
-    fn decode<T: for<'de> Deserialize<'de>>(&self, what: &str, text: &str) -> Result<T> {
+    pub(super) fn decode<T: for<'de> Deserialize<'de>>(&self, what: &str, text: &str) -> Result<T> {
         serde_json::from_str(text).map_err(|e| encoding(self.path, format!("{what}: {e}")).into())
     }
 
-    fn tracker_item_id(&self, id: &str) -> Result<TrackerItemId> {
+    pub(super) fn tracker_item_id(&self, id: &str) -> Result<TrackerItemId> {
         TrackerItemId::parse(id).ok_or_else(|| encoding(self.path, format!("item ID {id:?}")).into())
     }
 
@@ -121,17 +137,28 @@ impl Tx<'_> {
         Repository::try_from(name).map_err(|reason| encoding(self.path, reason).into())
     }
 
-    fn commit(self) -> Result<()> {
+    pub(super) fn commit(self) -> Result<()> {
         self.tx.commit().map_err(|e| sqlite(self.path, e).into())
     }
 
     /// Saves an item's facts as last seen; a mention without a URL keeps the one known.
-    fn put_tracker_item(&self, item: &TrackerItem) -> Result<()> {
+    pub(super) fn put_tracker_item(&self, item: &TrackerItem) -> Result<()> {
         self.tx
             .execute(
                 "INSERT INTO tracker_items (id, reference, title, url) VALUES (?1, ?2, ?3, ?4) \
                  ON CONFLICT (id) DO UPDATE SET reference = ?2, title = ?3, url = COALESCE(?4, url)",
                 params![item.id.to_string(), item.reference, item.title, item.url],
+            )
+            .map_err(|e| self.sql(e))?;
+        Ok(())
+    }
+
+    /// The tracker shows no Status for `item` any more (it's off the board): an old one would say how far it is.
+    pub(super) fn forget_status(&self, item: &TrackerItemId) -> Result<()> {
+        self.tx
+            .execute(
+                "UPDATE tracker_items SET status = NULL WHERE id = ?1",
+                params![item.to_string()],
             )
             .map_err(|e| self.sql(e))?;
         Ok(())
@@ -148,19 +175,23 @@ impl Tx<'_> {
             .map_err(|e| self.sql(e))
     }
 
-    fn workflow_entity_by_id(&self, id: i64) -> Result<WorkflowEntityRow> {
+    pub(super) fn workflow_entity_by_id(&self, id: i64) -> Result<WorkflowEntityRow> {
         self.workflow_entity_where("id = ?1", params![id])?
             .ok_or_else(|| encoding(self.path, format!("entity {id} is missing")).into())
     }
 
-    fn workflow_entity_by_directory(&self, source: &Path, directory: &Path) -> Result<Option<WorkflowEntityRow>> {
+    pub(super) fn workflow_entity_by_directory(
+        &self,
+        source: &Path,
+        directory: &Path,
+    ) -> Result<Option<WorkflowEntityRow>> {
         self.workflow_entity_where(
             "source = ?1 AND directory = ?2",
             params![source.to_string_lossy(), directory.to_string_lossy()],
         )
     }
 
-    fn workflow_entity_by_tracker_item(
+    pub(super) fn workflow_entity_by_tracker_item(
         &self,
         source: &Path,
         item: &TrackerItemId,
@@ -171,12 +202,20 @@ impl Tx<'_> {
         )
     }
 
-    fn workflow_entity(&self, source: &Path, by: &WorkflowEntityRef) -> Result<WorkflowEntityRow> {
+    pub(super) fn workflow_entity(&self, source: &Path, by: &WorkflowEntityRef) -> Result<WorkflowEntityRow> {
         match by {
             WorkflowEntityRef::Directory { directory } => self.workflow_entity_by_directory(source, directory),
             WorkflowEntityRef::TrackerItem { item } => self.workflow_entity_by_tracker_item(source, item),
         }?
         .ok_or_else(|| RelationRefusal::UnknownWorkflowEntity.into())
+    }
+
+    /// The entity `session` works on.
+    pub(super) fn session_entity(&self, session: SessionKey) -> Result<Option<WorkflowEntityRow>> {
+        self.workflow_entity_where(
+            "id = (SELECT workflow_entity FROM session_workflow_entities WHERE session = ?1)",
+            params![session as i64],
+        )
     }
 
     fn shape(&self, row: &WorkflowEntityRow) -> Result<Option<WorkflowEntityShape>> {
@@ -223,9 +262,9 @@ impl Tx<'_> {
             .map_err(|e| self.sql(e))
     }
 
-    /// Keeps `new` in an item's `column` (`status`, `phase`) when [`keep`] says so, logging a change. Answers what it
+    /// Keeps `new` in an item's `column` (`status`) when [`keep`] says so, logging a change. Answers what it
     /// did: when a held read's hold ends, for a read then to decide, and the value it changed to.
-    fn keep_tracker_item<T>(
+    pub(super) fn keep_tracker_item<T>(
         &self,
         item: &TrackerItemId,
         column: &str,
@@ -321,8 +360,22 @@ impl Tx<'_> {
         };
         let held = match keep(kept.as_ref(), new) {
             Keeping::Changed(new) => {
+                let before = self.lifecycle(entity)?;
                 write(&new)?;
-                self.log(&subject, &change(new.value), new.source, new.at)?;
+                let change = change(new.value);
+                self.log(&subject, &change, new.source, new.at)?;
+                match change {
+                    // The merge itself, never its checks later: the work may have been reopened since.
+                    Change::PullState {
+                        state: PullState::Merged,
+                    } => self.pull_request_merged(entity, repository, number)?,
+                    Change::PullState {
+                        state: PullState::Open | PullState::Draft | PullState::Closed,
+                    }
+                    | Change::Checks { .. }
+                    | Change::Status { .. } => {}
+                }
+                self.followed(entity, before)?;
                 None
             }
             Keeping::Confirmed(new) => {
@@ -413,17 +466,21 @@ impl Tx<'_> {
                 self.tx
                     .execute(
                         "UPDATE workflow_entities SET directory = ?2, tracker_item = ?3, title = ?4, parent = ?5, shape = ?6, \
-                         workflow = ?7, revision = revision + 1 WHERE id = ?1",
-                        params![row.id, directory, item, title, parent, shape, workflow],
+                         workflow = ?7, stage = COALESCE(stage, ?8), revision = revision + 1 WHERE id = ?1",
+                        params![row.id, directory, item, title, parent, shape, workflow, self.json(&Stage::Planning)?],
                     )
                     .map_err(|e| self.sql(e))?;
+                // On another item (a Linear Task converted to an Epic on a new Project), which has no Status of it yet.
+                if row.stage.is_some() && row.tracker_item != item {
+                    self.put_publication(row.id, &Publication::owed())?;
+                }
                 Ok(row.id)
             }
             None => {
                 self.tx
                     .execute(
-                        "INSERT INTO workflow_entities (source, directory, tracker_item, title, parent, shape, workflow, revision) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
+                        "INSERT INTO workflow_entities (source, directory, tracker_item, title, parent, shape, workflow, stage, \
+                         revision) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
                         params![
                             source.to_string_lossy(),
                             directory,
@@ -431,7 +488,8 @@ impl Tx<'_> {
                             title,
                             parent,
                             shape,
-                            workflow
+                            workflow,
+                            self.json(&Stage::Planning)?
                         ],
                     )
                     .map_err(|e| self.sql(e))?;
@@ -463,6 +521,232 @@ impl Tx<'_> {
             )
             .map_err(|e| self.sql(e))?;
         Ok(())
+    }
+
+    /// `session` works on `entity` from now on.
+    fn work_on(&self, session: SessionKey, entity: i64) -> Result<()> {
+        self.tx
+            .execute(
+                "INSERT INTO session_workflow_entities (session, workflow_entity) VALUES (?1, ?2) \
+                 ON CONFLICT (session) DO UPDATE SET workflow_entity = ?2",
+                params![session as i64, entity],
+            )
+            .map_err(|e| self.sql(e))?;
+        Ok(())
+    }
+
+    /// Moves a started entity's stage by `event`. Answers whether it changed.
+    fn move_stage(&self, entity: i64, event: StageEvent) -> Result<bool> {
+        let stage: Option<String> = self
+            .tx
+            .query_row(
+                "SELECT stage FROM workflow_entities WHERE id = ?1",
+                params![entity],
+                |r| r.get(0),
+            )
+            .map_err(|e| self.sql(e))?;
+        let Some(stage) = stage else {
+            return Err(RelationRefusal::UnknownWorkflowEntity.into());
+        };
+        let before: Stage = self.decode("entity stage", &stage)?;
+        let after = before.clone().next(event).map_err(|_| RelationRefusal::Finished)?;
+        if after == before {
+            return Ok(false);
+        }
+        let status = self.lifecycle(entity)?;
+        self.tx
+            .execute(
+                "UPDATE workflow_entities SET stage = ?2 WHERE id = ?1",
+                params![entity, self.json(&after)?],
+            )
+            .map_err(|e| self.sql(e))?;
+        self.followed(entity, status)?;
+        Ok(true)
+    }
+
+    /// The Status worked out for an entity from its stage and its latest pull request; none until it starts.
+    pub(super) fn lifecycle(&self, entity: i64) -> Result<Option<Lifecycle>> {
+        let Some(stage) = self.workflow_entity_by_id(entity)?.stage else {
+            return Ok(None);
+        };
+        let stage: Stage = self.decode("entity stage", &stage)?;
+        // A pull request is recorded as it's opened: one whose state nobody reported yet is open.
+        let pull = self
+            .latest_pull_request(entity)?
+            .map(|pull| pull.state.map_or(PullState::Open, |kept| kept.value));
+        Ok(Some(stage.lifecycle(pull)))
+    }
+
+    /// Something the entity's Status is worked out from changed, and it was `before` until then: one that moved is owed to
+    /// the tracker, and its parent is to be told.
+    fn followed(&self, entity: i64, before: Option<Lifecycle>) -> Result<()> {
+        match (before, self.lifecycle(entity)?) {
+            (Some(before), Some(now)) if before != now => self.moved(entity, now, &Publication::owed()),
+            (Some(_) | None, Some(_) | None) => Ok(()),
+        }
+    }
+
+    fn moved(&self, entity: i64, now: Lifecycle, publication: &Publication) -> Result<()> {
+        self.tx
+            .execute(
+                "UPDATE workflow_entities SET moved_to = ?2 WHERE id = ?1",
+                params![entity, self.json(&now)?],
+            )
+            .map_err(|e| self.sql(e))?;
+        self.put_publication(entity, publication)
+    }
+
+    /// Keeps where an entity's Status stands with the tracker. A local one has no item, so it owes nothing.
+    fn put_publication(&self, entity: i64, publication: &Publication) -> Result<()> {
+        self.tx
+            .execute(
+                "UPDATE workflow_entities SET publication = ?2 WHERE id = ?1 AND tracker_item IS NOT NULL",
+                params![entity, self.json(publication)?],
+            )
+            .map_err(|e| self.sql(e))?;
+        Ok(())
+    }
+
+    fn publication(&self, entity: i64) -> Result<Publication> {
+        let kept: Option<String> = self
+            .tx
+            .query_row(
+                "SELECT publication FROM workflow_entities WHERE id = ?1",
+                params![entity],
+                |r| r.get(0),
+            )
+            .map_err(|e| self.sql(e))?;
+        kept.map_or(Ok(Publication::Settled), |kept| {
+            self.decode("entity publication", &kept)
+        })
+    }
+
+    /// An entity's pull request merged: one with the whole work (a whole Task's, a parent's umbrella branch's) ships it, whoever
+    /// merged it. A part doesn't: more may follow.
+    fn pull_request_merged(&self, entity: i64, repository: &Repository, number: u64) -> Result<()> {
+        let Some(latest) = self.latest_pull_request(entity)? else {
+            return Ok(());
+        };
+        let whole = latest.part.is_none() && latest.number == number && latest.repository == *repository;
+        if whole && self.workflow_entity_by_id(entity)?.stage.is_some() {
+            self.move_stage(entity, StageEvent::Shipped)?;
+        }
+        Ok(())
+    }
+
+    /// What the tracker's `status` for a started entity's item, read at `at`, means for it. Answers when a read decides,
+    /// when the last write is too young to judge.
+    fn tracker_said(&self, entity: i64, status: &TrackerItemStatus, at: u64) -> Result<Option<u64>> {
+        let Some(expected) = self.lifecycle(entity)? else {
+            return Ok(None);
+        };
+        let kept = self.publication(entity)?;
+        match kept.seen(status, expected, at) {
+            Seen::Wait { until } => Ok(Some(until)),
+            Seen::Publication(next) => {
+                if next != kept {
+                    self.put_publication(entity, &next)?;
+                }
+                Ok(None)
+            }
+            Seen::Finished(finish) => {
+                let event = match finish {
+                    Finish::Shipped => StageEvent::Shipped,
+                    Finish::Canceled => StageEvent::Canceled,
+                };
+                self.move_stage(entity, event)?;
+                // The tracker is where it came from.
+                self.put_publication(entity, &Publication::Settled)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// How far the work on `item` is in `source`: worked out from its entity's stage and latest pull request once it
+    /// started there, else the tracker's Status as last known.
+    pub(super) fn item_status(
+        &self,
+        entity: Option<&WorkflowEntityRow>,
+        item: &TrackerItemView,
+    ) -> Result<Option<TrackerItemStatus>> {
+        let started = match entity {
+            Some(row) => self.lifecycle(row.id)?,
+            None => None,
+        };
+        Ok(match started {
+            Some(lifecycle) => Some(TrackerItemStatus::Lifecycle { lifecycle }),
+            None => item.status.as_ref().map(|kept| kept.value.clone()),
+        })
+    }
+
+    /// `item`'s work, for a link to it; `entity` is its entity in the source, when it has one there.
+    pub(super) fn linked_item(
+        &self,
+        entity: Option<&WorkflowEntityRow>,
+        item: &TrackerItemView,
+    ) -> Result<LinkedRecord> {
+        let started = match entity {
+            Some(row) => self.shown_stopped(row)?,
+            None => None,
+        };
+        // The tracker's Status is only asked how work that never started here finished.
+        let on_tracker = || match &item.status.as_ref()?.value {
+            TrackerItemStatus::Lifecycle { lifecycle } => match lifecycle {
+                Lifecycle::Done => Some(ShownStage::Shipped),
+                Lifecycle::Canceled => Some(ShownStage::Canceled),
+                Lifecycle::Backlog | Lifecycle::Todo | Lifecycle::InProgress | Lifecycle::InReview => None,
+            },
+            TrackerItemStatus::Unmapped { .. } => None,
+        };
+        let id = &item.item.id;
+        Ok(LinkedRecord {
+            item: Some(id.clone()),
+            reference: item.item.reference.clone(),
+            title: item.item.title.clone(),
+            url: item.item.url.clone(),
+            sessions: self.sessions_on(entity.map(|row| row.id), Some(id))?,
+            stage: started.or_else(on_tracker),
+        })
+    }
+
+    /// A local Task's work, for a link to it.
+    pub(super) fn linked_local(&self, row: &WorkflowEntityRow) -> Result<LinkedRecord> {
+        Ok(LinkedRecord {
+            item: None,
+            reference: None,
+            title: row.title.clone().unwrap_or_default(),
+            url: None,
+            sessions: self.sessions_on(Some(row.id), None)?,
+            stage: self.shown_stopped(row)?,
+        })
+    }
+
+    /// The stage a started entity shows while no agent runs on it.
+    fn shown_stopped(&self, row: &WorkflowEntityRow) -> Result<Option<ShownStage>> {
+        let Some(stage) = &row.stage else { return Ok(None) };
+        let work = SessionWork {
+            stage: self.decode("entity stage", stage)?,
+            blocked: self.waits(row.id)?,
+        };
+        Ok(work.shown(None))
+    }
+
+    /// The sessions on `entity` now, and those whose current item is `item` and that have no entity yet, newest first.
+    fn sessions_on(&self, entity: Option<i64>, item: Option<&TrackerItemId>) -> Result<Vec<SessionKey>> {
+        let mut statement = self
+            .tx
+            .prepare(
+                "SELECT session FROM session_workflow_entities WHERE workflow_entity = ?1 \
+                 UNION SELECT session FROM session_tracker_items t WHERE tracker_item = ?2 \
+                 AND position = (SELECT MAX(position) FROM session_tracker_items WHERE session = t.session) \
+                 AND session NOT IN (SELECT session FROM session_workflow_entities) ORDER BY session DESC",
+            )
+            .map_err(|e| self.sql(e))?;
+        let sessions = statement
+            .query_map(params![entity, item.map(ToString::to_string)], |r| r.get::<_, i64>(0))
+            .and_then(Iterator::collect::<rusqlite::Result<Vec<i64>>>)
+            .map_err(|e| self.sql(e))?;
+        Ok(sessions.into_iter().map(|key| key as SessionKey).collect())
     }
 
     /// An entity's latest recorded pull request.
@@ -499,19 +783,19 @@ impl Tx<'_> {
         Ok(())
     }
 
-    fn tracker_item_view(&self, id: &str) -> Result<TrackerItemView> {
-        type ItemRow = (Option<String>, String, Option<String>, Option<String>, Option<String>);
+    pub(super) fn tracker_item_view(&self, id: &str) -> Result<TrackerItemView> {
+        type ItemRow = (Option<String>, String, Option<String>, Option<String>);
         let row: Option<ItemRow> = self
             .tx
             .query_row(
-                "SELECT reference, title, url, status, phase FROM tracker_items WHERE id = ?1",
+                "SELECT reference, title, url, status FROM tracker_items WHERE id = ?1",
                 params![id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
             .map_err(|e| self.sql(e))?;
         let item_id = self.tracker_item_id(id)?;
-        let Some((reference, title, url, status, phase)) = row else {
+        let Some((reference, title, url, status)) = row else {
             return Err(RelationRefusal::UnknownTrackerItem { item: item_id }.into());
         };
         Ok(TrackerItemView {
@@ -522,11 +806,10 @@ impl Tx<'_> {
                 url,
             },
             status: status.map(|s| self.decode("item status", &s)).transpose()?,
-            phase: phase.map(|p| self.decode("item phase", &p)).transpose()?,
         })
     }
 
-    fn pull_request_views(&self, entity: i64) -> Result<Vec<PullRequestView>> {
+    pub(super) fn pull_request_views(&self, entity: i64) -> Result<Vec<PullRequestView>> {
         let mut statement = self
             .tx
             .prepare(
@@ -673,7 +956,7 @@ impl Tx<'_> {
 }
 
 impl State {
-    fn transaction(&self) -> std::result::Result<Tx<'_>, StateError> {
+    pub(super) fn transaction(&self) -> std::result::Result<Tx<'_>, StateError> {
         let tx = self
             .conn()
             .unchecked_transaction()
@@ -703,9 +986,90 @@ impl State {
         if let WorkflowEntityOwner::Tracked { item } = &facts.owner {
             tx.take_up(session, &item.id, at)?;
         }
+        tx.work_on(session, id)?;
         let view = tx.view(&tx.workflow_entity_by_id(id)?)?;
         tx.commit()?;
         Ok(view)
+    }
+
+    /// Moves the stage of the entity at `directory` in `source` by `event`.
+    pub fn move_stage(&self, source: &Path, directory: &Path, event: StageEvent) -> Result<WorkflowEntityView> {
+        let tx = self.transaction()?;
+        let row = tx
+            .workflow_entity_by_directory(source, directory)?
+            .ok_or(RelationRefusal::UnknownWorkflowEntity)?;
+        tx.move_stage(row.id, event)?;
+        let view = tx.view(&row)?;
+        tx.commit()?;
+        Ok(view)
+    }
+
+    /// Moves the stage of the entity `session` works on by `event`. Answers whether it changed; a session that works on
+    /// none changes nothing.
+    pub fn move_session_stage(&self, session: SessionKey, event: StageEvent) -> Result<bool> {
+        let tx = self.transaction()?;
+        let Some(row) = tx.session_entity(session)? else {
+            return Ok(false);
+        };
+        let changed = tx.move_stage(row.id, event)?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// The stage of the entity `session` works on, with the entity's branch contract.
+    pub fn session_stage(&self, session: SessionKey) -> Result<Option<(Stage, WorkflowEntityShape)>> {
+        let tx = self.transaction()?;
+        let Some(row) = tx.session_entity(session)? else {
+            return Ok(None);
+        };
+        match (&row.stage, tx.shape(&row)?) {
+            (Some(stage), Some(shape)) => Ok(Some((tx.decode("entity stage", stage)?, shape))),
+            (None, _) | (_, None) => Err(encoding(
+                self.path(),
+                format!("entity {} has a session but isn't started", row.id),
+            )
+            .into()),
+        }
+    }
+
+    /// The local Task `session` works on, for its Work widget; none when its entity has a tracker item, or it has none.
+    pub fn session_local_work(&self, source: &Path, session: SessionKey) -> Result<Option<LocalWork>> {
+        let tx = self.transaction()?;
+        let Some(row) = tx.session_entity(session)? else {
+            return Ok(None);
+        };
+        let blocked_by = tx.blocked_by(source, &row)?;
+        let Some(title) = row.title else { return Ok(None) };
+        let pull_requests = tx.pull_request_views(row.id)?.into_iter().map(recorded).collect();
+        Ok(Some(LocalWork {
+            title,
+            work: WorkRecord {
+                blocked_by,
+                pull_requests,
+                ..WorkRecord::default()
+            },
+        }))
+    }
+
+    /// The stage of the entity each session works on, for the session list.
+    pub fn session_stages(&self) -> Result<std::collections::BTreeMap<SessionKey, Stage>> {
+        let tx = self.transaction()?;
+        let rows: Vec<(i64, String)> = {
+            let mut statement = tx
+                .tx
+                .prepare(
+                    "SELECT s.session, e.stage FROM session_workflow_entities s \
+                     JOIN workflow_entities e ON e.id = s.workflow_entity WHERE e.stage IS NOT NULL",
+                )
+                .map_err(|e| tx.sql(e))?;
+            statement
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .and_then(Iterator::collect)
+                .map_err(|e| tx.sql(e))?
+        };
+        rows.into_iter()
+            .map(|(session, stage)| Ok((session as SessionKey, tx.decode("entity stage", &stage)?)))
+            .collect()
     }
 
     /// Updates a recorded entity's facts in place (found by item, else by directory): its branch, its kind, its parent,
@@ -804,6 +1168,7 @@ impl State {
         let row = tx
             .workflow_entity_by_directory(source, directory)?
             .ok_or(RelationRefusal::UnknownWorkflowEntity)?;
+        let before = tx.lifecycle(row.id)?;
         let removed = tx
             .tx
             .execute(
@@ -818,6 +1183,7 @@ impl State {
             }
             .into());
         }
+        tx.followed(row.id, before)?;
         let view = tx.view(&row)?;
         tx.commit()?;
         Ok(view)
@@ -949,6 +1315,7 @@ impl State {
         let row = tx
             .workflow_entity_by_directory(source, directory)?
             .ok_or(RelationRefusal::UnknownWorkflowEntity)?;
+        let before = tx.lifecycle(row.id)?;
         let owner: Option<i64> = tx
             .tx
             .query_row(
@@ -1009,31 +1376,106 @@ impl State {
                     .map_err(|e| tx.sql(e))?;
             }
         }
+        tx.followed(row.id, before)?;
         let view = tx.view(&row)?;
         tx.commit()?;
         Ok(view)
     }
 
-    /// Keeps an item's Status, logged when it changed. With the Status it changed to, when it did.
-    pub fn set_tracker_item_status(
-        &self,
-        item: &TrackerItemId,
-        status: Kept<TrackerItemStatus>,
-    ) -> Result<(TrackerItemView, Option<TrackerItemStatus>)> {
+    /// A new entity started at `directory` in `source`: its Status is owed to the tracker. One restored from the tracker, or
+    /// already recorded, isn't: the tracker has it.
+    pub fn owe_status(&self, source: &Path, directory: &Path) -> Result<()> {
         let tx = self.transaction()?;
-        let kept = tx.keep_tracker_item(item, "status", status, |status| Change::Status { status })?;
-        let view = tx.tracker_item_view(&item.to_string())?;
-        tx.commit()?;
-        Ok((view, kept.changed()))
+        let row = tx
+            .workflow_entity_by_directory(source, directory)?
+            .ok_or(RelationRefusal::UnknownWorkflowEntity)?;
+        if let Some(now) = tx.lifecycle(row.id)? {
+            tx.moved(row.id, now, &Publication::owed())?;
+        }
+        tx.commit()
     }
 
-    /// Keeps an item's Phase (none: it shows none), logged when it changed.
-    pub fn set_tracker_item_phase(&self, item: &TrackerItemId, phase: Kept<Option<Phase>>) -> Result<TrackerItemView> {
+    /// The Statuses that moved in `source` and nobody was told of, each once: telling them is the caller's from here.
+    pub fn take_moved_statuses(&self, source: &Path) -> Result<Vec<(TrackerItemId, Lifecycle)>> {
         let tx = self.transaction()?;
-        let _: KeptItem<_> = tx.keep_tracker_item(item, "phase", phase, |phase| Change::Phase { phase })?;
-        let view = tx.tracker_item_view(&item.to_string())?;
+        let rows: Vec<(String, String)> = {
+            let mut statement = tx
+                .tx
+                .prepare(
+                    "SELECT tracker_item, moved_to FROM workflow_entities \
+                     WHERE source = ?1 AND moved_to IS NOT NULL AND tracker_item IS NOT NULL ORDER BY id",
+                )
+                .map_err(|e| tx.sql(e))?;
+            statement
+                .query_map(params![source.to_string_lossy()], |r| Ok((r.get(0)?, r.get(1)?)))
+                .and_then(Iterator::collect)
+                .map_err(|e| tx.sql(e))?
+        };
+        let moved = rows
+            .iter()
+            .map(|(item, to)| Ok((tx.tracker_item_id(item)?, tx.decode("moved Status", to)?)))
+            .collect::<Result<Vec<_>>>()?;
+        tx.tx
+            .execute(
+                "UPDATE workflow_entities SET moved_to = NULL WHERE source = ?1 AND moved_to IS NOT NULL",
+                params![source.to_string_lossy()],
+            )
+            .map_err(|e| tx.sql(e))?;
         tx.commit()?;
-        Ok(view)
+        Ok(moved)
+    }
+
+    /// The started entities in `source` whose Status isn't settled with the tracker.
+    pub fn status_publications(&self, source: &Path) -> Result<Vec<StatusPublication>> {
+        let tx = self.transaction()?;
+        let rows: Vec<(i64, String, String)> = {
+            let mut statement = tx
+                .tx
+                .prepare(
+                    "SELECT id, tracker_item, publication FROM workflow_entities WHERE source = ?1 \
+                     AND tracker_item IS NOT NULL AND json_extract(publication, '$.kind') != 'settled' ORDER BY id",
+                )
+                .map_err(|e| tx.sql(e))?;
+            statement
+                .query_map(params![source.to_string_lossy()], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .and_then(Iterator::collect)
+                .map_err(|e| tx.sql(e))?
+        };
+        let mut publications = Vec::new();
+        for (entity, item, publication) in rows {
+            if let Some(lifecycle) = tx.lifecycle(entity)? {
+                publications.push(StatusPublication {
+                    entity,
+                    item: tx.tracker_item_view(&item)?.item,
+                    lifecycle,
+                    publication: tx.decode("entity publication", &publication)?,
+                });
+            }
+        }
+        Ok(publications)
+    }
+
+    /// What became of writing `sent` for `entity`. When its Status moved meanwhile, the newer one is still owed.
+    /// A written one is kept as the item's last-known Status.
+    pub fn status_sent(&self, entity: i64, sent: Lifecycle, publication: &Publication) -> Result<()> {
+        let tx = self.transaction()?;
+        let item = tx.workflow_entity_by_id(entity)?.tracker_item;
+        if let (Publication::Published { at, .. }, Some(item)) = (publication, item) {
+            let status = Kept {
+                value: TrackerItemStatus::Lifecycle { lifecycle: sent },
+                source: Source::Read,
+                at: *at,
+            };
+            tx.keep_tracker_item(&tx.tracker_item_id(&item)?, "status", status, |status| Change::Status {
+                status,
+            })?;
+        }
+        if tx.lifecycle(entity)? == Some(sent) {
+            tx.put_publication(entity, publication)?;
+        }
+        tx.commit()
     }
 
     /// Keeps a pull request's state, logged when it changed.
@@ -1055,15 +1497,16 @@ impl State {
         Ok(view)
     }
 
-    /// What a live read of the tracker found about `item` at `at`: its facts as last seen (the read's URL), its Status
-    /// when the tracker has one, and its Phase when it was read. Kept as `Source::Read`, logged when it changed. Answers
+    /// What a live read of the tracker found about `item` at `at`: its facts as last seen (the read's URL), and its Status
+    /// when the tracker has one. Kept as `Source::Read`, logged when it changed. Answers
     /// when the latest hold it met ends (a tool's report it differed from, too young to correct), for a read then, and
-    /// the Status it changed to, when it did.
+    /// the Status it changed to, when it did and its work didn't start in `source`: started work's is worked out from its
+    /// stage, which the read may finish ([`Tx::tracker_said`]).
     pub fn read_tracker_item(
         &self,
+        source: &Path,
         item: &TrackerItem,
         status: Option<TrackerItemStatus>,
-        phase: PhaseRead,
         at: u64,
     ) -> Result<ItemRead> {
         let tx = self.transaction()?;
@@ -1075,21 +1518,20 @@ impl State {
         };
         let mut read = ItemRead::default();
         if let Some(status) = status {
-            let kept = tx.keep_tracker_item(&item.id, "status", kept(status), |status| Change::Status { status })?;
+            let started = match tx.workflow_entity_by_tracker_item(source, &item.id)? {
+                Some(row) if row.stage.is_some() => Some(row.id),
+                Some(_) | None => None,
+            };
+            let kept = tx.keep_tracker_item(&item.id, "status", kept(status.clone()), |status| Change::Status {
+                status,
+            })?;
             read.held = read.held.max(kept.held());
-            read.status = kept.changed();
-        }
-        match phase {
-            PhaseRead::Read(phase) => {
-                let new = Kept {
-                    value: phase,
-                    source: Source::Read,
-                    at,
-                };
-                let kept = tx.keep_tracker_item(&item.id, "phase", new, |phase| Change::Phase { phase })?;
-                read.held = read.held.max(kept.held());
+            match started {
+                Some(entity) => read.held = read.held.max(tx.tracker_said(entity, &status, at)?),
+                None => read.status = kept.changed(),
             }
-            PhaseRead::Unread => {}
+        } else {
+            tx.forget_status(&item.id)?;
         }
         tx.commit()?;
         Ok(read)
@@ -1129,6 +1571,7 @@ impl State {
                     continue;
                 }
                 None => {
+                    let before = tx.lifecycle(row.id)?;
                     let last: Option<i64> = tx
                         .tx
                         .query_row(
@@ -1140,7 +1583,7 @@ impl State {
                     tx.tx
                         .execute(
                             "INSERT INTO pull_requests (repository, number, workflow_entity, url, head, target, part, part_title, \
-                             recorded_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                             recorded_at, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                             params![
                                 part.repository.as_str(),
                                 part.number as i64,
@@ -1150,10 +1593,25 @@ impl State {
                                 part.target,
                                 last.unwrap_or(0) + 1,
                                 part.title,
-                                at as i64
+                                at as i64,
+                                tx.json(&Kept {
+                                    value: part.state,
+                                    source: Source::Read,
+                                    at,
+                                })?
                             ],
                         )
                         .map_err(|e| tx.sql(e))?;
+                    tx.log(
+                        &Subject::PullRequest {
+                            repository: part.repository.clone(),
+                            number: part.number,
+                        },
+                        &Change::PullState { state: part.state },
+                        Source::Read,
+                        at,
+                    )?;
+                    tx.followed(row.id, before)?;
                 }
             }
             let kept = |value| Kept {
@@ -1253,7 +1711,17 @@ impl State {
         Ok(Some((item, kind)))
     }
 
-    /// An item with its kept Status and Phase; none when the relations never saw it.
+    /// How far the work on `item` is in `source` ([`ChildRecord::status`]); none when nothing says.
+    pub fn item_status(&self, source: &Path, item: &TrackerItemId) -> Result<Option<TrackerItemStatus>> {
+        let Some(view) = self.tracker_item(item)? else {
+            return Ok(None);
+        };
+        let tx = self.transaction()?;
+        let entity = tx.workflow_entity_by_tracker_item(source, item)?;
+        tx.item_status(entity.as_ref(), &view)
+    }
+
+    /// An item with its kept Status; none when the relations never saw it.
     pub fn tracker_item(&self, item: &TrackerItemId) -> Result<Option<TrackerItemView>> {
         let tx = self.transaction()?;
         match tx.tracker_item_view(&item.to_string()) {
@@ -1369,17 +1837,28 @@ impl State {
             return Ok(None);
         };
         let pull_requests = tx.pull_request_views(row.id)?.into_iter().map(recorded).collect();
+        let status = tx.item_status(Some(&row), &tx.tracker_item_view(&item.to_string())?)?;
         let mut children = Vec::new();
         for child in tx.children(row.id)? {
             let Some(item) = child.tracker_item.as_deref() else {
                 continue;
             };
+            let item = tx.tracker_item_view(item)?;
             children.push(ChildRecord {
-                item: tx.tracker_item_view(item)?,
+                link: tx.linked_item(Some(&child), &item)?,
+                status: tx.item_status(Some(&child), &item)?,
+                item,
                 pull_request: tx.latest_pull_request(child.id)?,
             });
         }
+        let unpublished = match tx.publication(row.id)? {
+            Publication::Owed { problem, .. } => problem,
+            Publication::Settled | Publication::Published { .. } => None,
+        };
         Ok(Some(WorkRecord {
+            status,
+            unpublished,
+            blocked_by: tx.blocked_by(source, &row)?,
             plan: row.plan,
             pull_requests,
             children,
@@ -1403,7 +1882,10 @@ impl State {
         ids.iter()
             .map(|id| {
                 let item = tx.tracker_item_view(id)?;
-                let pull_requests = match tx.workflow_entity_by_tracker_item(source, &item.item.id)? {
+                let entity = tx.workflow_entity_by_tracker_item(source, &item.item.id)?;
+                let status = tx.item_status(entity.as_ref(), &item)?;
+                let link = tx.linked_item(entity.as_ref(), &item)?;
+                let pull_requests = match entity {
                     Some(row) => tx.pull_request_views(row.id)?.into_iter().map(recorded).collect(),
                     None => Vec::new(),
                 };
@@ -1429,6 +1911,8 @@ impl State {
                 };
                 Ok(SessionTrackerItem {
                     item,
+                    link,
+                    status,
                     pull_requests,
                     changed_at,
                 })
@@ -1516,13 +2000,14 @@ impl State {
                 .filter_map(|child| child.tracker_item.as_deref())
                 .map(|child| tx.tracker_item_id(child))
                 .collect::<Result<Vec<_>>>()?;
+            let status = tx.item_status(Some(&row), &view)?;
             parents.push(ParentRecord {
                 item: view.item.id,
                 reference: view.item.reference,
                 title: view.item.title,
                 kind,
                 children,
-                status: view.status.map(|kept| kept.value),
+                status,
             });
         }
         Ok(parents)
@@ -1581,20 +2066,20 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::relations::{
         INTENT_HOLDS_MS, Lifecycle, WorkflowEntityKind,
         workflow_entity::{Branch, BranchRelation, ParentBranches},
     };
 
-    const SOURCE: &str = "/p/app";
+    pub(in crate::state) const SOURCE: &str = "/p/app";
 
-    fn open(dir: &tempfile::TempDir) -> State {
+    pub(in crate::state) fn open(dir: &tempfile::TempDir) -> State {
         State::open(&dir.path().join("piton.db")).unwrap()
     }
 
-    fn id(n: u64) -> TrackerItemId {
+    pub(in crate::state) fn id(n: u64) -> TrackerItemId {
         TrackerItemId::GitHub {
             owner: "o".into(),
             repo: "r".into(),
@@ -1602,7 +2087,7 @@ mod tests {
         }
     }
 
-    fn item(n: u64) -> TrackerItem {
+    pub(in crate::state) fn item(n: u64) -> TrackerItem {
         TrackerItem {
             id: id(n),
             reference: Some(format!("#{n}")),
@@ -1647,7 +2132,7 @@ mod tests {
         WorkflowEntityFacts { revision, ..facts }
     }
 
-    fn task(n: u64, parent: Option<u64>) -> WorkflowEntityFacts {
+    pub(in crate::state) fn task(n: u64, parent: Option<u64>) -> WorkflowEntityFacts {
         let start = parent.map_or("main".to_string(), |p| format!("{p}-e"));
         WorkflowEntityFacts {
             directory: match parent {
@@ -1669,7 +2154,7 @@ mod tests {
         }
     }
 
-    fn pull(n: u64, part: Option<&str>) -> PullRequestFacts {
+    pub(in crate::state) fn pull(n: u64, part: Option<&str>) -> PullRequestFacts {
         PullRequestFacts {
             repository: Repository::try_from("O/R".to_string()).unwrap(),
             number: n,
@@ -1835,17 +2320,6 @@ mod tests {
         assert_eq!(
             refusal(state.record_pull_request(source, Path::new("tasks/nope"), &pull(3, None), 1)),
             RelationRefusal::UnknownWorkflowEntity
-        );
-        let status = Kept {
-            value: TrackerItemStatus::Lifecycle {
-                lifecycle: Lifecycle::Done,
-            },
-            source: Source::Read,
-            at: 1,
-        };
-        assert_eq!(
-            refusal(state.set_tracker_item_status(&id(99), status)),
-            RelationRefusal::UnknownTrackerItem { item: id(99) }
         );
         // Another source sees none of it.
         assert_eq!(
@@ -2304,83 +2778,7 @@ mod tests {
         let state = open(&dir);
         let source = Path::new(SOURCE);
         state.start_workflow_entity(source, &task(30, None), 4, 1).unwrap();
-        let status = |lifecycle, source, at| Kept {
-            value: TrackerItemStatus::Lifecycle { lifecycle },
-            source,
-            at,
-        };
         let intent = Source::Intent { session: 4 };
-        let (_, first) = state
-            .set_tracker_item_status(&id(30), status(Lifecycle::InReview, intent, 10))
-            .unwrap();
-        assert!(first.is_some(), "the first Status is a change");
-        let (_, again) = state
-            .set_tracker_item_status(&id(30), status(Lifecycle::InReview, intent, 11))
-            .unwrap();
-        assert_eq!(again, None, "the same intent changes nothing");
-        let (confirmed, read) = state
-            .set_tracker_item_status(&id(30), status(Lifecycle::InReview, Source::Read, 12))
-            .unwrap();
-        assert_eq!(read, None, "a read that confirms it changes nothing");
-        assert_eq!(confirmed.status, Some(status(Lifecycle::InReview, Source::Read, 12)));
-        // A read that differs, before the hold has passed for the intent: but the read at 12 confirmed it, so what's kept
-        // is a read and a new one replaces it at once.
-        let (corrected, changed) = state
-            .set_tracker_item_status(
-                &id(30),
-                Kept {
-                    value: TrackerItemStatus::Unmapped { name: "QA".into() },
-                    source: Source::Read,
-                    at: 13,
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            corrected.status.map(|k| k.value),
-            Some(TrackerItemStatus::Unmapped { name: "QA".into() })
-        );
-        assert_eq!(
-            changed,
-            Some(TrackerItemStatus::Unmapped { name: "QA".into() }),
-            "a change says what it changed to"
-        );
-        let phase = |phase, at| Kept {
-            value: phase,
-            source: intent,
-            at,
-        };
-        state
-            .set_tracker_item_phase(&id(30), phase(Some(Phase::SelfReview), 14))
-            .unwrap();
-        let view = state.set_tracker_item_phase(&id(30), phase(None, 15)).unwrap();
-        assert_eq!(view.phase, Some(phase(None, 15)));
-        assert_eq!(
-            state.changes(&Subject::TrackerItem { id: id(30) }),
-            [
-                (
-                    Change::Status {
-                        status: TrackerItemStatus::Lifecycle {
-                            lifecycle: Lifecycle::InReview
-                        }
-                    },
-                    intent
-                ),
-                (
-                    Change::Status {
-                        status: TrackerItemStatus::Unmapped { name: "QA".into() }
-                    },
-                    Source::Read
-                ),
-                (
-                    Change::Phase {
-                        phase: Some(Phase::SelfReview)
-                    },
-                    intent
-                ),
-                (Change::Phase { phase: None }, intent),
-            ]
-        );
-
         state
             .record_pull_request(source, Path::new("tasks/30-t"), &pull(5, None), 1)
             .unwrap();
@@ -2490,7 +2888,7 @@ mod tests {
         };
         let draft = |target| Draft {
             key: crate::session::DraftKey::parse("d1").unwrap(),
-            text: "/task #1 Task".into(),
+            text: crate::session::message_text::MessageText::plain("/task #1 Task"),
             images: Vec::new(),
             target,
             updated_at: 5,
@@ -2718,17 +3116,11 @@ mod tests {
             )
             .unwrap();
         state.start_workflow_entity(source, &task(2, None), 7, 30).unwrap();
+        let in_progress = TrackerItemStatus::Lifecycle {
+            lifecycle: Lifecycle::InProgress,
+        };
         state
-            .set_tracker_item_status(
-                &id(2),
-                Kept {
-                    value: TrackerItemStatus::Lifecycle {
-                        lifecycle: Lifecycle::InProgress,
-                    },
-                    source: intent,
-                    at: 31,
-                },
-            )
+            .read_tracker_item(source, &item(2), Some(in_progress), 31)
             .unwrap();
         // #2's PR was recorded with no state ever logged: its Status change is the time.
         state
@@ -2807,8 +3199,282 @@ mod tests {
         assert!(state.parents(Path::new("/p/other")).unwrap().is_empty());
     }
 
-    /// A live read keeps what it found as `Source::Read`: a changed Status and Phase replace the kept ones and are
-    /// logged; an unread Phase keeps what's kept; a PR's state and checks are kept for recorded PRs only.
+    /// A new entity starts in Planning, its session works on it, and its stage moves by events, through later writes of
+    /// its facts. A local Task's session finds it too, and a session's newest entity is the one it works on.
+    #[test]
+    fn a_session_follows_its_entity_s_stage() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let source = Path::new(SOURCE);
+        let local = WorkflowEntityFacts {
+            owner: WorkflowEntityOwner::Local { title: "Local".into() },
+            directory: "tasks/local".into(),
+            ..task(40, None)
+        };
+        state.start_workflow_entity(source, &local, 1, 100).unwrap();
+        assert_eq!(state.session_stages().unwrap(), [(1, Stage::Planning)].into());
+        state
+            .move_stage(source, Path::new("tasks/local"), StageEvent::Implementing)
+            .unwrap();
+        let again = WorkflowEntityFacts {
+            revision: Some(1),
+            ..local
+        };
+        state.start_workflow_entity(source, &again, 2, 200).unwrap();
+        state
+            .record_pull_request(source, Path::new("tasks/local"), &pull(8, None), 210)
+            .unwrap();
+        let local = state.session_local_work(Path::new(SOURCE), 2).unwrap().unwrap();
+        assert_eq!((local.title.as_str(), local.work.pull_requests[0].number), ("Local", 8));
+        assert_eq!(
+            state.session_stages().unwrap(),
+            [(1, Stage::Implementing), (2, Stage::Implementing)].into(),
+            "resumed in another session: the stage stays"
+        );
+
+        state.start_workflow_entity(source, &task(41, None), 2, 300).unwrap();
+        assert_eq!(
+            state.session_stage(2).unwrap().unwrap().0,
+            Stage::Planning,
+            "the newest"
+        );
+        assert_eq!(
+            state.session_local_work(Path::new(SOURCE), 2).unwrap(),
+            None,
+            "a tracked one is the item's"
+        );
+        let status = |state: &State| state.item_status(source, &id(41)).unwrap();
+        let lifecycle = |lifecycle| Some(TrackerItemStatus::Lifecycle { lifecycle });
+        assert_eq!(
+            status(&state),
+            lifecycle(Lifecycle::InProgress),
+            "nothing was read from the tracker"
+        );
+        state
+            .move_session_stage(
+                2,
+                StageEvent::Reported {
+                    content: crate::relations::stage::ReadyContent::Unread,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            status(&state),
+            lifecycle(Lifecycle::InProgress),
+            "ready, no pull request"
+        );
+        state
+            .record_pull_request(source, Path::new("tasks/41-t"), &pull(9, None), 310)
+            .unwrap();
+        assert_eq!(
+            status(&state),
+            lifecycle(Lifecycle::InReview),
+            "its pull request is open"
+        );
+        assert!(state.move_session_stage(2, StageEvent::Shipped).unwrap());
+        assert_eq!(status(&state), lifecycle(Lifecycle::Done));
+        assert!(
+            !state.move_session_stage(2, StageEvent::Shipped).unwrap(),
+            "nothing changed"
+        );
+        assert_eq!(state.session_stage(1).unwrap().unwrap().0, Stage::Implementing);
+
+        assert!(
+            !state.move_session_stage(9, StageEvent::Implementing).unwrap(),
+            "no entity"
+        );
+        assert_eq!(state.session_stage(9).unwrap(), None);
+        let unknown = state.move_stage(source, Path::new("tasks/none"), StageEvent::Implementing);
+        assert!(matches!(
+            unknown,
+            Err(RelationError::Refused(RelationRefusal::UnknownWorkflowEntity))
+        ));
+    }
+
+    /// What `source` owes the tracker now: each item with its Status and where that stands.
+    fn owed(state: &State) -> Vec<(String, Lifecycle, Publication)> {
+        state
+            .status_publications(Path::new(SOURCE))
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.item.id.to_string(), p.lifecycle, p.publication))
+            .collect()
+    }
+
+    fn moved(state: &State) -> Vec<(String, Lifecycle)> {
+        state
+            .take_moved_statuses(Path::new(SOURCE))
+            .unwrap()
+            .into_iter()
+            .map(|(item, lifecycle)| (item.to_string(), lifecycle))
+            .collect()
+    }
+
+    /// Writes what's owed at `at`, as the daemon does.
+    fn publish(state: &State, at: u64) {
+        for p in state.status_publications(Path::new(SOURCE)).unwrap() {
+            if let Publication::Owed { attempt, .. } = p.publication {
+                let next = Publication::Published { at, attempt };
+                state.status_sent(p.entity, p.lifecycle, &next).unwrap();
+            }
+        }
+    }
+
+    /// A started item's Status is owed once per move, told to its parent once, and a move while a write is under way
+    /// leaves the newer one owed. Restored work owes nothing, and neither does a local Task.
+    #[test]
+    fn a_status_that_moved_is_owed_to_the_tracker() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let source = Path::new(SOURCE);
+        let directory = Path::new("tasks/50-t");
+        state.start_workflow_entity(source, &task(50, None), 1, 1).unwrap();
+        assert!(
+            owed(&state).is_empty() && moved(&state).is_empty(),
+            "restored: the tracker has it"
+        );
+        state.owe_status(source, directory).unwrap();
+        let id = || "github:o/r#50".to_string();
+        assert_eq!(owed(&state), [(id(), Lifecycle::InProgress, Publication::owed())]);
+        assert_eq!(moved(&state), [(id(), Lifecycle::InProgress)]);
+        assert!(moved(&state).is_empty(), "told once");
+        publish(&state, 10);
+
+        state.move_stage(source, directory, StageEvent::Implementing).unwrap();
+        assert!(moved(&state).is_empty(), "still In Progress");
+        let ready = StageEvent::Reported {
+            content: crate::relations::stage::ReadyContent::Unread,
+        };
+        state.move_stage(source, directory, ready.clone()).unwrap();
+        state
+            .record_pull_request(source, directory, &pull(9, None), 20)
+            .unwrap();
+        assert_eq!(owed(&state), [(id(), Lifecycle::InReview, Publication::owed())]);
+        let sending = state.status_publications(source).unwrap().remove(0);
+        state.move_stage(source, directory, StageEvent::Implementing).unwrap();
+        let written = Publication::Published {
+            at: 30,
+            attempt: crate::relations::publication::Attempt::First,
+        };
+        state.status_sent(sending.entity, sending.lifecycle, &written).unwrap();
+        assert_eq!(
+            owed(&state),
+            [(id(), Lifecycle::InProgress, Publication::owed())],
+            "corrected while In Review was being written"
+        );
+
+        let local = WorkflowEntityFacts {
+            owner: WorkflowEntityOwner::Local { title: "Local".into() },
+            directory: "tasks/local".into(),
+            ..task(51, None)
+        };
+        state.start_workflow_entity(source, &local, 2, 40).unwrap();
+        state.owe_status(source, Path::new("tasks/local")).unwrap();
+        state
+            .move_stage(source, Path::new("tasks/local"), StageEvent::Shipped)
+            .unwrap();
+        assert_eq!(owed(&state).len(), 1, "a local Task has no tracker");
+    }
+
+    /// A merged pull request for the whole work ships it, whoever merged it, and In Progress is never owed for it; a merged
+    /// part leaves the Task ready for the next one.
+    #[test]
+    fn a_merge_ships_the_whole_work_and_not_a_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let source = Path::new(SOURCE);
+        let repository = Repository::try_from("o/r".to_string()).unwrap();
+        let umbrella = WorkflowEntityFacts {
+            shape: WorkflowEntityShape::Epic {
+                branches: crate::relations::workflow_entity::ParentBranches {
+                    base: "main".into(),
+                    umbrella: Some("60-e".into()),
+                    relation: BranchRelation::Umbrella,
+                },
+            },
+            ..epic(60)
+        };
+        let cases = [
+            (umbrella, None, Stage::Shipped, Lifecycle::Done),
+            (task(61, None), None, Stage::Shipped, Lifecycle::Done),
+            (task(62, None), Some("First"), Stage::Planning, Lifecycle::InProgress),
+        ];
+        for (n, (facts, part, stage, lifecycle)) in cases.into_iter().enumerate() {
+            let session = n as SessionKey + 1;
+            let number = n as u64 + 70;
+            state.start_workflow_entity(source, &facts, session, 1).unwrap();
+            let ready = StageEvent::Reported {
+                content: crate::relations::stage::ReadyContent::Unread,
+            };
+            state.move_stage(source, &facts.directory, ready.clone()).unwrap();
+            state
+                .record_pull_request(source, &facts.directory, &pull(number, part), 2)
+                .unwrap();
+            publish(&state, 3);
+            moved(&state);
+            state
+                .read_pull_requests(&repository, [(number, PullState::Merged, None)], 4)
+                .unwrap();
+            assert_eq!(moved(&state).iter().map(|m| m.1).collect::<Vec<_>>(), [lifecycle]);
+            match part {
+                None => assert_eq!(state.session_stage(session).unwrap().unwrap().0, stage),
+                Some(_) => assert!(matches!(
+                    state.session_stage(session).unwrap().unwrap().0,
+                    Stage::Ready { .. }
+                )),
+            }
+            // Work that's reopened stays open: only the merge itself ships it, not its checks read later.
+            state
+                .move_stage(source, &facts.directory, StageEvent::Implementing)
+                .unwrap();
+            for (checks, at) in [(None, 5), (Some(Checks::Passing), 6)] {
+                state
+                    .read_pull_requests(&repository, [(number, PullState::Merged, checks)], at)
+                    .unwrap();
+            }
+            assert_eq!(state.session_stage(session).unwrap().unwrap().0, Stage::Implementing);
+        }
+    }
+
+    /// Someone finishing the item on the tracker finishes the work; an automation right after a write is put back once.
+    #[test]
+    fn a_finish_on_the_tracker_reaches_the_stage() {
+        use crate::relations::CHECKED_AFTER_MS;
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let source = Path::new(SOURCE);
+        state.start_workflow_entity(source, &task(80, None), 1, 1).unwrap();
+        state.owe_status(source, Path::new("tasks/80-t")).unwrap();
+        let read = |lifecycle, at| {
+            let status = Some(TrackerItemStatus::Lifecycle { lifecycle });
+            state.read_tracker_item(source, &item(80), status, at).unwrap()
+        };
+        read(Lifecycle::Done, 5);
+        assert_eq!(
+            state.session_stage(1).unwrap().unwrap().0,
+            Stage::Planning,
+            "not written yet"
+        );
+        publish(&state, 10);
+        assert_eq!(read(Lifecycle::Done, 20).held, Some(10 + CHECKED_AFTER_MS));
+        read(Lifecycle::Done, 10 + CHECKED_AFTER_MS);
+        assert!(matches!(owed(&state)[0].2, Publication::Owed { .. }), "put back");
+        publish(&state, 100_000);
+        read(Lifecycle::InProgress, 100_000 + CHECKED_AFTER_MS);
+        assert!(owed(&state).is_empty(), "settled");
+        moved(&state);
+
+        read(Lifecycle::InReview, 200_000);
+        assert!(
+            owed(&state).is_empty() && moved(&state).is_empty(),
+            "a move by hand is left alone"
+        );
+        read(Lifecycle::Canceled, 300_000);
+        assert_eq!(state.session_stage(1).unwrap().unwrap().0, Stage::Canceled);
+        assert!(owed(&state).is_empty(), "the tracker has it already");
+        assert_eq!(moved(&state), [("github:o/r#80".to_string(), Lifecycle::Canceled)]);
+    }
+
     /// A Task's parent is its Epic's item; an Epic's children list in plan order, each saying whether it's a parent.
     #[test]
     fn an_item_s_parent_and_a_parent_s_children_for_messages() {
@@ -2829,93 +3495,46 @@ mod tests {
         assert!(state.child_items(source, &id(99)).unwrap().is_empty());
     }
 
+    /// A live read keeps what it found as `Source::Read`: a changed Status replaces the kept one and is logged; a PR's
+    /// state and checks are kept for recorded PRs only.
     #[test]
     fn a_live_read_is_kept_and_logged() {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
         rollout(&state);
         let source = Path::new(SOURCE);
-        state
-            .set_tracker_item_phase(
-                &id(12),
-                Kept {
-                    value: Some(Phase::Execution),
-                    source: Source::Intent { session: 1 },
-                    at: 5,
-                },
-            )
-            .unwrap();
+        // #11 is planned, not started: its Status is the tracker's.
         let read = TrackerItem {
-            url: Some("https://github.com/o/r/issues/12".into()),
-            ..item(12)
+            url: Some("https://github.com/o/r/issues/11".into()),
+            ..item(11)
         };
         let in_review = TrackerItemStatus::Lifecycle {
             lifecycle: Lifecycle::InReview,
         };
-        // Right after the tool's Phase: the read's Status is kept, its Phase left to the intent (its write may not have
-        // landed), and the read says when the hold ends, for the daemon to read again then.
         let first = state
-            .read_tracker_item(&read, Some(in_review.clone()), PhaseRead::Read(None), 10)
+            .read_tracker_item(source, &read, Some(in_review.clone()), 10)
             .unwrap();
-        assert_eq!(first.held, Some(5 + INTENT_HOLDS_MS), "read again when the hold ends");
-        assert_eq!(first.status, Some(in_review.clone()), "its first Status is a change");
-        let held = state.tracker_item(&id(12)).unwrap().unwrap();
-        assert_eq!(
-            held.phase.as_ref().map(|k| k.value),
-            Some(Some(Phase::Execution)),
-            "held"
-        );
-        // Past the hold, the board still has none.
-        state
-            .read_tracker_item(
-                &read,
-                Some(in_review.clone()),
-                PhaseRead::Read(None),
-                5 + INTENT_HOLDS_MS,
-            )
-            .map(|read| {
-                assert_eq!(read.held, None, "past the hold: nothing held");
-                assert_eq!(
-                    read.status, None,
-                    "the same Status again: no change, after a restart too"
-                );
-            })
-            .unwrap();
-        let kept = state.tracker_item(&id(12)).unwrap().unwrap();
-        assert_eq!(kept.item.url.as_deref(), Some("https://github.com/o/r/issues/12"));
+        assert_eq!((first.held, first.status), (None, Some(in_review.clone())));
+        assert_eq!(state.item_status(source, &id(11)).unwrap(), Some(in_review.clone()));
+        let kept = state.tracker_item(&id(11)).unwrap().unwrap();
+        assert_eq!(kept.item.url.as_deref(), Some("https://github.com/o/r/issues/11"));
         assert_eq!(
             kept.status.as_ref().map(|k| (&k.value, k.source)),
             Some((&in_review, Source::Read))
         );
-        assert_eq!(kept.phase.as_ref().map(|k| k.value), Some(None), "the board cleared it");
-        let subject = Subject::TrackerItem { id: id(12) };
+        let subject = Subject::TrackerItem { id: id(11) };
+        // The same Status again confirms without logging.
+        let again = state
+            .read_tracker_item(source, &read, Some(in_review.clone()), 20)
+            .unwrap();
+        assert_eq!(again.status, None);
         assert_eq!(
             state.changes(&subject),
-            [
-                (
-                    Change::Phase {
-                        phase: Some(Phase::Execution)
-                    },
-                    Source::Intent { session: 1 }
-                ),
-                (
-                    Change::Status {
-                        status: in_review.clone()
-                    },
-                    Source::Read
-                ),
-                (Change::Phase { phase: None }, Source::Read),
-            ]
+            [(Change::Status { status: in_review }, Source::Read)]
         );
-        // Phase not read (Linear): what's kept stays; the same Status confirms without logging.
-        let later = 6 + INTENT_HOLDS_MS;
-        state
-            .read_tracker_item(&read, Some(in_review), PhaseRead::Unread, later)
-            .unwrap();
-        assert_eq!(state.changes(&subject).len(), 3);
         assert_eq!(
-            state.tracker_item(&id(12)).unwrap().unwrap().status.map(|k| k.at),
-            Some(later)
+            state.tracker_item(&id(11)).unwrap().unwrap().status.map(|k| k.at),
+            Some(20)
         );
 
         state

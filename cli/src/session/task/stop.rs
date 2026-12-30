@@ -1,20 +1,42 @@
-//! The session task's stop sequence: close stdin, then SIGTERM, then SIGKILL, each after its deadline; and what a stop
-//! now would lose, which the user's restart asks about first.
+//! The session task's stop sequence: close stdin, then SIGTERM, then SIGKILL, each after its deadline (a launch whose pi
+//! never started has no stdin to close for: SIGTERM at once); and what a stop now would lose, which the user's restart
+//! asks about first.
 
 use super::*;
 
+/// How long a fnox that never started pi may take to end after SIGTERM.
+const STALLED_KILL_AFTER: Duration = Duration::from_secs(2);
+
 impl SessionTask {
-    /// Starts stopping pi for `reason`; a later stop only waits for the first.
+    /// Starts stopping pi for `reason`; a later stop only waits for the first, but one that ends the session holds over a
+    /// launch that's stopped to be started again.
     pub(super) fn begin_stop(&mut self, reason: StopReason, done: Option<oneshot::Sender<StopOutcome>>) {
         self.stop_waiters.extend(done);
-        if self.stopping.is_some() {
+        if let Some(stopping) = &mut self.stopping {
+            match (stopping.reason, reason) {
+                (StopReason::Stalled, StopReason::Requested | StopReason::DaemonShutdown) => {
+                    stopping.reason = reason;
+                    self.sync_shared();
+                }
+                (StopReason::Stalled, StopReason::Restart | StopReason::Stalled)
+                | (StopReason::Requested | StopReason::DaemonShutdown | StopReason::Restart, _) => {}
+            }
             return;
         }
         self.pi_tx = None; // closes pi's stdin once the writer drains
+        let (phase, deadline) = match reason {
+            StopReason::Requested | StopReason::DaemonShutdown | StopReason::Restart => {
+                (StopPhase::Closing, self.config.stop.terminate_after.get())
+            }
+            StopReason::Stalled => {
+                self.signal(Signal::SIGTERM);
+                (StopPhase::Terminating, STALLED_KILL_AFTER)
+            }
+        };
         self.stopping = Some(Stopping {
             reason,
-            phase: StopPhase::Closing,
-            deadline: Instant::now() + self.config.stop.terminate_after.get(),
+            phase,
+            deadline: Instant::now() + deadline,
         });
         self.sync_shared();
     }
@@ -62,7 +84,7 @@ impl SessionTask {
     pub(super) fn restarting(&self) -> bool {
         match self.stopping.as_ref().map(|s| s.reason) {
             Some(StopReason::Restart) => true,
-            Some(StopReason::Requested | StopReason::DaemonShutdown) | None => false,
+            Some(StopReason::Requested | StopReason::DaemonShutdown | StopReason::Stalled) | None => false,
         }
     }
 

@@ -4,14 +4,15 @@
 // The sandboxed launch is checked here through `piton sandbox show|why`, the daemon's own resolver. Launching it, and
 // what runs in the source's sandbox, need the host: worker-host.mjs.
 import { execFileSync } from "node:child_process";
-import { chmodSync, writeFileSync, readFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
+import { chmodSync, writeFileSync, readFileSync, readdirSync, renameSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
+import { runCases } from "./cases.mjs";
 import { said } from "./questions.mjs";
-import { agentRequest, cli, git, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
+import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
-await runTests({
+await runCases({
     async "create, resolve its sandbox from the source's settings, delete"(ctx) {
         // The source's committed grant applies only once the user trusts the source; its workers share the decision.
         const needsTrust = await cli(ctx, ["start", ctx.source, "--prompt", "hi"]);
@@ -393,6 +394,285 @@ await runTests({
         c.close();
     },
 
+    // A deletion is over once the clone's files are gone (#962): until then its sessions are listed as deleting, and what
+    // can't be removed is said, kept over a restart, and tried again.
+    async "a deleted worker's sessions are listed until its files are gone"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const socket = join(ctx.dir, "state/piton.sock");
+        const container = join(ctx.dir, "repo.workers");
+        const deleted = join(container, ".deleted");
+        let c = viewClient(socket);
+        const create = async (name) => {
+            const made = await cli(ctx, ["worker", "create", name, "--json"]);
+            assert.equal(made.code, 0, made.err);
+            return made.json.worker.path;
+        };
+        const worker = async (name) => {
+            const path = await create(name);
+            return { path, key: (await piSession(c, ctx.source, { worker: name })).key };
+        };
+        // A folder whose files can't be removed.
+        const stick = (root) => {
+            const stuck = join(root, "apps/.build/stuck");
+            mkdirSync(stuck, { recursive: true });
+            writeFileSync(join(stuck, "file"), "x");
+            chmodSync(stuck, 0o555);
+        };
+        const unstick = (name) => {
+            const aside = readdirSync(deleted).find((d) => d.startsWith(`${name}-`));
+            chmodSync(join(deleted, aside, "apps/.build/stuck"), 0o755);
+        };
+        const entry = async (key) => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+        const until = async (check, what) => {
+            for (let i = 0; i < 200; i++) {
+                if (await check()) return;
+                await sleep(50);
+            }
+            assert.fail(what);
+        };
+        const remove = async (path) => {
+            const check = await c.req("worker.delete_check", { path });
+            assert.equal(check.state, "ready", JSON.stringify(check));
+            assert.deepEqual(await c.req("worker.delete", { path, seen: check.seen }), { state: "deleting" });
+        };
+        const archived = async (key) =>
+            (await c.req("project.sessions", { project: ctx.source })).sessions.some((s) => s.key === key && s.kind === "archived");
+
+        // Every list an app is sent: live, then deleting, then gone, and it goes only once the files have.
+        const one = await worker("one");
+        for (let d = 0; d < 20; d++) {
+            const folder = join(one.path, `apps/.build/d${d}`);
+            mkdirSync(folder, { recursive: true });
+            for (let f = 0; f < 200; f++) writeFileSync(join(folder, `f${f}`), "x");
+        }
+        const app = viewClient(socket);
+        const states = [];
+        let filesAtTheEnd;
+        const push = app.lines.push.bind(app.lines);
+        app.lines.push = (line) => {
+            if (line.type === "sessions") {
+                const state = line.sessions.find((s) => s.key === one.key)?.state ?? "gone";
+                if (state === "gone" && filesAtTheEnd === undefined) filesAtTheEnd = existsSync(deleted) && readdirSync(deleted).length > 0 && existsSync(join(deleted, readdirSync(deleted)[0]));
+                if (states.at(-1) !== state) states.push(state);
+            }
+            return push(line);
+        };
+        await app.req("sessions.subscribe");
+        await until(() => states.length > 0, "no list");
+        await remove(one.path);
+        await until(() => states.at(-1) === "gone", `not gone: ${states}`);
+        assert.deepEqual(states, ["live", "deleting", "gone"]);
+        assert.equal(filesAtTheEnd, false, "it left the list while its files were there");
+        assert.ok(await archived(one.key));
+        app.close();
+
+        // What can't be removed: said in its session, with nothing to run there, and its name taken.
+        const two = await worker("two");
+        stick(two.path);
+        await remove(two.path);
+        await until(async () => (await entry(two.key)).state === "clear_failed", "no failure");
+        const failed = await entry(two.key);
+        assert.match(failed.message, /\.deleted\/two-\d+: Permission denied/);
+        assert.equal(failed.unread, true, "told like a failed deletion");
+        assert.deepEqual(await c.req("worker.delete_check", { path: two.path }), { state: "deleting" });
+        assert.ok(!existsSync(two.path));
+        assert.equal((await c.reqRaw("session.resume", { session: two.key })).ok, false);
+        await c.req("worker.keep", { path: two.path });
+        assert.equal((await entry(two.key)).state, "clear_failed", "there's no worker to keep");
+        const again = await cli(ctx, ["worker", "create", "two", "--json"]);
+        assert.equal(again.json.refusal.kind, "not_cleared", again.out);
+        // The next start tries it again, and still can't: its session stays.
+        c.close();
+        await ctx.restart();
+        c = viewClient(socket);
+        await until(async () => (await entry(two.key))?.state === "clear_failed", "lost over the restart");
+        unstick("two");
+        assert.deepEqual(await c.req("worker.clear", { path: two.path }), {});
+        await until(async () => (await entry(two.key)) === undefined, "the retry didn't remove them");
+        assert.ok(await archived(two.key));
+
+        // A worker nobody opened: the terminal says it, and deletes what's left.
+        const three = await create("three");
+        stick(three);
+        assert.equal((await cli(ctx, ["worker", "delete", three, "--force"])).code, 0);
+        const listed = async () => (await cli(ctx, ["worker", "ls", "--json"])).json.not_removed;
+        await until(async () => (await listed()).length === 1, "not in the list");
+        const [left] = await listed();
+        assert.equal(left.path, three);
+        assert.match(left.message, /Permission denied/);
+        assert.match((await cli(ctx, ["worker", "ls"])).out, /three  deleted, but not all of its files: /);
+        const still = await cli(ctx, ["worker", "delete", three, "--json"]);
+        assert.equal(still.json.refusal?.kind, "not_cleared", still.out);
+        unstick("three");
+        assert.equal((await cli(ctx, ["worker", "delete", three])).code, 0);
+        assert.deepEqual(await listed(), []);
+        await create("three");
+
+        // The daemon stopped while files were being removed: its session is still the deletion's, and goes with it.
+        const four = await worker("four");
+        stick(four.path);
+        const aside = join(deleted, "four-1");
+        const going = {
+            worker: four.path,
+            source: ctx.source,
+            name: "four",
+            item: null,
+            aside,
+            asked: four.path,
+            position: 0,
+            force: true,
+            sessions: "archive",
+            state: { state: "clearing" },
+        };
+        c.close();
+        await ctx.restart(() => {
+            mkdirSync(deleted, { recursive: true });
+            renameSync(four.path, aside);
+            execFileSync("sqlite3", [
+                join(ctx.dir, "state/piton.db"),
+                `INSERT INTO worker_deletions VALUES ('${aside}', '${JSON.stringify(going)}')`,
+            ]);
+        });
+        c = viewClient(socket);
+        await until(async () => (await entry(four.key))?.state === "clear_failed", "its session was archived at the start");
+        unstick("four");
+        c.close();
+        // Tried again by the start alone.
+        await ctx.restart();
+        c = viewClient(socket);
+        await until(async () => (await entry(four.key)) === undefined, "the start didn't remove them");
+        assert.ok(await archived(four.key));
+        assert.ok(!existsSync(aside));
+        c.close();
+    },
+
+    // A flag is the user's: the same on every device until they clear it, following its kind in the host file, and named to
+    // them before the session leaves the list with its worker.
+    async "a flag stays until the user clears it, and no worker goes with a flagged session unasked"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const socket = join(ctx.dir, "state/piton.sock");
+        let c = viewClient(socket);
+        const other = viewClient(socket);
+        const flagOf = async (client, key) => (await client.req("sessions.list")).sessions.find((s) => s.key === key).flag;
+        const kinds = (change, entry = "blocked") =>
+            c.req("settings.entry", { scope: "host", key: "sessions.flags", entry, file: "shared", change });
+        const made = await cli(ctx, ["worker", "create", "flagged", "--json"]);
+        const worker = made.json.worker.path;
+        const { key } = await piSession(c, ctx.source, { worker: basename(worker) });
+
+        // Added by its name: the daemon makes its key, and offers it after the defaults, which stay.
+        const offered = async () => (await c.req("daemon.state")).state.session_flags;
+        const defaults = await offered();
+        assert.deepEqual(defaults.map((f) => f.key), ["needs_decision", "needs_review", "monitoring", "on_hold"]);
+        const kind = { name: "Blocked", color: "yellow", priority: "normal" };
+        await kinds({ kind: "add", value: { name: "Blocked", color: "yellow" } }, "Blocked");
+        assert.deepEqual(await offered(), [...defaults, { key: "blocked", ...kind }]);
+        // In the user's order: the ones they name first.
+        const order = (value) => c.req("settings.set", { scope: "host", key: "sessions.flag_order", value });
+        await order(["blocked", "on_hold"]);
+        assert.deepEqual((await offered()).map((f) => f.key), ["blocked", "on_hold", "needs_decision", "needs_review", "monitoring"]);
+        await order(null);
+        const note = "waiting for the review,\nthen merge";
+        await c.req("session.flag", { session: key, kind: "blocked", note: ` ${note}\n` });
+        const flag = { key: "blocked", kind, note };
+        assert.deepEqual(await flagOf(other, key), flag, "on another device");
+        assert.match((await c.reqRaw("session.flag", { session: key, kind: "blocked", note: "x".repeat(501) })).error, /500/);
+        assert.match((await c.reqRaw("session.flag", { session: key + 1000, kind: "blocked" })).error, /no session/);
+        assert.match((await c.reqRaw("session.flag", { session: key, kind: "gone" })).error, /no flag gone/);
+
+        // Opened, written to, renamed, and over a restart, it stays; its kind's new name and color show.
+        await c.req("presence", { user: { at: key } });
+        await c.req("session.send", { session: key, text: "hi", message_id: "flagged-1" });
+        const paused = { name: "Paused", short: "Pause", color: "blue", priority: "low" };
+        await kinds({ kind: "set", value: paused });
+        c.close();
+        other.close();
+        await ctx.restart();
+        c = viewClient(socket);
+        assert.deepEqual(await flagOf(c, key), { ...flag, kind: paused });
+
+        // The apps' confirmation and the CLI name it, beside the work that would be lost.
+        const check = await c.req("worker.delete_check", { path: worker });
+        assert.equal(check.sessions.find((s) => s.key === key).flag.note, note);
+        const only = await cli(ctx, ["worker", "delete", worker, "--json"]);
+        assert.deepEqual([only.code, only.json.refusal.lines], [4, []]);
+        assert.match(only.json.refusal.flagged.join(), /: Paused: waiting for the review, then merge$/);
+        writeFileSync(join(worker, "new-file"), "");
+        const both = (await cli(ctx, ["worker", "delete", worker, "--json"])).json.refusal;
+        assert.ok(both.lines.join().includes("new-file") && both.flagged.length === 1, JSON.stringify(both));
+
+        // An agent that may delete workers still has the user asked; it hears only that they kept it.
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\ndelete_worker = "allow"\n');
+        const agent = await piSession(c, ctx.source);
+        const deleting = agentRequest(agent.relay, agent.token, { type: "worker_delete", path: worker });
+        const question = await c.question();
+        assert.match(JSON.stringify(question), /Paused: waiting for the review, then merge/);
+        await c.answer(agent.key, question, "deny");
+        const kept = JSON.stringify(await deleting);
+        assert.match(kept, /kept the worker/);
+        assert.doesNotMatch(kept, /flag|Paused|review/i);
+        assert.ok(existsSync(worker));
+
+        // Its kind removed, it keeps its note, which can still be edited; moved to another flag, then cleared.
+        await kinds({ kind: "remove" });
+        assert.deepEqual(await flagOf(c, key), { key: "blocked", note });
+        await c.req("session.flag", { session: key, kind: "blocked", note: "merge" });
+        assert.match((await c.reqRaw("session.replace_flag", { kind: "blocked", with: "gone" })).error, /no flag gone/);
+        await c.req("session.replace_flag", { kind: "blocked", with: "monitoring" });
+        assert.deepEqual(await flagOf(c, key), { key: "monitoring", kind: { name: "Monitoring", color: "blue", priority: "normal" }, note: "merge" });
+        // A default turned off isn't offered.
+        await kinds({ kind: "set", value: false }, "monitoring");
+        assert.deepEqual((await offered()).map((f) => f.key), ["needs_decision", "needs_review", "on_hold"]);
+        assert.deepEqual(await flagOf(c, key), { key: "monitoring", note: "merge" });
+        await c.req("session.clear_flag", { session: key });
+        assert.equal(await flagOf(c, key), undefined);
+        c.close();
+    },
+
+    // The user flags a chat, not the session that runs it: its flag is in History with it and on its next session.
+    async "a parent's chat keeps its flag when its worker is deleted and it runs again"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.defaults]\nruntime = "host"\n');
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const { token, relay } = await piSession(c, ctx.source);
+        const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
+        await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            start: "new",
+            directory: join(ctx.source, ".piton/.local/epics/10-e"),
+            owner: { kind: "tracked", item: epic },
+            shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+            workflow: { kind: "epic" },
+        });
+        const scope = { kind: "parent", source: ctx.source, item: epic };
+        const { chat } = await c.req("chat.open", { scope });
+        const settled = async (text) => {
+            await c.req("chat.send", { chat, message_id: text, text });
+            for (let i = 0; i < 400; i++) {
+                const { session } = await c.req("chat.open", { scope });
+                assert.notEqual(session?.state, "failed", session?.message);
+                if (session?.state === "live" && session.status === "idle") return session;
+                await sleep(50);
+            }
+            assert.fail(`the chat never settled after ${text}`);
+        };
+        const first = await settled("hello");
+        await c.req("session.flag", { session: first.key, kind: "on_hold", note: "after the review" });
+        const check = await c.req("worker.delete_check", { path: first.workspace });
+        assert.equal(check.chat.flag.note, "after the review", "named before it goes");
+        await c.req("worker.delete", { path: first.workspace, seen: check.seen });
+        const retired = async () => (await c.req("project.sessions", { project: ctx.source })).sessions.find((e) => e.chat === chat);
+        for (let i = 0; i < 200 && !(await retired()); i++) await sleep(50);
+        assert.equal((await retired()).flag.note, "after the review");
+        const next = await settled("again");
+        assert.notEqual(next.key, first.key);
+        assert.equal(next.flag?.note, "after the review");
+        c.close();
+    },
+
     // The workflow tools record relations over the channel, from pi's process; each answer is what's stored.
     async "a session records and reads work relations"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
@@ -405,6 +685,7 @@ await runTests({
 
         const epic = await ask({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(local, "epics/10-e"),
             owner: { kind: "tracked", item: item(10) },
             shape: { kind: "epic", branches: { base: "main", umbrella: "10-e", relation: "umbrella" } },
@@ -428,6 +709,7 @@ await runTests({
         assert.deepEqual(planned.workflow_entity.children.map((child) => child.id), ["github:o/r#11"]);
         const task = await ask({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(local, "epics/10-e/tasks/11-t"),
             owner: { kind: "tracked", item: item(11) },
             shape: { kind: "task", branch: { name: "11-t", start: "10-e", target: "10-e" } },
@@ -445,15 +727,15 @@ await runTests({
             target: "10-e",
         });
         assert.deepEqual(pull.workflow_entity.pull_requests.map((p) => p.number), [3]);
-        const status = await ask({ type: "tracker_item_status", item: "github:o/r#11", status: "in_review" });
-        assert.equal(status.type, "tracker_item");
-        assert.deepEqual(status.tracker_item.status.value, { kind: "lifecycle", lifecycle: "in_review" });
-        assert.deepEqual(status.tracker_item.status.source, { kind: "intent", session: key });
         const merged = await ask({ type: "pull_request_state", repository: "O/R", number: 3, state: "merged" });
         assert.equal(merged.pull_request.state.value, "merged");
+        const stage = execFileSync("sqlite3", [
+            join(ctx.dir, "state/piton.db"), "SELECT json_extract(stage, '$.stage') FROM workflow_entities WHERE tracker_item = 'github:o/r#11'",
+        ], { encoding: "utf8" }).trim();
+        assert.equal(stage, "shipped", "the whole Task's pull request merged");
         const read = await ask({ type: "relations", by: { kind: "directory", directory: join(local, "epics/10-e") } });
-        assert.deepEqual(read.workflow_entity.children.map((child) => [child.id, child.status.value.lifecycle, child.directory]), [
-            ["github:o/r#11", "in_review", "epics/10-e/tasks/11-t"],
+        assert.deepEqual(read.workflow_entity.children.map((child) => [child.id, child.directory]), [
+            ["github:o/r#11", "epics/10-e/tasks/11-t"],
         ]);
         const listed = await ask({ type: "workflow_entities" });
         assert.deepEqual(listed.workflow_entities.map((e) => [e.directory, e.shape.kind, e.item]), [
@@ -472,9 +754,7 @@ await runTests({
         const outside = await ask({ type: "plan_published", directory: join(ctx.source, "src"), url: "https://p" });
         assert.equal(outside.type, "refused_relation");
         assert.equal(outside.refusal.why, "outside_shared");
-        const unknown = await ask({ type: "tracker_item_phase", item: "github:o/r#99", phase: "planning" });
-        assert.equal(unknown.refusal.why, "unknown_tracker_item");
-        const invalid = await ask({ type: "tracker_item_phase", item: "KID-5", phase: "planning" });
+        const invalid = await ask({ type: "relations", by: { kind: "tracker_item", item: "KID-5" } });
         assert.equal(invalid.type, "refused");
         assert.equal(invalid.why, "invalid");
 
@@ -494,16 +774,148 @@ await runTests({
         c.close();
     },
 
+    // Until its workflow starts, a new session for an item is starting; a later run, or a session for none, says Working.
+    async "a new session for an item is starting until its first run ends"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const create = async (name, item) => {
+            const made = await cli(ctx, ["worker", "create", name, "--json"]);
+            assert.equal(made.code, 0, made.err);
+            const target = { kind: "new_session", project: ctx.source, checkout: { kind: "worker", name }, runtime: "host", ...(item ? { item } : {}) };
+            return (await c.req("session.create", { target, text: "slow 60", title: name })).session.key;
+        };
+        /** What the list said of session `key` while its agent ran, then once it stopped. */
+        const shown = async (key) => {
+            const listed = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+            const until = async (status) => {
+                for (let i = 0; i < 400 && (await listed()).status !== status; i++) await sleep(50);
+                const entry = await listed();
+                assert.equal(entry.status, status, JSON.stringify(entry));
+                return entry.stage;
+            };
+            return [await until("working"), await until("idle")];
+        };
+        const forItem = await create("for-item", { id: "github:o/r#31", reference: "#31", title: "Task 31" });
+        assert.deepEqual(await shown(forItem), ["starting", undefined]);
+        await c.req("session.send", { session: forItem, message_id: "again", text: "slow 60" });
+        assert.deepEqual(await shown(forItem), [undefined, undefined], "it started no workflow: Working");
+        assert.deepEqual(await shown(await create("for-none")), [undefined, undefined]);
+        c.close();
+    },
+
+    // The list shows the stage of a session's work: the steps move it, and after Ready only a run that changed the work puts it
+    // back to Implementing (#793).
+    async "a session's stage follows its work: a change after Ready is Implementing again, a question isn't"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const made = await cli(ctx, ["worker", "create", "task", "--json"]);
+        assert.equal(made.code, 0, made.err);
+        const worker = made.json.worker.path;
+        const { key, token, relay } = await piSession(c, ctx.source, { worker: "task" });
+        const listed = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+        const stage = async (expected, why) => {
+            for (let i = 0; i < 200 && (await listed()).stage !== expected; i++) await sleep(50);
+            assert.equal((await listed()).stage, expected, why);
+        };
+        assert.equal((await listed()).stage, undefined, "on no workflow entity");
+        const directory = join(ctx.source, ".piton/.local/tasks/local-t");
+        // A local Task: no tracker item to find its session by.
+        const started = await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            start: "new",
+            directory,
+            owner: { kind: "local", title: "Local" },
+            shape: { kind: "task", branch: { name: "local-t", start: "main", target: "main" } },
+            workflow: { kind: "feature" },
+        });
+        assert.equal(started.type, "relations", JSON.stringify(started));
+        await stage("planning", "from its start");
+        const move = (to) => agentRequest(relay, token, { type: "workflow_entity_stage", directory, to });
+        await move({ stage: "implementing" });
+        await stage("implementing");
+        execFileSync("git", ["-C", worker, "switch", "-q", "-c", "local-t"], { stdio: "pipe" });
+        writeFileSync(join(worker, "work.txt"), "one\n");
+        await move({ stage: "ready" });
+        await stage("ready", "reported, and the agent stopped");
+
+        /** Sends `text`, and waits until its run started and settled. */
+        let sent = 0;
+        const run = async (text) => {
+            const from = c.lines.length;
+            await c.req("session.send", { session: key, message_id: `stage-${++sent}`, text });
+            const statuses = () =>
+                c.lines.slice(from).filter((l) => l.session === key && l.change?.op === "state").map((l) => l.change.state.status);
+            await c.wait(() => statuses().includes("working") && statuses().at(-1) === "idle");
+        };
+        const asking = run("slow 20");
+        await stage(undefined, "finished work has none while the agent runs");
+        await asking;
+        await stage("ready", "it only answered");
+        await sleep(500);
+        assert.equal((await listed()).stage, "ready", "and stays ready once its work was compared");
+        await run(`bash echo two >> ${join(worker, "work.txt")}`);
+        await stage("implementing", "it changed the work");
+        await run("slow 5");
+        await sleep(500);
+        assert.equal((await listed()).stage, "implementing", "until the result is reported again");
+        await move({ stage: "ready" });
+        await stage("ready");
+        // Reported while the user reviews the diff (a detached HEAD): read once the branch is back, so an edit still counts.
+        const git = (...args) => execFileSync("git", ["-C", worker, ...args], { stdio: "pipe" });
+        git("switch", "-q", "--detach");
+        await move({ stage: "ready" });
+        git("switch", "-q", "local-t");
+        const content = () =>
+            execFileSync("sqlite3", [
+                join(ctx.dir, "state/piton.db"), "SELECT json_extract(stage, '$.content.kind') FROM workflow_entities",
+            ], { encoding: "utf8" }).trim();
+        assert.equal(content(), "unread");
+        await run("slow 5");
+        // The edit below must come after it's recorded, or it would be taken as reported.
+        for (let i = 0; i < 200 && content() !== "recorded"; i++) await sleep(50);
+        assert.equal(content(), "recorded", "read when a run settles on the branch");
+        await stage("ready");
+        await run(`bash echo three >> ${join(worker, "work.txt")}`);
+        await stage("implementing", "the edit after it");
+        await move({ stage: "canceled" });
+        await stage("canceled");
+        assert.equal((await move({ stage: "ready" })).refusal.why, "finished");
+        await move({ stage: "implementing" });
+        await move({ stage: "shipped" });
+        await stage("shipped");
+
+        // A follow-up Task in the same session: the card is about it from its start, whatever the first one's steps still say.
+        const followUp = join(ctx.source, ".piton/.local/tasks/local-u");
+        await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            start: "new",
+            directory: followUp,
+            owner: { kind: "local", title: "Follow-up" },
+            shape: { kind: "task", branch: { name: "local-u", start: "main", target: "main" } },
+            workflow: { kind: "feature" },
+        });
+        await stage("planning", "the follow-up's");
+        await move({ stage: "canceled" });
+        await sleep(300);
+        assert.equal((await listed()).stage, "planning", "the first Task's step isn't the follow-up's");
+        await agentRequest(relay, token, { type: "workflow_entity_stage", directory: followUp, to: { stage: "shipped" } });
+        await stage("shipped", "the follow-up shipped");
+        c.close();
+    },
+
     // A parent's worker takes its children's with it; one that can't go ends the deletion, and the parent's says which.
     async "a parent's deletion that fails at a child's worker names it and keeps both"(ctx) {
         const trusted = await cli(ctx, ["trust", "status", "--json"]);
         await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
-        const c = viewClient(join(ctx.dir, "state/piton.sock"));
+        let c = viewClient(join(ctx.dir, "state/piton.sock"));
         const { token, relay } = await piSession(c, ctx.source);
         const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
         const child = { id: "github:o/r#11", reference: "#11", title: "Task 11" };
         await agentRequest(relay, token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.source, ".piton/.local/epics/10-e"),
             owner: { kind: "tracked", item: epic },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -537,9 +949,47 @@ await runTests({
         assert.deepEqual(await states(), ["stopped", "delete_failed"]);
         assert.equal((await chatSession()).unread, true, "told in the parent's chat");
         assert.ok(existsSync(task.path) && existsSync(parent.path));
-        const deleted = await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--json"]);
+        // Work and flags in both are refused together, so --force answers for nothing that wasn't shown.
+        for (const path of [task.path, parent.path]) writeFileSync(join(path, `left-in-${basename(path)}`), "");
+        await c.req("session.flag", { session: task.key, kind: "on_hold", note: "merge it" });
+        const left = (await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--json"])).json.refusal;
+        const lines = left.lines.join("\n");
+        assert.match(lines, /In worker task:[^]*left-in-task[^]*In worker epic:[^]*left-in-epic/);
+        assert.match(left.flagged.join(), /: On Hold: merge it$/);
+        // Deleted again, the Epic's files can't all be removed: the child leaves with its own, the chat stays and says so.
+        const stuck = join(parent.path, "apps/.build/stuck");
+        mkdirSync(stuck, { recursive: true });
+        writeFileSync(join(stuck, "file"), "x");
+        chmodSync(stuck, 0o555);
+        const deleted = await cli(ctx, ["worker", "delete", parent.path, "--with-children", "--force", "--json"]);
         assert.equal(deleted.code, 0, deleted.err);
-        assert.deepEqual(await states(), [undefined, undefined]);
+        const settled = async (expected) => {
+            for (let i = 0; i < 200 && JSON.stringify(await states()) !== JSON.stringify(expected); i++) await sleep(50);
+            assert.deepEqual(await states(), expected);
+        };
+        await settled([undefined, "clear_failed"]);
+        assert.equal((await c.reqRaw("chat.send", { chat, message_id: "m2", text: "hi" })).ok, false);
+        const aside = join(container, ".deleted");
+        chmodSync(join(aside, readdirSync(aside).find((d) => d.startsWith("epic-")), "apps/.build/stuck"), 0o755);
+        await c.req("worker.clear", { path: parent.path });
+        await settled([undefined, undefined]);
+        const inHistory = async () =>
+            (await c.req("project.sessions", { project: ctx.source })).sessions.some((s) => s.kind === "chat" && s.chat === chat);
+        assert.ok(await inHistory(), "the chat is in History");
+
+        // Listed again, its session gone since (as a discarded first run's is): it still goes with its worker.
+        await c.req("chat.restore", { chat });
+        const again = await create("epic", epic);
+        c.close();
+        const db = join(ctx.dir, "state/piton.db");
+        await ctx.restart(() =>
+            execFileSync("sqlite3", [db, `DELETE FROM sessions WHERE key = (SELECT session FROM chats WHERE id = ${chat})`]),
+        );
+        c = viewClient(join(ctx.dir, "state/piton.sock"));
+        assert.equal(await inHistory(), false);
+        assert.equal((await cli(ctx, ["worker", "delete", again, "--with-children"])).code, 0);
+        for (let i = 0; i < 200 && !(await inHistory()); i++) await sleep(50);
+        assert.ok(await inHistory(), "a chat with no session left stays listed");
         c.close();
     },
 
@@ -553,6 +1003,7 @@ await runTests({
         const epic = { id: "github:o/r#10", reference: "#10", title: "Epic 10" };
         const started = await ask({
             type: "workflow_entity_started",
+            start: "new",
             directory: join(ctx.source, ".piton/.local/epics/10-e"),
             owner: { kind: "tracked", item: epic },
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
@@ -578,4 +1029,4 @@ await runTests({
         assert.ok(group && holds(group), `not in the Epic's group: ${JSON.stringify(first.groups)}`);
         c.close();
     },
-});
+}, runWorker);

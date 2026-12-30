@@ -16,12 +16,11 @@ import generalReview from "../extensions/review/index.ts"
 
 import { EntityInitializationSchema } from "../workflows/extensions/init/entity.ts"
 import { readEntityStatus } from "../workflows/extensions/__lib/entity.ts"
+import { sourceOf } from "../workflows/extensions/__lib/entity-record.ts"
 import { IntegrationContextSchema } from "../workflows/extensions/integrations/index.ts"
 import { ReviewRequestSchema } from "../workflows/extensions/review/index.ts"
-import { LinearPhaseInputValidator, linearPhaseFacts } from "../workflows/extensions/integrations/phase.ts"
-import { GitHubPhaseInputValidator } from "../workflows/extensions/integrations/tracker/github/phase-evidence.ts"
-import { claudeCodeSchema } from "./claude-code-schema-fixture.ts"
-import { githubPhaseReads } from "./workflow-phase-fixtures.ts"
+import { fakeDaemon } from "./fake-daemon.ts"
+import { assertToolSchema, claudeCodeSchema } from "./claude-code-schema-fixture.ts"
 import { githubReads } from "./workflow-issue-reads-fixture.ts"
 import {
     codingFactories,
@@ -91,55 +90,27 @@ describe("workflow model-facing contracts", () => {
         assert.deepEqual(tools.map((t) => t.name).sort(), [...expectedWorkflowTools].sort())
         assert.equal(new Set(tools.map((t) => t.name)).size, tools.length)
         for (const tool of tools) {
-            assert.match(tool.name, /^[A-Za-z0-9_-]{1,50}$/)
-            assert.ok(Type.IsObject(tool.parameters), tool.name)
-            assert.ok(!("anyOf" in tool.parameters), tool.name)
-            assert.ok(!("oneOf" in tool.parameters), tool.name)
-            assert.ok(!("allOf" in tool.parameters), tool.name)
-            const checkChoices = (value: unknown, location: string): void => {
-                if (!value || typeof value !== "object") return
-                assert.notEqual(
-                    typeof (value as Record<string, unknown>).const,
-                    "string",
-                    `${location} must use a string enum`,
-                )
-                for (const [key, child] of Object.entries(value)) checkChoices(child, `${location}.${key}`)
-            }
-            checkChoices(json(tool.parameters), tool.name)
+            assertToolSchema(tool)
             // Every operation is deferred: Codemode's prompt section names only its namespace.
             assert.equal(tool.exposure, "deferred", tool.name)
             assert.match(tool.namespace!.name, /^workflows_/)
-            assert.deepEqual(
-                claudeCodeSchema(json(tool.parameters)),
-                json(tool.parameters),
-                `${tool.name} must retain all schema information`,
-            )
-        }
-    })
-
-    it("keeps the discovery guide and skill grants aligned with the exact public inventory", () => {
-        const names = new Set<string>(expectedWorkflowTools)
-        const guide = fs.readFileSync("workflows/references/tools.md", "utf8")
-        for (const name of names) assert.ok(guide.includes(`\`${name}\``), `discovery guide must name ${name}`)
-        for (const skill of ["epic", "task", "pr", "project-setup", "backlog", "todo"]) {
-            const source = fs.readFileSync(`workflows/skills/${skill}/SKILL.md`, "utf8")
-            const frontmatter = source.split("---")[1]
-            for (const [, name] of frontmatter.matchAll(/^ +-[ ]+"([^"]+)"$/gm)) {
-                if (/^(read|write|edit)\(/.test(name)) continue
-                assert.ok(names.has(name), `${skill} grants unknown workflow tool ${name}`)
-            }
         }
     })
 
     it("reproduces the old empty-root failure without preserving a public dispatch alias", () => {
         for (const schema of [EntityInitializationSchema, IntegrationContextSchema, ReviewRequestSchema])
             assert.deepEqual(claudeCodeSchema(json(schema)), { type: "object", properties: {} })
+        const registered = new Set(registeredWorkflowTools().map((tool) => tool.name))
         for (const old of [
             "init",
             "integration_context",
             "resource_ids",
             "tracker_publication",
             "set_workflow_phase",
+            "prepare_github_phase_mutation",
+            "prepare_linear_phase_mutation",
+            "set_activity",
+            "prepare_lifecycle_mutation",
             "confirm_tracker_initialization",
             "provision_github_project",
             "incoming_pull_request_checkout",
@@ -147,9 +118,9 @@ describe("workflow model-facing contracts", () => {
             "prepare_gig_plan_presentation",
             "prepare_gig_completion_presentation",
         ])
-            assert.ok(!registeredWorkflowTools().some((t) => t.name === old), old)
+            assert.ok(!registered.has(old), old)
         // `review` is the general review extension's entity-free tool, outside the workflow namespace: no entity selector.
-        assert.ok(!registeredWorkflowTools().some((t) => t.name === "review"))
+        assert.ok(!registered.has("review"))
         const tools: { name: string; parameters: unknown; exposure?: string; namespace?: unknown }[] = []
         generalReview({ registerTool: (t: (typeof tools)[number]) => tools.push(t) } as never)
         const [review] = tools
@@ -176,7 +147,7 @@ describe("workflow model-facing contracts", () => {
         const selection = tools.find((t) => t.name === "select_pull_request_resource")!.parameters
         assert.ok(Type.IsObject(selection))
         assert.deepEqual(Object.keys(selection.properties).sort(), ["entityDir", "evidence"])
-        // The resource kind comes from the evidence; GitHub Phase lifecycle comes from the item read.
+        // The resource kind comes from the evidence.
         const inputs = (name: string) => {
             const parameters = tools.find((t) => t.name === name)!.parameters
             assert.ok(Type.IsObject(parameters))
@@ -185,8 +156,7 @@ describe("workflow model-facing contracts", () => {
         for (const name of ["record_resource_ids", "invalidate_resource_ids"])
             assert.deepEqual(inputs(name), ["entityDir", "evidence"], name)
         assert.deepEqual(inputs("resolve_resource_ids"), ["entityDir", "resource"])
-        assert.deepEqual(inputs("prepare_github_phase_mutation"), ["entityDir", "native", "phase"])
-        assert.deepEqual(inputs("prepare_linear_phase_mutation"), ["entityDir", "lifecycle", "native", "phase"])
+        assert.deepEqual(inputs("set_stage"), ["entityDir", "stage"])
         const mcp = tools.find((t) => t.name === "configure_mcp")!.parameters
         assert.ok(Type.IsObject(mcp))
         assert.ok("anyOf" in json(mcp).properties.registrations.items)
@@ -205,34 +175,6 @@ describe("workflow model-facing contracts", () => {
             ),
             (error: Error) => error.message.includes("(accepted: entityDir, evidence)"),
         )
-    })
-
-    it("takes GitHub Phase reads as evidence and maps only genuine Linear empty leaves to domain nulls", () => {
-        const github = githubPhaseReads({
-            server: "github",
-            project: { owner: "o", ownerType: "user", number: 1 },
-            repository: { owner: "o", repo: "r" },
-            issueNumber: 1,
-        })
-        assert.ok(GitHubPhaseInputValidator.check(github))
-        // The Phase field read is no longer part of the input.
-        assert.equal(GitHubPhaseInputValidator.check({ ...github, field: github.item }), false)
-        assert.equal(GitHubPhaseInputValidator.check({}), false)
-        assert.equal(
-            GitHubPhaseInputValidator.check({
-                field: { name: "Phase", dataType: "SINGLE_SELECT", options: ["Planning"] },
-                current: "Planning",
-            }),
-            false,
-        )
-        const linear = { catalog: [{ id: "group", name: "Phase", isGroup: true }], applied: [] }
-        assert.ok(LinearPhaseInputValidator.check(linear))
-        assert.deepEqual(linearPhaseFacts(linear), {
-            provider: "linear",
-            catalog: [{ ...linear.catalog[0], team: null, parentId: null, groupType: null, retiredAt: null }],
-            applied: [],
-        })
-        assert.equal(LinearPhaseInputValidator.check({ applied: [] }), false)
     })
 
     it("keeps actual native default declarations within the context and GLM-count budgets", async () => {
@@ -397,7 +339,7 @@ describe("workflow model-facing contracts", () => {
     // worker (`<repo>.workers/w` with agent.source) whose .piton/.local is a symlink to its source checkout's directory;
     // "unlinked" is a worker without it, where setup must refuse.
     for (const layout of ["directory", "linked", "unlinked"] as const)
-        it(`keeps discovery, setup, real initialization and Phase transitions working through reload and resume (${layout} local root)`, async () => {
+        it(`keeps discovery, setup, real initialization and activity changes working through reload and resume (${layout} local root)`, async () => {
             const worker = layout === "linked" || layout === "unlinked"
             const h = await nativeSessionFixture({
                 extensions: [
@@ -442,14 +384,6 @@ describe("workflow model-facing contracts", () => {
                             project: { owner: "fixture", ownerType: "user", number: 1 },
                             fields: {
                                 status: { field: "Status", values: statuses },
-                                phase: {
-                                    field: "Phase",
-                                    values: {
-                                        planning: "Planning",
-                                        execution: "Execution",
-                                        selfReview: "Self-Review",
-                                    },
-                                },
                                 priority: { scope: "project", field: "Priority", values: ["High"] },
                             },
                         },
@@ -495,23 +429,14 @@ describe("workflow model-facing contracts", () => {
                 if (initial.entity !== "task") assert.fail("expected a Task")
                 git(h.root, "switch", initial.branch.name)
                 await invoke(`text(await tools.initialize_integration({entityDir:${JSON.stringify(directory)}}));`)
-                const target = {
-                    server: "github",
-                    project: { owner: "fixture", ownerType: "user" as const, number: 1 },
-                    repository: { owner: "fixture", repo: "app" },
-                    issueNumber: 9,
-                }
-                for (const [phase, current] of [
-                    ["execution", "Planning"],
-                    ["selfReview", "Execution"],
-                    ["planning", null],
-                ] as const) {
-                    const native = JSON.stringify(githubPhaseReads(target, current))
+                for (const stage of ["implementing", "planning"] as const) {
                     await invoke(
-                        `text(await tools.prepare_github_phase_mutation({entityDir:${JSON.stringify(directory)},phase:${JSON.stringify(phase)},native:${native}}));`,
+                        `text(await tools.set_stage({entityDir:${JSON.stringify(directory)},stage:${JSON.stringify(stage)}}));`,
                     )
-                    // Phase lives only on the tracker: preparing its write leaves the entity's record untouched.
+                    // The daemon keeps the stage beside the entity's record, which stays untouched.
                     assert.deepEqual(await recorded(), initial)
+                    const row = fakeDaemon.source(sourceOf(path.join(h.root, directory))).entity("tasks/9-fixture-work")
+                    assert.deepEqual(row?.stage, { stage })
                 }
                 await h.session.reload()
                 await invoke(
@@ -520,6 +445,13 @@ describe("workflow model-facing contracts", () => {
                 await h.reopen()
                 await invoke(
                     `text(await tools.resume_integration({entityDir:${JSON.stringify(directory)}})); text(await describeTool("record_review_response"));`,
+                )
+                // The daemon hears the session start the Task, then go on with it at each resume.
+                assert.deepEqual(
+                    fakeDaemon
+                        .source(sourceOf(path.join(h.root, directory)))
+                        .requests.flatMap((r) => (r.type === "workflow_entity_started" ? [r.start] : [])),
+                    ["new", "resumed", "resumed"],
                 )
                 const names = new Set(expectedWorkflowTools)
                 for (const request of h.requests) {

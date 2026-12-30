@@ -22,8 +22,8 @@ export const CardinalitySchema = Type.Enum(["exactlyOne", "zeroOrOne", "oneOrMor
 export type Cardinality = Static<typeof CardinalitySchema>
 
 /*
- * The shapes of `workflows.tracker.labels` and Linear's `workflows.tracker.phase`: types and setup tool inputs. piton's config module owns
- * their rules (key and color formats, distinct names, the reserved groups); see `config.ts`.
+ * The shapes of `workflows.tracker.labels`: types and setup tool inputs. piton's config module owns their rules
+ * (key and color formats, distinct names, the reserved groups); see `config.ts`.
  */
 
 const LabelKeySchema = Type.String()
@@ -105,32 +105,6 @@ export const LinearLabelsSchema = Type.Object(
     { additionalProperties: false },
 )
 export type LinearLabels = Static<typeof LinearLabelsSchema>
-
-const PhaseLabelValuesSchema = Type.Object(
-    {
-        planning: LabelDefinitionSchema,
-        execution: LabelDefinitionSchema,
-        selfReview: LabelDefinitionSchema,
-    },
-    { additionalProperties: false },
-)
-
-/** A Linear Phase label group: always single-select, with one child per Phase. */
-export const LinearPhaseGroupSchema = Type.Object(
-    {
-        scope: LinearLabelScopeSchema,
-        group: LabelDefinitionSchema,
-        values: PhaseLabelValuesSchema,
-    },
-    { additionalProperties: false },
-)
-export type LinearPhaseGroup = Static<typeof LinearPhaseGroupSchema>
-
-export const LinearPhaseGroupsSchema = Type.Object(
-    { issues: LinearPhaseGroupSchema, projects: LinearPhaseGroupSchema },
-    { additionalProperties: false },
-)
-export type LinearPhaseGroups = Static<typeof LinearPhaseGroupsSchema>
 
 /** The reserved group whose value comes from the item's workflow Kind. */
 export const KIND_GROUP_KEY = "kind"

@@ -3,6 +3,13 @@ import * as cp from "node:child_process"
 import { run } from "../../../extensions/__lib/git.js"
 import { runProgram, type Program, type RunOptions, type RunOutcome } from "../../../extensions/__lib/run.js"
 
+/** Fetches `branch` from `origin`, updating `origin/<branch>`; its commit, or undefined when `origin` lacks it. */
+export function fetchBranch(root: string, branch: string): string | undefined {
+    if (!run(root, ["ls-remote", "--heads", "origin", `refs/heads/${branch}`])) return undefined
+    run(root, ["fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
+    return run(root, ["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`])
+}
+
 /** Runs a program from pi's process: piton's daemon decides where in a sandboxed session (`runProgram`). */
 export type ProgramRunner = (program: Program, options: RunOptions) => Promise<RunOutcome>
 

@@ -1,20 +1,22 @@
 // End-to-end tests of the `view` protocol (native clients) against real pi with the faux extension.
 // Usage (in cli/): cargo build && node tests/e2e/view.mjs, or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { runCases, startDaemon, withDaemon } from "./cases.mjs";
+import { asParts, liveSession, newSession, piton, pitonArgs, plainOf, testEnv, writeConfig } from "./config.mjs";
 import { answering, picking, said } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
 const rootPackage = join(root, "../pi");
 const queueExt = join(rootPackage, "extensions/queue/index.ts");
+const skillCommandsExt = join(rootPackage, "extensions/skill-commands/index.ts");
 const askExt = join(rootPackage, "extensions/ask/index.ts");
+const previewsExt = join(rootPackage, "extensions/previews/index.ts");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The conversation's messages, without each run's closing line (`run`: "Cooked in 1m 3s").
 const messages = (items) => items.filter((i) => i.type !== "run");
@@ -87,12 +89,54 @@ async function settled(c, project, options) {
     return key;
 }
 
+/// The user's first text part in each message, with the references the client would draw.
+const userParts = (c, key) => c.model(key).items.filter((item) => item.type === "user").map((item) => item.content[0]);
+
+async function referencedSession(c, project, title, composed, sent, references) {
+    const key = await settled(c, project, { title, prompt: composed });
+    await c.wait(() => c.model(key).items.some((item) => item.type === "run"), 20000);
+    assert.equal(c.model(key).items.filter((item) => item.type === "run").length, 1);
+    assert.deepEqual(userParts(c, key), [{ type: "text", text: sent, references }]);
+    const entry = (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+    const lines = readFileSync(entry.pi_file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const user = lines.find((line) => line.message?.role === "user");
+    assert.equal(user.message.content[0].text, sent, "pi has the whole message as text");
+    return key;
+}
+
+/// Keep a real streaming turn open while the user queues and edits the next message.
+async function queueReference(c, key, composed, sent, references) {
+    await c.req("session.send", { session: key, message_id: "slow", text: "slow 60" });
+    await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
+    await c.req("session.send", { session: key, message_id: "queued", text: composed, mode: "follow_up" });
+    const queue = () => c.model(key).state?.queue.messages ?? [];
+    await c.wait(() => queue().length === 1);
+    const [queued] = queue();
+    assert.deepEqual([queued.text, queued.references], [sent, references]);
+    return queued;
+}
+
+async function stopAndWait(c, key) {
+    await c.req("sessions.subscribe");
+    await c.req("session.stop", { session: key });
+    await c.wait((m) => m.type === "sessions" && m.sessions.some((s) => s.key === key && s.state === "stopped"), 20000);
+}
+
+/// A fresh client must reconstruct the whole reference from the persisted session, not a live snapshot.
+async function checkStoppedReference(ctx, c, key, sent, references) {
+    await stopAndWait(c, key);
+    const again = viewClient(ctx, "mac");
+    await again.req("session.watch", { session: key });
+    await again.wait(() => userParts(again, key).length > 0);
+    assert.deepEqual(userParts(again, key)[0], { type: "text", text: sent, references });
+    again.close();
+}
+
 /// `options.roots: false` leaves `roots` out of the config, as for a user who hasn't set any. The daemon's
 /// state folder is its socket's, and the sandbox closes it: it's apart from the projects and pi's agent folder, as a
 /// sandboxed launch (a title run, a new worker's Git) needs. pi's settings load the faux extension, so a title run (which
 /// loads only the model's provider extension) finds the faux model.
-function setup(options = {}) {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-view-")));
+function setup(dir, options = {}) {
     // Native apps start sessions only in checkouts under a root.
     const root = join(dir, "Projects");
     const ws = join(root, "ws");
@@ -111,7 +155,8 @@ function setup(options = {}) {
             logging: { file: join(dir, "piton.log") },
             ...(options.approvals ? { approvals: { timeout: options.approvals } } : {}),
             // `options.queue` loads the pi package's queue extension: the daemon holds the session's queue.
-            pi: { args: ["-e", ext, "-e", askExt, ...(options.queue ? ["-e", queueExt] : []),
+            pi: { args: ["-e", ext, "-e", askExt, "-e", previewsExt, ...(options.queue ? ["-e", queueExt] : []),
+                ...(options.skills ? ["-e", skillCommandsExt] : []),
                 ...(options.permissions ? ["-e", join(rootPackage, "extensions/permissions/index.ts")] : []),
                 ...(options.overlap ? ["--no-extensions", "-e", join(rootPackage, "extensions/status/index.ts")] : []),
                 "--model", "faux/faux-1"] },
@@ -120,17 +165,6 @@ function setup(options = {}) {
         },
     });
     return { dir, root, ws, state, socket, config, env: testEnv({ PI_CODING_AGENT_DIR: agent, PITON_FAUX_TPS: "40", ...(options.overlap ? { PITON_FAUX_OVERLAP: options.overlap } : {}) }) };
-}
-
-async function startDaemon(ctx) {
-    const d = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    d.stderr.on("data", (c) => (err += c));
-    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
-    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
-    d.exited = new Promise((r) => d.on("exit", (code) => r(code)));
-    d.err = () => err;
-    return d;
 }
 
 /// The dialogs `piton attach` in the workspace gets, and its answers to them: what pi.nvim does with a question.
@@ -201,14 +235,14 @@ function viewClient(ctx, name, device = "mac") {
     };
     c.req = async (type, args = {}) => {
         const id = `${name}-${++c.n}`;
-        sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+        sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
         const reply = await c.wait((m) => m.type === "reply" && m.id === id);
         if (!reply.ok) throw new Error(`${type}: ${reply.error}`);
         return reply.data;
     };
     c.reqRaw = async (type, args = {}) => {
         const id = `${name}-${++c.n}`;
-        sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+        sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
         return c.wait((m) => m.type === "reply" && m.id === id);
     };
     c.close = () => sock.end();
@@ -809,9 +843,9 @@ const tests = {
         const submitted = await c.reqRaw("session.create", { draft: "mine", expected: saved.draft.target });
         assert.equal(submitted.ok, false);
         const kept = await c.req("sessions.list");
-        assert.deepEqual([kept.sessions.length, kept.drafts.map((d) => d.text)], [0, ["typed by the user"]]);
+        assert.deepEqual([kept.sessions.length, kept.drafts.map((d) => plainOf(d.text))], [0, ["typed by the user"]]);
         await c.wait((m) => m.type === "sessions" && m.drafts.length === 1);
-        const listed = c.lines.filter((m) => m.type === "sessions").flatMap((m) => m.drafts.map((d) => d.text));
+        const listed = c.lines.filter((m) => m.type === "sessions").flatMap((m) => m.drafts.map((d) => plainOf(d.text)));
         assert.ok(!listed.includes("given directly"), "the direct prompt was never listed");
         c.close();
         },
@@ -827,7 +861,7 @@ const tests = {
         const lists = c.lines.filter((m) => m.type === "sessions");
         const first = of(lists.find(of));
         assert.equal(first.item?.id, item.id);
-        assert.equal(first.draft?.text, "/task #12 Fix login", "its prompt is its own draft until it's sent");
+        assert.equal(plainOf(first.draft?.text), "/task #12 Fix login", "its prompt is its own draft until it's sent");
         assert.ok(lists.every((m) => m.drafts.length === 0), "no list had it as a new session's draft");
         c.close();
     },
@@ -1247,13 +1281,124 @@ const tests = {
         c.close();
     },
 
+    "a file referenced in a message: the agent gets its path, the conversation and an edited queue entry the reference": {
+        setup: { queue: true },
+        async run(ctx) {
+            const c = viewClient(ctx, "phone");
+            mkdirSync(join(ctx.ws, "src/auth"), { recursive: true });
+            writeFileSync(join(ctx.ws, "src/auth/login.rs"), "");
+            // Before a session runs there, its files are the source's.
+            const { files } = await c.req("files.list", { target: newSession(ctx.ws) });
+            assert.ok(files.includes("src/auth/login.rs"));
+            const reference = { kind: "file", path: "src/auth/login.rs" };
+            const composed = [{ text: "Fix " }, { reference }];
+            const written = "[file: src/auth/login.rs]";
+            const sent = `Fix ${written}`;
+            const references = [{ written, reference }];
+
+            const key = await referencedSession(c, ctx.ws, "refs", composed, sent, references);
+            const users = () => userParts(c, key);
+
+            // A draft keeps it, and so does a queued message opened in the box that had the draft.
+            const box = { kind: "session", session: key };
+            const saved = await c.req("draft.save", { draft: "box-refs", target: box, text: composed, at: Date.now() });
+            assert.deepEqual(saved.draft.text, composed);
+            const queued = await queueReference(c, key, composed, sent, references);
+            await c.req("draft.save", { draft: "box-refs", target: box, text: composed, at: Date.now() });
+            const opened = await c.req("queue.edit", { session: key, message: queued.id, draft: "box-refs" });
+            assert.deepEqual(opened.draft.text, composed);
+            const edited = await c.req("session.send", { session: key, message_id: "r-edit", text: [{ reference }, { text: " first" }] });
+            assert.deepEqual(edited.draft.text, composed, "the box gets back what it had");
+            await c.wait(() => users().length === 3, 20000);
+            assert.deepEqual(users()[2], { type: "text", text: `${written} first`, references });
+
+            // Read back from pi's file.
+            await checkStoppedReference(ctx, c, key, sent, references);
+            c.close();
+        },
+    },
+
+    "a session referenced in a message: the agent gets its address, and a deleted one is found nowhere": {
+        setup: { queue: true },
+        async run(ctx) {
+            const c = viewClient(ctx, "phone");
+            const other = await settled(c, ctx.ws);
+            await c.req("session.rename", { session: other, title: "Fix login" });
+            const key = await settled(c, ctx.ws);
+            const addresses = async (place) => (await c.req("agents.list", place)).agents.map((a) => a.address);
+            const agent = { kind: "session", session: other };
+            const own = { kind: "session", session: key };
+            const listed = (await c.req("agents.list", { session: key })).agents.find((a) => a.address.session === other);
+            assert.deepEqual([listed.name, listed.kind], ["Fix login", "thread"]);
+            assert.ok(!(await addresses({ session: key })).some((a) => a.session === key), "not the box's own");
+            const offered = await addresses({ target: newSession(ctx.ws) });
+            for (const address of [agent, own]) assert.ok(offered.some((a) => a.session === address.session));
+            const chat = offered.find((a) => a.kind === "chat");
+            assert.ok(!(await addresses({ chat: chat.chat })).some((a) => a.chat === chat.chat));
+
+            const reference = { kind: "agent", agent, name: listed.name };
+            const composed = [{ text: "Ask " }, { reference }];
+            const written = `[agent: Fix login, session:${other}]`;
+            const references = [{ written, reference }];
+            const saved = await c.req("draft.save", { draft: "box-agents", target: own, text: composed, at: Date.now() });
+            assert.deepEqual(saved.draft.text, composed);
+            const queued = await queueReference(c, key, composed, `Ask ${written}`, references);
+            const opened = await c.req("queue.edit", { session: key, message: queued.id, draft: "box-agents" });
+            assert.deepEqual(opened.draft.text, composed);
+            await c.req("session.send", { session: key, message_id: "a-edit", text: [...composed, { text: " now" }] });
+            await c.wait(() => userParts(c, key).length === 3, 20000);
+            assert.deepEqual(userParts(c, key)[2], { type: "text", text: `Ask ${written} now`, references });
+
+            assert.deepEqual((await c.req("agent.find", { agent })).found.place, { kind: "session" });
+            await stopAndWait(c, other);
+            await c.req("session.delete", { session: other });
+            assert.equal((await c.req("agent.find", { agent })).found, null);
+            assert.ok(!(await addresses({ session: key })).some((a) => a.session === other));
+            c.close();
+        },
+    },
+
+    "a long paste: the agent gets it whole, and the conversation, an edited queue entry, and pi's file have it as one block": {
+        setup: { queue: true },
+        async run(ctx) {
+            const c = viewClient(ctx, "phone");
+            // It has a fence, a pasted block, and a file reference of its own.
+            const text = 'export function open(path: string): string {\n    return read(path)\n}\n// ```text pasted\n// [file: a.rs]\n// ```\n';
+            const content = { kind: "code", language: "typescript" };
+            const block = "````typescript pasted\n" + text + "\n````";
+            const sent = "Why?\n" + block + "\nThanks";
+            const references = [{ written: block, reference: { kind: "paste", text, content } }];
+            const composed = [{ text: "Why?" }, { reference: { kind: "paste", text } }, { text: "Thanks" }];
+
+            const key = await referencedSession(c, ctx.ws, "pastes", composed, sent, references);
+            const users = () => userParts(c, key);
+
+            const box = { kind: "session", session: key };
+            const saved = await c.req("draft.save", { draft: "box-paste", target: box, text: composed, at: Date.now() });
+            assert.deepEqual(saved.draft.text, [{ text: "Why?" }, { reference: { kind: "paste", text, content } }, { text: "Thanks" }]);
+            const over = [{ reference: { kind: "paste", text: "a".repeat(256 * 1024) } }];
+            const refused = await c.reqRaw("draft.save", { draft: "box-paste", target: box, text: over, at: Date.now() });
+            assert.equal(refused.ok, false, "the limit counts it");
+
+            const queued = await queueReference(c, key, composed, sent, references);
+            const opened = await c.req("queue.edit", { session: key, message: queued.id, draft: "box-paste" });
+            assert.deepEqual(opened.draft.text, [{ text: "Why?\n" }, { reference: { kind: "paste", text, content } }, { text: "\nThanks" }]);
+            await c.req("session.send", { session: key, message_id: "p-edit", text: opened.draft.text });
+            await c.wait(() => users().length === 3, 20000);
+            assert.deepEqual(users()[2], { type: "text", text: sent, references });
+
+            await checkStoppedReference(ctx, c, key, sent, references);
+            c.close();
+        },
+    },
+
     async "a session's checkout is browsed: its files, one file, its changes, and a change's diff"(ctx) {
         const c = viewClient(ctx, "phone");
         const key = await settled(c, ctx.ws);
         writeFileSync(join(ctx.ws, "browsed.rs"), "fn a() {}\n");
         execFileSync("git", ["-C", ctx.ws, "add", "browsed.rs"]);
         writeFileSync(join(ctx.ws, "browsed.rs"), "fn b() {}\n");
-        const { files, truncated } = await c.req("session.files", { session: key });
+        const { files, truncated } = await c.req("files.list", { session: key });
         assert.ok(files.includes("browsed.rs"));
         assert.equal(truncated, false);
         const { content: file } = await c.req("session.file", { session: key, path: "browsed.rs", preview: true });
@@ -1326,6 +1471,98 @@ const tests = {
         c.close();
     },
 
+    "a skill's command: the agent gets its text, its images, and which skill to use, sent or queued; it shows as typed": {
+        setup: { queue: true, skills: true },
+        async run(ctx) {
+            const skill = join(ctx.env.PI_CODING_AGENT_DIR, "skills/probe");
+            mkdirSync(skill, { recursive: true });
+            writeFileSync(join(skill, "SKILL.md"), "---\nname: probe\ndescription: A probe.\n---\n\nTHE WHOLE SKILL\n");
+            const c = viewClient(ctx, "mac");
+            /// The texts of the user's messages as pi has them: what the agent got.
+            const got = (key) => {
+                const folder = join(ctx.env.PI_CODING_AGENT_DIR, "sessions");
+                const file = readdirSync(folder, { recursive: true }).find((f) => f.endsWith(".jsonl") && readFileSync(join(folder, f), "utf8").includes("probe skill"));
+                return readFileSync(join(folder, file), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+                    .filter((l) => l.message?.role === "user").slice(1)
+                    .map((l) => l.message.content.find((b) => b.type === "text").text);
+            };
+            const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000001449444154789c63f8cfc0c000c20cffffffff0f001fee05fbb0b897c90000000049454e44ae426082", "hex").toString("base64");
+            const key = await settled(c, ctx.ws);
+            const box = { kind: "session", session: key };
+            const send = async (id, text) => {
+                await c.req("draft.attach", { draft: id, image: `i-${id}`, target: box, mime_type: "image/png", data: png, at: Date.now() });
+                await c.req("session.send", { session: key, message_id: id, text, draft: id });
+            };
+            const users = () => c.model(key).items.filter((i) => i.type === "user").slice(1);
+            const shown = (item) => [item.content.find((b) => b.type === "text").text, item.content.filter((b) => b.type === "image").length];
+            const idle = () => c.wait(() => c.model(key).state?.status === "idle", 20000);
+            await send("s1", "/probe fix this");
+            await c.wait(() => users().length === 1, 20000);
+            assert.deepEqual(shown(users()[0]), ["/probe fix this", 1]);
+            await idle();
+            await send("s2", "/skill:probe");
+            await c.wait(() => users().length === 2, 20000);
+            assert.deepEqual(shown(users()[1]), ["/probe", 1]);
+            await idle();
+            // Sent while the agent works: the queue shows it as typed, and it's changed when it's handed over.
+            await c.req("session.send", { session: key, message_id: "s3", text: "slow 60" });
+            await c.wait(() => c.model(key).state?.status === "working", 20000);
+            await send("s4", "/skill:probe and this");
+            await c.wait(() => c.model(key).state?.queue?.messages?.some((m) => m.text === "/skill:probe and this"), 20000);
+            await c.wait(() => users().length === 4, 30000);
+            assert.deepEqual(shown(users()[3]), ["/probe and this", 1]);
+            await idle();
+            assert.deepEqual(got(key), ["fix this\n\nUse the probe skill.", "Use the probe skill.", "slow 60", "and this\n\nUse the probe skill."]);
+            // Read from its file once it's stopped, and searched, the same.
+            await c.req("session.stop", { session: key });
+            const d = viewClient(ctx, "phone");
+            await d.req("session.watch", { session: key });
+            await d.wait(() => d.model(key)?.items?.filter((i) => i.type === "user").length === 5, 20000);
+            assert.deepEqual(d.model(key).items.filter((i) => i.type === "user").slice(1).map((i) => shown(i)[0]), ["/probe fix this", "/probe", "slow 60", "/probe and this"]);
+            let found = [];
+            for (let i = 0; i < 200 && !found.length; i++) {
+                found = (await d.req("sessions.search", { query: "/probe fix" })).results.filter((r) => r.role === "user");
+                if (!found.length) await sleep(50);
+            }
+            assert.match(found[0].text, /^\/probe fix this/);
+            d.close();
+            c.close();
+        },
+    },
+
+    "commands: a new session's are the ones its pi lists once it runs, skills by short names": {
+        setup: { queue: true, skills: true },
+        async run(ctx) {
+            const agent = ctx.env.PI_CODING_AGENT_DIR;
+            const skill = (folder, name) => {
+                mkdirSync(join(folder, name), { recursive: true });
+                writeFileSync(join(folder, name, "SKILL.md"), `---\nname: ${name}\ndescription: The ${name} skill.\n---\n\nbody\n`);
+            };
+            skill(join(agent, "skills"), "probe");
+            skill(join(agent, "skills"), "review");
+            mkdirSync(join(agent, "prompts"), { recursive: true });
+            writeFileSync(join(agent, "prompts/review.md"), "---\ndescription: The review prompt.\n---\n\nReview $ARGUMENTS\n");
+            const c = viewClient(ctx, "mac");
+            const target = newSession(ctx.ws);
+            const before = (await c.req("commands.list", { target })).commands;
+            const named = (name) => before.find((command) => command.name === name);
+            assert.deepEqual(named("probe"), { name: "probe", description: "The probe skill.", kind: "skill" });
+            assert.deepEqual(named("review"), { name: "review", description: "The review prompt.", kind: "prompt" });
+            assert.deepEqual(named("skill:review"), { name: "skill:review", description: "The review skill.", kind: "skill" });
+            assert.ok(!before.some((command) => command.name.startsWith("piton-")), JSON.stringify(before));
+            // Kept, until a skill is added.
+            const at = Date.now();
+            assert.deepEqual((await c.req("commands.list", { target })).commands, before);
+            assert.ok(Date.now() - at < 500, "from the cache");
+            skill(join(agent, "skills"), "added");
+            const now = (await c.req("commands.list", { target })).commands;
+            assert.ok(now.some((command) => command.name === "added"));
+            const key = await settled(c, ctx.ws);
+            assert.deepEqual((await c.req("commands.list", { session: key })).commands, now);
+            c.close();
+        },
+    },
+
     async "draft images: kept with the draft, sent with its message, gone with it"(ctx) {
         const c = viewClient(ctx, "mac");
         // A 2×2 RGB PNG.
@@ -1334,7 +1571,7 @@ const tests = {
         // An image alone makes a draft: listed with the draft, fetched by id.
         const { draft } = await c.req("draft.attach", { draft: "img-1", image: "a1", target, mime_type: "image/png", data: png, at: 1 });
         assert.equal(draft.images[0].id, "a1", "the client's id names the image");
-        assert.equal(draft.text, "");
+        assert.equal(plainOf(draft.text), "");
         assert.deepEqual(draft.images.map((i) => i.mime_type), ["image/png"]);
         assert.equal((await c.req("sessions.list")).drafts[0].images.length, 1);
         const fetched = await c.req("draft.image", { draft: "img-1", image: draft.images[0].id });
@@ -1452,8 +1689,14 @@ const tests = {
         a.close();
         // Something happens while the client is away.
         const other = viewClient(ctx, "other");
+        await other.req("session.watch", { session: key });
         await other.req("session.send", { session: key, message_id: "m1", text: "while away" });
-        await sleep(1500);
+        await other.wait(() => {
+            // The new user item can arrive before the working state. Wait for this turn's reply and idle.
+            const { items, state } = other.model(key);
+            return state?.status === "idle" && items.some((item) =>
+                item.type === "assistant" && !item.streaming && item.content[0].text === "echo: while away");
+        }, 20000);
         const b = viewClient(ctx, "b");
         await b.req("session.watch", { session: key, from: { view, seq: lastSeq } });
         const catchUp = await b.wait((m) => m.type === "catch_up" && m.session === key);
@@ -1853,6 +2096,262 @@ const tests = {
         c.close();
     },
 
+    async "search: every session's messages; a stopped session is read, and its result opened, without starting it"(ctx) {
+        const c = viewClient(ctx, "phone");
+        const key = await settled(c, ctx.ws, { prompt: "How do we get signing past the firewall?", title: "Signing" });
+        for (const text of ["Firewall **sign**ing again", "something else"]) {
+            await c.req("session.send", { session: key, message_id: text, text });
+            await c.wait(() => c.model(key).state?.status === "idle" && c.model(key).items.some((i) => i.type === "user" && JSON.stringify(i.content).includes(text)), 20000);
+        }
+        // The user's messages alone: the faux model may repeat them.
+        const search = async (client, query, count) => {
+            let found;
+            for (let i = 0; i < 200; i++) {
+                found = await client.req("sessions.search", { query });
+                const results = found.results.filter((r) => r.role === "user");
+                if (results.length === count) return { ...found, results };
+                await sleep(100);
+            }
+            assert.fail(`${query}: expected ${count} results: ${JSON.stringify(found)}`);
+        };
+        // Every word, in any order, each a word's start, the newest first; Markdown's marks aren't in the way.
+        const { results, words } = await search(c, "signing fire", 2);
+        assert.deepEqual(words, ["signing", "fire"]);
+        assert.deepEqual(results.map((r) => r.text), ["Firewall signing again", "How do we get signing past the firewall?"]);
+        for (const result of results) {
+            assert.deepEqual([result.session, result.place, result.title, result.project], [key, { kind: "session" }, "Signing", ctx.ws]);
+        }
+        // Find takes the text as typed, in the running session's whole conversation.
+        const live = await c.req("conversation.find", { session: key, text: "FIREWALL SIGNING" });
+        const liveItems = c.model(key).items.filter((i) => live.matches.some((m) => m.item === i.id && m.count === 1));
+        assert.ok(liveItems.some((i) => i.type === "user"), JSON.stringify(live));
+        assert.deepEqual((await c.req("conversation.find", { session: key, text: "no such text" })).matches, []);
+
+        await c.req("session.stop", { session: key });
+        const state = async (client) => (await client.req("sessions.list")).sessions.find((s) => s.key === key)?.state;
+        for (let i = 0; i < 200 && (await state(c)) !== "stopped"; i++) await sleep(50);
+        c.close();
+
+        // Stopped: watched from its file, a page at a time, with nothing to follow.
+        const d = viewClient(ctx, "mac");
+        const [, oldest] = (await search(d, "signing firewall", 2)).results;
+        await d.req("session.watch", { session: key, limit: 1 });
+        const snap = await d.wait((m) => m.type === "snapshot" && m.session === key);
+        assert.equal(snap.state, null);
+        assert.equal(snap.has_more, true);
+        const { item } = await d.req("conversation.locate", { session: key, role: oldest.role, at: oldest.at });
+        const page = await d.req("conversation.history", { session: key, before: snap.items[0].id, limit: 50 });
+        assert.match(JSON.stringify(page.items.find((i) => i.id === item).content), /signing past the firewall/);
+        // A result's words go through the conversation's messages that have them all.
+        const around = await d.req("conversation.find", { session: key, words: ["fire", "signing"] });
+        assert.ok(around.matches.some((m) => m.item === item && m.count === 2), JSON.stringify(around));
+        assert.ok(around.matches.length > 1, "the other result's message too");
+        const stopped = await d.req("conversation.find", { session: key, text: "past the fire" });
+        assert.ok(stopped.matches.some((m) => m.item === item && m.count === 1), JSON.stringify(stopped));
+        assert.equal((await d.req("conversation.locate", { session: key, role: "user", at: 1 })).item, null);
+        // Watched again with its copy: nothing changed.
+        await d.req("session.watch", { session: key, from: { view: snap.view, seq: snap.seq } });
+        assert.deepEqual((await d.wait((m) => m.type === "catch_up" && m.session === key)).items, []);
+        assert.equal(await state(d), "stopped", "looking at it starts nothing");
+
+        // A pi file no record has, in the folder of a worker deleted since.
+        const gone = join(ctx.root, "ws.workers", "fix-login");
+        const folder = join(ctx.dir, "agent", "sessions", `--${gone.slice(1).replaceAll("/", "-")}--`);
+        mkdirSync(folder, { recursive: true });
+        const file = join(folder, "old.jsonl");
+        const lines = [
+            { type: "session", version: 3, id: "old", cwd: gone },
+            { type: "message", id: "1", parentId: null, message: { role: "user", timestamp: 1700000000000, content: "The zeppelin decision" } },
+        ];
+        writeFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
+        // Every file is compared again some seconds after the last time.
+        const [left] = (await search(d, "zeppelin", 1)).results;
+        assert.deepEqual([left.place, left.title, left.project], [{ kind: "file", file, resumable: false }, "The zeppelin decision", ctx.ws]);
+        await d.req("session.watch", { session: left.session });
+        const read = await d.wait((m) => m.type === "snapshot" && m.session === left.session);
+        assert.equal(read.items[0].content, "The zeppelin decision");
+
+        // Deleted: gone from the results at once.
+        await d.req("session.delete", { session: key });
+        assert.deepEqual((await d.req("sessions.search", { query: "signing" })).results, []);
+        d.close();
+    },
+
+    async "an agent reads and searches another session's conversation, running, stopped, and archived, without starting it"(ctx) {
+        // With an origin, so the other session has a worker, to be deleted.
+        const git = (...args) => execFileSync("git", args, { stdio: "pipe" });
+        const origin = join(ctx.dir, "origin.git");
+        git("init", "-q", "--bare", "-b", "main", origin);
+        git("-C", ctx.ws, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+        git("-C", ctx.ws, "remote", "add", "origin", origin);
+        git("-C", ctx.ws, "push", "-q", "-u", "origin", "main");
+        git("-C", ctx.ws, "remote", "set-head", "origin", "main");
+        const c = viewClient(ctx, "mac");
+        const reader = await settled(c, ctx.ws, { prompt: "env", title: "Reader" });
+        const call = c.model(reader).items.find((i) => i.type === "tool");
+        const { token, relay } = JSON.parse((await c.req("session.tool_output", { session: reader, call_id: call.call_id })).content[0].text);
+        const ask = (op) => agentRequest(relay, token, { type: "agent_conversation", op });
+        const other = await settled(c, ctx.ws, { prompt: "The zeppelin decision", title: "Zeppelins", checkout: "new_worker" });
+        await c.req("session.send", { session: other, message_id: "second", text: "And the airship one" });
+        await c.wait(() => c.model(other).state?.status === "idle" && c.model(other).items.filter((i) => i.type === "run").length === 2, 20000);
+        const agent = { kind: "session", session: other };
+        const users = (page) => page.messages.filter((m) => m.role === "user").map((m) => m.text);
+        const check = async (when) => {
+            const page = await ask({ kind: "read", agent });
+            assert.equal(page.type, "conversation_page", `${when}: ${JSON.stringify(page)}`);
+            assert.equal(page.name, "Zeppelins");
+            assert.deepEqual(users(page), ["The zeppelin decision", "And the airship one"], when);
+            assert.ok(page.messages.some((m) => m.role === "agent"), when);
+            assert.equal(page.more, false);
+            // A message at a time, back to the start: the same conversation.
+            const read = [];
+            let next = { more: true };
+            while (next.more) {
+                next = await ask({ kind: "read", agent, limit: 1, before: read[0]?.at });
+                read.unshift(...next.messages);
+                assert.ok(read.length <= page.messages.length, when);
+            }
+            assert.deepEqual(read, page.messages, when);
+            const found = await ask({ kind: "search", agent, query: "decision ZEP" });
+            assert.equal(found.type, "conversation_matches", JSON.stringify(found));
+            const match = found.matches.find((m) => m.role === "user");
+            assert.deepEqual([match.at, match.excerpt], [page.messages[0].at, "The zeppelin decision"], when);
+        };
+        await check("running");
+        await c.req("session.stop", { session: other });
+        const state = async (key) => (await c.req("sessions.list")).sessions.find((s) => s.key === key)?.state;
+        for (let i = 0; i < 200 && (await state(other)) !== "stopped"; i++) await sleep(50);
+        await check("stopped");
+        assert.equal(await state(other), "stopped", "reading it starts nothing");
+
+        // The project's chat, which nobody opened yet, has nothing; the others are refused as a message to them is.
+        assert.deepEqual((await ask({ kind: "read", agent: { kind: "project" } })).messages, []);
+        const refusal = async (op) => (await ask(op)).refusal?.kind;
+        assert.equal(await refusal({ kind: "read", agent: { kind: "session", session: reader } }), "to_self");
+        assert.equal(await refusal({ kind: "read", agent: { kind: "session", session: 1 } }), "no_such_agent");
+        assert.equal(await refusal({ kind: "search", agent, query: "*" }), "no_words");
+        const assistant = (await c.req("chat.open", { scope: { kind: "app" } })).chat;
+        assert.equal(await refusal({ kind: "read", agent: { kind: "chat", chat: assistant } }), "other_project");
+
+        // Its worker deleted, it's archived: it can be read, and not written to.
+        const worker = (await c.req("sessions.list")).sessions.find((s) => s.key === other).workspace;
+        const { seen } = await c.req("worker.delete_check", { path: worker });
+        await c.req("worker.delete", { path: worker, seen });
+        for (let i = 0; i < 400 && (await state(other)) !== undefined; i++) await sleep(50);
+        assert.equal(await state(other), undefined, "archived");
+        await check("archived");
+        const sent = await agentRequest(relay, token, { type: "message_send", kind: "send", to: { kind: "agent", agent }, text: "x" });
+        assert.equal(sent.refusal?.kind, "recipient_gone", JSON.stringify(sent));
+        c.close();
+    },
+
+    async "search in a chat: its earlier files' messages are found and paged to, stopped and running"(ctx) {
+        mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
+        writeFileSync(join(ctx.ws, ".piton/config.local.toml"), '[sessions.defaults]\nruntime = "host"\n');
+        // An Epic's chat: it runs on the host by the project's default, in a worker cut from the origin.
+        const git = (...args) => execFileSync("git", args, { stdio: "pipe" });
+        const origin = join(ctx.dir, "origin.git");
+        git("init", "-q", "--bare", "-b", "main", origin);
+        git("-C", ctx.ws, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+        git("-C", ctx.ws, "remote", "add", "origin", origin);
+        git("-C", ctx.ws, "push", "-q", "-u", "origin", "main");
+        git("-C", ctx.ws, "remote", "set-head", "origin", "main");
+        let c = viewClient(ctx, "mac");
+        const recorder = await settled(c, ctx.ws, { prompt: "env" });
+        const call = c.model(recorder).items.find((i) => i.type === "tool");
+        const { token, relay } = JSON.parse((await c.req("session.tool_output", { session: recorder, call_id: call.call_id })).content[0].text);
+        const item = { id: "github:o/r#40", reference: "#40", title: "Epic 40" };
+        const recorded = await agentRequest(relay, token, {
+            type: "workflow_entity_started",
+            start: "new",
+            directory: join(ctx.ws, ".piton/.local/epics/40-e"),
+            owner: { kind: "tracked", item },
+            shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+            workflow: { kind: "epic" },
+        });
+        assert.equal(recorded.type, "relations", JSON.stringify(recorded));
+        const scope = { kind: "parent", source: ctx.ws, item };
+        const { chat } = await c.req("chat.open", { scope });
+        const session = async (state) => {
+            for (let i = 0; i < 400; i++) {
+                const { session } = await c.req("chat.open", { scope });
+                if (session?.state === state && (state !== "live" || session.status === "idle")) return session.key;
+                await sleep(50);
+            }
+            assert.fail(`the chat isn't ${state}`);
+        };
+        await c.req("chat.send", { chat, message_id: "a", text: "The zeppelin after" });
+        const key = await session("live");
+        await c.req("chat.stop", { chat });
+        await session("stopped");
+        c.close();
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+
+        // An earlier file of the chat's, put in while the daemon is away: only sandboxed chats rotate.
+        const folder = join(ctx.dir, "agent", "sessions", `--${ctx.ws.slice(1).replaceAll("/", "-")}--`);
+        mkdirSync(folder, { recursive: true });
+        const file = join(folder, "earlier.jsonl");
+        const lines = [
+            { type: "session", version: 3, id: "earlier", cwd: ctx.ws },
+            { type: "message", id: "1", parentId: null, message: { role: "user", timestamp: 1700000000000, content: "The zeppelin before" } },
+        ];
+        writeFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
+        execFileSync("sqlite3", [
+            join(ctx.state, "piton.db"),
+            `UPDATE chat_links SET position = position + 1, reason = 'pi' WHERE chat = ${chat};
+             INSERT INTO chat_links (chat, position, file, started_at, last_message_at, ended_at, indexed)
+             VALUES (${chat}, 0, '${file}', 1700000000000, 1700000000000, 1700000000000, 1);`,
+        ]);
+        ctx.daemon = await startDaemon(ctx);
+        c = viewClient(ctx, "mac");
+
+        // Both files are the one chat's: each result is an item its pages have.
+        const check = async (when) => {
+            let found = [];
+            for (let i = 0; i < 200 && found.length !== 2; i++) {
+                found = (await c.req("sessions.search", { query: "zeppelin" })).results.filter((r) => r.role === "user");
+                await sleep(50);
+            }
+            assert.deepEqual(found.map((r) => r.text), ["The zeppelin after", "The zeppelin before"], when);
+            assert.deepEqual(found.map((r) => r.session), [key, key], when);
+            const from = c.lines.length;
+            await c.req("session.watch", { session: key });
+            let page = await c.wait((m) => m.type === "snapshot" && m.session === key && c.lines.indexOf(m) >= from);
+            const items = [...page.items];
+            while (page.has_more) {
+                page = await c.req("conversation.history", { session: key, before: items[0].id, limit: 50 });
+                items.unshift(...page.items);
+            }
+            const { matches } = await c.req("conversation.find", { session: key, text: "the zeppelin" });
+            for (const result of found) {
+                const { item } = await c.req("conversation.locate", { session: key, role: result.role, at: result.at });
+                assert.ok(matches.some((m) => m.item === item), `${when}: ${JSON.stringify([result, item, matches])}`);
+                assert.ok(JSON.stringify(items.find((i) => i.id === item)?.content)?.includes(result.text), when);
+            }
+            await c.req("session.unwatch", { session: key });
+        };
+        // Another agent reads both files as the one conversation, a message at a time too.
+        const agent = { kind: "chat", chat };
+        const reading = await settled(c, ctx.ws, { prompt: "env", title: "Reader" });
+        const env = c.model(reading).items.find((i) => i.type === "tool");
+        const pi = JSON.parse((await c.req("session.tool_output", { session: reading, call_id: env.call_id })).content[0].text);
+        const ask = (op) => agentRequest(pi.relay, pi.token, { type: "agent_conversation", op });
+        const whole = await ask({ kind: "read", agent });
+        assert.equal(whole.name, "Epic 40", JSON.stringify(whole));
+        assert.deepEqual(whole.messages.filter((m) => m.role === "user").map((m) => m.text), ["The zeppelin before", "The zeppelin after"]);
+        const first = await ask({ kind: "read", agent, before: whole.messages[1].at, limit: 1 });
+        assert.deepEqual([first.messages, first.more], [[whole.messages[0]], false]);
+        const matched = await ask({ kind: "search", agent, query: "zeppelin" });
+        assert.deepEqual(matched.matches.filter((m) => m.role === "user").map((m) => m.excerpt), ["The zeppelin after", "The zeppelin before"]);
+        await check("stopped");
+        assert.equal(await session("stopped"), key, "reading it starts nothing");
+        await c.req("chat.send", { chat, message_id: "b", text: "again" });
+        await session("live");
+        await check("running");
+        c.close();
+    },
+
     async "keep-awake: held while sessions live (idle too), toggled from the view"(ctx) {
         const c = viewClient(ctx, "mac");
         await c.req("sessions.subscribe");
@@ -1907,6 +2406,17 @@ const tests = {
             logging: { policy: { mode: "info" }, default: "info" },
             // The test writes no client file.
             keyboard_shortcuts: [],
+            // Piton's own: the user added none.
+            session_flags: [
+                { key: "needs_decision", name: "Needs Decision", color: "orange", priority: "high" },
+                { key: "needs_review", name: "Needs Review", color: "purple", priority: "high" },
+                { key: "monitoring", name: "Monitoring", color: "blue", priority: "normal" },
+                { key: "on_hold", name: "On Hold", color: "gray", priority: "low" },
+            ],
+            status_labels: {
+                starting: "Starting", planning: "Planning", implementing: "Implementing", blocked: "Blocked",
+                ready: "Ready", shipped: "Shipped", canceled: "Canceled", working: "Working", idle: "Idle", needs_input: "Needs input", stopping: "Stopping", stopped: "Stopped",
+            },
         });
         c.close();
         // The choice is configuration: it's in the host file for the next start.
@@ -1931,6 +2441,13 @@ const tests = {
         assert.equal(readFileSync(localFile, "utf8"), `[projects]\nfavorites = ${JSON.stringify([ctx.ws])}\n`);
         assert.match(readFileSync(hostFile, "utf8"), /^# mine\n/);
         assert.deepEqual(setting(moved.state, "host", "projects.folders").value, roots);
+
+        // A status's word is every device's at once; one that can't be shown changes nothing.
+        const relabeled = await set("host", "sessions.status_labels.ready", "Your turn");
+        assert.deepEqual([relabeled.state.status_labels.ready, relabeled.state.status_labels.idle], ["Your turn", "Idle"]);
+        const tooLong = await c.reqRaw("settings.set", { scope: "host", key: "sessions.status_labels.ready", value: "x".repeat(21) });
+        assert.equal(tooLong.ok, false, JSON.stringify(tooLong));
+        assert.equal((await c.req("daemon.state")).state.status_labels.ready, "Your turn");
 
         // A key that needs a restart is written, and waits.
         const port = await set("host", "integrations.tailscale.port", 9123);
@@ -2059,7 +2576,7 @@ const tests = {
         const notCheckout = await save(join(ctx.root, "group"));
         assert.match(notCheckout.error, /isn't a git checkout/);
         const ok = await save(join(ctx.root, "group", "inner"));
-        assert.equal(ok.data.draft.text, "hi");
+        assert.equal(plainOf(ok.data.draft.text), "hi");
         // Workers and the folders that hold them aren't offered.
         mkdirSync(join(ctx.root, "group", "inner.workers", "w", ".git"), { recursive: true });
         const listed = (await c.req("workspaces.tree")).roots[0].children[0].children.map((n) => n.name);
@@ -2088,15 +2605,15 @@ const tests = {
         const save = (client, text, at, target = newSession(ctx.ws)) =>
             client.req("draft.save", { draft: draftKey, target, text, at });
         const first = await save(c0, "half a thought", 1);
-        assert.equal(first.draft.text, "half a thought");
+        assert.equal(plainOf(first.draft.text), "half a thought");
         // A save racing the first one with the same id updates it, never makes a second.
         await save(c0, "a whole thought", 2);
         const listed = await c0.req("sessions.list");
-        assert.deepEqual(listed.drafts.map((d) => [d.key, d.text]), [[draftKey, "a whole thought"]]);
+        assert.deepEqual(listed.drafts.map((d) => [d.key, plainOf(d.text)]), [[draftKey, "a whole thought"]]);
         assert.equal(listed.sessions.length, 0, "a draft isn't a session");
         // An older save loses and gets the kept draft back.
         const older = await save(c0, "stale", 1);
-        assert.equal(older.draft.text, "a whole thought");
+        assert.equal(plainOf(older.draft.text), "a whole thought");
         assert.equal((await c0.reqRaw("draft.save", { draft: draftKey, target: newSession(ctx.ws), text: "x".repeat(256 * 1024 + 1), at: 3 })).ok, false, "bounded");
         // Emptied, it's gone; typed again, it's back.
         assert.equal((await save(c0, "", 4)).draft, undefined);
@@ -2124,13 +2641,13 @@ const tests = {
             throw new Error(`session ${key} never ${what}: ${JSON.stringify(await entry(key))}`);
         };
         const kept = (await c.req("sessions.list")).drafts;
-        assert.deepEqual(kept.map((d) => d.text), ["a whole thought"], "the draft survives a restart");
+        assert.deepEqual(kept.map((d) => plainOf(d.text)), ["a whole thought"], "the draft survives a restart");
 
         // Submitting with no title model: the session is created, the title step fails, and the prompt stays with it.
         const { session: draft } = await c.req("session.create", { draft: draftKey, expected:kept[0].target });
         const failed = await until(draft.key, (e) => e.state === "failed", "failed");
         assert.deepEqual([failed.run, failed.step, failed.error.kind], ["first", "title", "title"]);
-        assert.deepEqual([failed.draft.key, failed.draft.text], [draftKey, "a whole thought"]);
+        assert.deepEqual([failed.draft.key, plainOf(failed.draft.text)], [draftKey, "a whole thought"]);
         assert.equal((await c.req("sessions.list")).drafts.length, 0, "the draft is the session's now");
         assert.ok(failed.message.length > 0);
         // Clearing a failed run's prompt clears only its text: the session and its error stay.
@@ -2151,7 +2668,7 @@ const tests = {
         // A live session's composer keeps a draft too; sending the message ends it.
         const composer = { kind: "session", session: draft.key };
         await c.req("draft.save", { draft: "composer-e2e", target: composer, text: "next thing", at: 20 });
-        assert.equal((await entry(draft.key)).draft.text, "next thing");
+        assert.equal(plainOf((await entry(draft.key)).draft.text), "next thing");
         await c.req("session.send", { session: draft.key, message_id: "m-composer", text: "next thing" });
         await c.wait(() => c.model(draft.key).items.filter((i) => i.type === "assistant" && !i.streaming).length >= 2, 20000);
         assert.equal((await entry(draft.key)).draft, undefined, "sent: the composer's draft is gone");
@@ -2189,7 +2706,7 @@ const tests = {
             await sleep(50);
         }
         assert.deepEqual([after.state, after.pi_file], ["live", file], JSON.stringify(after));
-        assert.deepEqual([after.draft?.key, after.draft?.text], ["composer-kept", "half a reply"], JSON.stringify(after));
+        assert.deepEqual([after.draft?.key, plainOf(after.draft?.text)], ["composer-kept", "half a reply"], JSON.stringify(after));
         // Stopped by hand, it stays stopped across a restart.
         await restored.req("session.stop", { session: draft.key });
         for (let i = 0; i < 400; i++) {
@@ -2351,6 +2868,7 @@ const tests = {
         const taskDir = join(repo, ".piton/.local/tasks/12-fix-login-flow");
         const started = await agentRequest(pi.relay, pi.token, {
             type: "workflow_entity_started",
+            start: "new",
             directory: taskDir,
             owner: { kind: "tracked", item },
             shape: { kind: "task", branch: { name: "12-fix-login-flow", start: "main", target: "main" } },
@@ -2553,7 +3071,7 @@ const tests = {
             ["source", "host", "faux/faux-2", "high"]);
         const opposite = await start([ctx.ws, "--new-worker", "--sandbox", "--prompt", "override", "--draft"]);
         assert.equal(opposite.code, 0, opposite.err);
-        const override = (await c.req("sessions.list")).drafts.find(d => d.text === "override");
+        const override = (await c.req("sessions.list")).drafts.find(d => plainOf(d.text) === "override");
         assert.deepEqual([override.target.checkout.kind, override.target.runtime], ["new_worker", "sandbox"]);
         await c.req("draft.save", { draft: override.key, target: override.target, text: "", at: Date.now() + 1000 });
         for (const flags of [["--source", "--new-worker"], ["--host", "--sandbox"]]) {
@@ -2562,7 +3080,7 @@ const tests = {
         const file = cli.pi_file;
         assert.ok(file);
         assert.deepEqual(
-            (await c.req("sessions.list")).drafts.map((d) => d.text),
+            (await c.req("sessions.list")).drafts.map((d) => plainOf(d.text)),
             ["later"],
             "the draft is listed for the apps",
         );
@@ -2615,7 +3133,7 @@ const tests = {
             // Opened in the prompt box, which had text: the box shows it, and it's held there.
             await c.req("draft.save", { draft: "box-1", target: { kind: "session", session: key }, text: "half-written", at: Date.now() });
             const opened = await c.req("queue.edit", { session: key, message: id(steers), draft: "box-1" });
-            assert.equal(opened.draft.text, steers);
+            assert.equal(plainOf(opened.draft.text), steers);
             await c.wait(() => queue().find((m) => m.text === steers)?.state === "editing");
             const busy = await c.req("queue.remove", { session: key, message: id(steers) });
             assert.equal(busy.refused.code, "being_edited");
@@ -2635,7 +3153,7 @@ const tests = {
             // Without the box's key, as a box sends a text-only message: the box gets its text back under its own key.
             const sent = await c.req("session.send", { session: key, message_id: "q-edit", text: "steers, edited", mode: "follow_up" });
             assert.equal(sent.disposition, "edited", JSON.stringify(sent));
-            assert.equal(sent.draft?.text, "half-written", "the box gets back what it had");
+            assert.equal(plainOf(sent.draft?.text), "half-written", "the box gets back what it had");
             assert.equal(sent.draft?.key, "box-1");
             await c.wait(() => queue().length === 0 && users().some(([t]) => t === "a follow-up") && c.model(key).state?.status === "idle", 30000);
             assert.deepEqual(users().slice(-3), [
@@ -2830,6 +3348,193 @@ const tests = {
         },
     },
 
+    async "previews: an agent shows a mockup, its revisions are kept, and it goes with its session"(ctx) {
+        let c = viewClient(ctx, "mac");
+        const key = await settled(c, ctx.ws);
+        const file = join(ctx.dir, "cards.html");
+        writeFileSync(file, "<p>first");
+        const list = join(ctx.dir, "list.html");
+        writeFileSync(list, "<p>list");
+        const show = async (id, variants) => {
+            const text = `call show_mockup ${JSON.stringify({ title: "Settings page", variants })}`;
+            await c.req("session.send", { session: key, message_id: id, text });
+            const shown = () => c.model(key).items.filter((i) => i.type === "tool" && i.name === "show_mockup");
+            await c.wait(() => c.model(key).state?.status === "idle" && shown().some((i) => i.view?.revision === Number(id.at(-1))), 20000);
+            return shown().at(-1);
+        };
+        const mark = async (client = c) => (await client.req("sessions.list")).sessions.find((s) => s.key === key).previews;
+        const page = async (client, at) => Buffer.from((await client.req("preview.page", at)).data, "base64").toString();
+
+        assert.equal(await mark(), undefined);
+        const item = await show("show-1", [{ name: "Cards", file }]);
+        const { preview } = item.view;
+        assert.deepEqual(item.view, { type: "preview", preview, revision: 1, title: "Settings page", variants: ["Cards"] });
+        assert.deepEqual(item.actions, [{ type: "showed", title: "Settings page" }]);
+        assert.deepEqual(await mark(), { newest: { preview, revision: 1 }, unseen: true, changes: 0 });
+
+        // The file changes: what's kept doesn't, until it's shown again.
+        writeFileSync(file, "<p>second");
+        assert.equal(await page(c, { preview, revision: 1, variant: 0 }), "<p>first");
+        assert.deepEqual(await mark(), { newest: { preview, revision: 1 }, unseen: false, changes: 0 });
+        await show("show-2", [{ name: "Cards", file }, { name: "List", file: list }]);
+        assert.deepEqual(await mark(), { newest: { preview, revision: 2 }, unseen: true, changes: 0 });
+
+        // Another device, after the daemon restarted.
+        c.close();
+        ctx.daemon.kill("SIGTERM");
+        await ctx.daemon.exited;
+        ctx.daemon = await startDaemon(ctx);
+        c = viewClient(ctx, "phone", "iphone");
+        const { previews } = await c.req("previews.list", { session: key });
+        assert.deepEqual(
+            previews.map((p) => [p.id, p.title, p.seen, p.revisions.map((r) => [r.number, r.variants.map((v) => [v.name, v.content.kind])])]),
+            [[preview, "Settings page", 1, [[1, [["Cards", "page"]]], [2, [["Cards", "page"], ["List", "page"]]]]]],
+        );
+        assert.equal(await page(c, { preview, revision: 1, variant: 0 }), "<p>first");
+        assert.equal(await page(c, { preview, revision: 2, variant: 0 }), "<p>second");
+        assert.equal(await page(c, { preview, revision: 2, variant: 1 }), "<p>list");
+        const missing = await c.reqRaw("preview.page", { preview, revision: 2, variant: 2 });
+        assert.match(missing.error, /isn't kept/);
+
+        // Deleted with its session, its files too.
+        const pages = join(ctx.state, "previews");
+        assert.equal(readdirSync(pages).length, 2);
+        await waitLive(c, key);
+        await c.req("session.stop", { session: key });
+        await c.req("session.delete", { session: key });
+        assert.deepEqual(readdirSync(pages), []);
+        assert.match((await c.reqRaw("preview.page", { preview, revision: 1, variant: 0 })).error, /isn't kept/);
+        c.close();
+    },
+
+    "comments: a mockup's drafts go to its agent together, come back when their message is removed, and go with a pick": {
+        setup: { queue: true },
+        async run(ctx) {
+            let c = viewClient(ctx, "mac");
+            const key = await settled(c, ctx.ws);
+            const state = () => c.model(key).state;
+            const queue = () => state()?.queue?.messages ?? [];
+            const idle = () => c.wait(() => state()?.status === "idle", 20000);
+            const file = join(ctx.dir, "cards.html");
+            writeFileSync(file, "<button id=save>Save</button>");
+            const call = async (id, tool, args) => {
+                await c.req("session.send", { session: key, message_id: id, text: `call ${tool} ${JSON.stringify(args)}` });
+            };
+            const calls = (name) => c.model(key).items.filter((i) => i.type === "tool" && i.name === name && i.status !== "running");
+            const variants = [{ name: "Cards", file }, { name: "List", file }];
+            await call("c-show", "show_mockup", { title: "Settings page", variants });
+            await c.wait(() => calls("show_mockup").length === 1, 20000);
+            await idle();
+            const { preview } = calls("show_mockup")[0].view;
+
+            const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]).toString("base64");
+            const target = {
+                kind: "element", on: "page", tag: "button", role: "button", name: "Save", selector: "#save",
+                bounds: { x: 1, y: 2, width: 30, height: 20 },
+            };
+            const comment = (key, text, more = {}) => ({
+                preview, revision: 1, variant: 0, key, size: { name: "mobile", width: 390, height: 844 }, target, text, picture: png, ...more,
+            });
+            const comments = async () => (await c.req("previews.list", { session: key })).previews[0].comments;
+            const states = async () => (await comments()).map((m) => [m.number, m.state.kind]);
+            const changes = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key).previews.changes;
+
+            assert.match((await c.reqRaw("comments.send", { preview })).error, /no comment/);
+            assert.deepEqual(await c.req("comment.add", comment("k1", "Bigger")), { number: 1 });
+            // Its reply lost, it's sent again.
+            assert.deepEqual(await c.req("comment.add", comment("k1", "Bigger")), { number: 1 });
+            assert.deepEqual(await c.req("comment.add", comment("k2", "Why?", { variant: 1, target: { kind: "position", on: "page", x: 5, y: 6 } })), { number: 2 });
+            await c.req("comment.edit", { preview, number: 1, text: "Much bigger" });
+            assert.match((await c.reqRaw("comment.add", comment("k3", "x", { variant: 2 }))).error, /isn't kept/);
+            assert.match((await c.reqRaw("comment.add", comment("k3", "x", { picture: "cG5n" }))).error, /PNG/);
+            assert.deepEqual(await states(), [[1, "draft"], [2, "draft"]]);
+
+            // The prompt box has text, which isn't theirs to take.
+            await c.req("draft.save", { draft: "box-c", target: { kind: "session", session: key }, text: "half-written", at: Date.now() });
+            const draft = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key).draft;
+            await c.req("session.send", { session: key, message_id: "c-run", text: "slow 400" });
+            await c.wait(() => c.model(key).items.some((i) => i.type === "assistant" && i.streaming), 20000);
+            await c.req("draft.save", { draft: "box-c", target: { kind: "session", session: key }, text: "half-written", at: Date.now() });
+            const before = await changes();
+            await c.req("comments.send", { preview });
+            await c.wait(() => queue().length === 1);
+            assert.ok((await changes()) > before);
+            assert.deepEqual(await states(), [[1, "sent"], [2, "sent"]]);
+            assert.match((await c.reqRaw("comment.edit", { preview, number: 1, text: "late" })).error, /already sent/);
+            assert.ok(await draft(), "the prompt box keeps its text");
+            const [waiting] = queue();
+            assert.match(waiting.text, /Comment 1.*button "Save".*#save[^]*Much bigger[^]*Comment 2.*5, 6[^]*Why\?/);
+            assert.equal(waiting.images.length, 2);
+
+            // Removed from the queue, the agent never gets them: they're drafts again, also after an edit was cancelled.
+            await c.req("queue.edit", { session: key, message: waiting.id, draft: "box-c" });
+            // More of them sent meanwhile are a message of their own: the one open in the box stays open there.
+            assert.deepEqual(await c.req("comment.add", comment("k5", "One more")), { number: 3 });
+            await c.req("comments.send", { preview });
+            await c.wait(() => queue().length === 2);
+            assert.deepEqual(queue().map((m) => m.state), ["editing", "waiting"]);
+            assert.equal(queue()[0].text, waiting.text);
+            await c.req("queue.remove", { session: key, message: queue()[1].id });
+            assert.deepEqual(await states(), [[1, "sent"], [2, "sent"], [3, "draft"]]);
+            await c.req("comment.delete", { preview, number: 3 });
+            await c.req("queue.cancel_edit", { session: key, draft: "box-c" });
+            await c.req("queue.remove", { session: key, message: waiting.id });
+            assert.deepEqual(await states(), [[1, "draft"], [2, "draft"]]);
+
+            // Left in the queue by a session that ends.
+            await c.req("comments.send", { preview });
+            await c.wait(() => queue().length === 1);
+            assert.deepEqual(await states(), [[1, "sent"], [2, "sent"]]);
+            await c.req("session.restart", { session: key, interrupt: true });
+            await waitLive(c, key);
+            assert.deepEqual(await states(), [[1, "draft"], [2, "draft"]]);
+            await c.req("comment.delete", { preview, number: 2 });
+
+            // Sent to an idle agent, it's a message from the user, with its picture.
+            await c.req("session.watch", { session: key });
+            await idle();
+            await c.req("comments.send", { preview });
+            const sent = () => c.model(key).items.findLast((i) => i.type === "user" && JSON.stringify(i.content).includes("Comment 1"));
+            await c.wait(() => sent(), 20000);
+            await idle();
+            assert.deepEqual(await states(), [[1, "sent"]]);
+
+            // The agent says what it did, and only about comments it has.
+            await call("c-bad", "show_mockup", { title: "Settings page", variants, addressed: [{ comment: 9, did: "x" }] });
+            await c.wait(() => calls("show_mockup").length === 2, 20000);
+            await idle();
+            assert.equal(calls("show_mockup")[1].status, "error");
+            await call("c-next", "show_mockup", { title: "Settings page", variants, addressed: [{ comment: 1, did: "Made it wider" }] });
+            await c.wait(() => calls("show_mockup").length === 3, 20000);
+            await idle();
+            assert.equal(calls("show_mockup")[2].view.revision, 2, "the refused one kept nothing");
+            const { at: _, ...answered } = (await comments())[0].state;
+            assert.deepEqual(answered, { kind: "answered", revision: 2, text: "Made it wider" });
+
+            // A pick waits, and a draft goes with the answer.
+            assert.deepEqual(await c.req("comment.add", comment("k4", "Less shadow", { revision: 2 })), { number: 2 });
+            await call("c-pick", "pick_variant", { title: "Settings page", question: "Which one?" });
+            await c.wait(() => state()?.question?.title === "Which one?", 20000);
+            const { question } = state();
+            assert.deepEqual(question.subject, { kind: "preview", preview, revision: 2, title: "Settings page" });
+            await c.req("session.answer", { session: key, question: question.id, answer: { answer: "send", fields: { variant: { option: "List" } } } });
+            await c.wait(() => calls("pick_variant").length === 1, 20000);
+            const out = await c.req("session.tool_output", { session: key, call_id: calls("pick_variant")[0].call_id });
+            assert.match(JSON.stringify(out.content), /List.*Less shadow/);
+            assert.deepEqual(await states(), [[1, "answered"], [2, "sent"]]);
+            await idle();
+
+            // Kept over a restart of the daemon, and gone with the session.
+            c.close();
+            ctx.daemon.kill("SIGTERM");
+            await ctx.daemon.exited;
+            ctx.daemon = await startDaemon(ctx);
+            c = viewClient(ctx, "phone", "iphone");
+            assert.deepEqual(await states(), [[1, "answered"], [2, "sent"]]);
+            c.close();
+        },
+    },
+
     "workspaces: without roots, the apps can't browse or start sessions": {
         setup: { roots: false },
         async run(ctx) {
@@ -2845,26 +3550,7 @@ const tests = {
     },
 };
 
-const only = process.argv.slice(2);
-let failed = 0;
-for (const [name, test] of Object.entries(tests)) {
-    if (only.length && !only.some((o) => name.includes(o))) continue;
-    // A test is a function, or `{ setup, run }` when it needs a different config.
+await runCases(tests, (test, dir) => {
     const { setup: options, run } = typeof test === "function" ? { run: test } : test;
-    const ctx = setup(options);
-    // A test that restarts the daemon replaces `ctx.daemon`.
-    ctx.daemon = await startDaemon(ctx);
-    const t = Date.now();
-    console.log(`run  ${name}`);
-    try {
-        await run(ctx);
-        console.log(`ok   ${name} (${Date.now() - t} ms)`);
-    } catch (e) {
-        failed++;
-        console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 25).join("\n     ")}\n     daemon: ${ctx.daemon.err().slice(-1500)}`);
-    } finally {
-        ctx.daemon.kill("SIGTERM");
-        await ctx.daemon.exited;
-    }
-}
-process.exit(failed ? 1 : 0);
+    return withDaemon(setup(dir, options), run);
+});

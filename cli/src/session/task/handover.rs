@@ -10,6 +10,7 @@ use crate::{
     messages::Moment,
     session::{
         MessagesHook,
+        message_text::MessageText,
         queue::{Boundary, BoxContent, Ended, Handover, Lane, Next, QueueError, QueuedImage, Sent},
     },
 };
@@ -55,8 +56,8 @@ impl SessionTask {
             }
             Next::HandOver(h) => Some(WireHandover::User {
                 deliver_as: h.lane.pi_name(),
-                text: h.content.text,
-                images: h.content.images,
+                text: h.text,
+                images: h.images,
             }),
             Next::Nothing => self.agent_messages(boundary, ended),
         };
@@ -153,7 +154,7 @@ impl SessionTask {
     /// the box: the caller sends a new message (which resumed what an abort kept).
     pub(super) fn send_edited(&mut self, text: &str, images: &[Value]) -> Option<Value> {
         let content = BoxContent {
-            text: text.to_string(),
+            text: MessageText::read(text),
             images: images.to_vec(),
         };
         let previous = match self.view.send_queued(content) {
@@ -194,11 +195,11 @@ impl SessionTask {
         let mut rpc = json!({
             "type": "prompt",
             "id": id,
-            "message": handover.content.text,
+            "message": handover.text,
             "streamingBehavior": handover.lane.pi_name(),
         });
-        if !handover.content.images.is_empty() {
-            rpc["images"] = Value::Array(handover.content.images);
+        if !handover.images.is_empty() {
+            rpc["images"] = Value::Array(handover.images);
         }
         self.send_to_pi(&rpc);
     }
@@ -221,6 +222,11 @@ impl SessionTask {
 
     /// The queue changed: the view state shows it, and attached clients (pi.nvim) get it as pi's `queue_update`.
     pub(super) fn queue_changed(&mut self) {
+        let dropped = self.view.queue_mut().take_dropped();
+        if !dropped.is_empty() {
+            let key = lock(&self.shared).key;
+            (self.hooks.messages_dropped)(key, dropped);
+        }
         let record = self.view.queue_mut().pi_record();
         if self.queue_sent.as_ref() != Some(&record) {
             self.queue_sent = Some(record.clone());

@@ -5,13 +5,18 @@ import { channel, openUserRequest, withdrawUserRequest } from "../../../extensio
 // more than the next gate ("ship it" submits and ships in one run). It's only a notice: a daemon that can't be told
 // never fails the step.
 
-/** What the work waits for. */
-export type UserWait = "plan" | "submit" | "ship"
+/**
+ * What the work waits for. `complete` and `completeUmbrella` are an Epic's or a parent Task's `ship` gate, once all its
+ * Tasks are closed: with nothing to merge, or with its umbrella branch.
+ */
+export type UserWait = "plan" | "submit" | "ship" | "complete" | "completeUmbrella"
 
 const HEADLINES: Record<UserWait, string> = {
     plan: "The plan is ready",
     submit: "Ready to submit: commit, push, and open the pull request",
     ship: "Ready to ship: merge the pull request",
+    complete: "Every Task is closed: ready to complete",
+    completeUmbrella: "Every Task is closed: ready to complete, merging its branch",
 }
 
 /** How long a step waits on the daemon for a notice. */

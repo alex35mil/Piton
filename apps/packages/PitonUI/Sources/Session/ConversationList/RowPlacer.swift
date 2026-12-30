@@ -15,17 +15,24 @@ final class RowPlacer {
     private var measurers: [String: AnyObject] = [:]
     /// The row the parts belong to: its measurers are its own.
     private var row = ""
+    /// The messages with something to fold, as the row's parts are placed.
+    private var folds: [PlacedFold] = []
+    /// A line of a message's body text (`textLine`), once measured.
+    private var messageLine: CGFloat?
 
     init(style: RowStyle) {
         self.style = style
     }
 
-    /// `node`'s height at `width`, and its parts placed from the row's top-left.
-    func place(_ node: RowNode, row: String, width: CGFloat) -> (height: CGFloat, parts: [PlacedPart]) {
+    /// `node`'s height at `width`, its parts placed from the row's top-left, and the messages in it that fold.
+    func place(_ node: RowNode, row: String, width: CGFloat) -> (
+        height: CGFloat, parts: [PlacedPart], folds: [PlacedFold]
+    ) {
         self.row = row
+        folds = []
         var parts: [PlacedPart] = []
         let height = place(node, at: CGPoint.zero, width: max(width, 1), into: &parts)
-        return (height, parts)
+        return (height, parts, folds)
     }
 
     /// Lets go of the measurers of rows not in `rows`.
@@ -40,11 +47,21 @@ final class RowPlacer {
             let height = measure(text, id: id, width: width)
             parts.append(.text(id, text, CGRect(x: origin.x, y: origin.y, width: width, height: height)))
             return height
+        case .message(let id, let text, let folding):
+            return placeMessage(id, text, folding, at: origin, width: width, into: &parts)
         case .line(let id, let items, let tap, let tooltip):
             let placed = placeLine(items, width: width)
             let frame = CGRect(x: origin.x, y: origin.y, width: width, height: placed.height)
             let shifted = placed.items.map { ($0.item, $0.frame.offsetBy(dx: origin.x, dy: origin.y)) }
-            parts.append(.line(id, shifted, frame, tap: tap, tooltip: tooltip))
+            let placedTap = tap.map { tap in
+                PlacedTap(
+                    frame: CGRect(
+                        x: frame.minX - tap.leading, y: frame.minY - tap.top,
+                        width: frame.width + tap.leading + tap.trailing,
+                        height: frame.height + tap.top + tap.bottom),
+                    action: tap.action)
+            }
+            parts.append(.line(id, shifted, frame, tap: placedTap, tooltip: tooltip))
             return placed.height
         case .stack(let nodes, let spacing):
             var y = origin.y
@@ -58,6 +75,9 @@ final class RowPlacer {
             let height = place(
                 child, at: CGPoint(x: origin.x + leading, y: origin.y + top), width: inner, into: &parts)
             return top + height + bottom
+        case .trailing(let child, let share):
+            let inner = max((width * share).rounded(), 1)
+            return place(child, at: CGPoint(x: origin.x + width - inner, y: origin.y), width: inner, into: &parts)
         case .card(let id, let look, let padding, let child):
             let index = parts.count
             parts.append(.gapMarker)
@@ -143,6 +163,65 @@ final class RowPlacer {
 
     // MARK: Text
 
+    /// A message's text, with the control that opens and folds it when it's long. How long it is counts its code folded, so
+    /// opening a block never folds the message around it.
+    private func placeMessage(
+        _ id: String, _ text: MarkdownText, _ folding: MessageFolding, at origin: CGPoint, width: CGFloat,
+        into parts: inout [PlacedPart]
+    ) -> CGFloat {
+        let look = CodeBlockLook.cached(theme: style.theme, typography: style.typography)
+        let height = measure(.markdown(text), id: id, width: width)
+        let opened = folding.codes.filter { folding.fold.openCode.contains($0.code) }.reduce(CGFloat(0)) {
+            $0 + look.height($1, width: width, fold: CodeFold(isOpen: true, toggle: {}))
+                - look.height($1, width: width, fold: CodeFold(isOpen: false, toggle: {}))
+        }
+        let line = textLine(like: text)
+        let isLong = height - opened > line * CGFloat(MessageFold.most)
+        let shown =
+            isLong && !folding.fold.isOpen
+            ? measurer("\(row)|\(id)", MarkdownText.self).cut(at: line * CGFloat(MessageFold.shown)) : height
+        parts.append(
+            .text(id, .markdown(text), CGRect(x: origin.x, y: origin.y, width: width, height: shown)))
+        var total = shown
+        if isLong {
+            let gap = style.space.s
+            let isOpen = folding.fold.isOpen
+            let control = RowNode.line(
+                "\(id).fold",
+                [
+                    .chevron(.disclosure, expanded: isOpen, size: style.typography.points(.caption) * 0.9),
+                    .label(style.line(isOpen ? "Show less" : "Show more", font: style.caption, color: style.dim)),
+                ],
+                tap: LineTap(
+                    top: gap, leading: style.space.m, bottom: folding.reachBelow, trailing: style.space.m,
+                    action: folding.toggle))
+            total +=
+                gap + place(control, at: CGPoint(x: origin.x, y: origin.y + shown + gap), width: width, into: &parts)
+        }
+        if isLong || !folding.codes.isEmpty {
+            folds.append(
+                PlacedFold(
+                    id: id, message: folding.message, fold: folding.fold, codes: folding.codes,
+                    isLong: isLong, shown: shown,
+                    frame: CGRect(x: origin.x, y: origin.y, width: width, height: total)))
+        }
+        return total
+    }
+
+    /// How much a line adds to a message's height, as TextKit lays its body text out: not always what the font's metrics
+    /// add up to.
+    private func textLine(like text: MarkdownText) -> CGFloat {
+        if let messageLine { return messageLine }
+        func height(_ lines: String) -> CGFloat {
+            let document = MarkdownDocument(lines, streaming: false, breaks: .hard)
+            return TextMeasurer<MarkdownText>().height(
+                MarkdownText(document: document, style: text.style, embeds: text.embeds), width: 1_000)
+        }
+        let line = height("a\nb") - height("a")
+        messageLine = line
+        return line
+    }
+
     func measure(_ text: RowTextSource, id: String, width: CGFloat) -> CGFloat {
         let key = "\(row)|\(id)"
         switch text {
@@ -150,6 +229,23 @@ final class RowPlacer {
         case .plain(let source): return measurer(key, PlainText.self).height(source, width: width)
         case .code(let source): return measurer(key, CodeText.self).height(source, width: width)
         }
+    }
+
+    /// How far below its own top text part `id` of `row`, placed before, has its `index`th match.
+    func top(of index: Int, _ matcher: TextMatcher, in text: RowTextSource, id: String, row: String) -> CGFloat? {
+        let key = "\(row)|\(id)"
+        switch text {
+        case .markdown(let source):
+            return measurer(key, MarkdownText.self).top(of: index, matcher).map { $0 + source.vertical }
+        case .plain(let source):
+            return measurer(key, PlainText.self).top(of: index, matcher).map { $0 + source.vertical }
+        case .code(let source): return measurer(key, CodeText.self).top(of: index, matcher).map { $0 + source.vertical }
+        }
+    }
+
+    /// The `index`th match in message `id` of `row`, placed before.
+    func match(_ index: Int, _ matcher: TextMatcher, id: String, row: String) -> TextMatch? {
+        measurer("\(row)|\(id)", MarkdownText.self).match(index, matcher)
     }
 
     private func measurer<Source: TextSource>(_ key: String, _: Source.Type) -> TextMeasurer<Source> {
@@ -163,7 +259,7 @@ final class RowPlacer {
 
     /// A line's items from its leading edge: fixed items at their size, a truncating one as wide as it is up to
     /// what's left, spacers sharing the rest. When they don't all fit whole, labels with a short text take it first.
-    /// Items are centered on the line.
+    /// Items are centered on the line's first row: beside a label that wraps, an icon or a time stays with its first line.
     func placeLine(_ items: [LineItem], width: CGFloat) -> (height: CGFloat, items: [(item: LineItem, frame: CGRect)]) {
         let spacing = items.dropLast().reduce(CGFloat(0)) { $0 + Self.gap(after: $1, style: style) }
         var items = items
@@ -192,16 +288,34 @@ final class RowPlacer {
         for index in items.indices where Self.fills(items[index]) {
             sizes[index].width += left / CGFloat(fillers)
         }
-        let height = max(sizes.map(\.height).max() ?? 0, 0)
+        let rows = zip(items, sizes).map { Self.firstRow(of: $0, height: $1.height) }
+        let row = rows.max() ?? 0
+        var height: CGFloat = 0
         var x: CGFloat = 0
         var placed: [(LineItem, CGRect)] = []
         for (index, item) in items.enumerated() {
             if index > 0 { x += Self.gap(after: items[index - 1], style: style) }
             let size = sizes[index]
-            placed.append((item, CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height)))
+            let frame = CGRect(x: x, y: (row - rows[index]) / 2, width: size.width, height: size.height)
+            placed.append((item, frame))
+            height = max(height, frame.maxY)
             x += size.width
         }
         return (ceil(height), placed)
+    }
+
+    /// The height of an item's first row: a label's first line, anything else whole.
+    private static func firstRow(of item: LineItem, height: CGFloat) -> CGFloat {
+        switch item {
+        case .label(let text, _, _, _, _):
+            guard text.length > 0, let font = text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont else {
+                return height
+            }
+            return min(RowStyle.lineHeight(font), height)
+        case .badge, .symbol, .robot, .spinner, .dot, .spacer, .hairline, .elapsed, .copy, .menu, .chevron, .link,
+            .marked:
+            return height
+        }
     }
 
     /// The room after `item` on a line: a disclosure's chevron sits `space.xs + 2` from its label

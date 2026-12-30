@@ -37,9 +37,10 @@ Deleting a worker, from any client, archives its sessions: they leave the list, 
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
 file, and can delete a worker with all its sessions.
 
-The apps don't wait for a worker's deletion: its sessions show "Deleting" until they leave the list, and a restart of the
-daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens the
-session, which shows why, with Keep Worker and Retry. See "Sessions" in [design.md](design.md).
+The apps don't wait for a worker's deletion: its sessions show "Deleting" until the clone's files are gone, and a restart
+of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens
+the session, which shows why, with Keep Worker and Retry. When only some files couldn't be removed, the sessions show
+"Files not removed": the worker can't be kept any more, and Retry removes what's left. See "Sessions" in [design.md](design.md).
 
 ## Workers
 
@@ -71,7 +72,7 @@ An agent in a session can list and delete its own project's workers too, through
 tools (the pi package's `workers` extension). Piton asks you in the session first, unless `[sessions.permissions]
 delete_worker` answers ("Agents start sessions" below); listing never asks. It gets a new worker only by starting a
 session in one. Deleting a worker with uncommitted or unpushed
-work asks again every time, showing that work. A session may delete the worker it runs in; it ends with it.
+work, or with sessions you flagged ("Flags" below), asks again every time, showing them. A session may delete the worker it runs in; it ends with it.
 
 Per-project settings live in `.piton/config.toml` in the source checkout (read only from there, never from a worker):
 `[workers.clone]` says how clones are made, `[workers.permissions]` decides what Piton does for workers without
@@ -88,6 +89,22 @@ update_protected_files = "ask"   # ask, allow, or deny: a new worker's .pi/ diff
 
 Each key can go in any level's `config.toml` or `config.local.toml`; the nearest that sets it wins. A repository's
 committed `"allow"` counts only once you trust the repository.
+
+**Time limit for the agent's commands.** A bash command of the agent's that runs for 10 minutes is stopped with everything it
+started, so one that never ends can't hold its session. Set another limit for every project in the global `config.toml` (or in
+Settings › Pi › Bash Tool), or for one project in its `.piton/config.toml`; the nearest wins:
+
+```toml
+[tools.bash]
+timeout = "10m"                  # or "never"
+```
+
+- The agent can give a command its own limit, longer or shorter, and that one counts. When the default limit stops a
+  command, the agent is told which limit it was and how to run a longer one.
+- It holds for commands run from codemode scripts too, and not for your own `!` commands, which you stop yourself.
+- Time a command waits for your approval doesn't count: before it starts, before it runs again after a sandbox block, or
+  while Piton holds its connection and asks you about the host.
+- It holds in sessions Piton runs. A pi you start yourself keeps pi's own bash, with no default limit.
 
 Creating a worker copies your checkout as it is, on any branch and with uncommitted work, and never changes it. In the
 copy, Piton fetches the worker's base branch, checks it out at the remote's commit, deletes the other local branches,
@@ -120,7 +137,9 @@ creating a worker and leaves your checkout as it is after shipping.
 
 Creating workers and updating your checkout run one at a time for each repository, whoever asks: a second one there waits
 for the first. A deletion waits for neither. A deleted worker's folder is moved to `<repo>.workers/.deleted/` first and its
-files removed from there; anything left is removed when the daemon next starts.
+files removed from there, which can take half a minute; `piton worker delete` returns once it's moved. Until the files
+are gone, no new worker gets that name. What can't be removed is listed by `piton worker ls` with why;
+`piton worker delete` on the same path tries again, and so does the daemon when it next starts.
 
 ## pi.nvim
 
@@ -199,9 +218,19 @@ args = []                 # added only for sessions, after `--mode rpc`
 terminate_after = "15s"   # after closing stdin, before SIGTERM
 kill_after = "3s"         # after SIGTERM, before SIGKILL
 
-[pi.commands]
-memory_percent = 50       # how much of the Mac's memory one command and everything it starts may use together;
-                          # over it, the command is stopped and the agent told
+[tools.bash]
+memory_percent = 50       # how much of the Mac's memory one command (the agent's or your own `!` command) and everything
+                          # it starts may use together; over it, the command is stopped and its result says so
+
+[sessions]
+flag_order = ["needs_decision", "needs_review", "monitoring", "on_hold"]  # the order you're offered your flags in
+
+[sessions.flags]          # your flags, over the default ones ("Flags" below): add, change, or false to remove
+blocked = { name = "Blocked", color = "red" }  # red, orange, yellow, green, blue, purple, gray
+
+[sessions.status_labels]  # the words sessions show for how they're doing ("Status" below); a key left out keeps Piton's
+working = "Busy"
+ready = "Your turn"
 
 [workspace.runs.verbs]    # a run's verbs, picked at random per run (below)
 built_in = true           # pick from Piton's own too; false: only from yours
@@ -257,7 +286,7 @@ With no pairs at all (`built_in = false` and none of your own), a run is "Workin
 conversation opened after pi or the daemon restarted has none for its earlier runs.
 
 Durations are a whole number and one unit: `ms`, `s`, `m`, or `h` (`"500ms"`, `"10s"`, `"10m"`, `"1h"`). Only
-`approvals.timeout` also takes `"never"`; zero isn't a duration.
+`approvals.timeout` also takes `"never"`, as `tools.bash.timeout` in `config.toml` does; zero isn't a duration.
 
 `config.client.toml`:
 
@@ -288,7 +317,7 @@ diff_layout = { default = "auto", ipad = "inline" }  # how a diff opens: auto (s
                                                      # side_by_side, inline; unset: auto; on iPhone always inline
 
 [workspace.widgets.shown] # the session's widgets, in order: a name, or a table with its name and options;
-                          # unset: all five, none extended
+                          # unset: all six, none extended
 default = [{ name = "work", extended = true }, "diff", "context", "limits", "environment"]
 mac     = [{ name = "work", extended = true }, { name = "diff", extended = true }, "context", "limits", "environment"]
 iphone  = ["work", "limits"]
@@ -321,9 +350,9 @@ bindings = {
 }
 ```
 
-`[workspace.widgets] shown` lists the session's widgets (`work`, `diff`, `context`, `limits`, `environment`) in display order.
+`[workspace.widgets] shown` lists the session's widgets (`work`, `app_runs`, `diff`, `context`, `limits`, `environment`) in display order.
 Each entry is a widget's name, or a table with its `name` and options: `extended = true` starts it extended (every
-widget but `limits`, which has one form). Per device only at the setting level: a device's list says which widgets it
+widget but `limits` and `app_runs`, which have one form). Per device only at the setting level: a device's list says which widgets it
 shows, in what order, and each one's options. An unknown or repeated name, or an option the widget doesn't take, fails
 the file. Settings > Workspace writes the whole list of the section in effect there, a widget with no option set as
 its name.
@@ -335,8 +364,8 @@ had no subscription windows, so the widget stays hidden. Check [ChatGPT usage](h
 Each `[[keyboard.shortcuts]]` block has an optional `context` (absent: the window), an
 optional `device`, and `bindings` from a key sequence to an action, or `false` to make the sequence do nothing there; any
 other key (`override` included) fails the file. The contexts nest: `session_list`, `conversation` with `prompt` inside it and `new_session_prompt`
-inside that, and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
-`tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_chat` (while the floating chat is in front;
+inside that, `find` beside `prompt` (while the find bar is open or a search result's words are marked, wherever the focus is: its bindings win over the prompt box's) with `find_bar` inside it (while the bar's field has the focus), and `question` beside `prompt` (while the question a session asks has the keys) with `question_rows` inside it (while none of its text fields is typed in), `diagram` (an open diagram), `explorer` (an open file or diff), `changes` (the open files of a question's change), `review_panel` (while the Review Panel shows: beside the conversation, the conversation's and the prompt box's bindings win over its own) with `focused_review_panel` inside it (while the keys are the panel's: it covers the window, its mockup or its comments have the focus, or a comment is chosen or written), `search` (the search of every session, with its conversation's bindings inside it), `picker` with each picker's own inside it: `session_picker` (⌘T), `project_picker`,
+`tracker_picker`, `worker_picker`, `command_palette`, and `session_action_picker` (⌘K), and `floating_panel` (while the floating panel is in front;
 its bindings win over the window's and its conversation's). A `context` may name the path (`["picker",
 "project_picker"]`), outermost first.
 
@@ -351,7 +380,7 @@ default you replaced does go on to them, so it needs no `false`.
 On the Mac you may bind any key. A shortcut macOS or another app holds (⌘Tab, Spotlight, Mission Control, a
 launcher's hotkey) never reaches the app, so Settings can't record it and a binding on it doesn't fire; turn it off in
 System Settings › Keyboard › Keyboard Shortcuts (or the other app) to free the key. A key a standard command has (⌘C
-Copy, ⌘W Close, ⇧⌘G Find Previous, …) is yours to take: Settings warns which command it takes over, and removing your
+Copy, ⌘W Close, ⌘M Minimize, …) is yours to take: Settings warns which command it takes over, and removing your
 binding gives the key back. On iPhone and iPad ⌘Space, ⌘Tab, ⌘H, the screenshot keys, and the text-editing keys (⌘Z,
 ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A) stay the system's.
 
@@ -362,19 +391,25 @@ defaults:
 
 - **`app.` (anywhere in the window):** `start_session` (⌘N), `start_session_from_tracker` (⌃N),
   `start_session_in_current_project` (⇧⌘N), `start_session_from_tracker_in_current_project` (⌃⇧N),
-  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the floating chat, else the selected session or chat; it closes), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
-  `edit_chat_memory` (the selected chat's), `open_floating_chat` (⌘J), `open_assistant` (⇧⌘A: the Assistant, floating),
+  `rename_session` (⌃⌘R), `mark_session_unread` (no key: the session or chat in front closes), `flag_session` (⌃F: flags the session or chat in front, or edits its flag), `flag_session_as.<key>` (no key: the same with that flag chosen, `app.flag_session_as.on_hold`), `clear_session_flag` (no key), `stop_session` (⇧⌘⌫), `restart_session` (no key: the live session or chat in front starts its pi again on the same conversation, reading extensions, settings, and environment again; asks first when that would cut a run, close a question, or drop queued messages), `compact_context` (no key: the live session or chat in front summarizes its conversation now, while it's idle), `clear_context` (the Assistant's or a project's chat that has a session; asks first),
+  `edit_chat_memory` (the chat's in front), `open_floating_chat` (⌘J: the chat nearest to what's in the window, floating), `open_assistant` (⇧⌘A: the Assistant, floating),
   `open_project_chat` (⇧⌘P: the project chat of what's on screen, floating), `open_workstream_chat` (no key: the chat of
   the Epic or parent Task holding what's on screen, floating), `refresh_credentials`, `open_files` (⌘E: the explorer on
   the shown session's checkout), `open_changes` (⌘D: the same on its unstaged and staged changes),
+  `toggle_review_panel` (⌘R: the Review Panel on the newest mockup the shown session's agent made, or on what it showed when a window too narrow put it away; or closed),
   `open_command_palette` (⌘P),
-  `switch_session` (⌘T), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
-  them), `select_next_session`, `select_previous_session`, and `scroll_sidebar_up` and
-  `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓).
-- **`floating_chat.`:** `switch_chat` (⌘T: a picker of the chats, nearest first) and `open_in_window` (⇧⌘↩).
+  `switch_session` (⌘T: with the floating panel open, it switches what the panel shows), `search_sessions` (⇧⌘F: the messages of every session and chat, running or not, in every
+  project, in a view over the window), `filter_sidebar` (⌥⌘F: the field over the session list, see "Filtering the sidebar"), `clear_sidebar_filter` (no key), `find_in_session` (⌘F: text in the conversation in front, all of it), `find_next` (⌘G) and `find_previous`
+  (⇧⌘G, but in a prompt box, where it opens the gates unless matches are marked), `show_session_actions` (⌘K: the actions of the session or chat in front, as its menu lists
+  them), `select_next_session`, `select_previous_session`, `scroll_sidebar_up` and
+  `scroll_sidebar_down` (15 of the conversation's lines, ⌃⌥⌘↑ and ⌃⌥⌘↓), and on the Mac and the iPad `focus_left`, `focus_right`,
+  `focus_up`, and `focus_down` ([below](#moving-the-focus)). What's in front is what the floating panel
+  shows while it's open, else what the window shows.
+- **`floating_panel.`:** `open_in_window` (⌃↩: what the panel shows, in the window instead, with what's written in its prompt box).
 - **`picker.` (every picker):** `show_actions` (⌘K), `show_menu` (⇧⌘K), and the new-session flow's `change_project`
   (⌘O).
-- **`session_picker.`:** `show_session` (↩).
+- **`session_picker.`:** `show_session` (↩: in the window, or in the floating panel while it's open) and
+  `open_floating` (⌘↩: in the floating panel, over what's in the window).
 - **`project_picker.`:** a project row's `choose_project` (↩: the project, then where the trigger goes),
   `open_prompt_in_new_worker` (⌘↩), `open_prompt_in_source` (⌥↩), `pick_tracker_issue` (⌃↩),
   `open_prompt_in_existing_worker` (⌥⌘↩), `toggle_favorite`, and `select_parent_folder` (←, in the folder tree); a
@@ -387,23 +422,36 @@ defaults:
 - **`worker_picker.`:** `open_prompt` (↩).
 - **`command_palette.`:** `run_command` (↩).
 - **`session_action_picker.`:** `run_action` (↩).
+- **`search.`:** `open_result` (↩: the selected result in its session, in the window). `app.scroll_sidebar_up` and
+  `app.scroll_sidebar_down` scroll the results there, with the keys they have in the window, or others you give them in this
+  context. `app.find_next`, `app.find_previous`, and the `conversation.` actions but `stop_agent` work on the
+  conversation shown; no other action does.
+- **`find.`:** `close` (Esc: closes the find bar, or clears a search result's marks). In the bar's field (`find_bar`) ↩ is
+  `app.find_previous` and ⇧↩ `app.find_next`: a conversation opens at its end, so ↩ goes up.
 - **`conversation.` (so from its prompt box too):** `scroll_lines_up` and `scroll_lines_down` (15 lines, ⌥⌘↑ and
   ⌥⌘↓), `scroll_line_up` and `scroll_line_down` (⇧⌥⌘↑ and ⇧⌥⌘↓), `scroll_to_first_response` and
-  `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), and `answer_question` (⇥: moves
-  the keys to the question the session asks).
+  `scroll_to_last_response` (the latest turn's, ⌥⌘← and ⌥⌘→), `scroll_to_bottom` (⌥⌘B), `toggle_message` (⇧⌘D: opens
+  the lowest long message of yours on screen with its code, or folds them when nothing is folded), `quote_selection` (⌘.:
+  puts the text selected in the conversation in its prompt box as a Markdown quote), `stop_agent` (⌃C: stops the agent while it
+  works, and leaves the session running and the prompt box as it is; holding the key down does nothing), and `answer_question`
+  (⇥: moves the keys to the question the session asks).
 - **`question.`:** `select_next_row` and `select_previous_row` (↓ and ↑), `select_next_field` and `select_previous_field`
-  (⇥ and ⇧⇥: out of a text of several lines too), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),
+  (⇥ and ⇧⇥: out of a text of several lines too), `send` (⌘↩: sends a form from any of its fields), `refuse` (⌃C: Deny, Skip, or Dismiss, from anywhere in it), `go_back` (Esc: back a step),
   `flip_switch` (R: a switch, such as Sandbox or Host, from any row), `toggle_details` (D, or ⇧⌘D, which works in a text too: unfolds the lists), and
   `scroll_up` and `scroll_down` (⇧↑ and ⇧↓, or Page Up and Page Down). In a question's text, what sends and what breaks
-  the line are the prompt box's shortcuts (`prompt.send_or_steer` and `prompt.insert_newline`).
-- **`question_rows.`:** `choose` (↩: sends a form, or chooses the selected answer), `toggle` (Space: ticks a box, flips a switch,
+  the line are the prompt box's shortcuts (`prompt.send_or_steer` and `prompt.insert_newline`); in a form with a field that
+  opens a list, the first goes to the next field instead.
+- **`question_rows.`:** `choose` (↩: sends a form, or chooses the selected answer; in a form with a field that opens a list,
+  it opens, ticks, or flips the selected field, and only `question.send` sends), `toggle` (Space: ticks a box, flips a switch,
   opens a list), `step_in` and `step_out` (→ and ←: into a row's list and back, or a switch's options), and `choose_1` to
   `choose_9` (1 to 9: the answer with that number).
 - **`prompt.`:** `open_gates` (⇧⌘G: the gates control's switches), `open_models` (⇧⌘M: the model control's
   overview), `change_model` and `change_thinking` (no key: the
   model control straight in Main's model or thinking list), `attach_images` (⇧⌘U), `select_images` (⇧⌘I),
+  `open_paste` (⇧⌘E: shows the long pasted text closest to the caret, to read it or put it in the box as text),
   `send_or_steer` (↩: sends, steering while the agent works), `send_or_follow_up` (⌥↩: sends, as a follow-up while it
-  works), `insert_newline` (⇧↩), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
+  works), `insert_newline` (⇧↩), `toggle_full_window` (⇧⌘↩: opens the box over the whole window for a long draft, or puts it back; Esc and ⌘W
+  put it back too), `edit_last_queued` (↑: in an empty box, opens the queued message closest to it), and `cancel_edit` (Esc: while
   a queued message is open in the box, leaves it as it was). A new session's prompt inherits them; live sessions and
   retries have only these.
 - **`new_session_prompt.`:** `change_checkout` (⇧⌘C) and `change_runtime` (⇧⌘R).
@@ -417,8 +465,51 @@ defaults:
   selected).
 - **`changes.` (the whole diffs a question opened):** `close` (Esc: back to the question), `scroll_lines_up` and
   `scroll_lines_down` (15 lines, ↑ and ↓, and the explorer's keys), and `copy` (the changes).
-- In all three, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
+- **`review_panel.` (the mockups a session's agent showed):** `select_next_variant` and `select_previous_variant` (⌃⌘→ and
+  ⌃⌘←), `select_newer_revision` and `select_older_revision` (⌃⌘↑ and ⌃⌘↓), `select_next_mockup` and
+  `select_previous_mockup` (⌃⌘] and ⌃⌘[), the size it's shown at with `show_panel_size`, `show_wide_size` (1440 × 900),
+  `show_tablet_size` (820 × 1180), and `show_mobile_size` (390 × 844) (⌃⌘1 to ⌃⌘4), `toggle_focus` (⌃⌘↩: the keyboard into
+  the mockup, or back), and on the Mac and the iPad `toggle_full_window` (⌃↩, or the floating panel's while that's open over it), `widen`, and `narrow` (⌃⌘= and ⌃⌘-: 80
+  points, which the conversation beside it gives or takes). `comment` (⌃⌘C) turns comment mode on or off, where the arrows choose a part of the mockup, ↩ writes about it, and Esc
+  goes back a step; `send_comments` (⌘↩, bound in `focused_review_panel`, so not in the prompt box) sends every unsent comment on the mockup, `select_next_comment` and
+  `select_previous_comment` (⌃⌘. and ⌃⌘,) go through them, and `toggle_comments` (⌃⌘L) folds their list. When the agent asks for a
+  variant, `pick_variant` (⌃⌘P) picks the shown one and `skip_pick` (no key) picks none. `close` (Esc, and ⌘W) works while the panel covers the window: back beside the conversation, or closed where it
+  doesn't fit there. While the mockup has the focus, what's typed is its own, and Esc leaves it unless the page has a use for it (a dialog to close).
+- In a diagram, an open file, and changes, ⌘W closes too and can't be rebound. On the Mac ⌘C is `copy` unless text is selected, which it copies as usual;
   it's the Edit menu's, not a binding, so bind `copy` to another key to add one.
+
+#### Moving the focus
+
+On the Mac, and an iPad with a keyboard, ⌃⇧ with an arrow moves the keyboard focus to the nearest area that way: the sidebar, the
+prompt box, the widgets, and the Review Panel's mockup and comments. With nothing there, it stays. ⌃⇧⌘ with an arrow does the same:
+macOS keeps ⌃⇧ with an arrow for itself while its Mission Control and Spaces shortcuts are on (System Settings > Keyboard >
+Keyboard Shortcuts > Mission Control). In a text field these keys move the focus instead of selecting to the line's start or end,
+which ⇧⌘← and ⇧⌘→ still do.
+
+What has the focus is outlined; the prompt box shows its caret.
+
+- **Sidebar:** the outline starts on the open session. ↑ and ↓ move it, and open nothing; ↩ opens the outlined session.
+- **Widgets:** the outline starts on the first. ↑ and ↓ move it; Space or ↩ expands or collapses the outlined one. With the Review Panel
+  open they're hidden, and the key for right goes to the mockup. On an iPad the key slides them in, and going back puts them away.
+- **Comments:** ↑ and ↓ go through them, and ↩ opens an unsent one.
+
+Esc goes back to the prompt box, and on the Mac so does typing in the sidebar or the widgets. The conversation never takes the focus: its
+keys work from the prompt box. In a stopped session, which has none, ↑ and ↓ scroll it a line.
+
+The actions are the window's (`app.`), so a key of yours for something else in `conversation` or `prompt` wins there. To give the focus
+other keys, bind all four, since yours replace both defaults:
+
+```toml
+[[keyboard.shortcuts]]
+bindings = {
+    "control+option+h" = "app.focus_left",
+    "control+option+j" = "app.focus_down",
+    "control+option+k" = "app.focus_up",
+    "control+option+l" = "app.focus_right",
+}
+```
+
+#### Row kinds and keys
 
 In `project_picker` and `tracker_picker`, whose rows come in kinds
 (`project` and `folder`; `new` and `started`), a binding may instead be a table from kind to an action or `false`, so
@@ -576,13 +667,21 @@ pi's agent directory), or a session loads it twice; Piton never writes pi's sett
   ```toml
   [workflows]
   enabled = false           # no workflow commands, skills, tools, rule, or Project Policies
+  merge_queue = false       # agents that ship into the same branch don't take turns
   ```
 
   It doesn't depend on `[workflows.tracker]` or `[workflows.forge]`: with workflows on and neither set, `/project-setup` is how a project
   gets them. An invalid value loads the workflows and the session reports the error. `piton config check` prints
-  `workflows: on` or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
+  `workflows: on`, `workflows: on, merge queue off`, or `workflows: off (<file>)`, and `piton config resolve` has it as the `workflows` part. A change
   applies to the next session; a running one drops the workflow rule and Project Policies on its next run but keeps
   the workflow tools until it restarts. The Assistant never loads them.
+- **The merge queue:** agents that ship Tasks and Epics into the same branch take turns, one line per target branch. The
+  one with the turn takes the branch's new commits in, runs the checks they affect, and merges; the others run nothing,
+  end their run, and are woken when it's their turn. The turn passes on when its agent merges, ends its run without
+  merging, or stops, and when an offered turn isn't taken within 10 minutes. A question or permission prompt you haven't
+  answered keeps it, so the others wait for you. The line survives a restart of the daemon. `[workflows] merge_queue =
+  false`, at any level, turns it off (the nearest value wins, and unset is on); it applies at once. Merges made outside
+  the queue, such as on GitHub, make the agent with the turn check again.
 - **Project Policies:** `POLICIES.md` in any `.piton/` level, and `POLICIES.local.md` beside it for your own, never
   committed; every one is combined, farthest first.
 
@@ -652,6 +751,8 @@ told when is in docs/design.md, "Notifications").
   for any other question. Yes allows what was asked, once where that's offered: for a change or a save it writes
   the files the notification names. It never saves a rule or a sandbox entry. To deny, go to the chat, where you can say why. When the question times out or is answered elsewhere, its notification goes, and a late Yes
   does nothing.
+- **An Epic's or a parent Task's chat** notifies you when all its work is finished, when it needs you, and when its agent has
+  important news. While it only handles its Tasks' messages, it's marked unread and notifies no device.
 - **Unread sessions** have a red bell in the session list, with push off too: one finished, asked something,
   failed, or couldn't start, and you haven't opened or answered it since. The session picker (⌘T) lists them first.
   **Mark as Unread** (a session's or chat's menu, ⌘K, a swipe from its leading edge on touch, or a shortcut you bind to
@@ -666,6 +767,121 @@ told when is in docs/design.md, "Notifications").
   address `http://127.0.0.1:7360`. The relay then runs whenever you're logged in, as the daemon does. A relay anywhere else needs `https`.
 - **When something isn't pushed,** the daemon's log says why: no relay is set, it can't be reached, or it refused.
 - A push notification's text (titles, replies, what a dialog asks) passes through the relay and Apple.
+
+### Flags
+
+Flag a session or chat to come back to it, with a note about why: ⌃F, or **Flag…** in its menu or ⌘K. The panel has
+your flags and the note under them: type the note if you want one, then ⌘1 to ⌘9 or a click takes a flag at once, or choose one with
+↑ and ↓ and press ↩. ⇧↩ adds a line. The flag stays until you clear it, whatever happens in the session, and it's the same on
+all your devices. The agent never sees it. To change or clear it (⌘⌫), open the panel again; over the prompt box, click the
+note to edit it in place, or × to clear.
+
+The flag and its note's first line show on the session's card and in Switch Session (⌘T), which lists stopped sessions
+too while they're flagged, and searches their notes and flags' names. The card's tooltip and the open session
+have the whole note.
+
+**Your flags.** You start with Needs Decision (orange), Needs Review (purple), Monitoring (blue: done and in use, but you're
+watching it), and On Hold (gray). Change them, remove them, or add your own in Settings › Sessions › Flags, or in `config.host.toml`, which has only
+what differs:
+
+```toml
+[sessions.flags]
+blocked = { name = "Blocked by Someone", short = "Blocked", color = "red", priority = "low" }  # added
+on_hold = { name = "Paused", color = "yellow" }  # changed
+monitoring = false                              # removed
+```
+
+- Drag them in Settings to change their order, which ⌘1 to ⌘9 follow, or list their keys: `flag_order = ["needs_review",
+  "blocked"]` in `[sessions]`. The ones you don't list come after: the default ones, then yours in the file's order.
+- `priority` is where ⌘T lists the sessions with the flag. The unread ones are always first; then `high`, then `normal`
+  among the sessions without a flag, and `low` at the end. Needs Decision and Needs Review are `high`, On Hold is `low`, and
+  a flag that doesn't say is `normal`. The session list keeps its order.
+- `short` is optional: what cards and ⌘T call the flag, up to 16 characters.
+- The colors are `red`, `orange`, `yellow`, `green`, `blue`, `purple`, and `gray`, as your theme draws them (Settings ›
+  Appearance › Component Colors changes each).
+- `on_hold` is the flag's key: up to 48 lowercase letters, digits, `_`, and `-`. Sessions and shortcuts keep it, so a new name
+  or color shows everywhere at once. Settings makes the key from the name you type.
+- When you remove a flag that sessions have, Settings asks what they get instead: another flag, none, or their note alone
+  under a gray flag. Removed in the file, they keep the note.
+- Each can have a shortcut, in Settings › Keyboard or as `"command+1" = "app.flag_session_as.on_hold"`.
+
+**A flagged session doesn't disappear unnoticed.** Stopped, it stays in the list instead of folding away. Before its worker is
+deleted you're told what you flagged, also when an agent deletes it and `delete_worker = "allow"` would answer; `piton worker
+delete` refuses without `--force`. Archived, it's in the project's History with its flag.
+
+### Filtering the sidebar
+
+Type in the field over the session list (⌥⌘F) to keep only what matches: titles, projects, workers, issue numbers, flags and their
+notes, and the names of Epics. What was said in conversations is Search Sessions (⇧⌘F).
+
+**Filters.** Type the name of one, such as `proj`, and a dialog lists its values with how many sessions each would show; `proj bil`
+narrows them. A value's own name works too: `need` opens Agent on Needs input. For all the filters, press ⌥⌘F again in the field,
+or the funnel.
+
+| Filter | Values |
+| --- | --- |
+| Project | your projects |
+| Agent (`status` finds it too) | Needs input, Failed, Working, Idle, Stopped: what the agent is doing, whatever the card says |
+| Stage | Planning, Implementing, Blocked, Ready, Shipped |
+| Flag | any, one of yours, or none |
+| Unread | Unread, Read |
+| Draft | with or without unsent text in the prompt box |
+| Last Activity | today, the 7 days before, older |
+
+Several values of one filter show more; several filters show less. In the dialog:
+
+- ⇥ checks or unchecks the row and goes to the next. ⇧⇥ right after takes that back; elsewhere it unchecks the row and goes up.
+- ↩ selects the row and closes. Once you checked something, it only closes.
+- Esc goes back to all the filters, and from there closes. ⌘W closes at once. What you checked stays.
+- When typing opened it, the last row looks for what you typed instead, for a title that starts with a filter's or a value's name.
+
+With no dialog open, ↑, ↓, and ↩ go through the sessions left and open one. Esc clears the text, then the filters, then goes back to the
+prompt box. ⌫ or ⌥⌫ before any text removes the last value, and ⌘⌫ clears the filters with the text.
+
+**While a filter is on,** a line under the field says how many sessions show, and how many of the hidden ones are unread or need you. Next
+and Previous Session go through those shown. An Epic stays, dimmed, over a matching session of it. The session you're in keeps its place
+when it stops matching, with a dashed outline, until you open another. Your filters are remembered on each device; the text isn't.
+
+### Status
+
+A session's card, an Epic's row, ⌘T, and the Work widget say how it's doing in a word: where its work stands, else what its agent is
+doing. The dot beside it says by its color whether the agent runs, needs you, or is idle (gray).
+
+| Key | Word | When |
+| --- | --- | --- |
+| `starting` | Starting | a new session for an issue, until its workflow starts |
+| `planning` | Planning | until the agent starts building |
+| `implementing` | Implementing | implementation, reviews, fixes, conflicts |
+| `blocked` | Blocked | the agent stopped, and other work has to finish first |
+| `ready` | Ready | the result is reviewed and reported |
+| `shipped` | Shipped | merged, or an Epic completed |
+| `canceled` | Canceled | the work was given up |
+| `working` | Working | the agent runs on Ready or Shipped work, or on no workflow |
+| `idle` | Idle | the agent waits for your next message |
+| `needs_input` | Needs input | the agent asks you something |
+| `stopping` | Stopping | the session is being stopped |
+| `stopped` | Stopped | no agent runs |
+
+Change the words in Settings › Sessions › Status Labels, or under `[sessions.status_labels]` in `config.host.toml`: up to 20
+characters each, on every device at once. Agents, logs, and your tracker keep their own.
+
+**Blocked work.** When an agent records that its Task or Epic needs other work first, or finds that on your tracker, the card
+says Blocked while the agent is stopped, and the Work widget names what it waits for. Once the last of it ships or is canceled,
+Piton tells the agent, which goes on, or tells you when the work waits for you. Work in Piton is known at once; what's finished
+elsewhere, or merged on GitHub by hand, is noticed within about five minutes. Tell the agent to continue anyway, and the card
+says so no more until something new blocks the work.
+
+**In the Work widget,** the first row says the same word as the session's card, and opens the issue on your tracker. Under it are
+what blocks the work and what it blocks, an Epic's Tasks, and the items the session took up before. Each says where that work
+stands. A click opens its session in Piton when it has one, and the ↗ beside it the tracker; without a session the whole row opens
+the tracker.
+
+**On your tracker.** Piton keeps where each Task and Epic stands, also with no tracker, and writes the matching Status to GitHub or
+Linear itself: In Progress; In Review while the pull request of Ready work is open; Done once it shipped; Canceled. It uses the
+token your tracker's MCP server authorizes with, which needs to be allowed to change items (on GitHub, Projects). Work you
+haven't started keeps the Status you give it. When you set Done or Canceled on the tracker, the work is finished in Piton too;
+any other move stays until the work's next step. A Status that couldn't be written shows as a warning in the Work widget, with
+why, and Piton tries again.
 
 ### Models
 
@@ -716,6 +932,11 @@ there, in a session's prompt box, or in a chat's: a chat keeps its own until you
 one control naming the gates that ask you ("Gates: Plan & Submit", "Gates: All", "Gates: None"; on an iPhone, how
 many ask); it opens a switch per gate (⇧⌘G), and a gate that goes on without asking shows a warning symbol beside its
 switch. The agent never changes its own. An issue labelled for plan approval still waits whatever `plan` says.
+
+In an Epic's or a parent Task's chat, `ship` decides what happens once all its Tasks are closed: the agent asks you
+whether to complete it, or completes it on its own, merging its umbrella branch when it has one. `ship = false` in the
+defaults doesn't reach these chats: turn Ship off in the chat itself, or say so when you ask an agent to start the Epic.
+Its Tasks have gates of their own.
 
 For example, put just `[sessions.defaults]` and `checkout = "source"` in your dotfiles project's
 `.piton/config.local.toml` to keep using the global runtime and profile. To choose models without naming a
@@ -788,7 +1009,7 @@ Task (see "Chats" in [design.md](design.md)). The Assistant runs sandboxed in Pi
 `$XDG_DATA_HOME/piton/chat` (`~/.local/share/piton/chat` by default); a project's, sandboxed in the project's source
 checkout; a parent's, in the parent's worker (made from its item when there's none), in the project's default
 runtime. Their pi sessions never appear in the session list or a project's history: the apps show each chat as one
-conversation. The apps' sidebar lists the Assistant first, every favorite project with its chat (even with nothing
+conversation. The apps have the Assistant beside New Session, over the sidebar, which lists every favorite project with its chat (even with nothing
 running), every project with sessions with its chat, and each Epic's or parent Task's chat at the head of its group; ⌘T lists every chat. A project you choose
 for New Session that Piton has never worked in opens its chat first.
 
@@ -866,7 +1087,7 @@ max_working = 8         # sessions working at once before an agent's start is re
 [sessions.permissions]
 # ask (the default), allow, or deny; the nearest file that sets one wins
 start_session = "ask"    # an agent starting a session you asked for
-delete_worker = "ask"    # an agent deleting a worker; one with uncommitted or unpushed work asks you even when allowed
+delete_worker = "ask"    # an agent deleting a worker; one with uncommitted or unpushed work or flagged sessions asks you even when allowed
 ```
 
 On `"ask"`, the agent asks you, showing the work, where it runs, and its settings: once, for this chat or session (until
@@ -903,6 +1124,99 @@ Agents talk in three ways, each only through Piton's daemon:
   to=agent`): the project's chat, a thread, a session, or an Epic's chat. `list_agents` names them with their
   addresses (`project`, `chat:4`, `session:87`). A thread and the project's chat talk this way.
 - **Across projects:** not yet; the addresses are already global, so it can come later with its own safeguards.
+
+An agent can also read what was said in another agent's conversation, and search it (`read_conversation`,
+`search_conversation`): any agent of its project, running, stopped, or archived. It sees your messages and that agent's,
+with their times, but no tool calls or their output. The other agent isn't started or told.
+
+### App runs
+
+An agent can run your project's app from its own checkout, with a seed it wrote for the change, so you can try the change
+without setting anything up. The project's configuration says how, once for each app:
+
+```toml
+# .piton/config.toml
+[app_runs.web]
+prepare = "pnpm install"                    # once, before the first seed
+seed = 'pnpm db:seed "$PITON_SEED"'         # before every start
+start = 'pnpm dev --port "$PORT"'           # the only key a run can't go without
+ports = ["PORT"]                            # variables that each get a free port
+url = "http://localhost:$PORT"              # on this Mac: localhost, *.localhost, 127.0.0.1, [::1]
+reload = "touch src/main.ts"                # for an app that doesn't take changed code by itself
+stop = "pnpm db:drop"                       # what's left to do; Piton ends the processes itself
+
+[app_runs.desktop]
+start = "make run"                          # finishes once it launched the app
+stop = "make quit"                          # needed then: Piton can't end what macOS launched
+app = "build/Desktop.app"                   # what Open opens while the run is on the host
+needs_host = true                           # it can't work in the sandbox: a start asks you
+once_per = "mac"                            # one at a time on this Mac; unset: one per checkout
+timeout = "20m"                             # for each step; unset: 10m
+```
+
+A Mac app needs no commands: name its Xcode project and scheme, and Piton builds it, opens it, and shows each change as the
+agent saves it.
+
+```toml
+[app_runs.mac]
+xcode = { project = "Desktop.xcodeproj", scheme = "Desktop" }   # or an .xcworkspace
+seed = 'scripts/seed.sh "$PITON_SEED"'                          # the other keys work as above
+```
+
+- **`xcode`** stands in for `start`, `ready`, `reload`, `url`, and `app`. It also takes `configuration` (unset: `Debug`) and
+  `arguments`, more arguments for `xcodebuild` (`["-allowProvisioningUpdates"]`). Your project's code and settings don't
+  change: what Piton needs is on the build's command line, and it builds into `.build/piton-app-runs/` in the checkout, which
+  Git ignores by itself.
+- **A saved change shows in under a second** when it's in the body of a SwiftUI view that's on screen, or in what that view
+  calls of its own. The app keeps its state.
+- **Any other change is built, and the app opened again,** once saving pauses: a new file or property, AppKit code, a view
+  that isn't on screen. Code that doesn't compile leaves the app as it was. The App Runs widget says which happened and why.
+- **It doesn't take your focus.** The app opens behind the one you're in, and opens again in front only when it was in front.
+- **It always runs on the host,** so a start asks you (below). Quitting the app stops the run.
+- **Images, other resources, and the project itself** aren't followed: the agent's `reload_app_run` builds them.
+- **An app with the App Sandbox** works, but each change is built: the App Sandbox keeps hot reload out. When such an app
+  ends, Piton can't tell whether you quit it or it crashed, so the run shows as failed and says so.
+- **For an app that supports only macOS 26 or later,** an API newer than its oldest macOS isn't reported here: your project's
+  own builds do that.
+- It needs Xcode, not only its command line tools. Hot reload uses private parts of SwiftUI: when an update of macOS or Xcode
+  changes them, every change is built instead.
+
+The keys that describe a run:
+
+- **`ready`** says how Piton tells that the app is ready: `"url"` (its `url` answers; the default when there is one),
+  `"exit"` (`start` finished, and what it launched keeps running; the default otherwise, and it needs `stop`), or
+  `{ output = "Listening" }` (`start` printed the text).
+- **`reset`** puts the running app back to its seed. Without it, Piton stops the app, seeds, and starts it again.
+- **Every command** runs at the checkout's top folder in the shell pi uses, with the session's environment and:
+  - `PITON_SEED`: the seed file's path, when the agent gave one. It's a file of the checkout or of the project's
+    `.piton/.local/`.
+  - `PITON_APP_RUN`: a name unique to the run, such as `web_3fa9c1d2`, for a database of its own.
+  - the variables of `ports`.
+- **Levels** merge per key, so your `config.local.toml` can change one key of a committed run. It's read from the project's
+  own checkout, never from a worker's copy: an agent changes it only with your approval, and a branch that changes it is
+  tried once it's merged.
+
+**What you do.** Ask an agent to run the app. The session's App Runs widget shows each run with its state and address, and
+Open, Reset to Seed, and Stop; the same actions are in the session's menu and ⌘K. Open is only on the Mac that runs Piton,
+where the app is. A run that failed shows why.
+
+**The sandbox and the host.** A run is in its session's sandbox. A dev server listens on TCP, which the `standard` profile
+allows (`allow_tcp_listening`). A run that needs the host, or that the agent asks to run there, asks you first:
+
+- **Allow once**, **Always allow**, or **Deny**. Always is kept for this project, this run, and exactly the settings you
+  were shown: when one changes, you're asked again. `piton trust reset` forgets it. No configuration file can allow it.
+- **It's trust in the project's agents.** The run's commands are protected, but what they call (your scripts, the app
+  itself) is code in the agent's checkout, which it can change. Always allow lets it run that on the host without asking.
+- In a session on the host, its runs are on the host too, and `[tools.permissions]` rules decide whether the agent may
+  start one (`start_app_run`), as for any tool.
+
+**One at a time.** A checkout has one run of each name, and a `once_per = "mac"` run exists once for the whole project.
+An agent whose start finds it taken is told who holds it, and taking another session's place asks you.
+
+**When they end.** With their session, before its worker is deleted, and when Piton quits or restarts: `stop` gets up to
+20 seconds, then the processes end. After a crash, Piton ends what was left as it starts again.
+
+A run's output stays in memory, for its session's agent only.
 
 ### Credential proxy (fnox, experimental)
 
@@ -1001,6 +1315,12 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
   conversation ("fnox couldn't read these secrets when this session started: NAME (reason)"), and pi.nvim a
   notification and a status entry ("fnox: N secrets unavailable"). fnox retries a missing secret on the next request
   that needs it; the warning clears when the session restarts.
+- **When the secret store hangs.** 1Password's `op` can wait for an answer forever, and fnox's daemon reads one secret
+  at a time, so one hung read would hold up every session. A session stays starting until fnox has read its secrets.
+  After 20 s Piton starts it again without fnox's daemon (`fnox --no-daemon`), and later sessions skip the daemon too
+  until it answers. If the store doesn't answer that way either, the session fails about 50 s after it began waiting,
+  naming the secrets, and Retry starts it again. An approval 1Password's desktop app asks for has the same limits.
+  Piton leaves fnox's daemon running when it restarts, so the secrets it keeps are there for the next start.
 - fnox itself runs with the daemon's environment (the login shell's), never the workspace's: a repository's
   `mise.toml` can't pick fnox's profile or config, or the `HOME` it finds its config in. pi still gets the
   workspace's environment, with fnox's placeholders and proxy settings on top, except `FNOX_*` variables, which come
@@ -1242,6 +1562,46 @@ silence = [
 
 A path or a host takes a `"deny"` in its table instead. Presets add `silence` entries of their own; `piton sandbox
 show` lists them all with their source. The apps' settings don't list `silence`: edit it in the file.
+
+### iOS apps in a Simulator
+
+An agent can open an iOS app in a Simulator, look at it, use it, and read its output, with tools of Piton's own (`open_ios_app`,
+`view_app`, and the others). Your tool permissions apply to them as to any tool.
+
+- **What it needs:** Xcode with an iOS Simulator. Without one, the agent is told what's missing.
+- **A Simulator of its own:** each session has one, apart from yours and from other sessions'. It shuts down when the agent's run
+  ends and is deleted with the session. It takes about 1 GB in the temporary folder meanwhile.
+- **The sandbox:** nothing is asked in `standard` and `yolo`. `strict` closes the Simulator's service; to open it, add
+  `"com.apple.CoreSimulator.*" = "allow"` to `[sandbox.macos.services]`. That entry hasn't been tried under `strict`, which may need
+  more.
+- **What the app may reach:** macOS runs a Simulator's apps outside the session's sandbox. Piton gives each app it opens one of its
+  own: it can't read your home folder, other volumes, or temporary files, write outside its Simulator, connect to other programs'
+  sockets, or launch Mac apps. It has the network only when the session may connect
+  anywhere, and listens on TCP only when the session may.
+- **A limit:** a command that uses Apple's `simctl` itself can start an app without that sandbox, with your access to files. To close
+  that, set `"com.apple.CoreSimulator.*" = "deny"` in `[sandbox.macos.services]`, which also turns these tools off.
+
+### Web pages in a browser
+
+An agent can open a web page, look at it, use it, and read its console and network errors, with tools of Piton's own (`open_page`,
+`view_app`, and the others), with no Piton window open. A rule for `open_page` matches the address or the file's path, as
+`fetch`'s does: `ask = ["open_page(https://*)"]`. It covers what the agent opens, not where the page goes from there.
+
+- **The browser** is Chrome Headless Shell, which the daemon downloads when a page is first opened (about 106 MB, 206 MB on disk). The
+  tool call shows how far it is, or why it failed; the next page tries again.
+- **Updates:** a page is untrusted code, so Piton follows Chrome's stable releases. It looks for a new one at most once a day, when a page
+  is opened, downloads it in the background, and uses it for the next browser once it has started on this Mac. One that fails is tried again a day
+  later. Versions no
+  longer used are deleted. A firewall that asks about each new program, such as Little Snitch, asks again for each version.
+- **A profile of the session's own:** empty at first, without your logins. What its pages store lasts for the session. For work that
+  needs your own logins, use an external browser tool.
+- **What a page may reach:** the files and network a command of that session may, never pi's logins. In a filtered network, you're asked
+  about its hosts as for a command, and this Mac's ports follow your `localhost` entries. A certificate that isn't trusted is
+  accepted only from a server on this Mac, wherever a page came from.
+- **Chromium's own sandbox is off in a sandboxed session,** since macOS doesn't nest them. A page that breaks out of Chromium could then
+  do what a command of that session can. In a host session it's on.
+- **What it doesn't do:** a page's questions (`confirm()`) are dismissed and downloads canceled, which the agent is told. A size is only
+  the window's: a phone's touch, sharpness, and browser name aren't imitated.
 
 ### The network gate
 
@@ -1698,7 +2058,7 @@ piton trust allow [<path>]             # trust the grants as they are now
 piton trust deny [<path>]              # restrictions only, and pi loads nothing of the project's
                                        # --grants '<json list>': for the grants you were shown (status --json);
                                        # refused, exit 4, when they changed since
-piton trust reset [<path>]             # forget it: the next launch asks
+piton trust reset [<path>]             # forget it, and the app runs you always allow on the host: the next launch asks
 ```
 
 `piton config check` says whether the repository is trusted and lists the grants left out; `piton sandbox show` lists
@@ -1726,6 +2086,10 @@ Piton made), and your chats: their chains of pi sessions and the full-text archi
 memory is a file next to it (`chats/<id>/memory.md`). It holds no
 preferences. Deleting it resets this host's state; configuration is unaffected. A database newer than the binary
 refuses to start; an older one is migrated after a `.v<N>.bak` copy.
+
+`search.db` beside it is the index Search Sessions reads: the text of your and the agents' messages in every session,
+read from pi's own files. It's built in the background when the daemon starts without one, kept current as messages
+arrive, and never exported. Delete it any time while the daemon is stopped: it's built again.
 
 - `piton state export <file>` writes a copy (safe while the daemon runs).
 - `piton state import <file> [--force]` replaces the database on a replacement Mac, keeping `host_id` so clients
@@ -1788,7 +2152,7 @@ them on demand: nothing goes into a system prompt.
   waits as long as `approvals.timeout` allows. If the call ends first, the review closes and nothing is written.
 - **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets
   `[mcp_server] allow_configuration_changes = true`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
-  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`,
+  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[tools.bash]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[app_runs]`,
   `[workflows.tracker]`, `[workflows.forge]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
   session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
 

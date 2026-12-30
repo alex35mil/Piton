@@ -1,4 +1,4 @@
-import { type EntityType, type LifecycleState, PRIORITY_NOT_SET } from "../__lib/domain.js"
+import { type EntityType, PRIORITY_NOT_SET } from "../__lib/domain.js"
 import type { EntityStatus } from "../__lib/entity.js"
 import { assertConfiguredPriority, type GitHubTracker, type TrackerConfig } from "./config.js"
 import { linearPriorityNumber, requireTrackerItem, type TrackerRecord } from "./records.js"
@@ -78,42 +78,6 @@ export function githubPriorityWrite(
                     ],
                 },
             }
-    }
-}
-
-/** The one write that sets an item's native Status to the configured name for `lifecycle`. */
-export function planLifecycleMutation(
-    tracker: TrackerConfig,
-    item: TrackerItem,
-    lifecycle: LifecycleState,
-    resolveTool: McpToolResolver,
-): ProviderMutation {
-    const record = item.tracker
-    switch (tracker.provider) {
-        case "github": {
-            if (record.provider !== "github") throw mismatch()
-            const status = tracker.fields.status
-            return githubProjectFieldWrite(
-                tracker,
-                { repository: record.repository, issueNumber: record.external.issueNumber },
-                status.field,
-                status.values[lifecycle],
-                resolveTool,
-            )
-        }
-        case "linear": {
-            if (record.provider !== "linear") throw mismatch()
-            switch (record.resource) {
-                case "project":
-                    return linearSave(tracker.mcpServer, "save_project", record.external.projectId, resolveTool, {
-                        state: tracker.statuses.projects[lifecycle],
-                    })
-                case "issue":
-                    return linearSave(tracker.mcpServer, "save_issue", record.external.issueId, resolveTool, {
-                        state: tracker.statuses.issues[lifecycle],
-                    })
-            }
-        }
     }
 }
 

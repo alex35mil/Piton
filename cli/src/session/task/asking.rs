@@ -188,6 +188,10 @@ impl SessionTask {
                 let question = asked.question();
                 (Ask::SourceUpdate(asked), question)
             }
+            Ask::AppRun(asked) => {
+                let question = asked.question();
+                (Ask::AppRun(asked), question)
+            }
             Ask::Lift(lift) => {
                 let question = crate::agent::lift::question(&lift.targets, &lift.reason);
                 (Ask::Lift(lift), question)
@@ -213,6 +217,10 @@ impl SessionTask {
             Ask::Form(asked) => {
                 let question = asked.question();
                 (Ask::Form(asked), question)
+            }
+            Ask::Pick(asked) => {
+                let question = asked.question();
+                (Ask::Pick(asked), question)
             }
             Ask::Extension(pi) => {
                 let question: Question = pi.dialog.question();
@@ -297,9 +305,11 @@ impl SessionTask {
                     | Ask::Worker(_)
                     | Ask::SessionStart(_)
                     | Ask::SourceUpdate(_)
+                    | Ask::AppRun(_)
                     | Ask::Lift(_)
                     | Ask::Save(_)
                     | Ask::Form(_)
+                    | Ask::Pick(_)
                     | Ask::Extension(_) => {}
                 }
                 if stops {
@@ -378,6 +388,13 @@ impl SessionTask {
                 }
                 Err(unfit) => Err((Ask::SourceUpdate(asked), unfit)),
             },
+            Ask::AppRun(asked) => match crate::agent::app_runs::read_answer(answer) {
+                Ok(answer) => {
+                    asked.answer(answer);
+                    Ok(())
+                }
+                Err(unfit) => Err((Ask::AppRun(asked), unfit)),
+            },
             Ask::Lift(lift) => match crate::agent::lift::read_answer(answer) {
                 Ok(answer) => {
                     self.answer_lift(lift, answer);
@@ -405,6 +422,13 @@ impl SessionTask {
                     Ok(())
                 }
                 Err(unfit) => Err((Ask::Form(asked), unfit)),
+            },
+            Ask::Pick(asked) => match crate::agent::preview_picks::read_answer(answer) {
+                Ok(answer) => {
+                    asked.answer(answer);
+                    Ok(())
+                }
+                Err(unfit) => Err((Ask::Pick(asked), unfit)),
             },
             Ask::Extension(pi) => match pi.dialog.response(answer) {
                 Ok(response) => {

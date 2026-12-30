@@ -6,28 +6,41 @@
 //! - [`sessions`]: Piton sessions, their drafts, and recent projects.
 //! - [`relations`]: work relations: tracker items, workflow entities, pull requests, state changes, and sessions'
 //!   tracker items.
+//! - [`blockers`]: what blocks started workflow entities.
 //! - [`workers`]: the workers the daemon made.
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
 //! - [`messages`]: messages between agents, kept until pi takes them.
+//! - [`merge_queue`]: who's in line to merge into each target.
 //! - [`devices`]: the user's devices that take notifications.
 //! - [`processes`]: the processes a session's command started that wouldn't end.
 //! - [`failed_starts`]: the sessions whose start failed: whether the user was told, or it was retried.
 //! - [`unread`]: the sessions where something happened the user hasn't seen.
+//! - [`flags`]: the sessions the user flagged.
+//! - [`previews`]: what sessions' agents showed the user.
+//! - [`preview_comments`]: the user's comments on it.
+//! - [`app_runs`]: the app runs that run, and the ones the user always allows on the host.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
-//! each repository's grants, `crate::trust`), `sessions`, `drafts`, `projects`, and `failed_starts`
-//! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`, and
-//! `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
-//! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), and `surviving_processes`
-//! (`crate::processes`).
+//! each repository's grants, `crate::trust`), `sessions`, `drafts`, `projects`, `session_flags`, and `failed_starts`
+//! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`,
+//! `workflow_entity_blockers`, and `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
+//! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
+//! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `app_runs` and
+//! `app_run_host_answers` (`crate::app_runs`), and `merge_queues` (`crate::merge_queue`).
 
+mod app_runs;
+mod blockers;
 mod chats;
 mod db;
 mod devices;
 mod failed_starts;
+mod flags;
+mod merge_queue;
 mod messages;
+mod preview_comments;
+mod previews;
 mod processes;
 mod relations;
 mod sessions;
@@ -39,9 +52,13 @@ mod workers;
 use std::path::PathBuf;
 
 pub use self::{
+    app_runs::KeptAppRun,
+    blockers::WaitedFor,
     chats::Hit,
     db::{Decision, FILE, State, TrustRecord},
     devices::NotifiedDevice,
+    preview_comments::Added,
+    relations::StatusPublication,
     sessions::check_draft,
     transfer::{check, export, import, read_trust, read_workers},
 };
@@ -82,7 +99,7 @@ fn io(path: &std::path::Path, source: std::io::Error) -> StateError {
     }
 }
 
-fn set_owner_only(path: &std::path::Path) -> Result<(), StateError> {
+pub fn set_owner_only(path: &std::path::Path) -> Result<(), StateError> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|source| io(path, source))
 }

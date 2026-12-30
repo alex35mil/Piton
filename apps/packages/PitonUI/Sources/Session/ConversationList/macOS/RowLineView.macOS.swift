@@ -33,6 +33,10 @@
             self.tap = tap
             tooltipText = tooltip
             actions = context.actions
+            // A line that takes clicks is a button, named by its labels.
+            setAccessibilityElement(tap != nil)
+            setAccessibilityRole(tap == nil ? .group : .button)
+            setAccessibilityLabel(tap == nil ? nil : LineItem.spoken(items.map(\.item)))
             // The last show's views, to reuse by kind: a line shown again as a tool streams changes what its views
             // show instead of making them anew (a spinner keeps its animation).
             var spare = Dictionary(grouping: views, by: \.kind).mapValues { $0.map(\.view) }
@@ -135,7 +139,6 @@
                     put(.fill, fill(color, corner: 0), frame)
                 case .elapsed(let since, let font, let color):
                     let shown = label(style.line("", font: font, color: color), lines: 1)
-                    shown.alignment = .right
                     shown.lineBreakMode = .byClipping
                     put(.label, shown, Self.labelFrame(frame))
                     elapsed.append((shown, since, font, color))
@@ -166,11 +169,10 @@
             for surface in spareSurfaces { surface.remove() }
             if !elapsed.isEmpty {
                 let tick = { @MainActor in
-                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    let now = Date()
                     for (label, since, font, color) in elapsed {
-                        label.attributedStringValue = NSAttributedString(
-                            string: Durations.human(milliseconds: now - since),
-                            attributes: [.font: font, .foregroundColor: color])
+                        label.attributedStringValue = RowStyle.elapsed(
+                            since: since, now: now, font: font, color: color)
                     }
                 }
                 tick()
@@ -260,6 +262,12 @@
                 return
             }
             super.mouseUp(with: event)
+        }
+
+        override func accessibilityPerformPress() -> Bool {
+            guard let tap else { return false }
+            tap()
+            return true
         }
 
         override func resetCursorRects() {

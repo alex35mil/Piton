@@ -6,6 +6,7 @@
 use serde::Serialize;
 
 use super::limits::WindowNow;
+use crate::relations::ShownStage;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct SessionContext {
@@ -17,8 +18,11 @@ pub struct SessionContext {
     pub context: Option<ContextUse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limits: Option<LimitsUse>,
+    /// The session's app runs, oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub app_runs: Vec<crate::app_runs::ShownAppRun>,
     pub environment: Environment,
-    /// Unix ms of the newest live read that confirmed the current item's kept Status, Phase, or its pull requests'
+    /// Unix ms of the newest live read that confirmed the current item's kept Status or its pull requests'
     /// state; absent while only workflow tools reported them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<u64>,
@@ -44,6 +48,12 @@ pub struct Work {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CurrentItem {
     pub item: WorkItem,
+    /// The open blockers it waits for, while it's being planned or done.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocked_by: Vec<LinkedWork>,
+    /// The open work that waits for it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<LinkedWork>,
     /// The published plan's page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
@@ -55,17 +65,28 @@ pub struct CurrentItem {
     pub children: Vec<WorkChild>,
 }
 
-/// One of a parent's children.
+/// Work the widget names beside the session's own: it opens its session in Piton, or its page on the tracker.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct WorkChild {
+pub struct LinkedWork {
+    /// Absent for a local Task and a Linear Project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// The tracker's Status name, as last known.
+    /// The session on it, when there's one to open (a chat's current one).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
+    pub session: Option<super::SessionKey>,
+    /// Where it stands, as with no agent running; absent for open work that never started here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<ShownStage>,
+}
+
+/// One of a parent's children.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorkChild {
+    #[serde(flatten)]
+    pub work: LinkedWork,
     pub progress: ChildProgress,
     /// Its latest pull request.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,11 +113,8 @@ pub struct WorkHistory {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HistoryItem {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reference: Option<String>,
-    pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
+    #[serde(flatten)]
+    pub work: LinkedWork,
     /// Its pull requests, in the order they were recorded, each with its state as last known.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pull_requests: Vec<PullRequest>,
@@ -110,15 +128,10 @@ pub struct HistoryItem {
 pub enum HistoryState {
     /// The session's current item, lit; Work shows it in full.
     Current,
-    /// Not finished: its Status as last known.
-    Open {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        status: Option<String>,
-    },
-    /// Done or canceled: its Status, and when it finished (its latest PR's state change, else its Status's; Unix ms).
+    /// Not finished.
+    Open,
+    /// Done or canceled, and when (its latest PR's state change, else its Status's; Unix ms).
     Finished {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        status: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         changed_at: Option<u64>,
     },
@@ -132,12 +145,6 @@ pub struct WorkItem {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// The tracker's Status name (live).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    /// The workflow Phase, when the tracker shows one (live).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub phase: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -308,7 +315,16 @@ pub enum Fnox {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Problem {
     pub role: crate::tracker::ListedRole,
+    pub during: During,
     pub message: String,
+}
+
+/// What failed: reading the role, or writing a Status to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum During {
+    Read,
+    Write,
 }
 
 /// The facts the daemon reads off the session task (Git, the workflow's records, the tracker and forge) and hands it.
@@ -326,6 +342,7 @@ pub struct Parts {
     pub facts: Facts,
     pub stats: Option<ContextUse>,
     pub limits: Option<LimitsUse>,
+    pub app_runs: Vec<crate::app_runs::ShownAppRun>,
     pub environment: Environment,
 }
 
@@ -336,6 +353,7 @@ impl Parts {
             diff: self.facts.diff.clone(),
             context: self.stats.clone(),
             limits: self.limits.clone(),
+            app_runs: self.app_runs.clone(),
             environment: self.environment.clone(),
             checked_at: self.facts.checked_at,
             problems: self.facts.problems.clone(),

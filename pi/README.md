@@ -20,6 +20,8 @@ Nothing outside [`workflows/`](workflows/) imports from it (`tests/package-bound
 
 ## Extensions
 
+- [**app-control**](extensions/app-control/) — `open_ios_app`, `open_page` (with `navigate_page` and `resize_page`), and the tools that see and act in an open app (`view_app`, `press_in_app`, `type_in_app`, `scroll_app`, `drag_in_app`, `read_app_output`, `close_app`), in a Simulator or a browser of the session's own
+- [**app-runs**](extensions/app-runs/) — `start_app_run` and what's done to a run: the project's app from the session's checkout, with a seed, through piton's daemon; only in a project that describes one
 - [**ask**](extensions/ask/) — `ask`: the agent asks the user to choose or fill something in through piton's daemon, and gets the typed answer
 - [**chat**](extensions/chat/) — a chat's internal session only: message stamps, the previous session's carry-over, essential memory with `remember` and `forget`, `history_search` and `history_read`, and the long-run safety net
 - [**context**](extensions/context/) — `/context` command for session introspection
@@ -27,12 +29,16 @@ Nothing outside [`workflows/`](workflows/) imports from it (`tests/package-bound
 - [**mcp**](extensions/mcp/) — MCP server integration
 - [**permissions**](extensions/permissions/) — tool execution control with allow/deny/ask rules
 - [**piton-context**](extensions/piton-context/) — Piton's one system-prompt section, `<piton>`, that features contribute short notes to (the workflows today)
+- [**previews**](extensions/previews/) — `show_mockup`: the agent shows the user a mockup, in variants and revisions, which they open in the apps' Review Panel and comment on; `pick_variant`: they choose one of its variants, and the agent waits
 - [**processes**](extensions/processes/) — `stop_process`: a sandboxed session's agent stops what its own commands left running, through piton's daemon
 - [**queue**](extensions/queue/) — hands the session's queue to piton's daemon, so the apps show each queued steer and follow-up and can edit, remove, or switch it until it's delivered
 - [**review**](extensions/review/) — `review` tool: an independent read-only review of uncommitted work, a commit, a range, a branch, or files; its engine also runs the workflows' reviews
 - [**rules**](extensions/rules/) — rule files injected into system prompt, starting with the package's base rules (`rules/`); turn one off with `[rules] <name> = false` in `config.toml`
+- [**skill-commands**](extensions/skill-commands/) — `/<skill> <text>` and `/skill:<name> <text>` reach the agent as the text and "Use the <name> skill.", with the message's images
 - [**starts**](extensions/starts/) — `start_session` and `request_start_permission`: any session (but the Assistant) starts work the user asked for through piton's daemon, which asks the user; `retry_session` retries one that couldn't start
 - [**status**](extensions/status/) — runtime and rate-limit status entries for pi.nvim
+- [**template-pastes**](extensions/template-pastes/) — a long paste in a message for a prompt template reaches the agent whole, instead of split into arguments
+- [**user-news**](extensions/user-news/) — `tell_user`: the agent has important news that needs nothing from the user, and piton's daemon tells the user's devices
 - [**user-request**](extensions/user-request/) — `request_user`: the agent says why it stops for the user, and piton's daemon tells the user's devices
 - [**web-search**](extensions/web-search/) — `web_search` tool via Brave Search API
 - [**workers**](extensions/workers/) — `list_workers`, `delete_worker`: worker operations through piton's daemon, which asks the user

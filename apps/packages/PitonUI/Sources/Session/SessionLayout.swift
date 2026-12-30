@@ -7,10 +7,13 @@ import SwiftUI
 ///
 /// - **Mac:** the panel is docked to the column's right edge. When the window can't hold both, the column moves left
 ///   only as far as it must, then narrows; when it would get narrower than `layout.column.min.width`, the panel isn't
-///   shown. With no session selected there's no panel.
+///   shown. With no session selected there's no panel, nor beside an open Review Panel.
 /// - **Touch:** the panel slides in over the conversation from the right edge: a leftward swipe starting anywhere over
 ///   the conversation pulls it in (`PanelSwipe`), a rightward one or a tap on the scrim puts it away. The session's
 ///   "…" menu opens it too (`ActionHandler.contextShown`).
+/// - **Review Panel:** beside the conversation, the column is at the detail's leading edge at the width it had, without the
+///   widgets, and the panel has the rest from top to bottom (`PreviewPanelSplit`); it slides there and back (`PanelSlide`). Over
+///   the window, nothing here moves. The panel is the window's (`RootView`); this measures the room it has.
 ///
 /// It owns the arrangement only: the views inside place themselves in the column with `.inConversationColumn()`, so
 /// a scroll view can still span the conversation's whole area (it scrolls with the pointer anywhere in it) while its
@@ -25,6 +28,11 @@ struct SessionLayout<Content: View>: View {
     @Environment(\.windowWidth) private var windowWidth
     /// Whether the window's sidebar is shown: the heading's row leaves the traffic lights room when it isn't.
     @Environment(\.sidebarShown) private var sidebarShown
+    /// The detail's width.
+    @State private var detail: Double = 0
+    /// The sidebar's width, 0 while it's hidden: what it is at rest, not on its way in or out, or a panel that has room only
+    /// without the sidebar would come for a moment.
+    @State private var sidebar: Double = 0
     #if os(iOS)
         /// The panel's visible width while a finger moves it; nil otherwise.
         @State private var dragged: CGFloat?
@@ -51,8 +59,17 @@ struct SessionLayout<Content: View>: View {
         }
         // Around the column and the panel: the same canvas as the conversation's.
         .background(GridBackground())
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: { place in
+            detail = Double(place.width)
+            // Under an iPad's navigation bar.
+            if actions.reviewPanelTop != place.minY { actions.reviewPanelTop = place.minY }
+        }
+        // Both widths as they are together: a window being resized changes one and then the other.
+        .onChange(of: PanelRoom(self), initial: true) { measureReviewPanel() }
         #if os(iOS)
-            .modalDismissal(isPresented: actions.contextShown && session != nil) { close() }
+            .modalDismissal(isPresented: actions.contextShown && session != nil, id: actions.widgetsModal) { close() }
             // No panel to show (the session stopped, or its screen is a centered one): it's away, so it doesn't come
             // back open when the session goes live.
             .onChange(of: session == nil) { _, none in
@@ -73,15 +90,22 @@ struct SessionLayout<Content: View>: View {
                     ConversationColumn(leading: CGFloat(layout.leading), width: CGFloat(layout.width))
                 )
                 .frame(width: CGFloat(layout.area))
+                .laidOutBeforeSliding()
+                .focusArea(.prompt, outlined: false)
             switch (session, layout.panel) {
             case (let session?, .docked):
                 SessionWidgetsView(store: store, session: session)
                     .frame(width: theme.length("layout.panel.width"))
+                    .focusArea(
+                        .widgets, isEnabled: !actions.widgets(of: session).isEmpty, outlined: false
+                    )
+                    .transition(.opacity)
             case (nil, _), (.some, .hidden):
                 EmptyView()
             }
             Spacer(minLength: 0)
         }
+        .slides(at: CGFloat(layout.leading))
         #if os(iOS)
             // A leftward swipe anywhere over the conversation pulls the panel in, as a rightward one anywhere goes
             // back to the list.
@@ -96,6 +120,71 @@ struct SessionLayout<Content: View>: View {
         #endif
     }
 
+    /// What the Review Panel's room follows from.
+    private struct PanelRoom: Equatable {
+        let detail: Double
+        let window: Double
+        let maxWidth: Double
+        let hasWidgets: Bool
+        let chosen: PreviewPanelSplit.Chosen?
+        let sidebarShown: Bool
+        /// The Inspector takes the sidebar's room for as long as it's open.
+        let inspects: Bool
+
+        @MainActor init(_ layout: SessionLayout) {
+            detail = layout.detail
+            window = Double(layout.windowWidth)
+            maxWidth = layout.maxWidth
+            hasWidgets = layout.session != nil
+            chosen = layout.actions.chosenSplit
+            sidebarShown = layout.sidebarShown
+            inspects = layout.actions.inspector != nil
+        }
+    }
+
+    /// How the conversation and the Review Panel share the detail, or that the panel doesn't fit beside it.
+    private func measureReviewPanel() {
+        let window = Double(windowWidth)
+        guard window > 0, detail > 0, actions.inspector == nil else { return }
+        let beside = max(window - detail, 0)
+        #if os(macOS)
+            let atRest = sidebarShown ? beside >= Double(SidebarWidth.least) : beside < 1
+        #else
+            let atRest = true
+        #endif
+        if atRest { sidebar = beside }
+        let split: PreviewPanelSplit? =
+            switch store.device {
+            case .iphone: nil
+            case .mac, .ipad:
+                PreviewPanelSplit(
+                    in: window - sidebar - panelLeading,
+                    own: closed(detail: window - sidebar, window: window).width, most: maxWidth,
+                    chosen: actions.chosenSplit)
+            }
+        actions.roomMeasured(split)
+    }
+
+    /// From the sidebar to the conversation beside the Review Panel: with the column's own inset, as much as there is between
+    /// the conversation and the widgets (`SessionWidgetsView`).
+    private var panelLeading: Double { Double(theme.space.xs) }
+
+    /// Where the column and the widgets go without the Review Panel beside them.
+    private func closed(detail: Double, window: Double) -> ConversationLayout {
+        #if os(macOS)
+            let panel: ConversationLayout.PanelRequest =
+                session == nil
+                ? .none
+                : .docked(
+                    width: Double(theme.length("layout.panel.width")),
+                    minColumn: Double(theme.length("layout.column.min.width")))
+        #else
+            let panel = ConversationLayout.PanelRequest.none
+        #endif
+        return ConversationLayout(
+            detailMinX: window - detail, detailWidth: detail, windowWidth: window, maxWidth: maxWidth, panel: panel)
+    }
+
     /// Where the column and the panel go: the detail's place in the window decides where the window's center is.
     ///
     /// Its place comes from sizes, never its position: the detail always ends at the window's trailing edge, so it
@@ -106,16 +195,10 @@ struct SessionLayout<Content: View>: View {
         let detail = Double(geometry.size.width)
         // Before the window is measured: the detail as the window.
         let window = max(Double(windowWidth), detail)
-        #if os(macOS)
-            let panel = ConversationLayout.PanelRequest.docked(
-                width: Double(theme.length("layout.panel.width")),
-                minColumn: Double(theme.length("layout.column.min.width")))
-        #else
-            let panel = ConversationLayout.PanelRequest.none
-        #endif
-        return ConversationLayout(
-            detailMinX: window - detail, detailWidth: detail, windowWidth: window, maxWidth: maxWidth,
-            panel: session == nil ? .none : panel)
+        if actions.reviewPanel != nil, !actions.reviewPanelCovers, let split = actions.reviewPanelBeside {
+            return ConversationLayout(beside: split, leading: panelLeading)
+        }
+        return closed(detail: detail, window: window)
     }
 
     // MARK: Touch

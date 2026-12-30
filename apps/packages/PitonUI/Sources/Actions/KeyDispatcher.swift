@@ -84,8 +84,14 @@ private struct KeyDispatch: ViewModifier {
                 monitor = nil
                 guard let window else { return }
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
-                    guard let self, let window, let handler = self.handler, let chord = KeyEquivalents.chord(event)
-                    else { return event }
+                    guard let self, let window, let handler = self.handler else { return event }
+                    // Here, not in a monitor of its own: AppKit calls a window's monitors in no order it promises.
+                    if event.window === window,
+                        MainActor.assumeIsolated({ handler.pressImages(ImageKey(event)) })
+                    {
+                        return nil
+                    }
+                    guard let chord = KeyEquivalents.chord(event) else { return event }
                     // The window itself, or a sheet on it (a sheet on a sheet too): a modal's Esc and ⌘W arrive in
                     // the sheet's window.
                     var owner = event.window
@@ -102,7 +108,12 @@ private struct KeyDispatch: ViewModifier {
                                 return true
                             }
                         }
-                        // In the floating chat's box, Esc cancels an edit of a queued message before it closes the chat.
+                        // Esc and ⌘W put an expanded prompt back first.
+                        if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)), handler.shrinkPrompt()
+                        {
+                            return true
+                        }
+                        // In the floating panel's box, Esc cancels an edit of a queued message before it closes the panel.
                         if chord == KeyChord(.escape), !composing, handler.screenUncovered,
                             handler.floatingModal != nil,
                             handler.canRun(.cancelEdit, on: handler.path)
@@ -110,8 +121,10 @@ private struct KeyDispatch: ViewModifier {
                             handler.perform(.cancelEdit, on: handler.path)
                             return true
                         }
-                        // In a step of the floating chat's question too: back a step.
-                        if chord == KeyChord(.escape), !composing, handler.escapeInFloatingQuestion() { return true }
+                        // In a step of the panel's question too, back a step, and in its find bar, which closes.
+                        if chord == KeyChord(.escape), !composing, handler.escapeInFloatingPanel() { return true }
+                        // ⌘W closes a find bar in front, in the panel or the window.
+                        if chord == KeyChord(.w, [.command]), handler.closeFindBar() { return true }
                         // Esc and ⌘W close the topmost modal first, wherever focus is in it.
                         if ModalStack.closes(chord), !(composing && chord == KeyChord(.escape)),
                             handler.modals.closeTop()
@@ -127,6 +140,8 @@ private struct KeyDispatch: ViewModifier {
                             default: false
                             }
                         if handler.pressInInspector(chord, textSelected: selected) { return true }
+                        // ⌘W with the Review Panel over the window.
+                        if handler.pressInReviewPanel(chord) { return true }
                         // ⌘C on a question's page copies its address.
                         if chord == KeyChord(.c, [.command]), !selected, handler.answering?.copyLink() == true {
                             return true
@@ -136,14 +151,9 @@ private struct KeyDispatch: ViewModifier {
                         guard event.window === window, !(composing && handler.leavesToComposition(chord)) else {
                             return false
                         }
-                        // Keys on their way to the prompt box: the next one waits its turn behind them.
-                        if let box = handler.typingBox, box.isHolding {
-                            box.hold(event, in: window)
-                            return true
-                        }
                         // ↩ held since before the question appeared (sending a message) never answers it.
                         if event.isARepeat, chord.key == .return, handler.answering != nil { return true }
-                        switch handler.press(chord) {
+                        switch handler.press(chord, held: event.isARepeat) {
                         case .passThrough: return self.typeInBox(event, in: window)
                         case .run, .pending, .cancelled, .off: return true
                         }
@@ -153,12 +163,12 @@ private struct KeyDispatch: ViewModifier {
             }
 
             /// Text typed or pasted while nothing that's typed in has the focus (text selected in the conversation, a
-            /// widget) goes to the prompt box in front, the caret with it.
+            /// widget) goes to the prompt box in front, the caret with it: the box has the focus by the time the event goes
+            /// on. True when the box can't have it: the key is dropped.
             private func typeInBox(_ event: NSEvent, in window: NSWindow) -> Bool {
                 if let editor = window.firstResponder as? NSTextView, editor.isEditable { return false }
-                guard PromptTyping.types(event), let box = handler?.typingBox else { return false }
-                box.hold(event, in: window)
-                return true
+                guard PromptBoxLink.types(event), let box = handler?.typingBox else { return false }
+                return !box.takeFocus()
             }
 
             override func removeFromSuperview() {
@@ -177,8 +187,8 @@ private struct KeyDispatch: ViewModifier {
 
         var body: some View {
             ZStack {
-                ForEach(chords, id: \.self) { chord in
-                    Button("") { _ = handler.press(chord) }
+                ForEach(handler.keymapShortcuts, id: \.self) { chord in
+                    Button("") { _ = handler.press(chord, held: HardwareKeyboard.shared.repeats(chord)) }
                         .keyboardShortcut(KeyEquivalents.shortcut(chord))
                         .opacity(0)
                         .accessibilityHidden(true)
@@ -194,15 +204,31 @@ private struct KeyDispatch: ViewModifier {
                 } else if !handler.modals.isEmpty {
                     // Esc and ⌘W close the topmost modal (an overlay in this window; a sheet has its own
                     // `.modalKeys()`).
-                    ModalKeyButtons(modals: handler.modals) { handler.escapeInFloatingQuestion() }
+                    ModalKeyButtons(
+                        modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeBeforeModal)
                     if let keys = handler.activeOverlayKeys {
-                        ForEach(keys.chords, id: \.self) { chord in
+                        // Esc is registered above, once: of two, only the first would run.
+                        ForEach(keys.chords.filter { $0 != KeyChord(.escape) }, id: \.self) { chord in
                             Button("") { _ = handler.activeOverlayKeys?.press(chord) }
                                 .keyboardShortcut(KeyEquivalents.shortcut(chord))
                                 .opacity(0)
                                 .accessibilityHidden(true)
                         }
                     }
+                } else if handler.expandedPrompt != nil {
+                    ModalKeyButtons(
+                        modals: handler.modals, escape: handler.escapeBeforeModal, close: handler.closeBeforeModal)
+                } else if handler.finding {
+                    // ⌘W closes the find bar, as on the Mac, after a prompt's suggestions.
+                    Button("") { _ = handler.closeBeforeModal() }
+                        .keyboardShortcut("w", modifiers: .command)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                } else if handler.reviewPanelCovers {
+                    Button("") { _ = handler.pressInReviewPanel(KeyChord(.w, [.command])) }
+                        .keyboardShortcut("w", modifiers: .command)
+                        .opacity(0)
+                        .accessibilityHidden(true)
                 } else if handler.inspector != nil {
                     // ⌘W, as on the Mac (its other keys are keymap bindings, registered above). ⌘C stays the
                     // system's: a shortcut here would take it from a selection it can't see; the bar's copy button
@@ -213,6 +239,21 @@ private struct KeyDispatch: ViewModifier {
                     .keyboardShortcut("w", modifiers: .command)
                     .opacity(0)
                     .accessibilityHidden(true)
+                }
+                if handler.modals.isEmpty, let keys = handler.activeOverlayKeys {
+                    // The flag's note being edited over the prompt box, its suggestions, a comment on the mockup, an area with
+                    // the focus. Esc and ⌘W over an expanded prompt, and ⌘W over a find bar, are registered above, and ask
+                    // these first.
+                    let chords = keys.chords.filter { chord in
+                        if handler.expandedPrompt != nil { return !ModalStack.closes(chord) }
+                        return !handler.finding || chord != KeyChord(.w, [.command])
+                    }
+                    ForEach(chords, id: \.self) { chord in
+                        Button("") { _ = handler.activeOverlayKeys?.press(chord) }
+                            .keyboardShortcut(KeyEquivalents.shortcut(chord))
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    }
                 }
                 if handler.pending != nil {
                     PendingKeyCatcher(handler: handler)
@@ -238,27 +279,6 @@ private struct KeyDispatch: ViewModifier {
             return Array(Set(bound + [KeyChord(.escape), KeyChord(.w, [.command])]))
         }
 
-        /// The first chords of the active bindings, except those a menu item registers (`AppCommands`). A binding whose
-        /// action passes its key on when it can't run (↑ to edit a queued message) is registered only while it can: a
-        /// shortcut takes its key whatever it returns, so otherwise ↑ would never reach the text's caret.
-        private var chords: [KeyChord] {
-            guard handler.dispatching, handler.pending == nil else { return [] }
-            let keymap = handler.keymap
-            let path = handler.path
-            var menu = Set(AppCommands.menuActions.compactMap { keymap.menuChord(for: $0, on: path) })
-            // Esc in the floating chat is registered with its modal's (`ModalKeyButtons`).
-            if !handler.modals.isEmpty { menu.insert(KeyChord(.escape)) }
-            var seen: Set<KeyChord> = []
-            let bound = keymap.active(on: path).filter { binding in
-                guard case .action(let action) = binding.binding, action.passesThroughWhenUnavailable else {
-                    return true
-                }
-                return handler.canRun(action, on: path)
-            }.map(\.sequence.first)
-            return (bound + handler.textChords).filter { chord in
-                !menu.contains(chord) && !chord.key.isFunctionKey && seen.insert(chord).inserted
-            }
-        }
     }
 
     /// Takes first responder while a sequence is pending and hands every key press to the handler; gives focus back

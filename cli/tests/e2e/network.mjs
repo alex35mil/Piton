@@ -6,11 +6,11 @@
 //
 // Usage (in cli/): cargo build && node tests/e2e/network.mjs, or `mise run cli:test:host`. Sandboxes don't nest, so
 // in a sandbox (`piton sandbox inside`) it fails at once, naming the group.
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
-import { attach, runSuite, setup } from "./sandboxed.mjs";
+import { attach, runSuite, setup, sleep } from "./sandboxed.mjs";
 
 const NETWORK = /^Let .* connect to /;
 
@@ -55,6 +55,21 @@ const tests = {
         const again = await a.bash(curl("www.iana.org"));
         assert.match(again, /code=(200|30\d)/, again);
         assert.ok(!a.records.slice(before).some((r) => NETWORK.test(r.title ?? "")), "asked once");
+        await a.close();
+    },
+
+    async "the default time limit doesn't count the wait, and ends a command that runs past it (#983)"(ctx) {
+        appendFileSync(join(ctx.ws, ".piton/config.local.toml"), '[tools.bash]\ntimeout = "5s"\n');
+        const a = await attach(ctx);
+        const dialog = a.waitNew((r) => r.type === "extension_ui_request" && NETWORK.test(r.title ?? ""));
+        const done = a.bash(curl("www.iana.org"));
+        const q = await dialog;
+        await sleep(7000);
+        a.send({ type: "extension_ui_response", id: q.id, value: "Allow for this session" });
+        const result = await done;
+        assert.match(result, /code=(200|30\d)/, result);
+        const ended = await a.bash("bash echo started; sleep 60");
+        assert.match(ended, /started.*timed out after 5 seconds.*default time limit \(5s/, ended);
         await a.close();
     },
 

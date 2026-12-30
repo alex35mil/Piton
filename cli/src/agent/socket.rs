@@ -2,7 +2,7 @@
 //! sandbox may connect to this one socket (a built-in allow in every launch's policy) and never to the control socket.
 //!
 //! One request per connection, one JSON line each way, except `run`, which streams the command's output as
-//! lines before its last one. The server is only a transport: it reads the connecting process ([`Peer`]), parses the
+//! lines before its last one, `lifts`, and `browser_open`, whose connection then carries DevTools' messages. The server is only a transport: it reads the connecting process ([`Peer`]), parses the
 //! [`Envelope`], accepts its token for that process, authorizes the request for its caller, and dispatches to the
 //! request's own handler (`facts.rs`, `write.rs`, `run.rs`, the daemon's launch). The contract is `channel.rs`.
 
@@ -70,7 +70,7 @@ pub async fn serve(daemon: Arc<Daemon>, listener: UnixListener) {
 }
 
 pub type Writer = tokio::net::unix::OwnedWriteHalf;
-type Lines = tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>;
+pub(super) type Lines = tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>;
 
 async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     let peer = Peer::of(&stream);
@@ -112,6 +112,10 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             };
             send(&mut write, &answer).await;
         }
+        Authorized::SandboxLimits { session } => {
+            send(&mut write, &super::sandbox_limits::answer(&daemon, session)).await;
+        }
+        Authorized::BrowserOpen { session } => super::browser::serve(&daemon, session, &mut write, &mut lines).await,
         Authorized::Protected { session, request } => {
             // The agent's tool call holds the connection while the user decides; when it's aborted, the connection
             // closes and the wait ends, which the session sees (its reply channel closes) and settles.
@@ -195,6 +199,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 _ = closed(&mut lines) => {}
             }
         }
+        Authorized::PreviewPick { session, request } => {
+            // Closing the connection withdraws the question: the agent stopped waiting.
+            tokio::select! {
+                response = super::preview_picks::serve(&daemon, session, request) => {
+                    send(&mut write, &response).await;
+                }
+                _ = closed(&mut lines) => {}
+            }
+        }
         Authorized::Lifts { session } => lifts(&daemon, session, &peer, &mut write, &mut lines).await,
         Authorized::Changed { session, server } => {
             daemon.context_changed(session, server);
@@ -269,8 +282,41 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         Authorized::UserRequest { session, op } => {
             send(&mut write, &super::user_request::serve(&daemon, session, op)).await;
         }
+        Authorized::UserNews { session, news } => {
+            send(&mut write, &super::user_news::serve(&daemon, session, news)).await;
+        }
+        Authorized::MergeTurn { session, op } => {
+            // The state database and the records: off the runtime. A turn given to a closed connection passes on with its
+            // agent's run.
+            let answer = {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || super::merge_queue::serve(&daemon, session, op)).await
+            };
+            let answer = answer
+                .unwrap_or_else(|e| super::merge_queue::MergeTurnResponse::MergeTurnFailed { message: e.to_string() });
+            send(&mut write, &answer).await;
+        }
         Authorized::ProcessStop { session, pid } => {
             send(&mut write, &super::processes::stop(&daemon, session, pid).await).await;
+        }
+        Authorized::PreviewShow { session, shown } => {
+            // Writes files and the state database: off the runtime.
+            let answer = {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || super::previews::serve(&daemon, session, shown)).await
+            };
+            let answer = answer
+                .unwrap_or_else(|e| super::previews::PreviewShowResponse::PreviewRefused { message: e.to_string() });
+            send(&mut write, &answer).await;
+        }
+        Authorized::AppRun { session, op } => {
+            // Closing the connection withdraws a question; a run that began goes on (`app_runs.rs`).
+            tokio::select! {
+                response = super::app_runs::serve(daemon.clone(), session, op) => {
+                    send(&mut write, &response).await;
+                }
+                _ = closed(&mut lines) => {}
+            }
         }
         Authorized::MessageSend { session, request } => {
             // The state database and the records: off the runtime. Once stored, it's delivered whatever the connection.
@@ -281,6 +327,17 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             let answer = answer.unwrap_or_else(|e| super::messages::MessageResponse::MessageRefused {
                 message: e.to_string(),
                 refusal: crate::messages::MessageRefusal::Failed { message: e.to_string() },
+            });
+            send(&mut write, &answer).await;
+        }
+        Authorized::AgentConversation { session, op } => {
+            // Reads pi's files: off the runtime.
+            let answer = {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || super::agent_conversations::serve(&daemon, session, op)).await
+            };
+            let answer = answer.unwrap_or_else(|e| {
+                crate::messages::conversation::ConversationRefusal::Failed { message: e.to_string() }.into()
             });
             send(&mut write, &answer).await;
         }
@@ -465,6 +522,7 @@ fn launched(
     {
         return LaunchedResponse::Ended;
     }
+    handle.started.send_replace(true);
     LaunchedResponse::Recorded
 }
 
@@ -476,7 +534,7 @@ pub async fn send(write: &mut Writer, response: &impl Serialize) -> bool {
 }
 
 /// Resolves when the client closes its side (or sends more, which this protocol doesn't allow).
-async fn closed(lines: &mut Lines) {
+pub(super) async fn closed(lines: &mut Lines) {
     let _ = lines.next_line().await;
 }
 

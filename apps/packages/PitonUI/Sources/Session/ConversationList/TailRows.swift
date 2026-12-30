@@ -89,7 +89,8 @@ extension RowBuilder {
             menu = entries
         }
         return userCard(
-            header: header, markdown: pending.markdown, tone: .pending, refusal: status?.refusal,
+            header: header, message: pending.message.text.plain, markdown: pending.markdown, tone: .pending,
+            refusal: status?.refusal,
             images: pending.imageSources, row: row, accent: style.dim, fill: 0.03, menu: menu,
             key: "pending.\(pending.id)")
     }
@@ -135,7 +136,8 @@ extension RowBuilder {
             }
             parts.append(
                 queuedShape(
-                    "queued.pending.\(pending.id)", header: header, markdown: pending.markdown,
+                    "queued.pending.\(pending.id)", header: header, message: pending.message.text.plain,
+                    markdown: pending.markdown,
                     refusal: status?.refusal,
                     images: pending.imageSources, row: row, menu: menu, opacity: 1))
         }
@@ -171,7 +173,7 @@ extension RowBuilder {
             break
         }
         return queuedShape(
-            "queued.\(message.id)", header: header, markdown: markdown, refusal: nil,
+            "queued.\(message.id)", header: header, message: message.text, markdown: markdown, refusal: nil,
             images: message.images.map { .session(context.session, $0.image) }, row: row,
             menu: message.changeable ? entries : nil, opacity: message.state == .sending ? 0.6 : 1)
     }
@@ -204,28 +206,27 @@ extension RowBuilder {
 
     /// A message waiting for the agent: its lane and status, its menu, its text dimmed, its images, in a dashed outline.
     private func queuedShape(
-        _ id: String, header: [LineItem], markdown: MarkdownDocument?, refusal: String?, images: [ImageSource],
+        _ id: String, header: [LineItem], message: String, markdown: MarkdownDocument?, refusal: String?,
+        images: [ImageSource],
         row: RowID, menu: (@MainActor () -> [MenuEntry])?, opacity: CGFloat
     ) -> RowNode {
-        .card(
-            id,
-            CardLook(
-                fill: nil, border: style.queuedBorder, dashed: true, menu: menu,
-                opacity: opacity),
-            padding: style.space.m,
-            .column(
-                [
-                    .line("\(id).header", header),
-                    markdown.map { .text("\(id).text", text($0, tone: .pending, row: row)) },
-                    refusal.map {
-                        .text(
-                            "\(id).refusal",
-                            .plain(
-                                PlainText(
-                                    text: style.line($0, font: style.footnote, color: style.color(.danger)), wraps: true
-                                )))
-                    },
-                    images.isEmpty ? nil : .images("\(id).images", images),
-                ], spacing: 6))
+        let content = RowNode.column(
+            [
+                .line("\(id).header", header),
+                markdown.map {
+                    userText(
+                        "\(id).text", message, $0, tone: .pending, row: row, last: refusal == nil && images.isEmpty)
+                },
+                refusal.map {
+                    .text(
+                        "\(id).refusal",
+                        .plain(
+                            PlainText(
+                                text: style.line($0, font: style.footnote, color: style.color(.danger)), wraps: true)))
+                },
+                images.isEmpty ? nil : .images("\(id).images", images),
+            ], spacing: 6)
+        let look = CardLook(fill: nil, border: style.queuedBorder, dashed: true, menu: menu, opacity: opacity)
+        return userSide(.card(id, look, padding: style.space.m, content))
     }
 }

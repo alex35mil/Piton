@@ -1,7 +1,7 @@
 import PitonKit
 import SwiftUI
 
-/// A session that isn't live: its project, checkout, and state centered where the conversation will be (`CreationProgress`,
+/// A session that's neither live nor stopped: its project, checkout, and state centered where the conversation will be (`CreationProgress`,
 /// `SessionHeader` above its status), and a first run's prompt box at the bottom. While a first run's steps run, its prompt stays in
 /// the box, disabled; when they fail, it's enabled again with the text, and sending it retries, answering the failure's
 /// question (approving a new worker's protected files, trusting the project) in a dialog first. Once the session is live,
@@ -27,7 +27,7 @@ struct SessionStateView: View {
                 existing: session.draft?.text)
             let images = DraftImages(store: store, draft: draft, attached: session.draft?.images ?? [])
             _box = State(initialValue: (draft, images))
-        case .creating(.resume, _), .failed(.resume, _, _, _), .live, .stopped, .deleting, .deleteFailed:
+        case .creating(.resume, _), .failed(.resume, _, _, _), .live, .stopped, .deleting, .deleteFailed, .clearFailed:
             _box = State(initialValue: nil)
         }
     }
@@ -46,26 +46,20 @@ struct SessionStateView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(GridBackground())
         .safeAreaInset(edge: .bottom) {
-            if let box {
-                PromptBox(
-                    store: store, draft: box.draft, images: box.images, placeholder: "Prompt", state: promptState,
-                    send: .first { _ in retry() }
-                ) {
-                    ModelControls(
-                        store: store, source: .firstRun(session.key, session.state), project: session.project,
-                        choice: session.choice,
-                        chat: store.chat(running: session.key).map { chat in
-                            (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
-                        }
-                    ) { pick in
-                        request { try await store.choose(session.key, pick.choice) }
-                    }
+            VStack(spacing: theme.space.s) {
+                FlagStrip(store: store, session: session.key)
+                if let box {
+                    PromptBox(
+                        store: store, place: .session(session.key), draft: box.draft, images: box.images,
+                        placeholder: "Prompt", state: promptState,
+                        send: .first { _ in retry() }, settings: PromptSettings(model: models))
                 }
-                .padding(.horizontal)
-                .inConversationColumn()
-                .padding(.vertical, theme.space.s)
             }
+            .padding(.horizontal)
+            .inConversationColumn()
+            .padding(.vertical, box == nil && session.flag == nil ? 0 : theme.space.s)
         }
+        .promptArea()
         // The host's draft, under whichever device's box made it: the box joins it (`PromptDraft.follow`).
         .onChange(of: session.draft.map { HostDraft(key: $0.key, text: $0.text) }) { _, host in
             draft?.follow(session: host)
@@ -73,10 +67,21 @@ struct SessionStateView: View {
         .onChange(of: session.draft?.images) { _, images in box?.images.follow(images) }
     }
 
+    private var models: ModelSetting {
+        ModelSetting(
+            source: .firstRun(session.key, session.state), project: session.project, choice: session.choice,
+            chat: store.chat(running: session.key).map { chat in
+                (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
+            }
+        ) { pick in
+            request { try await store.choose(session.key, pick.choice) }
+        }
+    }
+
     /// Disabled while the steps run; enabled once they failed, to edit and send again.
     private var promptState: PromptState {
         switch session.state {
-        case .creating, .deleting, .deleteFailed: .disabled
+        case .creating, .deleting, .deleteFailed, .clearFailed: .disabled
         case .failed, .live, .stopped: .enabled
         }
     }

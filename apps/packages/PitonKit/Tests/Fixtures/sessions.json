@@ -32,14 +32,36 @@
       "pi_file": "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl",
       "draft": {
         "key": "composer-7",
-        "text": "and then",
+        "text": [
+          {
+            "text": "and then"
+          }
+        ],
         "updated_at": 4
       },
       "created_at": 1,
       "updated_at": 2,
       "message_at": 1700000000500,
       "messages_waiting": 2,
-      "unread": true
+      "unread": true,
+      "flag": {
+        "key": "on_hold",
+        "kind": {
+          "name": "On Hold",
+          "short": "Hold",
+          "color": "yellow",
+          "priority": "low"
+        },
+        "note": "waiting for the review\nthen merge"
+      },
+      "previews": {
+        "newest": {
+          "preview": 3,
+          "revision": 2
+        },
+        "unseen": true,
+        "changes": 4
+      }
     },
     {
       "key": 8,
@@ -70,7 +92,11 @@
       "step": "title",
       "draft": {
         "key": "first-8",
-        "text": "/task #12 Fix login ",
+        "text": [
+          {
+            "text": "/task #12 Fix login "
+          }
+        ],
         "updated_at": 4
       },
       "created_at": 1,
@@ -112,7 +138,11 @@
       },
       "draft": {
         "key": "first-9",
-        "text": "go",
+        "text": [
+          {
+            "text": "go"
+          }
+        ],
         "updated_at": 4
       },
       "created_at": 1,
@@ -160,7 +190,11 @@
       "message": "updating the new worker /Users/me/Projects/app.workers/fix-login to origin/main (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) changes protected files, which the sandbox can't write: .pi/settings.json",
       "draft": {
         "key": "first-10",
-        "text": "go",
+        "text": [
+          {
+            "text": "go"
+          }
+        ],
         "updated_at": 4
       },
       "created_at": 1,
@@ -189,6 +223,7 @@
       },
       "title": "Fix login",
       "state": "stopped",
+      "stage": "ready",
       "created_at": 1,
       "updated_at": 2
     },
@@ -277,12 +312,52 @@
       "message": "can't move /Users/me/Projects/app.workers/kept aside: Permission denied",
       "created_at": 1,
       "updated_at": 2
+    },
+    {
+      "key": 16,
+      "kind": "session",
+      "project": "/Users/me/Projects/app",
+      "checkout": {
+        "kind": "worker",
+        "name": "left"
+      },
+      "workspace": "/Users/me/Projects/app.workers/left",
+      "runtime": "sandbox",
+      "reviewer": {
+        "kind": "follow"
+      },
+      "gates": {
+        "plan": false,
+        "submit": true,
+        "ship": true
+      },
+      "started_by": {
+        "kind": "user"
+      },
+      "title": "Fix login",
+      "state": "clear_failed",
+      "message": "what's left is in /Users/me/Projects/app.workers/.deleted/left-1: Permission denied",
+      "created_at": 1,
+      "updated_at": 2
     }
   ],
   "drafts": [
     {
       "key": "new-1",
-      "text": "/task #12 Fix login ",
+      "text": [
+        {
+          "text": "/task #12 Fix login in "
+        },
+        {
+          "reference": {
+            "kind": "file",
+            "path": "src/auth/login.rs"
+          }
+        },
+        {
+          "text": " "
+        }
+      ],
       "images": [
         {
           "id": "0f3a",

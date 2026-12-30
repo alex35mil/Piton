@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::{Daemon, route::RouteError};
-use crate::session::{self, Lifecycle, Placement, SessionKey, WorkerPlacement, lock};
+use crate::session::{self, Lifecycle, Placement, SessionKey, WorkerPlacement, flag::ShownFlag, lock};
 
 /// How many recent projects the apps get.
 pub const RECENT_LIMIT: usize = 10;
@@ -48,6 +48,8 @@ pub enum ProjectHistoryEntry {
         title: Option<String>,
         checkout: session::ListedCheckout,
         updated_at: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        flag: Option<ShownFlag>,
     },
     /// Not resumable: its worker is gone.
     Archived {
@@ -56,6 +58,8 @@ pub enum ProjectHistoryEntry {
         title: Option<String>,
         worker: String,
         updated_at: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        flag: Option<ShownFlag>,
     },
     File {
         file: PathBuf,
@@ -71,6 +75,8 @@ pub enum ProjectHistoryEntry {
         #[serde(skip_serializing_if = "Option::is_none")]
         parent: Option<crate::relations::ParentKind>,
         updated_at: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        flag: Option<ShownFlag>,
     },
 }
 
@@ -178,8 +184,8 @@ impl Daemon {
         let set_up = source.join(crate::config::PITON_DIR).is_dir();
         let workflows = match (resolved.workflows, set_up) {
             (Ok(crate::config::Workflows::Off { .. }), _) => WorkflowsState::Off,
-            (Ok(crate::config::Workflows::On), false) => WorkflowsState::NotSetUp,
-            (Ok(crate::config::Workflows::On), true) => WorkflowsState::Ready,
+            (Ok(crate::config::Workflows::On { .. }), false) => WorkflowsState::NotSetUp,
+            (Ok(crate::config::Workflows::On { .. }), true) => WorkflowsState::Ready,
             (Err(e), _) => return Err(RouteError::Project { message: e.to_string() }),
         };
         let role_on = |on: bool| match on {
@@ -356,6 +362,7 @@ impl Daemon {
             .filter_map(|s| s.snapshot().file)
             .collect();
         let older = |at: u64| before.is_none_or(|before| at < before);
+        let flags = self.shown_flags();
         let mut entries: Vec<ProjectHistoryEntry> = records
             .iter()
             .filter(|r| older(r.updated_at))
@@ -367,6 +374,7 @@ impl Daemon {
                     title: r.title.clone(),
                     checkout: session::ListedCheckout::Source,
                     updated_at: r.updated_at,
+                    flag: flags.get(&r.key).cloned(),
                 }),
                 Placement::Worker {
                     worker:
@@ -379,6 +387,7 @@ impl Daemon {
                     title: r.title.clone(),
                     checkout: session::ListedCheckout::Worker { name: name.clone() },
                     updated_at: r.updated_at,
+                    flag: flags.get(&r.key).cloned(),
                 }),
                 Placement::Worker {
                     worker: WorkerPlacement::Archived { name, .. },
@@ -387,6 +396,7 @@ impl Daemon {
                     title: r.title.clone(),
                     worker: name.clone(),
                     updated_at: r.updated_at,
+                    flag: flags.get(&r.key).cloned(),
                 }),
                 Placement::Source { .. } | Placement::Worker { .. } => None,
             })

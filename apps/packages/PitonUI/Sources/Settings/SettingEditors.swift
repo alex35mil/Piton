@@ -10,7 +10,9 @@ struct SettingEditor: View {
     let setting: Setting
 
     var body: some View {
-        if let entries = SettingEntries(setting) {
+        if let flags = FlagEntries(setting, order: store.daemon?.setting(.host, FlagEntries.orderKey)?.value) {
+            FlagsEditor(store: store, setting: setting, flags: flags)
+        } else if let entries = SettingEntries(setting) {
             EntriesEditor(store: store, setting: setting, entries: entries)
         } else {
             switch setting.valueType {
@@ -20,7 +22,7 @@ struct SettingEditor: View {
                 WidgetListEditor(store: store, setting: setting, choices: widgets)
             case .textList, .bool, .text, .commandLine, .integer, .integerOrWord, .duration, .choice, .choiceList, .map,
                 .models,
-                .modelProfiles, .token:
+                .modelProfiles, .flags, .token:
                 WholeListEditor(store: store, setting: setting)
             }
         }
@@ -80,6 +82,9 @@ private struct EntriesEditor: View {
                 },
                 add: .draft(placeholder: "Name", commit: { send(entries.add($0)) }, cancel: {}),
                 scoped: true)
+        case .flags:
+            // `FlagsEditor`'s.
+            EmptyView()
         case .choices:
             PitonListEditor(
                 setting.title, description: setting.description,
@@ -271,7 +276,7 @@ private struct WidgetListEditor: View {
             rows: list.widgets.map { widget in
                 let choice = choices.first { $0.name == widget.rawValue }
                 return EditorRow<EmptyView>(
-                    id: widget.rawValue, text: Self.title(widget), description: choice?.description, name: .badge,
+                    id: widget.rawValue, text: widget.title, description: choice?.description, name: .badge,
                     trailing: choice?.extends == true ? .selects([starts(widget, list)]) : .none,
                     details: AnyView(WidgetSettings(store: store, section: setting.place.section, widget: widget)),
                     remove: { write(list.showing(widget, false)) })
@@ -289,7 +294,7 @@ private struct WidgetListEditor: View {
         let hidden = choices.compactMap { choice -> MenuEntry? in
             guard let widget = SessionWidget(rawValue: choice.name), !list.widgets.contains(widget) else { return nil }
             return MenuEntry(
-                id: choice.name, title: Self.title(widget), description: choice.description,
+                id: choice.name, title: widget.title, description: choice.description,
                 run: { write(list.showing(widget, true)) })
         }
         return hidden.isEmpty ? .none : .menu(hidden)
@@ -302,8 +307,6 @@ private struct WidgetListEditor: View {
                 get: { list.extended.contains(widget) }, set: { write(list.extending(widget, $0)) }),
             options: [SelectOption(value: false, title: "Default"), SelectOption(value: true, title: "Extended")])
     }
-
-    private static func title(_ widget: SessionWidget) -> String { widget.rawValue.capitalized }
 
     private func write(_ list: SessionWidgetList) {
         Task { await store.changeSetting(setting, to: list.json) }

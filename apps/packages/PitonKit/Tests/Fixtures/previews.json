@@ -1,0 +1,143 @@
+{
+  "previews": [
+    {
+      "id": 3,
+      "title": "Settings page",
+      "seen": 1,
+      "revisions": [
+        {
+          "number": 1,
+          "at": 1700000000000,
+          "variants": [
+            {
+              "name": "Cards",
+              "content": {
+                "kind": "page"
+              }
+            }
+          ]
+        },
+        {
+          "number": 2,
+          "at": 1700000060000,
+          "variants": [
+            {
+              "name": "Cards",
+              "content": {
+                "kind": "page"
+              }
+            },
+            {
+              "name": "List",
+              "content": {
+                "kind": "page"
+              }
+            }
+          ]
+        }
+      ],
+      "comments": [
+        {
+          "number": 1,
+          "revision": 1,
+          "variant": 0,
+          "size": {
+            "name": "mobile",
+            "width": 390.0,
+            "height": 844.0
+          },
+          "target": {
+            "kind": "element",
+            "on": "page",
+            "tag": "button",
+            "selector": "#save",
+            "role": "button",
+            "name": "Save",
+            "test_id": "save",
+            "text": "Save",
+            "bounds": {
+              "x": 8.0,
+              "y": 16.5,
+              "width": 80.0,
+              "height": 32.0
+            }
+          },
+          "text": "Bigger",
+          "at": 1700000010000,
+          "state": {
+            "kind": "answered",
+            "at": 1700000020000,
+            "revision": 2,
+            "text": "Made it 20% wider"
+          }
+        },
+        {
+          "number": 2,
+          "revision": 1,
+          "variant": 0,
+          "size": {
+            "name": "mobile",
+            "width": 390.0,
+            "height": 844.0
+          },
+          "target": {
+            "kind": "position",
+            "on": "page",
+            "x": 12.0,
+            "y": 300.0
+          },
+          "text": "Bigger",
+          "at": 1700000010000,
+          "state": {
+            "kind": "sent",
+            "at": 1700000020000
+          }
+        },
+        {
+          "number": 3,
+          "revision": 1,
+          "variant": 0,
+          "size": {
+            "name": "mobile",
+            "width": 390.0,
+            "height": 844.0
+          },
+          "target": {
+            "kind": "position",
+            "on": "page",
+            "x": 12.0,
+            "y": 300.0
+          },
+          "text": "Bigger",
+          "at": 1700000010000,
+          "state": {
+            "kind": "draft"
+          }
+        }
+      ]
+    }
+  ],
+  "page": {
+    "data": "PHA+SGk8L3A+"
+  },
+  "view": {
+    "type": "preview",
+    "preview": 3,
+    "revision": 2,
+    "title": "Settings page",
+    "variants": [
+      "Cards",
+      "List"
+    ]
+  },
+  "action": {
+    "type": "showed",
+    "title": "Settings page"
+  },
+  "subject": {
+    "kind": "preview",
+    "preview": 3,
+    "revision": 2,
+    "title": "Settings page"
+  }
+}

@@ -22,10 +22,12 @@
 ---| { kind: "not_a_repository", path: string }
 ---| { kind: "invalid_name", name: string }
 ---| { kind: "exists", path: string }
+---| { kind: "being_deleted", path: string }
+---| { kind: "not_cleared", path: string, message: string }
 ---| { kind: "bad_workers_dir", path: string, what: "not_a_folder" | "symlink" | "checkout" }
 ---| { kind: "unknown_default", checkout: string }
 ---| { kind: "not_a_worker", path: string }
----| { kind: "leftovers", path: string, lines: string[] }
+---| { kind: "leftovers", path: string, lines: string[], flagged?: string[] }
 ---| { kind: "has_children", path: string, children: string[] }
 ---| { kind: "invalid_configuration", message: string }
 ---| { kind: "fetch", checkout: string, message: string }
@@ -55,6 +57,8 @@ local REFUSAL_KINDS = {
     not_a_repository = true,
     invalid_name = true,
     exists = true,
+    being_deleted = true,
+    not_cleared = true,
     bad_workers_dir = true,
     unknown_default = true,
     not_a_worker = true,
@@ -196,10 +200,25 @@ function M.list(from)
     error("unreachable")
 end
 
+--- What a `leftovers` refusal would take, after the agent's name: its unpushed
+--- work, then the sessions the user flagged there.
+---@param refusal { lines: string[], flagged?: string[] }
+---@return string
+function M.leftovers(refusal)
+    local parts = {}
+    if #refusal.lines > 0 then
+        table.insert(parts, " isn't clean:\n" .. table.concat(refusal.lines, "\n"))
+    end
+    if refusal.flagged and #refusal.flagged > 0 then
+        table.insert(parts, " has flagged sessions:\n" .. table.concat(refusal.flagged, "\n"))
+    end
+    return table.concat(parts, "\n\nIt")
+end
+
 --- Stop the worker's sessions and delete it. Every refusal comes before
 --- anything changes: `has_children` (a parent's worker, whose children's
 --- workers go with it) unless `with_children`, and `leftovers` (uncommitted
---- changes or unpushed commits) unless `force`.
+--- changes, unpushed commits, or flagged sessions) unless `force`.
 ---@param path string
 ---@param force boolean
 ---@param with_children? boolean
@@ -235,6 +254,14 @@ function M.describe(refusal_value)
         return "Invalid agent name: " .. r.name
     elseif r.kind == "exists" then
         return "Already exists: " .. r.path
+    elseif r.kind == "being_deleted" then
+        return r.path .. " is still being deleted; try again when its files are gone"
+    elseif r.kind == "not_cleared" then
+        return ("%s was deleted, but not all of its files (%s); `piton worker delete %s` removes what's left"):format(
+            r.path,
+            r.message,
+            r.path
+        )
     elseif r.kind == "bad_workers_dir" then
         local what = ({
             not_a_folder = "isn't a folder",
@@ -247,7 +274,7 @@ function M.describe(refusal_value)
     elseif r.kind == "not_a_worker" then
         return r.path .. " is not an agent"
     elseif r.kind == "leftovers" then
-        return r.path .. " isn't clean:\n" .. table.concat(r.lines, "\n")
+        return r.path .. M.leftovers(r)
     elseif r.kind == "has_children" then
         return r.path .. " is a parent's agent; its children's agents go with it:\n" .. table.concat(r.children, "\n")
     elseif

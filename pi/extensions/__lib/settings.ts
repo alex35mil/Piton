@@ -74,6 +74,9 @@ export interface ResolvedPermissionSource {
     settings: ResolvedPermissions
 }
 
+/** `[tools.bash] timeout`, piton's default filled in: seconds, and the text the file would have (`"10m"`). */
+export type ResolvedTimeLimit = { kind: "after"; seconds: number; text: string } | { kind: "never" }
+
 /**
  * One part of the configuration: its merged value, or why its files can't be used.
  * Each consumer fails only on the parts it reads, so a broken `[workflows.tracker]` never stops permission checks.
@@ -100,6 +103,7 @@ const PARTS = [
     "instructions",
     "rules",
     "workflows",
+    "app_runs",
 ] as const satisfies readonly (keyof ResolvedSettings)[]
 
 /** Every part whose files can't be used, with the resolver's message. */
@@ -142,8 +146,14 @@ export interface ResolvedSettings {
     /** The user's home folder (from the user database), for `~` in path values. */
     home: string
     runtime: SessionRuntime
-    /** `[tools]`: the merged permission rules, and each permission table of the runtime that sets something, in merge order. */
-    tools: Section<{ permissions: { merged: ResolvedPermissions; sources: ResolvedPermissionSource[] } }>
+    /**
+     * `[tools]`: the merged permission rules, and each permission table of the runtime that sets something, in merge
+     * order; and the bash tool's settings.
+     */
+    tools: Section<{
+        permissions: { merged: ResolvedPermissions; sources: ResolvedPermissionSource[] }
+        bash: { timeout: ResolvedTimeLimit }
+    }>
     /** Every level's servers. */
     mcp: Section<ResolvedMcp>
     /** The global tier's servers alone: what pi loads in a project it doesn't trust. */
@@ -168,6 +178,8 @@ export interface ResolvedSettings {
     rules: Section<Record<string, boolean>>
     /** `[workflows]`: whether the workspace uses workflows, and which file turned them off. */
     workflows: Section<ResolvedWorkflows>
+    /** `[app_runs]`: the project's app runs by name, each as its files set it. */
+    app_runs: Section<Record<string, Record<string, unknown>>>
     files: { path: string; level: LevelKind }[]
     watch: string[]
 }
@@ -188,8 +200,11 @@ export interface RoleFiles {
     append: FileValue<string>[]
 }
 
-/** Whether a workspace uses workflows: on unless the nearest `[workflows] enabled = false` (in `path`) turns them off. */
-export type ResolvedWorkflows = { state: "on" } | { state: "off"; path: string }
+/**
+ * Whether a workspace uses workflows: on, with whether its agents take turns to merge (`[workflows] merge_queue`), unless
+ * the nearest `[workflows] enabled = false` (in `path`) turns them off.
+ */
+export type ResolvedWorkflows = { state: "on"; merge_queue: boolean } | { state: "off"; path: string }
 
 /** `piton config resolve --global`: the global tier's settings for the pi package, from `config.host.toml`. */
 export interface GlobalSettings {
@@ -420,7 +435,7 @@ export function runPitonSync(args: string[], command: string): string {
 }
 
 /** {@link runPitonSync} without blocking: the same limit, the same failures. */
-function runPitonAsync(args: string[], command: string): Promise<string> {
+export function runPitonAsync(args: string[], command: string): Promise<string> {
     return new Promise((resolve, reject) => {
         execFile(
             pitonBinary(),

@@ -37,12 +37,13 @@ use super::{
     entries,
     file_change::{Before, FileChange},
     mcp_servers::{self, McpServer, McpServerState},
+    message_text::{MessageText, written_in},
     queue::{Lane, MessageQueue, QueueState},
     runs::{Outcome, PastTurn, Run, Stop, Verbs},
     tool_call::{self, ToolAction, ToolKind},
     tool_view::ToolView,
 };
-use crate::{launch::SessionRuntime, session::SessionStatus};
+use crate::{launch::SessionRuntime, search, session::SessionStatus};
 
 /// Snapshot and conversation-history window bounds, in entries (`entries.rs`: a run of tool calls is one).
 pub const DEFAULT_WINDOW: usize = 50;
@@ -76,6 +77,13 @@ impl ViewId {
             AtomicU64::new(ms * 1000)
         });
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// The view of a file no pi runs, last changed at `modified` (Unix milliseconds): the same until the file changes, so
+    /// a client coming back to it keeps its copy. The last of the thousand ids of that millisecond, which no daemon run
+    /// started then gets to.
+    fn of_file(modified: u64) -> Self {
+        Self(modified * 1000 + 999)
     }
 }
 
@@ -220,6 +228,15 @@ pub enum Item {
     },
 }
 
+/// A message of a view that's searched, by the item that shows it.
+#[derive(Debug, Clone)]
+pub struct Message {
+    pub item: ItemId,
+    pub message: search::MessageRef,
+    /// Its text blocks, as the user typed or the agent wrote them.
+    pub content: Vec<String>,
+}
+
 /// One exchange a carry-over brings: the user's message and the agent's reply, capped as the agent got them.
 #[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct Exchange {
@@ -247,14 +264,15 @@ fn agent_messages(message: &Map<String, Value>) -> Option<crate::messages::Batch
 }
 
 /// A custom message's carry-over, when it's one with readable details. Its user messages are shown as the user typed
-/// them: a chat's carry their stamp (`crate::chat::stamp`).
+/// them ([`Conversation::typed`]).
 fn carry_over(message: &Map<String, Value>) -> Option<CarryOverDetails> {
     let mut carried: CarryOverDetails = (message.get("customType").and_then(Value::as_str) == Some(CARRY_OVER_TYPE))
         .then(|| message.get("details").cloned())
         .flatten()
         .and_then(|details| serde_json::from_value(details).ok())?;
     for exchange in &mut carried.exchanges {
-        exchange.user = crate::chat::stamp::unstamped(&exchange.user);
+        // Lines of a summary: they show what a reference is called, with nothing to open.
+        exchange.user = MessageText::read(&Conversation::Chat.typed(&exchange.user)).shown();
     }
     Some(carried)
 }
@@ -432,35 +450,42 @@ enum Conversation {
 }
 
 impl Conversation {
-    /// What the user typed, from a user message's `text`.
+    /// What the user typed, from a user message's `text`: without a chat's stamp, and a skill by its command.
     fn typed(self, text: &str) -> String {
         match self {
-            Conversation::Session => text.to_string(),
-            Conversation::Chat => crate::chat::stamp::unstamped(text),
+            Conversation::Session => super::skill_request::typed(text).into_owned(),
+            Conversation::Chat => super::skill_request::typed(&crate::chat::stamp::unstamped(text)).into_owned(),
         }
     }
 
-    /// A user message's `content` as the user typed it: in a chat, its text without the stamp.
+    /// A user message's `content` as the user typed it, each text block with the references in it (`references`).
     fn typed_content(self, content: Value) -> Value {
-        match self {
-            Conversation::Session => content,
-            Conversation::Chat => match content {
-                Value::String(text) => Value::String(crate::chat::stamp::unstamped(&text)),
-                Value::Array(blocks) => Value::Array(
-                    blocks
-                        .into_iter()
-                        .map(|mut block| {
-                            if block.get("type").and_then(Value::as_str) == Some("text")
-                                && let Some(Value::String(text)) = block.get_mut("text")
-                            {
-                                *text = crate::chat::stamp::unstamped(text);
+        match content {
+            Value::String(text) => {
+                let text = self.typed(&text);
+                match written_in(&text) {
+                    references if references.is_empty() => Value::String(text),
+                    references => json!([{"type": "text", "text": text, "references": references}]),
+                }
+            }
+            Value::Array(blocks) => Value::Array(
+                blocks
+                    .into_iter()
+                    .map(|mut block| {
+                        if block.get("type").and_then(Value::as_str) == Some("text")
+                            && let Some(Value::String(text)) = block.get_mut("text")
+                        {
+                            *text = self.typed(text);
+                            let references = written_in(text);
+                            if !references.is_empty() {
+                                block["references"] = json!(references);
                             }
-                            block
-                        })
-                        .collect(),
-                ),
-                other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => other,
-            },
+                        }
+                        block
+                    })
+                    .collect(),
+            ),
+            other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => other,
         }
     }
 }
@@ -818,9 +843,8 @@ impl View {
         self.session_name.clone().or_else(|| {
             self.items.iter().find_map(|item| match item {
                 Item::User { content, .. } => {
-                    let text = text_of(content);
-                    let line = text.lines().find(|l| !l.trim().is_empty())?.trim();
-                    Some(shorten(line, 80))
+                    let line = MessageText::read(&text_of(content)).first_line()?;
+                    Some(shorten(&line, 80))
                 }
                 Item::Assistant { .. }
                 | Item::Tool { .. }
@@ -880,25 +904,87 @@ impl View {
         entries::window_start(&self.items, end, limit.clamp(1, MAX_WINDOW), MAX_ITEMS)
     }
 
-    /// The items of a pi file no pi runs (a chat's earlier session), as a rebuild from its entries makes them, numbered
-    /// from `first_id`: the file's lines are the entries `get_entries` returns, its header aside. The newest
-    /// [`MAX_ITEMS`]; none when it can't be read.
-    pub fn file_items(key: u64, file: &std::path::Path, first_id: ItemId) -> Value {
-        let Some(view) = Self::of_file(key, file, first_id) else {
-            return json!([]);
-        };
-        let start = view.items.len().saturating_sub(MAX_ITEMS);
-        json!(&view.items[start..])
+    /// The messages that are searched (`crate::search`), oldest first.
+    pub fn messages(&self) -> Vec<Message> {
+        self.items
+            .iter()
+            .filter_map(|item| {
+                let (role, timestamp, content) = match item {
+                    Item::User { timestamp, content, .. } => (search::Role::User, timestamp, search::texts(content)),
+                    Item::Assistant { timestamp, content, .. } => {
+                        (search::Role::Agent, timestamp, search::blocks_texts(content))
+                    }
+                    Item::Tool { .. }
+                    | Item::Summary { .. }
+                    | Item::Notice { .. }
+                    | Item::Run { .. }
+                    | Item::Other { .. }
+                    | Item::Rotation { .. }
+                    | Item::CarryOver { .. }
+                    | Item::AgentMessage { .. } => return None,
+                };
+                Some(Message {
+                    item: item.id(),
+                    message: search::MessageRef {
+                        role,
+                        at: (*timestamp)?,
+                    },
+                    content: content.into_iter().map(str::to_string).collect(),
+                })
+            })
+            .collect()
     }
 
-    /// An image of a pi file no pi runs (a chat's earlier session), by the id `file_items` gave it.
+    /// The conversation of a pi file no pi runs (a stopped session's), numbered as its session's view would be, for
+    /// reading only. `None` when it can't be read.
+    pub fn stopped(key: u64, file: &std::path::Path, numbering: super::Numbering) -> Option<View> {
+        let (_, modified) = search::index::stamp(file)?;
+        let (conversation, first_id, earlier) = match numbering {
+            super::Numbering::Session => (Conversation::Session, 1, false),
+            super::Numbering::Chat { base, earlier } => (Conversation::Chat, base, earlier),
+        };
+        let mut view = Self::of_file(key, file, conversation, first_id)?;
+        view.id = ViewId::of_file(modified);
+        view.earlier = earlier;
+        Some(view)
+    }
+
+    /// The view of a chat whose next session has no file yet: no items, and whether there's earlier history.
+    pub fn unwritten(key: u64, numbering: super::Numbering) -> View {
+        match numbering {
+            super::Numbering::Session => View::new(key),
+            super::Numbering::Chat { base, earlier } => {
+                let mut view = View::numbered_from(key, base);
+                view.earlier = earlier;
+                view
+            }
+        }
+    }
+
+    /// The items of a chat's earlier file, as a rebuild from its entries makes them, numbered from `first_id`: the file's
+    /// lines are the entries `get_entries` returns, its header aside. None when it can't be read.
+    pub fn file_items(key: u64, file: &std::path::Path, first_id: ItemId) -> Value {
+        match Self::of_file(key, file, Conversation::Chat, first_id) {
+            Some(view) => json!(view.items),
+            None => json!([]),
+        }
+    }
+
+    /// The searched messages of a chat's earlier file, by the ids `file_items` gives their items.
+    pub fn file_messages(key: u64, file: &std::path::Path, first_id: ItemId) -> Vec<Message> {
+        Self::of_file(key, file, Conversation::Chat, first_id).map_or_else(Vec::new, |view| view.messages())
+    }
+
+    /// An image of a chat's earlier file, by the id `file_items` gave it.
     pub fn file_image(key: u64, file: &std::path::Path, first_id: ItemId, image: ImageId) -> Option<Image> {
-        Self::of_file(key, file, first_id)?.images.remove(&image)
+        Self::of_file(key, file, Conversation::Chat, first_id)?
+            .images
+            .remove(&image)
     }
 
     /// A pi file's conversation rebuilt from its entries: items numbered from `first_id`, images from
     /// `chat_file_images(first_id)`. `None` when it can't be read.
-    fn of_file(key: u64, file: &std::path::Path, first_id: ItemId) -> Option<View> {
+    fn of_file(key: u64, file: &std::path::Path, conversation: Conversation, first_id: ItemId) -> Option<View> {
         use std::io::BufRead;
         let opened = std::fs::File::open(file).ok()?;
         let entries: Vec<Value> = std::io::BufReader::new(opened)
@@ -912,6 +998,7 @@ impl View {
         data.insert("entries".into(), Value::Array(entries));
         data.insert("leafId".into(), leaf.unwrap_or(Value::Null));
         let mut view = View::numbered_from(key, first_id);
+        view.conversation = conversation;
         view.next_image = chat_file_images(first_id);
         view.begin_reset();
         view.finish_reset(&data, &[]);
@@ -2681,7 +2768,7 @@ mod tests {
     fn hand_off(view: &mut View, boundary: super::super::queue::Boundary) -> Option<String> {
         use super::super::queue::{Ended, Next};
         match view.queue_mut().next(boundary, Ended::Normally) {
-            Next::HandOver(h) => Some(h.content.text),
+            Next::HandOver(h) => Some(h.text),
             Next::WaitForEdit | Next::Nothing => None,
         }
     }
@@ -2957,6 +3044,53 @@ mod tests {
         let mut session = View::new(1);
         apply_all(&mut session, vec![user_end(&first, 1)]);
         assert_eq!(users(&session), vec![(json!(first), Value::Null)]);
+    }
+
+    /// In a chat, a skill's request has the stamp before it: it still shows by its command, live and rebuilt.
+    #[test]
+    fn a_chat_shows_a_skill_by_its_command() {
+        let stamp = "[2026-12-15 20:21 +03:00, <1 min since the last message]";
+        for (typed, sent) in crate::session::skill_request::cases() {
+            let stamped = format!("{stamp}\n{sent}");
+            let mut view = View::numbered_from(1, chat_base(0));
+            apply_all(
+                &mut view,
+                vec![
+                    json!({"type":"agent_start"}),
+                    user_start(&stamped, 1),
+                    user_end(&stamped, 1),
+                ],
+            );
+            assert_eq!(view.snapshot(50)["items"][0]["content"][0]["text"], json!(typed));
+            view.begin_reset();
+            let entry = json!({"type":"message","id":"e1","parentId":null,"message":{"role":"user","content":[{"type":"text","text":stamped}],"timestamp":1}});
+            view.finish_reset(&entries(vec![entry]), &[]);
+            assert_eq!(
+                view.snapshot(50)["items"][0]["content"][0]["text"],
+                json!(typed),
+                "rebuilt"
+            );
+        }
+    }
+
+    /// A user's message says which references its text has, as blocks or a string, and its session is named by their labels.
+    #[test]
+    fn a_users_message_has_its_references() {
+        let sent = "Fix [file: cli/src/main.rs] now";
+        for content in [json!([{"type": "text", "text": sent}]), json!(sent)] {
+            let mut view = View::new(1);
+            apply_all(
+                &mut view,
+                vec![json!({"type":"message_end","message":{"role":"user","content":content,"timestamp":1}})],
+            );
+            assert_eq!(
+                view.snapshot(50)["items"][0]["content"],
+                json!([{"type": "text", "text": sent, "references": [
+                    {"written": "[file: cli/src/main.rs]", "reference": {"kind": "file", "path": "cli/src/main.rs"}},
+                ]}])
+            );
+            assert_eq!(view.title().as_deref(), Some("Fix src/main.rs now"));
+        }
     }
 
     /// Tags and run lines survive a rebuild of the same conversation (compaction), and none carry over to another one.
@@ -3767,6 +3901,103 @@ mod tests {
         assert!(View::file_image(1, &file, chat_base(0), user_image).is_none());
     }
 
+    /// A conversation of `count` exchanges in a pi file, its last assistant message only a tool call.
+    fn conversation_file(dir: &std::path::Path, count: i64) -> PathBuf {
+        let file = dir.join("conversation.jsonl");
+        let mut lines = vec![json!({"type":"session","id":"s","cwd":"/p"})];
+        let mut parent = Value::Null;
+        let mut push = |id: String, message: Value| {
+            lines.push(json!({"type":"message","id":id,"parentId":parent,"message":message}));
+            parent = json!(id);
+        };
+        for n in 0..count {
+            push(
+                format!("u{n}"),
+                json!({"role":"user","timestamp":n * 10,"content":format!("question {n}")}),
+            );
+            push(
+                format!("a{n}"),
+                json!({"role":"assistant","timestamp":n * 10 + 1,"stopReason":"stop",
+                    "content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":format!("answer {n}")}]}),
+            );
+        }
+        push(
+            "last".into(),
+            json!({"role":"assistant","timestamp":count * 10,"stopReason":"toolUse",
+                "content":[{"type":"toolCall","id":"c","name":"bash","arguments":{"command":"ls"}}]}),
+        );
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(&file, text).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_stopped_sessions_file_is_read_as_its_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = conversation_file(dir.path(), 3);
+        let view = View::stopped(7, &file, crate::session::Numbering::Session).unwrap();
+        let snapshot = view.snapshot(2);
+        assert_eq!(snapshot["state"], Value::Null, "no pi, no state");
+        assert_eq!(snapshot["has_more"], true);
+        let first = snapshot["items"][0]["id"].as_u64().unwrap();
+        let page = view.conversation_history(first, 50);
+        assert_eq!(page["items"][0]["content"], "question 0");
+        assert_eq!(page["has_more"], false);
+        // A client coming back keeps its copy while the file is as it was.
+        let id = ViewId::new(snapshot["view"].as_u64().unwrap());
+        let again = View::stopped(7, &file, crate::session::Numbering::Session).unwrap();
+        assert_eq!(caught_up(&again, id, 0)["items"], json!([]));
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let opened = std::fs::File::options().write(true).open(&file).unwrap();
+        opened.set_modified(later).unwrap();
+        let changed = View::stopped(7, &file, crate::session::Numbering::Session).unwrap();
+        assert!(matches!(
+            changed.catch_up(id, 0),
+            CatchUp::Snapshot(SnapshotReason::OtherView)
+        ));
+        let missing = dir.path().join("missing.jsonl");
+        assert!(View::stopped(7, &missing, crate::session::Numbering::Session).is_none());
+    }
+
+    #[test]
+    fn the_searched_messages_are_what_was_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = conversation_file(dir.path(), 2);
+        let view = View::stopped(7, &file, crate::session::Numbering::Session).unwrap();
+        let said: Vec<(search::Role, i64, String)> = view
+            .messages()
+            .into_iter()
+            .map(|m| (m.message.role, m.message.at, m.content.join("|")))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (search::Role::User, 0, "question 0".to_string()),
+                (search::Role::Agent, 1, "answer 0".to_string()),
+                (search::Role::User, 10, "question 1".to_string()),
+                (search::Role::Agent, 11, "answer 1".to_string()),
+                // It says nothing: nothing in it matches.
+                (search::Role::Agent, 20, String::new()),
+            ]
+        );
+    }
+
+    /// A chat's earlier file is served whole, however long: a page is cut to its limit by the chat's history.
+    #[test]
+    fn an_earlier_files_items_and_messages_share_their_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = conversation_file(dir.path(), 300);
+        let items = View::file_items(1, &file, chat_base(0));
+        let items = items.as_array().unwrap();
+        assert!(items.len() > MAX_ITEMS, "{}", items.len());
+        assert_eq!(items[0]["content"], "question 0");
+        let messages = View::file_messages(1, &file, chat_base(0));
+        for message in messages.iter().take(3) {
+            let item = items.iter().find(|i| i["id"] == json!(message.item)).unwrap();
+            assert_eq!(item["timestamp"], json!(message.message.at));
+        }
+    }
+
     /// Writes the protocol fixtures the Swift client decodes (`apps/packages/PitonKit/Tests/Fixtures`), so a protocol
     /// change that the Swift types don't follow fails PitonKit's tests. Fails here when the committed fixtures are
     /// stale; regenerate with `PITON_WRITE_FIXTURES=1 cargo test fixtures`.
@@ -3775,6 +4006,16 @@ mod tests {
         use crate::{
             launch::SessionRuntime,
             session::{LiveInfo, SessionStatus},
+        };
+        // A default the user changed, with a note of two lines.
+        let kinds = crate::session::flag::FlagKinds::new(
+            toml::from_str("on_hold = { name = \"On Hold\", short = \"Hold\", color = \"yellow\" }").unwrap(),
+        );
+        let on_hold = || {
+            Some(kinds.shown(crate::session::flag::KeptFlag {
+                kind: "on_hold".to_string().try_into().unwrap(),
+                note: crate::session::flag::Note::of("waiting for the review\nthen merge").unwrap(),
+            }))
         };
         // A fixed view id and clock, so the fixtures don't change with the time.
         let mut view = View::with_id(7, ViewId::new(1_700_000_000_000_000));
@@ -3845,7 +4086,7 @@ mod tests {
         let image = view.next_image_id();
         view.queue_mut().add(
             super::super::queue::Lane::FollowUp,
-            "and then this".into(),
+            "and then this in [file: src/auth/login.rs]".into(),
             vec![super::super::queue::QueuedImage {
                 id: image,
                 mime_type: "image/png".into(),
@@ -3946,7 +4187,7 @@ mod tests {
             let typed = |key: &str, text: &str| {
                 Some(crate::session::ListedDraft {
                     key: crate::session::DraftKey::parse(key).unwrap(),
-                    text: text.into(),
+                    text: MessageText::read(text),
                     images: Vec::new(),
                     updated_at: 4,
                 })
@@ -3958,6 +4199,15 @@ mod tests {
             if let Some(live) = live.as_mut() {
                 live.messages_waiting = 2;
                 live.unread = true;
+                live.flag = on_hold();
+                live.previews = Some(crate::previews::PreviewsMark {
+                    newest: crate::previews::RevisionRef {
+                        preview: 3,
+                        revision: 2,
+                    },
+                    unseen: true,
+                    changes: 4,
+                });
             }
             let mut drafted = record(8, pending(PendingWorkerStatus::Creating { step: Step::Title }));
             drafted.title = None;
@@ -4006,12 +4256,17 @@ mod tests {
                 None,
                 typed("first-10", "go"),
             );
+            // On a workflow entity whose work is done.
             let stopped = SessionEntry::of(
                 &record(11, worker("done", Lifecycle::Stopped { file: file() })),
                 None,
                 None,
                 None,
-            );
+            )
+            .map(|entry| SessionEntry {
+                stage: Some(crate::relations::ShownStage::Ready),
+                ..entry
+            });
             let failed_resume = SessionEntry::of(
                 &record(
                     12,
@@ -4028,7 +4283,7 @@ mod tests {
                 None,
                 None,
             );
-            // Two whose worker's deletion goes on, or failed (the daemon says so over their own state).
+            // Three whose worker's deletion goes on, failed, or left files (the daemon says so over their own state).
             let in_deletion = |key, name: &str, state| {
                 let record = record(key, worker(name, Lifecycle::Stopped { file: file() }));
                 SessionEntry::of(&record, None, None, None).map(|entry| SessionEntry { state, ..entry })
@@ -4039,6 +4294,14 @@ mod tests {
                 "kept",
                 crate::session::ListedState::DeleteFailed {
                     message: "can't move /Users/me/Projects/app.workers/kept aside: Permission denied".into(),
+                },
+            );
+            let clear_failed = in_deletion(
+                16,
+                "left",
+                crate::session::ListedState::ClearFailed {
+                    message: "what's left is in /Users/me/Projects/app.workers/.deleted/left-1: Permission denied"
+                        .into(),
                 },
             );
             // The project chat's session: live in the source, its owner the chat; listed only in the chat's entry.
@@ -4057,6 +4320,7 @@ mod tests {
                     failed_resume,
                     deleting,
                     delete_failed,
+                    clear_failed,
                 ]
                 .into_iter()
                 .map(Option::unwrap)
@@ -4189,10 +4453,20 @@ mod tests {
             ("entries.json", entries_fixture()),
             ("changes.jsonl", lines.join("\n")),
             ("context.json", {
-                use crate::session::{context::*, limits::WindowNow};
+                use crate::{
+                    relations::ShownStage,
+                    session::{context::*, limits::WindowNow},
+                };
                 // A full context: an Epic with two PRs and two children, a History of three items, a diff, stats,
                 // limits from another session, a sandbox with fnox, two apps and an attached client, and a failed
                 // forge read.
+                let linked = |reference: Option<&str>, title: &str, url: Option<&str>, session, stage| LinkedWork {
+                    reference: reference.map(str::to_string),
+                    title: title.into(),
+                    url: url.map(str::to_string),
+                    session,
+                    stage,
+                };
                 let full = SessionContext {
                     work: Some(Work {
                         current: Some(CurrentItem {
@@ -4200,17 +4474,14 @@ mod tests {
                                 reference: Some("#514".into()),
                                 title: "Add a context panel".into(),
                                 url: Some("https://github.com/me/app/issues/514".into()),
-                                status: Some("In Progress".into()),
-                                phase: Some("Execution".into()),
                             },
+                            blocked_by: vec![linked(Some("#500"), "Keep the relations", Some("https://github.com/me/app/issues/500"), Some(9), Some(ShownStage::Implementing))],
+                            blocks: vec![linked(None, "Tidy up", None, None, Some(ShownStage::Blocked)), linked(Some("#530"), "Show it on the phone", Some("https://github.com/me/app/issues/530"), None, None)],
                             plan: Some("https://github.com/me/app/issues/514#issuecomment-1".into()),
                             pull_request: None,
                             children: vec![
                                 WorkChild {
-                                    reference: Some("#531".into()),
-                                    title: "Read the relations".into(),
-                                    url: Some("https://github.com/me/app/issues/531".into()),
-                                    status: Some("Done".into()),
+                                    work: linked(Some("#531"), "Read the relations", Some("https://github.com/me/app/issues/531"), None, Some(ShownStage::Shipped)),
                                     progress: ChildProgress::Done,
                                     pull_request: Some(PullRequest {
                                         number: 570,
@@ -4220,10 +4491,7 @@ mod tests {
                                     }),
                                 },
                                 WorkChild {
-                                    reference: Some("#532".into()),
-                                    title: "Draw the panel".into(),
-                                    url: None,
-                                    status: None,
+                                    work: linked(Some("#532"), "Draw the panel", None, None, None),
                                     progress: ChildProgress::Open,
                                     pull_request: None,
                                 },
@@ -4236,9 +4504,7 @@ mod tests {
                         history: Some(WorkHistory {
                             items: vec![
                                 HistoryItem {
-                                    reference: Some("#500".into()),
-                                    title: "First".into(),
-                                    url: Some("https://github.com/me/app/issues/500".into()),
+                                    work: linked(Some("#500"), "First", Some("https://github.com/me/app/issues/500"), None, Some(ShownStage::Shipped)),
                                     pull_requests: vec![PullRequest {
                                         number: 501,
                                         url: "https://github.com/me/app/pull/501".into(),
@@ -4246,23 +4512,16 @@ mod tests {
                                         checks: None,
                                     }],
                                     state: HistoryState::Finished {
-                                        status: Some("Done".into()),
                                         changed_at: Some(1_793_000_000_000),
                                     },
                                 },
                                 HistoryItem {
-                                    reference: Some("#510".into()),
-                                    title: "Second".into(),
-                                    url: None,
+                                    work: linked(Some("#510"), "Second", None, None, Some(ShownStage::Ready)),
                                     pull_requests: vec![],
-                                    state: HistoryState::Open {
-                                        status: Some("In Review".into()),
-                                    },
+                                    state: HistoryState::Open,
                                 },
                                 HistoryItem {
-                                    reference: Some("#514".into()),
-                                    title: "Add a context panel".into(),
-                                    url: Some("https://github.com/me/app/issues/514".into()),
+                                    work: linked(Some("#514"), "Add a context panel", Some("https://github.com/me/app/issues/514"), None, Some(ShownStage::Implementing)),
                                     pull_requests: vec![
                                         PullRequest {
                                             number: 560,
@@ -4319,6 +4578,36 @@ mod tests {
                         from_session: 9,
                         scope: Some("CLAUDE_CODE_OAUTH_TOKEN · ~/.config/fnox/config.toml".into()),
                     }),
+                    app_runs: vec![
+                        crate::app_runs::ShownAppRun {
+                            name: "web".into(),
+                            state: crate::app_runs::State::Ready,
+                            since: 1_793_350_000_000,
+                            host: false,
+                            address: Some("http://localhost:5173".into()),
+                            opens: true,
+                            output: None,
+                            update: Some(crate::app_runs::ShownUpdate {
+                                update: crate::xcode_app::Update::Reloaded {
+                                    views: vec!["Card".into(), "Row".into()],
+                                },
+                                at: 1_793_350_020_000,
+                            }),
+                        },
+                        crate::app_runs::ShownAppRun {
+                            name: "dev".into(),
+                            state: crate::app_runs::State::Failed {
+                                step: crate::app_runs::Step::Start,
+                                reason: "its command ended with exit code 1".into(),
+                            },
+                            since: 1_793_350_030_000,
+                            host: true,
+                            address: None,
+                            opens: false,
+                            output: Some("error: Piton Dev didn't build".into()),
+                            update: None,
+                        },
+                    ],
                     environment: Environment {
                         runtime: RuntimeDetails::Sandbox {
                             profile: "standard".into(),
@@ -4355,6 +4644,7 @@ mod tests {
                     },
                     checked_at: Some(1_793_350_060_000),
                     problems: vec![Problem {
+                        during: crate::session::context::During::Read,
                         role: crate::tracker::ListedRole::Forge,
                         message: "timed out".into(),
                     }],
@@ -4369,7 +4659,7 @@ mod tests {
                 "sessions.json",
                 json!({"type":"sessions","sessions":entries,"drafts":[crate::session::Draft {
                     key: crate::session::DraftKey::parse("new-1").unwrap(),
-                    text: "/task #12 Fix login ".into(),
+                    text: MessageText::read("/task #12 Fix login in [file: src/auth/login.rs] "),
                     images: vec![crate::session::attachments::Attachment {
                         id: "0f3a".into(),
                         mime_type: crate::session::attachments::ImageType::Png,
@@ -4551,12 +4841,14 @@ mod tests {
                             title: Some("Fix login".into()),
                             checkout: crate::session::ListedCheckout::Worker { name: "fix-login".into() },
                             updated_at: 5,
+                            flag: None,
                         },
                         crate::daemon::ProjectHistoryEntry::Archived {
                             key: 14,
                             title: Some("Old work".into()),
                             worker: "old-work".into(),
                             updated_at: 4,
+                            flag: on_hold(),
                         },
                         crate::daemon::ProjectHistoryEntry::File {
                             file: "/Users/me/.config/pi/agent/sessions/--app--/old.jsonl".into(),
@@ -4569,6 +4861,7 @@ mod tests {
                             name: "Endless chats".into(),
                             parent: Some(crate::relations::ParentKind::Epic),
                             updated_at: 2,
+                            flag: None,
                         },
                     ],
                     has_more: true,
@@ -4589,24 +4882,28 @@ mod tests {
                             title: Some("Fix login".into()),
                             now: crate::daemon::SessionNow::Working,
                             fate: crate::daemon::SessionFate::Archived,
+                            flag: on_hold(),
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 11,
                             title: None,
                             now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Archived,
+                            flag: None,
                         },
                         crate::daemon::DeleteCheckSession {
                             key: 15,
                             title: None,
                             now: crate::daemon::SessionNow::Stopped,
                             fate: crate::daemon::SessionFate::Removed,
+                            flag: None,
                         },
                     ],
                     chat: Some(crate::daemon::DeleteCheckChat {
                         chat: 4,
                         name: "Fix login".into(),
                         now: crate::daemon::SessionNow::Idle,
+                        flag: None,
                         session: None,
                     }),
                     leftovers: crate::project::Leftovers {
@@ -4647,6 +4944,7 @@ mod tests {
                             title: Some("OAuth".into()),
                             now: crate::daemon::SessionNow::NeedsInput,
                             fate: crate::daemon::SessionFate::Archived,
+                            flag: None,
                         }],
                         chat: None,
                         leftovers: crate::project::Leftovers {
@@ -4742,7 +5040,7 @@ mod tests {
                             location: SettingLocation::File { placement },
                             value_type,
                             applies,
-                            place: SettingPlace { section: SettingsSection::Sessions, subsection: "Projects", advanced: false, widget: None },
+                            place: SettingPlace { section: SettingsSection::Projects, subsection: "Projects", advanced: false, widget: None },
                             title: "Folders",
                             description: None,
                             warning: None,
@@ -4767,7 +5065,7 @@ mod tests {
                             )
                             .unwrap();
                             let off = || IntegrationState::Off(OffReason::Disabled);
-                            let tools = Integrations { mise: off(), fnox: off(), tailscale: off() };
+                            let tools = Integrations { mise: off(), fnox: off(), fnox_daemon: Default::default(), tailscale: off() };
                             crate::apps::SettingsSnapshot::new(&paths, &tools)
                                 .info(crate::config::Device::Mac)
                                 .into_iter()
@@ -4962,6 +5260,31 @@ mod tests {
                                 )
                             },
                             SettingInfo {
+                                location: SettingLocation::Entries {
+                                    entries: vec![SettingEntryInfo {
+                                        entry: "on_hold".into(),
+                                        value: json!({ "name": "On Hold", "short": "Hold", "color": "yellow" }),
+                                        placement: Sharing::Shared,
+                                        overridden: SettingOverridden::No,
+                                        options: Vec::new(),
+                                    }],
+                                },
+                                place: SettingPlace { section: SettingsSection::Sessions, subsection: "Flags", advanced: false, widget: None },
+                                title: "Flags",
+                                ..setting(
+                                    Scope::Host,
+                                    "sessions.flags",
+                                    json!({ "on_hold": { "name": "On Hold", "short": "Hold", "color": "yellow" } }),
+                                    None,
+                                    ValueType::Flags {
+                                        colors: &crate::session::flag::FlagColor::CHOICES,
+                                        priorities: &crate::session::flag::FlagPriority::CHOICES,
+                                        defaults: &crate::session::flag::DEFAULTS,
+                                    },
+                                    AppliesInfo::Live,
+                                )
+                            },
+                            SettingInfo {
                                 warning: Some("tailscale is enabled ([integrations.tailscale] enabled = true) but \"tailscale\" isn't installed".into()),
                                 place: SettingPlace { section: SettingsSection::Connection, subsection: "Tailscale", advanced: false, widget: None },
                                 title: "Tailscale",
@@ -4978,11 +5301,15 @@ mod tests {
                         settings
                     },
                     settings_sections: crate::apps::settings_sections(crate::config::Device::Mac),
+                    session_flags: kinds.offered(),
+                    status_labels: crate::session::status_labels::StatusLabels::new(
+                        toml::from_str("ready = \"Your turn\"").unwrap(),
+                    ),
                     // Every block field, a sequence written in another spelling (read back canonically), and `false`.
                     keyboard_shortcuts: toml::from_str::<crate::config::model_client_file_for_tests::ClientFile>(
                         "[[keyboard.shortcuts]]\nbindings = { \"command+k\" = \"app.open_command_palette\", \"command+p\" = false }\n\n\
                          [[keyboard.shortcuts]]\ncontext = [\"session_list\"]\ndevice = \"ipad\"\n\
-                         bindings = { j = \"app.select_next_session\", \"Command+J x\" = \"app.stop_session\" }\n\n\
+                         bindings = { j = \"app.select_next_session\", \"Command+J x\" = \"app.stop_session\", h = \"app.flag_session_as.on_hold\" }\n\n\
                          [[keyboard.shortcuts]]\ncontext = [\"picker\", \"project_picker\"]\n\
                          bindings = { return = { project = \"project_picker.choose_project\", folder = false } }\n",
                     )
@@ -5104,6 +5431,199 @@ mod tests {
                         .to_vec(),
                 )
                 .to_string(),
+            ),
+            (
+                // A session's previews, one page's data, and what the conversation has of a shown revision.
+                "previews.json",
+                {
+                    use crate::{
+                        previews::{
+                            Content, Preview, Revision, Variant,
+                            comments::{Comment, CommentState, SizeName, ViewSize},
+                        },
+                        target::{Bounds, Element, Target},
+                    };
+                    let comment = |number, target, state| Comment {
+                        number,
+                        revision: 1,
+                        variant: 0,
+                        size: ViewSize {
+                            name: SizeName::Mobile,
+                            width: 390.0,
+                            height: 844.0,
+                        },
+                        target,
+                        text: "Bigger".into(),
+                        at: 1_700_000_010_000,
+                        state,
+                    };
+                    let at = 1_700_000_020_000;
+                    let save = Target::Element(Element {
+                        on: crate::target::ElementOn::Page {
+                            tag: "button".into(),
+                            selector: "#save".into(),
+                        },
+                        value: None,
+                        role: Some("button".into()),
+                        name: Some("Save".into()),
+                        test_id: Some("save".into()),
+                        text: Some("Save".into()),
+                        bounds: Bounds {
+                            x: 8.0,
+                            y: 16.5,
+                            width: 80.0,
+                            height: 32.0,
+                        },
+                    });
+                    let point = Target::Position {
+                        on: crate::target::Surface::Page,
+                        x: 12.0,
+                        y: 300.0,
+                    };
+                    let variant = |name: &str| Variant {
+                        name: name.into(),
+                        content: Content::Page,
+                    };
+                    let shown = crate::session::tool_view::ToolView::Preview {
+                        preview: 3,
+                        revision: 2,
+                        title: "Settings page".into(),
+                        variants: vec!["Cards".into(), "List".into()],
+                    };
+                    json!({
+                        "previews": [Preview {
+                            id: 3,
+                            title: "Settings page".into(),
+                            seen: 1,
+                            revisions: vec![
+                                Revision {
+                                    number: 1,
+                                    at: 1_700_000_000_000,
+                                    variants: vec![variant("Cards")],
+                                },
+                                Revision {
+                                    number: 2,
+                                    at: 1_700_000_060_000,
+                                    variants: vec![variant("Cards"), variant("List")],
+                                },
+                            ],
+                            comments: vec![
+                                comment(
+                                    1,
+                                    save,
+                                    CommentState::Answered {
+                                        at,
+                                        revision: 2,
+                                        text: "Made it 20% wider".into(),
+                                    },
+                                ),
+                                comment(2, point.clone(), CommentState::Sent { at }),
+                                comment(3, point, CommentState::Draft),
+                            ],
+                        }],
+                        "page": {"data": "PHA+SGk8L3A+"},
+                        "view": shown,
+                        "action": ToolAction::Showed { title: "Settings page".into() },
+                        "subject": crate::session::question::Subject::Preview {
+                            preview: 3,
+                            revision: 2,
+                            title: "Settings page".into(),
+                        },
+                    })
+                    .to_string()
+                },
+            ),
+            (
+                // A search's results, one for each place a session is found in, and what Find and locating a message answer.
+                "search.json",
+                {
+                    use crate::daemon::{ResultPlace, SearchResult, SearchResults};
+                    let result = |place, role, project: Option<&str>| SearchResult {
+                        session: 7,
+                        place,
+                        title: project.map(|_| "Test builds".into()),
+                        project: project.map(Into::into),
+                        message: search::MessageRef {
+                            role,
+                            at: 1_700_000_000_000,
+                        },
+                        text: "…get signing past the firewall?".into(),
+                    };
+                    let file = ResultPlace::File {
+                        file: "/s/old.jsonl".into(),
+                        resumable: true,
+                    };
+                    json!({
+                        "results": SearchResults {
+                            results: vec![
+                                result(ResultPlace::Session, search::Role::User, Some("/p/app")),
+                                result(ResultPlace::Chat { chat: 3 }, search::Role::Agent, None),
+                                result(ResultPlace::Archived, search::Role::User, Some("/p/app")),
+                                result(file, search::Role::Agent, Some("/p/app")),
+                            ],
+                            words: vec!["firewall".into(), "sign".into()],
+                            more: true,
+                            reading: false,
+                        },
+                        "matches": [crate::daemon::Match { item: 4, count: 2 }],
+                    })
+                    .to_string()
+                },
+            ),
+            (
+                // What a prompt box offers of the project's agents, a message that references two, and where one is found.
+                "agents.json",
+                {
+                    use crate::{
+                        daemon::{FoundSession, ResultPlace},
+                        messages::{
+                            Recipient,
+                            agents::{AgentEntry, AgentKind, AgentName, AgentState},
+                        },
+                        relations::TrackerItem,
+                    };
+                    let item = |reference: &str, title: &str| TrackerItem {
+                        id: format!("github:o/r{reference}").parse().unwrap(),
+                        reference: Some(reference.into()),
+                        title: title.into(),
+                        url: None,
+                    };
+                    let agent = |address, kind, name: &str, state| AgentEntry {
+                        address,
+                        kind,
+                        name: AgentName::of(name),
+                        item: None,
+                        worker: None,
+                        state,
+                    };
+                    let chat = |chat| Recipient::Chat { chat };
+                    let session = |session| Recipient::Session { session };
+                    let written = "Ask [agent: #12 Fix login, session:87] and [agent: Offline, chat:4]";
+                    json!({
+                        "agents": [
+                            agent(chat(1), AgentKind::ProjectChat, "kiddo's agent", AgentState::Idle),
+                            AgentEntry {
+                                item: Some(item("#9", "Offline")),
+                                ..agent(chat(4), AgentKind::ParentChat, "Offline", AgentState::Stopped)
+                            },
+                            agent(session(5), AgentKind::Thread, "Pricing", AgentState::Stopped),
+                            AgentEntry {
+                                item: Some(item("#12", "Fix login")),
+                                worker: Some("12-fix-login".into()),
+                                ..agent(session(87), AgentKind::Session, "#12 Fix login", AgentState::Working)
+                            },
+                        ],
+                        "composed": MessageText::read(written),
+                        "references": written_in(written),
+                        "found": FoundSession {
+                            session: 87,
+                            place: ResultPlace::Archived,
+                            title: Some("Fix login".into()),
+                            project: Some("/p/kiddo".into()),
+                        },
+                    })
+                    .to_string()
+                },
             ),
             (
                 // The names `[keyboard]` takes, for PitonKit to check against its own context, action, modifier, and

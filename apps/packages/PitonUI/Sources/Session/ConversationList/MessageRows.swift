@@ -24,7 +24,8 @@ extension RowBuilder {
         if !text.isEmpty { header.append(.copy(label: "Copy message", hover: true, text: { text })) }
         let images = user.images.map { ImageSource.session(context.session, $0.id) }
         return userCard(
-            header: header, markdown: user.markdown, tone: .primary, refusal: nil, images: images, row: row,
+            header: header, message: text, markdown: user.markdown, tone: .primary, refusal: nil, images: images,
+            row: row,
             accent: style.accent, fill: 0.08, menu: nil)
     }
 

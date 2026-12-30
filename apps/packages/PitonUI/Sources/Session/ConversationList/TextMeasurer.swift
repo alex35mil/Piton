@@ -29,6 +29,35 @@ final class TextMeasurer<Source: TextSource> {
         storage.addTextLayoutManager(manager)
     }
 
+    /// How far below the text's top its `index`th match of `matcher` starts, as last laid out; the last match past the
+    /// last, nil without any.
+    func top(of index: Int, _ matcher: TextMatcher) -> CGFloat? {
+        match(index, matcher)?.top(in: manager)
+    }
+
+    /// The text's `index`th match of `matcher`; the last past the last, nil without any.
+    func match(_ index: Int, _ matcher: TextMatcher) -> TextMatch? {
+        let matches = TextMatch.all(matcher, in: text)
+        return matches.isEmpty ? nil : matches[min(index, matches.count - 1)]
+    }
+
+    /// Where to cut the text, as last laid out, to show at most `height` of it: after the last whole line that fits, or at
+    /// `height` when that leaves less than half of it (a tall block crosses it).
+    func cut(at height: CGFloat) -> CGFloat {
+        var end: CGFloat = 0
+        manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: [.ensuresLayout]) {
+            fragment in
+            let top = fragment.layoutFragmentFrame.minY
+            for line in fragment.textLineFragments {
+                let bottom = top + line.typographicBounds.maxY
+                guard bottom <= height else { return false }
+                end = bottom
+            }
+            return true
+        }
+        return ceil(end < height / 2 ? height : end)
+    }
+
     func height(_ source: Source, width given: CGFloat) -> CGFloat {
         if style != source.style {
             pieces = []
@@ -67,7 +96,7 @@ final class TextMeasurer<Source: TextSource> {
         }
         if let measured { return measured }
         manager.ensureLayout(for: manager.documentRange)
-        let height = ceil(manager.usageBoundsForTextContainer.height) + source.vertical * 2
+        let height = ceil(manager.usedHeight) + source.vertical * 2
         measured = height
         return height
     }

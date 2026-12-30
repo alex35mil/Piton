@@ -17,7 +17,7 @@ State the problem, then the simplest realistic use case that shows it (the trigg
 
 ## Sending messages
 
-A message is any text sent to people through a provider: issue and PR bodies and comments, review comments and replies, Linear descriptions, comments, and documents, and status updates. Labels, Status, Priority, Phase, and titles are not messages.
+A message is any text sent to people through a provider: issue and PR bodies and comments, review comments and replies, Linear descriptions, comments, and documents, and status updates. Labels, Status, Priority, and titles are not messages.
 
 1. Show the user the complete text as it will be sent, without the code-added signature, and the destination: provider, repository or workspace, the item, and whether it's new or an edit.
 2. Send only after explicit approval. A change to the text or destination needs approval again.

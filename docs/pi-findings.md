@@ -139,6 +139,9 @@ queued message's images are on pi's agent queue, and an extension's queued custo
 - pi drains its own queue by its `steeringMode`/`followUpMode` (`one-at-a-time` by default), which only
   `set_steering_mode`/`set_follow_up_mode` change, and those save to pi's settings. Handing over one message per
   boundary works whatever the mode.
+- A registered command's handler gets `(args, ctx)`, never the message's images, and no `input` event fires for it. A
+  `/skill:<name>` does pass the `input` handlers, before pi puts the skill's whole text into the message; a handler's
+  `transform` without `images` keeps them (pi 1.11.0, `cli/tests/e2e/view.mjs`, "a skill's command").
 - `sendUserMessage` defaults to `expandPromptTemplates: false`; a queued `/skill:` or template expands only with it
   `true`, as a queued `prompt` does. pi expands only at a message's start.
 - A retried run (a retryable error): `message_end` (`stopReason: "error"`), `agent_end {willRetry: true}`,
@@ -411,6 +414,11 @@ Verified on the host, macOS 27.0.1, with `piton sandbox-exec` (#241's spike):
   Piton's package, the GitHub MCP server, pi-claude-code's `claude`, dozens of bash calls) left no other refusal from a
   session's processes that the tagged default would surface; `claude`'s only one was `forbidden-exec-sugid`. Ordinary
   commands (`git`, `node`, `python3`, `cargo`, `npm`, `swift`, `xcrun`, `gh`, `mise env`) produced none.
+- Incidental, `simctl` only (#1019, 2026-12-28, two sessions opening, reopening, and closing an app with `open_ios_app`, all of
+  which worked): `iokit-open-user-client IOSurfaceRootUserClient` and `AGXDeviceUserClient` as it starts,
+  `user-preference-write com.apple.coresimulator` around the boot, and `signal others [<process>(<pid>)] signum:15` for what each ended
+  `simctl spawn` and `simctl launch` had started: that runs outside the sandbox. Typing, scrolling, pressing, and opening a link
+  left none.
 - Build tools' bookkeeping (#461; npm 11.19.0, cargo 1.99.0, mise 2026.12.12, 2026-12-24), each run with it refused:
   - npm: `npm run` exits 0 with `~/.npm` closed (its logs and update timestamp ignore their errors); `npm pack` fails.
     With only `_cacache`, `_logs`, and `_update-notifier-last-checked` writable, `npm install` succeeds, and an `npx`
@@ -500,6 +508,17 @@ Verified on the host with fnox 1.48.0, op 2.34.1, claude 2.1.309, pi 1.5.2 (#229
 - Git over HTTPS to GitHub signs in only with `Authorization: Basic`; `Bearer` and `token` get 401. fnox 1.48 can't
   substitute a placeholder inside Basic, so Git over HTTPS doesn't work behind it (jdx/fnox#1151 proposed it, closed
   unmerged).
+
+fnox's daemon, read in the source of fnox 1.52 (`src/daemon.rs`) and seen in the logs of a lockout (#1083):
+
+- It holds one lock while it answers a read, the secret store's program (`op`) included. Every other read waits for it,
+  and so do `daemon clear` and `daemon stop`; `daemon status` doesn't. A client that goes away doesn't end its read.
+- `--timeout` and `FNOX_TIMEOUT` limit `get`, `exec`, and `export` (and `render` in 1.58), never `proxy run`, up to 1.58.
+- `--no-daemon` makes any command read the secrets itself.
+- With no daemon running, a command that needs one starts it as its child, in a session of its own (`setsid`), under the
+  same name; without fnox's own sandbox, `proxy run` starts its command in fnox's session.
+- What it keeps is found by the path and content of every fnox file, among others, so each worker with a fnox file of its
+  own reads the store once.
 
 ## The network gate (#228)
 
@@ -606,6 +625,12 @@ agent directory):
 - `resolveCliModel({ cliModel, modelRuntime })` resolves a pattern as `--model` does, after the providers are
   registered on a `ModelRuntime`. A bare pattern takes the first match: `haiku` is `amazon-bedrock/…haiku…`, not
   `claude-code/…`.
+- **What `get_commands` would answer, without a session** (pi 1.11.0, `cli/src/pi/commands.mjs`; `cli/tests/e2e/view.mjs`,
+  "commands:", compares it with a running session's): the resource loader given pi's built-in extensions
+  (`dist/extensions/index.js`, which the CLI adds and the SDK doesn't: `/mcp` and `/llama` are theirs) and the command line's
+  `--skill` and `--prompt-template` paths; then `new ExtensionRunner(extensions, runtime, cwd)`, whose
+  `getRegisteredCommands()` has the names as they're typed and whose `emitResourcesDiscover(cwd, "startup")` runs without a
+  bound session; then the loader's `extendResources` with what it found. No `session_start` fires, so no MCP server starts. None of it is documented API.
 
 ## MCP tool calls and timeouts (pi 1.10.0)
 

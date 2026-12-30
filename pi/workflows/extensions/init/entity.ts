@@ -38,7 +38,7 @@ import { stripPublicationSignature } from "../integrations/publication/signature
 import { resourceIdsFromTrackerObject } from "./resource-ids.js"
 import { epicIssue } from "./route.js"
 import { type Parent, parentStart, plannedChild, requireParent } from "../__lib/parent.js"
-import { issueParent, type IssueReads, IssueReadsSchema } from "../integrations/issue-parent.js"
+import { issueParent, type IssueReads, StartReadsSchema } from "../integrations/issue-parent.js"
 import * as Git from "../../../extensions/__lib/git.js"
 import * as Branch from "../__lib/branch.js"
 import {
@@ -107,7 +107,7 @@ export const EpicInitializationPropertiesSchema = Type.Object(
 export const TaskInitializationPropertiesSchema = Type.Object(
     {
         ...Type.Omit(Type.Object(taskEntityProperties), ["entity"]).properties,
-        reads: IssueReadsSchema,
+        reads: StartReadsSchema,
         projectItemId: Type.Optional(
             Type.Integer({
                 minimum: 1,
@@ -458,7 +458,7 @@ export type LocalTaskInitialization = Static<typeof LocalTaskInitializationSchem
 
 /**
  * Initializes a standalone Task with no tracker item, whether or not a tracker is configured. Its creation date
- * names it (`<YYYYMMDD>-<slug>`); it has no Phase and records no Resource IDs. Every tracker step refuses for it.
+ * names it (`<YYYYMMDD>-<slug>`); it records no Resource IDs. Every tracker step refuses for it.
  */
 export async function initializeLocalTask(
     input: LocalTaskInitialization,
@@ -551,7 +551,7 @@ async function createEntityArtifacts(
     fs.writeFileSync(path.join(absoluteDirectory, "brief.md"), `# Brief\n\n${request}\n`)
     fs.writeFileSync(path.join(absoluteDirectory, LOCAL_NOTES_FILE), "# Notes\n")
     if (input.entity !== "epic") fs.writeFileSync(path.join(absoluteDirectory, LOCAL_PENDING_FILE), "# Pending\n")
-    await startEntity(absoluteDirectory, status)
+    await startEntity(absoluteDirectory, status, { kind: "new" })
 }
 
 export async function resolveDefaultBranch(root: string): Promise<string> {

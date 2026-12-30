@@ -7,12 +7,14 @@
 //!
 //! The credential's value lives only for the request: it's never cached, stored, logged, or part of an error or reply.
 
+mod blocking;
 mod credential;
 mod forge;
 mod github;
 mod http;
 mod linear;
 pub mod live;
+pub mod publish;
 mod query;
 mod rank;
 
@@ -343,7 +345,7 @@ pub fn role_servers(context: &Context<'_>, workspace: &std::path::Path) -> Resul
     )?;
     match resolved.workflows? {
         Workflows::Off { .. } => return Ok(Vec::new()),
-        Workflows::On => {}
+        Workflows::On { .. } => {}
     }
     let mut servers = Vec::new();
     match resolved.tracker? {
@@ -388,7 +390,7 @@ async fn target(
     .await?;
     match resolved.workflows? {
         Workflows::Off { path } => return Ok(Target::WorkflowsOff(path)),
-        Workflows::On => {}
+        Workflows::On { .. } => {}
     }
     let tracker = resolved.tracker?;
     let forge = match resolved.forge? {

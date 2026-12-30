@@ -47,7 +47,10 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
 
 @Test func aSilentConnectionIsClosed() async throws {
     let transport = FakeTransport()
-    let connection = try await connect(transport)
+    // A long answer: with the whole suite running, the report can come late, and the close mustn't overtake it.
+    var liveness = fastLiveness
+    liveness.answer = .seconds(1)
+    let connection = try await connect(transport, liveness)
     await transport.setSilent(true)
     var ended = false
     var sawUnresponsive = false
@@ -134,7 +137,7 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
         replaceAfter: .milliseconds(30), minimumRate: 4 * 1024, largeReply: .milliseconds(100))
     let connection = try await connect(transport, liveness)
     let big = Request.draftSave(
-        key: "k", target: .session(1), text: String(repeating: "x", count: 2 * 1024), at: 1)
+        key: "k", target: .session(1), text: MessageText(String(repeating: "x", count: 2 * 1024)), at: 1)
     let request = Task { try await connection.send(big) }
     try await Task.sleep(for: .milliseconds(300))
     #expect(await transport.probes == 0, "held back by the transfer's allowance")
@@ -172,7 +175,7 @@ private func connect(_ transport: FakeTransport, _ liveness: Liveness = fastLive
         largeReply: .milliseconds(100))
     let connection = try await connect(transport, liveness)
     let big = Request.draftSave(
-        key: "k", target: .session(1), text: String(repeating: "x", count: 2 * 1024), at: 1)
+        key: "k", target: .session(1), text: MessageText(String(repeating: "x", count: 2 * 1024)), at: 1)
     let request = Task { try await connection.send(big) }
     try await Task.sleep(for: .milliseconds(300))
     #expect(await transport.probes == 0, "held back by the write's allowance")

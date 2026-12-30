@@ -15,7 +15,6 @@ import {
     type LabelItemType,
     type LinearLabelGroup,
     type LinearLabels,
-    type LinearPhaseGroup,
     type WorkflowKind,
 } from "./labels.js"
 
@@ -36,7 +35,7 @@ const NameSchema = Type.String({ minLength: 1 })
 
 /**
  * The item's labels, read fresh for this change: label names on GitHub, or on Linear the label
- * catalog of the item's kind (issue or Project labels) and the applied label IDs, as for Phase.
+ * catalog of the item's kind (issue or Project labels) and the applied label IDs.
  */
 export const LabelFactsSchema = Type.Union([
     Type.Object(
@@ -66,8 +65,31 @@ export const LabelFactsSchema = Type.Union([
 ])
 export type LabelFacts = Static<typeof LabelFactsSchema>
 
+/** The Linear label facts a step tool takes as `labels`: the catalog of the item's label kind, and its applied IDs. */
+export const LinearLabelInputSchema = Type.Object(
+    {
+        catalog: Type.Array(
+            Type.Object(
+                {
+                    id: NameSchema,
+                    name: NameSchema,
+                    team: Type.Optional(NameSchema),
+                    parentId: Type.Optional(NameSchema),
+                    isGroup: Type.Boolean(),
+                    groupType: Type.Optional(Type.Enum(["singleSelect", "multiSelect"], { type: "string" })),
+                    retiredAt: Type.Optional(NameSchema),
+                },
+                { additionalProperties: false },
+            ),
+        ),
+        applied: Type.Array(NameSchema, { uniqueItems: true }),
+    },
+    { additionalProperties: false },
+)
+export type LinearLabelInput = Static<typeof LinearLabelInputSchema>
+
 /** The Linear label facts as the planners read them, with absent optional fields as null. */
-export function linearLabelFacts(facts: Extract<LabelFacts, { provider: "linear" }>): {
+export function linearLabelFacts(facts: LinearLabelInput): {
     catalog: LinearCatalogLabel[]
     applied: string[]
 } {
@@ -331,12 +353,11 @@ export interface LinearCatalogLabel {
 
 /**
  * The complete Linear label-ID set for an item, from the fresh catalog of its label kind (issue
- * labels for Deliverables, Project labels for Epics) and its applied IDs. Phase labels and labels
- * outside the managed groups are kept. `phase` is the item's Phase group, when Phase is configured.
+ * labels for Deliverables, Project labels for Epics) and its applied IDs. Labels outside the
+ * managed groups are kept.
  */
 export function planLinearLabelUpdate(
     labels: LinearLabels | undefined,
-    phase: LinearPhaseGroup | undefined,
     team: string,
     itemType: LabelItemType,
     kind: WorkflowKind | undefined,
@@ -352,7 +373,6 @@ export function planLinearLabelUpdate(
         selection ?? {},
         selectionFromNames(labels, itemType, appliedNames),
     )
-    const scopeTeam = (scope: "workspace" | "team") => (scope === "workspace" ? null : team)
     const find = (name: string, scope: "workspace" | "team") => linearLabelsNamed(facts.catalog, name, scope, team)
     const managedIds = new Set<string>()
     const nameScope = new Map<string, "workspace" | "team">()
@@ -365,14 +385,6 @@ export function planLinearLabelUpdate(
         if (active.length !== 1) throw new LabelSelectionFailure({ kind: "missingLabel", name })
         return active[0].id
     })
-    const phaseGroup = phase
-        ? facts.catalog.find(
-              (label) => label.isGroup && label.name === phase.group.name && label.team === scopeTeam(phase.scope),
-          )
-        : undefined
-    const phaseIds = new Set(
-        phaseGroup ? facts.catalog.filter((label) => label.parentId === phaseGroup.id).map((label) => label.id) : [],
-    )
     const kept = facts.applied.filter((id) => !managedIds.has(id))
     const next = [...kept, ...desiredIds.filter((id) => !kept.includes(id))]
     const catalogKind = itemType === "epic" ? "project" : "issue"
@@ -384,7 +396,7 @@ export function planLinearLabelUpdate(
     }
     const unknown = kept.flatMap((id) => {
         const label = byId.get(id)
-        if (!label || phaseIds.has(id)) return []
+        if (!label) return []
         const parentName = label.parentId ? (byId.get(label.parentId)?.name ?? null) : null
         return isUnknownLabel({ name: label.name, location: locationOf(label), parentName }, lists) ? [label.name] : []
     })

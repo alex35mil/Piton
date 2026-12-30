@@ -8,26 +8,6 @@ Read this when configuring a Linear tracker: the tracker object `configure_proje
         "provider": "linear",
         "mcpServer": "linear",
         "team": "Engineering",
-        "phase": {
-            "issues": {
-                "scope": "workspace",
-                "group": { "name": "Phase", "color": "#8250DF", "description": "" },
-                "values": {
-                    "planning": { "name": "Planning", "color": "#8250DF", "description": "" },
-                    "execution": { "name": "Execution", "color": "#8250DF", "description": "" },
-                    "selfReview": { "name": "Self-Review", "color": "#8250DF", "description": "" }
-                }
-            },
-            "projects": {
-                "scope": "workspace",
-                "group": { "name": "Phase", "color": "#8250DF", "description": "" },
-                "values": {
-                    "planning": { "name": "Planning", "color": "#8250DF", "description": "" },
-                    "execution": { "name": "Execution", "color": "#8250DF", "description": "" },
-                    "selfReview": { "name": "Self-Review", "color": "#8250DF", "description": "" }
-                }
-            }
-        },
         "statuses": {
             "issues": {
                 "backlog": "Backlog",
@@ -56,16 +36,11 @@ Read this when configuring a Linear tracker: the tracker object `configure_proje
 - `team` is non-empty.
 - Linear Priority is native and isn't configured here.
 
-**Phase groups:**
-
-- Phase is optional ([Phase](../phase.md#when-phase-isnt-configured)). When configured, both mappings are required. Each has `scope: workspace | team`, the group's label definition, and distinct child definitions for `planning`, `execution`, and `selfReview`. Team scope means the configured team; workspace scope means no team.
-- Phase groups are single-select, for issues and Projects. The label setup tools create and check them with the other label groups ([label groups](../setup.md#label-groups)). Runtime reconciliation is in [Phase](../phase.md).
-
 **Workspace inspection:**
 
 - During guided setup, `inspect_linear_workspace` reads the workspace, the authenticated viewer, accessible teams, team issue statuses, and Project statuses, through Linear's public GraphQL API, without mutating anything. It also returns `statusDefaults`, the definition for each lifecycle key, and, for each team, a `statusProposal` mapping issue and Project statuses.
 - `viewer.name` is the Full Name; `viewer.displayName` is the workspace-unique Username and is returned as `viewer.username`.
-- Setup saves only the team, status names, Phase groups, and label groups the user selects. Provider IDs, viewer identity, and credentials stay out of configuration.
+- Setup saves only the team, status names, and label groups the user selects. Provider IDs, viewer identity, and credentials stay out of configuration.
 - A recognized official MCP registration supplies its credential environment-variable name, never its value.
 
 ## Status setup

@@ -140,6 +140,78 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // 25: the worker deletions that aren't over (`state/worker_deletions.rs`), each by where its clone is moved (JSON
     // `project::deletion::WorkerDeletion`).
     "CREATE TABLE worker_deletions (aside TEXT PRIMARY KEY, deletion TEXT NOT NULL);",
+    // 26: the sessions the user flagged (`state/flags.rs`), each with its kind's key (`session::flag::FlagKey`), its
+    // note, and when it was flagged or last edited (Unix ms).
+    "CREATE TABLE session_flags (session INTEGER PRIMARY KEY, kind TEXT NOT NULL, note TEXT, at INTEGER NOT NULL);",
+    // 27: what sessions' agents showed the user (`state/previews.rs`, `crate::previews`): each preview by its session and
+    // title, with the newest revision the user opened; and its revisions, each with when it was shown (Unix ms), its
+    // variants (JSON), and the folder its pages are in (in the state folder's `previews/`).
+    "CREATE TABLE previews (id INTEGER PRIMARY KEY AUTOINCREMENT, session INTEGER NOT NULL, title TEXT NOT NULL, \
+     seen INTEGER NOT NULL DEFAULT 0, UNIQUE (session, title)); \
+     CREATE TABLE preview_revisions (preview INTEGER NOT NULL, number INTEGER NOT NULL, at INTEGER NOT NULL, \
+     variants TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (preview, number));",
+    // 28: the user's comments on previews (`state/preview_comments.rs`, `crate::previews::comments`), each with the app's
+    // key for it, its place (revision, variant, size and target as JSON), its text, when it was made and sent (Unix ms;
+    // NULL: a draft), the message it went with, and the agent's answer with the revision it came with; and how often each
+    // preview's changed.
+    "CREATE TABLE preview_comments (preview INTEGER NOT NULL, number INTEGER NOT NULL, key TEXT NOT NULL, \
+     revision INTEGER NOT NULL, variant INTEGER NOT NULL, size TEXT NOT NULL, target TEXT NOT NULL, \
+     text TEXT NOT NULL, at INTEGER NOT NULL, sent_at INTEGER, sent_with TEXT, answered_in INTEGER, answer TEXT, \
+     PRIMARY KEY (preview, number), UNIQUE (preview, key)); \
+     CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with); \
+     ALTER TABLE previews ADD COLUMN changes INTEGER NOT NULL DEFAULT 0;",
+    // 29: the app runs (`state/app_runs.rs`): the live ones, each with what it was started with (JSON `app_runs::Spec`)
+    // and its processes (JSON, each by its pid and when it started, Unix microseconds); and the runs the user always
+    // allows on the host, each with exactly the definition they saw (JSON `AppRunDefinition`).
+    "CREATE TABLE app_runs (id TEXT PRIMARY KEY, spec TEXT NOT NULL, processes TEXT NOT NULL); \
+     CREATE TABLE app_run_host_answers (source TEXT NOT NULL, name TEXT NOT NULL, definition TEXT NOT NULL, \
+     PRIMARY KEY (source, name));",
+    // 30: a comment's target says what it's on (`crate::target`): every one so far is on a page.
+    "UPDATE preview_comments SET target = json_set(target, '$.on', 'page');",
+    // 31: what starts a run is one part of its definition (`Launch`): a row that no longer decodes would keep every run a
+    // killed daemon left from being ended. The answers for the old definitions are asked for again.
+    "DELETE FROM app_runs; DELETE FROM app_run_host_answers;",
+    // 32: a draft's text is its parts (JSON `session::message_text::MessageText`), so it can have references.
+    "UPDATE drafts SET text = CASE text WHEN '' THEN '[]' ELSE json_array(json_object('text', text)) END;",
+    // 33: the merge queues (`state/merge_queue.rs`): for each branch agents ship into, who's in line, in order (JSON
+    // `merge_queue::Queue`).
+    "CREATE TABLE merge_queues (repository TEXT NOT NULL, branch TEXT NOT NULL, entries TEXT NOT NULL, \
+     PRIMARY KEY (repository, branch));",
+    // 34: where each started entity's work stands (JSON `relations::stage::Stage`), in place of the tracker's Phase, with
+    // the entity each session works on (a local Task has no item to find it by). A stage starts from what was kept: the
+    // Status, else the Phase, else whether a plan was published.
+    "ALTER TABLE workflow_entities ADD COLUMN stage TEXT; \
+     UPDATE workflow_entities SET stage = COALESCE((SELECT CASE \
+         WHEN json_extract(i.status, '$.value.lifecycle') = 'done' THEN '{\"stage\":\"closed\",\"outcome\":\"done\"}' \
+         WHEN json_extract(i.status, '$.value.lifecycle') = 'canceled' THEN '{\"stage\":\"closed\",\"outcome\":\"canceled\"}' \
+         WHEN json_extract(i.status, '$.value.lifecycle') = 'in_review' \
+           OR json_extract(i.phase, '$.value') = 'self_review' \
+           THEN '{\"stage\":\"ready\",\"content\":{\"kind\":\"unread\"}}' \
+         WHEN json_extract(i.phase, '$.value') = 'execution' THEN '{\"stage\":\"implementing\"}' \
+         WHEN json_extract(i.phase, '$.value') = 'planning' THEN '{\"stage\":\"planning\"}' \
+       END FROM tracker_items i WHERE i.id = workflow_entities.tracker_item), \
+       CASE WHEN plan IS NULL THEN '{\"stage\":\"planning\"}' ELSE '{\"stage\":\"implementing\"}' END) \
+     WHERE shape IS NOT NULL; \
+     CREATE TABLE session_workflow_entities (session INTEGER PRIMARY KEY, workflow_entity INTEGER NOT NULL); \
+     INSERT INTO session_workflow_entities (session, workflow_entity) \
+       SELECT t.session, e.id FROM session_tracker_items t \
+       JOIN sessions s ON s.key = t.session \
+       JOIN workflow_entities e ON e.tracker_item = t.tracker_item AND e.source = s.project AND e.shape IS NOT NULL \
+       WHERE t.position = (SELECT MAX(position) FROM session_tracker_items WHERE session = t.session); \
+     DELETE FROM state_changes WHERE json_extract(change, '$.kind') = 'phase'; \
+     ALTER TABLE tracker_items DROP COLUMN phase;",
+    // 35: finished work's stage says how it finished: `shipped` or `canceled`, in place of `closed` with an outcome; what
+    // each entity's Status owes the tracker (JSON `relations::Publication`; none: nothing), and the Status it moved to that
+    // its parent hasn't been told (a `Lifecycle`'s name).
+    "UPDATE workflow_entities SET stage = CASE json_extract(stage, '$.outcome') \
+       WHEN 'done' THEN '{\"stage\":\"shipped\"}' ELSE '{\"stage\":\"canceled\"}' END \
+     WHERE json_extract(stage, '$.stage') = 'closed'; \
+     ALTER TABLE workflow_entities ADD COLUMN publication TEXT; \
+     ALTER TABLE workflow_entities ADD COLUMN moved_to TEXT;",
+    // 36: the open blockers of each started entity (`state/blockers.rs`): what blocks it (JSON
+    // `relations::blocker::BlockerKey`), and whether it waits for that or the user waived it (JSON `Hold`).
+    "CREATE TABLE workflow_entity_blockers (workflow_entity INTEGER NOT NULL, blocker TEXT NOT NULL, hold TEXT NOT NULL, \
+     PRIMARY KEY (workflow_entity, blocker));",
 ];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
@@ -478,6 +550,10 @@ mod tests {
         drop(conn);
         let state = State::open(&path).unwrap();
         let drafts = state.drafts().unwrap();
+        assert_eq!(
+            drafts[0].text,
+            crate::session::message_text::MessageText::plain("hello")
+        );
         let target = serde_json::to_value(&drafts[0].target).unwrap();
         assert_eq!(target["runtime"], "host");
         assert_eq!(target["choice"]["thinking"], "high");
@@ -510,6 +586,44 @@ mod tests {
         let sessions = state.sessions().unwrap();
         assert_eq!(sessions[0].gates, crate::session::gates::Gates::default());
         assert_eq!(sessions[0].started_by, crate::session::StartedBy::User);
+    }
+
+    /// A database at version 29 with comments on a page: each target says it's on one.
+    #[test]
+    fn migrates_version_29_targets_to_what_they_are_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..29] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO host (id, host_id) VALUES (1, 'h'); \
+             INSERT INTO preview_comments (preview, number, key, revision, variant, size, target, text, at) VALUES \
+             (1, 1, 'a', 1, 0, '{}', '{\"kind\":\"position\",\"x\":1.0,\"y\":2.0}', 't', 1), \
+             (1, 2, 'b', 1, 0, '{}', '{\"kind\":\"element\",\"tag\":\"p\",\"selector\":\"p\",\
+             \"bounds\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0}}', 't', 1);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 29).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        let mut rows = state
+            .conn
+            .prepare("SELECT target FROM preview_comments ORDER BY number")
+            .unwrap();
+        let described: Vec<String> = rows
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|target| {
+                serde_json::from_str::<crate::target::Target>(&target.unwrap())
+                    .unwrap()
+                    .described()
+            })
+            .collect();
+        assert_eq!(described, ["the point 1, 2 of the page", "p (selector `p`)"]);
     }
 
     /// A database at version 15 with a waiting-for-user notice among a chat's messages: the notice goes, and the chat's
@@ -643,6 +757,90 @@ mod tests {
                 crate::session::StartedBy::User,
             ]
         );
+    }
+
+    /// A database at version 33: each started entity's stage comes from its item's Status, else its Phase, else whether
+    /// its plan was published, and each session works on its latest item's entity.
+    #[test]
+    fn migrates_version_33_entities_to_their_stage() {
+        use crate::relations::stage::{ReadyContent, Stage};
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for migration in &MIGRATIONS[..33] {
+            conn.execute_batch(migration).unwrap();
+        }
+        let unread = || Stage::Ready {
+            content: ReadyContent::Unread,
+        };
+        // Its item's lifecycle and Phase as kept (none: never kept), whether its plan was published, and its stage.
+        let cases: [(Option<&str>, Option<&str>, bool, Stage); 9] = [
+            (Some("in_progress"), Some("planning"), true, Stage::Planning),
+            (Some("in_progress"), Some("execution"), true, Stage::Implementing),
+            (Some("in_progress"), Some("self_review"), true, unread()),
+            (Some("in_review"), None, true, unread()),
+            (Some("done"), None, true, Stage::Shipped),
+            (Some("canceled"), Some("execution"), true, Stage::Canceled),
+            (Some("in_progress"), None, true, Stage::Implementing),
+            (Some("in_progress"), None, false, Stage::Planning),
+            (None, None, false, Stage::Planning),
+        ];
+        conn.execute_batch("INSERT INTO host (id, host_id) VALUES (1, 'h');")
+            .unwrap();
+        for (n, (status, phase, planned, _)) in cases.iter().enumerate() {
+            let kept = |value: String| format!("{{\"value\":{value},\"source\":{{\"kind\":\"read\"}},\"at\":1}}");
+            let status = status.map(|s| kept(format!("{{\"kind\":\"lifecycle\",\"lifecycle\":\"{s}\"}}")));
+            let phase = phase.map(|p| kept(format!("\"{p}\"")));
+            let item = format!("github:o/r#{n}");
+            conn.execute(
+                "INSERT INTO tracker_items (id, title, status, phase) VALUES (?1, 'T', ?2, ?3)",
+                rusqlite::params![item, status, phase],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO workflow_entities (source, directory, tracker_item, shape, plan, workflow, revision) VALUES \
+                 ('/p', ?1, ?2, '{\"kind\":\"task\",\"branch\":{\"name\":\"b\",\"start\":\"main\",\"target\":\"main\"}}', ?3, \
+                 '{}', 1)",
+                rusqlite::params![format!("tasks/{n}"), item, planned.then_some("https://plan")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sessions (key, project, runtime, placement, created_at, updated_at) VALUES \
+                 (?1, '/p', 'sandbox', '{\"kind\":\"source\",\"lifecycle\":{\"state\":\"stopped\"}}', 1, 1)",
+                [n as i64 + 1],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO session_tracker_items (session, position, tracker_item, taken_at) VALUES (?1, 0, ?2, 1)",
+                rusqlite::params![n as i64 + 1, item],
+            )
+            .unwrap();
+        }
+        // A child its parent planned has no stage until it starts.
+        conn.execute_batch(
+            "INSERT INTO tracker_items (id, title) VALUES ('github:o/r#99', 'Planned'); \
+             INSERT INTO workflow_entities (source, tracker_item) VALUES ('/p', 'github:o/r#99'); \
+             INSERT INTO state_changes (subject, change, source, at) VALUES ('{}', '{\"kind\":\"phase\",\"phase\":null}', '{}', 1);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 33).unwrap();
+        drop(conn);
+
+        let state = State::open(&path).unwrap();
+        assert_eq!(state.version().unwrap(), MIGRATIONS.len() as i64);
+        let stages = state.session_stages().unwrap();
+        assert_eq!(stages.len(), cases.len());
+        for (n, (status, phase, planned, stage)) in cases.iter().enumerate() {
+            assert_eq!(
+                &stages[&(n as u64 + 1)],
+                stage,
+                "{status:?} {phase:?} planned: {planned}"
+            );
+        }
+        let count = |sql: &str| -> i64 { state.conn().query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM workflow_entities WHERE stage IS NULL"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM state_changes"), 0, "the Phase's log went");
     }
 
     /// A database at version 14 with a chat: the chat keeps its gates and follows the configured models.

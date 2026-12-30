@@ -41,17 +41,19 @@ public enum ToolAction: Sendable, Hashable {
     case called(server: String)
     /// A review, by its report's signoff: any call whose result declared a review view.
     case reviewed(ReviewSignoff)
+    /// A mockup shown to the user, by its title.
+    case showed(title: String)
     /// Any other tool, by its name.
     case used(tool: String)
 }
 
 extension ToolAction: Codable {
     private enum CodingKeys: String, CodingKey {
-        case type, file, server, signoff, tool
+        case type, file, server, signoff, title, tool
     }
 
     private enum Kind: String, Codable {
-        case read, ran, edited, searched, fetched, called, reviewed, used
+        case read, ran, edited, searched, fetched, called, reviewed, showed, used
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,6 +66,7 @@ extension ToolAction: Codable {
         case .fetched: self = .fetched
         case .called: self = .called(server: try container.decode(String.self, forKey: .server))
         case .reviewed: self = .reviewed(try container.decode(ReviewSignoff.self, forKey: .signoff))
+        case .showed: self = .showed(title: try container.decode(String.self, forKey: .title))
         case .used: self = .used(tool: try container.decode(String.self, forKey: .tool))
         }
     }
@@ -84,6 +87,9 @@ extension ToolAction: Codable {
         case .reviewed(let signoff):
             try container.encode(Kind.reviewed, forKey: .type)
             try container.encode(signoff, forKey: .signoff)
+        case .showed(let title):
+            try container.encode(Kind.showed, forKey: .type)
+            try container.encode(title, forKey: .title)
         case .used(let tool):
             try container.encode(Kind.used, forKey: .type)
             try container.encode(tool, forKey: .tool)
@@ -126,6 +132,26 @@ public struct NestedCall: Codable, Sendable, Hashable {
 public enum ToolView: Sendable, Hashable {
     /// A review's report: its findings and signoff.
     case review(findings: [ReviewFinding], signoff: ReviewSignoff)
+    /// A revision of a preview the agent showed: the conversation's entry that opens the Review Panel on it.
+    case preview(ShownPreview)
+}
+
+/// What the conversation says of a shown revision.
+public struct ShownPreview: Codable, Sendable, Hashable {
+    public let preview: PreviewID
+    public let revision: Int
+    public let title: String
+    /// Its variants' names, in order.
+    public let variants: [String]
+
+    public init(preview: PreviewID, revision: Int, title: String, variants: [String]) {
+        self.preview = preview
+        self.revision = revision
+        self.title = title
+        self.variants = variants
+    }
+
+    public var ref: PreviewRevisionRef { PreviewRevisionRef(preview: preview, revision: revision) }
 }
 
 public struct ReviewFinding: Codable, Sendable, Hashable {
@@ -160,7 +186,7 @@ extension ToolView: Codable {
     }
 
     private enum Kind: String, Codable {
-        case review
+        case review, preview
     }
 
     public init(from decoder: Decoder) throws {
@@ -170,6 +196,7 @@ extension ToolView: Codable {
             self = .review(
                 findings: try container.decode([ReviewFinding].self, forKey: .findings),
                 signoff: try container.decode(ReviewSignoff.self, forKey: .signoff))
+        case .preview: self = .preview(try ShownPreview(from: decoder))
         }
     }
 
@@ -180,6 +207,9 @@ extension ToolView: Codable {
             try container.encode(Kind.review, forKey: .type)
             try container.encode(findings, forKey: .findings)
             try container.encode(signoff, forKey: .signoff)
+        case .preview(let shown):
+            try container.encode(Kind.preview, forKey: .type)
+            try shown.encode(to: encoder)
         }
     }
 }
@@ -280,6 +310,12 @@ public struct UserItem: Codable, Sendable, Hashable {
     public let messageID: String?
 
     public var blocks: [ContentBlock] { ContentBlock.blocks(of: content) }
+
+    /// The references in its text blocks.
+    public var references: [WrittenReference] {
+        guard case .array(let blocks) = content else { return [] }
+        return blocks.flatMap { (try? $0["references"]?.decode([WrittenReference].self)) ?? [] }
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, timestamp, content, delivery

@@ -57,7 +57,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -111,7 +111,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -133,7 +133,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -155,7 +155,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -186,7 +186,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -208,7 +208,7 @@
           "pending": false
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -233,7 +233,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -255,7 +255,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -279,7 +279,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -311,7 +311,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -366,7 +366,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -473,7 +473,7 @@
           "kind": "live"
         },
         "place": {
-          "section": "sessions",
+          "section": "projects",
           "subsection": "Projects",
           "advanced": false
         },
@@ -553,6 +553,106 @@
           "advanced": false
         },
         "title": "Profiles"
+      },
+      {
+        "key": "sessions.flags",
+        "scope": "host",
+        "value": {
+          "on_hold": {
+            "name": "On Hold",
+            "short": "Hold",
+            "color": "yellow"
+          }
+        },
+        "location": {
+          "kind": "entries",
+          "entries": [
+            {
+              "entry": "on_hold",
+              "value": {
+                "name": "On Hold",
+                "short": "Hold",
+                "color": "yellow"
+              },
+              "placement": "shared",
+              "overridden": {
+                "kind": "no"
+              }
+            }
+          ]
+        },
+        "value_type": {
+          "kind": "flags",
+          "colors": [
+            {
+              "name": "red"
+            },
+            {
+              "name": "orange"
+            },
+            {
+              "name": "yellow"
+            },
+            {
+              "name": "green"
+            },
+            {
+              "name": "blue"
+            },
+            {
+              "name": "purple"
+            },
+            {
+              "name": "gray"
+            }
+          ],
+          "priorities": [
+            {
+              "name": "high"
+            },
+            {
+              "name": "normal"
+            },
+            {
+              "name": "low"
+            }
+          ],
+          "defaults": [
+            {
+              "key": "needs_decision",
+              "name": "Needs Decision",
+              "color": "orange",
+              "priority": "high"
+            },
+            {
+              "key": "needs_review",
+              "name": "Needs Review",
+              "color": "purple",
+              "priority": "high"
+            },
+            {
+              "key": "monitoring",
+              "name": "Monitoring",
+              "color": "blue",
+              "priority": "normal"
+            },
+            {
+              "key": "on_hold",
+              "name": "On Hold",
+              "color": "gray",
+              "priority": "low"
+            }
+          ]
+        },
+        "applies": {
+          "kind": "live"
+        },
+        "place": {
+          "section": "sessions",
+          "subsection": "Flags",
+          "advanced": false
+        },
+        "title": "Flags"
       },
       {
         "key": "integrations.tailscale.enabled",
@@ -814,6 +914,11 @@
               "name": "work",
               "description": "The tracker item, its plan, and its pull requests",
               "extends": true
+            },
+            {
+              "name": "app_runs",
+              "description": "The project's apps the session runs",
+              "extends": false
             },
             {
               "name": "diff",
@@ -1133,6 +1238,18 @@
         "subsections": []
       },
       {
+        "section": "projects",
+        "group": "agents",
+        "group_title": "Agents",
+        "title": "Projects",
+        "subsections": [
+          {
+            "title": "Projects",
+            "caption": "config.host.toml › [projects]"
+          }
+        ]
+      },
+      {
         "section": "sessions",
         "group": "agents",
         "group_title": "Agents",
@@ -1143,24 +1260,28 @@
             "caption": "config.toml › [sessions.defaults]"
           },
           {
+            "title": "Model Profiles",
+            "caption": "config.toml › [models.profiles]"
+          },
+          {
+            "title": "Flags",
+            "caption": "config.host.toml › [sessions]"
+          },
+          {
+            "title": "Status Labels",
+            "caption": "config.host.toml › [sessions.status_labels]"
+          },
+          {
             "title": "Gates",
             "caption": "config.toml › [sessions.defaults.gates]"
-          },
-          {
-            "title": "Projects",
-            "caption": "config.host.toml › [projects]"
-          },
-          {
-            "title": "Approvals",
-            "caption": "config.host.toml › [approvals]"
           },
           {
             "title": "Permissions",
             "caption": "config.toml › [sessions]"
           },
           {
-            "title": "Model Profiles",
-            "caption": "config.toml › [models.profiles]"
+            "title": "Approvals",
+            "caption": "config.host.toml › [approvals]"
           }
         ]
       },
@@ -1255,8 +1376,8 @@
             "caption": "config.host.toml › [pi.stop]"
           },
           {
-            "title": "Commands",
-            "caption": "config.host.toml › [pi.commands]"
+            "title": "Bash Tool",
+            "caption": "config.toml, config.host.toml › [tools.bash]"
           }
         ]
       },
@@ -1307,7 +1428,8 @@
         "device": "ipad",
         "bindings": {
           "j": "app.select_next_session",
-          "command+j x": "app.stop_session"
+          "command+j x": "app.stop_session",
+          "h": "app.flag_session_as.on_hold"
         }
       },
       {
@@ -1323,6 +1445,47 @@
         }
       }
     ],
+    "session_flags": [
+      {
+        "key": "needs_decision",
+        "name": "Needs Decision",
+        "color": "orange",
+        "priority": "high"
+      },
+      {
+        "key": "needs_review",
+        "name": "Needs Review",
+        "color": "purple",
+        "priority": "high"
+      },
+      {
+        "key": "monitoring",
+        "name": "Monitoring",
+        "color": "blue",
+        "priority": "normal"
+      },
+      {
+        "key": "on_hold",
+        "name": "On Hold",
+        "short": "Hold",
+        "color": "yellow",
+        "priority": "low"
+      }
+    ],
+    "status_labels": {
+      "starting": "Starting",
+      "planning": "Planning",
+      "implementing": "Implementing",
+      "blocked": "Blocked",
+      "ready": "Your turn",
+      "shipped": "Shipped",
+      "canceled": "Canceled",
+      "working": "Working",
+      "idle": "Idle",
+      "needs_input": "Needs input",
+      "stopping": "Stopping",
+      "stopped": "Stopped"
+    },
     "theme": {
       "resolved": {
         "theme": "piton",
@@ -1389,6 +1552,7 @@
           "prompt.gap": 14.0,
           "prompt.image.size": 80.0,
           "prompt.lines.max": 10.0,
+          "prompt.lines.min": 2.0,
           "prompt.padding": 8.0,
           "queued.border.dash": 4.0,
           "row.hover.border.width": 0.0,
@@ -1474,6 +1638,13 @@
             "field.placeholder.color": "#14171A9C",
             "field.raised.background": "#E7EAED",
             "field.raised.border.color": "#E7EAED",
+            "flag.blue.color": "#1D5F91",
+            "flag.gray.color": "#14171AA8",
+            "flag.green.color": "#0E7543",
+            "flag.orange.color": "#A53C1E",
+            "flag.purple.color": "#65558F",
+            "flag.red.color": "#C01D3B",
+            "flag.yellow.color": "#8A5A00",
             "keycap.background": "#FBFCFC",
             "keycap.border.color": "#FBFCFC",
             "keycap.overlay.background": "#14171A17",
@@ -1485,7 +1656,7 @@
             "meter.normal.color": "#14171A4D",
             "overlay.background": "#F8F9FA",
             "overlay.border.color": "#F8F9FA",
-            "prompt.border.color": "#14171A2E",
+            "prompt.border.color": "#14171A21",
             "prompt.control.background": "#14171A0F",
             "prompt.control.text": "#14171AA8",
             "queued.border.color": "#14171A3D",
@@ -1499,8 +1670,9 @@
             "row.selected.text.color": "#14171AEB",
             "section.border.color": "#F2F4F6",
             "segmented.background": "#E8EBEE",
-            "segmented.selected.background": "#F8F9FA",
-            "segmented.selected.text.color": "#14171AEB",
+            "segmented.selected.background": "#BAD2D9",
+            "segmented.selected.border.color": "#006E86BF",
+            "segmented.selected.text.color": "#005162",
             "tile.background": "#F4F5F7",
             "tile.nested.background": "#ECEFF1",
             "tile.selected.background": "#FFFFFF",
@@ -1571,6 +1743,13 @@
             "field.placeholder.color": "#FFFFFF87",
             "field.raised.background": "#202529",
             "field.raised.border.color": "#202529",
+            "flag.blue.color": "#8EC5FF",
+            "flag.gray.color": "#FFFFFF94",
+            "flag.green.color": "#4DE08F",
+            "flag.orange.color": "#FF923C",
+            "flag.purple.color": "#C8A7FF",
+            "flag.red.color": "#FF4D6E",
+            "flag.yellow.color": "#FFD60A",
             "keycap.background": "#333A41",
             "keycap.border.color": "#333A41",
             "keycap.overlay.background": "#FFFFFF17",
@@ -1582,7 +1761,7 @@
             "meter.normal.color": "#FFFFFF4D",
             "overlay.background": "#171A1D",
             "overlay.border.color": "#171A1D",
-            "prompt.border.color": "#FFFFFF2E",
+            "prompt.border.color": "#FFFFFF21",
             "prompt.control.background": "#FFFFFF0F",
             "prompt.control.text": "#FFFFFF94",
             "queued.border.color": "#FFFFFF3D",
@@ -1596,8 +1775,9 @@
             "row.selected.text.color": "#FFFFFFEB",
             "section.border.color": "#15181B",
             "segmented.background": "#0B0C0E",
-            "segmented.selected.background": "#1A1D21",
-            "segmented.selected.text.color": "#FFFFFFEB",
+            "segmented.selected.background": "#21383E",
+            "segmented.selected.border.color": "#7AE7FFBF",
+            "segmented.selected.text.color": "#7AE7FF",
             "tile.background": "#17191D",
             "tile.nested.background": "#101215",
             "tile.selected.background": "#23262D",
@@ -2061,7 +2241,7 @@
           "group": "spacing_and_layout",
           "group_title": "Spacing and Layout",
           "group_colors": false,
-          "summary": "The room inside a panel over the window (the floating chat, the memory editor), from its edges to its content.",
+          "summary": "The room inside a panel over the window (the floating panel, the memory editor), from its edges to its content.",
           "advanced": true,
           "token_type": {
             "kind": "length",
@@ -2623,6 +2803,20 @@
             "min": 0.2,
             "step": 0.2,
             "unit": "s"
+          }
+        },
+        {
+          "key": "prompt.lines.min",
+          "title": "Prompt Minimum Lines",
+          "group": "prompt_and_messages",
+          "group_title": "Prompt and Messages",
+          "group_colors": false,
+          "summary": "A prompt box's text is at least this many lines tall: an empty second line keeps it apart from the controls, and shows there's room for more than a sentence.",
+          "advanced": false,
+          "token_type": {
+            "kind": "number",
+            "min": 1.0,
+            "step": 1.0
           }
         },
         {
@@ -3596,7 +3790,19 @@
           "group": "component_colors",
           "group_title": "Component Colors",
           "group_colors": true,
-          "summary": "The chosen segment.",
+          "summary": "The chosen segment: tinted with the accent, so it reads as chosen on any surface the control sits on.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "segmented.selected.border.color",
+          "title": "Selected Segment Border",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The chosen segment's outline.",
           "advanced": true,
           "token_type": {
             "kind": "color"
@@ -3692,7 +3898,7 @@
           "group": "component_colors",
           "group_title": "Component Colors",
           "group_colors": true,
-          "summary": "A prompt box's outline, focused or not: neutral, so the box doesn't compete with what's selected.",
+          "summary": "A prompt box's outline, focused or not: a hairline, as the flag's over it, so the box doesn't compete with what's selected.",
           "advanced": true,
           "token_type": {
             "kind": "color"
@@ -3777,6 +3983,90 @@
           "group_title": "Component Colors",
           "group_colors": true,
           "summary": "The symbol and number on it.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "flag.red.color",
+          "title": "Red Flag",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The symbol of a session's red flag.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "flag.orange.color",
+          "title": "Orange Flag",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The symbol of a session's orange flag.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "flag.yellow.color",
+          "title": "Yellow Flag",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The symbol of a session's yellow flag.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "flag.green.color",
+          "title": "Green Flag",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The symbol of a session's green flag.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "flag.blue.color",
+          "title": "Blue Flag",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The symbol of a session's blue flag.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "flag.purple.color",
+          "title": "Purple Flag",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The symbol of a session's purple flag.",
+          "advanced": true,
+          "token_type": {
+            "kind": "color"
+          }
+        },
+        {
+          "key": "flag.gray.color",
+          "title": "Gray Flag",
+          "group": "component_colors",
+          "group_title": "Component Colors",
+          "group_colors": true,
+          "summary": "The symbol of a session's gray flag.",
           "advanced": true,
           "token_type": {
             "kind": "color"

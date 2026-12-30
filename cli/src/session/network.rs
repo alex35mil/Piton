@@ -4,9 +4,12 @@
 //! session, a `silence` entry (refused without asking), else the user is asked while the connection waits: a
 //! [`NetworkQuestion`] in the session's questions (`questions.rs`), which every connection to the same destination joins.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
-use tokio::sync::oneshot;
+use tokio::{
+    sync::{oneshot, watch},
+    time::Instant,
+};
 
 use crate::launch::sandbox::{
     Destination, Policy,
@@ -21,6 +24,52 @@ pub struct Waiting {
     pub user: User,
     pub to: Destination,
     pub reply: oneshot::Sender<Verdict>,
+    /// Its sandbox waits for the user until this drops with it.
+    pub _hold: Hold,
+}
+
+/// How many of one sandbox's connections wait for the user: while any does, its command's time limit doesn't run
+/// (`agent/run.rs`).
+#[derive(Debug, Clone)]
+pub struct Holds(watch::Sender<usize>);
+
+impl Default for Holds {
+    fn default() -> Self {
+        Self(watch::Sender::new(0))
+    }
+}
+
+impl Holds {
+    /// One more connection waits, until the returned guard drops.
+    pub fn hold(&self) -> Hold {
+        self.0.send_modify(|waiting| *waiting += 1);
+        Hold(self.clone())
+    }
+
+    /// Resolves once `limit` passed, not counting the time a connection waited.
+    pub async fn unheld_for(&self, limit: Duration) {
+        let mut waiting = self.0.subscribe();
+        let mut left = limit;
+        loop {
+            // The sender is `self`'s, so neither wait ends with an error.
+            let _ = waiting.wait_for(|waiting| *waiting == 0).await;
+            let started = Instant::now();
+            tokio::select! {
+                () = tokio::time::sleep(left) => return,
+                _ = waiting.wait_for(|waiting| *waiting > 0) => left = left.saturating_sub(started.elapsed()),
+            }
+        }
+    }
+}
+
+/// One connection's wait for the user.
+#[derive(Debug)]
+pub struct Hold(Holds);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|waiting| *waiting -= 1);
+    }
 }
 
 /// The question for a destination, and the connections waiting on it.
@@ -75,10 +124,16 @@ pub struct Network {
     pub catalog: crate::pi::catalog::Catalog,
     /// The `ssh` wrapper's folder, when the daemon made it.
     pub ssh: Option<std::path::PathBuf>,
-    /// Each sandbox's policy by proxy user: pi's, and each call's while it runs.
-    policies: HashMap<String, Policy>,
+    /// Each sandbox by proxy user: pi's, and each call's while it runs.
+    sandboxes: HashMap<String, Sandbox>,
     /// Destinations the user allowed for this session.
     allowed: Vec<Destination>,
+}
+
+/// One sandbox the gate serves.
+struct Sandbox {
+    policy: Policy,
+    holds: Holds,
 }
 
 impl Network {
@@ -87,13 +142,14 @@ impl Network {
             gate,
             catalog,
             ssh,
-            policies: HashMap::new(),
+            sandboxes: HashMap::new(),
             allowed: Vec::new(),
         }
     }
 
     /// A proxy user for a sandbox with `policy`: the policy's network gets this gate, with that user's credential.
-    pub fn issue(&mut self, user: &str, policy: &mut Policy) {
+    /// Returns the count of its connections that wait for the user.
+    pub fn issue(&mut self, user: &str, policy: &mut Policy) -> Holds {
         let (name, credential) = self.gate.issue(user);
         if let crate::launch::sandbox::Network::Filtered { gate, .. } = &mut policy.network {
             *gate = crate::launch::sandbox::Gate::Listening {
@@ -103,13 +159,19 @@ impl Network {
                 ssh: self.ssh.clone(),
             };
         }
-        self.policies.insert(name, policy.clone());
+        let holds = Holds::default();
+        let sandbox = Sandbox {
+            policy: policy.clone(),
+            holds: holds.clone(),
+        };
+        self.sandboxes.insert(name, sandbox);
+        holds
     }
 
     /// Forgets a sandbox's user (its call ended).
     pub fn forget(&mut self, user: &str) {
         self.gate.forget(user);
-        self.policies.remove(user);
+        self.sandboxes.remove(user);
     }
 
     /// The decision for a connection, before any question: a named-host entry decides; then pi's own hosts and the
@@ -123,30 +185,29 @@ impl Network {
                 entry.target
             ),
         };
-        let verdict = match self.policies.get(&user.0) {
-            None => Some(Verdict::Deny {
+        let Some(Sandbox { policy, holds }) = self.sandboxes.get(&user.0) else {
+            let _ = reply.send(Verdict::Deny {
                 reason: format!("Piton's sandbox refused {to}: the sandbox that asked has ended"),
-            }),
-            Some(policy) => {
-                let literal = to.host.parse::<std::net::IpAddr>().is_ok();
-                let entry = policy.network_entry(&to);
-                let open = matches!(policy.network, crate::launch::sandbox::Network::Open { .. });
-                match (open, entry) {
-                    (true, _) => Some(Verdict::Allow { literal }),
-                    (false, Some(entry)) if entry.target.is_named() => match entry.effect {
-                        Effect::Allow => Some(Verdict::Allow { literal }),
-                        Effect::Deny => Some(refused(entry)),
-                    },
-                    (false, entry) => {
-                        if self.catalog.allows(&to.host, to.port).is_some() || self.allowed.contains(&to) {
-                            Some(Verdict::Allow { literal: false })
-                        } else {
-                            match entry.map(|e| (e, e.effect)) {
-                                Some((_, Effect::Allow)) => Some(Verdict::Allow { literal }),
-                                Some((entry, Effect::Deny)) => Some(refused(entry)),
-                                None => None,
-                            }
-                        }
+            });
+            return None;
+        };
+        let literal = to.host.parse::<std::net::IpAddr>().is_ok();
+        let entry = policy.network_entry(&to);
+        let open = matches!(policy.network, crate::launch::sandbox::Network::Open { .. });
+        let verdict = match (open, entry) {
+            (true, _) => Some(Verdict::Allow { literal }),
+            (false, Some(entry)) if entry.target.is_named() => match entry.effect {
+                Effect::Allow => Some(Verdict::Allow { literal }),
+                Effect::Deny => Some(refused(entry)),
+            },
+            (false, entry) => {
+                if self.catalog.allows(&to.host, to.port).is_some() || self.allowed.contains(&to) {
+                    Some(Verdict::Allow { literal: false })
+                } else {
+                    match entry.map(|e| (e, e.effect)) {
+                        Some((_, Effect::Allow)) => Some(Verdict::Allow { literal }),
+                        Some((entry, Effect::Deny)) => Some(refused(entry)),
+                        None => None,
                     }
                 }
             }
@@ -156,7 +217,12 @@ impl Network {
                 let _ = reply.send(verdict);
                 None
             }
-            None => Some(Waiting { user, to, reply }),
+            None => Some(Waiting {
+                user,
+                to,
+                reply,
+                _hold: holds.hold(),
+            }),
         }
     }
 
@@ -170,8 +236,8 @@ impl Network {
     /// Lets every policy's network allow `to` from now on, as a saved `[sandbox.network.connections]` entry would after
     /// a restart. The gate decides named hosts, so nothing in Seatbelt changes.
     pub fn add_entry(&mut self, target: crate::config::NetworkTarget, source: crate::launch::sandbox::Source) {
-        for policy in self.policies.values_mut() {
-            if let crate::launch::sandbox::Network::Filtered { grants, .. } = &mut policy.network {
+        for sandbox in self.sandboxes.values_mut() {
+            if let crate::launch::sandbox::Network::Filtered { grants, .. } = &mut sandbox.policy.network {
                 grants.retain(|g| g.target != target);
                 grants.push(crate::launch::sandbox::NetworkGrant {
                     target: target.clone(),
@@ -230,12 +296,35 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         }
     }
 
     fn to(text: &str) -> Destination {
         Destination::parse(text).unwrap()
+    }
+
+    /// A limit counts only the time no connection waits, however many wait together.
+    #[tokio::test(start_paused = true)]
+    async fn a_limit_stops_while_a_connection_waits() {
+        let holds = Holds::default();
+        let started = Instant::now();
+        let limit = holds.unheld_for(Duration::from_secs(10));
+        let user = async {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            let (one, two) = (holds.hold(), holds.hold());
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            drop(one);
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            drop(two);
+        };
+        tokio::join!(limit, user);
+        let took = started.elapsed();
+        assert!(
+            took >= Duration::from_secs(130) && took < Duration::from_secs(131),
+            "{took:?}"
+        );
     }
 
     fn allow_(literal: bool) -> Option<Verdict> {
@@ -262,7 +351,7 @@ mod tests {
         net.issue(PI_USER, &mut pi);
         assert!(matches!(&pi.network, Net::Filtered { gate: Gate::Listening { user, .. }, .. } if user == PI_USER));
         let mut call = policy(&[("api.vendor.com", Allow)]);
-        net.issue("s-1", &mut call);
+        let holds = net.issue("s-1", &mut call);
         // `*` denied: refused without asking, except pi's own hosts and a named host allowed.
         let mut closed = policy(&[("*", Deny), ("ok.example", Allow)]);
         net.issue("s-2", &mut closed);
@@ -306,6 +395,12 @@ mod tests {
             "the call's own grant"
         );
         assert!(decide(&net, PI_USER, "api.vendor.com:443").0, "not pi's: asked");
+        // A connection that waits holds its own sandbox's count, until it's answered.
+        let (reply, _verdict) = oneshot::channel();
+        let waiting = net.decide(User("s-1".into()), to("asked.example:443"), reply).unwrap();
+        assert_eq!(*holds.0.borrow(), 1);
+        NetworkQuestion::new(waiting).settle(&Verdict::Allow { literal: false });
+        assert_eq!(*holds.0.borrow(), 0);
         assert!(matches!(
             decide(&net, PI_USER, "bad.example:443"),
             (false, Some(Verdict::Deny { .. }))

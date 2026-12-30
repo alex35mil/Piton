@@ -10,6 +10,8 @@ use std::{
 
 use serde_json::Value;
 
+use crate::session::message_text::MessageText;
+
 /// Where pi keeps the sessions of `workspace` (canonical): `PI_CODING_AGENT_SESSION_DIR` in `env`, else the `sessionDir`
 /// setting (the project's `.pi/settings.json` when pi trusts the project, then the agent directory's `settings.json`),
 /// else `<agent dir>/sessions/--<path>--/`. Returns the folder and whether it's shared by several workspaces (a custom
@@ -61,6 +63,51 @@ pub fn default_folder(agent_dir: &Path, workspace: &Path) -> PathBuf {
         })
         .collect();
     agent_dir.join("sessions").join(format!("--{safe}--"))
+}
+
+/// The session files of `source`'s checkouts, each with the working folder it recorded: its own and every worker's, the
+/// ones of workers deleted since included. pi names a checkout's folder after its path, so a deleted worker's is found by
+/// the workers folder it was in.
+pub fn checkout_files(
+    source: &Path,
+    env: &crate::launch::Env,
+    home: &Path,
+    project_trusted: bool,
+) -> Vec<(PathBuf, PathBuf)> {
+    let (own, shared) = folder(source, env, home, project_trusted);
+    let mut folders = vec![own.clone()];
+    if !shared
+        && let Some(workers) = crate::project::workers_dir(source)
+        && let Some(prefix) = default_folder(Path::new(""), &workers)
+            .file_name()
+            .and_then(|name| name.to_str()?.strip_suffix("--").map(|name| format!("{name}-")))
+        && let Some(Ok(all)) = own.parent().map(std::fs::read_dir)
+    {
+        folders.extend(
+            all.filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+                .map(|entry| entry.path()),
+        );
+    }
+    folders
+        .iter()
+        .flat_map(|folder| files(folder))
+        .filter_map(|(file, _)| {
+            let cwd = working_folder(&file)?;
+            // Two paths can give one folder name, and a shared folder holds every workspace's.
+            (cwd == source || crate::project::worker_name(&cwd, source).is_some()).then_some((file, cwd))
+        })
+        .collect()
+}
+
+/// The working folder in `file`'s header; `None` when it isn't a session file.
+fn working_folder(file: &Path) -> Option<PathBuf> {
+    let line = BufReader::new(std::fs::File::open(file).ok()?).lines().next()?.ok()?;
+    let header: Value = serde_json::from_str(&line).ok()?;
+    if header.get("type")?.as_str()? != "session" {
+        return None;
+    }
+    Some(header.get("cwd")?.as_str()?.into())
 }
 
 /// One session file, summarized.
@@ -213,7 +260,8 @@ pub fn selection(file: &Path) -> crate::pi::models::MainModel {
     found
 }
 
-/// The first non-empty line of a message's content (a string, or text blocks), at most 80 characters.
+/// The first non-empty line of a message's content (a string, or text blocks), its references as their chips read, at most 80
+/// characters.
 fn first_line(content: &Value) -> Option<String> {
     let text = match content {
         Value::String(text) => text.clone(),
@@ -225,16 +273,22 @@ fn first_line(content: &Value) -> Option<String> {
             .join("\n"),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => return None,
     };
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = MessageText::read(&text).first_line()?;
     Some(match line.chars().count() > 80 {
         true => format!("{}…", line.chars().take(79).collect::<String>()),
-        false => line.to_string(),
+        false => line,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_line_names_a_file_as_its_chip_does() {
+        let content = serde_json::json!([{"type": "text", "text": "\nFix [file: cli/src/session/queue.rs]\nnow"}]);
+        assert_eq!(first_line(&content).as_deref(), Some("Fix session/queue.rs"));
+    }
 
     #[test]
     fn the_default_folder_is_pi_s() {
@@ -274,6 +328,45 @@ mod tests {
             folder(&workspace, &env, home, true),
             (PathBuf::from("/env/sessions"), true)
         );
+    }
+
+    #[test]
+    fn a_projects_files_include_its_deleted_workers() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let agent = home.join("agent");
+        let source = home.join("app");
+        std::fs::create_dir_all(&source).unwrap();
+        let env: crate::launch::Env = [("PI_CODING_AGENT_DIR".to_string(), agent.display().to_string())].into();
+        let write = |folder: &Path, name: &str, cwd: &Path| {
+            std::fs::create_dir_all(folder).unwrap();
+            let header = serde_json::json!({"type": "session", "id": name, "cwd": cwd});
+            std::fs::write(folder.join(name), format!("{header}\n")).unwrap();
+        };
+        // The worker's folder isn't there any more, only what pi kept of it.
+        let gone = home.join("app.workers/fix-login");
+        write(&default_folder(&agent, &source), "own.jsonl", &source);
+        write(&default_folder(&agent, &gone), "gone.jsonl", &gone);
+        // Another project whose folder's name starts the same.
+        let other = home.join("app.workers-old");
+        write(&default_folder(&agent, &other), "other.jsonl", &other);
+        let found = |env: &crate::launch::Env| {
+            let mut found: Vec<PathBuf> = checkout_files(&source, env, home, false)
+                .into_iter()
+                .map(|(_, cwd)| cwd)
+                .collect();
+            found.sort();
+            found
+        };
+        assert_eq!(found(&env), [source.clone(), gone.clone()]);
+        // One folder for every workspace: told apart by their working folders.
+        let shared = home.join("shared");
+        for (name, cwd) in [("a.jsonl", &source), ("b.jsonl", &gone), ("c.jsonl", &other)] {
+            write(&shared, name, cwd);
+        }
+        let mut env = env;
+        env.insert("PI_CODING_AGENT_SESSION_DIR".into(), shared.display().to_string());
+        assert_eq!(found(&env), [source.clone(), gone.clone()]);
     }
 
     #[test]

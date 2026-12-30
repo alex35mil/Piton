@@ -222,11 +222,181 @@ export function sessionFacts(session: SessionChannel): Promise<Omit<Facts, "revi
     return cached
 }
 
-let gatesOverride: Gates | undefined
+/** What the session's sandbox closes (`launch::sandbox::Limits` in the CLI), as the policy it started with says. */
+export interface SandboxLimits {
+    /** Open only when the session may connect anywhere: one closed port or host closes the whole. */
+    network: "open" | "closed"
+    /** Listening on TCP. */
+    listening: "open" | "closed"
+    closed_to_reading: { kind: "subpath" | "literal" | "prefix"; path: string }[]
+}
 
-/** Replaces the session's gates with a test's; `undefined` restores the session's own. */
-export function setSessionGates(gates: Gates | undefined): void {
-    gatesOverride = gates
+type SandboxLimitsLine = ({ type: "sandboxed" } & SandboxLimits) | { type: "not_sandboxed" } | { type: "ended" }
+
+/** Asks the daemon what the session's sandbox closes; undefined for a host session, which has none. */
+export function sandboxLimits(session: SessionChannel, signal?: AbortSignal): Promise<SandboxLimits | undefined> {
+    return send<SandboxLimitsLine, SandboxLimits | undefined>(
+        session,
+        { type: "sandbox_limits" },
+        (line) => {
+            switch (line.type) {
+                case "sandboxed": {
+                    const { type: _, ...limits } = line
+                    return { done: limits }
+                }
+                case "not_sandboxed":
+                    return { done: undefined }
+                case "ended":
+                    throw new Error("the session ended")
+            }
+        },
+        signal,
+    )
+}
+
+/** How far getting the browser is (`agent/browser.rs` in the CLI). */
+export type BrowserProgress =
+    | { kind: "looking" }
+    | { kind: "downloading"; received: number; total: number }
+    | { kind: "unpacking" }
+
+/** The session's running browser: DevTools' messages, as text. It ends with the connection. */
+export interface BrowserConnection {
+    version: string
+    /** The proxy its pages go through, when the session's network is filtered. */
+    proxy?: { server: string; username: string; password: string }
+    send(message: string): void
+    /** Takes each message from now on; those that came before are handed over first. */
+    listen(onMessage: (message: string) => void): void
+    close(): void
+    /** Why it ended, once it has; undefined after `close`. */
+    ended: Promise<string | undefined>
+}
+
+type BrowserLine =
+    | { type: "browser_looking" }
+    | { type: "browser_downloading"; received: number; total: number }
+    | { type: "browser_unpacking" }
+    | { type: "browser_ready"; version: string; proxy?: BrowserConnection["proxy"] }
+    | { type: "browser_failed"; message: string }
+    | { type: "browser_ended"; message: string }
+    | RefusedLine
+
+/**
+ * Has the daemon start the session's browser, downloading it first when it isn't there, and stays connected to it. Aborting
+ * `signal` before it runs stops waiting; a download goes on without this.
+ */
+export function openBrowser(
+    session: SessionChannel,
+    onProgress: (progress: BrowserProgress) => void,
+    signal?: AbortSignal,
+): Promise<BrowserConnection> {
+    return new Promise((resolve, reject) => {
+        const sock = net.connect(session.socket)
+        let ready = false
+        let end!: (why: string | undefined) => void
+        const ended = new Promise<string | undefined>((resolve) => (end = resolve))
+        const waiting: string[] = []
+        let onMessage: (message: string) => void = (message) => void waiting.push(message)
+        const over = (why: string | undefined) => {
+            signal?.removeEventListener("abort", abort)
+            sock.destroy()
+            end(why)
+            // Nothing once it was ready.
+            reject(new Error(why ?? "the browser was closed"))
+        }
+        const abort = () => {
+            reject(signal?.reason ?? new Error("aborted"))
+            over(undefined)
+        }
+        if (signal?.aborted) return abort()
+        signal?.addEventListener("abort", abort, { once: true })
+        const start = ({ version, proxy }: Extract<BrowserLine, { type: "browser_ready" }>) => {
+            ready = true
+            // From here on it's closed, not aborted: one call's end isn't the browser's.
+            signal?.removeEventListener("abort", abort)
+            resolve({
+                version,
+                ...(proxy ? { proxy } : {}),
+                send: (message) => void sock.write(`${message}\n`),
+                listen(listener) {
+                    onMessage = listener
+                    for (const message of waiting.splice(0)) listener(message)
+                },
+                close: () => over(undefined),
+                ended,
+            })
+        }
+        const handle = (text: string) => {
+            // DevTools' own messages start with an id or a method, never with a type.
+            if (ready && !text.startsWith('{"type":"browser_ended"')) return onMessage(text)
+            let line: BrowserLine
+            try {
+                line = JSON.parse(text) as BrowserLine
+            } catch {
+                return over("piton's daemon sent an unreadable answer")
+            }
+            switch (line.type) {
+                case "browser_looking":
+                    return onProgress({ kind: "looking" })
+                case "browser_downloading":
+                    return onProgress({ kind: "downloading", received: line.received, total: line.total })
+                case "browser_unpacking":
+                    return onProgress({ kind: "unpacking" })
+                case "browser_ready":
+                    return start(line)
+                case "browser_failed":
+                case "browser_ended":
+                    return over(line.message)
+                case "refused":
+                    reject(new Refused(line.why, line.message))
+                    return over(line.message)
+            }
+        }
+        // A message can be megabytes (a picture): its pieces are joined once, when it's whole.
+        let pieces: string[] = []
+        sock.setEncoding("utf-8")
+        sock.on("data", (chunk: string) => {
+            const lines = chunk.split("\n")
+            pieces.push(lines[0]!)
+            for (const next of lines.slice(1)) {
+                const text = pieces.join("")
+                pieces = [next]
+                if (text) handle(text)
+            }
+        })
+        sock.on("error", (error) => over(`can't reach piton's daemon at ${session.socket}: ${error.message}`))
+        sock.on("close", () => over("piton's daemon closed the connection"))
+        sock.write(`${JSON.stringify({ token: session.token, request: { type: "browser_open" } })}\n`)
+    })
+}
+
+/** The gates a session's workflow follows, and whose they are. */
+export interface GateFacts {
+    gates: Gates
+    /** The Epic or parent Task whose chat the session is: the gates are that parent's own. Absent in any other session. */
+    parent?: TrackerItemId
+}
+
+let gatesOverride: GateFacts | undefined
+
+/** Replaces the session's gates (in `parent`'s chat, when given) with a test's; `undefined` restores the session's own. */
+export function setSessionGates(gates: Gates | undefined, parent?: TrackerItemId): void {
+    gatesOverride = gates && { gates, ...(parent === undefined ? {} : { parent }) }
+}
+
+/** The gates in a session's facts, with the parent whose chat it is, when it's one. */
+export function gateFactsOf({ gates, owner }: Pick<Facts, "gates" | "owner">): GateFacts {
+    const agent = chatAgentOf(owner)
+    if (agent === undefined) return { gates }
+    switch (agent.kind) {
+        case "parent":
+            return { gates, parent: agent.item.id }
+        case "app":
+        case "project":
+        case "thread":
+            return { gates }
+    }
 }
 
 /**
@@ -234,13 +404,18 @@ export function setSessionGates(gates: Gates | undefined): void {
  * answer in a session, today's behavior outside one. Rejects when the daemon can't be asked.
  */
 export async function sessionGates(env: NodeJS.ProcessEnv = process.env): Promise<Gates> {
+    return (await gateFacts(env)).gates
+}
+
+/** The session's gates as `sessionGates` reads them, with the parent they belong to. */
+export async function gateFacts(env: NodeJS.ProcessEnv = process.env): Promise<GateFacts> {
     if (gatesOverride) return gatesOverride
     const current = channel(env)
     switch (current.kind) {
         case "noSession":
-            return DEFAULT_GATES
+            return { gates: DEFAULT_GATES }
         case "session":
-            return (await facts(current)).gates
+            return gateFactsOf(await facts(current))
     }
 }
 
@@ -268,22 +443,20 @@ export interface UserRequest {
     context?: string
 }
 
-type UserRequestLine = { type: "noted" } | { type: "ended" }
+/** The daemon's answer to what the user hears when the run ends. */
+type NotedLine = { type: "noted" } | { type: "ended" }
+
+function noted(line: NotedLine): { done: undefined } {
+    switch (line.type) {
+        case "noted":
+            return { done: undefined }
+        case "ended":
+            throw new Error("the session ended")
+    }
+}
 
 function userRequest(session: SessionChannel, op: { kind: string }, signal?: AbortSignal): Promise<void> {
-    return send<UserRequestLine, void>(
-        session,
-        { type: "user_request", op },
-        (line) => {
-            switch (line.type) {
-                case "noted":
-                    return { done: undefined }
-                case "ended":
-                    throw new Error("the session ended")
-            }
-        },
-        signal,
-    )
+    return send<NotedLine, void>(session, { type: "user_request", op }, noted, signal)
 }
 
 /** The user hears `request` when the run ends; it replaces an earlier one. Nothing is asked and nothing waits. */
@@ -294,6 +467,17 @@ export function openUserRequest(session: SessionChannel, request: UserRequest, s
 /** The run goes on: it no longer needs the user. */
 export function withdrawUserRequest(session: SessionChannel, signal?: AbortSignal): Promise<void> {
     return userRequest(session, { kind: "withdraw" }, signal)
+}
+
+/** Something the user should hear when the run ends, that needs nothing from them (`cli/src/session/user_news.rs`). */
+export interface UserNews {
+    headline: string
+    context?: string
+}
+
+/** The user hears `news` when the run ends; it replaces earlier news. */
+export function tellUser(session: SessionChannel, news: UserNews, signal?: AbortSignal): Promise<void> {
+    return send<NotedLine, void>(session, { type: "user_news", news }, noted, signal)
 }
 
 /** What became of a request to stop a process. */
@@ -314,6 +498,197 @@ export function stopProcess(session: SessionChannel, pid: number, signal?: Abort
                 case "process_stopped":
                     return { done: { kind: "stopped", stopped: line.stopped } }
                 case "process_stop_refused":
+                    return { done: { kind: "refused", message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
+/** A step of an app run (`cli/src/app_runs/state.rs`). */
+export type AppRunStep = "prepare" | "seed" | "start" | "reload" | "reset"
+
+/** Where an app run is. */
+export type AppRunState =
+    | { kind: "preparing" | "seeding" | "starting" | "ready" | "reloading" | "resetting" | "stopping" | "stopped" }
+    | { kind: "failed"; step: AppRunStep; reason: string }
+
+/** One of the session's app runs. */
+export interface AppRun {
+    name: string
+    state: AppRunState
+    host: boolean
+    address?: string
+    /** What last became of changed code, for an app Piton keeps up to date. */
+    update?: AppUpdate
+}
+
+/** What became of an app's changed code (`cli/src/xcode_app/`). */
+export type AppUpdate =
+    /** Hot reloaded: these views show it. */
+    | { kind: "reloaded"; views: string[] }
+    /** Built and opened again. */
+    | { kind: "relaunched"; because: string }
+    | { kind: "unchanged" }
+    /** It couldn't be built: the app runs on as it was. */
+    | { kind: "kept"; because: string }
+
+/** What starts an app and brings changed code into it. */
+export type AppLaunch =
+    | { kind: "command"; start: string; reload: string | null }
+    /** A Mac app Piton builds and keeps up to date. */
+    | { kind: "xcode"; project: string; scheme: string; configuration: string }
+
+/** A run the project describes in `[app_runs.<name>]`. */
+export interface AppRunDescription {
+    name: string
+    prepare: string | null
+    seed: string | null
+    launch: AppLaunch
+    reset: string | null
+    stop: string | null
+    needs_host: boolean
+    once_per: "checkout" | "mac"
+}
+
+/** What the agent asks of its session's app runs (`cli/src/agent/app_runs.rs`). */
+export type AppRunOp =
+    | { kind: "list" }
+    | { kind: "start"; name: string; seed?: string; on_host?: boolean; replace?: boolean }
+    | { kind: "logs"; name: string; lines?: number }
+    | { kind: "reload" | "reset" | "stop"; name: string }
+
+export type AppRunOutcome =
+    | { kind: "list"; described: AppRunDescription[]; runs: AppRun[] }
+    /**
+     * The run after what was asked. `output`: the last lines of one that's over. `reloaded`: what became of the changed
+     * code, when Piton reloaded it.
+     */
+    | { kind: "run"; run: AppRun; output?: string; reloaded?: AppUpdate }
+    | { kind: "logs"; text: string }
+    | { kind: "refused"; message: string }
+    /** The user denied it, or nobody answered. */
+    | { kind: "notDone"; reason: string }
+
+/**
+ * Asks the daemon something about this session's app runs. A start, a reset, and a reload answer once the app is ready or
+ * the run ended; aborting stops the wait, never a run that began.
+ */
+export function appRun(session: SessionChannel, op: AppRunOp, signal?: AbortSignal): Promise<AppRunOutcome> {
+    return send<
+        | { type: "app_runs"; described: AppRunDescription[]; runs: AppRun[] }
+        | { type: "app_run"; run: AppRun; output?: string; reloaded?: AppUpdate }
+        | { type: "app_run_logs"; text: string }
+        | { type: "app_run_refused"; message: string }
+        | { type: "not_done"; reason: string },
+        AppRunOutcome
+    >(
+        session,
+        { type: "app_run", op },
+        (line) => {
+            switch (line.type) {
+                case "app_runs":
+                    return { done: { kind: "list", described: line.described, runs: line.runs } }
+                case "app_run":
+                    return { done: { kind: "run", run: line.run, output: line.output, reloaded: line.reloaded } }
+                case "app_run_logs":
+                    return { done: { kind: "logs", text: line.text } }
+                case "app_run_refused":
+                    return { done: { kind: "refused", message: line.message } }
+                case "not_done":
+                    return { done: { kind: "notDone", reason: line.reason } }
+            }
+        },
+        signal,
+    )
+}
+
+/** One variant of what the agent shows the user (`cli/src/previews/mod.rs`): its name, and what it shows. */
+export interface ShownVariant {
+    name: string
+    content: { kind: "page"; html: string }
+}
+
+/** What the agent did about one of the user's comments on a preview, by the comment's number. */
+export interface AddressedComment {
+    comment: number
+    did: string
+}
+
+/** What became of showing a preview: its place, or why the daemon wouldn't keep it. */
+export type ShowPreviewOutcome =
+    | { kind: "shown"; preview: number; revision: number }
+    | { kind: "refused"; message: string }
+
+/** Gives the daemon a preview for the user to open: the next revision of this session's one of that title. */
+export function showPreview(
+    session: SessionChannel,
+    shown: { title: string; variants: ShownVariant[]; addressed: AddressedComment[] },
+    signal?: AbortSignal,
+): Promise<ShowPreviewOutcome> {
+    return send<
+        { type: "preview_shown"; preview: number; revision: number } | { type: "preview_refused"; message: string },
+        ShowPreviewOutcome
+    >(
+        session,
+        { type: "preview_show", ...shown },
+        (line) => {
+            switch (line.type) {
+                case "preview_shown":
+                    return { done: { kind: "shown", preview: line.preview, revision: line.revision } }
+                case "preview_refused":
+                    return { done: { kind: "refused", message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
+/** What the user picked: a variant by its name, or what they want instead, in their words. */
+export type PickedVariant = { variant: string } | { own: string }
+
+/** The comments that came with a choice, and a picture of each one's part, in order. */
+export interface PickComments {
+    text: string
+    images: { type: "image"; data: string; mimeType: string }[]
+}
+
+export type PickVariantOutcome =
+    | { kind: "picked"; choice: PickedVariant; comments?: PickComments }
+    /** The user chose not to say. */
+    | { kind: "skipped" }
+    /** It closed unanswered: its run was cancelled or ended, or the session did. */
+    | { kind: "closed" }
+    /** It wasn't asked, and why. */
+    | { kind: "refused"; message: string }
+
+type PickLine =
+    | { type: "preview_picked"; choice: PickedVariant; comments?: PickComments }
+    | { type: "preview_pick_skipped" }
+    | { type: "preview_pick_closed" }
+    | { type: "preview_pick_refused"; message: string }
+
+/**
+ * Asks the user to pick one of the variants of this session's preview of that title, and waits, however long they take.
+ * `signal` withdraws it: it leaves every client, and this rejects.
+ */
+export function pickVariant(
+    session: SessionChannel,
+    pick: { title: string; question: string },
+    signal?: AbortSignal,
+): Promise<PickVariantOutcome> {
+    return send<PickLine, PickVariantOutcome>(
+        session,
+        { type: "preview_pick", ...pick },
+        (line) => {
+            switch (line.type) {
+                case "preview_picked":
+                    return { done: { kind: "picked", choice: line.choice, comments: line.comments } }
+                case "preview_pick_skipped":
+                    return { done: { kind: "skipped" } }
+                case "preview_pick_closed":
+                    return { done: { kind: "closed" } }
+                case "preview_pick_refused":
                     return { done: { kind: "refused", message: line.message } }
             }
         },
@@ -751,6 +1126,80 @@ export function updateSource(session: SessionChannel, branch: string, signal?: A
     )
 }
 
+// The merge queue (`cli/src/agent/merge_queue.rs`): agents that ship into the same branch take turns.
+
+/** The workflow tool that asks for the turn: the one the notice names once it's offered. */
+export type MergeTurnAskedBy = "submit_task" | "ship_task" | "prepare_integration_merge" | "take_merge_turn"
+
+export interface MergeTurnRequest {
+    /** The workflow entity's directory, absolute. */
+    directory: string
+    /** `<owner>/<repo>` on the forge. */
+    repository: string
+    /** The branch it merges into. */
+    target: string
+    asked_by: MergeTurnAskedBy
+}
+
+/** The turn, or how many are ahead and the agent that has it. */
+export type MergeTurn = { state: "yours" } | { state: "waiting"; ahead: number; first: string }
+
+type MergeTurnLine =
+    | { type: "merge_turn_yours" }
+    | { type: "merge_turn_waiting"; ahead: number; first: string }
+    | { type: "merge_queue_left"; was: boolean }
+    | { type: "merge_turn_failed"; message: string }
+    | { type: "ended" }
+
+/** Asks for the turn to merge: joins the line for the target, or keeps the place it has. */
+export function askMergeTurn(
+    session: SessionChannel,
+    request: MergeTurnRequest,
+    signal?: AbortSignal,
+): Promise<MergeTurn> {
+    return send<MergeTurnLine, MergeTurn>(
+        session,
+        { type: "merge_turn", op: { kind: "ask", ...request } },
+        (line) => {
+            switch (line.type) {
+                case "merge_turn_yours":
+                    return { done: { state: "yours" } }
+                case "merge_turn_waiting":
+                    return { done: { state: "waiting", ahead: line.ahead, first: line.first } }
+                case "merge_queue_left":
+                    throw new Error("piton's daemon answered another request")
+                case "merge_turn_failed":
+                    throw new Error(`the merge queue: ${line.message}`)
+                case "ended":
+                    throw new Error("the session ended")
+            }
+        },
+        signal,
+    )
+}
+
+/** The entity at `directory` merged, or doesn't ship after all: it leaves the line. Whether it was in one. */
+export function leaveMergeQueue(session: SessionChannel, directory: string, signal?: AbortSignal): Promise<boolean> {
+    return send<MergeTurnLine, boolean>(
+        session,
+        { type: "merge_turn", op: { kind: "leave", directory } },
+        (line) => {
+            switch (line.type) {
+                case "merge_queue_left":
+                    return { done: line.was }
+                case "merge_turn_yours":
+                case "merge_turn_waiting":
+                    throw new Error("piton's daemon answered another request")
+                case "merge_turn_failed":
+                    throw new Error(`the merge queue: ${line.message}`)
+                case "ended":
+                    throw new Error("the session ended")
+            }
+        },
+        signal,
+    )
+}
+
 // Sessions a chat's agent starts for the user (`cli/src/agent/session_starts.rs`): the daemon resolves the work and
 // its settings, checks the chat's limit, and asks the user as `[sessions.permissions] start_session` says.
 
@@ -919,12 +1368,42 @@ export interface Kept<T> {
 }
 
 export type Lifecycle = "backlog" | "todo" | "in_progress" | "in_review" | "done" | "canceled"
-export type RelationPhase = "planning" | "execution" | "self_review"
+/** Where a workflow step moves an entity's stage (`StageRequest`): `ready` once its result is reviewed and reported. */
+export type StageTarget =
+    | { stage: "planning" }
+    | { stage: "implementing" }
+    | { stage: "ready" }
+    | { stage: "shipped" }
+    | { stage: "canceled" }
 export type PullState = "open" | "draft" | "merged" | "closed"
+
+/** How a request names a workflow entity. */
+export type EntityRef = { kind: "directory"; directory: string } | { kind: "tracker_item"; item: TrackerItemId }
+
+/** A tracker item that blocks, with how far it is as just read (`relations/blocker.rs`). */
+export interface ItemBlocker {
+    item: TrackerItem
+    /** Its Status; off the board, whether the tracker has it closed. */
+    standing: { kind: "status"; lifecycle: Lifecycle } | { kind: "open" } | { kind: "closed" }
+}
+
+/** What a tool does to an entity's blockers (`BlockerRequest`). */
+export type BlockerChange =
+    /** The tracker's relations as just read: they replace the kept ones with tracker items. */
+    | { kind: "read"; blockers: ItemBlocker[] }
+    | { kind: "add"; blocker: { kind: "tracker_item"; read: ItemBlocker } | { kind: "directory"; directory: string } }
+    | { kind: "remove"; blocker: EntityRef }
+    /** The user said to go on despite the open ones. */
+    | { kind: "waive" }
+
+/** An open blocker as the daemon keeps it: the entity waits for it, or the user waived it. */
+export type BlockerView = (
+    | { kind: "tracker_item"; item: TrackerItem }
+    | { kind: "task"; directory: string; title: string }
+) & { hold: "waits" | "waived" }
 
 export interface TrackerItemView extends TrackerItem {
     status?: Kept<{ kind: "lifecycle"; lifecycle: Lifecycle } | { kind: "unmapped"; name: string }>
-    phase?: Kept<RelationPhase | null>
 }
 
 export interface PullRequestView {
@@ -965,6 +1444,7 @@ export type RelationRefusal =
     | { why: "outside_shared"; directory: string }
     | { why: "workflow_entity_conflict"; directory: string; item: TrackerItemId }
     | { why: "unknown_workflow_entity" }
+    | { why: "blocks_itself" }
     | { why: "unknown_tracker_item"; item: TrackerItemId }
     | { why: "unknown_pull_request"; repository: string; number: number }
     | { why: "unknown_parent"; item: TrackerItemId }
@@ -973,6 +1453,7 @@ export type RelationRefusal =
     | { why: "tracker_item_elsewhere"; item: TrackerItemId }
     | { why: "child_missing"; item: TrackerItemId }
     | { why: "not_a_part_task" }
+    | { why: "finished" }
     | { why: "pull_request_elsewhere"; repository: string; number: number }
     | { why: "stale_state"; revision: number | null }
 
@@ -986,6 +1467,13 @@ export class RelationRefused extends Error {
         this.name = "RelationRefused"
     }
 }
+
+/**
+ * How a tool started an entity in this session: new work, rebuilt from its tracker item and published plan (also by a
+ * child's session, which needs its parent's record), or already recorded and gone on with. The daemon decides by it
+ * whether the session becomes a parent's chat.
+ */
+export type WorkflowEntityStart = "new" | "restored" | "resumed"
 
 /** A started workflow entity's facts and workflow state, as `workflow_entity_started` and `workflow_entity_changed` carry them. */
 export interface WorkflowEntityFacts {
@@ -1002,7 +1490,8 @@ export interface WorkflowEntityFacts {
 
 /** A relation request as it goes on the wire. */
 export type RelationRequest =
-    | ({ type: "workflow_entity_started" | "workflow_entity_changed" } & WorkflowEntityFacts)
+    | ({ type: "workflow_entity_started"; start: WorkflowEntityStart } & Omit<WorkflowEntityFacts, "from">)
+    | ({ type: "workflow_entity_changed" } & WorkflowEntityFacts)
     | { type: "workflow_entity_workflow"; directory: string; revision: number; workflow: WorkflowState }
     | { type: "plan_published"; directory: string; url: string }
     | { type: "children_planned"; parent: TrackerItemId; children: TrackerItem[] }
@@ -1017,21 +1506,18 @@ export type RelationRequest =
           part?: { title: string }
       }
     | { type: "pull_request_forgotten"; directory: string; repository: string; number: number }
-    | { type: "tracker_item_status"; item: TrackerItemId; status: Lifecycle }
-    | { type: "tracker_item_phase"; item: TrackerItemId; phase: RelationPhase | null }
+    | { type: "workflow_entity_stage"; directory: string; to: StageTarget }
     | { type: "pull_request_state"; repository: string; number: number; state: PullState }
-    | {
-          type: "relations"
-          by: { kind: "directory"; directory: string } | { kind: "tracker_item"; item: TrackerItemId }
-      }
+    | { type: "workflow_entity_blockers"; of: EntityRef; change?: BlockerChange }
+    | { type: "relations"; by: EntityRef }
     | { type: "workflow_entities" }
 
 /** What the daemon answers a relation request with. */
 export type RelationLine =
     | { type: "relations"; workflow_entity: WorkflowEntityView }
     | { type: "workflow_entities"; workflow_entities: WorkflowEntitySummary[] }
-    | { type: "tracker_item"; tracker_item: TrackerItemView }
     | { type: "pull_request"; pull_request: PullRequestView }
+    | { type: "blockers"; blockers: BlockerView[] }
     | { type: "refused_relation"; refusal: RelationRefusal; message: string }
     | { type: "failed"; message: string }
     | { type: "ended" }
@@ -1074,7 +1560,7 @@ function relationAnswer<T>(
     line: RelationLine,
     request: RelationRequest,
     pick: (
-        line: Extract<RelationLine, { type: "relations" | "workflow_entities" | "tracker_item" | "pull_request" }>,
+        line: Extract<RelationLine, { type: "relations" | "workflow_entities" | "pull_request" | "blockers" }>,
     ) => T | undefined,
 ): T {
     switch (line.type) {
@@ -1086,8 +1572,8 @@ function relationAnswer<T>(
             throw new Error("the session ended")
         case "relations":
         case "workflow_entities":
-        case "tracker_item":
-        case "pull_request": {
+        case "pull_request":
+        case "blockers": {
             const value = pick(line)
             if (value === undefined) throw new Error(`piton's daemon answered ${request.type} with ${line.type}`)
             return value
@@ -1105,17 +1591,15 @@ export class Relations {
         )
     }
 
-    private async trackerItem(request: RelationRequest): Promise<TrackerItemView> {
-        return relationAnswer(await this.transport(request), request, (line) =>
-            line.type === "tracker_item" ? line.tracker_item : undefined,
-        )
-    }
-
     /** A workflow entity started, or started again, in this session, which takes its item up. */
-    workflowEntityStarted(facts: Omit<WorkflowEntityFacts, "from">): Promise<WorkflowEntityView> {
+    workflowEntityStarted(
+        start: WorkflowEntityStart,
+        facts: Omit<WorkflowEntityFacts, "from">,
+    ): Promise<WorkflowEntityView> {
         return this.workflowEntity({
             ...facts,
             type: "workflow_entity_started",
+            start,
             directory: path.resolve(facts.directory),
         })
     }
@@ -1138,6 +1622,11 @@ export class Relations {
             revision,
             workflow,
         })
+    }
+
+    /** Where a started entity's work stands now. The daemon reads what the branch would ship itself. */
+    workflowEntityStage(directory: string, to: StageTarget): Promise<WorkflowEntityView> {
+        return this.workflowEntity({ type: "workflow_entity_stage", directory: path.resolve(directory), to })
     }
 
     planPublished(directory: string, url: string): Promise<WorkflowEntityView> {
@@ -1167,18 +1656,18 @@ export class Relations {
         })
     }
 
-    trackerItemStatus(item: TrackerItemId, status: Lifecycle): Promise<TrackerItemView> {
-        return this.trackerItem({ type: "tracker_item_status", item, status })
-    }
-
-    trackerItemPhase(item: TrackerItemId, phase: RelationPhase | null): Promise<TrackerItemView> {
-        return this.trackerItem({ type: "tracker_item_phase", item, phase })
-    }
-
     async pullRequestState(repository: string, number: number, state: PullState): Promise<PullRequestView> {
         const request: RelationRequest = { type: "pull_request_state", repository, number, state }
         return relationAnswer(await this.transport(request), request, (line) =>
             line.type === "pull_request" ? line.pull_request : undefined,
+        )
+    }
+
+    /** The open blockers of the entity `of` names, after `change`; none for one that hasn't started. */
+    async blockers(of: EntityRef, change?: BlockerChange): Promise<BlockerView[]> {
+        const request: RelationRequest = { type: "workflow_entity_blockers", of, ...(change ? { change } : {}) }
+        return relationAnswer(await this.transport(request), request, (line) =>
+            line.type === "blockers" ? line.blockers : undefined,
         )
     }
 
@@ -1385,6 +1874,8 @@ export interface AgentEntry {
     kind: "project_chat" | "parent_chat" | "thread" | "session"
     name: string
     item?: TrackerItem
+    /** The name of the worker its session is in. */
+    worker?: string
     state: "working" | "idle" | "stopped"
 }
 
@@ -1463,6 +1954,98 @@ export function replyToMessage(
     signal?: AbortSignal,
 ): Promise<MessageOutcome> {
     return messageRequest(session, { kind: "reply", question, text }, signal)
+}
+
+// Another agent's conversation (`cli/src/agent/agent_conversations.rs`), read by the daemon from pi's files. Times are
+// Unix milliseconds.
+
+export type ConversationRole = "user" | "agent"
+
+/** One message, as `messages::conversation::Spoken`: `omitted` is how many bytes of its end are left out. */
+export interface SpokenMessage {
+    role: ConversationRole
+    at: number
+    text: string
+    omitted?: number
+}
+
+/** A message a search found, with the text around the match. */
+export interface ConversationMatch {
+    role: ConversationRole
+    at: number
+    excerpt: string
+}
+
+/** Why it isn't read (`messages::conversation::ConversationRefusal`). */
+export type ConversationRefusal =
+    | { kind: "other_project"; agent: string }
+    | { kind: "to_self" }
+    | { kind: "no_such_agent"; agent: string }
+    | { kind: "no_words" }
+    | { kind: "unreadable" }
+    | { kind: "failed"; message: string }
+
+type ConversationRefused = { kind: "refused"; refusal: ConversationRefusal; message: string }
+
+/** `messages` are oldest first; `more`: there are older ones. */
+export type ConversationPageOutcome =
+    | { kind: "page"; name: string; messages: SpokenMessage[]; more: boolean }
+    | ConversationRefused
+
+/** `matches` are newest first; `more`: there are older ones. */
+export type ConversationMatchesOutcome =
+    | { kind: "matches"; name: string; matches: ConversationMatch[]; more: boolean }
+    | ConversationRefused
+
+type ConversationRefusedLine = { type: "conversation_refused"; refusal: ConversationRefusal; message: string }
+
+/** A page of `agent`'s conversation: its newest messages, or the ones before `before`. */
+export function readAgentConversation(
+    session: SessionChannel,
+    read: { agent: AgentAddress; before?: number; limit?: number },
+    signal?: AbortSignal,
+): Promise<ConversationPageOutcome> {
+    return send<
+        { type: "conversation_page"; name: string; messages: SpokenMessage[]; more: boolean } | ConversationRefusedLine,
+        ConversationPageOutcome
+    >(
+        session,
+        { type: "agent_conversation", op: { kind: "read", ...read } },
+        (line) => {
+            switch (line.type) {
+                case "conversation_page":
+                    return { done: { kind: "page", name: line.name, messages: line.messages, more: line.more } }
+                case "conversation_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
+        signal,
+    )
+}
+
+/** The newest messages of `agent`'s conversation with every word of `query`. */
+export function searchAgentConversation(
+    session: SessionChannel,
+    search: { agent: AgentAddress; query: string; before?: number },
+    signal?: AbortSignal,
+): Promise<ConversationMatchesOutcome> {
+    return send<
+        | { type: "conversation_matches"; name: string; matches: ConversationMatch[]; more: boolean }
+        | ConversationRefusedLine,
+        ConversationMatchesOutcome
+    >(
+        session,
+        { type: "agent_conversation", op: { kind: "search", ...search } },
+        (line) => {
+            switch (line.type) {
+                case "conversation_matches":
+                    return { done: { kind: "matches", name: line.name, matches: line.matches, more: line.more } }
+                case "conversation_refused":
+                    return { done: { kind: "refused", refusal: line.refusal, message: line.message } }
+            }
+        },
+        signal,
+    )
 }
 
 /** A child's event a chat may subscribe to (`messages::events::Subscribable`); Done, Canceled, and failures always go. */

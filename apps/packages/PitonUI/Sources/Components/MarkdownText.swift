@@ -72,6 +72,18 @@ enum MarkdownEmbed {
     case code(MarkdownCode)
     case diagram(MarkdownDiagram)
 
+    /// The language of what a copy of it gives, empty when its fence has none; nil for text that isn't code.
+    var language: String? {
+        switch self {
+        case .code(let code):
+            switch code.kind {
+            case .code: code.language ?? ""
+            case .text: nil
+            }
+        case .diagram: MarkdownDiagram.language
+        }
+    }
+
     /// What a copy of it gives: the code, or the diagram's source.
     var copy: String {
         switch self {
@@ -79,32 +91,64 @@ enum MarkdownEmbed {
         case .diagram(let diagram): diagram.source
         }
     }
+
+    /// The text it shows: the code; none for a drawing, whose source isn't searched.
+    var text: String? {
+        switch self {
+        case .code(let code): code.code
+        case .diagram: nil
+        }
+    }
 }
 
 /// How a message draws its embedded blocks (code, diagrams): made by the view that shows the message, which knows how to
-/// highlight code and lay out diagrams. Compared by `id` (a closure has no equality) and the diagrams showing their
-/// source, so a text with the same embeds compares equal and a diagram switched to its source rebuilds its block.
+/// highlight code and lay out diagrams. Compared by `id` (a closure has no equality), the diagrams showing their source,
+/// and the long code that's open, so a text with the same embeds compares equal and a block switched rebuilds.
 struct MarkdownEmbeds: Equatable {
+    /// An embedded block as it's built: what draws it, its height, and its height with nothing folded.
+    struct Block {
+        let content: EmbeddedBlock.Content
+        let height: CGFloat
+        let unfolded: CGFloat
+    }
+
     let id: AnyHashable
     /// The diagrams (by source) showing their source instead of the drawing: their block is that tall.
     let sources: Set<String>
-    /// What draws an embedded block, and its height.
-    let make: @MainActor (MarkdownEmbed) -> (content: EmbeddedBlock.Content, height: CGFloat)
+    /// The long code blocks (by code) that are open, in a message whose code folds.
+    let openCode: Set<String>
+    /// Makes a block for a width.
+    let make: @MainActor (MarkdownEmbed, CGFloat) -> Block
 
-    static func == (a: MarkdownEmbeds, b: MarkdownEmbeds) -> Bool { a.id == b.id && a.sources == b.sources }
+    static func == (a: MarkdownEmbeds, b: MarkdownEmbeds) -> Bool {
+        a.id == b.id && a.sources == b.sources && a.openCode == b.openCode
+    }
 
-    /// The sources among `block`'s diagrams (its own, or nested) that show their source: what its piece is built from.
-    func sources(in block: MarkdownBlock) -> Set<String> {
-        guard !sources.isEmpty else { return [] }
+    /// What's switched in `block` (its own, or nested): its diagrams showing their source, and its open code. What its
+    /// piece is built from.
+    func switched(in block: MarkdownBlock) -> Switched {
+        guard !sources.isEmpty || !openCode.isEmpty else { return Switched() }
         switch block {
-        case .diagram(let diagram): return sources.contains(diagram.source) ? [diagram.source] : []
-        case .heading, .paragraph, .rule, .table, .code: return []
-        case .quote(let blocks): return blocks.reduce(into: []) { $0.formUnion(sources(in: $1)) }
-        case .list(let list):
-            return list.items.reduce(into: []) { all, item in
-                for block in item.blocks { all.formUnion(sources(in: block)) }
-            }
+        case .diagram(let diagram):
+            return Switched(sources: sources.contains(diagram.source) ? [diagram.source] : [])
+        case .code(let code): return Switched(openCode: openCode.contains(code.code) ? [code.code] : [])
+        case .heading, .paragraph, .rule, .table: return Switched()
+        case .quote(let blocks): return switched(in: blocks)
+        case .list(let list): return switched(in: list.items.flatMap(\.blocks))
         }
+    }
+
+    private func switched(in blocks: [MarkdownBlock]) -> Switched {
+        blocks.reduce(into: Switched()) { all, block in
+            let own = switched(in: block)
+            all.sources.formUnion(own.sources)
+            all.openCode.formUnion(own.openCode)
+        }
+    }
+
+    struct Switched: Hashable {
+        var sources: Set<String> = []
+        var openCode: Set<String> = []
     }
 }
 
@@ -132,7 +176,7 @@ struct MarkdownText: TextSource {
             // wraps by itself.
             let key = PieceKey(
                 index: index, block: block, previous: previous, last: last,
-                width: Self.sized(block) ? width : nil, sources: embeds.sources(in: block))
+                width: Self.sized(block) ? width : nil, switched: embeds.switched(in: block))
             return TextPiece(key: key) { [style, embeds] in
                 var builder = MarkdownBuilder(style: style, width: width, embeds: embeds, top: index)
                 builder.top(block, after: previous, last: last)
@@ -157,8 +201,7 @@ struct MarkdownText: TextSource {
         let previous: MarkdownBlock?
         let last: Bool
         let width: CGFloat?
-        /// Its diagrams showing their source.
-        let sources: Set<String>
+        let switched: MarkdownEmbeds.Switched
     }
 }
 
@@ -343,21 +386,26 @@ private struct MarkdownBuilder {
                 return true
             })
         embed(
-            content, size: CGSize(width: available, height: source.height),
-            copy: CopiedText.plain(alone, in: NSRange(location: 0, length: alone.length)), context: context,
-            before: before)
+            content, size: CGSize(width: available, height: source.height), unfolded: source.height,
+            copy: CopiedText.plain(alone, in: NSRange(location: 0, length: alone.length)), text: alone.string,
+            context: context, before: before)
     }
 
     /// A block drawn by its own view, as a paragraph of its own: its character takes the view's room, and a copy gives
-    /// `copy` and a newline for it.
+    /// `copy` and a newline for it. `text`: what it shows, when that's text; `unfolded`: its height with all of that
+    /// showing; `code`: the language of `copy` when that's code, empty without one.
     private mutating func embed(
-        _ content: EmbeddedBlock.Content, size: CGSize, copy: String, context: Context, before: CGFloat
+        _ content: EmbeddedBlock.Content, size: CGSize, unfolded: CGFloat, copy: String, text: String?,
+        code: String? = nil, context: Context, before: CGFloat
     ) {
         var attributes = paragraphAttributes(font: style.body, context: context, before: before)
         attributes[.pitonCopy] = copy + "\n"
+        attributes[.pitonCode] = code
         attributes[.pitonParagraph] = ParagraphDecoration(
             bars: context.bars, line: style.line, lineWidth: style.lineWidth, barWidth: style.barWidth)
-        output.append(EmbeddedBlock(slot: slot(), content: content, size: size).character(attributes))
+        output.append(
+            EmbeddedBlock(slot: slot(), content: content, size: size, unfolded: unfolded, text: text)
+                .character(attributes))
         var newline = paragraphAttributes(font: style.body, context: context, before: before)
         newline[.pitonCopy] = ""
         output.append(NSAttributedString(string: "\n", attributes: newline))
@@ -443,10 +491,10 @@ private struct MarkdownBuilder {
     /// Code or a diagram, drawn by its own view as wide as the message's room.
     private mutating func embed(_ item: MarkdownEmbed, context: Context, before: CGFloat) {
         let available = max(width - context.indent, 1)
-        let block = embeds.make(item)
+        let block = embeds.make(item, available)
         embed(
-            block.content, size: CGSize(width: available, height: block.height), copy: item.copy, context: context,
-            before: before)
+            block.content, size: CGSize(width: available, height: block.height), unfolded: block.unfolded,
+            copy: item.copy, text: item.text, code: item.language, context: context, before: before)
     }
 
     private mutating func paragraph(
@@ -490,6 +538,11 @@ private struct MarkdownBuilder {
         let room = style.codeRoom
         let mark = InlineCodeMark(fill: style.codeFill, radius: style.codeRadius, room: room, font: code)
         for run in text.runs {
+            if let found = run[MarkdownReferenceAttribute.self] {
+                Self.append(
+                    ReferenceText.run(found, font: font, theme: style.theme, room: room), to: result, room: room)
+                continue
+            }
             var string = String(text[run.range].characters)
             let intent = run.inlinePresentationIntent ?? []
             if intent.contains(.lineBreak) { string = "\u{2028}" }
@@ -505,15 +558,20 @@ private struct MarkdownBuilder {
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let link = run.link { attributes[.link] = link }
             attributes[.font] = runFont
-            let start = result.length
-            result.append(NSAttributedString(string: string, attributes: attributes))
-            if intent.contains(.code), result.length > start {
-                // Room after it: its last character's kern. Room before it: the character before's.
-                result.addAttribute(.kern, value: room * 2, toCharacterAt: result.length - 1)
-                if start > 0 { result.addAttribute(.kern, value: room * 2, toCharacterAt: start - 1) }
-            }
+            let piece = NSAttributedString(string: string, attributes: attributes)
+            if intent.contains(.code) { Self.append(piece, to: result, room: room) } else { result.append(piece) }
         }
         return result
+    }
+
+    /// Appends `piece`, which has a fill behind it, with room on its sides: after it, its last character's kern; before it,
+    /// the character before's.
+    private static func append(_ piece: NSAttributedString, to result: NSMutableAttributedString, room: CGFloat) {
+        let start = result.length
+        result.append(piece)
+        guard result.length > start else { return }
+        result.addAttribute(.kern, value: room * 2, toCharacterAt: result.length - 1)
+        if start > 0 { result.addAttribute(.kern, value: room * 2, toCharacterAt: start - 1) }
     }
 
     /// `font` in a bold weight (semibold unless `heavy`). A weight trait on a descriptor resolves only for the system

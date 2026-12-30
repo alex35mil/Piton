@@ -6,29 +6,38 @@
 //! - [`tracker_item`]: a tracker item's stable ID and its facts as last seen.
 //! - [`workflow_entity`]: Epics, Tasks, and parent Tasks: planned or started, their branch contracts, their pull
 //!   requests.
-//! - [`state`]: last-known Status, Phase, PR state, and checks, with their source and time, and when a new value
+//! - [`state`]: last-known Status, PR state, and checks, with their source and time, and when a new value
 //!   replaces what's kept.
+//! - [`stage`]: where a started entity's work stands, what the user sees of it, and the Status worked out from it.
+//! - [`publication`]: what that Status still owes the tracker.
+//! - [`blocker`]: what has to finish before a started entity's work goes on.
 //! - [`refusal`]: why a request was refused.
 //! - [`work`]: what the daemon's readers take from them: a work item's base, its plan, pull requests, and children,
 //!   the items a session took up, the parents.
 
+pub mod blocker;
+pub mod publication;
 mod refusal;
+pub mod stage;
 mod state;
 mod tracker_item;
 mod work;
 pub mod workflow_entity;
 
-#[cfg(test)]
-pub use self::state::INTENT_HOLDS_MS;
 pub use self::{
+    publication::{CHECKED_AFTER_MS, Finish, Publication, Seen},
     refusal::{RelationError, RelationRefusal},
-    state::{Change, ItemRead, Keeping, Kept, KeptItem, Lifecycle, Phase, PhaseRead, Source, TrackerItemStatus, keep},
+    stage::{SessionWork, ShownStage},
+    state::{Change, INTENT_HOLDS_MS, ItemRead, Keeping, Kept, KeptItem, Lifecycle, Source, TrackerItemStatus, keep},
     tracker_item::{TrackerItem, TrackerItemId, TrackerItemView},
-    work::{ChildRecord, ParentKind, ParentRecord, RecordedPullRequest, SessionTrackerItem, WorkBase, WorkRecord},
+    work::{
+        ChildRecord, LinkedRecord, LocalWork, ParentKind, ParentRecord, RecordedPullRequest, SessionTrackerItem,
+        WorkBase, WorkRecord,
+    },
     workflow_entity::{
         ChildView, FoundPart, OwnerView, ParentView, Part, PartsRead, PullRequestFacts, PullRequestView, Repository,
         WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef, WorkflowEntityShape,
-        WorkflowEntityState, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        WorkflowEntityStart, WorkflowEntityState, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
     },
 };
 

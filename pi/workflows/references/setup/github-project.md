@@ -44,8 +44,7 @@ Presentation is a setup-only input to preview and apply, never runtime configura
             { "kind": "field", "name": "Linked pull requests" },
             { "kind": "field", "name": "Sub-issues progress" },
             { "kind": "field", "name": "Labels" },
-            { "kind": "workflow", "field": "priority" },
-            { "kind": "workflow", "field": "phase" }
+            { "kind": "workflow", "field": "priority" }
         ]
     }
 }
@@ -75,7 +74,7 @@ Presentation is a setup-only input to preview and apply, never runtime configura
   - missing, extra, or duplicate fields fail validation;
   - GitHub supports visibility, not a controllable card-field order, so setup promises no Board field order.
 - **Table views** keep ordered-field matching.
-- **Semantic references:** list configured Status, Priority, and Phase as `{ "kind": "workflow", "field": "status" | "priority" | "phase" }`, never by literal field name, so custom-named metadata resolves to the right field. Other fields use `{ "kind": "field", "name": "..." }`. A missing or ambiguous field blocks; it's never dropped silently.
+- **Semantic references:** list configured Status and Priority as `{ "kind": "workflow", "field": "status" | "priority" }`, never by literal field name, so custom-named metadata resolves to the right field. Other fields use `{ "kind": "field", "name": "..." }`. A missing or ambiguous field blocks; it's never dropped silently.
 - **Labels:** Kind and other label groups are repository labels, managed by the label setup tools ([label groups](../setup.md#label-groups)), not by Project setup.
 - **Sorting:** a fresh Board's Priority sort needs the configured Priority field exposed on the Project, even when it isn't visible. Hiding it doesn't replace attaching issue-scoped Priority.
 

@@ -14,7 +14,7 @@ use super::{Daemon, route::RouteError};
 use crate::{
     chat::{ChatId, ChatScope},
     notifications::{
-        LocalNotification, Message, Notification, PushDelivery, Trigger,
+        LocalNotification, Message, Notification, PushDelivery, Telling, Trigger,
         held::{Held, HeldId},
         presence::Presence,
         relay::{self, Address, Answer, Push},
@@ -177,11 +177,15 @@ impl Daemon {
         });
     }
 
-    /// Tells the user's devices what happened in session `key`: at once, or when the user seems to be at it, once it's
-    /// clear they weren't or left a question unanswered.
+    /// Tells the user what happened in session `key`, as its [`Telling`] says: at once, or when the user seems to be at
+    /// it, once it's clear they weren't or left a question unanswered.
     pub(super) fn notify(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
-        if event.message().is_none() {
-            return;
+        let telling = event.telling();
+        match telling {
+            Telling::Push(_) => {}
+            // Work an agent drives in any other session is its business: its parent's chat hears of it.
+            Telling::Unread if self.runs_parent_chat(key) => {}
+            Telling::Unread | Telling::Nothing => return,
         }
         let id = {
             let mut notifier = lock(&self.notifier);
@@ -189,7 +193,11 @@ impl Daemon {
             match notifier.presence.at(key, now) {
                 true => Some(notifier.held.hold(key, event.clone(), now)),
                 false => {
-                    notifier.held.forget_news(key);
+                    match telling {
+                        Telling::Push(_) => notifier.held.forget_news(key),
+                        // What a push still has to tell stays held.
+                        Telling::Unread | Telling::Nothing => notifier.held.forget_unread(key),
+                    }
                     None
                 }
             }
@@ -216,10 +224,19 @@ impl Daemon {
         });
     }
 
-    /// Marks session `key` unread, and tells the user: their devices by push when that's on, else the open Mac apps, which
-    /// show it themselves.
+    /// Marks session `key` unread, and unless that's all, tells the user: their devices by push when that's on, else the
+    /// open Mac apps, which show it themselves.
     fn tell(self: &Arc<Self>, key: SessionKey, event: &Trigger) {
-        let Some(message) = event.message() else { return };
+        let message = match event.telling() {
+            Telling::Push(message) => message,
+            Telling::Unread => {
+                if let Err(e) = self.keep_unread(key) {
+                    crate::log!("session {key}: can't mark it unread: {e}");
+                }
+                return;
+            }
+            Telling::Nothing => return,
+        };
         let at = match lock(&self.state).put_unread(key, session::now_ms()) {
             Ok(at) => at,
             Err(e) => {
@@ -245,6 +262,7 @@ impl Daemon {
                 | Trigger::StartFailed { .. }
                 | Trigger::Exited
                 | Trigger::DeleteFailed { .. }
+                | Trigger::ClearFailed { .. }
                 | Trigger::ProcessLeft { .. } => {
                     asked.remove(&key);
                 }
@@ -333,14 +351,27 @@ impl Daemon {
         }
         // They were there: what's held for them isn't told later.
         lock(&self.notifier).held.forget_all(key);
-        let state = lock(&self.state);
-        // One that's unread keeps its time: a notification on its way is known by it.
-        if state.unread_at(key)?.is_none() {
-            state.put_unread(key, session::now_ms())?;
+        self.keep_unread(key)?;
+        Ok(())
+    }
+
+    /// Session `key` is unread, and no device is notified. One that's unread already keeps its time: a notification on its
+    /// way is known by it.
+    fn keep_unread(&self, key: SessionKey) -> Result<(), StateError> {
+        {
+            let state = lock(&self.state);
+            if state.unread_at(key)?.is_none() {
+                state.put_unread(key, session::now_ms())?;
+            }
         }
-        drop(state);
         let _ = self.list_changed.send(());
         Ok(())
+    }
+
+    /// Whether session `key` runs an Epic's or a parent Task's chat.
+    fn runs_parent_chat(&self, key: SessionKey) -> bool {
+        self.recipient_of(key)
+            .is_some_and(|recipient| self.is_parent_chat(recipient))
     }
 
     /// Session `key` isn't unread any more: its notification goes from every device but `device`.

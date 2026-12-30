@@ -35,6 +35,13 @@ private func layout(
     #expect(right == ConversationLayout(leading: 220, width: 860, panel: .docked, area: 1080))
 }
 
+@Test func besideTheReviewPanelTheColumnIsAtTheDetailsEdge() throws {
+    let split = try #require(PreviewPanelSplit(in: 1496, own: 860, most: 860, chosen: nil))
+    #expect(
+        ConversationLayout(beside: split, leading: 4)
+            == ConversationLayout(leading: 4, width: 860, panel: .hidden, area: 864))
+}
+
 @Test func theColumnNarrowsThenThePanelGoes() {
     // 1100 pt detail: room beside the panel is 780, narrower than the column's 860.
     let narrow = layout(window: 1400)

@@ -21,7 +21,11 @@ impl Daemon {
                 Ok(super::Created::TrustNeeded(needed)) => ControlResponse::TrustNeeded { needed },
                 Err(e) => ControlResponse::Error { message: e.to_string() },
             },
-            ControlRequest::Draft { target, text } => match self.new_draft(target, text, super::Caller::Cli) {
+            ControlRequest::Draft { target, text } => match self.new_draft(
+                target,
+                crate::session::message_text::MessageText::read(&text),
+                super::Caller::Cli,
+            ) {
                 Ok(draft) => ControlResponse::Drafted { draft },
                 Err(e) => ControlResponse::Error { message: e.to_string() },
             },
@@ -66,10 +70,12 @@ impl Daemon {
                 Ok(worker) => ControlResponse::Worker { worker },
                 Err(refusal) => ControlResponse::WorkerRefused { refusal },
             },
-            ControlRequest::WorkerList { source } => match self.list_workers(source).await {
-                Ok(workers) => ControlResponse::Workers { workers },
-                Err(refusal) => ControlResponse::WorkerRefused { refusal },
-            },
+            ControlRequest::WorkerList { source } => {
+                match tokio::try_join!(self.list_workers(source.clone()), self.not_cleared(source)) {
+                    Ok((workers, not_removed)) => ControlResponse::Workers { workers, not_removed },
+                    Err(refusal) => ControlResponse::WorkerRefused { refusal },
+                }
+            }
             ControlRequest::WorkerDelete {
                 path,
                 force,

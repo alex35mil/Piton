@@ -45,6 +45,14 @@ struct PitonRow<Trailing: View>: View {
     var highlight: [String.Index]
     var subtitleHighlight: [String.Index]
     var text: RowText = .list
+    /// Where a subtitle too long for the row is cut: a path or an id in its middle; prose (`subtitleCut(_:)`) at its end.
+    private var cut: Text.TruncationMode = .middle
+    /// The symbol's own color (`symbolColor(_:)`); none, the row's.
+    private var symbolColor: Color?
+    /// The title's and the symbol's color for what the row does (`role(_:)`); quiet, the row's own.
+    private var role = Role.quiet
+    /// How many lines the title may take (`titleLines(_:)`).
+    private var titleLines = 1
     @ViewBuilder var trailing: () -> Trailing
     /// Where it sits in a tree (`tree(_:toggle:)`); nil for a flat list.
     private var tree: PickerTreePlace?
@@ -80,6 +88,41 @@ struct PitonRow<Trailing: View>: View {
         self.trailing = trailing
     }
 
+    /// The row, its subtitle cut there when it's too long.
+    func subtitleCut(_ cut: Text.TruncationMode) -> Self {
+        var row = self
+        row.cut = cut
+        return row
+    }
+
+    /// The row, a long title on up to `lines` lines: a message's text, which is read rather than recognized.
+    func titleLines(_ lines: Int) -> Self {
+        var row = self
+        row.titleLines = lines
+        return row
+    }
+
+    /// The row, its symbol always in this color, when there's one: a flag's, which is what tells it apart.
+    func symbolColor(_ color: Color?) -> Self {
+        var row = self
+        row.symbolColor = color
+        return row
+    }
+
+    /// This row colored by what it does: a menu's Delete, in the danger color. A quiet one has the row's own colors.
+    func role(_ role: Role) -> Self {
+        var row = self
+        row.role = role
+        return row
+    }
+
+    private var roleColor: Color? {
+        switch role {
+        case .quiet: nil
+        case .accent, .success, .warning, .danger, .info: role.colors(theme).fg
+        }
+    }
+
     var body: some View {
         let layers = layers
         HStack(spacing: theme.space.m) {
@@ -106,20 +149,20 @@ struct PitonRow<Trailing: View>: View {
             }
             if let symbol {
                 symbolView(symbol)
-                    .foregroundStyle(selected ? theme.accent.fg : theme.secondary)
+                    .foregroundStyle(symbolColor ?? roleColor ?? (selected ? theme.accent.fg : theme.secondary))
                     .frame(width: theme.rowSymbolWidth(text))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(marked(title, highlight))
                     .font(theme.typography.content(text.title))
-                    .foregroundStyle(layers.text ?? theme.text)
-                    .lineLimit(1)
+                    .foregroundStyle(roleColor ?? layers.text ?? theme.text)
+                    .lineLimit(titleLines)
                 if let subtitle {
                     Text(marked(subtitle, subtitleHighlight))
                         .font(theme.typography.data(text.subtitle))
                         .foregroundStyle(theme.secondary)
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                        .truncationMode(cut)
                 }
                 if let description {
                     Text(description)
@@ -154,7 +197,7 @@ struct PitonRow<Trailing: View>: View {
     @ViewBuilder private func symbolView(_ symbol: PitonSymbol) -> some View {
         switch symbol {
         case .system(let name): Image(systemName: name).modifier(RowSymbolSize(text: text))
-        case .robot, .pi, .work: symbol.view(size: theme.typography.points(text.title))
+        case .robot, .pi, .work, .clearFlag, .funnel: symbol.view(size: theme.typography.points(text.title))
         }
     }
 

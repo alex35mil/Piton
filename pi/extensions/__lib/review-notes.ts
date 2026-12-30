@@ -1,6 +1,11 @@
-/** The notes a user leaves on a change's lines in pi.nvim's review, and how the agent reads them. */
+/**
+ * The notes a user leaves on a change's lines in pi.nvim's review, how the agent reads them, and how a tool that calls
+ * `edit` and `write` finds them in a result: it returns control to the model, which answers the notes first.
+ */
 
 import { Type, type Static } from "typebox"
+
+import { compile } from "./schema.js"
 
 export const ReviewNoteSchema = Type.Object({
     path: Type.String(),
@@ -11,6 +16,29 @@ export const ReviewNoteSchema = Type.Object({
     note: Type.String(),
 })
 export type ReviewNote = Static<typeof ReviewNoteSchema>
+
+const FileReviewSchema = Type.Object({
+    kind: Type.Literal("piton-file-review"),
+    outcome: Type.Union([Type.Literal("accepted"), Type.Literal("modified"), Type.Literal("rejected")]),
+    path: Type.String(),
+    notes: Type.Array(ReviewNoteSchema),
+})
+const FileReviewValidator = compile(FileReviewSchema)
+/** The user's review of one edit or write, as its result's `details.review` carries it. */
+export type FileReview = Static<typeof FileReviewSchema>
+export interface FileReviewDetails {
+    review: FileReview
+}
+
+export function isFileReviewDetails(details: unknown): details is FileReviewDetails {
+    return !!details && typeof details === "object" && "review" in details && FileReviewValidator.check(details.review)
+}
+
+/** The review the result of a call of `toolName` carries; only edits and writes are reviewed. */
+export function readReview(toolName: string, details: unknown): FileReview | undefined {
+    if (toolName !== "edit" && toolName !== "write") return undefined
+    return isFileReviewDetails(details) ? details.review : undefined
+}
 
 export function formatReviewNotes(notes?: ReviewNote[]): string {
     if (!notes?.length) return ""

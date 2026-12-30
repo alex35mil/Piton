@@ -157,7 +157,7 @@ export function readPendingEntries(entityDirectory: string): PendingEntry[] {
         )
 }
 
-// Lifecycle, Priority, and Phase always live on the tracker; metadata never caches them.
+// Priority lives on the tracker, and the stage beside this record in piton's daemon; metadata never caches them.
 const baseMetadataProperties = {
     slug: OneLineSchema,
     title: OneLineSchema,
@@ -312,7 +312,7 @@ export function requireDelivery(status: EntityStatus, operation: string): Delive
                     }
                 case "between":
                     throw new Error(
-                        `${operation} needs a part branch, and this Task is between parts: start the next part with start_next_task_part, or set it Done`,
+                        `${operation} needs a part branch, and this Task is between parts: start the next part with start_next_task_part, or finish it with set_stage shipped`,
                     )
             }
         }
@@ -442,18 +442,31 @@ export async function readEntityStatus(entityDirectory: string): Promise<EntityS
     return (await readEntity(entityDirectory)).status
 }
 
+/** The recorded entity a start goes on with, as it was read. */
+type ReadEntity = Pick<Entity, "revision" | "resourceIds">
+
+/** How this session starts an entity: new work, one rebuilt from the tracker, or the recorded one it read. */
+export type EntityStart = { kind: "new" } | { kind: "restored" } | { kind: "resumed"; entity: ReadEntity }
+
+function recordedEntity(start: EntityStart): ReadEntity | undefined {
+    switch (start.kind) {
+        case "new":
+        case "restored":
+            return undefined
+        case "resumed":
+            return start.entity
+    }
+}
+
 /**
- * Records an entity this session starts (or starts again: a restore, a resume) in piton's daemon, which has the
- * session take its item up. A new entity names no revision; one already started names the revision it was read at.
- * A new Task that ships in parts (a restore) records its finished parts' PRs first, since its status lists them.
+ * Records an entity this session starts in piton's daemon, which has the session take its item up; one that starts a
+ * new Epic becomes the Epic's chat. A new or restored entity names no revision; a resumed one names the revision it was
+ * read at. A restored Task that ships in parts records its finished parts' PRs first, since its status lists them.
  */
-export async function startEntity(
-    directory: string,
-    status: EntityStatus,
-    current?: Pick<Entity, "revision" | "resourceIds">,
-): Promise<Entity> {
+export async function startEntity(directory: string, status: EntityStatus, start: EntityStart): Promise<Entity> {
     if (!EntityStatusValidator.check(status)) throw new Error(`cannot record invalid entity: ${directory}`)
     const client = entityRelations(directory)
+    const current = recordedEntity(start)
     const write = decomposeStatus(status, current?.resourceIds ?? [])
     const revision = current?.revision ?? (await orphanRevision(directory, write.owner))
     if (!current && status.entity === "task" && status.parts?.shipped.length) {
@@ -461,7 +474,7 @@ export async function startEntity(
         // finished parts' PRs, then save the full state over that first revision.
         const { parts, ...rest } = status
         const first = startedView(
-            await client.workflowEntityStarted({
+            await client.workflowEntityStarted(start.kind, {
                 directory,
                 ...decomposeStatus({ ...rest, parts: { shipped: [], current: parts.current } }, []),
                 ...(revision !== undefined ? { revision } : {}),
@@ -471,7 +484,7 @@ export async function startEntity(
         await recordShippedParts(directory, status)
         return readBack(directory, await client.workflowEntityWorkflow(directory, first.revision, write.workflow))
     }
-    const view = await client.workflowEntityStarted({
+    const view = await client.workflowEntityStarted(start.kind, {
         directory,
         ...write,
         ...(revision !== undefined ? { revision } : {}),

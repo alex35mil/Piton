@@ -433,6 +433,10 @@ pub enum Request {
     /// The session's facts (`facts.rs`): asked by anyone in the session, never approval-gated. A struct variant, so an
     /// unknown field is refused as for every other request.
     Facts {},
+    /// What the session's sandbox closes (`sandbox_limits.rs`).
+    SandboxLimits {},
+    /// Start the session's browser for web pages and pass DevTools' messages on this connection (`browser.rs`).
+    BrowserOpen {},
     /// Write a protected file, after the user approves the diff (`write.rs`).
     Write { path: std::path::PathBuf, content: String },
     /// Delete a protected file or symlink, after the user approves (`write.rs`).
@@ -492,9 +496,10 @@ pub enum Request {
     },
     /// A form the agent or other code in pi's process asks the user to fill in (`form.rs`).
     Form(super::form::FormRequest),
-    /// A workflow entity started in this session (`relations.rs`): the session takes its item up.
+    /// A workflow entity started in this session (`relations.rs`): the session takes its item up, and `start` says how.
     /// It carries the entity's workflow state, and the revision read when the entity is already started.
     WorkflowEntityStarted {
+        start: crate::relations::WorkflowEntityStart,
         directory: std::path::PathBuf,
         owner: crate::relations::WorkflowEntityOwner,
         shape: crate::relations::WorkflowEntityShape,
@@ -548,21 +553,22 @@ pub enum Request {
         repository: crate::relations::Repository,
         number: u64,
     },
-    /// A workflow tool set an item's lifecycle.
-    TrackerItemStatus {
-        item: crate::relations::TrackerItemId,
-        status: crate::relations::Lifecycle,
-    },
-    /// A workflow tool set an item's Phase, or cleared it (`null`).
-    TrackerItemPhase {
-        item: crate::relations::TrackerItemId,
-        phase: Option<crate::relations::Phase>,
+    /// Where an entity's work stands now, as a workflow tool's step moved it.
+    WorkflowEntityStage {
+        directory: std::path::PathBuf,
+        to: super::relations::StageRequest,
     },
     /// A workflow tool set a pull request's state: opened, merged, closed.
     PullRequestState {
         repository: crate::relations::Repository,
         number: u64,
         state: crate::session::context::PullState,
+    },
+    /// What blocks an entity: a workflow tool's change, or only a read.
+    WorkflowEntityBlockers {
+        of: super::relations::ByRequest,
+        #[serde(default)]
+        change: Option<super::relations::BlockerRequest>,
     },
     /// An entity and its relations, by its directory or its item.
     Relations { by: super::relations::ByRequest },
@@ -582,17 +588,33 @@ pub enum Request {
     SessionRetry(super::failed_starts::SessionRetry),
     /// The agent sends a message to its parent or a child, or answers a question it got (`messages.rs`).
     MessageSend(super::messages::MessageSend),
+    /// The agent reads or searches another agent's conversation (`agent_conversations.rs`).
+    AgentConversation {
+        op: super::agent_conversations::AgentConversationOp,
+    },
     /// The run ends needing the user, and why, or doesn't after all (`user_request.rs`).
     #[allow(clippy::enum_variant_names)]
     UserRequest { op: super::user_request::UserRequestOp },
+    /// The user should hear something when the run ends, though nothing is needed from them (`user_news.rs`).
+    UserNews { news: crate::session::user_news::UserNews },
+    /// The workflow asks for its turn to merge into a branch, or leaves the line (`merge_queue.rs`).
+    MergeTurn { op: super::merge_queue::MergeTurnOp },
     /// The agent stops a process one of its commands left running (`processes.rs`).
     ProcessStop { pid: i32 },
+    /// The agent shows the user a preview, for them to open (`previews.rs`).
+    PreviewShow(crate::previews::Shown),
+    /// The agent needs the user to pick one of a preview's variants (`preview_picks.rs`).
+    PreviewPick(super::preview_picks::PreviewPick),
+    /// The session's app runs: what the project describes, a start, its output, and what's done to one (`app_runs.rs`).
+    AppRun { op: super::app_runs::AppRunOp },
 }
 
 impl Request {
     pub fn kind(&self) -> &'static str {
         match self {
             Request::Facts {} => "facts",
+            Request::SandboxLimits {} => "sandbox_limits",
+            Request::BrowserOpen {} => "browser_open",
             Request::Write { .. } => "write",
             Request::Delete { .. } => "delete",
             Request::Rename { .. } => "rename",
@@ -616,9 +638,9 @@ impl Request {
             Request::ChildrenPlanned { .. } => "children_planned",
             Request::PullRequestRecorded { .. } => "pull_request_recorded",
             Request::PullRequestForgotten { .. } => "pull_request_forgotten",
-            Request::TrackerItemStatus { .. } => "tracker_item_status",
-            Request::TrackerItemPhase { .. } => "tracker_item_phase",
+            Request::WorkflowEntityStage { .. } => "workflow_entity_stage",
             Request::PullRequestState { .. } => "pull_request_state",
+            Request::WorkflowEntityBlockers { .. } => "workflow_entity_blockers",
             Request::Relations { .. } => "relations",
             Request::WorkflowEntities {} => "workflow_entities",
             Request::Queue { .. } => "queue",
@@ -627,15 +649,21 @@ impl Request {
             Request::SessionStartPermission(_) => "session_start_permission",
             Request::SessionRetry(_) => "session_retry",
             Request::MessageSend(_) => "message_send",
+            Request::AgentConversation { .. } => "agent_conversation",
             Request::UserRequest { .. } => "user_request",
+            Request::UserNews { .. } => "user_news",
+            Request::MergeTurn { .. } => "merge_turn",
             Request::ProcessStop { .. } => "process_stop",
+            Request::PreviewShow(_) => "preview_show",
+            Request::PreviewPick(_) => "preview_pick",
+            Request::AppRun { .. } => "app_run",
         }
     }
 
     /// Whether it asks the user, and the answers it offers, read from its answer type.
     pub fn asks(&self) -> Asks {
         match self {
-            Request::Facts {} => Asks::Never,
+            Request::Facts {} | Request::SandboxLimits {} | Request::BrowserOpen {} => Asks::Never,
             // A change to a protected file changes what later sessions may do: once (a write's diff as shown or the user's
             // version), or deny.
             Request::Write { .. } => Asks::Always(super::write::WriteAnswer::OFFERED),
@@ -664,7 +692,7 @@ impl Request {
             Request::Lifts {} => Asks::Never,
             Request::Changed { .. } | Request::McpServers { .. } => Asks::Never,
             // Its answers are the asker's own: it approves nothing.
-            Request::Form(_) => Asks::Form,
+            Request::Form(_) | Request::PreviewPick(_) => Asks::Form,
             // The workflow tools report what they did; the tracker and forge stay the truth.
             Request::WorkflowEntityStarted { .. }
             | Request::WorkflowEntityChanged { .. }
@@ -673,9 +701,9 @@ impl Request {
             | Request::ChildrenPlanned { .. }
             | Request::PullRequestRecorded { .. }
             | Request::PullRequestForgotten { .. }
-            | Request::TrackerItemStatus { .. }
-            | Request::TrackerItemPhase { .. }
+            | Request::WorkflowEntityStage { .. }
             | Request::PullRequestState { .. }
+            | Request::WorkflowEntityBlockers { .. }
             | Request::Relations { .. }
             | Request::WorkflowEntities {} => Asks::Never,
             Request::Queue { .. } => Asks::Never,
@@ -691,10 +719,22 @@ impl Request {
             Request::SessionRetry(_) => Asks::Never,
             // The daemon decides who receives it; the recipient's own gates and permissions decide what it does.
             Request::MessageSend(_) => Asks::Never,
+            // An agent may read any conversation of its project.
+            Request::AgentConversation { .. } => Asks::Never,
             // The user hears it; it approves nothing.
-            Request::UserRequest { .. } => Asks::Never,
+            Request::UserRequest { .. } | Request::UserNews { .. } => Asks::Never,
+            // It says when to merge; it approves no merge.
+            Request::MergeTurn { .. } => Asks::Never,
             // Only what the session's own commands started.
             Request::ProcessStop { .. } => Asks::Never,
+            // The user opens it, or doesn't.
+            Request::PreviewShow(_) => Asks::Never,
+            // A start on the host the user doesn't always allow, or in another session's place.
+            Request::AppRun { .. } => Asks::When(super::answer::Offered {
+                narrowest: super::answer::Narrowest::Once,
+                session: false,
+                always: true,
+            }),
         }
     }
 }
@@ -703,6 +743,12 @@ impl Request {
 #[derive(Debug)]
 pub enum Authorized {
     Facts {
+        session: SessionKey,
+    },
+    SandboxLimits {
+        session: SessionKey,
+    },
+    BrowserOpen {
         session: SessionKey,
     },
     Protected {
@@ -780,13 +826,37 @@ pub enum Authorized {
         session: SessionKey,
         request: super::messages::MessageSend,
     },
+    AgentConversation {
+        session: SessionKey,
+        op: super::agent_conversations::AgentConversationOp,
+    },
     UserRequest {
         session: SessionKey,
         op: super::user_request::UserRequestOp,
     },
+    UserNews {
+        session: SessionKey,
+        news: crate::session::user_news::UserNews,
+    },
+    MergeTurn {
+        session: SessionKey,
+        op: super::merge_queue::MergeTurnOp,
+    },
     ProcessStop {
         session: SessionKey,
         pid: i32,
+    },
+    PreviewShow {
+        session: SessionKey,
+        shown: crate::previews::Shown,
+    },
+    PreviewPick {
+        session: SessionKey,
+        request: super::preview_picks::PreviewPick,
+    },
+    AppRun {
+        session: SessionKey,
+        op: super::app_runs::AppRunOp,
     },
 }
 
@@ -803,6 +873,8 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             Ok(Authorized::Facts { session })
         }
         (request @ Request::Facts {}, Caller::Launcher { .. }) => Err(not_allowed(&request)),
+        (Request::SandboxLimits {}, Caller::Pi { session }) => Ok(Authorized::SandboxLimits { session }),
+        (Request::BrowserOpen {}, Caller::Pi { session }) => Ok(Authorized::BrowserOpen { session }),
         (Request::Write { path, content }, Caller::Pi { session }) => Ok(Authorized::Protected {
             session,
             request: super::write::ProtectedRequest::Write(super::write::WriteRequest { path, content }),
@@ -869,10 +941,19 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         }),
         (Request::SessionRetry(request), Caller::Pi { session }) => Ok(Authorized::SessionRetry { session, request }),
         (Request::MessageSend(request), Caller::Pi { session }) => Ok(Authorized::MessageSend { session, request }),
+        (Request::AgentConversation { op }, Caller::Pi { session }) => {
+            Ok(Authorized::AgentConversation { session, op })
+        }
         (Request::UserRequest { op }, Caller::Pi { session }) => Ok(Authorized::UserRequest { session, op }),
+        (Request::UserNews { news }, Caller::Pi { session }) => Ok(Authorized::UserNews { session, news }),
+        (Request::MergeTurn { op }, Caller::Pi { session }) => Ok(Authorized::MergeTurn { session, op }),
         (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
+        (Request::PreviewShow(shown), Caller::Pi { session }) => Ok(Authorized::PreviewShow { session, shown }),
+        (Request::PreviewPick(request), Caller::Pi { session }) => Ok(Authorized::PreviewPick { session, request }),
+        (Request::AppRun { op }, Caller::Pi { session }) => Ok(Authorized::AppRun { session, op }),
         (
             Request::WorkflowEntityStarted {
+                start,
                 directory,
                 owner,
                 shape,
@@ -883,8 +964,8 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             Caller::Pi { session },
         ) => Ok(Authorized::Relation {
             session,
-            request: super::relations::RelationRequest::WorkflowEntityStarted(
-                super::relations::WorkflowEntityRequest {
+            request: super::relations::RelationRequest::WorkflowEntityStarted {
+                entity: super::relations::WorkflowEntityRequest {
                     directory,
                     owner,
                     shape,
@@ -893,7 +974,8 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
                     revision,
                     from: None,
                 },
-            ),
+                start,
+            },
         }),
         (
             Request::WorkflowEntityChanged {
@@ -985,13 +1067,9 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
                 part,
             },
         }),
-        (Request::TrackerItemStatus { item, status }, Caller::Pi { session }) => Ok(Authorized::Relation {
+        (Request::WorkflowEntityStage { directory, to }, Caller::Pi { session }) => Ok(Authorized::Relation {
             session,
-            request: super::relations::RelationRequest::TrackerItemStatus { item, status },
-        }),
-        (Request::TrackerItemPhase { item, phase }, Caller::Pi { session }) => Ok(Authorized::Relation {
-            session,
-            request: super::relations::RelationRequest::TrackerItemPhase { item, phase },
+            request: super::relations::RelationRequest::WorkflowEntityStage { directory, to },
         }),
         (
             Request::PullRequestState {
@@ -1007,6 +1085,10 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
                 number,
                 state,
             },
+        }),
+        (Request::WorkflowEntityBlockers { of, change }, Caller::Pi { session }) => Ok(Authorized::Relation {
+            session,
+            request: super::relations::RelationRequest::WorkflowEntityBlockers { of, change },
         }),
         (Request::Relations { by }, Caller::Pi { session }) => Ok(Authorized::Relation {
             session,
@@ -1030,8 +1112,16 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::SessionStartPermission(_)
             | Request::SessionRetry(_)
             | Request::MessageSend(_)
+            | Request::AgentConversation { .. }
             | Request::UserRequest { .. }
+            | Request::UserNews { .. }
+            | Request::MergeTurn { .. }
             | Request::ProcessStop { .. }
+            | Request::SandboxLimits {}
+            | Request::BrowserOpen {}
+            | Request::PreviewShow(_)
+            | Request::PreviewPick(_)
+            | Request::AppRun { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
             | Request::SourceUpdate { .. }
@@ -1042,9 +1132,9 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::ChildrenPlanned { .. }
             | Request::PullRequestRecorded { .. }
             | Request::PullRequestForgotten { .. }
-            | Request::TrackerItemStatus { .. }
-            | Request::TrackerItemPhase { .. }
+            | Request::WorkflowEntityStage { .. }
             | Request::PullRequestState { .. }
+            | Request::WorkflowEntityBlockers { .. }
             | Request::Relations { .. }
             | Request::WorkflowEntities {}),
             Caller::PiChild { .. } | Caller::Call { .. } | Caller::Launcher { .. },
@@ -1256,22 +1346,26 @@ mod tests {
             r#"{"token":"t","request":{"type":"worker_delete","path":"/p/r.workers/x"}}"#,
             r#"{"token":"t","request":{"type":"source_update","branch":"main"}}"#,
             r#"{"token":"t","request":{"type":"changed","server":"github"}}"#,
-            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/p/.piton/.local/tasks/1-x","owner":{"kind":"tracked","item":{"id":"github:o/r#1","title":"X"}},"shape":{"kind":"task","branch":{"name":"1-x","start":"main","target":"main"}},"workflow":{"kind":"feature"}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_started","start":"new","directory":"/p/.piton/.local/tasks/1-x","owner":{"kind":"tracked","item":{"id":"github:o/r#1","title":"X"}},"shape":{"kind":"task","branch":{"name":"1-x","start":"main","target":"main"}},"workflow":{"kind":"feature"}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_changed","directory":"/p/.piton/.local/tasks/1-x","owner":{"kind":"local","title":"X"},"shape":{"kind":"parent_task","branches":{"base":"main","relation":"none"}},"parent":"github:o/r#9","workflow":{},"revision":3}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_workflow","directory":"/p/.piton/.local/tasks/1-x","revision":3,"workflow":{"kind":"chore"}}}"#,
             r#"{"token":"t","request":{"type":"plan_published","directory":"/p/.piton/.local/tasks/1-x","url":"https://u"}}"#,
             r#"{"token":"t","request":{"type":"children_planned","parent":"linear:project:p","children":[{"id":"linear:issue:i","reference":"ENG-1","title":"T"}]}}"#,
             r#"{"token":"t","request":{"type":"pull_request_recorded","directory":"/p/.piton/.local/tasks/1-x","repository":"o/r","number":2,"url":"https://u","head":"1-x","target":"main","part":{"title":"First"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_forgotten","directory":"/p/.piton/.local/tasks/1-x","repository":"o/r","number":2}}"#,
-            r#"{"token":"t","request":{"type":"tracker_item_status","item":"github:o/r#1","status":"in_review"}}"#,
-            r#"{"token":"t","request":{"type":"tracker_item_phase","item":"github:o/r#1","phase":null}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p/.piton/.local/tasks/1-x","to":{"stage":"shipped"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"merged"}}"#,
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"}}}"#,
+            r##"{"token":"t","request":{"type":"workflow_entity_blockers","of":{"kind":"directory","directory":"/d"},"change":{"kind":"read","blockers":[{"item":{"id":"github:o/r#2","reference":"#2","title":"T"},"standing":{"kind":"status","lifecycle":"todo"}}]}}}"##,
             r#"{"token":"t","request":{"type":"workflow_entities"}}"#,
             r#"{"token":"t","request":{"type":"mcp_servers","servers":[{"name":"a","file":"/f","state":{"kind":"connected","tools":3}},{"name":"b","state":{"kind":"failed","error":"e","retry":"by_hand"}}]}}"#,
             r#"{"token":"t","request":{"type":"form","owner":"run","form":{"title":"Which?","asker":"agent"}}}"#,
             r#"{"token":"t","request":{"type":"save","title":"Save?","asker":{"kind":"extension"},"files":[{"path":"/p","content":""}]}}"#,
             r#"{"token":"t","request":{"type":"session_retry","session":7}}"#,
+            r#"{"token":"t","request":{"type":"preview_show","title":"T","variants":[{"name":"A","content":{"kind":"page","html":"<p>"}}]}}"#,
+            r#"{"token":"t","request":{"type":"preview_pick","title":"T","question":"Which?"}}"#,
+            r#"{"token":"t","request":{"type":"sandbox_limits"}}"#,
+            r#"{"token":"t","request":{"type":"merge_turn","op":{"kind":"leave","directory":"/d"}}}"#,
         ];
         let allowed = |line: &str, caller| {
             let request = serde_json::from_str::<Envelope>(line).unwrap().request;
@@ -1334,13 +1428,24 @@ mod tests {
                 [true, false, false, false],
                 // Only pi's process retries a session.
                 [true, false, false, false],
+                // Only pi's process shows a preview: its tool reads the files. It asks for a pick, too.
+                [true, false, false, false],
+                [true, false, false, false],
+                // Only pi's process has apps run outside the sandbox.
+                [true, false, false, false],
+                // Only pi's process, where the workflow tools run, takes a turn to merge.
+                [true, false, false, false],
             ]
         );
         assert_eq!(
             serde_json::from_str::<Envelope>(lines[27]).unwrap().request.asks(),
             Asks::Form
         );
-        for line in lines[14..27].iter().chain(&lines[29..]) {
+        assert_eq!(
+            serde_json::from_str::<Envelope>(lines[31]).unwrap().request.asks(),
+            Asks::Form
+        );
+        for line in lines[14..27].iter().chain(&lines[29..31]).chain(&lines[32..]) {
             assert_eq!(
                 serde_json::from_str::<Envelope>(line).unwrap().request.asks(),
                 Asks::Never,
@@ -1435,18 +1540,20 @@ mod tests {
             r#"{"token":"t","request":{"type":"lifts","x":1}}"#,
             // A form says whose it is.
             r#"{"token":"t","request":{"type":"form","form":{"title":"x","asker":"agent"}}}"#,
-            // Relations: an ID that isn't one, a lifecycle, Phase, or state that doesn't exist, a stray field, a
+            // Relations: an ID that isn't one, a stage or state that doesn't exist, a stray field, a
             // repository without its owner, a local Epic's shape with a Task's field.
-            r#"{"token":"t","request":{"type":"tracker_item_status","item":"pr:12","status":"done"}}"#,
-            r#"{"token":"t","request":{"type":"tracker_item_status","item":"github:o/r#1","status":"shipped"}}"#,
-            r#"{"token":"t","request":{"type":"tracker_item_phase","item":"github:o/r#1","phase":"testing"}}"#,
+            r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"pr:12"}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p","to":{"stage":"testing"}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_stage","directory":"/p","to":{"stage":"closed"}}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"o/r","number":2,"state":"approved"}}"#,
             r#"{"token":"t","request":{"type":"pull_request_state","repository":"r","number":2,"state":"open"}}"#,
             r#"{"token":"t","request":{"type":"relations","by":{"kind":"tracker_item","item":"github:o/r#1"},"x":1}}"#,
-            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"epic","branch":{"name":"a","start":"b","target":"c"}},"workflow":{}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_started","start":"new","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"epic","branch":{"name":"a","start":"b","target":"c"}},"workflow":{}}}"#,
+            // A start says how the entity started.
+            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}},"workflow":{}}}"#,
             // The workflow state is an object, and every started entity carries one.
-            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}},"workflow":[1]}}"#,
-            r#"{"token":"t","request":{"type":"workflow_entity_started","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}}}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_started","start":"new","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}},"workflow":[1]}}"#,
+            r#"{"token":"t","request":{"type":"workflow_entity_started","start":"new","directory":"/d","owner":{"kind":"local","title":"X"},"shape":{"kind":"task","branch":{"name":"a","start":"b","target":"b"}}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entity_workflow","directory":"/d","workflow":{}}}"#,
             r#"{"token":"t","request":{"type":"workflow_entities","x":1}}"#,
             r#"{"token":"t","request":{"type":"children_planned","parent":"github:o/r#1","children":[{"id":"x","title":"T"}]}}"#,

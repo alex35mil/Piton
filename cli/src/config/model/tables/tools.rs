@@ -1,9 +1,13 @@
-//! `[tools]`: how the agent's tools behave. Its only table is `[tools.permissions]` (see [`super::permissions`]).
+//! `[tools]`: how the agent's tools behave: `[tools.permissions]` (see [`super::permissions`]) and `[tools.bash]` (see
+//! [`super::bash`]).
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{TableValue, permissions::PermissionsTable};
-use crate::config::model::grants::{GrantEntry, GrantFilter, Grants};
+use super::{TableValue, bash::BashTable, permissions::PermissionsTable};
+use crate::config::model::{
+    grants::{GrantEntry, GrantFilter, Grants},
+    key::Issue,
+};
 
 /// How the agent's tools behave.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -18,15 +22,23 @@ pub struct ToolsTable {
         skip_serializing_if = "PermissionsTable::is_empty"
     )]
     pub permissions: PermissionsTable,
+    /// The agent's bash tool.
+    #[serde(default, deserialize_with = "table", skip_serializing_if = "BashTable::is_empty")]
+    pub bash: BashTable,
 }
 
 impl TableValue for ToolsTable {
+    fn check(&self) -> Result<(), Issue> {
+        self.bash.check()
+    }
     fn grants(&self) -> Grants {
         self.permissions.grants()
     }
     fn gated(self, filter: &GrantFilter) -> (Self, Vec<GrantEntry>) {
         let (permissions, out) = self.permissions.filtered(filter);
-        (Self { permissions }, out)
+        // A time limit grants nothing.
+        let bash = self.bash;
+        (Self { permissions, bash }, out)
     }
 }
 

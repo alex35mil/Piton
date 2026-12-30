@@ -26,6 +26,7 @@ regex-lite = "0.1.8"
 rusqlite = { version = "0.42.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
+sha2 = "0.11.1"
 similar = "3.2.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
@@ -55,6 +56,7 @@ tree-sitter-yaml = "0.7.2"
 usage-rs = { version = "7", features = ["completions"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 schemars = { version = "1.2.3", default-features = false, features = ["derive", "indexmap2", "preserve_order", "std"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 
 [lints.rust]
 # Denied everywhere; the one exception (clonefile(2) in worker.rs) is allowed locally with a SAFETY comment.

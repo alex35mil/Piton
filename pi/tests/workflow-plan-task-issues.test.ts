@@ -10,7 +10,7 @@ import { describe, it } from "node:test"
 
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 import { githubReads, linearReads } from "./workflow-issue-reads-fixture.ts"
-import { kindLabels, linearKindGroup, linearPhases, phaseValues } from "./workflow-phase-fixtures.ts"
+import { kindLabels, linearKindGroup } from "./workflow-config-fixtures.ts"
 import { acceptPlanTasks } from "../workflows/extensions/__lib/plan-task-acceptance.ts"
 import { readEntity, readEntityStatus } from "../workflows/extensions/__lib/entity.ts"
 import { fakeDaemon, writeEntityStatus, writeRawStatus } from "./fake-daemon.ts"
@@ -23,6 +23,7 @@ import {
     writeUmbrellaBranch,
 } from "../workflows/extensions/__lib/plan-tasks.ts"
 import { loadProjectConfig, prepareArtifactPersistence } from "../workflows/extensions/__lib/project-config.ts"
+import { relations } from "../extensions/__lib/agent.ts"
 import { initializeEntity } from "../workflows/extensions/init/entity.ts"
 import { restoreEpic, restoreEpicPlanSource } from "../workflows/extensions/init/restore.ts"
 import {
@@ -79,7 +80,6 @@ async function repo(tracker: "github" | "linear", labels?: unknown) {
                       labels: labels ?? kindLabels(),
                       fields: {
                           status: { field: "Status", values: statuses },
-                          phase: { field: "Phase", values: { ...phaseValues } },
                           priority: { scope: "project", field: "Priority", values: ["High", "Low"] },
                       },
                   }
@@ -87,7 +87,6 @@ async function repo(tracker: "github" | "linear", labels?: unknown) {
                       provider: "linear",
                       mcpServer: "linear",
                       team: "Engineering",
-                      phase: linearPhases(),
                       ...(labels ? { labels } : {}),
                       statuses: { issues: statuses, projects: statuses },
                   },
@@ -1531,6 +1530,11 @@ describe("Branch relations and restore", () => {
             // The slug only names the directory; the umbrella branch comes from the published plan, unfetched.
             const restored = await restoreEpic(root, { slug: "renamed", epic, pages }, tools)
             assert.equal(restored.directory, ".piton/.local/epics/10-renamed")
+            // Rebuilt, not started: a Task's session that needs its Epic doesn't become the Epic's chat's.
+            const starts = fakeDaemon
+                .source(root)
+                .requests.flatMap((r) => (r.type === "workflow_entity_started" ? [r.start] : []))
+            assert.equal(starts.at(-1), "restored")
             const status = await readEntityStatus(path.join(root, restored.directory))
             assert.ok(status.entity === "epic")
             assert.deepEqual(status.umbrella, { name: branch })
@@ -1886,7 +1890,24 @@ describe("Epic Task blocker sync", () => {
                 ]
                 const fake = relationApi(provider, edges)
                 const sync = () => syncPlanTaskBlockers(root, { entityDir: directory }, tools, fake.options)
+                const started = path.join(root, directory, "tasks/2-b")
+                await relations(root).workflowEntityStarted("new", {
+                    directory: started,
+                    owner: {
+                        kind: "tracked",
+                        item: {
+                            id: provider === "github" ? "github:example/app#2" : "linear:issue:2",
+                            reference: m(2),
+                            title: "B",
+                        },
+                    },
+                    shape: { kind: "task", branch: { name: "2-b", start: "main", target: "main" } },
+                    parent: (await relations(root).workflowEntities())[0].item!,
+                    workflow: {},
+                })
                 const result = await sync()
+                const kept = await relations(root).blockers({ kind: "directory", directory: started })
+                assert.equal(kept.length, 2, "a started Task's blockers: the new one, and the one outside")
                 assert.deepEqual(result, {
                     state: "synced",
                     removed: [
@@ -1961,7 +1982,7 @@ describe("process_plan_tasks", () => {
                 owner_type: "user",
                 project_number: 3,
                 query: `repo:example/app is:issue #${number}`,
-                field_names: ["Status", "Priority", "Phase"],
+                field_names: ["Status", "Priority"],
             },
             response: text({
                 items:
@@ -1971,11 +1992,7 @@ describe("process_plan_tasks", () => {
                               {
                                   id: 5000 + number,
                                   content: { id: 1000 + number, number, repository: "example/app" },
-                                  fields: [
-                                      field(1, "Status", fields.status),
-                                      field(2, "Priority", fields.priority),
-                                      field(3, "Phase", undefined),
-                                  ],
+                                  fields: [field(1, "Status", fields.status), field(2, "Priority", fields.priority)],
                               },
                           ],
             }),
@@ -2125,6 +2142,99 @@ describe("process_plan_tasks", () => {
             // Started elsewhere: never linked.
             const started = await run([projectItems(11, { status: "In Progress" })])
             assert.match(started.state === "stop" ? started.reason : "", /can't be linked as a queued Task/)
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true })
+        }
+    })
+
+    it("asks for the children's items and the issues to link together", async () => {
+        const { root, directory, write } = await repo("github")
+        try {
+            await write(plan(section("Parser", "#11"), section("CLI", "#12")))
+            const parent = projectItems(10, { status: "In Progress", priority: "High" })
+            const children = [subIssuePage(10, 1, [{ number: 11, title: "Parser" }])]
+            const asked = await processPlanTasks(root, { entityDir: directory, reads: { parent, children } }, tools)
+            assert.ok(asked.state === "readRequired", JSON.stringify(asked))
+            assert.deepEqual(
+                asked.reads.map((read) => [read.as, read.list, read.arguments.query]),
+                [
+                    ["items", true, "repo:example/app is:issue #11"],
+                    ["links", true, "repo:example/app is:issue #12"],
+                ],
+            )
+            const items = [projectItems(11, { status: "Todo", priority: "High" })]
+            const links = [projectItems(12, { status: "Todo" })]
+            const ready = await processPlanTasks(
+                root,
+                { entityDir: directory, reads: { parent, children, items, links } },
+                tools,
+            )
+            assert.ok(ready.state === "ready", JSON.stringify(ready))
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true })
+        }
+    })
+
+    it("cancels a Task started here by its stage, and writes the Status only of one started elsewhere", async () => {
+        const { root, directory, write } = await repo("github")
+        try {
+            const dropped = "**Status:** `canceled`\n"
+            await write(plan(section("Here", "#11", dropped), section("Elsewhere", "#12", dropped)))
+            const started = path.join(root, directory, "tasks/11-here")
+            await relations(root).workflowEntityStarted("new", {
+                directory: started,
+                owner: { kind: "tracked", item: { id: "github:example/app#11", reference: "#11", title: "Here" } },
+                shape: { kind: "task", branch: { name: "11-here", start: "main", target: "main" } },
+                parent: "github:example/app#10",
+                workflow: {},
+            })
+            const reads = {
+                parent: projectItems(10, { status: "In Progress", priority: "High" }),
+                children: [
+                    subIssuePage(10, 1, [
+                        { number: 11, title: "Here" },
+                        { number: 12, title: "Elsewhere" },
+                    ]),
+                ],
+                items: [projectItems(11, { status: "In Progress" }), projectItems(12, { status: "In Progress" })],
+            }
+            const result = await processPlanTasks(root, { entityDir: directory, reads }, tools)
+            assert.ok(result.state === "ready", JSON.stringify(result))
+            assert.deepEqual(
+                result.next.map((step) => [step.arguments.method, step.arguments.issue_number]),
+                [
+                    ["update", 11],
+                    ["update_project_item", 12],
+                    ["update", 12],
+                ],
+                "each issue closes, and only #12's Status is written",
+            )
+            const stage = () => fakeDaemon.source(root).entity(started)?.stage
+            assert.deepEqual(stage(), { stage: "canceled" })
+
+            // The tool a Project with an issue-scoped Priority uses does the same.
+            await relations(root).workflowEntityStage(started, { stage: "implementing" })
+            const issue = (n: number, title: string) => child(`#${n}`, title, { status: "In Progress" })
+            const reconciled = await reconcilePlanTaskIssues(
+                root,
+                {
+                    entityDir: directory,
+                    parentPriority: "High",
+                    children: github(issue(11, "Here"), issue(12, "Elsewhere")),
+                },
+                tools,
+            )
+            assert.deepEqual(
+                reconciled.state === "steps-needed"
+                    ? reconciled.steps.map((step) => ["marker" in step ? step.marker : undefined, step.effect])
+                    : [],
+                [
+                    ["#11", "close"],
+                    ["#12", "cancel"],
+                    ["#12", "close"],
+                ],
+            )
+            assert.deepEqual(stage(), { stage: "canceled" })
         } finally {
             fs.rmSync(root, { recursive: true, force: true })
         }

@@ -20,7 +20,11 @@ private func snapshotState() throws -> ViewState {
     let queue = try snapshotState().queue
     let waiting = try #require(queue.messages.first)
     #expect(queue.messages.count == 1)
-    #expect(waiting.lane == .followUp && waiting.text == "and then this" && waiting.state == .waiting)
+    #expect(waiting.lane == .followUp && waiting.state == .waiting)
+    #expect(waiting.text == "and then this in [file: src/auth/login.rs]")
+    let login = WrittenReference(
+        written: "[file: src/auth/login.rs]", reference: .file(path: "src/auth/login.rs"))
+    #expect(waiting.references == [login])
     #expect(waiting.images.map(\.mimeType) == ["image/png"])
     #expect(waiting.changeable)
 }

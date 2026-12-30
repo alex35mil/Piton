@@ -62,6 +62,22 @@ public enum SessionStatus: String, Codable, Sendable {
     case stopping
 }
 
+/// Where a session's work stands, as the daemon shows it: ready once its result is reviewed and reported and the agent
+/// stopped. See "Stage" in docs/design.md.
+public enum WorkStage: String, Codable, Sendable, Hashable {
+    /// A new session for a tracker item, until its workflow starts.
+    case starting
+    case planning
+    case implementing
+    /// Planned or half done, its agent stopped, and other work has to finish first.
+    case blocked
+    case ready
+    /// Merged, or a parent completed.
+    case shipped
+    /// Given up.
+    case canceled
+}
+
 /// What a session is to the user, decided by the daemon from its checkout: a session (in a worker, for work), a thread
 /// (at the project's source: a focused project chat, for discussion), or a chat's own. See "Threads" in docs/design.md.
 public enum SessionKind: String, Decodable, Sendable, Hashable {
@@ -85,6 +101,9 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// The tracker item the session was created for.
     public let item: SessionItem?
     public let state: SessionState
+    /// Where its work stands; nil for a session on no workflow entity, a thread, a chat's but an Epic's or a parent Task's,
+    /// and finished work while the agent runs.
+    public let stage: WorkStage?
     /// Its prompt box's draft: a live session's composer, or a failed first run's kept prompt.
     public let draft: SessionDraft?
     /// The model and thinking level a first run launches with, until it launched; a live session's are its view's.
@@ -103,6 +122,10 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// Something happened here the user hasn't seen: it finished, asks something, or failed. Opening it on any device, or
     /// answering it, reads it.
     public let unread: Bool
+    /// The user's flag, until they clear it.
+    public let flag: SessionFlag?
+    /// What its agent showed the user; nil without any.
+    public let previews: PreviewsMark?
 
     public var id: SessionKey { key }
 
@@ -110,12 +133,15 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     public var live: LiveSession? {
         switch state {
         case .live(let live): live
-        case .creating, .failed, .stopped, .deleting, .deleteFailed: nil
+        case .creating, .failed, .stopped, .deleting, .deleteFailed, .clearFailed: nil
         }
     }
 
     private enum Keys: String, CodingKey {
-        case key, kind, project, checkout, workspace, runtime, title, item, draft, choice, reviewer, gates, unread
+        case key, kind, project, checkout, workspace, runtime, title, item, stage, draft, choice, reviewer, gates,
+            unread,
+            flag,
+            previews
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case messageAt = "message_at"
@@ -135,6 +161,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         runtime = try c.decode(SessionRuntime.self, forKey: .runtime)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         item = try c.decodeIfPresent(SessionItem.self, forKey: .item)
+        stage = try c.decodeIfPresent(WorkStage.self, forKey: .stage)
         draft = try c.decodeIfPresent(SessionDraft.self, forKey: .draft)
         gates = try c.decode(Gates.self, forKey: .gates)
         createdAt = try c.decode(UInt64.self, forKey: .createdAt)
@@ -142,6 +169,8 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         messageAt = try c.decodeIfPresent(UInt64.self, forKey: .messageAt)
         messagesWaiting = try c.decodeIfPresent(Int.self, forKey: .messagesWaiting) ?? 0
         unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+        flag = try c.decodeIfPresent(SessionFlag.self, forKey: .flag)
+        previews = try c.decodeIfPresent(PreviewsMark.self, forKey: .previews)
         state = try SessionState(from: decoder)
     }
 }
@@ -149,14 +178,14 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
 /// A session's prompt box text, as the list carries it: its key (saves go under it), its text, and when it was typed.
 public struct SessionDraft: Decodable, Sendable, Hashable {
     public let key: String
-    public let text: String
+    public let text: MessageText
     public let images: [DraftImage]
     public let updatedAt: UInt64
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = try c.decode(String.self, forKey: .key)
-        text = try c.decode(String.self, forKey: .text)
+        text = try c.decode(MessageText.self, forKey: .text)
         images = try c.decodeIfPresent([DraftImage].self, forKey: .images) ?? []
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
     }
@@ -173,7 +202,7 @@ public struct SessionDraft: Decodable, Sendable, Hashable {
 public struct Draft: Decodable, Sendable, Hashable, Identifiable {
     /// The client's id for it (a UUID made when its prompt box opened).
     public let key: String
-    public let text: String
+    public let text: MessageText
     /// The images attached, in order: their data comes by id (`draft.image`).
     public let images: [DraftImage]
     public let target: DraftTarget
@@ -190,7 +219,7 @@ public struct Draft: Decodable, Sendable, Hashable, Identifiable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = try c.decode(String.self, forKey: .key)
-        text = try c.decode(String.self, forKey: .text)
+        text = try c.decode(MessageText.self, forKey: .text)
         images = try c.decodeIfPresent([DraftImage].self, forKey: .images) ?? []
         target = try c.decode(DraftTarget.self, forKey: .target)
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
@@ -323,10 +352,12 @@ public enum SessionState: Sendable, Hashable, Decodable {
     case failed(run: SessionRun, step: SessionStep, error: StepError, message: String)
     /// Its pi ended: it resumes (`session.resume`) any time.
     case stopped
-    /// Its worker is being deleted, and it with it.
+    /// Its worker is being deleted, and it with it: until the worker's files are gone.
     case deleting
     /// Its worker's deletion failed: the worker is as it was, and the session stopped.
     case deleteFailed(message: String)
+    /// Its worker was deleted, but some of its files couldn't be removed. It can't resume, and goes once they're gone.
+    case clearFailed(message: String)
 
     private enum Keys: String, CodingKey { case state, run, step, error, message }
 
@@ -344,6 +375,7 @@ public enum SessionState: Sendable, Hashable, Decodable {
         case "stopped": self = .stopped
         case "deleting": self = .deleting
         case "delete_failed": self = .deleteFailed(message: try c.decode(String.self, forKey: .message))
+        case "clear_failed": self = .clearFailed(message: try c.decode(String.self, forKey: .message))
         case let state: throw UnknownVariant(kind: "session state", value: state)
         }
     }

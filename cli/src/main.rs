@@ -1,5 +1,7 @@
 mod agent;
+mod app_runs;
 mod apps;
+mod browser;
 mod chat;
 mod code;
 mod commands;
@@ -10,17 +12,22 @@ mod integrations;
 mod launch;
 mod logging;
 mod mcp;
+mod merge_queue;
 mod messages;
 mod notifications;
 mod pi;
+mod previews;
 mod processes;
 mod project;
 mod relations;
+mod search;
 mod session;
 mod setup;
 mod state;
+mod target;
 mod tracker;
 mod trust;
+mod xcode_app;
 
 use std::process::ExitCode;
 

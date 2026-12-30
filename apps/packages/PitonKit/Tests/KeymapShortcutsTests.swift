@@ -18,6 +18,14 @@ private func states(_ shortcuts: KeymapShortcuts, _ action: AppAction) -> [Strin
     }
 }
 
+/// Worked out ahead for the page, the shortcuts are the same.
+@Test func listedShortcutsAreTheSame() {
+    let file = [wire([("command+n", .off), ("option+n", .action("app.start_session"))])]
+    let shortcuts = KeymapShortcuts(Keymap(file: file, device: .mac))
+    let listed = shortcuts.listed()
+    for action in AppAction.builtIn { #expect(listed.shortcuts(for: action) == shortcuts.shortcuts(for: action)) }
+}
+
 /// Each shortcut's state against the defaults: untouched, turned off (by `false`, or taken by another action in the
 /// same context), added, or changed from a default the action no longer has (paired in order).
 @Test func shortcutStatesFollowTheDefaults() throws {
@@ -102,10 +110,10 @@ private func states(_ shortcuts: KeymapShortcuts, _ action: AppAction) -> [Strin
     let inBox: [KeymapContext] = [.app, .conversation, .prompt]
     let issues = keymap.resolved(on: inBox).flatMap(\.issues)
     #expect(issues.allSatisfy { $0.keepsBinding })
-    // The defaults' own: the floating chat's ⌘T over the window's.
+    // The defaults' own: a picker's ⌘K over the window's.
     let defaults = KeymapShortcuts(Keymap(file: [], device: .mac))
-    let chat = defaults.shadows(of: .switchFloatingChat, try seq("command+t"), at: .floatingChat)
-    #expect(chat.first?.outer.action == .switchSession)
+    let picker = defaults.shadows(of: .showPickerActions, try seq("command+k"), at: .picker)
+    #expect(picker.first?.outer.action == .showSessionActions)
 }
 
 /// Sequences that start the same way in different contexts are shadowing too: the deeper one runs there, the outer one

@@ -16,7 +16,6 @@ import {
     type RemapEntry,
     type TrackerLabel,
 } from "../workflows/extensions/project-setup/label-catalog.ts"
-import { linearPhases } from "./workflow-phase-fixtures.ts"
 
 const def = (name: string, color = "#1D76DB", description = "") => ({ name, color, description })
 
@@ -317,13 +316,6 @@ describe("label catalog planning", () => {
 })
 
 describe("Linear label catalog planning", () => {
-    const phase = linearPhases()
-    const phaseLabels = (catalog: "issue" | "project"): TrackerLabel[] => [
-        lin("Phase", catalog, { id: `${catalog}:phase`, isGroup: true, groupType: "singleSelect", color: "#8250DF" }),
-        ...["Planning", "Execution", "Self-Review"].map((name) =>
-            lin(name, catalog, { id: `${catalog}:${name}`, parentId: `${catalog}:phase`, color: "#8250DF" }),
-        ),
-    ]
     function lin(name: string, catalog: "issue" | "project", extra: Partial<TrackerLabel> = {}): TrackerLabel {
         return { ...gh(name), id: `${catalog}:${name}`, catalog, scope: "workspace", ...extra }
     }
@@ -336,26 +328,17 @@ describe("Linear label catalog planning", () => {
     ) =>
         planCatalog({
             catalog,
-            desired: linearManagedEntries(desired, phase),
-            previous: previous ? linearManagedEntries(previous, phase) : null,
+            desired: linearManagedEntries(desired),
+            previous: previous ? linearManagedEntries(previous) : null,
             keep: linearListEntries(desired.unmanaged?.keep),
             retired: linearListEntries(desired.retired),
             answers,
             remap,
         })
-    const existingPhase = [...phaseLabels("issue"), ...phaseLabels("project")]
-
-    it("creates missing Phase groups and their children", () => {
-        const plan = linear([], { groups: {} }, null)
-        assert.equal(plan.actions.filter((action) => action.kind === "create").length, 8)
-        const first = plan.actions[0] as Extract<CatalogAction, { kind: "create" }>
-        assert.equal(first.parentKey, null)
-        assert.equal(first.groupType, "singleSelect")
-    })
 
     it("creates a native multi-select group in both catalogs for a group that applies to both item types", () => {
         const plan = linear(
-            existingPhase,
+            [],
             {
                 groups: {
                     area: {
@@ -395,7 +378,7 @@ describe("Linear label catalog planning", () => {
                 },
             },
         }
-        const plan = linear([...existingPhase, group, used, unused], { groups: {} }, previous)
+        const plan = linear([group, used, unused], { groups: {} }, previous)
         assert.deepEqual(
             plan.actions.map((action) => [action.kind, (action as { name: string }).name]),
             [
@@ -419,12 +402,12 @@ describe("Linear label catalog planning", () => {
                 },
             },
         })
-        const plan = linear([...existingPhase, group, child], config("zeroOrOne"), config("zeroOrMore"))
+        const plan = linear([group, child], config("zeroOrOne"), config("zeroOrMore"))
         assert.deepEqual(
             plan.decisions.map((decision) => decision.kind),
             ["groupTypeNarrowing"],
         )
-        const answered = linear([...existingPhase, group, child], config("zeroOrOne"), config("zeroOrMore"), {
+        const answered = linear([group, child], config("zeroOrOne"), config("zeroOrMore"), {
             [plan.decisions[0].id]: "proceed",
         })
         assert.deepEqual(kinds(answered), ["update"])
@@ -433,7 +416,7 @@ describe("Linear label catalog planning", () => {
     it("reports a managed label that collides with a label at the other level", () => {
         const team = lin("Area: Frontend", "issue", { id: "t", scope: "team" })
         const plan = linear(
-            [...existingPhase, team],
+            [team],
             { groups: { area: { ...area({ frontend: "Area: Frontend" }), scope: "workspace" } } },
             null,
         )
@@ -443,12 +426,12 @@ describe("Linear label catalog planning", () => {
     it("asks once about an unknown native group, covering its children", () => {
         const group = lin("Old", "issue", { id: "g", isGroup: true, groupType: "singleSelect" })
         const child = lin("Old: A", "issue", { id: "c", parentId: "g", usage: 2 })
-        const plan = linear([...existingPhase, group, child], { groups: {} }, null)
+        const plan = linear([group, child], { groups: {} }, null)
         assert.deepEqual(
             plan.decisions.map((decision) => [question(decision).label?.name, question(decision).label?.children]),
             [["Old", ["Old: A"]]],
         )
-        const removed = linear([...existingPhase, group, child], { groups: {} }, null, {
+        const removed = linear([group, child], { groups: {} }, null, {
             [plan.decisions[0].id]: "remove",
         })
         assert.deepEqual(
@@ -461,7 +444,7 @@ describe("Linear label catalog planning", () => {
     })
 
     it("marks Linear workspace labels as shared with other teams", () => {
-        const plan = linear([...existingPhase, lin("Bug", "issue")], { groups: {} }, null)
+        const plan = linear([lin("Bug", "issue")], { groups: {} }, null)
         assert.match(plan.decisions[0].message, /other teams may use/)
     })
 
@@ -495,12 +478,7 @@ describe("Linear label catalog planning", () => {
         plan.decisions.filter((decision) => decision.kind === "conflict")
 
     describe("first-run label clashes (issue repro)", () => {
-        const catalog = () => [
-            ...existingPhase,
-            lin("Feature", "issue"),
-            lin("Bug", "issue", { usage: 3 }),
-            lin("Improvement", "issue"),
-        ]
+        const catalog = () => [lin("Feature", "issue"), lin("Bug", "issue", { usage: 3 }), lin("Improvement", "issue")]
 
         it("asks to adopt or replace a misplaced label instead of a dead-end conflict", () => {
             const plan = linear(catalog(), kindGroup(), null)
@@ -558,7 +536,7 @@ describe("Linear label catalog planning", () => {
         })
 
         it("adopts a retired misplaced label by restoring and moving it", () => {
-            const retired = [...existingPhase, lin("Feature", "issue", { retired: true })]
+            const retired = [lin("Feature", "issue", { retired: true })]
             const asked = linear(retired, kindGroup(), null)
             const decision = question(asked.decisions.find((item) => item.id === "misplaced:issue:kind:feature")!)
             assert.equal(decision.label?.retired, true)
@@ -575,15 +553,15 @@ describe("Linear label catalog planning", () => {
 
         it("asks about a group of the wrong type and offers replace only without children", () => {
             const empty = lin("Kind", "issue", { id: "k", isGroup: true, groupType: "multiSelect" })
-            const asked = linear([...existingPhase, empty], kindGroup(), null)
+            const asked = linear([empty], kindGroup(), null)
             assert.deepEqual(question(asked.decisions[0]).options, ["adopt", "replace"])
-            const replaced = linear([...existingPhase, empty], kindGroup(), null, { "misplaced:issue:kind": "replace" })
+            const replaced = linear([empty], kindGroup(), null, { "misplaced:issue:kind": "replace" })
             assert.equal(position(replaced, "delete", "Kind"), 0)
 
             const child = lin("Old", "issue", { parentId: "k" })
-            const withChild = linear([...existingPhase, empty, child], kindGroup(), null)
+            const withChild = linear([empty, child], kindGroup(), null)
             assert.deepEqual(question(withChild.decisions[0]).options, ["adopt"])
-            const adopted = linear([...existingPhase, empty, child], kindGroup(), null, {
+            const adopted = linear([empty, child], kindGroup(), null, {
                 "misplaced:issue:kind": "adopt",
                 "unknown:issue:workspace:Old": "keep",
             })
@@ -599,11 +577,11 @@ describe("Linear label catalog planning", () => {
             const group = lin("Bug", "issue", { id: "g", isGroup: true, groupType: "multiSelect" })
             const child = lin("Bug: UI", "issue", { parentId: "g" })
             const desired = { groups: { area: { ...area({ bug: "Bug" }), scope: "workspace" as const } } }
-            const blocked = linear([...existingPhase, group, child], desired, null)
+            const blocked = linear([group, child], desired, null)
             const conflict = conflicts(blocked)[0]
             assert.match(conflict.id, /kind-mismatch/)
             assert.ok(conflict.kind === "conflict" && /Remove it/.test(conflict.resolution))
-            const plan = linear([...existingPhase, group, child], desired, null, {
+            const plan = linear([group, child], desired, null, {
                 "unknown:issue:workspace:Bug": "remove",
             })
             assert.deepEqual(plan.decisions, [])
@@ -622,9 +600,9 @@ describe("Linear label catalog planning", () => {
                     area: { ...area({ fe: "Frontend" }), scope: "workspace", nativeGroup: def("Area") },
                 },
             }
-            const blocked = linear([...existingPhase, group, child], desired, null)
+            const blocked = linear([group, child], desired, null)
             assert.ok(conflicts(blocked).some((decision) => decision.id === "conflict:case:issue:area:fe"))
-            const plan = linear([...existingPhase, group, child], desired, null, {
+            const plan = linear([group, child], desired, null, {
                 "unknown:issue:workspace:frontend": "remove",
             })
             assert.deepEqual(plan.decisions, [])
@@ -634,16 +612,16 @@ describe("Linear label catalog planning", () => {
         it("clears a case-only clash and a workspace-versus-team collision", () => {
             const desired = { groups: { area: { ...area({ fe: "Area: FE" }), scope: "workspace" as const } } }
             const caseOnly = lin("area: fe", "issue")
-            assert.match(conflicts(linear([...existingPhase, caseOnly], desired, null))[0].id, /case:/)
-            const caseCleared = linear([...existingPhase, caseOnly], desired, null, {
+            assert.match(conflicts(linear([caseOnly], desired, null))[0].id, /case:/)
+            const caseCleared = linear([caseOnly], desired, null, {
                 "unknown:issue:workspace:area: fe": "remove",
             })
             assert.deepEqual(caseCleared.decisions, [])
             assert.ok(position(caseCleared, "delete", "area: fe") < position(caseCleared, "create", "Area: FE"))
 
             const team = lin("Area: FE", "issue", { id: "t", scope: "team" })
-            assert.match(conflicts(linear([...existingPhase, team], desired, null))[0].id, /level:/)
-            const levelCleared = linear([...existingPhase, team], desired, null, {
+            assert.match(conflicts(linear([team], desired, null))[0].id, /level:/)
+            const levelCleared = linear([team], desired, null, {
                 "unknown:issue:team:Area: FE": "remove",
             })
             assert.deepEqual(levelCleared.decisions, [])
@@ -653,7 +631,7 @@ describe("Linear label catalog planning", () => {
         it("keeps the clash when the label is used, since retiring keeps its name taken", () => {
             const desired = { groups: { area: { ...area({ fe: "Area: FE" }), scope: "workspace" as const } } }
             const team = lin("Area: FE", "issue", { id: "t", scope: "team", usage: 2 })
-            const plan = linear([...existingPhase, team], desired, null, { "unknown:issue:team:Area: FE": "remove" })
+            const plan = linear([team], desired, null, { "unknown:issue:team:Area: FE": "remove" })
             const conflict = conflicts(plan)[0]
             assert.ok(conflict.kind === "conflict" && /rename that label/.test(conflict.resolution))
         })
@@ -671,7 +649,7 @@ describe("Linear label catalog planning", () => {
                 },
             }
             const desired = { groups: { area: { ...area({ bug: "Bug" }), scope: "workspace" as const } } }
-            const plan = linear([...existingPhase, group, bug], desired, previous, {
+            const plan = linear([group, bug], desired, previous, {
                 "misplaced:issue:area:bug": "adopt",
             })
             assert.deepEqual(plan.decisions, [])
@@ -690,7 +668,7 @@ describe("Linear label catalog planning", () => {
         })
 
         it("renames and moves a label into a native group, keeping its items", () => {
-            const catalog = [...existingPhase, lin("Improvement", "issue", { usage: 7, color: "#000000" })]
+            const catalog = [lin("Improvement", "issue", { usage: 7, color: "#000000" })]
             const plan = linear(catalog, kindGroup(), null, {}, [remap("Improvement", "issue:kind:refactor")])
             const update = plan.actions.find(
                 (action) => action.kind === "update" && action.name === "Improvement",
@@ -703,7 +681,7 @@ describe("Linear label catalog planning", () => {
 
         it("remaps a label group onto the configured native group", () => {
             const old = lin("Type", "issue", { id: "g", isGroup: true, groupType: "multiSelect" })
-            const plan = linear([...existingPhase, old], kindGroup(), null, {}, [remap("Type", "issue:kind")])
+            const plan = linear([old], kindGroup(), null, {}, [remap("Type", "issue:kind")])
             const update = plan.actions.find((action) => action.kind === "update" && action.name === "Type") as Extract<
                 CatalogAction,
                 { kind: "update" }
@@ -736,7 +714,6 @@ describe("Linear label catalog planning", () => {
 
         it("rejects invalid remap entries with a message naming the entry", () => {
             const catalog = [
-                ...existingPhase,
                 lin("Bug", "issue"),
                 lin("Defect", "issue"),
                 lin("Gone", "issue", { retired: true }),
@@ -760,7 +737,7 @@ describe("Linear label catalog planning", () => {
         })
 
         it("reports a conflict with a resolution when the configured name is taken", () => {
-            const catalog = [...existingPhase, lin("Improvement", "issue"), lin("Refactor", "issue", { usage: 1 })]
+            const catalog = [lin("Improvement", "issue"), lin("Refactor", "issue", { usage: 1 })]
             const plan = linear(catalog, kindGroup(), null, {}, [remap("Improvement", "issue:kind:refactor")])
             const conflict = conflicts(plan).find((decision) => decision.id.startsWith("conflict:remap-target"))
             assert.ok(conflict && conflict.kind === "conflict" && /Remap "Refactor"/.test(conflict.resolution))
@@ -770,7 +747,6 @@ describe("Linear label catalog planning", () => {
     describe("moves into a single-select group", () => {
         const adoptBoth = { "misplaced:issue:kind:feature": "adopt", "misplaced:issue:kind:bugfix": "adopt" }
         const twoUsed = () => [
-            ...existingPhase,
             lin("Feature", "issue", { usage: 1, usageTruncated: true }),
             lin("Bug", "issue", { usage: 1, usageTruncated: true }),
         ]
@@ -788,11 +764,7 @@ describe("Linear label catalog planning", () => {
         })
 
         it("counts a retired used label that the plan restores and moves in", () => {
-            const catalog = [
-                ...existingPhase,
-                lin("Feature", "issue", { retired: true, usage: 1 }),
-                lin("Bug", "issue", { usage: 1 }),
-            ]
+            const catalog = [lin("Feature", "issue", { retired: true, usage: 1 }), lin("Bug", "issue", { usage: 1 })]
             const plan = linear(catalog, kindGroup(), null, adoptBoth)
             assert.deepEqual(
                 plan.decisions.map((decision) => decision.kind),
@@ -804,7 +776,7 @@ describe("Linear label catalog planning", () => {
             const group = lin("Kind", "issue", { id: "k", isGroup: true, groupType: "singleSelect" })
             const inside = lin("Feature", "issue", { parentId: "k", usage: 1 })
             const outside = lin("Improvement", "issue", { usage: 1 })
-            const plan = linear([...existingPhase, group, inside, outside], kindGroup(), null, {}, [
+            const plan = linear([group, inside, outside], kindGroup(), null, {}, [
                 { name: "Improvement", catalog: "issue", scope: "workspace", key: "issue:kind:refactor" },
             ])
             assert.deepEqual(
@@ -815,7 +787,7 @@ describe("Linear label catalog planning", () => {
         })
 
         it("asks nothing for one used label or a multi-select group", () => {
-            const oneUsed = [...existingPhase, lin("Feature", "issue", { usage: 1 }), lin("Bug", "issue")]
+            const oneUsed = [lin("Feature", "issue", { usage: 1 }), lin("Bug", "issue")]
             assert.deepEqual(linear(oneUsed, kindGroup(), null, adoptBoth).decisions, [])
             const multi: LinearLabels = {
                 groups: {
@@ -835,7 +807,7 @@ describe("Linear label catalog planning", () => {
 
         it("doesn't ask about a remapped label while its target group waits for an answer", () => {
             const group = lin("Kind", "issue", { id: "k", isGroup: true, groupType: "multiSelect" })
-            const plan = linear([...existingPhase, group, lin("Improvement", "issue")], kindGroup(), null, {}, [
+            const plan = linear([group, lin("Improvement", "issue")], kindGroup(), null, {}, [
                 { name: "Improvement", catalog: "issue", scope: "workspace", key: "issue:kind:refactor" },
             ])
             assert.deepEqual(
@@ -850,7 +822,7 @@ describe("Linear label catalog planning", () => {
                 lin("Feature", "issue", { parentId: "k", usage: 1 }),
                 lin("Bug", "issue", { parentId: "k", usage: 1 }),
             ]
-            const plan = linear([...existingPhase, group, ...children], kindGroup(), null, {
+            const plan = linear([group, ...children], kindGroup(), null, {
                 "misplaced:issue:kind": "adopt",
             })
             assert.deepEqual(
@@ -865,7 +837,7 @@ describe("Linear label catalog planning", () => {
         const caseOnly = lin("area: be", "issue", { usage: 1 })
         const group = lin("Bug", "issue", { isGroup: true, groupType: "multiSelect" })
         const plan = linear(
-            [...existingPhase, team, caseOnly, group],
+            [team, caseOnly, group],
             {
                 groups: {
                     area: { ...area({ fe: "Area: FE", be: "Area: BE", bug: "Bug" }), scope: "workspace" },

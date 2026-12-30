@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
+import { caseJobs, runPool } from "../../../scripts/test-pool.mjs";
 import { liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 import { answering, statesOf } from "./questions.mjs";
 import { cli, git, sleep, viewClient } from "./worker-fixture.mjs";
@@ -16,7 +17,8 @@ const cliRoot = resolve(import.meta.dirname, "../..");
 export async function startSeed(name) {
     const seed = JSON.parse(execFileSync(piton, ["dev", "check", name, "--json"], { encoding: "utf8" }));
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "ps-")));
-    const env = testEnv({ PI_CODING_AGENT_DIR: join(dir, "agent") });
+    // The seed checks what pi asks, not how long the faux model takes to spell out tool arguments.
+    const env = testEnv({ PI_CODING_AGENT_DIR: join(dir, "agent"), PITON_FAUX_TPS: "0" });
     for (const folder of ["agent", "state"]) mkdirSync(join(dir, folder), { recursive: true });
     const folder = (project) => join(dir, "projects", project.name);
     for (const project of seed.projects) plant(dir, project, folder(project));
@@ -103,20 +105,28 @@ function plant(dir, project, source) {
     git(source, "remote", "set-head", "origin", "main");
 }
 
-/// Runs checks one after another, saying which failed.
+/// Register independent checks (different projects or sessions). Flush before a dependent check.
 export function checks() {
-    const run = {
+    const pending = [];
+    return {
         failed: 0,
-        async check(name, body) {
-            console.log(`run  ${name}`);
-            try {
+        check(name, body) {
+            pending.push({ name, body });
+        },
+        async flush() {
+            const results = await runPool(pending, caseJobs, async ({ name, body }) => {
+                const start = performance.now();
+                console.log(`run  ${name}`);
                 await body();
-                console.log(`ok   ${name}`);
-            } catch (e) {
-                run.failed++;
-                console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 6).join("\n     ")}`);
+                console.log(`ok   ${name} (${Math.round(performance.now() - start)} ms)`);
+            });
+            for (const [index, result] of results.entries()) {
+                if (result.status === "rejected") {
+                    this.failed++;
+                    console.error(`FAIL ${pending[index].name}\n     ${result.reason.stack ?? result.reason}`);
+                }
             }
+            pending.length = 0;
         },
     };
-    return run;
 }

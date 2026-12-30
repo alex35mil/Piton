@@ -29,6 +29,8 @@ impl SessionTask {
         match self.calls.owner(&user.0) {
             commands::TagOwner::Call(id) => Connecting::Command(self.calls.command_of(&id).map(str::to_string)),
             commands::TagOwner::PiRun => Connecting::PiRun,
+            commands::TagOwner::AppRun => Connecting::AppRun,
+            commands::TagOwner::Browser => Connecting::Page,
             commands::TagOwner::GoneCall | commands::TagOwner::Typed => Connecting::Command(None),
             commands::TagOwner::Session | commands::TagOwner::Other => Connecting::Pi,
         }
@@ -110,9 +112,10 @@ impl SessionTask {
         let mut other = None;
         for user in &refused.users {
             match self.calls.owner(&user.0) {
+                commands::TagOwner::AppRun => self.note_app_run(&user.0, &refused.reason),
                 commands::TagOwner::Call(id) if self.calls.tell(&id, &refused.reason) => {}
-                // The user sees their own command fail.
-                commands::TagOwner::Typed | commands::TagOwner::Other => {}
+                // The user sees their own command fail, and the agent the page's failed request.
+                commands::TagOwner::Typed | commands::TagOwner::Browser | commands::TagOwner::Other => {}
                 commands::TagOwner::Call(_)
                 | commands::TagOwner::GoneCall
                 | commands::TagOwner::PiRun
@@ -136,15 +139,29 @@ impl SessionTask {
     pub(super) fn gate_refused(&mut self, refused: crate::launch::sandbox::network::Refused) {
         let key = lock(&self.shared).key;
         crate::log!("session {key}: the gate refused {} ({})", refused.to, refused.user.0);
-        if let commands::TagOwner::Call(id) = self.calls.owner(&refused.user.0) {
-            self.calls.note(
-                &id,
-                commands::CallRefusal {
-                    process: commands::GATE_PROCESS.into(),
-                    operation: "network-outbound".into(),
-                    target: refused.to.to_string(),
-                },
-            );
+        match self.calls.owner(&refused.user.0) {
+            commands::TagOwner::Call(id) => {
+                self.calls.note(
+                    &id,
+                    commands::CallRefusal {
+                        process: commands::GATE_PROCESS.into(),
+                        operation: "network-outbound".into(),
+                        target: refused.to.to_string(),
+                    },
+                );
+            }
+            commands::TagOwner::AppRun => {
+                self.note_app_run(
+                    &refused.user.0,
+                    &format!("the sandbox blocked a connection to {}", refused.to),
+                );
+            }
+            commands::TagOwner::Session
+            | commands::TagOwner::GoneCall
+            | commands::TagOwner::Typed
+            | commands::TagOwner::PiRun
+            | commands::TagOwner::Browser
+            | commands::TagOwner::Other => {}
         }
     }
 
@@ -195,6 +212,23 @@ impl SessionTask {
                 self.calls.note(&id, commands::CallRefusal::from(&refusal));
                 return;
             }
+            // The agent reads it in the run's output, where it explains why the app failed.
+            commands::TagOwner::AppRun => {
+                self.note_app_run(
+                    &refusal.tag,
+                    &format!("the sandbox blocked {}: {summary}", refusal.process),
+                );
+                return;
+            }
+            // Chromium asks for many services it does without.
+            commands::TagOwner::Browser => {
+                let key = lock(&self.shared).key;
+                crate::log!(
+                    "session {key}: the browser's {} was blocked: {summary}",
+                    refusal.process
+                );
+                return;
+            }
             commands::TagOwner::Typed | commands::TagOwner::PiRun | commands::TagOwner::Other => return,
             commands::TagOwner::Session => BlockedSandbox::Pi,
             commands::TagOwner::GoneCall => BlockedSandbox::Command,
@@ -208,7 +242,7 @@ impl SessionTask {
             return;
         }
         // A refusal programs hit and recover from: logged, never a notice or a question.
-        if grant::incidental(&refusal.operation, &refusal.target) {
+        if grant::incidental(&refusal.process, &refusal.operation, &refusal.target) {
             crate::log!("session {key}: {} was blocked: {summary} (incidental)", refusal.process);
             return;
         }

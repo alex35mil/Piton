@@ -10,20 +10,34 @@ every new file.
 
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
-  requests, kept state), `code` (highlighting and diffing code for the apps), `chat` (chats: their scope, chain of pi
-  files, rotation, archive turns, models, and memory), `messages` (messages between agents: recipients, delivery state, batches,
-  the loop limit, and a child's events), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
+  requests, kept state), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
+  files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
+  and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
+  the loop limit, and a child's events), `merge_queue` (agents that ship into the same branch take turns: who's in line and
+  who has the turn; `daemon/merge_queue.rs` the operations and the notice, `agent/merge_queue.rs` the request,
+  `state/merge_queue.rs` the table), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
   starts with, in `cli/seeds/`), `processes` (what a command or a pi started: its tree of processes, their memory, stopping
   them, and the ones that wouldn't end; `daemon/processes.rs` follows them and tells the user, `agent/processes.rs` is the
-  agent's stop, `state/processes.rs` the table), `notifications` (what the user's devices are told: what happened and its text, who is
+  agent's stop, `state/processes.rs` the table), `app_runs` (a project's app running from one checkout: its state machine, the
+  task that drives it, its output, and who holds a place; the definition is `config/model/tables/app_runs.rs`,
+  `daemon/app_runs.rs` the operations, `agent/app_runs.rs` the agent's requests and the question, `session/task/app_runs.rs`
+  where a run's commands run, `state/app_runs.rs` the tables), `xcode_app` (an app built from its Xcode project and kept running
+  with its sources' changes: the reloader, a process of an app run that `commands` starts, never the daemon; `app_runs/xcode.rs`
+  is the daemon's side of it), `browser` (the browser agents' web pages open in: the versions there are, `release.rs` Google's listing,
+  `install.rs` getting one, `process.rs` what a running one needs; `daemon/browser.rs` is the one download for all and the daily
+  look, `agent/browser.rs` the request and DevTools' messages, `session/task/browser.rs` where it runs), `notifications` (what the user's devices are told: what happened and its text, who is
   looking at which session, what's held until it's clear whether they saw it, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the
   default models and the profiles in `models.rs`, over the config type that owns the text
-  (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`.
+  (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`; the
+  user's flags, whose keys are made from their names, in `flags.rs`.
 - **Pi provider discovery** is shared with reviewers: `pi/providers.rs` embeds `pi/extensions/__lib/providers.mjs`
-  from the repository root for model lists, main selections and titles. Keep caching and launches in Rust.
+  from the repository root for model lists, main selections and titles. Keep caching and launches in Rust. A lookup with pi's SDK before a session runs shares
+  `pi/lookup.rs` (running its script, and answers kept until their files change) and `daemon/lookup.rs` (the launch it runs in);
+  `pi/commands.rs`, with its own script, is what a prompt takes after a `/`.
 - **Entry points** expose those domains to one kind of caller and hold no model of their own: `daemon` (the running
-  daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol), `agent` (a sandboxed
+  daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol; `apps/pushed.rs` the list and
+  state a connection is sent as they change), `agent` (a sandboxed
   session's channel), `commands` (the CLI), `mcp` (`piton mcp`: configuration and docs over MCP for any client).
 - **Configuration's meaning** is its types' doc comments: every key of `config/model` says what it means in user
   terms, generated into the JSON Schema `piton mcp` serves (`config/model/schema.rs`); a key without one fails a test.
@@ -37,23 +51,44 @@ every new file.
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
   `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`. A thread (a session at the source)
   is a `session::SessionKind` derived from the record; its chat-side operations (memory, state) are the chats'.
+  Where one session's conversation is read from, its running pi or its file, is `daemon/conversation.rs`; `chats/history.rs`
+  goes on from it into a chat's earlier files. Searching: `search/`, `daemon/search.rs` (the files there are and whose, the
+  indexing thread, a result's place), `apps/search.rs`.
   Sessions an agent (a chat or a standalone session, `session::Starter`) starts: `session/started_by.rs` (who started a
   session), `config/model/tables/sessions.rs` (`max_working` and its pool, `WorkingCap`), `daemon/session_starts.rs`
   (resolving, counting working sessions against the cap, per-starter answers, creating),
   `agent/session_starts.rs` (the requests and the user's question). Failed starts: `session/failed_start.rs` (who handles
   one, and what's kept about it), `daemon/failed_starts.rs` (reporting, telling the user later, the agent's retry),
   `agent/failed_starts.rs` (`session_retry`), `state/failed_starts.rs` (the table). Messages between agents: `messages/` (the model;
-  `events.rs` a child's events, `agents.rs` the agents a session can write to), `daemon/messages.rs` (resolving,
+  `events.rs` a child's events, `agents.rs` the agents a session can write to, and the user can reference), `daemon/messages.rs` (resolving,
   listing, storing, delivering, waking, the event hooks), `agent/messages.rs` (`message_send`), `state/messages.rs`
-  (the table). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
+  (the table). Another agent's conversation, read by an agent: `messages/conversation.rs` (pages, matches, refusals),
+  `daemon/agent_conversations.rs` (its files), `agent/agent_conversations.rs` (`agent_conversation`). Notifications: `notifications/`, `daemon/notifications.rs` (devices, retries, taking them back),
   `session/task/attention.rs` (what a session reports), `session/user_request.rs` and `agent/user_request.rs` (why a run
-  needs the user), `state/devices.rs` and `state/unread.rs` (the tables).
+  needs the user), `session/user_news.rs` and `agent/user_news.rs` (what it tells them that needs nothing from them), `state/devices.rs` and `state/unread.rs` (the tables). The user's flags on sessions:
+  `session/flag.rs` (the kinds, a kept flag, and a shown one), `daemon/flags.rs` (setting, clearing, and showing them), `state/flags.rs`
+  (the table); nothing under `agent/` answers an agent with one. What an agent shows the user: `previews/` (a preview, its
+  limits, and `files.rs` its pages), `daemon/previews.rs` (keeping, listing, and reading them), `state/previews.rs` (the
+  tables), `agent/previews.rs` (`preview_show`), `apps/previews.rs`. The user's comments on it: `previews/comments.rs` (their states and
+  limits, and the message an agent gets), `daemon/preview_comments.rs` (keeping, sending, and taking them back), `state/preview_comments.rs`
+  (the table); what a comment points at is `target.rs`, a concept of its own.
+  Where a workflow entity's work stands, and the tracker's Status worked out from it: `relations/stage.rs` (the stage, its events, when it
+  shows, the Status), `relations/publication.rs` (what that owes the tracker), `daemon/status_publishing.rs` (writing and checking it),
+  `tracker/publish.rs` (one write), `session/status_labels.rs` (the words a session shows for its status),
+  `project/shipped.rs` (what a branch would ship, to tell a later change), `daemon/stages.rs` (moving it), `agent/relations.rs`
+  (the workflow tools' request). What blocks it: `relations/blocker.rs` (the model), `state/blockers.rs` (the table), `daemon/blockers.rs`
+  (telling the agent, and the check of the tracker and forge); what it blocks on the tracker is `tracker/blocking.rs`, and the session a
+  Work widget's row opens `daemon/linked_work.rs`.
+- **A user's message** is composed as `session/message_text.rs` (`MessageText`: text with typed references): the only place that writes a
+  reference (a file, another agent, a long paste) as the text the agent gets, and finds it again. Another kind of reference is a variant of its `Reference`. The checkout whose files a
+  prompt box offers is `daemon/files.rs`, over `project/files.rs`; the agents it offers are `daemon/messages.rs`'s, and where the apps find
+  one is `daemon/search.rs`'s (`FoundSession`).
 - **Questions for the user** have one model: `session/question/` (the typed question, `answer.rs` an answer checked
   against it, `rpc.rs` pi's dialogs for `piton attach`, `extension.rs` pi's own dialogs as questions) and one queue,
   `session/questions.rs`. What a kind asks and what its answers mean stay in the kind's file under `agent/`
   (`command_question.rs`, `block.rs`, `write.rs`, `lift.rs`, `workers.rs`, `session_starts.rs`, `source_updates.rs`, and what code in pi's
   process asks: `approval.rs`, an approval such as a permission prompt, `save.rs`, several files written with one
-  approval, and `form.rs`, a form); showing and answering
+  approval, `form.rs`, a form, and `preview_picks.rs`, a pick of a preview's variant); showing and answering
   them is `session/task/asking.rs`. A new kind is a variant of `Ask` with a `Question`, never a dialog of its own.
 - **Inside a module**, a file owns one concept (`session/questions.rs`, `session/lifts.rs`). A type with many handlers,
   such as the session task, gets a child module whose files are named for the handlers' jobs (`session/task/stop.rs`),

@@ -91,15 +91,13 @@ pub struct TrackerItem {
     pub url: Option<String>,
 }
 
-/// An item with its last-known Status and Phase.
+/// An item with its last-known Status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrackerItemView {
     #[serde(flatten)]
     pub item: TrackerItem,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<super::Kept<super::TrackerItemStatus>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub phase: Option<super::Kept<Option<super::Phase>>>,
 }
 
 #[cfg(test)]

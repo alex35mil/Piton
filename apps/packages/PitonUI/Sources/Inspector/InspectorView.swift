@@ -98,6 +98,13 @@ struct OpenInspector: Equatable {
         open = { [weak handler] subject in handler?.inspect(subject) }
     }
 
+    /// The search view's: `search`'s shown result takes the window first, since the Inspector is one of its session's.
+    @MainActor
+    init(_ search: SearchBrowserModel) {
+        id = ObjectIdentifier(search)
+        open = { [weak search] subject in search?.inspect(subject) }
+    }
+
     private init(id: ObjectIdentifier?, open: @escaping @MainActor (SessionInspector.Subject) -> Void) {
         self.id = id
         self.open = open

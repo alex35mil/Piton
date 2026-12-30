@@ -7,7 +7,7 @@ import { sourceUpdateStep } from "../deliverable/source-update.js"
 import { incomingPullRequestContext, incomingRevision } from "../integrations/forge/github/incoming-pr-context.js"
 import { incomingMergeContext } from "../integrations/forge/github/incoming-pr-merge.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
-import { BoardReadsSchema, boardStep, type BoardReadKey } from "./board.js"
+import { boardPages, BoardReadsSchema, boardStep, type BoardReadKey } from "./board.js"
 import { INCOMING_CHECKOUT_TOOLS } from "./operations.js"
 
 // `ship_incoming_pr`: merge a reviewed incoming PR and finish, as one step, like `ship_task`. Readiness (concerns
@@ -35,6 +35,8 @@ const ReadsValidator = compile(
     Type.Object({ pullRequest: EvidenceSchema, ...BoardReadsSchema.properties }, { additionalProperties: false }),
 )
 
+const TITLE = "commitTitle: the squash commit title, by the commit skill's message rules, from the PR's title"
+
 export type ShipIncomingPr = ReadRequired<"pullRequest" | BoardReadKey> | Stop | Ready
 
 export function shipIncomingPr(
@@ -52,7 +54,13 @@ export function shipIncomingPr(
         }
     const reviewed = parse(ReviewedValidator, input.reviewed)
     const pullRead = { tool: read.tool, arguments: read.arguments }
-    if (input.reads === undefined) return { state: "readRequired", reads: [{ ...pullRead, as: "pullRequest" }] }
+    if (input.reads === undefined)
+        return {
+            state: "readRequired",
+            // The board's pages only locate the PR's item: its Status is read once the PR is merged.
+            reads: [{ ...pullRead, as: "pullRequest" }, ...boardPages(context.project, {})],
+            ...(input.commitTitle ? {} : { also: [`${TITLE}; leave it out when the PR is already merged`] }),
+        }
     const { pullRequest: evidence, ...boardReads } = parse(ReadsValidator, input.reads)
 
     const decision = incomingMergeContext(
@@ -64,14 +72,7 @@ export function shipIncomingPr(
         case "blocked":
             return { state: "stop", reason: decision.reason }
         case "merge-needed": {
-            if (!input.commitTitle)
-                return {
-                    state: "readRequired",
-                    reads: [],
-                    also: [
-                        "commitTitle: the squash commit title, by the commit skill's message rules, from the PR's title",
-                    ],
-                }
+            if (!input.commitTitle) return { state: "readRequired", reads: [], also: [TITLE] }
             const merge: Step = {
                 tool: getMcpToolName(context.roles.forge.config.mcpServer, "merge_pull_request", tools),
                 arguments: { ...decision.arguments, commit_title: input.commitTitle },
@@ -79,7 +80,7 @@ export function shipIncomingPr(
             return {
                 state: "ready",
                 next: [merge, pullRead],
-                then: "Call ship_incoming_pr again with the PR read taken after the merge, to finish. When the merge fails for failed checks or conflicts, stop and report it.",
+                then: "Call ship_incoming_pr again with the same reads, the PR read taken after the merge replacing `pullRequest`, to finish. When the merge fails for failed checks or conflicts, stop and report it.",
             }
         }
         case "merged":

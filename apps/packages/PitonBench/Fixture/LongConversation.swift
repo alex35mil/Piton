@@ -146,7 +146,8 @@ public struct LongConversation: Sendable {
         ]
         if let draft {
             fields["draft"] = .object([
-                "key": .string("bench-draft-\(session)"), "text": .string(draft), "images": .array([]),
+                "key": .string("bench-draft-\(session)"), "text": .array([.object(["text": .string(draft)])]),
+                "images": .array([]),
                 "updated_at": .integer(time),
             ])
         }

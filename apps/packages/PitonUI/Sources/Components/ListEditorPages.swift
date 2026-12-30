@@ -50,7 +50,7 @@ struct ListEditorPage<Scope: View, HeaderScope: View>: View {
         switch editor.add {
         case .none:
             EmptyView()
-        case .draft, .pair:
+        case .draft, .pair, .stacked:
             if let draft = EditorDraft(editor.add) { addRow(EditorDraftPage(title: addTitle, draft: draft)) }
         case .menu(let entries):
             addRow(EditorChoicePage(title: addTitle, entries: entries))
@@ -119,12 +119,13 @@ struct EditorEntryPage<Scope: View>: View {
                         .settingRowFrame()
                 }
             }
-            if case .pair(let saved, let change) = row.name {
+            if case .pair(let saved, _, _, let change) = row.name {
                 PitonSection {
                     PitonSettingRow("Save", trailing: .action(.accent) { submit(saved, change) })
                         .disabled(text == row.text && second == saved)
                 }
             }
+            SelectSections(selects: row.leading)
             switch row.trailing {
             case .none: EmptyView()
             case .selects(let selects, _): SelectSections(selects: selects)
@@ -140,15 +141,15 @@ struct EditorEntryPage<Scope: View>: View {
             if let sections = row.scope?.sections { sections() }
             PitonSection {
                 PitonSettingRow(
-                    "Remove",
-                    trailing: .action(.danger) {
+                    row.end.title,
+                    trailing: .action(row.end == .remove ? .danger : .accent) {
                         row.remove()
                         dismiss()
                     })
             }
         }
         .onChange(of: row.text, initial: true) { _, new in text = new }
-        .onChange(of: row.shownValue, initial: true) { _, new in second = new ?? "" }
+        .onChange(of: row.second, initial: true) { _, new in second = new }
     }
 
     /// Whether the entry has anything to edit or note.
@@ -163,11 +164,11 @@ struct EditorEntryPage<Scope: View>: View {
         switch row.name {
         case .field(let rename):
             name(rename)
-        case .pair(let saved, let change):
+        case .pair(let saved, let placeholder, _, let change):
             PitonTextField("", text: $text, mono: true)
                 .onSubmit { submit(saved, change) }
                 .settingRowFrame()
-            PitonTextField("", text: $second, mono: true)
+            PitonTextField(placeholder, text: $second, mono: true)
                 .onSubmit { submit(saved, change) }
                 .settingRowFrame()
         case .fixed, .badge:
@@ -233,13 +234,15 @@ private struct EditorDraftPage: View {
     var body: some View {
         PitonPage(title) {
             PitonSection {
-                EditorDraftFields(placeholders: draft.placeholders, texts: $texts, save: save)
-                    .settingRowFrame()
+                EditorDraftFields(
+                    placeholders: draft.placeholders, texts: $texts, stacked: draft.stacked, save: save
+                )
+                .settingRowFrame()
             }
-            SelectSections(selects: draft.selects)
+            SelectSections(selects: draft.leading + draft.selects)
             PitonSection {
                 PitonSettingRow("Add", trailing: .action(.accent, run: save))
-                    .disabled(!EditorDraftFields.isComplete(texts))
+                    .disabled(!draft.isComplete(texts))
             }
         }
         // Clears what a draft left before put in the selects, once per draft, as it opens: the page also disappears and comes back with its tab, which keeps the draft.
@@ -250,7 +253,7 @@ private struct EditorDraftPage: View {
     }
 
     private func save() {
-        guard EditorDraftFields.isComplete(texts) else { return }
+        guard draft.isComplete(texts) else { return }
         draft.commit(EditorDraftFields.trimmed(texts))
         dismiss()
     }

@@ -2,7 +2,7 @@ import Observation
 import PitonKit
 import SwiftUI
 
-/// Where a question shows: its session's screen, in the window or in a modal (the floating chat's).
+/// Where a question shows: its session's screen, in the window or in a modal (the floating panel's).
 struct QuestionPlace: Hashable {
     let session: SessionKey
     let modal: UUID?
@@ -16,8 +16,10 @@ enum QuestionKey: Hashable {
     case field(Int)
     /// Into the row's list (1) or back out of it (-1); a switch's options.
     case sideways(Int)
-    /// Sends a form, or chooses the row.
+    /// ↩: sends a form, or chooses the row.
     case submit
+    /// Sends a form, from any of its fields.
+    case send
     /// Ticks, flips, or opens the row.
     case toggle
     /// The answer that says no.
@@ -105,7 +107,12 @@ final class QuestionCardModel {
         appeared = now()
         store.keep(place.session, open)
         actions?.register(question: self)
-        if boxIsEmpty(), !TextEditing.isComposing { takeKeys() }
+        if boxIsEmpty(), !TextEditing.isComposing {
+            switch layout {
+            case .keys: actions?.giveKeys(toQuestionAt: place)
+            case .touch: break
+            }
+        }
         placeCaret()
     }
 
@@ -217,10 +224,14 @@ final class QuestionCardModel {
 
     private func send(_ answer: QuestionAnswer) {
         isSending = true
-        let id = open.question.id
+        let question = open.question
         Task {
             do {
-                try await store.answer(place.session, question: id, with: answer)
+                if let actions {
+                    try await actions.answer(question, with: answer, in: place.session)
+                } else {
+                    try await store.answer(place.session, question: question.id, with: answer)
+                }
             } catch {
                 isSending = false
                 actions?.reportFailure("Answer wasn't sent", error)
@@ -246,6 +257,7 @@ final class QuestionCardModel {
             return open.stops.count > 1 && TextEditing.caretLeaves(open.text(row.id), down: count > 0)
         case .sideways(let count): return open.canGoSideways(count)
         case .toggle: return open.canToggle
+        case .send: return open.sendRow != nil
         case .refuse: return open.refusalRow != nil
         case .flip: return open.switchRow != nil
         case .details: return open.hasFolds
@@ -264,6 +276,7 @@ final class QuestionCardModel {
             }
         case .sideways(let count): change { $0.goSideways(count) }
         case .submit: change { $0.submit() }
+        case .send: change { $0.send() }
         case .toggle: change { $0.toggleRow() }
         case .refuse: change { $0.refuse() }
         case .flip:

@@ -17,9 +17,10 @@ public struct AppCommands: Commands {
     static let menuActions: [AppAction] = [
         .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
         .startSessionFromTrackerInCurrentProject,
-        .renameSession, .markSessionUnread, .compactContext, .restartSession, .stopSession,
-        .showSessionActions, .openFiles, .openChanges, .openCommandPalette, .switchSession,
-        .selectNextSession, .selectPreviousSession,
+        .renameSession, .markSessionUnread, .flagSession, .compactContext, .restartSession, .stopSession,
+        .showSessionActions, .openFiles, .openChanges, .toggleReviewPanel, .openCommandPalette, .switchSession,
+        .selectNextSession, .selectPreviousSession, .searchSessions, .filterSidebar, .clearSidebarFilter,
+        .findInSession, .findNext, .findPrevious,
     ]
 
     public var body: some Commands {
@@ -30,18 +31,28 @@ public struct AppCommands: Commands {
             item(.startSessionFromTrackerInCurrentProject, title: "New Session from Tracker in Current Project…")
             item(.renameSession, title: "Rename Session…")
             item(.markSessionUnread)
+            item(.flagSession)
             item(.compactContext)
             item(.restartSession)
             item(.stopSession)
             item(.showSessionActions)
         }
+        CommandGroup(after: .textEditing) {
+            item(.findInSession)
+            item(.findNext)
+            item(.findPrevious)
+        }
         CommandGroup(after: .toolbar) {
             item(.openFiles)
             item(.openChanges)
+            item(.toggleReviewPanel)
             item(.openCommandPalette, title: "Command Palette…")
         }
         CommandMenu("Go") {
             item(.switchSession)
+            item(.searchSessions)
+            item(.filterSidebar)
+            item(.clearSidebarFilter)
             item(.selectNextSession)
             item(.selectPreviousSession)
         }

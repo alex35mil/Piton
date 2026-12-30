@@ -6,8 +6,9 @@ paths:
 
 # pi workflows code structure
 
-`pi/workflows/extensions/` has one folder per workflow or capability, each with a `README.md`: `init`, `epic`, `task`,
-`deliverable`, `pr`, `review`, `project-setup`, `integrations`. The workflows' shared domain (entities, parents, plan
+`pi/workflows/extensions/` has one folder per workflow or capability, each with a `README.md`: `init`, `deliverable`,
+`pr`, `review`, `project-setup`, `integrations`. A workflow starts with its skill (`/task`, by the
+`skill-commands` extension), never a registered command: pi hands a command no images. The workflows' shared domain (entities, parents, plan
 Tasks, branches, review rounds) lives in `__lib/`, one file per concept. General code shared with the extensions
 comes from `pi/extensions/__lib/`; nothing outside `pi/workflows/` imports from here.
 
@@ -22,7 +23,7 @@ comes from `pi/extensions/__lib/`; nothing outside `pi/workflows/` imports from 
   reads) and `linear/` (the Linear client).
 - **Provider code for one role** lives under the role: `tracker/<provider>/`, `forge/<provider>/`.
 - **Single-file concepts** shared across integrations stay at the root next to `index.ts` (`config.ts`, `records.ts`,
-  `phase.ts`, `gate.ts`).
+  `stage.ts`, `gate.ts`).
 - **Name shared code by the concept,** not by its first caller.
 
 `project-setup/` has one file per thing setup can do at a provider or in a file, each with its tools' schemas, and

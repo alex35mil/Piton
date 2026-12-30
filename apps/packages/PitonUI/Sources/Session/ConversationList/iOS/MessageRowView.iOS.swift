@@ -45,7 +45,7 @@
             CATransaction.setDisableActions(true)
             draw(
                 drawing.parts, in: contentView, offset: CGPoint(x: drawing.leading, y: 0), style: style,
-                context: drawing.context)
+                marks: drawing.marks, context: drawing.context)
             CATransaction.commit()
             surfaces.end { $0.show(nil, corner: .l, style: style, fill: .clear, border: nil) }
             texts.end { $0.isHidden = true }
@@ -58,7 +58,8 @@
         }
 
         private func draw(
-            _ parts: [PlacedPart], in parent: UIView, offset: CGPoint, style: RowStyle, context: RowContext
+            _ parts: [PlacedPart], in parent: UIView, offset: CGPoint, style: RowStyle, marks: MatchMarks?,
+            context: RowContext
         ) {
             let at = { (rect: CGRect) in rect.offsetBy(dx: offset.x, dy: offset.y) }
             func surface(_ id: String) -> RowSurface {
@@ -78,17 +79,19 @@
                         border: look.border, dashed: look.dashed, squareLeading: look.squareLeading,
                         marker: marker.map(at), markerColor: look.marker, opacity: look.opacity)
                     if look.light, let outline = card.fill.path {
-                        let light = lights.take(id) {
-                            EdgeLightView()
-                        } install: {
-                            parent.addSubview($0)
+                        for edge in LitEdge.allCases {
+                            let light = lights.take("\(id).\(edge)") {
+                                EdgeLightView()
+                            } install: {
+                                parent.addSubview($0)
+                            }
+                            light.isHidden = false
+                            light.follow(edge, of: outline, thickness: style.borderWidth)
+                            light.update(color: style.accent.cgColor, animated: !UIAccessibility.isReduceMotionEnabled)
                         }
-                        light.isHidden = false
-                        light.follow(bottomOf: outline, thickness: style.borderWidth)
-                        light.update(color: style.accent.cgColor, animated: !UIAccessibility.isReduceMotionEnabled)
                     }
                 case .box(let id, let rect):
-                    surface(id).show(at(rect), corner: nil, style: style, fill: style.base, border: style.hairline)
+                    surface(id).show(at(rect), corner: nil, style: style, fill: style.base, border: .clear)
                 case .rule(let id, let color, let rect), .bar(let id, let color, let rect):
                     surface(id).show(at(rect), corner: nil, style: style, fill: color, border: .clear, borderWidth: 0)
                 case .text(let id, let text, let rect):
@@ -98,7 +101,7 @@
                         parent.addSubview($0)
                     }
                     view.isHidden = false
-                    view.show(text, frame: at(rect), linkColor: style.accent)
+                    view.show(text, frame: at(rect), linkColor: style.accent, marks: marks)
                 case .line(let id, let items, let rect, let tap, let tooltip):
                     let view = lines.take(id) {
                         RowLineView()
@@ -106,9 +109,11 @@
                         parent.addSubview($0)
                     }
                     view.isHidden = false
-                    view.frame = at(rect)
+                    // Its view covers all that its tap takes, the items where the line has them.
+                    let area = tap?.frame ?? rect
+                    view.frame = at(area)
                     view.show(
-                        items.map { ($0.item, $0.frame.offsetBy(dx: -rect.minX, dy: -rect.minY)) }, tap: tap,
+                        items.map { ($0.item, $0.frame.offsetBy(dx: -area.minX, dy: -area.minY)) }, tap: tap?.action,
                         tooltip: tooltip, style: style, context: context)
                 case .scroll(let id, let rect, let content, let inner):
                     let view = scrolls.take(id) {
@@ -120,7 +125,7 @@
                     view.frame = at(rect)
                     view.document.frame = CGRect(x: 0, y: 0, width: rect.width, height: content)
                     view.contentSize = CGSize(width: rect.width, height: content)
-                    draw(inner, in: view.document, offset: .zero, style: style, context: context)
+                    draw(inner, in: view.document, offset: .zero, style: style, marks: marks, context: context)
                 case .images(let id, let sources, let rect):
                     let view = images.take(id) {
                         RowImagesView()

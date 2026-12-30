@@ -91,7 +91,7 @@ impl State {
         rows.into_iter().map(|row| self.decode(row)).collect()
     }
 
-    /// Forgets a session, its draft, and the items it took up.
+    /// Forgets a session, its draft, its flag, its previews, and the items it took up.
     pub fn delete_session(&self, key: SessionKey) -> Result<(), StateError> {
         let conn = self.conn();
         conn.execute("DELETE FROM drafts WHERE session = ?1", params![key as i64])
@@ -101,7 +101,27 @@ impl State {
                     params![key as i64],
                 )
             })
+            .and_then(|_| {
+                conn.execute(
+                    "DELETE FROM session_workflow_entities WHERE session = ?1",
+                    params![key as i64],
+                )
+            })
             .and_then(|_| conn.execute("DELETE FROM failed_starts WHERE session = ?1", params![key as i64]))
+            .and_then(|_| conn.execute("DELETE FROM session_flags WHERE session = ?1", params![key as i64]))
+            .and_then(|_| {
+                conn.execute(
+                    "DELETE FROM preview_comments WHERE preview IN (SELECT id FROM previews WHERE session = ?1)",
+                    params![key as i64],
+                )
+            })
+            .and_then(|_| {
+                conn.execute(
+                    "DELETE FROM preview_revisions WHERE preview IN (SELECT id FROM previews WHERE session = ?1)",
+                    params![key as i64],
+                )
+            })
+            .and_then(|_| conn.execute("DELETE FROM previews WHERE session = ?1", params![key as i64]))
             .and_then(|_| conn.execute("DELETE FROM sessions WHERE key = ?1", params![key as i64]))
             .map_err(|source| sqlite(self.path(), source))?;
         Ok(())
@@ -131,7 +151,7 @@ impl State {
              ON CONFLICT (key) DO UPDATE SET text = ?2, images = ?3, target = ?4, session = ?5, updated_at = ?6",
             params![
                 draft.key.as_str(),
-                draft.text,
+                self.json(&draft.text)?,
                 self.json(&draft.images)?,
                 self.json(&draft.target)?,
                 session,
@@ -166,7 +186,7 @@ impl State {
             .map(|(key, text, images, target, updated_at)| {
                 Ok(Draft {
                     key: DraftKey::parse(&key).ok_or_else(|| self.encoding(format!("draft key {key:?}")))?,
-                    text,
+                    text: serde_json::from_str(&text).map_err(|e| self.encoding(format!("draft text: {e}")))?,
                     images: serde_json::from_str(&images).map_err(|e| self.encoding(format!("draft images: {e}")))?,
                     target: serde_json::from_str(&target).map_err(|e| self.encoding(format!("draft target: {e}")))?,
                     updated_at: updated_at as u64,
@@ -414,7 +434,7 @@ mod tests {
         assert_eq!(state.max_session_key().unwrap(), Some(5));
         let draft = |key: &str, text: &str, target| Draft {
             key: DraftKey::parse(key).unwrap(),
-            text: text.into(),
+            text: crate::session::message_text::MessageText::read(text),
             images: vec![crate::session::attachments::Attachment {
                 id: "a1".into(),
                 mime_type: crate::session::attachments::ImageType::Png,
@@ -439,10 +459,12 @@ mod tests {
         state.put_draft(&new).unwrap();
         state.put_draft(&draft("s1", "composer", session(1))).unwrap();
         // A session has one draft: another key for it replaces the first.
-        state.put_draft(&draft("s2", "composer again", session(1))).unwrap();
+        state
+            .put_draft(&draft("s2", "see [file: src/a.rs] again", session(1)))
+            .unwrap();
         assert_eq!(
             state.drafts().unwrap(),
-            vec![new.clone(), draft("s2", "composer again", session(1))]
+            vec![new.clone(), draft("s2", "see [file: src/a.rs] again", session(1))]
         );
         state.delete_draft(&new.key).unwrap();
         state.delete_session(1).unwrap();

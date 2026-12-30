@@ -76,6 +76,12 @@ impl Daemon {
         })
         .await?;
         let _held = self.source_lock(&source).await;
+        // The sessions of the last worker of that name are still listed, in it.
+        if let Some(refusal) =
+            crate::project::name::slug(&request.name).and_then(|name| self.name_in_deletion(&source, name.as_str()))
+        {
+            return Err(refusal);
+        }
         phase.send_replace(WorkerPhase::Local);
         let mise = self.worker_mise()?;
         let paths = self.config().paths.clone();

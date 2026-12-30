@@ -27,6 +27,10 @@
         ) {
             self.tap = tap
             tapper.isEnabled = tap != nil
+            // A line that takes taps is a button, named by its labels.
+            isAccessibilityElement = tap != nil
+            accessibilityTraits = tap == nil ? .none : .button
+            accessibilityLabel = tap == nil ? nil : LineItem.spoken(items.map(\.item))
             // The last show's views, to reuse by kind: a line shown again as a tool streams changes what its views
             // show instead of making them anew (a spinner keeps its animation).
             var spare = Dictionary(grouping: views, by: \.kind).mapValues { $0.map(\.view) }
@@ -117,7 +121,6 @@
                     put(.fill, fill(color, corner: 0), frame)
                 case .elapsed(let since, let font, let color):
                     let shown = label(style.line("", font: font, color: color), lines: 1)
-                    shown.textAlignment = .right
                     shown.lineBreakMode = .byClipping
                     put(.label, shown, frame)
                     elapsed.append((shown, since, font, color))
@@ -144,11 +147,9 @@
             for surface in spareSurfaces { surface.remove() }
             if !elapsed.isEmpty {
                 let tick = { @MainActor in
-                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    let now = Date()
                     for (label, since, font, color) in elapsed {
-                        label.attributedText = NSAttributedString(
-                            string: Durations.human(milliseconds: now - since),
-                            attributes: [.font: font, .foregroundColor: color])
+                        label.attributedText = RowStyle.elapsed(since: since, now: now, font: font, color: color)
                     }
                 }
                 tick()
@@ -178,6 +179,12 @@
         }
 
         @objc private func tapped() { tap?() }
+
+        override func accessibilityActivate() -> Bool {
+            guard let tap else { return false }
+            tap()
+            return true
+        }
 
         /// A glyph button reaches past the line (`glyphRoom`): touches there are its.
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {

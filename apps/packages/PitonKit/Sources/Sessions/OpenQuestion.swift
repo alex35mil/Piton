@@ -35,10 +35,18 @@ public struct OpenQuestion: Sendable, Hashable {
 
     /// How what shows now is laid out, and what ↩ does in it.
     public enum Arrangement: Sendable, Hashable {
-        /// Fields over buttons: the keys move between the fields, and ↩ sends from any of them.
-        case form
+        /// Fields over buttons: the keys move between the fields, and ⌘↩ sends from any of them.
+        case form(ReturnKey)
         /// Rows to choose from, numbered: ↩ chooses the one the keys are on.
         case list
+    }
+
+    /// What ↩ does in a form.
+    public enum ReturnKey: Sendable, Hashable {
+        /// It sends, as ⌘↩ does.
+        case sends
+        /// It chooses the field the keys are on, since one of them opens a step: ↩ goes into it, so it never sends.
+        case choosesRow
     }
 
     /// What choosing a row comes to, past this question's own state.
@@ -229,7 +237,8 @@ public struct OpenQuestion: Sendable, Hashable {
     public var arrangement: Arrangement {
         switch step {
         case .options?: return .list
-        case .own?, .always?, .deny?: return .form
+        case .own?, .deny?: return .form(.sends)
+        case .always?: return .form(returnKey(alwaysFields))
         case nil: break
         }
         switch question.questionClass {
@@ -237,8 +246,27 @@ public struct OpenQuestion: Sendable, Hashable {
         case .input:
             // A page with nothing to fill in: it and the answers are what there is to choose from.
             if question.link != nil, question.fields.isEmpty { return .list }
-            return directChoice == nil && (offered(.send) != nil || question.link != nil) ? .form : .list
+            return directChoice == nil && (offered(.send) != nil || question.link != nil)
+                ? .form(returnKey(question.fields)) : .list
         }
+    }
+
+    /// What ↩ does in a form of `fields`. From all that may be asked, not from the rows as they show, so it doesn't change
+    /// while the form is filled in: a short choice opens its options until it has an answer, then it's a switch, and an
+    /// option can reveal a field that opens a step.
+    private func returnKey(_ fields: [Question.Field]) -> ReturnKey {
+        fields.contains(where: opensStep) ? .choosesRow : .sends
+    }
+
+    /// Whether `field`, or one its options reveal, chosen or not, opens a step.
+    private func opensStep(_ field: Question.Field) -> Bool {
+        let itself =
+            switch field.input {
+            case .settings: true
+            case .choice(let choice): choice.chosen == nil || !choice.isShort
+            case .choices, .text: false
+            }
+        return itself || field.options.contains { $0.reveals.fields.contains(where: opensStep) }
     }
 
     /// The rows the keys move over: a form's buttons have keys of their own.
@@ -263,8 +291,8 @@ public struct OpenQuestion: Sendable, Hashable {
         }
     }
 
-    /// The button ↩ presses in a form: what it does with what's filled in now.
-    public var submitRow: Row.ID? {
+    /// A form's own button, which ⌘↩ presses from any of its fields.
+    public var sendRow: Row.ID? {
         switch arrangement {
         case .list: return nil
         case .form: break
@@ -274,11 +302,19 @@ public struct OpenQuestion: Sendable, Hashable {
         case .always?: return .save
         case .deny?: return .tellAgent
         case .options?: return nil
-        case nil: break
+        case nil: return offered(.send) == nil ? nil : .answer(.send)
+        }
+    }
+
+    /// The button ↩ presses in a form, or the page it opens; nil where ↩ chooses the row the keys are on.
+    public var submitRow: Row.ID? {
+        switch arrangement {
+        case .list, .form(.choosesRow): return nil
+        case .form(.sends): break
         }
         // On the page's row ↩ opens the page, every time: it never sends from there.
-        if question.link != nil, offered(.send) == nil || highlighted == .link { return .link }
-        return .answer(.send)
+        if step == nil, question.link != nil, sendRow == nil || highlighted == .link { return .link }
+        return sendRow
     }
 
     /// The answer that says no: Deny, Skip, Not now.
@@ -548,19 +584,29 @@ public struct OpenQuestion: Sendable, Hashable {
         if case .field(let field) = id { form.set(field, .picked(.option(option))) }
     }
 
-    /// What ↩ does: sends a form from any of its fields, or chooses the list's row the keys are on. On a list's field it
-    /// goes on to the first answer.
+    /// What ⌘↩ does: sends a form from any of its fields.
+    public mutating func send() -> Outcome { sendRow.map { press($0) } ?? .stays }
+
+    /// Presses a form's button, with what's filled in.
+    private mutating func press(_ button: Row.ID) -> Outcome {
+        let before = highlighted
+        let outcome = choose(button)
+        // Still here, on the same field: it's what's missing, so its options open.
+        if outcome == .stays, step == nil, let before, before == highlighted, opens(before) { return choose(before) }
+        return outcome
+    }
+
+    /// What ↩ does: sends a form from any of its fields, or chooses the row the keys are on in a list and in a form with
+    /// a field that opens a step. From such a form's text, and from a list's field, it goes on.
     public mutating func submit() -> Outcome {
         switch arrangement {
-        case .form:
-            guard let button = submitRow else { return .stays }
-            let before = highlighted
-            let outcome = choose(button)
-            // Still here, on the same field: it's what's missing, so its options open.
-            if outcome == .stays, step == nil, let before, before == highlighted, opens(before) {
-                return choose(before)
+        case .form(.sends): return submitRow.map { press($0) } ?? .stays
+        case .form(.choosesRow):
+            guard !isTyping, let id = highlighted else {
+                move(by: 1)
+                return .stays
             }
-            return outcome
+            return choose(id)
         case .list:
             if let id = highlighted, numbered.contains(where: { $0.id == id }) { return choose(id) }
             highlighted = numbered.first?.id

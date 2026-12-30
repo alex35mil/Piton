@@ -19,7 +19,8 @@ import UniformTypeIdentifiers
 /// By keyboard (`prompt.select_images`, ⇧⌘I): the first image is selected (`selection`); ← and → move, ⇧← and ⇧→ extend, ⌘A
 /// selects all, d, ⌫, or ⌦ remove what's selected, and Space opens the cursor's image in the viewer
 /// (`ImageSelection.press`). Esc, or any other key, ends it and the text has the keys again, as does removing the last
-/// image. The keys reach the selection whatever has SwiftUI's focus: the box routes them (`ImageKeys`) while there's one.
+/// image. The keys reach the selection whatever has SwiftUI's focus: the window's key handling gives them
+/// to the box first while there's one (`PromptBoxLink.pressImages`).
 struct AttachmentsRow: View {
     let images: DraftImages
     /// The attached images as fetched: the box's, which the viewer shows too.
@@ -203,11 +204,10 @@ enum AttachableImages {
     #endif
 
     #if os(macOS)
-        /// The images ⌘V attaches: image files first; else image data, but only when the pasteboard holds no text, which
-        /// pastes into the field instead. Files come before that check because Finder puts a copied file's name on the
+        /// The images a paste or a drop attaches: image files first; else image data, but only when `board` holds no text,
+        /// which goes into the text instead. Files come before that check because Finder puts a copied file's name on the
         /// pasteboard as text too.
-        @MainActor static func pasted() -> [(mimeType: String, data: Data)] {
-            let board = NSPasteboard.general
+        @MainActor static func read(_ board: NSPasteboard) -> [(mimeType: String, data: Data)] {
             if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
                 as? [URL], !urls.isEmpty
             {
@@ -225,251 +225,26 @@ enum AttachableImages {
     #endif
 }
 
-#if os(iOS)
-    /// Pasting into the prompt box on iOS: every Paste (the edit menu's, ⌘V, the keyboard's paste suggestion) goes to the
-    /// field's text view, which pastes only text. Installed on that view (`install(on:)`) as its paste delegate, the
-    /// handler pastes each item that reads as text as plain text, and takes image-only items out of the text: when none of
-    /// a paste's items carried text, its images go to `paste`, while `enabled`.
-    ///
-    /// The text view is SwiftUI's own (the first responder while the field has focus): a stopgap until the prompt has its
-    /// own text view, which takes this over. The keyboard's suggestion offers an image only to a text view that edits
-    /// attributed text, so the view does while the pasteboard holds images and no text; the pasted text stays plain.
-    @MainActor final class ImagePasteHandler: NSObject, UITextPasteDelegate {
-        var enabled = false
-        var paste: ([(mimeType: String, data: Data)]) -> Void = { _ in }
-        private weak var textView: UITextView?
-        /// One paste's items, as the view hands them over one by one; read once the paste is done.
-        private var batch: [PastedItem] = []
-        private var observers: [NSObjectProtocol] = []
-
-        private enum PastedItem {
-            case text
-            case image(NSItemProvider)
-        }
-
-        /// Becomes `textView`'s paste delegate (the view holds it weakly: the box keeps it) and lets it take images.
-        func install(on textView: UITextView) {
-            if textView !== self.textView {
-                self.textView = textView
-                var types = textView.pasteConfiguration?.acceptableTypeIdentifiers ?? []
-                if !types.contains(UTType.image.identifier) {
-                    types.append(UTType.image.identifier)
-                    textView.pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: types)
-                }
-                textView.pasteDelegate = self
-            }
-            if observers.isEmpty {
-                // A copy here, and one in another app (seen when this one is active again).
-                for name in [UIPasteboard.changedNotification, UIApplication.didBecomeActiveNotification] {
-                    observers.append(
-                        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
-                            [weak self] _ in
-                            MainActor.assumeIsolated { self?.followPasteboard() }
-                        })
-                }
-            }
-            followPasteboard()
-        }
-
-        /// Attributed editing only while the pasteboard holds images and no text: what the keyboard's suggestion needs to
-        /// offer an image. Metadata only, so no paste prompt.
-        private func followPasteboard() {
-            let board = UIPasteboard.general
-            textView?.allowsEditingTextAttributes = board.hasImages && !board.hasStrings
-        }
-
-        func textPasteConfigurationSupporting(
-            _ supporting: any UITextPasteConfigurationSupporting, transform item: any UITextPasteItem
-        ) {
-            let provider = item.itemProvider
-            if provider.canLoadObject(ofClass: String.self) {
-                // Its string, not the view's default (which with attributed editing keeps styling and images).
-                collect(.text)
-                Task {
-                    if let string = await Self.string(provider) {
-                        item.setResult(string: string)
-                    } else {
-                        item.setNoResult()
-                    }
-                }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                item.setNoResult()
-                collect(.image(provider))
-            } else {
-                item.setNoResult()
-            }
-        }
-
-        func textPasteConfigurationSupporting(
-            _ supporting: any UITextPasteConfigurationSupporting,
-            combineItemAttributedStrings itemStrings: [NSAttributedString], for textRange: UITextRange
-        ) -> NSAttributedString {
-            // Plain text in the field's font: the source's styling never shows.
-            let joined = itemStrings.map(\.string).joined()
-            let font = (supporting as? UITextView)?.font
-            return NSAttributedString(string: joined, attributes: font.map { [.font: $0] } ?? [:])
-        }
-
-        /// The view hands over a paste's items one after another in one turn: the batch is read on the next.
-        private func collect(_ item: PastedItem) {
-            if batch.isEmpty { Task { self.finish() } }
-            batch.append(item)
-        }
-
-        private func finish() {
-            let items = batch
-            batch = []
-            var providers: [NSItemProvider] = []
-            for item in items {
-                switch item {
-                case .text: return
-                case .image(let provider): providers.append(provider)
-                }
-            }
-            guard enabled, !providers.isEmpty else { return }
-            Task {
-                var images: [(mimeType: String, data: Data)] = []
-                for provider in providers {
-                    if let image = await Self.load(provider) { images.append(image) }
-                }
-                if !images.isEmpty { paste(images) }
-            }
-        }
-
-        /// The provider's text; nil when it can't be loaded.
-        private static func string(_ provider: NSItemProvider) async -> String? {
-            await withCheckedContinuation { done in
-                _ = provider.loadObject(ofClass: String.self) { string, _ in done.resume(returning: string) }
-            }
-        }
-
-        /// The provider's image data in a type the host takes; nil when it can't be loaded or converted.
-        private static func load(_ provider: NSItemProvider) async -> (mimeType: String, data: Data)? {
-            let data: Data? = await withCheckedContinuation { done in
-                _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                    done.resume(returning: data)
-                }
-            }
-            return data.flatMap { AttachableImages.taken($0, type: nil) }
-        }
-    }
-#endif
-
 #if os(macOS)
-    /// ⌘V in the window while `active` (the prompt box has focus): when the pasteboard has images, `paste` gets them and
-    /// the key goes no further; otherwise the key goes on to the menu's Paste (text into the field). A local key
-    /// monitor, as the window's keymap uses (`KeyDispatcher`): it sees the key before the menu's key equivalent.
-    struct ImagePasteMonitor: NSViewRepresentable {
-        let active: Bool
-        let paste: ([(mimeType: String, data: Data)]) -> Void
-
-        func makeNSView(context: Context) -> MonitorView {
-            let view = MonitorView()
-            update(view)
-            return view
-        }
-
-        func updateNSView(_ view: MonitorView, context: Context) { update(view) }
-
-        private func update(_ view: MonitorView) {
-            view.active = active
-            view.paste = paste
-        }
-
-        final class MonitorView: NSView {
-            var active = false
-            var paste: ([(mimeType: String, data: Data)]) -> Void = { _ in }
-            private var monitor: Any?
-
-            override func viewDidMoveToWindow() {
-                super.viewDidMoveToWindow()
-                if let monitor { NSEvent.removeMonitor(monitor) }
-                monitor = nil
-                guard let window else { return }
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
-                    guard let self, self.active, event.window === window,
-                        event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                        event.charactersIgnoringModifiers?.lowercased() == "v"
-                    else { return event }
-                    let pasted = MainActor.assumeIsolated { AttachableImages.pasted() }
-                    guard !pasted.isEmpty else { return event }
-                    self.paste(pasted)
-                    return nil
-                }
-            }
-
-            override func removeFromSuperview() {
-                if let monitor { NSEvent.removeMonitor(monitor) }
-                monitor = nil
-                super.removeFromSuperview()
-            }
-        }
-    }
-#endif
-
-#if os(macOS)
-    /// The keys of a prompt box's image selection, while there's one (`active`): a local key monitor sees them before the
-    /// text field (which would take ⌫, ⌘A, and the arrows) and the menus. A key the selection takes goes no further;
-    /// any other key ends the selection (`press` says so) and goes on to the text.
-    struct ImageKeyMonitor: NSViewRepresentable {
-        let active: Bool
-        let press: (ImageKey) -> Bool
-
-        func makeNSView(context: Context) -> MonitorView {
-            let view = MonitorView()
-            update(view)
-            return view
-        }
-
-        func updateNSView(_ view: MonitorView, context: Context) { update(view) }
-
-        private func update(_ view: MonitorView) {
-            view.active = active
-            view.press = press
-        }
-
-        /// The key an event is, for the selection.
-        static func key(_ event: NSEvent) -> ImageKey {
+    extension ImageKey {
+        /// The key an event is, for a prompt box's image selection.
+        init(_ event: NSEvent) {
             let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
             switch (event.keyCode, modifiers) {
-            case (123, []): return .left
-            case (124, []): return .right
-            case (123, .shift): return .shiftLeft
-            case (124, .shift): return .shiftRight
+            case (123, []): self = .left
+            case (124, []): self = .right
+            case (123, .shift): self = .shiftLeft
+            case (124, .shift): self = .shiftRight
             // ⌫ and ⌦ (forward delete).
-            case (51, []), (117, []): return .remove
-            case (53, []): return .escape
-            case (49, []): return .preview
-            default: break
-            }
-            switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
-            case ("a", .command): return .selectAll
-            case ("d", []): return .remove
-            default: return .other
-            }
-        }
-
-        final class MonitorView: NSView {
-            var active = false
-            var press: (ImageKey) -> Bool = { _ in false }
-            private var monitor: Any?
-
-            override func viewDidMoveToWindow() {
-                super.viewDidMoveToWindow()
-                if let monitor { NSEvent.removeMonitor(monitor) }
-                monitor = nil
-                guard let window else { return }
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
-                    guard let self, self.active, event.window === window else { return event }
-                    let handled = MainActor.assumeIsolated { self.press(ImageKeyMonitor.key(event)) }
-                    return handled ? nil : event
+            case (51, []), (117, []): self = .remove
+            case (53, []): self = .escape
+            case (49, []): self = .preview
+            default:
+                switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
+                case ("a", .command): self = .selectAll
+                case ("d", []): self = .remove
+                default: self = .other
                 }
-            }
-
-            override func removeFromSuperview() {
-                if let monitor { NSEvent.removeMonitor(monitor) }
-                monitor = nil
-                super.removeFromSuperview()
             }
         }
     }

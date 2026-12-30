@@ -12,6 +12,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::previews::{PreviewId, RevisionNumber};
+
 /// A view the apps know, matched exhaustively.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -21,6 +23,58 @@ pub enum ToolView {
         findings: Vec<ReviewFinding>,
         signoff: Signoff,
     },
+    /// A revision of a preview the agent showed (the `show_mockup` tool's): the apps open it in the Review Panel.
+    Preview {
+        preview: PreviewId,
+        revision: RevisionNumber,
+        title: String,
+        /// Its variants' names, in order.
+        variants: Vec<String>,
+    },
+}
+
+/// A call in words, which a tool whose arguments say little declares as a view of type `words`. Never sent on as a
+/// view: its parts become the call's own input and summary (`tool_call`), which every client already draws.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CallWords {
+    Words {
+        /// What it was about: `button "Save"`.
+        #[serde(default)]
+        about: Option<String>,
+        /// What came of it: "nothing changed".
+        #[serde(default)]
+        outcome: Option<String>,
+    },
+}
+
+impl CallWords {
+    /// The words a result's `details` declares.
+    pub fn of(details: Option<&Value>) -> Option<CallWords> {
+        Self::declared(details?.get("view")?)
+    }
+
+    /// The words a declared view is, when it's them.
+    pub fn declared(view: &Value) -> Option<CallWords> {
+        serde_json::from_value(view.clone()).ok()
+    }
+
+    pub fn about(self) -> Option<String> {
+        let CallWords::Words { about, .. } = self;
+        about
+    }
+
+    pub fn outcome(self) -> Option<String> {
+        let CallWords::Words { outcome, .. } = self;
+        outcome
+    }
+
+    /// Both in one line, for a call that has no place for its outcome.
+    pub fn line(self) -> Option<String> {
+        let CallWords::Words { about, outcome } = self;
+        let parts: Vec<String> = [about, outcome].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
 }
 
 /// One review finding. pi's fields are camelCase; the wire's are snake_case.
@@ -82,7 +136,9 @@ mod tests {
     fn a_review_view_is_read_from_pi_and_sent_snake_case() {
         let details = json!({"view": {"type": "review", "findings": [finding()], "signoff": "blocked"}});
         let view = ToolView::of(Some(&details)).unwrap();
-        let ToolView::Review { findings, signoff } = &view;
+        let ToolView::Review { findings, signoff } = &view else {
+            panic!("review")
+        };
         assert_eq!(*signoff, Signoff::Blocked);
         assert_eq!(findings[0].severity, Severity::Blocking);
         assert_eq!(findings[0].user_decision, None);
@@ -97,6 +153,27 @@ mod tests {
             panic!("review")
         };
         assert_eq!(findings[0].user_decision.as_deref(), Some("Pick one"));
+    }
+
+    #[test]
+    fn a_preview_view_names_its_revision() {
+        let shown =
+            json!({"type": "preview", "preview": 3, "revision": 2, "title": "Settings", "variants": ["Cards", "List"]});
+        let view = ToolView::of(Some(&json!({"view": shown}))).unwrap();
+        assert_eq!(
+            view,
+            ToolView::Preview {
+                preview: 3,
+                revision: 2,
+                title: "Settings".into(),
+                variants: vec!["Cards".into(), "List".into()]
+            }
+        );
+        assert_eq!(serde_json::to_value(&view).unwrap(), shown);
+        assert_eq!(
+            ToolView::of(Some(&json!({"view": {"type": "preview", "title": "Settings"}}))),
+            None
+        );
     }
 
     #[test]

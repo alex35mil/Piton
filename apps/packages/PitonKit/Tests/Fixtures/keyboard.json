@@ -5,18 +5,23 @@
     "picker",
     "prompt",
     "new_session_prompt",
+    "find",
+    "find_bar",
     "question",
     "question_rows",
     "diagram",
     "explorer",
     "changes",
+    "review_panel",
+    "focused_review_panel",
+    "search",
     "session_picker",
     "project_picker",
     "tracker_picker",
     "worker_picker",
     "command_palette",
     "session_action_picker",
-    "floating_chat"
+    "floating_panel"
   ],
   "row_kinds": {
     "project_picker": [
@@ -35,6 +40,8 @@
     "app.start_session_from_tracker_in_current_project",
     "app.rename_session",
     "app.mark_session_unread",
+    "app.flag_session",
+    "app.clear_session_flag",
     "app.stop_session",
     "app.restart_session",
     "app.compact_context",
@@ -47,17 +54,30 @@
     "app.refresh_credentials",
     "app.open_files",
     "app.open_changes",
+    "app.toggle_review_panel",
     "app.open_command_palette",
     "app.switch_session",
+    "app.search_sessions",
+    "app.filter_sidebar",
+    "app.clear_sidebar_filter",
+    "app.find_in_session",
+    "app.find_next",
+    "app.find_previous",
+    "find.close",
     "app.show_session_actions",
     "app.select_next_session",
     "app.select_previous_session",
     "app.scroll_sidebar_up",
     "app.scroll_sidebar_down",
+    "app.focus_left",
+    "app.focus_right",
+    "app.focus_up",
+    "app.focus_down",
     "picker.show_actions",
     "picker.show_menu",
     "picker.change_project",
     "session_picker.show_session",
+    "session_picker.open_floating",
     "project_picker.choose_project",
     "project_picker.open_prompt_in_new_worker",
     "project_picker.open_prompt_in_source",
@@ -85,6 +105,7 @@
     "worker_picker.open_prompt",
     "command_palette.run_command",
     "session_action_picker.run_action",
+    "search.open_result",
     "prompt.open_models",
     "prompt.open_gates",
     "prompt.change_model",
@@ -93,9 +114,11 @@
     "new_session_prompt.change_runtime",
     "prompt.attach_images",
     "prompt.select_images",
+    "prompt.open_paste",
     "prompt.send_or_steer",
     "prompt.send_or_follow_up",
     "prompt.insert_newline",
+    "prompt.toggle_full_window",
     "prompt.edit_last_queued",
     "prompt.cancel_edit",
     "conversation.scroll_line_up",
@@ -105,11 +128,15 @@
     "conversation.scroll_to_bottom",
     "conversation.scroll_to_first_response",
     "conversation.scroll_to_last_response",
+    "conversation.toggle_message",
+    "conversation.quote_selection",
+    "conversation.stop_agent",
     "conversation.answer_question",
     "question.select_next_row",
     "question.select_previous_row",
     "question.select_next_field",
     "question.select_previous_field",
+    "question.send",
     "question.refuse",
     "question.go_back",
     "question.flip_switch",
@@ -144,8 +171,29 @@
     "changes.scroll_lines_up",
     "changes.scroll_lines_down",
     "changes.copy",
-    "floating_chat.switch_chat",
-    "floating_chat.open_in_window"
+    "review_panel.close",
+    "review_panel.toggle_full_window",
+    "review_panel.toggle_focus",
+    "review_panel.select_next_variant",
+    "review_panel.select_previous_variant",
+    "review_panel.select_newer_revision",
+    "review_panel.select_older_revision",
+    "review_panel.select_next_mockup",
+    "review_panel.select_previous_mockup",
+    "review_panel.show_panel_size",
+    "review_panel.show_wide_size",
+    "review_panel.show_tablet_size",
+    "review_panel.show_mobile_size",
+    "review_panel.comment",
+    "review_panel.send_comments",
+    "review_panel.select_next_comment",
+    "review_panel.select_previous_comment",
+    "review_panel.toggle_comments",
+    "review_panel.pick_variant",
+    "review_panel.skip_pick",
+    "review_panel.widen",
+    "review_panel.narrow",
+    "floating_panel.open_in_window"
   ],
   "descriptions": {
     "app.start_session": {
@@ -166,35 +214,43 @@
     },
     "app.rename_session": {
       "context": "app",
-      "description": "Renames the selected session."
+      "description": "Renames the session in front (in the floating panel, else the selected one)."
     },
     "app.mark_session_unread": {
       "context": "app",
-      "description": "Marks the session or chat in front unread (the floating chat, else the selected one), to keep it for later, and closes it."
+      "description": "Marks the session or chat in front unread (in the floating panel, else the selected one), to keep it for later, and closes it."
+    },
+    "app.flag_session": {
+      "context": "app",
+      "description": "Flags the session or chat in front (in the floating panel, else the selected one) to come back to, with a note, or edits its flag."
+    },
+    "app.clear_session_flag": {
+      "context": "app",
+      "description": "Clears the flag of the session or chat in front (in the floating panel, else the selected one)."
     },
     "app.stop_session": {
       "context": "app",
-      "description": "Stops the selected session (or chat's session), after asking."
+      "description": "Stops the session or chat in front (in the floating panel, else the selected one), after asking."
     },
     "app.restart_session": {
       "context": "app",
-      "description": "Restarts the live session or chat in front (the floating chat, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something."
+      "description": "Restarts the live session or chat in front (in the floating panel, else the selected one) on its conversation, so it reads its extensions, settings, and environment again. Asks first when that would lose something."
     },
     "app.compact_context": {
       "context": "app",
-      "description": "Has the live session or chat in front (the floating chat, else the selected one) summarize its conversation now, to free its context. Only between runs."
+      "description": "Has the live session or chat in front (in the floating panel, else the selected one) summarize its conversation now, to free its context. Only between runs."
     },
     "app.clear_context": {
       "context": "app",
-      "description": "Starts the selected chat (the Assistant's or a project's) on a new session, the last exchanges carried over."
+      "description": "Starts the chat in front (the Assistant's or a project's) on a new session, the last exchanges carried over."
     },
     "app.edit_chat_memory": {
       "context": "app",
-      "description": "Opens the selected chat's memory editor."
+      "description": "Opens the memory editor of the chat in front."
     },
     "app.open_floating_chat": {
       "context": "app",
-      "description": "Opens a chat over the window without leaving what's open."
+      "description": "Opens the chat nearest to what's in the window in the floating panel, without leaving what's open."
     },
     "app.open_assistant": {
       "context": "app",
@@ -220,17 +276,49 @@
       "context": "app",
       "description": "Opens the explorer on the unstaged and staged changes in the shown session's checkout."
     },
+    "app.toggle_review_panel": {
+      "context": "app",
+      "description": "Opens the Review Panel on the newest mockup the shown session's agent made, or closes it."
+    },
     "app.open_command_palette": {
       "context": "app",
       "description": "Opens the command palette."
     },
     "app.switch_session": {
       "context": "app",
-      "description": "Opens the session picker: chats, sessions, and drafts."
+      "description": "Opens the session picker: chats, sessions, and drafts. With the floating panel open, it switches what the panel shows."
+    },
+    "app.search_sessions": {
+      "context": "app",
+      "description": "Searches the messages of every session and chat, running or not, in every project."
+    },
+    "app.filter_sidebar": {
+      "context": "app",
+      "description": "Puts the caret in the field over the session list, which narrows it by text, project, agent, stage, flag, and more. Shows the sidebar first when it's hidden."
+    },
+    "app.clear_sidebar_filter": {
+      "context": "app",
+      "description": "Shows every session in the sidebar again. No default key."
+    },
+    "app.find_in_session": {
+      "context": "app",
+      "description": "Finds text in the conversation in front (the floating panel's, else the selected one's), all of it."
+    },
+    "app.find_next": {
+      "context": "app",
+      "description": "Goes to the match after the current one."
+    },
+    "app.find_previous": {
+      "context": "app",
+      "description": "Goes to the match before the current one."
+    },
+    "find.close": {
+      "context": "find",
+      "description": "Closes the find bar, or clears the marks of a search's result."
     },
     "app.show_session_actions": {
       "context": "app",
-      "description": "Lists what can be done to the session or chat in front (the floating chat, else the selected one): the same actions as its menu."
+      "description": "Lists what can be done to the session or chat in front (in the floating panel, else the selected one): the same actions as its menu."
     },
     "app.select_next_session": {
       "context": "app",
@@ -242,11 +330,27 @@
     },
     "app.scroll_sidebar_up": {
       "context": "app",
-      "description": "Scrolls the sidebar up 15 lines."
+      "description": "Scrolls the sidebar up 15 lines: the session list, or the results in the search of every session."
     },
     "app.scroll_sidebar_down": {
       "context": "app",
-      "description": "Scrolls the sidebar down 15 lines."
+      "description": "Scrolls the sidebar down 15 lines: the session list, or the results in the search of every session."
+    },
+    "app.focus_left": {
+      "context": "app",
+      "description": "Moves the keyboard focus to the nearest area on the left: the sidebar, the prompt box, the widgets, or the Review Panel's mockup or comments (Mac and iPad)."
+    },
+    "app.focus_right": {
+      "context": "app",
+      "description": "Moves the keyboard focus to the nearest area on the right (Mac and iPad)."
+    },
+    "app.focus_up": {
+      "context": "app",
+      "description": "Moves the keyboard focus to the nearest area above (Mac and iPad)."
+    },
+    "app.focus_down": {
+      "context": "app",
+      "description": "Moves the keyboard focus to the nearest area below (Mac and iPad)."
     },
     "picker.show_actions": {
       "context": "picker",
@@ -262,7 +366,11 @@
     },
     "session_picker.show_session": {
       "context": "session_picker",
-      "description": "Shows the selected chat or session, or opens the selected draft."
+      "description": "Shows the selected chat or session, or opens the selected draft: in the window, or in the floating panel while it's open."
+    },
+    "session_picker.open_floating": {
+      "context": "session_picker",
+      "description": "Shows the selected chat, session, or draft in the floating panel, over what's in the window."
     },
     "project_picker.choose_project": {
       "context": "project_picker",
@@ -372,6 +480,10 @@
       "context": "session_action_picker",
       "description": "Runs the selected action on the session or chat."
     },
+    "search.open_result": {
+      "context": "search",
+      "description": "Shows the selected result in its session, in the window; a stopped session's agent doesn't start."
+    },
     "prompt.open_models": {
       "context": "prompt",
       "description": "Opens the prompt box's model control: each agent's model and thinking level, and the profiles."
@@ -404,6 +516,10 @@
       "context": "prompt",
       "description": "Selects the prompt box's images, to move over and delete."
     },
+    "prompt.open_paste": {
+      "context": "prompt",
+      "description": "Shows the long pasted text closest to the prompt box's caret, to read it or put it in the box as text."
+    },
     "prompt.send_or_steer": {
       "context": "prompt",
       "description": "Sends the prompt box: a steer while the agent works."
@@ -415,6 +531,10 @@
     "prompt.insert_newline": {
       "context": "prompt",
       "description": "Breaks the line in the prompt box, and in a question's text."
+    },
+    "prompt.toggle_full_window": {
+      "context": "prompt",
+      "description": "Opens the prompt box over the whole window, for a long draft, or puts it back."
     },
     "prompt.edit_last_queued": {
       "context": "prompt",
@@ -452,6 +572,18 @@
       "context": "conversation",
       "description": "Scrolls the latest turn's last response to the top."
     },
+    "conversation.toggle_message": {
+      "context": "conversation",
+      "description": "Opens the lowest long message of yours on screen and its code, or folds them."
+    },
+    "conversation.quote_selection": {
+      "context": "conversation",
+      "description": "Quotes the text selected in the conversation in the prompt box."
+    },
+    "conversation.stop_agent": {
+      "context": "conversation",
+      "description": "Stops the agent while it works; the session and what's in the prompt box stay."
+    },
     "conversation.answer_question": {
       "context": "conversation",
       "description": "Moves the keys from the prompt box to the question the session asks."
@@ -471,6 +603,10 @@
     "question.select_previous_field": {
       "context": "question",
       "description": "Selects the question's previous field or answer, out of a text of several lines too."
+    },
+    "question.send": {
+      "context": "question",
+      "description": "Sends the question's form from any of its fields."
     },
     "question.refuse": {
       "context": "question",
@@ -498,7 +634,7 @@
     },
     "question_rows.choose": {
       "context": "question_rows",
-      "description": "Sends the question's form, or chooses the selected answer."
+      "description": "Sends the question's form, or chooses the selected answer. In a form with a field that opens a list, chooses the selected field."
     },
     "question_rows.toggle": {
       "context": "question_rows",
@@ -608,13 +744,97 @@
       "context": "changes",
       "description": "Copies the open changes."
     },
-    "floating_chat.switch_chat": {
-      "context": "floating_chat",
-      "description": "In the floating chat: picks another chat to show, nearest first."
+    "review_panel.close": {
+      "context": "review_panel",
+      "description": "While the Review Panel covers the window: puts it back beside the conversation where it fits, else closes it."
     },
-    "floating_chat.open_in_window": {
-      "context": "floating_chat",
-      "description": "In the floating chat: shows its chat in the window instead."
+    "review_panel.toggle_full_window": {
+      "context": "review_panel",
+      "description": "Gives the Review Panel the whole window, or puts it back beside the conversation."
+    },
+    "review_panel.toggle_focus": {
+      "context": "review_panel",
+      "description": "Moves the keyboard focus into the open mockup, or back out of it."
+    },
+    "review_panel.select_next_variant": {
+      "context": "review_panel",
+      "description": "Shows the open mockup's next variant."
+    },
+    "review_panel.select_previous_variant": {
+      "context": "review_panel",
+      "description": "Shows the open mockup's previous variant."
+    },
+    "review_panel.select_newer_revision": {
+      "context": "review_panel",
+      "description": "Shows the open mockup's next newer revision."
+    },
+    "review_panel.select_older_revision": {
+      "context": "review_panel",
+      "description": "Shows the open mockup's next older revision."
+    },
+    "review_panel.select_next_mockup": {
+      "context": "review_panel",
+      "description": "Shows the session's next mockup."
+    },
+    "review_panel.select_previous_mockup": {
+      "context": "review_panel",
+      "description": "Shows the session's previous mockup."
+    },
+    "review_panel.show_panel_size": {
+      "context": "review_panel",
+      "description": "Shows the mockup at the Review Panel's own size."
+    },
+    "review_panel.show_wide_size": {
+      "context": "review_panel",
+      "description": "Shows the mockup at a wide screen's size (1440 by 900)."
+    },
+    "review_panel.show_tablet_size": {
+      "context": "review_panel",
+      "description": "Shows the mockup at a tablet's size (820 by 1180)."
+    },
+    "review_panel.show_mobile_size": {
+      "context": "review_panel",
+      "description": "Shows the mockup at a phone's size (390 by 844)."
+    },
+    "review_panel.comment": {
+      "context": "review_panel",
+      "description": "Turns comment mode on or off: a click, or the arrows and Return, chooses a part of the open mockup to write about."
+    },
+    "review_panel.send_comments": {
+      "context": "review_panel",
+      "description": "Sends every unsent comment on the open mockup to the agent."
+    },
+    "review_panel.select_next_comment": {
+      "context": "review_panel",
+      "description": "Goes to the open mockup's next comment, and opens it when it isn't sent."
+    },
+    "review_panel.select_previous_comment": {
+      "context": "review_panel",
+      "description": "Goes to the open mockup's previous comment, and opens it when it isn't sent."
+    },
+    "review_panel.toggle_comments": {
+      "context": "review_panel",
+      "description": "Folds the list of the open mockup's comments, or unfolds it."
+    },
+    "review_panel.pick_variant": {
+      "context": "review_panel",
+      "description": "Picks the shown variant, when the agent asked for one to be picked. Unsent comments go with it."
+    },
+    "review_panel.skip_pick": {
+      "context": "review_panel",
+      "description": "Answers the agent's request to pick a variant without picking one."
+    },
+    "review_panel.widen": {
+      "context": "review_panel",
+      "description": "Makes the Review Panel wider beside the conversation."
+    },
+    "review_panel.narrow": {
+      "context": "review_panel",
+      "description": "Makes the Review Panel narrower beside the conversation."
+    },
+    "floating_panel.open_in_window": {
+      "context": "floating_panel",
+      "description": "In the floating panel: shows what it has in the window instead."
     }
   },
   "modifiers": [

@@ -1,6 +1,4 @@
 //! `workflows.tracker.labels`: the label groups workflows manage, and the labels outside them the user keeps or has retired.
-//! Linear's Phase label groups (`workflows.tracker.phase`) are managed labels too, so their names are checked here with the
-//! groups'.
 //!
 //! Workflows apply labels by name, so every managed name must be unique where an item sees it (case-insensitive): the
 //! repository on GitHub; each Linear catalog (issues, Projects), workspace and team labels together.
@@ -10,7 +8,6 @@ use std::fmt;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{LinearPhase, LinearPhaseGroup};
 use crate::config::model::{
     key::{Issue, Key},
     tables::integration::Line,
@@ -225,15 +222,6 @@ fn none<T>() -> Option<T> {
 
 pub type GitHubLabels = Labels<GitHubLabelGroup, GitHubLabelEntry>;
 pub type LinearLabels = Labels<LinearLabelGroup, LinearLabelEntry>;
-
-/// One label per Phase.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LinearPhaseLabels {
-    pub planning: LabelDefinition,
-    pub execution: LabelDefinition,
-    pub self_review: LabelDefinition,
-}
 
 /// The reserved group whose value comes from the item's workflow Kind.
 const KIND: &str = "kind";
@@ -511,13 +499,13 @@ pub fn check_github(labels: Option<&GitHubLabels>, at: &Key) -> Result<(), Issue
     )
 }
 
-/// `workflows.tracker.labels` and `workflows.tracker.phase` of a Linear tracker; `at` is `tracker`.
-pub fn check_linear(labels: Option<&LinearLabels>, phase: Option<&LinearPhase>, at: &Key) -> Result<(), Issue> {
-    let groups_at = at.name("labels").name("groups");
-    let groups: Vec<(&LabelKey, &LinearLabelGroup)> = labels
-        .iter()
-        .flat_map(|labels| labels.groups.iter().flatten())
-        .collect();
+/// `workflows.tracker.labels` of a Linear tracker.
+pub fn check_linear(labels: Option<&LinearLabels>, at: &Key) -> Result<(), Issue> {
+    let Some(labels) = labels else {
+        return Ok(());
+    };
+    let groups_at = at.name("groups");
+    let groups: Vec<(&LabelKey, &LinearLabelGroup)> = labels.groups.iter().flatten().collect();
     for (key, group) in &groups {
         Group::from(*group).check(Tracker::Linear, key, &groups_at.name(key.as_str()))?;
     }
@@ -534,22 +522,6 @@ pub fn check_linear(labels: Option<&LinearLabels>, phase: Option<&LinearPhase>, 
             }
             names.add(name.as_str(), key)
         };
-        if let Some(phase) = phase {
-            let (group, part): (&LinearPhaseGroup, &str) = match catalog {
-                LinearCatalog::Issue => (&phase.issues, "issues"),
-                LinearCatalog::Project => (&phase.projects, "projects"),
-            };
-            let at = at.name("phase").name(part);
-            add(&group.group.name, at.name("group").name("name"))?;
-            let values = at.name("values");
-            for (value, definition) in [
-                ("planning", &group.values.planning),
-                ("execution", &group.values.execution),
-                ("self_review", &group.values.self_review),
-            ] {
-                add(&definition.name, values.name(value).name("name"))?;
-            }
-        }
         for (key, group) in &groups {
             let at = groups_at.name(key.as_str());
             let values = Group::from(*group).values_for(key, item);
@@ -565,11 +537,8 @@ pub fn check_linear(labels: Option<&LinearLabels>, phase: Option<&LinearPhase>, 
         }
         catalogs.push((catalog, names));
     }
-    let Some(labels) = labels else {
-        return Ok(());
-    };
     check_lists(
-        &at.name("labels"),
+        at,
         labels.unmanaged.as_ref().map_or(&[], |unmanaged| &unmanaged.keep[..]),
         labels.retired.as_deref().unwrap_or_default(),
         |entry| entry.name.as_str(),

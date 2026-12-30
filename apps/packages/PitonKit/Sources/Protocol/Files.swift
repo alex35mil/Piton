@@ -1,7 +1,24 @@
 import Foundation
 
-// A session's checkout, browsed: `session.files`, `session.file`, `session.changes`, and `session.change_diff` replies.
+// A session's checkout, browsed: `files.list`, `session.file`, `session.changes`, and `session.change_diff` replies.
 // Mirrored from the daemon: see `Protocol.swift` (`cli/src/project/files.rs`, `cli/src/project/changes.rs`).
+
+/// What `files.list` replies: the files of the checkout a prompt box's session has or will have.
+public enum FileListing: Decodable, Sendable, Hashable {
+    case files(CheckoutFiles)
+    /// Its folder isn't in a Git checkout.
+    case noCheckout
+
+    private enum CodingKeys: String, CodingKey { case kind }
+
+    public init(from decoder: Decoder) throws {
+        switch try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .kind) {
+        case "files": self = .files(try CheckoutFiles(from: decoder))
+        case "no_checkout": self = .noCheckout
+        case let kind: throw UnknownVariant(kind: "file listing", value: kind)
+        }
+    }
+}
 
 /// A checkout's files, by their paths from its top folder: tracked and untracked, never ignored.
 public struct CheckoutFiles: Decodable, Sendable, Hashable {

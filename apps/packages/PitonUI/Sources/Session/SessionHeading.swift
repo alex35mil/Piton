@@ -16,6 +16,16 @@ struct SessionHeading: View {
     let target: SessionMenuTarget
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
+    @Environment(ActionHandler.self) private var actions
+
+    /// The session on screen, whose mockups it opens; none for a conversation that's only read.
+    private var session: SessionKey? {
+        switch target {
+        case .session(let key): key
+        case .chat(let chat): actions.store.chat(chat)?.session?.key
+        case .past: nil
+        }
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: theme.space.s) {
@@ -35,7 +45,10 @@ struct SessionHeading: View {
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: theme.space.m)
-            HeadingMenu(target: target)
+            HStack(spacing: 0) {
+                if let session { PreviewsButton(session: session) }
+                HeadingMenu(target: target)
+            }
         }
         // The cards' and the box's inset in the column, so the title and the menu line up with them.
         .padding(.horizontal, theme.space.l)
@@ -44,6 +57,14 @@ struct SessionHeading: View {
 
     /// A project's name, from its source checkout's path.
     static func projectName(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
+
+    /// A chat's project line: a parent's chat's project; none for a project's (its name is the project's) or the app's.
+    static func project(of chat: ChatEntry) -> String? {
+        switch chat.scope {
+        case .parent(let source, _): projectName(source)
+        case .app, .project: nil
+        }
+    }
 }
 
 /// What a screen puts in the detail's heading: its project, its title, and what its menu is for. Never a built menu: the
@@ -79,6 +100,35 @@ extension View {
     }
 }
 
+extension View {
+    /// What scrolls up under a heading over this fades out on the way, so the conversation's first line never sits against
+    /// it. The fade grows with the scroll, from none at the top (the first message shows whole) to its full height once
+    /// that much has scrolled under it. `width`: the conversation's, when there's more beside it.
+    func fadesUnderHeading(width: CGFloat? = nil) -> some View { modifier(HeadingFade(width: width)) }
+}
+
+private struct HeadingFade: ViewModifier {
+    let width: CGFloat?
+    /// How far the conversation is scrolled from its top (`ScrolledFromTopKey`).
+    @State private var scrolled: CGFloat?
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(ScrolledFromTopKey.self) { scrolled = $0 }
+            .overlay(alignment: .topLeading) {
+                let height = min(max(scrolled ?? 0, 0), theme.space.l)
+                if height > 0 {
+                    LinearGradient(
+                        colors: [theme.base, theme.base.opacity(0)], startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(width: width, height: height)
+                    .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
 #if os(macOS)
     /// The Mac's detail under its top row: the shown screen's heading (`HeadingKey`) laid out on the conversation column
     /// the layout gives, or an empty row for a screen with none (a new session's, no selection), so every screen's
@@ -91,39 +141,34 @@ extension View {
         let sidebarShown: Bool
         @ViewBuilder var content: () -> Content
         @State private var heading: HeadingContent?
-        /// How far the conversation is scrolled from its top (`ScrolledFromTopKey`).
-        @State private var scrolled: CGFloat?
         @Environment(\.theme) private var theme
+
+        private var headingColumn: ConversationColumn {
+            guard !sidebarShown else { return column }
+            let taken =
+                WindowHeader<EmptyView>.trafficLightsWidth + theme.length("control.icon.size") + theme.space.s
+                // The title is that much into the column.
+                - theme.space.l
+            let moved = max(taken - column.leading, 0)
+            return ConversationColumn(leading: column.leading + moved, width: max(column.width - moved, 0))
+        }
 
         var body: some View {
             VStack(spacing: 0) {
-                // The heading keeps to the conversation column whatever's at the row's leading end: the traffic lights
-                // and the toggle (the sidebar hidden) sit over the row, not before the heading.
-                WindowHeader(toggle: !sidebarShown) {
+                // The heading keeps to the conversation column: the traffic lights and the toggle (the sidebar hidden) sit over
+                // the row, not before the heading. Only where the column is under them does its title start after them.
+                WindowHeader(toggle: !sidebarShown, roomBelow: true) {
                     if let heading {
                         SessionHeading(project: heading.project, title: heading.title, target: heading.target)
-                            .environment(\.conversationColumn, column)
+                            .environment(\.conversationColumn, headingColumn)
                     } else {
                         Spacer(minLength: 0)
                     }
                 }
                 content()
                     .onPreferenceChange(HeadingKey.self) { heading = $0 }
-                    .onPreferenceChange(ScrolledFromTopKey.self) { scrolled = $0 }
-                    // What scrolls up under the heading fades out on the way, so the conversation's first line never
-                    // sits against the title: over the conversation's area only, never the widgets' panel beside it.
-                    // It grows with the scroll, from none at the top (the first message shows whole) to its full
-                    // height once that much has scrolled under it.
-                    .overlay(alignment: .topLeading) {
-                        let height = min(max(scrolled ?? 0, 0), theme.space.l)
-                        if height > 0 {
-                            LinearGradient(
-                                colors: [theme.base, theme.base.opacity(0)], startPoint: .top, endPoint: .bottom
-                            )
-                            .frame(width: conversationArea, height: height)
-                            .allowsHitTesting(false)
-                        }
-                    }
+                    // Over the conversation's area only, never the widgets' panel beside it.
+                    .fadesUnderHeading(width: conversationArea)
             }
         }
     }

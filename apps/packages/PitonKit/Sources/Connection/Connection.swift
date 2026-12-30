@@ -165,8 +165,10 @@ public actor Connection {
     /// when it fails.
     @discardableResult
     private func probeQuietly(reason: String) async -> Bool {
-        let flag = Task { [liveness] in
-            try? await Task.sleep(for: liveness.unresponsiveAfter)
+        // From the probe, not from when the task gets to run: a busy machine can start it late.
+        let due = ContinuousClock.now + liveness.unresponsiveAfter
+        let flag = Task {
+            try? await Task.sleep(until: due, clock: .continuous)
             guard !Task.isCancelled else { return }
             self.markSilent()
         }
@@ -366,7 +368,7 @@ public actor Connection {
     /// reply) reaches pi only once. The session it went to, or the trust question.
     @discardableResult
     public func sendToChat(
-        _ chat: ChatID, messageID: String, text: String, mode: SendMode = .prompt, draft: String? = nil
+        _ chat: ChatID, messageID: String, text: MessageText, mode: SendMode = .prompt, draft: String? = nil
     ) async throws -> ChatSent {
         let reply = try await send(.chatSend(chat, messageID: messageID, text: text, mode: mode, draft: draft))
         let sent = try decode(reply, as: ChatSent.self)
@@ -387,7 +389,7 @@ public actor Connection {
 
     /// Saves a prompt box's text under `key`: creates, saves, or (empty) deletes the draft. The draft as the host keeps
     /// it: this one, a newer one from another device, or nil (deleted).
-    public func saveDraft(key: String, target: DraftTarget, text: String, at: UInt64) async throws -> Draft? {
+    public func saveDraft(key: String, target: DraftTarget, text: MessageText, at: UInt64) async throws -> Draft? {
         let reply = try await send(.draftSave(key: key, target: target, text: text, at: at))
         guard let draft = reply["draft"] else { return nil }
         return try decode(draft, as: Draft.self)
@@ -443,7 +445,7 @@ public actor Connection {
         let target = NewSession(project: project, checkout: .source, runtime: runtime, item: item).target
         guard
             let saved = try await saveDraft(
-                key: key, target: target, text: prompt, at: UInt64(Date().timeIntervalSince1970 * 1000))
+                key: key, target: target, text: MessageText(prompt), at: UInt64(Date().timeIntervalSince1970 * 1000))
         else { throw RequestError.badReply("missing saved draft") }
         // The host canonicalizes the checkout path. This helper creates a fresh key, never an existing draft.
         return try await create(draft: key, expected: saved.target)
@@ -474,10 +476,28 @@ public actor Connection {
         try await send(.sessionMarkUnread(session))
     }
 
+    public func flag(_ session: SessionKey, kind: String, note: String) async throws {
+        try await send(.sessionFlag(session, kind: kind, note: note))
+    }
+
+    public func clearFlag(_ session: SessionKey) async throws {
+        try await send(.sessionClearFlag(session))
+    }
+
+    public func replaceFlag(_ kind: String, with: String?) async throws {
+        try await send(.sessionReplaceFlag(kind: kind, with: with))
+    }
+
     /// The models a session can use, and what it starts with. Before a session runs, the host lists them where its
     /// sessions run: the first list in a project takes a few seconds.
     public func models(for target: ModelsFor) async throws -> ModelList {
         try decode(try await send(.modelsList(target)), as: ModelList.self)
+    }
+
+    /// The commands a prompt box offers after a `/`. Before a session runs, the host looks them up where its sessions run: the
+    /// first list in a project takes a few seconds.
+    public func commands(for place: PromptPlace) async throws -> [PromptCommand] {
+        try decode(try await send(.commandsList(place)), as: CommandList.self).commands
     }
 
     public func choose(_ session: SessionKey, _ choice: ModelChoice) async throws {
@@ -492,6 +512,11 @@ public actor Connection {
     /// Does something to one of a live session's MCP servers. The reply says pi took it; the context says how it ended.
     public func mcpServer(_ session: SessionKey, _ server: String, _ action: McpServerAction) async throws {
         try await send(.sessionMcpServer(session, server: server, action))
+    }
+
+    /// Opens, resets, or stops one of a live session's app runs. A reset's reply says it began; the context says the rest.
+    public func appRun(_ session: SessionKey, _ name: String, _ action: AppRunAction) async throws {
+        try await send(.sessionAppRun(session, name: name, action))
     }
 
     public func delete(_ session: SessionKey) async throws {
@@ -509,6 +534,11 @@ public actor Connection {
     /// Keeps a worker whose deletion failed.
     public func keepWorker(_ path: String) async throws {
         try await send(.workerKeep(path: path))
+    }
+
+    /// Tries again to remove what's left of a deleted worker's files: answered once it began.
+    public func clearWorker(_ path: String) async throws {
+        try await send(.workerClear(path: path))
     }
 
     /// Deletes a worker the user confirmed from `check`: answered once the host accepted it.
@@ -583,6 +613,37 @@ public actor Connection {
         return page
     }
 
+    /// Loads older items into the watched model until it has `item`, and yields the model once, with them all. False when
+    /// the conversation doesn't go back to it.
+    public func load(_ session: SessionKey, through item: ItemID) async throws -> Bool {
+        var loaded = false
+        defer { if loaded, let model = models[session] { continuation.yield(.session(model)) } }
+        while let model = models[session], model.hasMore, model.earliest > item {
+            let page = try decode(
+                try await send(.conversationHistory(session, before: model.earliest, limit: Self.widePage)),
+                as: ConversationHistory.self)
+            guard !page.items.isEmpty else { break }
+            models[session]?.prepend(page)
+            loaded = true
+        }
+        return models[session]?.items.contains { $0.id == item } ?? false
+    }
+
+    /// The entries a page has on the way to an item: as many as the daemon gives at once.
+    private static let widePage = 200
+
+    public func searchSessions(_ query: String) async throws -> SearchResults {
+        try decode(try await send(.sessionsSearch(query: query)), as: SearchResults.self)
+    }
+
+    public func find(_ session: SessionKey, _ sought: TextMatcher) async throws -> [FindMatch] {
+        try decode(try await send(.conversationFind(session, sought)), as: FindReply.self).matches
+    }
+
+    public func locate(_ session: SessionKey, _ message: MessageRef) async throws -> ItemID? {
+        try decode(try await send(.conversationLocate(session, message)), as: LocateReply.self).item
+    }
+
     public func toolOutput(_ session: SessionKey, callID: String) async throws -> JSON {
         try await send(.sessionToolOutput(session, callID: callID))
     }
@@ -590,6 +651,27 @@ public actor Connection {
     public func image(_ session: SessionKey, id: ImageID) async throws -> ImageData {
         try decode(try await send(.sessionImage(session, image: id)), as: ImageData.self)
     }
+
+    public func previews(_ session: SessionKey) async throws -> [Preview] {
+        try decode(try await send(.previewsList(session)), as: PreviewList.self).previews
+    }
+
+    public func previewPage(_ page: PreviewPageRef) async throws -> Data {
+        try decode(try await send(.previewPage(page)), as: PreviewPage.self).data
+    }
+
+    /// The number the comment has.
+    public func addComment(_ comment: NewPreviewComment) async throws -> Int {
+        try decode(try await send(.commentAdd(comment)), as: AddedComment.self).number
+    }
+
+    public func editComment(_ of: PreviewCommentRef, text: String) async throws {
+        _ = try await send(.commentEdit(of, text: text))
+    }
+
+    public func deleteComment(_ of: PreviewCommentRef) async throws { _ = try await send(.commentDelete(of)) }
+
+    public func sendComments(_ preview: PreviewID) async throws { _ = try await send(.commentsSend(preview)) }
 
     public func fileReview(_ session: SessionKey, question: String) async throws -> [FileDiff] {
         try decode(try await send(.sessionFileReview(session, question: question)), as: FileReview.self).files
@@ -599,8 +681,16 @@ public actor Connection {
         try decode(try await send(.sessionToolDiff(session, callID: callID)), as: FileDiff.self)
     }
 
-    public func files(_ session: SessionKey) async throws -> CheckoutFiles {
-        try decode(try await send(.sessionFiles(session)), as: CheckoutFiles.self)
+    public func files(for place: PromptPlace) async throws -> FileListing {
+        try decode(try await send(.filesList(place)), as: FileListing.self)
+    }
+
+    public func agents(for place: PromptPlace) async throws -> [ListedAgent] {
+        try decode(try await send(.agentsList(place)), as: AgentList.self).agents
+    }
+
+    public func find(_ agent: AgentAddress) async throws -> FoundSession? {
+        try decode(try await send(.agentFind(agent)), as: FoundAgent.self).found
     }
 
     public func file(_ session: SessionKey, path: String, preview: Bool) async throws -> FileContent<HighlightedCode> {
@@ -630,7 +720,7 @@ public actor Connection {
     /// Sends a message. Repeating it with the same `id` (after a lost reply) reaches pi only once.
     @discardableResult
     public func sendMessage(
-        _ session: SessionKey, text: String, mode: SendMode = .prompt, id: String = UUID().uuidString,
+        _ session: SessionKey, text: MessageText, mode: SendMode = .prompt, id: String = UUID().uuidString,
         draft: String? = nil
     ) async throws -> SentMessage {
         let reply = try await send(.sessionSend(session, messageID: id, text: text, mode: mode, draft: draft))
@@ -737,6 +827,7 @@ public actor Connection {
             settle(id)
             waiting.removeValue(forKey: id)?.resume(throwing: RequestError.refused(error))
         case .sessions(let list):
+            diagnostics.record("list.received \(Diagnostics.summary(list))")
             continuation.yield(.sessions(list))
         case .daemon(let state):
             continuation.yield(.daemon(state))

@@ -1,26 +1,71 @@
 import PitonKit
 import SwiftUI
 
-/// A chat in the session list: one compact single-line tile with the name the daemon gives it ("Assistant", "kiddo's
-/// agent", a parent's title), the app's or a project's symbol in front of it, a parent's kind tag in front of the title and its reference after, its session's
-/// status dot until it's stopped (starting and failed too, as a thread's), and when it last moved. A chat that never ran
-/// shows neither. Only the title gives way when the row is narrow. Selection is the tile's own (`PitonTile`'s `.selected`: square leading corners and the full-height accent
-/// bar).
+/// A project's or a parent's chat in the session list (the Assistant is `AssistantButton`). An Epic's or a parent Task's that
+/// ran is a session card (`CardLines`), its kind as a chip where a session has its worker's name. A project's chat, a parent's
+/// before its first run, and a parent's with compact cards are one line: a project's symbol or the kind in front of the name,
+/// then its session's status dot until it's stopped, a parent's reference, and when it last moved, with a flag's line under
+/// it (`FlagLine`). Only the title gives way when the row is narrow. Selection is the tile's own (`PitonTile`'s `.selected`:
+/// square leading corners and the full-height accent bar).
 struct ChatRow: View {
     let chat: ChatEntry
     let selected: Bool
+    let cards: SessionCards
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
+    @Environment(\.statusLabels) private var labels
 
     var body: some View {
+        Group {
+            if let session = cardSession {
+                CardLines(
+                    word: labels.word(session), state: session.state, title: chat.name, reference: reference,
+                    flag: chat.flag, at: chat.messageAt
+                ) {
+                    if let kind = chat.parentKind { ParentKindChip(kind: kind).keepsLineHeight() }
+                } marks: {
+                    EmptyView()
+                } trailing: {
+                    EmptyView()
+                }
+                .padding(.vertical, theme.space.s + 2)
+            } else {
+                VStack(alignment: .leading, spacing: theme.space.xs + 2) {
+                    line
+                    if let flag = chat.flag { FlagLine(flag: flag) }
+                }
+                .padding(.vertical, theme.space.s)
+            }
+        }
+        .padding(.leading, theme.space.m + 2)
+        .padding(.trailing, theme.space.m)
+        .pitonTile(selected ? .selected : .plain, clickable: true)
+        .unreadBell(chat.unread)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// The session a parent's card is about; nil for a chat drawn as one line.
+    private var cardSession: SessionEntry? {
+        switch (chat.scope, cards) {
+        case (.parent, .normal): chat.session
+        case (.parent, .compact), (.app, _), (.project, _): nil
+        }
+    }
+
+    private var reference: String? {
+        switch chat.scope {
+        case .parent(_, let item): item.reference
+        case .app, .project: nil
+        }
+    }
+
+    private var line: some View {
         HStack(spacing: theme.space.s + 2) {
             ChatSymbol(scope: chat.scope)
-            if let kind = chat.parentKind {
-                SectionLabel(kind.label, color: theme.dim)
-                    .fixedSize()
-            }
+            if let kind = chat.parentKind { ParentKindChip(kind: kind).keepsLineHeight() }
             Text(chat.name)
-                .font(typography.content(.sessionCardTitle).weight(weight))
+                .font(typography.content(.sessionCardTitle))
                 .foregroundStyle(theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -30,7 +75,7 @@ struct ChatRow: View {
                 StatusDot(state: session.state)
                     .fixedSize()
             }
-            if case .parent(_, let item) = chat.scope, let reference = item.reference {
+            if let reference {
                 Text(reference)
                     .font(typography.data(.caption))
                     .foregroundStyle(theme.secondary)
@@ -38,29 +83,14 @@ struct ChatRow: View {
             }
             if let at = chat.messageAt { ChatAge(at: at) }
         }
-        .padding(.vertical, padding)
-        .padding(.leading, theme.space.m + 2)
-        .padding(.trailing, theme.space.m)
-        .pitonTile(selected ? .selected : .plain, clickable: true)
-        .unreadBell(chat.unread)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
+}
 
-    /// The Assistant stands out a little: it heads the whole list.
-    private var weight: Font.Weight {
-        switch chat.scope {
-        case .app: .semibold
-        case .project, .parent: .regular
-        }
-    }
+/// What a parent is (Epic, Task), as a chip, so it isn't read as a worker's name.
+struct ParentKindChip: View {
+    let kind: SessionGroup.Kind
 
-    private var padding: CGFloat {
-        switch chat.scope {
-        case .app: theme.space.s + 3
-        case .project, .parent: theme.space.s
-        }
-    }
+    var body: some View { PitonChip(kind.label).fixedSize() }
 }
 
 /// A chat's symbol in front of its name, small and quiet: the app's sparkles, a project's dotted square. A parent's chat
@@ -179,7 +209,7 @@ struct ParentHeader: View {
 
     var body: some View {
         HStack(spacing: theme.space.s) {
-            SectionLabel(parent.kind.label, color: theme.dim)
+            ParentKindChip(kind: parent.kind).keepsLineHeight()
             Text(parent.title)
                 .font(typography.content(.sessionCardTitle).weight(.semibold))
                 .foregroundStyle(theme.secondary)

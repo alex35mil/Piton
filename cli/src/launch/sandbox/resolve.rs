@@ -976,6 +976,7 @@ fn build(
         listen: grants.listen.clone(),
         tag: String::new(),
         // pi's sandbox turns them on at launch (`launch/mod.rs`), with fnox's setting.
+        own_services: Vec::new(),
         lifts: super::rules::Lifts::Off,
     };
     Ok(Built {
@@ -3383,6 +3384,7 @@ mod tests {
             env: Env::new(),
             rules: vec![],
             secrets: vec![],
+            daemon: Default::default(),
         };
         let f = fixture("", "");
         let global = f.home.join(".config/fnox/config.toml");

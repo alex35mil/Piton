@@ -2,18 +2,18 @@
 
 A project has two optional integration roles:
 
-- **tracker** (GitHub or Linear): work items, Backlog and Todo queues, lifecycle, Priority, hierarchy, and plan publication. Its object is the entity's identity.
+- **tracker** (GitHub or Linear): work items, Backlog and Todo queues, Status, Priority, hierarchy, and plan publication. Its object is the entity's identity.
 - **forge** (GitHub): pull requests.
 
-Local artifacts stay authoritative for everything else. Lifecycle, Priority, and Phase live only on the tracker, read fresh; nothing local replaces them.
+Local artifacts stay authoritative for everything else. Priority, and the Status of work that hasn't started, live only on the tracker, read fresh. Started work's [stage](../stage.md) is Piton's, and Piton writes its Status.
 
 ## When a role is off
 
 A role is off when its table is missing, or set to `provider = "none"` ([setup](../setup.md#integration-configuration)). Every context reports each role as `enabled` or `disabled` with the reason.
 
 - **Steps that need an off role refuse** and name the role and why. Report it in one line and continue with the steps that don't need it. Never work around a refusal.
-- **Tracker off:** no tracker item, board, Phase, labels, gates, or plan publication. Start standalone Tasks with `init_local_task` ([local Task](../../skills/task/SKILL.md#local-task)). Epics and planned Tasks need the tracker: say so and stop.
-- **Forge off:** stop after the local commits. Submission and shipping need the forge.
+- **Tracker off:** no tracker item, board, labels, gates, or plan publication. Start standalone Tasks with `init_local_task` ([local Task](../../skills/task/SKILL.md#local-task)). Epics and planned Tasks need the tracker: say so and stop.
+- **Forge off:** stop after the local commits. Submission and shipping need the forge. Once the user says they merged the work, call `set_stage` with `shipped`.
 - **A local Task** has no tracker item, so it treats the tracker as off even when one is configured.
 - Reviews, verification, commits, and the standalone `review` need neither role.
 - A configured role isn't proof its provider tools are available.
@@ -34,7 +34,7 @@ The tracker object comes first; the local entity is named from it. `start_task` 
 
 - **Uncertain create:** before any new create, look up the exact approved title on the tracker ([recovery](./recovery.md#uncertain-tracker-creation)). One match continues with the start; none allows a retry; several stop for the user.
 - **Initialization fails after a clear create:** never create again. Report the object and the failure, fix the cause, and start again with the same object.
-- **Board setup on resume:** check membership, Status, Priority and Phase fresh. Repair gaps; ask about unset Priority only for Epics.
+- **Board setup on resume:** check membership and Priority fresh. Repair gaps; ask about unset Priority only for Epics.
 
 ## Provider bodies
 
@@ -52,23 +52,24 @@ The tracker object comes first; the local entity is named from it. `start_task` 
 
 ## Blocked-by relations
 
-Any work item can be blocked by others. The relation lives on the tracker; a blocked item keeps its lifecycle.
+Any work item can be blocked by others. The tracker holds the relation; Piton holds one with a local Task, and shows started work that waits as Blocked while its agent is stopped. The work keeps its stage.
 
 - An open blocker is one that isn't Done or Canceled, read fresh. The blocker tools decide this; never judge it from a title or an old read.
 - **Recording:** when work needs other work first, call `add_blocker` on the blocked item and report it in one line.
-- **Start and resume:** `initialize_integration` and `resume_integration` return a `blockers` step. When `read_blockers` returns `blocked`, name each open blocker and ask whether to continue anyway; the answer holds for this run only.
+- **Start and resume:** `initialize_integration` and `resume_integration` return a `blockers` step. When `read_blockers` returns `blocked`, name each open blocker and ask whether to continue anyway. When the user says so, call `waive_blockers`: it holds until a new blocker is added, and `waived` needs no question.
+- **Waiting:** when the user doesn't want to continue, stop, and don't check again: a message from Piton wakes you once nothing blocks the work. Then read its blockers and go on. It approves nothing.
 - **Unblocking:** shipping, and completing a parent, return a `read_blocked_items` step after Done: list the `unblocked` items in the report.
 - **Removing:** call `remove_blocker` only when the user asks. A parent's own Task relations follow its accepted graph ([Task issue processing](../plan-tasks.md#task-issue-processing)). When other work is canceled, list what it blocks with `read_blocked_items` and remove those relations only if the user confirms.
 - **Linear:** issues relate only to issues and Projects only to Projects.
 
 ## Changing values
 
-- Status and Phase: `set_activity`, or `prepare_lifecycle_mutation` for a lifecycle outside In Progress. Priority: `prepare_priority_mutation`. Run what they return unchanged.
+- Status follows the [stage](../stage.md): `set_stage`, never a write of your own. Priority: run what `prepare_priority_mutation` returns, unchanged.
 - A user's request to assign an issue or set a Project lead is an ordinary update; resume never reads or repairs assignees.
 
 ## Labels
 
-- **Applying:** on GitHub, pass the issue's label names as `prepare_label_mutation`'s current facts and apply its set as one `issue_write` update. On Linear, pass the label catalog and applied IDs, and save the full ID set with `save_project` or `save_issue`; when Phase changes in the same step, pass the Phase result's set as the applied IDs and save the one combined set.
+- **Applying:** on GitHub, pass the issue's label names as `prepare_label_mutation`'s current facts and apply its set as one `issue_write` update. On Linear, pass the label catalog and applied IDs, and save the full ID set with `save_project` or `save_issue`.
 - Label groups live in `labels.groups`; each value maps to one tracker label, and the group's cardinality limits how many an item carries.
 - The `kind` value always comes from the item's Kind. `gate` values are the user's: keep them as the item has them. A Task that becomes an Epic loses the gates that don't apply to Epics, such as `plan`.
 - Existing work changes labels only through `prepare_label_mutation`, which returns the complete set; apply it only when `changed`. A selection names only the groups it sets, never `kind`; `[]` clears a group. On a Kind change, call it without a selection.

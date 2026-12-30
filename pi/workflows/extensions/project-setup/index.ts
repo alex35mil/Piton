@@ -69,7 +69,7 @@ const GuidedSetupSchema = Type.Object(
             Type.Enum(SetupStepSchema.enum, {
                 type: "string",
                 description:
-                    "The step to open at, when the user wants to change something of it: tools (where issues and pull requests live), sheet (Project or team, statuses, phase, branch names, fork intake), labels, permissions, policies. Leave it out to go on where setup was left",
+                    "The step to open at, when the user wants to change something of it: tools (where issues and pull requests live), sheet (Project or team, statuses, branch names, fork intake), labels, permissions, policies. Leave it out to go on where setup was left",
             }),
         ),
         private: Type.Optional(
@@ -92,27 +92,9 @@ export default function (pi: ExtensionAPI): void {
         mcpCatalog = new Map()
     })
 
-    pi.registerCommand("project-setup", {
-        description: "Interactively configure project workflows for this repository",
-        handler: async (args, ctx) => {
-            switch (channel().kind) {
-                case "session":
-                    pi.sendUserMessage(guidedSetupPrompt(args.trim()))
-                    return
-                case "noSession":
-                    pi.sendUserMessage(
-                        projectSetupKickoffPrompt(
-                            args.trim(),
-                            await inspectProjectSetup(ctx.cwd, ctx.isProjectTrusted()),
-                        ),
-                    )
-            }
-        },
-    })
-
     const reloadAfterRun = setupReload(
         pi,
-        guidedSetupPrompt("The new server is registered and the session reloaded: go on."),
+        `The new server is registered and the session reloaded: go on with project setup. Use the project-setup skill: it runs ${PROJECT_SETUP_TOOL}.`,
     )
 
     tools.registerTool({
@@ -399,16 +381,6 @@ function sessionHost(
     }
 }
 
-/** What starts guided setup: the forms ask everything, so the agent gets no snapshot. */
-function guidedSetupPrompt(request: string): string {
-    return [
-        "Project workflow setup:",
-        ...(request ? ["", request] : []),
-        "",
-        `Use the project-setup skill: it runs ${PROJECT_SETUP_TOOL}, which asks the user everything in forms.`,
-    ].join("\n")
-}
-
 const PROJECT_SETUP_FILES = [
     repositoryConfigFile("shared"),
     repositoryConfigFile("local"),
@@ -449,21 +421,6 @@ function inspectConfiguration(cwd: string) {
     } catch (error) {
         return { error: error instanceof Error ? error.message : String(error) }
     }
-}
-
-export function projectSetupKickoffPrompt(
-    request: string,
-    context: Awaited<ReturnType<typeof inspectProjectSetup>>,
-): string {
-    return [
-        "Project workflow setup:",
-        ...(request ? ["", request] : []),
-        "",
-        "Read-only setup context:",
-        JSON.stringify(context, null, 2),
-        "",
-        "Use the project-setup skill. Use this snapshot instead of running Git or shell discovery. Ask only the required configuration questions; do not initialize work. Mutate providers only through exact approved previews: GitHub Project provisioning, Linear status setup, and label setup.",
-    ].join("\n")
 }
 
 function inspectRepositoryIdentity(root: string) {

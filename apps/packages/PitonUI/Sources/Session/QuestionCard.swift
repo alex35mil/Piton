@@ -208,15 +208,19 @@ struct QuestionCard: View {
                 if open.stops.count > 1 { hint(.selectNextQuestionRow, "Move") }
                 switch open.arrangement {
                 case .list: hint(.chooseQuestionRow, "Choose")
-                // Its buttons say their keys.
-                case .form: EmptyView()
+                // Its buttons say their keys, and the page's row its own.
+                case .form(.choosesRow):
+                    if !open.isTyping, open.highlighted != .link, let row = open.highlighted {
+                        hint(.chooseQuestionRow, open.opens(row) ? "Open" : "Toggle")
+                    }
+                case .form(.sends): EmptyView()
                 }
                 if open.highlighted == .link {
                     // Its row says what ↩ does.
                     #if os(macOS)
                         hint(KeyChord(.c, [.command]), "Copy link")
                     #endif
-                } else if open.canToggle, let row = open.highlighted {
+                } else if open.arrangement != .form(.choosesRow), open.canToggle, let row = open.highlighted {
                     hint(.toggleQuestionRow, open.opens(row) ? "Open" : "Toggle")
                 }
                 if open.takesNewline { hint(.insertNewline, "New line", on: KeymapContext.prompt.path) }

@@ -1509,15 +1509,23 @@ pub static TOKENS: &[Token] = &[
         TokenGroup::ComponentColors,
         "Selected Segment Background",
         Color,
-        "\"{color.surface.overlay}\"",
-        "The chosen segment.",
+        "\"mix({color.accent.fg}, {color.surface.base}, 20%)\"",
+        "The chosen segment: tinted with the accent, so it reads as chosen on any surface the control sits on.",
+    ),
+    token(
+        "segmented.selected.border.color",
+        TokenGroup::ComponentColors,
+        "Selected Segment Border",
+        Color,
+        "\"{color.accent.fg} @ 0.75\"",
+        "The chosen segment's outline.",
     ),
     token(
         "segmented.selected.text.color",
         TokenGroup::ComponentColors,
         "Selected Segment Text",
         Color,
-        "\"{color.text.primary}\"",
+        "\"{color.accent.fg}\"",
         "The chosen segment's title.",
     ),
     // Overlays and toasts.
@@ -1653,6 +1661,15 @@ pub static TOKENS: &[Token] = &[
         "A picker's menu grows with its widest entry up to this width; past it, entries are cut short.",
     ).by(WIDE),
     token(
+        "prompt.lines.min",
+        TokenGroup::PromptAndMessages,
+        "Prompt Minimum Lines",
+        Number,
+        "2",
+        "A prompt box's text is at least this many lines tall: an empty second line keeps it apart from the controls, and \
+         shows there's room for more than a sentence.",
+    ).by(COUNT).basic(),
+    token(
         "prompt.lines.max",
         TokenGroup::PromptAndMessages,
         "Prompt Maximum Lines",
@@ -1665,8 +1682,9 @@ pub static TOKENS: &[Token] = &[
         TokenGroup::ComponentColors,
         "Prompt Border",
         Color,
-        "\"{color.ink} @ 0.18\"",
-        "A prompt box's outline, focused or not: neutral, so the box doesn't compete with what's selected.",
+        "\"{color.border}\"",
+        "A prompt box's outline, focused or not: a hairline, as the flag's over it, so the box doesn't compete with what's \
+         selected.",
     ),
     token(
         "prompt.padding",
@@ -1766,6 +1784,64 @@ pub static TOKENS: &[Token] = &[
         "\"#FFFFFF\"",
         "The symbol and number on it.",
     ),
+    // A flagged session's symbol, by the flag's color (`session::flag::FlagColor`). Each follows a color the palette keeps
+    // readable on its surfaces already, so a theme that sets none of them reads too.
+    token(
+        "flag.red.color",
+        TokenGroup::ComponentColors,
+        "Red Flag",
+        Color,
+        "\"{color.danger.fg}\"",
+        "The symbol of a session's red flag.",
+    ),
+    token(
+        "flag.orange.color",
+        TokenGroup::ComponentColors,
+        "Orange Flag",
+        Color,
+        "\"mix({color.danger.fg}, {color.warning.fg}, 50%)\"",
+        "The symbol of a session's orange flag.",
+    ),
+    token(
+        "flag.yellow.color",
+        TokenGroup::ComponentColors,
+        "Yellow Flag",
+        Color,
+        "\"{color.warning.fg}\"",
+        "The symbol of a session's yellow flag.",
+    ),
+    token(
+        "flag.green.color",
+        TokenGroup::ComponentColors,
+        "Green Flag",
+        Color,
+        "\"{color.success.fg}\"",
+        "The symbol of a session's green flag.",
+    ),
+    token(
+        "flag.blue.color",
+        TokenGroup::ComponentColors,
+        "Blue Flag",
+        Color,
+        "\"{color.syntax.property}\"",
+        "The symbol of a session's blue flag.",
+    ),
+    token(
+        "flag.purple.color",
+        TokenGroup::ComponentColors,
+        "Purple Flag",
+        Color,
+        "\"{color.syntax.operator}\"",
+        "The symbol of a session's purple flag.",
+    ),
+    token(
+        "flag.gray.color",
+        TokenGroup::ComponentColors,
+        "Gray Flag",
+        Color,
+        "\"{color.text.secondary}\"",
+        "The symbol of a session's gray flag.",
+    ),
     // Markdown in messages.
     token(
         "markdown.code.background",
@@ -1805,7 +1881,7 @@ pub static TOKENS: &[Token] = &[
         "Floating Panel Padding",
         Length,
         "\"{space.base} * 5\"",
-        "The room inside a panel over the window (the floating chat, the memory editor), from its edges to its content.",
+        "The room inside a panel over the window (the floating panel, the memory editor), from its edges to its content.",
     ),
     token(
         "toast.duration",

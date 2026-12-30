@@ -236,7 +236,7 @@ export default function (pi: ExtensionAPI): void {
         name: "init_local_task",
         label: "init_local_task",
         description:
-            "Initialize an approved standalone Task with no tracker item, for a project without a tracker or work the user keeps off it. Names the directory and branch from today's date and the slug (<YYYYMMDD>-<slug>), starting from and targeting the repository default branch. A local Task has no Phase, lifecycle, Priority, labels, or plan publication; every tracker step refuses for it.",
+            "Initialize an approved standalone Task with no tracker item, for a project without a tracker or work the user keeps off it. Names the directory and branch from today's date and the slug (<YYYYMMDD>-<slug>), starting from and targeting the repository default branch. A local Task has no lifecycle, Priority, labels, or plan publication; every tracker step refuses for it.",
         parameters: LocalTaskInitializationSchema,
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
             const initialized = await initializeLocalTask(parse(LocalTaskInitializationValidator, params), {
@@ -364,7 +364,7 @@ export function formatInitializedEntity(initialized: Pick<InitializedEntity, "di
     const board =
         status.tracker.provider === "local"
             ? "This Task is local: skip board setup and every tracker step."
-            : "Next: set up the board (Project membership, Status, Priority, Assignee, and Phase and labels when configured), then run the blocker check initialize_integration returns."
+            : "Next: set up the board (Project membership, Priority, Assignee, and labels when configured; piton sets Status), then run the blocker check initialize_integration returns."
     switch (status.entity) {
         case "epic":
             return [

@@ -7,12 +7,14 @@ Optional, per project: Piton's daemon loads this folder (`--extension <package>/
 - **Epic**: an initiative and ordered plan of Tasks; accepting it creates a queued tracker issue per Task, so Epic progress reflects the whole plan. It does not implement them.
 - **Task**: a Deliverable whose parent is an Epic or nothing (standalone).
 - **Deliverable**: the shared Task lifecycle, with Feature, Bugfix, Refactor, Research, Audit, and Chore strategies.
-- **Tracker**: optional GitHub or Linear work tracking. The tracker object (`#12`, `ENG-12`, or a Linear Project) is the entity's identity and holds native lifecycle, Phase, and Priority. Without one, standalone Tasks run locally (`<YYYYMMDD>-<slug>`); Epics and their Tasks need it.
+- **Tracker**: optional GitHub or Linear work tracking. The tracker object (`#12`, `ENG-12`, or a Linear Project) is the entity's identity and holds native lifecycle and Priority. Without one, standalone Tasks run locally (`<YYYYMMDD>-<slug>`); Epics and their Tasks need it.
 - **Forge**: optional GitHub pull requests. With one, every Deliverable ships through a merged PR; without one, work stops after local commits.
 - **Standalone tools**: general tools such as `review` ([review extension](../extensions/review/)) work in any session, with or without workflows. Workflow reviews use the same reviewer engine.
 - **Artifacts**: plans, notes, and reviews live under `.piton/.local/` and never enter Git.
 
 ## Commands
+
+Each is a skill, sent as a command: the agent gets the text, its images, and which skill to use ([skill commands](../extensions/skill-commands/)).
 
 ```text
 /project-setup [preferences]
@@ -47,12 +49,12 @@ See [incoming PR handling](references/pr/incoming.md).
 
 ## Setup
 
-Run `/project-setup`, invoke `/skill:project-setup`, or ask the agent to help set up project workflows. In a Piton session it's a few prefilled forms: change what's wrong, approve what's created at the tracker, and save every file at once. Leaving keeps your answers. In a pi that Piton didn't launch, the agent asks in the conversation. Setup never stages files. It supports:
+Send `/project-setup`, or ask the agent to help set up project workflows. In a Piton session it's a few prefilled forms: change what's wrong, approve what's created at the tracker, and save every file at once. Leaving keeps your answers. In a pi that Piton didn't launch, the agent asks in the conversation. Setup never stages files. It supports:
 
 - one branch format for every entity: `identifier-title`, `username/identifier-title`, or Linear's own naming;
 - the tracker and forge, each optional, with official MCP registration (`provider = "none"` turns one off);
 - read-only Linear workspace discovery, and creation of missing Linear statuses;
-- label catalog setup for both trackers, including Linear Phase groups;
+- label catalog setup for both trackers;
 - GitHub Project and field provisioning, adoption, and recovery;
 - a read-only check of GitHub's automatic head-branch deletion, with manual steps to turn it on (setup never changes it);
 - optional Project Policies.
@@ -69,9 +71,9 @@ In a development install (the pi package running from a git checkout of Piton), 
 
 ```text
 Queue:       backlog | todo
-Local work:  inProgress/planning → inProgress/execution → inProgress/selfReview
-Submitted:   inReview (external human review; native Phase cleared)
-Completed:   done (native Phase cleared)
+Started:     inProgress (Planning, Implementing, and Ready with no open PR)
+Submitted:   inReview (Ready with its PR open)
+Completed:   done (Shipped)
 Canceled:    terminal unsuccessful status for queued or initialized work
 ```
 
@@ -90,11 +92,13 @@ The workflow asks you only for clarifications and decisions. It reports everythi
 
 **Reviews:** an independent reviewer blocks only on a defect that would ship or a broken stated requirement; everything else is a note. Each stage gets one review and, when it blocked, one pass that verifies the fixes. Anything still open comes to you as a one-line concern, not another round.
 
-**Phase and Status:**
+**Stage and Status:**
 
-- Planning, Execution, and Self-Review show where the work is. Phase is for visibility only; nothing waits on it.
-- Status stays In Progress through all of these.
-- Phase is optional. When configured, it shows as a GitHub Project field or a Linear label group. See [Phase](references/phase.md).
+- Stage is where the work stands: Planning, Implementing, Ready, or Shipped. Piton keeps it for every Task and Epic, with or without a tracker, and shows it on the session's card. Nothing waits on it.
+- The tracker's Status is worked out from it, and Piton writes it. Set Done or Canceled on the tracker yourself and the work is finished in Piton too; any other move stays until the next stage change. Work that hasn't started keeps the Status you give it.
+- A new session for an issue says Starting until its workflow starts.
+- While the agent runs on Ready or Shipped work, such as to answer you, the card says Working.
+- Ready means the result was reviewed and reported, and the agent stopped. When a later run changes the work, it's Implementing again until the agent reports the new result. See [Stage](references/stage.md).
 
 **Submitting and shipping:**
 
@@ -121,7 +125,7 @@ Every parent (an Epic, or a Task with subtasks) has one branch relation, and pla
 
 See [branch relation](references/plan-tasks.md#branch-relation), [umbrella branches](references/umbrella.md), and [Epic restore](references/epic.md).
 
-In Piton, each Epic and parent Task has its own chat, which can drive it: once you accept the Task list and ask, it starts the startable Tasks as sessions (with your permission, up front or each time), answers their questions from the plan or asks you, starts what each finished Task unblocks, and finishes the parent. A planned Task whose gates don't wait asks its parent instead of you, and reports what it delivered. See [driving a parent](references/driving.md).
+In Piton, each Epic and parent Task has its own chat, which can drive it: once you accept the Task list and ask, it starts the startable Tasks as sessions (with your permission, up front or each time), answers their questions from the plan or asks you, starts what each finished Task unblocks, and, once every Task is closed, asks you whether to complete the parent, or completes it on its own when you turned Ship off in its chat. A planned Task whose gates don't wait asks its parent instead of you, and reports what it delivered. See [driving a parent](references/driving.md).
 
 ## Readable tracker and PR bodies
 
@@ -156,7 +160,7 @@ Skills own entry routing, workflow sequence, and entity-specific decisions. Refe
 | Shared rules: tools, MCP boundary, recovery, approvals       | [Core](references/core.md)                                                                                                                                                        |
 | Intake values and Request cleanup                             | [Intake](references/intake.md)                                                                                                                                                    |
 | Artifacts, persistence, authority, policy precedence          | [Artifacts](references/artifacts.md)                                                                                                                                              |
-| Workflow activity and native Phase projection                 | [Phase](references/phase.md)                                                                                                                                                      |
+| The work's stage and what moves it                            | [Stage](references/stage.md)                                                                                                                                                      |
 | Configuration files and permissions                           | [Setup](references/setup.md)                                                                                                                                                      |
 | Inquiry, direct path, and plans                               | [Planning](references/planning.md)                                                                                                                                                |
 | Review passes and finding adjudication                        | [Review](references/review.md)                                                                                                                                                    |
@@ -180,4 +184,4 @@ What the workflows use from the rest of Piton, and what happens when it's off or
 | Rules extension (`extensions/__lib/rules.ts`) | whether the `code-structure` rule is active, which adds code-layout checks to Task reviews | the checks are left out; reviews run without them |
 | Piton context (`extensions/piton-context`) | the Workflows and Project Policies parts of the `<piton>` system-prompt section | the parts aren't shown; the skills still load on `/task`, `/epic`, and the others, but the agent isn't told to use them |
 | Protected files (`extensions/__lib/protected.ts`) | project setup's writes to `.piton/` configuration, shown to the user as diffs | setup can't write configuration |
-| piton's daemon (`extensions/__lib/agent.ts`, `Relations`) | every entity's record: Kind, parent, tracker identity, branch, PR intent or parts, provider IDs, its PRs and planned children, compared by revision on every write; the items' kept Status, Phase, and PR state | outside a Piton session the workflow tools refuse, naming it (`piton start`, or one of the apps); nothing falls back to files |
+| piton's daemon (`extensions/__lib/agent.ts`, `Relations`) | every entity's record: Kind, parent, tracker identity, branch, PR intent or parts, provider IDs, its PRs and planned children, compared by revision on every write; its stage, which the Status is worked out from; the items' last-seen Status and PR state | outside a Piton session the workflow tools refuse, naming it (`piton start`, or one of the apps); nothing falls back to files |

@@ -5,12 +5,13 @@
 
 use std::path::Path;
 
+use super::chats::ParentRecorded;
 use crate::{
     relations::{
-        FoundPart, Kept, ParentRecord, Phase, PhaseRead, PullRequestFacts, PullRequestView, RelationError, Repository,
-        SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus, TrackerItemView, WorkBase,
-        WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner, WorkflowEntityRef,
-        WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
+        FoundPart, Kept, LinkedRecord, LocalWork, ParentKind, ParentRecord, PullRequestFacts, PullRequestView,
+        RelationError, Repository, SessionTrackerItem, Source, TrackerItem, TrackerItemId, TrackerItemStatus,
+        TrackerItemView, WorkBase, WorkRecord, WorkerRow, WorkflowEntityFacts, WorkflowEntityKind, WorkflowEntityOwner,
+        WorkflowEntityRef, WorkflowEntityStart, WorkflowEntitySummary, WorkflowEntityView, WorkflowState,
     },
     session::{
         SessionKey,
@@ -22,29 +23,35 @@ use crate::{
 type Result<T> = std::result::Result<T, RelationError>;
 
 impl super::Daemon {
-    /// An entity started in `source` by `session`, which takes its item up. A Task started as a parent (its plan lists
-    /// subtasks) moves its session into its chat.
+    /// An entity started in `source` by `session`, which takes its item up. A session that starts an Epic or a parent
+    /// Task becomes its chat's (`start` says whether it does, `chats/parents.rs`).
     pub fn workflow_entity_started(
+        self: &std::sync::Arc<Self>,
+        source: &Path,
+        facts: &WorkflowEntityFacts,
+        start: WorkflowEntityStart,
+        session: SessionKey,
+    ) -> Result<WorkflowEntityView> {
+        let before = self.entity_kind(source, &facts.owner);
+        let view = lock(&self.state).start_workflow_entity(source, facts, session, now_ms())?;
+        match start {
+            WorkflowEntityStart::New => lock(&self.state).owe_status(source, &facts.directory)?,
+            WorkflowEntityStart::Restored | WorkflowEntityStart::Resumed => {}
+        }
+        self.became_parent(source, facts, before, ParentRecorded::Started(start), session);
+        Ok(view)
+    }
+
+    /// `session` changed a recorded entity's facts. One whose Task became a parent, or an Epic, becomes its chat's.
+    pub fn workflow_entity_changed(
         self: &std::sync::Arc<Self>,
         source: &Path,
         facts: &WorkflowEntityFacts,
         session: SessionKey,
     ) -> Result<WorkflowEntityView> {
         let before = self.entity_kind(source, &facts.owner);
-        let view = lock(&self.state).start_workflow_entity(source, facts, session, now_ms())?;
-        self.became_parent(source, &facts.owner, before, facts.shape.kind());
-        Ok(view)
-    }
-
-    /// A recorded entity's facts changed. A Task that became a parent moves its session into its chat.
-    pub fn workflow_entity_changed(
-        self: &std::sync::Arc<Self>,
-        source: &Path,
-        facts: &WorkflowEntityFacts,
-    ) -> Result<WorkflowEntityView> {
-        let before = self.entity_kind(source, &facts.owner);
         let view = lock(&self.state).change_workflow_entity(source, facts)?;
-        self.became_parent(source, &facts.owner, before, facts.shape.kind());
+        self.became_parent(source, facts, before, ParentRecorded::Changed, session);
         Ok(view)
     }
 
@@ -60,26 +67,29 @@ impl super::Daemon {
         }
     }
 
-    /// A tracked Task recorded as a parent now, and not before: its session moves into its chat.
+    /// A tracked item `session` recorded as an Epic's or a parent Task's now, and not before (`before` is its recorded
+    /// kind then; a converted Linear Task's Project had none): the session moves into the parent's chat.
     fn became_parent(
         self: &std::sync::Arc<Self>,
         source: &Path,
-        owner: &WorkflowEntityOwner,
+        facts: &WorkflowEntityFacts,
         before: Option<WorkflowEntityKind>,
-        now: WorkflowEntityKind,
+        recorded: ParentRecorded,
+        session: SessionKey,
     ) {
-        let WorkflowEntityOwner::Tracked { item } = owner else {
+        let WorkflowEntityOwner::Tracked { item } = &facts.owner else {
             return;
         };
-        match (before, now) {
-            (Some(WorkflowEntityKind::Task) | None, WorkflowEntityKind::ParentTask) => {
-                self.task_became_parent(source, item)
-            }
-            (
-                Some(WorkflowEntityKind::Task | WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask) | None,
+        let kind = match (before, facts.shape.kind()) {
+            (Some(WorkflowEntityKind::Task) | None, WorkflowEntityKind::Epic) => ParentKind::Epic,
+            (Some(WorkflowEntityKind::Task) | None, WorkflowEntityKind::ParentTask) => ParentKind::Task,
+            (Some(WorkflowEntityKind::Task) | None, WorkflowEntityKind::Task)
+            | (
+                Some(WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask),
                 WorkflowEntityKind::Task | WorkflowEntityKind::Epic | WorkflowEntityKind::ParentTask,
-            ) => {}
-        }
+            ) => return,
+        };
+        self.move_into_parent_chat(source, item, kind, recorded, session);
     }
 
     /// A started entity's workflow state, over the revision the tool read.
@@ -131,32 +141,6 @@ impl super::Daemon {
         lock(&self.state).record_pull_request(source, directory, pull, now_ms())
     }
 
-    /// An item's Status as `source` knows it now. When it changed, the parent of the session working on it in
-    /// `project` hears it.
-    pub fn tracker_item_status(
-        self: &std::sync::Arc<Self>,
-        project: &Path,
-        item: &TrackerItemId,
-        status: TrackerItemStatus,
-        source: Source,
-    ) -> Result<TrackerItemView> {
-        let (view, changed) = lock(&self.state).set_tracker_item_status(item, kept(status, source))?;
-        if let Some(status) = changed {
-            self.child_status(project, item, status);
-        }
-        Ok(view)
-    }
-
-    /// An item's Phase (none: it shows none) as `source` knows it now.
-    pub fn tracker_item_phase(
-        &self,
-        item: &TrackerItemId,
-        phase: Option<Phase>,
-        source: Source,
-    ) -> Result<TrackerItemView> {
-        lock(&self.state).set_tracker_item_phase(item, kept(phase, source))
-    }
-
     /// A pull request's state as `source` knows it now.
     pub fn pull_request_state(
         &self,
@@ -182,6 +166,27 @@ impl super::Daemon {
         logged(source, "work", lock(&self.state).work(source, item))
     }
 
+    /// The local Task `session` works on.
+    pub(super) fn session_local_work(&self, source: &Path, session: SessionKey) -> Option<LocalWork> {
+        logged(
+            source,
+            "local work",
+            lock(&self.state).session_local_work(source, session),
+        )
+    }
+
+    /// What waits for the work `session` is on, with what the tracker says it blocks.
+    pub(super) fn blocks(
+        &self,
+        source: &Path,
+        session: SessionKey,
+        item: Option<&TrackerItemId>,
+        read: &[TrackerItem],
+    ) -> Vec<LinkedRecord> {
+        let found = lock(&self.state).blocks(source, session, item, read);
+        logged(source, "blocked work", found.map(Some)).unwrap_or_default()
+    }
+
     /// The items `session` took up, in order, with what its Work widget's History shows.
     pub(super) fn session_tracker_items(&self, source: &Path, session: SessionKey) -> Vec<SessionTrackerItem> {
         logged(
@@ -203,7 +208,7 @@ impl super::Daemon {
         }
     }
 
-    /// An item with its kept Status and Phase.
+    /// An item with its kept Status.
     pub(super) fn kept_tracker_item(&self, item: &TrackerItemId) -> Option<TrackerItemView> {
         match lock(&self.state).tracker_item(item) {
             Ok(view) => view,
@@ -212,6 +217,11 @@ impl super::Daemon {
                 None
             }
         }
+    }
+
+    /// How far the work on `item` is in `source`: by its stage once it started there, else the tracker's last-known Status.
+    pub(super) fn item_status(&self, source: &Path, item: &TrackerItemId) -> Option<TrackerItemStatus> {
+        logged(source, "item status", lock(&self.state).item_status(source, item))
     }
 
     /// `source`'s Epics and parent Tasks with their children, for the session list's groups.
@@ -238,10 +248,9 @@ impl super::Daemon {
         source: &Path,
         item: &TrackerItem,
         status: Option<TrackerItemStatus>,
-        phase: PhaseRead,
         at: u64,
     ) -> Option<u64> {
-        let read = lock(&self.state).read_tracker_item(item, status, phase, at);
+        let read = lock(&self.state).read_tracker_item(source, item, status, at);
         match read {
             Ok(read) => {
                 if let Some(status) = read.status {
@@ -294,10 +303,11 @@ impl super::Daemon {
         }
     }
 
-    /// A session's workflow tools recorded a relation in `source`: every watched session there reads its context
+    /// A relation changed in `source`, by a session's workflow tools or a read: what moved is told and published, every watched session there reads its context
     /// again, a newly recorded Epic or parent Task gets its chat (listed, no pi), and the session list (its groups) is
     /// sent again.
     pub fn relations_changed(self: &std::sync::Arc<Self>, source: &Path) {
+        self.statuses_moved(source);
         self.context_relations_changed(source);
         self.ensure_listed_chats();
         let _ = self.list_changed.send(());

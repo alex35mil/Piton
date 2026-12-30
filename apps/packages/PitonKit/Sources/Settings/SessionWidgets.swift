@@ -2,16 +2,42 @@ import Foundation
 
 /// A widget of the session's view: an entry's `name` in `[workspace.widgets] shown`.
 public enum SessionWidget: String, Sendable, CaseIterable, Identifiable {
-    case work, diff, context, limits, environment
+    case work
+    case appRuns = "app_runs"
+    case diff, context, limits, environment
 
     public var id: String { rawValue }
+
+    /// Its name in the header and in Settings.
+    public var title: String {
+        switch self {
+        case .work: "Work"
+        case .appRuns: "App Runs"
+        case .diff: "Diff"
+        case .context: "Context"
+        case .limits: "Limits"
+        case .environment: "Environment"
+        }
+    }
+
+    /// Whether it has something to show of this session: without it, it's left out.
+    public func shows(in context: SessionContext) -> Bool {
+        switch self {
+        case .environment: true
+        case .work: context.work != nil
+        case .appRuns: !context.appRuns.isEmpty
+        case .diff: context.diff != nil
+        case .context: context.context != nil
+        case .limits: context.limits != nil
+        }
+    }
 
     /// Whether this session's widget shows more when extended: its mode switch shows only then. Context and Environment
     /// always draw another form; Work and Diff only when their facts hold something the default form leaves out.
     public func extends(in context: SessionContext) -> Bool {
         switch self {
         case .context, .environment: true
-        case .limits: false
+        case .limits, .appRuns: false
         case .work: context.work?.extendedAddsDetail ?? false
         case .diff: context.diff?.extendedAddsDetail ?? false
         }

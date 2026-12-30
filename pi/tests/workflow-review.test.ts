@@ -26,7 +26,6 @@ import registerReviewTools, {
     ReviewRequestValidator,
     snapshotCandidate,
 } from "../workflows/extensions/review/index.ts"
-import registerEpic from "../workflows/extensions/epic/index.ts"
 import { readReviewCycle, type ReviewPass } from "../workflows/extensions/__lib/review-rounds.ts"
 import { buildEpicReviewPrompt } from "../workflows/extensions/review/epic.ts"
 import { branchDiff } from "../extensions/review/engine/diff.ts"
@@ -165,7 +164,6 @@ describe("workflow reviewer isolation", () => {
             registerCommand: () => {},
         }
         registerReviewTools(pi as never)
-        registerEpic(pi as never)
         assert.deepEqual(tools, [
             "review_pull_request",
             "record_pull_request_review_response",

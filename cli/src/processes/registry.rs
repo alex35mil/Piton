@@ -9,7 +9,7 @@ use std::{
 
 use tokio::sync::{Notify, oneshot};
 
-use super::{Ending, Overuse, Process, Send, Table, Tree, table::footprint};
+use super::{Ending, Leader, Overuse, Process, Send, Table, Tree, table::footprint};
 use crate::{
     config::SessionRuntime,
     session::{SessionKey, lock},
@@ -173,8 +173,8 @@ impl Registry {
         }
     }
 
-    fn add(&self, session: SessionKey, kind: Kind, root: i32) -> u64 {
-        let tree = Tree::new(root);
+    fn add(&self, session: SessionKey, kind: Kind, root: i32, leader: Leader) -> u64 {
+        let tree = Tree::new(root, leader);
         let mut entries = lock(&self.entries);
         entries.next += 1;
         let id = entries.next;
@@ -186,9 +186,9 @@ impl Registry {
         lock(&self.entries).by_id.remove(&id)
     }
 
-    /// `session`'s pi started in its own session, with pid `root`.
-    pub fn pi_started(&self, session: SessionKey, root: i32, runtime: SessionRuntime) {
-        self.add(session, Kind::Pi { runtime }, root);
+    /// `session`'s pi, or the fnox that starts it (`leader`), started in its own session, with pid `root`.
+    pub fn pi_started(&self, session: SessionKey, root: i32, leader: Leader, runtime: SessionRuntime) {
+        self.add(session, Kind::Pi { runtime }, root, leader);
         self.started.notify_one();
     }
 
@@ -202,12 +202,12 @@ impl Registry {
     ) -> Running {
         let (tell, over) = oneshot::channel();
         let stage = Stage::Running { over: Some(tell) };
-        let id = self.add(session, Kind::Command { text, after, stage }, root);
+        let id = self.add(session, Kind::Command { text, after, stage }, root, Leader::Command);
         self.started.notify_one();
         Running {
             registry: self.clone(),
             id: Some(id),
-            over,
+            over: Some(over),
         }
     }
 
@@ -230,6 +230,18 @@ impl Registry {
             });
         }
         left
+    }
+
+    /// Ends what still runs of the processes a daemon before this one started for `session` with `command`, each by its
+    /// pid and when it started, with everything they started.
+    pub async fn end_left(&self, session: SessionKey, command: String, processes: &[(i32, u64)]) {
+        let kind = Kind::Command {
+            text: command,
+            after: AfterExit::EndWithSession,
+            stage: Stage::Left,
+        };
+        let tree = Tree::of(processes, &Table::read());
+        self.stop(Entry { session, kind, tree }, Ending::Gently).await;
     }
 
     /// `session`'s pi ended: everything it and its commands started ends too.
@@ -409,27 +421,40 @@ pub struct Running {
     registry: Arc<Registry>,
     /// None once its processes were stopped or left behind.
     id: Option<u64>,
-    over: oneshot::Receiver<Overuse>,
+    /// None once nothing can come from it: its entry is gone, because the session ended or the agent stopped the command.
+    over: Option<oneshot::Receiver<Overuse>>,
 }
 
 impl Running {
     /// Resolves when the command's processes use too much memory; the caller then stops it.
     pub async fn over(&mut self) -> Overuse {
-        match (&mut self.over).await {
-            Ok(overuse) => overuse,
-            // Its entry is gone: the session ended, or the agent stopped the command.
-            Err(_) => std::future::pending().await,
+        if let Some(over) = &mut self.over {
+            match over.await {
+                Ok(overuse) => return overuse,
+                Err(_) => self.over = None,
+            }
         }
+        std::future::pending().await
+    }
+
+    /// The command's processes that run now.
+    pub fn processes(&self) -> Vec<Process> {
+        self.id.map(|id| self.left(id)).unwrap_or_default()
     }
 
     /// Stops everything the command started. Returns what wouldn't end.
-    pub async fn stop(mut self) -> Vec<Process> {
+    pub async fn stop(self) -> Vec<Process> {
+        self.end(Ending::Now).await
+    }
+
+    /// Ends everything the command started, `ending` saying how. Returns what wouldn't end.
+    pub async fn end(mut self, ending: Ending) -> Vec<Process> {
         let Some(entry) = self.id.take().and_then(|id| self.registry.take(id)) else {
             return Vec::new();
         };
         let registry = self.registry.clone();
         // A task of its own: it finishes, and reports, also when nobody waits any more.
-        tokio::spawn(async move { registry.stop(entry, Ending::Now).await })
+        tokio::spawn(async move { registry.stop(entry, ending).await })
             .await
             .unwrap_or_default()
     }
@@ -607,7 +632,7 @@ mod tests {
         let (registry, _) = registry();
         let (_child, mut tree) = start(&hung());
         let sleep = until_holds(&mut tree, "sleep").await;
-        registry.pi_started(1, sleep.session, SessionRuntime::Sandbox);
+        registry.pi_started(1, sleep.session, Leader::Command, SessionRuntime::Sandbox);
         registry.end_session(1).await;
         assert!(!running(&sleep));
     }
@@ -660,7 +685,7 @@ mod tests {
             .find(|p| p.pid == p.session && p.pid != job.pid)
             .unwrap()
             .clone();
-        registry.pi_started(7, pi.pid, SessionRuntime::Host);
+        registry.pi_started(7, pi.pid, Leader::Command, SessionRuntime::Host);
         registry.look(1).await;
         assert!(!running(&job));
         assert!(running(&pi));

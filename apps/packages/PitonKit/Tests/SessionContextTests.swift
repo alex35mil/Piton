@@ -18,16 +18,19 @@ import Testing
     let context = full.context
     let current = context.work?.current
     #expect(current?.item.reference == "#514")
-    #expect(current?.item.status == "In Progress")
+    #expect(current?.blockedBy.map(\.reference) == ["#500"])
+    #expect(current?.blockedBy.first?.session == 9 && current?.blockedBy.first?.stage == .implementing)
+    #expect(current?.blocks.map(\.reference) == [nil, "#530"], "a local Task has none")
+    #expect(current?.children.first?.work.stage == .shipped)
     #expect(current?.pullRequest == nil, "grouped PRs only appear in History")
     #expect(current?.children.map(\.progress) == [.done, .open])
     #expect(current?.children.first?.pullRequest?.state == .merged, "a child carries its latest PR")
     #expect(context.work?.branch == .working(name: "514-context", target: "main"))
     #expect(
         context.work?.history?.items.map(\.state) == [
-            .finished(status: "Done", changedAt: 1_793_000_000_000),
-            .open(status: "In Review"), .current,
+            .finished(changedAt: 1_793_000_000_000), .open, .current,
         ])
+    #expect(context.work?.history?.items.map(\.work.stage) == [.shipped, .ready, .implementing])
     #expect(context.work?.history?.items.first?.pullRequests.map(\.number) == [501], "an item carries its PRs")
     #expect(context.work?.history?.items.last?.pullRequests.map(\.number) == [560, 563])
     #expect(context.work?.history?.items.last?.pullRequests.last?.checks == .passing)
@@ -66,6 +69,15 @@ import Testing
     #expect([mcp[3]].byState == "Connected: piton", "no line for a state without servers")
     #expect(McpServerCount([mcp[3], mcp[2]]).long == "1 connected, 1 off")
     #expect(context.problems.first?.role == "forge")
+    #expect(context.appRuns.map(\.name) == ["web", "dev"])
+    let (web, dev) = (context.appRuns[0], context.appRuns[1])
+    #expect(web.update?.outcome == .reloaded(views: ["Card", "Row"]) && dev.update == nil)
+    #expect(web.state == .ready && web.address == "http://localhost:5173" && !web.host)
+    #expect(dev.state == .failed(step: .start, reason: "its command ended with exit code 1") && dev.output != nil)
+    let phone = Endpoint.remote(url: try #require(URL(string: "ws://mac:7357")))
+    #expect(web.actions(from: phone) == [.reset, .stop], "what opens is on the Mac, not on the phone")
+    #expect(dev.actions(from: phone) == [], "nothing of it runs")
+    #expect(empty.context.appRuns.isEmpty)
     #expect(empty.context.work == nil && empty.context.limits == nil && empty.context.problems.isEmpty)
     #expect(empty.context.environment.runtime == .host)
 }

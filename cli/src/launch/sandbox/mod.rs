@@ -1,5 +1,5 @@
 //! The one place that knows the sandbox: Piton's built-in policy (`policy`), one launch's resolved rules (`resolve`,
-//! `rules`), applying them with the `nono` library (`apply`, through `piton sandbox-exec`), and the network gate that
+//! `rules`), what of them another sandbox must keep to (`limits`), applying them with the `nono` library (`apply`, through `piton sandbox-exec`), and the network gate that
 //! enforces a filtered network's named hosts (`network`).
 //!
 //! The daemon resolves a launch's [`Policy`] and starts `<this binary> sandbox-exec -- pi ...` with it; the helper
@@ -7,6 +7,7 @@
 
 mod apply;
 pub mod grant;
+mod limits;
 pub mod network;
 mod policy;
 mod resolve;
@@ -20,21 +21,26 @@ pub fn expand_key(key: &str, home: &Path, env: &crate::launch::Env) -> Result<Pa
 }
 
 #[cfg(test)]
-pub use self::policy::PitonArea;
+pub use self::apply::capabilities;
+#[cfg(test)]
+pub use self::limits::Passage;
 #[cfg(test)]
 pub use self::resolve::{ClaudeCode, ProfileChoice, SilenceSource, Silent};
 #[cfg(test)]
-pub use self::rules::{Apps, Effect, Listen, Rule, ServiceGrant, Services, Target};
+pub use self::rules::{Apps, Listen, ServiceGrant, Services};
 pub use self::{
     apply::{Contained, Containment, POLICY_ENV, contained, containment, exec, inside, report_launched},
-    policy::{Provenance, Source, Switch, SwitchBase, WRITE_ROOTS, agent_dir_runtime, nono_version, switch_base},
+    limits::Limits,
+    policy::{
+        PitonArea, Provenance, Source, Switch, SwitchBase, WRITE_ROOTS, agent_dir_runtime, nono_version, switch_base,
+    },
     resolve::{
         ClaudeCodeFolder, ClaudeCodeSockets, Facts, Resolution, Silenced, agent_dir, never_configuration, resolve,
         silenced,
     },
     rules::{
-        Access, Destination, Gate, LIFT_LISTEN, LIFT_MACH, LIFT_READ, LIFT_WRITE, Lifts, Network, NetworkGrant, Policy,
-        TAG_PREFIX, is_listen,
+        Access, Destination, Effect, Gate, LIFT_LISTEN, LIFT_MACH, LIFT_READ, LIFT_WRITE, Lifts, Network, NetworkGrant,
+        Policy, Rule, TAG_PREFIX, Target, is_listen,
     },
 };
 

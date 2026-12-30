@@ -48,9 +48,10 @@ export const GateSchema = Type.Enum(["plan", "submit", "ship"], { type: "string"
 export type Gate = Static<typeof GateSchema>
 /** The gates submitting and shipping pass, which every entity that delivers has. */
 export const DeliveryGateSchema = Type.Enum(["submit", "ship"], { type: "string" })
+export type DeliveryGate = Static<typeof DeliveryGateSchema>
 // The daemon's `Gates` (`facts.gates`) names exactly these: a gate added to either fails to compile here.
 const gatesMatch: [Gate, keyof Gates] extends [keyof Gates, Gate] ? true : never = true
-const deliveryGatesMatch: Static<typeof DeliveryGateSchema> extends Gate ? true : never = true
+const deliveryGatesMatch: DeliveryGate extends Gate ? true : never = true
 void gatesMatch
 void deliveryGatesMatch
 
@@ -86,31 +87,9 @@ export const LifecycleStateSchema = Type.Enum(["backlog", "todo", "inProgress", 
 })
 export type LifecycleState = Static<typeof LifecycleStateSchema>
 
-export const PhaseSchema = Type.Enum(["planning", "execution", "selfReview"], {
-    type: "string",
-})
-export const PhaseValidator = compile(PhaseSchema)
-export type Phase = Static<typeof PhaseSchema>
-
-/** The requested native Phase, checked against fresh lifecycle: a Phase only In Progress, `null` otherwise. */
-export function projectedPhase(lifecycle: LifecycleState, phase: Phase | null): Phase | null {
-    switch (lifecycle) {
-        case "inProgress":
-            if (phase === null)
-                throw new Error("In Progress work shows a Phase: pass planning, execution, or selfReview")
-            return phase
-        case "backlog":
-        case "todo":
-        case "inReview":
-        case "done":
-        case "canceled":
-            if (phase !== null)
-                throw new Error(
-                    `Phase shows only In Progress work, and this item is ${lifecycle}: pass none to clear it`,
-                )
-            return null
-    }
-}
+/** Where an entity's work stands: implementing covers reviews, fixes, and conflicts too. Piton's daemon keeps it. */
+export const StageSchema = Type.Enum(["planning", "implementing", "ready", "shipped", "canceled"], { type: "string" })
+export type Stage = Static<typeof StageSchema>
 
 export const PRIORITY_NOT_SET = "not set" as const
 export const PrioritySchema = Type.String({

@@ -12,6 +12,7 @@ mod entries;
 pub mod failed_start;
 pub mod file_change;
 pub mod file_review;
+pub mod flag;
 pub mod gates;
 pub mod groups;
 mod lifecycle;
@@ -19,6 +20,7 @@ mod lifts;
 pub mod limits;
 mod live;
 pub mod mcp_servers;
+pub mod message_text;
 mod network;
 mod notice;
 mod prompts;
@@ -29,10 +31,13 @@ mod record;
 mod replay;
 pub mod runs;
 pub mod scope;
+pub mod skill_request;
 pub mod started_by;
+pub mod status_labels;
 mod task;
 mod tool_call;
 mod tool_view;
+pub mod user_news;
 pub mod user_request;
 mod view;
 
@@ -63,22 +68,30 @@ pub use self::{
         first as first_step, following as following_step,
     },
     live::{LiveInfo, LiveState, SessionStatus},
+    network::Holds,
     record::{
         CheckoutOf, ListedCheckout, ListedDraft, ListedState, Owner, Record, RunningStep, SessionEntry, SessionKind,
         checkout_of, now_ms,
     },
     started_by::{StartedBy, Starter},
     task::spawn,
-    view::{CHAT_SESSION_IDS, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Image, ImageId, Item, ItemId, ViewId, chat_base},
+    view::{
+        CHAT_SESSION_IDS, CatchUp, DEFAULT_WINDOW as DEFAULT_VIEW_WINDOW, Image, ImageId, Item, ItemId, Message, View,
+        ViewId, chat_base,
+    },
 };
 
-/// A pi file's conversation as the view's items, numbered from `first_id`, for a file no pi runs (a chat's earlier
-/// session).
+/// The items of a chat's earlier file, numbered from `first_id`.
 pub fn file_items(key: SessionKey, file: &std::path::Path, first_id: ItemId) -> Value {
     View::file_items(key, file, first_id)
 }
 
-/// An image of a pi file no pi runs (a chat's earlier session), by the id `file_items` gave it.
+/// The searched messages of a chat's earlier file, by the ids `file_items` gives their items.
+pub fn file_messages(key: SessionKey, file: &std::path::Path, first_id: ItemId) -> Vec<Message> {
+    View::file_messages(key, file, first_id)
+}
+
+/// An image of a chat's earlier file, by the id `file_items` gave it.
 pub fn file_image(key: SessionKey, file: &std::path::Path, first_id: ItemId, image: ImageId) -> Option<Image> {
     View::file_image(key, file, first_id, image)
 }
@@ -90,7 +103,7 @@ use self::{
         Unanswered,
     },
     replay::Replay,
-    view::{CatchUp, Change, StateInput, View},
+    view::{Change, StateInput},
 };
 use crate::{
     config::DaemonConfig,
@@ -125,7 +138,10 @@ pub enum WatchFrom {
 /// Whose message a send is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SentBy {
+    /// The user, from the session's prompt box.
     User,
+    /// The user, as comments on what the agent showed (`previews::comments`): what the prompt box holds stays there.
+    Comments,
     /// An agent's first prompt for a session or a parent's chat it started.
     Agent,
 }
@@ -176,6 +192,8 @@ pub enum ViewCommand {
     },
     /// The models pi can switch to (`session.models`): replies with a [`crate::pi::models::ModelList`].
     Models,
+    /// What the prompt takes after a `/`: replies with pi's `get_commands` data ([`crate::pi::commands`]).
+    Commands,
     /// The model pi uses from its next turn (`session.set_model`). pi records it in the session's file, never in its
     /// settings.
     SetModel(crate::pi::models::ModelRef),
@@ -322,6 +340,8 @@ pub enum SessionCmd {
     Processes(ProcessNews),
     /// Why the run ends needing the user, or that it doesn't after all.
     UserRequest(Option<user_request::UserRequest>),
+    /// Something the user hears when the run ends, that needs nothing from them.
+    UserNews(user_news::UserNews),
     /// The account's rate limits changed: the task sends watchers the context when it changed.
     ContextLimits(Option<context::LimitsUse>),
     /// `[workspace.widgets.context.zones]` changed: the context window's use is zoned by these from now on.
@@ -335,6 +355,10 @@ pub enum SessionCmd {
         before: view::ItemId,
         limit: usize,
         reply: ViewReply,
+    },
+    /// What the user and the agent said in the conversation, for searching it (`View::messages`).
+    Said {
+        reply: oneshot::Sender<Vec<Message>>,
     },
     /// A chat's next conversation (its rotation, about to be asked of pi) numbers its items from `base`.
     NumberNextFrom {
@@ -402,11 +426,37 @@ pub enum SessionCmd {
         asked: crate::agent::form::Asked,
         owner: question::Owner,
     },
+    /// The agent needs a preview's variant picked (agent.sock): it waits its turn in the session's questions.
+    Pick {
+        asked: crate::agent::preview_picks::Asked,
+    },
     /// Updating the source's branch after shipping changes protected files (agent.sock): it waits its turn in the
     /// session's questions.
     SourceUpdateQuestion {
         asked: crate::agent::source_updates::Asked,
     },
+    /// Starting an app run needs the user (agent.sock): it waits its turn in the session's questions.
+    AppRunQuestion {
+        asked: Box<crate::agent::app_runs::Asked>,
+    },
+    /// An app run starts for this session: where its commands run. `host`: the user allowed it, or the session is there.
+    AppRunPlace {
+        host: bool,
+        logs: Arc<crate::app_runs::Logs>,
+        reply: oneshot::Sender<crate::app_runs::Place>,
+    },
+    /// The agent opens a web page: where `browser` runs, with `folder` its own.
+    BrowserPlace {
+        browser: crate::browser::Installed,
+        folder: std::path::PathBuf,
+        reply: oneshot::Sender<crate::browser::process::Place>,
+    },
+    /// The browser in the sandbox tagged `tag` ended.
+    BrowserEnded {
+        tag: String,
+    },
+    /// The session's app runs changed: the task sends watchers the context.
+    AppRuns(Vec<crate::app_runs::ShownAppRun>),
     /// Someone who asked a question stopped waiting (or got its answer): the session's questions drop or end it.
     Settle,
     /// A bash call the agent asks the daemon to run (agent.sock): with a per-command grant, or after the user approves.
@@ -510,6 +560,9 @@ pub enum StopReason {
     /// The daemon restarts it on its file (a credential refresh, the user's restart): attached clients reconnect, and
     /// prompts sent while it stops are refused with [`RESTARTING`].
     Restart,
+    /// fnox didn't read its secrets in time, so pi never started: the launch step starts it again another way. Nothing
+    /// can be lost, so it's stopped at once.
+    Stalled,
 }
 
 /// How a session's pi ended, as the session task tells the daemon.
@@ -528,7 +581,7 @@ impl PiEnd {
         match self {
             PiEnd::Stopped(StopReason::Requested) | PiEnd::Exited => EndReason::PiExited,
             PiEnd::Stopped(StopReason::DaemonShutdown) => EndReason::DaemonShutdown,
-            PiEnd::Stopped(StopReason::Restart) => EndReason::Restart,
+            PiEnd::Stopped(StopReason::Restart | StopReason::Stalled) => EndReason::Restart,
         }
     }
 }
@@ -604,13 +657,27 @@ pub struct SessionHandle {
     pub shared: Arc<Mutex<Shared>>,
     /// The sandbox's tag, for a sandboxed session: the kernel's refusals carry it.
     pub tag: Option<String>,
+    /// What the sandbox pi started in closes, for a sandboxed session: what `sandbox_limits` answers.
+    pub limits: Option<Arc<launch::sandbox::Limits>>,
     /// The session's view, decided at launch: what `facts` answers.
     pub facts: Arc<crate::agent::facts::Facts>,
     /// The credential proxy pi started behind, when it did: its rules name the secrets pi's requests get.
     pub proxy: Option<Arc<launch::fnox::Proxy>>,
+    /// Whether pi's process runs: at once without fnox; behind it, once the helper reports that fnox read the secrets and
+    /// started it.
+    pub started: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 impl SessionHandle {
+    /// Waits until pi's process runs; false when the session ended before.
+    pub async fn pi_started(&self) -> bool {
+        let mut started = self.started.subscribe();
+        tokio::select! {
+            started = started.wait_for(|started| *started) => started.is_ok(),
+            () = self.tx.closed() => false,
+        }
+    }
+
     pub fn snapshot(&self) -> Shared {
         lock(&self.shared).clone()
     }
@@ -667,6 +734,8 @@ pub struct Identity {
 
 /// Called by a session task when it ends, and when its status changes.
 pub struct Hooks {
+    /// pi ended, and what the daemon runs for the session ends now: its app runs. The session's end waits for it.
+    pub ending: Box<dyn Fn(SessionKey) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>,
     /// pi ended, and how: the daemon's shutdown leaves a kept session to resume at the next start.
     pub ended: Box<dyn Fn(SessionKey, PiEnd) + Send + Sync>,
     /// pi's session file or name changed (a kept session saves them).
@@ -689,6 +758,9 @@ pub struct Hooks {
     pub status: Box<dyn Fn(SessionKey, SessionStatus) + Send + Sync>,
     /// What the user may want to hear about: a dialog shows, a run settled.
     pub attention: Box<dyn Fn(SessionKey, crate::daemon::Attention) + Send + Sync>,
+    /// Queued messages of these sends (`session.send`'s `message_id`) are gone without having reached pi: removed, cleared,
+    /// edited to nothing, or left when pi ended.
+    pub messages_dropped: Box<dyn Fn(SessionKey, Vec<String>) + Send + Sync>,
     /// Messages between agents: the batch to hand pi now, arrivals, and the user's sends.
     pub messages: Box<dyn Fn(SessionKey, MessagesHook) -> Option<crate::messages::Batch> + Send + Sync>,
 }
@@ -758,6 +830,8 @@ pub struct LaunchSpec {
     pub facts: crate::agent::facts::Facts,
     /// The credential proxy pi starts behind, when fnox is used for this workspace.
     pub proxy: Option<launch::fnox::Proxy>,
+    /// How fnox reads its secrets, behind the proxy.
+    pub reading: launch::fnox_daemon::Reading,
     /// What commands the user approves run with, for sandboxed launches.
     pub commands: Option<launch::sandbox::grant::CommandPolicies>,
     /// The source checkout and the workspace's checkout.

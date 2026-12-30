@@ -9,19 +9,23 @@
 use std::{path::Path, process::Stdio, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use tokio::{io::AsyncReadExt, process::Command, sync::mpsc};
+use tokio::{
+    io::AsyncReadExt,
+    process::{Child, ChildStderr, ChildStdout, Command},
+    sync::mpsc,
+};
 
 use super::socket::{WakeOnDrop, Writer, send};
 use crate::{
     config::CommandPattern,
     daemon::Daemon,
     launch::{Env, sandbox::Policy},
-    processes::{self, AfterExit, Overuse, Process, Registry},
-    session::{SessionCmd, SessionKey},
+    processes::{self, AfterExit, Overuse, Process, Registry, Running},
+    session::{Holds, SessionCmd, SessionKey},
 };
 
 /// How long output may still arrive after the shell exits, as pi waits for its pipes (`EXIT_STDIO_GRACE_MS`).
-const EXIT_GRACE: Duration = Duration::from_millis(100);
+pub const EXIT_GRACE: Duration = Duration::from_millis(100);
 
 /// A request to run something through the daemon (`agent.sock`, `run`): a bash call or `!` command of a sandboxed
 /// session, or a program code in pi's process asks to run (#407).
@@ -454,7 +458,7 @@ async fn execute(daemon: &Daemon, approved: &Approved, session: SessionKey, writ
         spawn: &approved.spawn,
         cwd: &approved.cwd,
         env: &env,
-        timeout: approved.timeout,
+        timeout: approved.timeout.as_ref(),
         call: call.as_ref(),
         owner: Owner {
             processes: daemon.processes(),
@@ -575,7 +579,25 @@ pub struct Approved {
     pub spawn: Spawn,
     pub cwd: std::path::PathBuf,
     pub env: Env,
-    pub timeout: Option<Duration>,
+    pub timeout: Option<TimeLimit>,
+}
+
+/// How long a command may run. The time one of its connections waits for the user doesn't count.
+#[derive(Debug, Clone)]
+pub struct TimeLimit {
+    pub after: Duration,
+    /// The command's connections that wait: its sandbox's at the gate, or none for a command with no gate.
+    pub holds: Holds,
+}
+
+impl TimeLimit {
+    /// A limit for a command no gate holds connections of.
+    pub fn new(after: Duration) -> Self {
+        Self {
+            after,
+            holds: Holds::default(),
+        }
+    }
 }
 
 /// pi's shell settings, read the way pi reads them: `shellPath` and `shellCommandPrefix` from the agent directory's
@@ -655,7 +677,7 @@ pub struct RunSpec<'a> {
     pub spawn: &'a Spawn,
     pub cwd: &'a Path,
     pub env: &'a Env,
-    pub timeout: Option<Duration>,
+    pub timeout: Option<&'a TimeLimit>,
     /// The call's token, bound to the run's process group once it starts.
     pub call: Option<&'a super::channel::CallToken>,
     pub owner: Owner<'a>,
@@ -689,14 +711,27 @@ pub enum RunEnd {
     Failed { reason: String },
 }
 
-/// Runs `spec`, sending its output to `events` as it comes, until the shell exits. Dropping the returned future (the
-/// agent stopped waiting), the timeout, and the memory limit stop every process it started.
-pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> RunEnd {
+/// A command that was started. Dropping it stops everything the command started.
+pub struct Started {
+    pub child: Child,
+    pub running: Running,
+    pub stdout: ChildStdout,
+    pub stderr: ChildStderr,
+}
+
+/// Starts `spec`'s command where its runtime says, in a session of its own. Its timeout is the caller's.
+pub fn start(spec: &RunSpec<'_>) -> Result<Started, String> {
+    begin(spec, Stdio::null())
+}
+
+/// [`start`], with an input the caller writes to: the child's `stdin`.
+pub fn start_with_input(spec: &RunSpec<'_>) -> Result<Started, String> {
+    begin(spec, Stdio::piped())
+}
+
+fn begin(spec: &RunSpec<'_>, input: Stdio) -> Result<Started, String> {
     let mut command = match spec.runtime {
-        Runtime::Session(policy) | Runtime::Widened { policy, .. } => match sandboxed(&spec, policy) {
-            Ok(command) => command,
-            Err(reason) => return RunEnd::Failed { reason },
-        },
+        Runtime::Session(policy) | Runtime::Widened { policy, .. } => sandboxed(spec, policy)?,
         // No helper and no policy: the shell or program itself, with the environment the daemon chose for a host run.
         Runtime::Host { .. } => {
             let argv = spec.spawn.argv();
@@ -708,39 +743,52 @@ pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> 
     let program = command.as_std().get_program().to_string_lossy().into_owned();
     command
         .current_dir(spec.cwd)
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = processes::own_session(&mut command).spawn();
-    let mut child = match child {
-        Ok(child) => child,
-        Err(e) => {
-            return RunEnd::Failed {
-                reason: format!("can't start {program}: {e}"),
-            };
-        }
-    };
-    let Some(root) = child.id().map(|pid| pid as i32) else {
-        return RunEnd::Failed {
-            reason: "it has no pid".into(),
-        };
-    };
+    let mut child = processes::own_session(&mut command)
+        .spawn()
+        .map_err(|e| format!("can't start {program}: {e}"))?;
+    let root = child.id().map(|pid| pid as i32).ok_or("it has no pid")?;
     // The child's pid is its group's and its session's: the call's token is its processes' from now on.
     if let Some(call) = spec.call {
         call.started(root);
     }
-    // Dropped with the run when the agent stops waiting: it stops everything the command started.
-    let mut running = spec.owner.processes.command_started(
+    let running = spec.owner.processes.command_started(
         spec.owner.session,
         spec.owner.command.to_string(),
         root,
         after_exit(spec.runtime),
     );
-    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return RunEnd::Failed {
-            reason: "no output pipes".into(),
-        };
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err("no output pipes".into());
+    };
+    Ok(Started {
+        child,
+        running,
+        stdout,
+        stderr,
+    })
+}
+
+/// A command's exit code: its own, or 128 + the signal that ended it.
+pub fn exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status.code().or_else(|| status.signal().map(|s| 128 + s)).unwrap_or(1)
+}
+
+/// Runs `spec`, sending its output to `events` as it comes, until the shell exits. Dropping the returned future (the
+/// agent stopped waiting), the timeout, and the memory limit stop every process it started.
+pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> RunEnd {
+    let Started {
+        mut child,
+        mut running,
+        mut stdout,
+        mut stderr,
+    } = match start(&spec) {
+        Ok(started) => started,
+        Err(reason) => return RunEnd::Failed { reason },
     };
     let forward = |events: mpsc::UnboundedSender<RunEvent>| {
         move |chunk: &[u8]| {
@@ -772,7 +820,7 @@ pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> 
     };
     let timed_out = async {
         match spec.timeout {
-            Some(limit) => tokio::time::sleep(limit).await,
+            Some(limit) => limit.holds.unheld_for(limit.after).await,
             None => std::future::pending().await,
         }
     };
@@ -790,11 +838,10 @@ pub async fn run(spec: RunSpec<'_>, events: mpsc::UnboundedSender<RunEvent>) -> 
     };
     let left = running.exited().await;
     match status {
-        Ok(status) => {
-            use std::os::unix::process::ExitStatusExt;
-            let code = status.code().or_else(|| status.signal().map(|s| 128 + s)).unwrap_or(1);
-            RunEnd::Exited { code, left }
-        }
+        Ok(status) => RunEnd::Exited {
+            code: exit_code(status),
+            left,
+        },
         Err(e) => RunEnd::Failed {
             reason: format!("waiting for the command: {e}"),
         },
@@ -819,7 +866,8 @@ fn sandboxed(spec: &RunSpec<'_>, policy: &Policy) -> Result<Command, String> {
     Ok(command)
 }
 
-async fn pump(reader: &mut (impl AsyncReadExt + Unpin), mut send: impl FnMut(&[u8])) {
+/// Hands what `reader` gives to `send` until it closes.
+pub async fn pump(reader: &mut (impl AsyncReadExt + Unpin), mut send: impl FnMut(&[u8])) {
     let mut buf = vec![0u8; 16 * 1024];
     loop {
         match reader.read(&mut buf).await {
@@ -863,6 +911,7 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         }
     }
@@ -1200,8 +1249,21 @@ mod tests {
             leaves("kept", "echo started"),
         );
 
-        let (_, end) = collect(spec(&timed, Some(Duration::from_millis(500)))).await;
+        // A connection waiting for the user when the limit would pass: the command runs on, and is stopped once the
+        // limit passed without the wait.
+        let limit = TimeLimit::new(Duration::from_millis(500));
+        let hold = limit.holds.hold();
+        let started = std::time::Instant::now();
+        let answer = async {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            drop(hold);
+        };
+        let ((_, end), ()) = tokio::join!(collect(spec(&timed, Some(&limit))), answer);
         assert_eq!(end, RunEnd::TimedOut { survived: Vec::new() });
+        assert!(
+            started.elapsed() >= Duration::from_millis(1300),
+            "the wait didn't count"
+        );
 
         let (tx, _rx) = mpsc::unbounded_channel();
         let dropped = tokio::time::timeout(Duration::from_millis(500), run(spec(&stopped, None), tx)).await;
@@ -1237,6 +1299,7 @@ mod tests {
         let helper = fake_helper(dir.path());
         let env = Env::new();
         let host = Runtime::Host { by: Why::Approval };
+        let limit = TimeLimit::new(Duration::from_secs(20));
         let grows = sh("/usr/bin/perl -e 'my $x = \"a\" x 200_000_000; sleep 30'");
         let run = collect(RunSpec {
             helper: &helper,
@@ -1244,7 +1307,7 @@ mod tests {
             spawn: &grows,
             cwd: dir.path(),
             env: &env,
-            timeout: Some(Duration::from_secs(20)),
+            timeout: Some(&limit),
             call: None,
             owner: owner(&processes),
         });

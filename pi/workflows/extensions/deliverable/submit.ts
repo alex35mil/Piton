@@ -7,6 +7,7 @@ import { compile, parse } from "../../../extensions/__lib/schema.js"
 import * as Git from "../../../extensions/__lib/git.js"
 import { getMcpToolName, mcpResponseValue, requireMcpTool, type McpToolCatalog } from "../../../extensions/__lib/mcp.js"
 import * as project from "../../../extensions/__lib/project.js"
+import { sessionGates } from "../../../extensions/__lib/agent.js"
 import {
     type Delivery,
     type EntityStatus,
@@ -15,22 +16,28 @@ import {
     resolveEntityDirectory,
 } from "../__lib/entity.js"
 import { assertWorkerArtifactsLinked } from "../__lib/project-config.js"
-import type { ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
-import { activityWrites } from "../integrations/activity.js"
+import type { Read, ReadRequired, Ready, Step, Stop } from "../__lib/steps.js"
+import { mergeQueue, takeMergeTurn, type Waiting } from "../__lib/merge-turn.js"
+import { AcceptedTargetSchema, checkTarget, type TargetMoved } from "../__lib/target.js"
 import { loadIntegrationRoles } from "../integrations/config.js"
 import { beginPullRequestCreation, pendingPullRequestCreation } from "../integrations/creation.js"
 import { pullRequestListing } from "../integrations/forge/github/find-pull-request.js"
 import { renderEntityProviderBody } from "../integrations/publication/provider-body.js"
 import { isResourceIdsKind, readCachedResourceIds } from "../integrations/resource-ids/resource-ids.js"
 import { EvidenceSchema } from "../integrations/resource-ids/tool.js"
+import { reportStage } from "../integrations/stage.js"
 import { recordApproval } from "../__lib/approvals.js"
 import { resolveResourceIdsContext, type ProviderEvidence } from "../integrations/resource-ids/operations.js"
 
 // `submit_task`: open the delivery's PR in one step. It saves the PR intent (after the checks the separate tools run:
 // a finished final review, no intent already, the forge), renders the body from the completion artifact, and returns
-// the push, the create with its record, and In Review with Phase cleared. Committing stays with the agent and the
-// commit skill, before this call. Called again with the intent saved and no PR recorded, it asks for the PRs on the
-// intent's head and target and returns the same create (none), the found PR's record (one that matches), or a stop.
+// the push, the create with its record, and In Review, which piton's daemon hears only once no check can refuse. When
+// shipping follows at once, it first takes the turn to merge (`../__lib/merge-turn.ts`), and nothing is saved while the target has commits the branch lacks and
+// nobody accepted (`../__lib/target.ts`), so they're taken in before the only push. When it doesn't, the target is
+// `ship_task`'s to check: it moves again before then. Without a merge queue every submission checks it. Committing
+// stays with the agent and the commit skill, before this call. Called again with the intent saved and no PR recorded,
+// it asks for the PRs on the intent's head and target and returns the same create (none), the found PR's record (one
+// that matches), or a stop.
 
 export const SubmitTaskSchema = Type.Object(
     {
@@ -43,7 +50,10 @@ export const SubmitTaskSchema = Type.Object(
                 description: "A part's PR title: what this part does",
             }),
         ),
-        labels: Type.Optional(Type.Unknown({ description: "Linear: { catalog, applied }, the issue's label facts" })),
+        shipNext: Type.Optional(
+            Type.Boolean({ description: "true when the user asked to ship: shipping follows at once" }),
+        ),
+        acceptedTarget: Type.Optional(AcceptedTargetSchema),
     },
     { additionalProperties: false },
 )
@@ -59,11 +69,28 @@ const ReadsValidator = compile(
 )
 
 /** `issue` titles a new PR; `pullRequests` holds every page of the PRs on a saved intent's head and target. */
-export type SubmitTask = ReadRequired<"issue" | "pullRequests"> | Stop | Ready
+export type SubmitTask = ReadRequired<"issue" | "pullRequests"> | Waiting | TargetMoved | Stop | Ready
 
-/** What follows a submission: the ship gate decides whether shipping waits for "ship it". */
-const AFTER_SUBMIT =
-    'Then call inspect_delivery_gate with ship: on continue, ship now; otherwise stop there: shipping needs "ship it".'
+/**
+ * Whether shipping is already approved: the user asked for it, or it's a parent's umbrella branch, which only completing
+ * the parent submits.
+ */
+function shipApproved(input: Static<typeof SubmitTaskSchema>, delivery: Delivery): boolean {
+    switch (delivery.kind) {
+        case "umbrella":
+            return true
+        case "task":
+        case "part":
+            return input.shipNext ?? false
+    }
+}
+
+/** What follows a submission: shipping when it's approved, else the ship gate decides whether it waits for "ship it". */
+function afterSubmit(input: Static<typeof SubmitTaskSchema>, delivery: Delivery): string {
+    return shipApproved(input, delivery)
+        ? "Then ship now, without asking again."
+        : 'Then call inspect_delivery_gate with ship: on continue, ship now; otherwise stop there: shipping needs "ship it".'
+}
 
 /** How the report names a submission the session's gates approved. */
 function submittedBy(by: "user" | "session"): string {
@@ -95,28 +122,48 @@ export async function submitTask(
     const roles = loadIntegrationRoles(root)
     if (roles.forge.state !== "on")
         return { state: "stop", reason: "the forge is off: the work stays in local commits, and there's no PR to open" }
-    if (delivery.forge) return repeatSubmission(cwd, input, directory, delivery, tools)
+    const given = input.reads === undefined ? {} : parse(ReadsValidator, input.reads)
+    if (delivery.forge) return repeatSubmission(cwd, input, given.pullRequests ?? [], directory, delivery, tools)
 
     // The PR title comes from a fresh read of the tracker issue, so a retitle since the start is kept. A part takes its
     // own title, and a local Task or a tracker that's off has no issue to read.
     const titled = delivery.kind === "part" || status.tracker.provider === "local" || roles.tracker.state !== "on"
-    if (delivery.kind === "part" && !input.partTitle)
-        return {
-            state: "readRequired",
-            reads: [],
-            also: ["partTitle: the part's PR title, saying what this part does"],
-        }
-    if (!titled && input.reads === undefined) return { state: "readRequired", reads: [issueRead(status, roles, tools)] }
-    const reads = input.reads === undefined ? undefined : parse(ReadsValidator, input.reads)
+    // Everything the submission needs is asked for together, before any intent is saved.
+    const reads = titled || given.issue ? [] : [issueRead(status, roles, tools)]
+    const also = [
+        ...(delivery.kind === "part" && !input.partTitle
+            ? ["partTitle: the part's PR title, saying what this part does"]
+            : []),
+    ]
+    if (reads.length || also.length) return { state: "readRequired", reads, ...(also.length ? { also } : {}) }
 
-    // The board writes first, so a missing Linear label read is asked for before any intent is saved.
-    const board = await activityWrites(cwd, input.entityDir, "inReview", null, input.labels, tools)
-    switch (board.state) {
-        case "ready":
-            break
-        case "readRequired":
-        case "stop":
-            return board
+    // Before the intent.
+    const queue = mergeQueue(root)
+    if (!queue || shipApproved(input, delivery) || !(await sessionGates()).ship) {
+        const turn = await takeMergeTurn(
+            queue,
+            { directory, repository: roles.forge.config.repository, target: delivery.target },
+            "submit_task",
+        )
+        switch (turn.state) {
+            case "waiting":
+                return turn
+            case "yours":
+                break
+        }
+        const target = checkTarget(root, {
+            branch: delivery.branch,
+            target: delivery.target,
+            accepted: input.acceptedTarget,
+            before: "submission",
+        })
+        switch (target.state) {
+            case "targetMoved":
+            case "stop":
+                return target
+            case "settled":
+                break
+        }
     }
 
     const body = await pullRequestBody(cwd, input.entityDir, directory)
@@ -129,7 +176,7 @@ export async function submitTask(
             cwd,
             input.entityDir,
             {
-                ...(reads ? { evidence: reads.issue as ProviderEvidence } : {}),
+                ...(given.issue ? { evidence: given.issue as ProviderEvidence } : {}),
                 ...(input.partTitle ? { partTitle: input.partTitle } : {}),
             },
             tools,
@@ -140,9 +187,10 @@ export async function submitTask(
 
     const by = await recordApproval(directory, "submit")
     return {
+        ...(await reportStage(directory, { stage: "ready" })),
         state: "ready",
-        next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, begun.mutation, body), ...board.next],
-        then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}${submittedBy(by)}. ${AFTER_SUBMIT}`,
+        next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, begun.mutation, body)],
+        then: `Report the PR in one line with its URL${begun.title.state === "updated" ? ", and that its title follows the issue's new title" : ""}${submittedBy(by)}. ${afterSubmit(input, delivery)}${input.acceptedTarget ? ` Pass ship_task the same acceptedTarget, ${input.acceptedTarget}.` : ""}`,
     }
 }
 
@@ -154,6 +202,7 @@ export async function submitTask(
 async function repeatSubmission(
     cwd: string,
     input: Static<typeof SubmitTaskSchema>,
+    pages: ProviderEvidence[],
     directory: string,
     delivery: Delivery,
     tools: McpToolCatalog,
@@ -168,7 +217,6 @@ async function repeatSubmission(
             reason: `the Task's PR is already recorded: ${recorded.value.url}. When it merged and the work goes on (its issue reopened), call reopen_task_in_parts with its pull_request_read get and ship the rest as the next part`,
         }
 
-    const pages = (input.reads === undefined ? undefined : parse(ReadsValidator, input.reads).pullRequests) ?? []
     const listed = pages.flatMap((page, index) => {
         // Each page is the list this step asks for: the intent's head and target, every state, in order.
         requireMcpTool(page.tool, scope.mcpServer, "list_pull_requests", tools, "PR list evidence")
@@ -189,34 +237,26 @@ async function repeatSubmission(
     })
     const lastFull =
         pages.length > 0 && (mcpResponseValue(pages.at(-1)!.response) as unknown[]).length === PULL_REQUEST_PAGE
-    if (pages.length === 0 || lastFull)
-        return {
-            state: "readRequired",
-            reads: [
-                {
-                    tool: getMcpToolName(scope.mcpServer, "list_pull_requests", tools),
-                    arguments: {
-                        ...scope.repository,
-                        head: `${scope.repository.owner}:${scope.head}`,
-                        base: scope.target,
-                        state: "all",
-                        perPage: PULL_REQUEST_PAGE,
-                        page: pages.length + 1,
-                    },
-                    as: "pullRequests",
-                    list: true,
-                },
-            ],
-        }
+    const reads: Read<"pullRequests">[] =
+        pages.length === 0 || lastFull
+            ? [
+                  {
+                      tool: getMcpToolName(scope.mcpServer, "list_pull_requests", tools),
+                      arguments: {
+                          ...scope.repository,
+                          head: `${scope.repository.owner}:${scope.head}`,
+                          base: scope.target,
+                          state: "all",
+                          perPage: PULL_REQUEST_PAGE,
+                          page: pages.length + 1,
+                      },
+                      as: "pullRequests",
+                      list: true,
+                  },
+              ]
+            : []
+    if (reads.length) return { state: "readRequired", reads }
 
-    const board = await activityWrites(cwd, input.entityDir, "inReview", null, input.labels, tools)
-    switch (board.state) {
-        case "ready":
-            break
-        case "readRequired":
-        case "stop":
-            return board
-    }
     const listing = pullRequestListing(scope, listed, Git.run(cwd, ["rev-parse", `refs/heads/${scope.head}`]))
     switch (listing.state) {
         case "absent": {
@@ -225,13 +265,15 @@ async function repeatSubmission(
                 return { state: "stop", reason: "the completion artifact (result.md or report.md) is missing" }
             const create = await pendingPullRequestCreation(cwd, input.entityDir, tools)
             return {
+                ...(await reportStage(directory, { stage: "ready" })),
                 state: "ready",
-                next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, create, body), ...board.next],
-                then: `No PR was opened yet, so this is the same create. Report the PR in one line with its URL. ${AFTER_SUBMIT}`,
+                next: [pushStep(input.entityDir, delivery), createStep(input.entityDir, create, body)],
+                then: `No PR was opened yet, so this is the same create. Report the PR in one line with its URL. ${afterSubmit(input, delivery)}`,
             }
         }
         case "found":
             return {
+                ...(await reportStage(directory, { stage: "ready" })),
                 state: "ready",
                 next: [
                     {
@@ -239,9 +281,8 @@ async function repeatSubmission(
                         arguments: { method: "get", ...scope.repository, pullNumber: listing.pullRequest.number },
                         record: { tool: "record_resource_ids", arguments: { entityDir: input.entityDir } },
                     },
-                    ...board.next,
                 ],
-                then: `The PR was already open: report it in one line, ${listing.pullRequest.url}. ${AFTER_SUBMIT}`,
+                then: `The PR was already open: report it in one line, ${listing.pullRequest.url}. ${afterSubmit(input, delivery)}`,
             }
         case "conflict":
             return {

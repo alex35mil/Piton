@@ -3,13 +3,14 @@
 // checks (writable fnox files, the keychain) are unit tests.
 // Usage (in cli/): cargo build && node tests/e2e/fnox.mjs [test-name...], or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { liveSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
+import { statesOf } from "./questions.mjs";
+import { runCases, startDaemon, withDaemon } from "./cases.mjs";
+import { asParts, liveSession, newSession, piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
@@ -18,13 +19,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /// `fnox`: the `[integrations.fnox]` table. `files`: the workspace's files, which steer the fake fnox. `project`: the global
 /// `config.toml`. `mise`: run mise for the workspace's environment (its `mise.toml` in `files`).
-function setup({ fnox = { enabled: true, command: [fakeFnox] }, files = {}, project = {}, mise = false } = {}) {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-fnox-")));
+function setup(dir, { fnox = { enabled: true, command: [fakeFnox] }, files = {}, project = {}, mise = false } = {}) {
     const projects = join(dir, "Projects");
     const ws = join(projects, "ws");
     const agent = join(dir, "agent");
     mkdirSync(join(ws, ".git"), { recursive: true });
     mkdirSync(agent);
+    // A title run loads only the extension its model's provider comes from, found through pi's settings.
+    writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [ext] }));
     for (const [name, content] of Object.entries(files)) writeFileSync(join(ws, name), content);
     // The daemon's state folder is its socket's: apart from pi's agent directory, which a sandbox may write.
     mkdirSync(join(dir, "state"));
@@ -49,17 +51,6 @@ function setup({ fnox = { enabled: true, command: [fakeFnox] }, files = {}, proj
     });
     delete env.PITON_WORKSPACE_MARKER;
     return { dir, ws, socket, env };
-}
-
-async function startDaemon(ctx) {
-    const d = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
-    let err = "";
-    d.stderr.on("data", (c) => (err += c));
-    for (let i = 0; i < 100 && !err.includes("listening"); i++) await sleep(50);
-    assert.ok(err.includes("listening"), "daemon didn't start: " + err);
-    d.exited = new Promise((r) => d.on("exit", (code) => r(code)));
-    d.err = () => err;
-    return d;
 }
 
 /// A view client (the apps' protocol): requests, replies, pushed lines, and the session model they build.
@@ -90,7 +81,7 @@ function viewClient(ctx, name) {
     };
     c.reqRaw = async (type, args = {}) => {
         const id = `${name}-${++c.n}`;
-        sock.write(JSON.stringify({ id, type, ...args }) + "\n");
+        sock.write(JSON.stringify({ id, type, ...asParts(type, args) }) + "\n");
         return c.wait((m) => m.type === "reply" && m.id === id);
     };
     c.req = async (type, args = {}) => {
@@ -165,13 +156,21 @@ function agentLine(socket, token, request) {
     });
 }
 
-/// Runs the faux `env` tool in `session` and returns what pi's environment held.
 /// A live host session in `ctx.ws` through the creation route, its first prompt `prompt`, watched by `c`: its key.
 async function live(c, ctx, prompt = "env") {
     const session = await liveSession(c, ctx.ws, { prompt });
     assert.equal(session.state, "live", JSON.stringify(session));
     await c.req("session.watch", { session: session.key });
     return session.key;
+}
+
+/// The last assistant item precedes the daemon's transition to idle. Neither the item alone nor an earlier
+/// idle snapshot means a refresh can restart this session yet.
+async function idleSession(c, ctx) {
+    const key = await live(c, ctx, "hello");
+    await c.wait(() => c.items(key).some((i) => i.type === "assistant" && !i.streaming)
+        && statesOf(c, key).at(-1)?.status === "idle", 20000);
+    return key;
 }
 
 /// pi's environment, from the `env` tool the session's first prompt called.
@@ -266,8 +265,7 @@ const tests = {
         writeFileSync(join(ctx.dir, "fake-fnox-daemon"), "");
         const c = viewClient(ctx, "mac");
         await c.req("sessions.subscribe");
-        const key = await live(c, ctx, "hello");
-        await c.wait(() => c.items(key).some((i) => i.type === "assistant" && !i.streaming), 20000);
+        const key = await idleSession(c, ctx);
         const listing = await c.req("credentials.list");
         assert.equal(listing.state, "ready");
         assert.deepEqual(listing.secrets, [{ secret: "GITHUB_TOKEN", sessions: [key] }]);
@@ -326,8 +324,7 @@ const tests = {
     async "credentials: a restart whose launch fails is reported as failed"(ctx) {
         const c = viewClient(ctx, "mac");
         await c.req("sessions.subscribe");
-        const key = await live(c, ctx, "hello");
-        await c.wait(() => c.items(key).some((i) => i.type === "assistant" && !i.streaming), 20000);
+        const key = await idleSession(c, ctx);
         // fnox's config breaks after the session started: its relaunch is refused.
         writeFileSync(join(ctx.ws, "fake-fnox-broken"), "");
         const reply = await c.req("credentials.refresh", { secrets: { kind: "all" } });
@@ -349,6 +346,206 @@ const tests = {
         await c.wait((m) => m.type === "sessions" && m.sessions.some((s) => s.key === key && s.status === "idle"), 60000);
         await sleep(500);
         assert.equal(readFileSync(join(ctx.ws, "fake-fnox-starts"), "utf8").split("\n").filter(Boolean).length, 1, "not restarted");
+        c.close();
+    },
+};
+
+/// How long Piton waits for fnox through its daemon and then directly (`launch/fnox_daemon.rs`), with room for the start.
+const DAEMON_WAIT = 20_000;
+const DIRECT_WAIT = 25_000;
+const START = 15_000;
+
+/// How fnox read its secrets each time a pi started in the workspace.
+const readings = (ctx) => existsSync(join(ctx.ws, "fake-fnox-starts"))
+    ? readFileSync(join(ctx.ws, "fake-fnox-starts"), "utf8").split("\n").filter(Boolean) : [];
+
+/// Session `key`'s list entry once `is` holds for it.
+async function entryWhen(c, key, is, ms) {
+    const end = Date.now() + ms;
+    let entry;
+    do {
+        entry = (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+        if (entry && is(entry)) return entry;
+        await sleep(100);
+    } while (Date.now() < end);
+    throw new Error(`session ${key} after ${ms}ms: ${JSON.stringify(entry)}`);
+}
+
+/// What the fake fnox does from now on, by its files in the case's folder.
+const fnoxIs = (ctx, ...names) => names.forEach((name) => writeFileSync(join(ctx.dir, `fake-fnox-${name}`), ""));
+const fnoxIsNot = (ctx, ...names) => names.forEach((name) => rmSync(join(ctx.dir, `fake-fnox-${name}`), { force: true }));
+
+async function restartDaemon(ctx) {
+    ctx.daemon.kill("SIGTERM");
+    await ctx.daemon.exited;
+    ctx.daemon = await startDaemon(ctx);
+}
+
+const alive = (pid) => {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+Object.assign(tests, {
+    async "stuck daemon: resumed sessions go around it, live only once their pi runs"(ctx) {
+        fnoxIs(ctx, "daemon");
+        const first = viewClient(ctx, "first");
+        const keys = [await idleSession(first, ctx), await idleSession(first, ctx)];
+        first.close();
+        fnoxIs(ctx, "stuck");
+        await restartDaemon(ctx);
+        let c = viewClient(ctx, "mac");
+        await sleep(3000);
+        for (const key of keys) assert.equal((await entryWhen(c, key, () => true, 1000)).state, "creating", "pi hasn't started");
+        // A restart while they wait: they resume again, they don't fail.
+        c.close();
+        await restartDaemon(ctx);
+        c = viewClient(ctx, "mac");
+        const started = Date.now();
+        for (const key of keys) await entryWhen(c, key, (s) => s.state === "live" || s.state === "failed", DAEMON_WAIT + START);
+        for (const key of keys) assert.equal((await entryWhen(c, key, () => true, 1000)).state, "live");
+        assert.ok(Date.now() - started > DAEMON_WAIT - 3000, "they waited for the daemon first");
+        assert.deepEqual(readings(ctx), ["daemon", "daemon", "daemon", "daemon", "daemon", "daemon", "direct", "direct"]);
+        // While it's stuck, the next one goes around it at once.
+        await live(c, ctx, "hello");
+        assert.equal(readings(ctx).at(-1), "direct");
+        assert.equal(readings(ctx).length, 9);
+        // Refreshing credentials needs the daemon: it says so instead of hanging, and restarts nothing.
+        const refresh = await c.reqRaw("credentials.refresh", { secrets: { kind: "all" }, wait: true });
+        assert.equal(refresh.ok, false);
+        assert.match(refresh.error, /fnox's daemon: it didn't answer within 10s/);
+        assert.equal(readings(ctx).length, 9);
+        // Once it answers, starts go through it again.
+        fnoxIsNot(ctx, "stuck");
+        const log = () => ctx.daemon.err();
+        for (let i = 0; i < 100 && !log().includes("fnox: its daemon answers again"); i++) await sleep(50);
+        assert.match(log(), /fnox: its daemon answers again/);
+        await live(c, ctx, "hello");
+        assert.equal(readings(ctx).at(-1), "daemon");
+        c.close();
+    },
+
+    async "no answer either way: the session fails naming fnox, leaves nothing running, and retries"(ctx) {
+        fnoxIs(ctx, "daemon");
+        const c = viewClient(ctx, "mac");
+        const key = await idleSession(c, ctx);
+        await c.req("session.stop", { session: key });
+        await entryWhen(c, key, (s) => s.state === "stopped", START);
+        fnoxIs(ctx, "stuck", "silent");
+        await c.req("session.resume", { session: key });
+        const failed = await entryWhen(c, key, (s) => s.state === "failed", DAEMON_WAIT + DIRECT_WAIT + START);
+        assert.match(failed.message, /fnox couldn't read the secrets in time \(GITHUB_TOKEN\)/);
+        const pids = readFileSync(join(ctx.ws, "fake-fnox-pids"), "utf8").split("\n").filter(Boolean).map(Number);
+        assert.equal(pids.length, 3);
+        assert.deepEqual(pids.filter(alive), []);
+        fnoxIsNot(ctx, "stuck", "silent");
+        await c.req("session.retry", { session: key });
+        await entryWhen(c, key, (s) => s.state === "live", START);
+        c.close();
+    },
+
+    async "stuck daemon: a stop while a session waits for it ends the session"(ctx) {
+        fnoxIs(ctx, "daemon");
+        const c = viewClient(ctx, "mac");
+        const key = await idleSession(c, ctx);
+        await c.req("session.stop", { session: key });
+        await entryWhen(c, key, (s) => s.state === "stopped", START);
+        fnoxIs(ctx, "stuck");
+        await c.req("session.resume", { session: key });
+        for (let i = 0; i < 200 && readings(ctx).length < 2; i++) await sleep(50);
+        await c.req("session.stop", { session: key });
+        const ended = await entryWhen(c, key, (s) => s.state === "failed", START);
+        assert.equal(ended.error.kind, "stopped", JSON.stringify(ended));
+        await sleep(DAEMON_WAIT);
+        assert.equal(readings(ctx).length, 2, "it isn't started again");
+        fnoxIsNot(ctx, "stuck");
+        c.close();
+    },
+
+    async "credentials: a refresh waits for sessions that still wait for fnox, a first prompt's turn included"(ctx) {
+        fnoxIs(ctx, "daemon");
+        const c = viewClient(ctx, "mac");
+        await c.req("sessions.subscribe");
+        const keys = [await idleSession(c, ctx), await idleSession(c, ctx)];
+        await c.req("session.stop", { session: keys[0] });
+        await entryWhen(c, keys[0], (s) => s.state === "stopped", START);
+        fnoxIs(ctx, "queue");
+        await c.req("session.resume", { session: keys[0] });
+        const target = newSession(ctx.ws, "source", "host");
+        const { session } = await c.req("session.create", { target, text: "slow 400", title: "x" });
+        for (let i = 0; i < 200 && readings(ctx).length < 4; i++) await sleep(50);
+        const starting = [keys[0], session.key].sort((a, b) => a - b);
+        const busy = await c.req("credentials.refresh", { secrets: { kind: "all" } });
+        assert.equal(busy.state, "busy", JSON.stringify(busy));
+        assert.deepEqual(busy.sessions.map((s) => s.session).sort((a, b) => a - b), starting);
+        await c.req("credentials.refresh", { secrets: { kind: "all" }, wait: true });
+        fnoxIsNot(ctx, "queue");
+        await entryWhen(c, session.key, (s) => s.state === "live", START);
+        await c.req("session.watch", { session: session.key });
+        const ended = await c.wait((m) => m.type === "daemon" && m.state.credential_refresh.state === "ended", 60000);
+        const { restarted, failed } = ended.state.credential_refresh;
+        assert.deepEqual([restarted, failed], [[...keys, session.key].sort((a, b) => a - b), []]);
+        assert.ok(c.items(session.key).some((i) => i.type === "assistant" && /word399/.test(JSON.stringify(i))), "the first turn finished");
+        c.close();
+    },
+
+    async "fnox's daemon outlives the launch that started it, stalled or not, and Piton"(ctx) {
+        fnoxIs(ctx, "daemon", "starts-daemon", "stuck");
+        const c = viewClient(ctx, "mac");
+        const { session } = await c.req("session.create", { target: newSession(ctx.ws, "source", "host"), text: "hello", title: "x" });
+        await entryWhen(c, session.key, (s) => s.state === "live", DAEMON_WAIT + START);
+        assert.deepEqual(readings(ctx), ["daemon", "direct"]);
+        const pid = () => Number(readFileSync(join(ctx.dir, "fake-fnox-daemon-pid"), "utf8"));
+        assert.ok(alive(pid()), "the stalled launch's stop left it");
+        fnoxIsNot(ctx, "stuck");
+        for (let i = 0; i < 100 && !ctx.daemon.err().includes("answers again"); i++) await sleep(50);
+        // Now one that starts it, runs, and ends.
+        process.kill(pid(), "SIGKILL");
+        fnoxIsNot(ctx, "daemon-pid");
+        const second = await live(c, ctx, "hello");
+        const daemon = pid();
+        assert.ok(alive(daemon));
+        await c.req("session.stop", { session: second });
+        assert.ok(alive(daemon), "its session's end left it");
+        c.close();
+        fnoxIsNot(ctx, "daemon-pid");
+        const again = viewClient(ctx, "again");
+        await live(again, ctx, "hello");
+        again.close();
+        const last = pid();
+        await restartDaemon(ctx);
+        assert.ok(alive(last), "Piton's restart left it");
+        fnoxIsNot(ctx, "starts-daemon");
+    },
+});
+
+/// The faux model makes the titles.
+const titled = {
+    async "stuck daemon: a new session's title meets it first"(ctx) {
+        fnoxIs(ctx, "daemon", "stuck");
+        // Each direct read is slow too: with the first wait, more than a title may take without fnox.
+        const direct = 8;
+        writeFileSync(join(ctx.dir, "fake-fnox-direct-seconds"), String(direct));
+        const c = viewClient(ctx, "mac");
+        const { session } = await c.req("session.create", { target: newSession(ctx.ws, "source", "host"), text: "hello" });
+        const entry = await entryWhen(c, session.key, (s) => s.state === "live" || s.state === "failed", DAEMON_WAIT + 4 * direct * 1000 + START);
+        assert.equal(entry.state, "live", JSON.stringify(entry));
+        assert.equal(readings(ctx)[0], "daemon");
+        assert.ok(readings(ctx).length > 1 && readings(ctx).slice(1).every((reading) => reading === "direct"), "only the first waited");
+        c.close();
+    },
+
+    async "no answer either way: a new session fails at its title, naming fnox"(ctx) {
+        fnoxIs(ctx, "daemon", "stuck", "silent");
+        const c = viewClient(ctx, "mac");
+        const { session } = await c.req("session.create", { target: newSession(ctx.ws, "source", "host"), text: "hello" });
+        const failed = await entryWhen(c, session.key, (s) => s.state === "failed", DAEMON_WAIT + DIRECT_WAIT + START);
+        assert.equal(failed.step, "title");
+        assert.match(failed.message, /fnox couldn't read the secrets in time \(GITHUB_TOKEN\)/);
         c.close();
     },
 };
@@ -404,10 +601,9 @@ const enabledButMissing = {
     },
 };
 
-const only = process.argv.slice(2);
-let failed = 0;
 const suites = [
     [tests, {}],
+    [titled, { project: { sessions: { defaults: { models: { titles: "faux/faux-1" } } } } }],
     [keychainExposed, { project: { sandbox: { filesystem: { "~/Library/Keychains": "read" } } } }],
     [
         workspaceEnvironment,
@@ -415,25 +611,11 @@ const suites = [
     ],
     [enabledButMissing, { fnox: { enabled: true, command: ["piton-no-such-fnox"] } }],
 ];
+const cases = {};
 for (const [suite, options] of suites) {
-    for (const [name, fn] of Object.entries(suite)) {
-        if (only.length && !only.some((o) => name.includes(o))) continue;
-        const ctx = setup(options);
-        const daemon = await startDaemon(ctx);
-        const t = Date.now();
-        console.log(`run  ${name}`);
-        try {
-            await fn(ctx, daemon);
-            console.log(`ok   ${name} (${Date.now() - t} ms)`);
-        } catch (e) {
-            failed++;
-            console.log(`FAIL ${name}\n     ${e.stack?.split("\n").slice(0, 4).join("\n     ")}\n     daemon: ${daemon.err().slice(-800)}`);
-        } finally {
-            if (daemon.exitCode === null) {
-                daemon.kill("SIGTERM");
-                await daemon.exited;
-            }
-        }
+    for (const [name, run] of Object.entries(suite)) {
+        assert.ok(!Object.hasOwn(cases, name), `duplicate fnox case: ${name}`);
+        cases[name] = { run, options };
     }
 }
-process.exit(failed ? 1 : 0);
+await runCases(cases, ({ run, options }, dir) => withDaemon(setup(dir, options), run));

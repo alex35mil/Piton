@@ -415,6 +415,7 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         };
         let base: Env = [("PATH".to_string(), "/nonexistent".to_string())].into();
@@ -489,6 +490,7 @@ mod tests {
         let tools = |mise: IntegrationState| Integrations {
             mise,
             fnox: IntegrationState::Off(OffReason::Disabled),
+            fnox_daemon: Default::default(),
             tailscale: IntegrationState::Off(OffReason::Disabled),
         };
         assert_eq!(

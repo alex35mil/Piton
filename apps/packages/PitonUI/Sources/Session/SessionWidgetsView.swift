@@ -11,14 +11,26 @@ struct SessionWidgetsView: View {
     let store: Store
     let session: SessionKey
     @Environment(\.theme) private var theme
+    @Environment(\.scrollAnimates) private var scrollAnimates
     @Environment(ActionHandler.self) private var actions
 
     var body: some View {
+        ScrollViewReader { proxy in
+            widgets
+                // The one the keys are on comes into view.
+                .onChange(of: actions.outlinedWidget) { _, widget in
+                    guard let widget else { return }
+                    withScrollAnimation(scrollAnimates) { proxy.scrollTo(widget) }
+                }
+        }
+    }
+
+    private var widgets: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: theme.space.s + 2) {
                 if let context = store.contexts[session] {
-                    ForEach(list.widgets, id: \.self) { widget in
-                        view(widget, context)
+                    ForEach(actions.widgets(of: session), id: \.self) { widget in
+                        view(widget, context).tileFocus(actions.outlinedWidget == widget)
                     }
                 } else {
                     PitonProgressBar(active: true)
@@ -45,8 +57,14 @@ struct SessionWidgetsView: View {
             if let work = context.work {
                 // The tracker and forge feed this widget alone: their failed reads are its warning mark.
                 WorkWidget(
-                    work: work, checkedAt: context.checkedAt, problems: context.problems,
+                    work: work, session: store.entry(session), checkedAt: context.checkedAt, problems: context.problems,
                     extended: extended(.work, context), extends: SessionWidget.work.extends(in: context))
+            }
+        case .appRuns:
+            if !context.appRuns.isEmpty {
+                AppRunsWidget(runs: context.appRuns, endpoint: store.endpoint) { run, action in
+                    actions.act(action, on: run, of: session)
+                }
             }
         case .diff:
             if let diff = context.diff {

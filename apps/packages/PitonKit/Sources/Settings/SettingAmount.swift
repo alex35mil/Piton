@@ -90,7 +90,7 @@ extension SettingValueType {
         case .integerOrWord(let amount, _, _, _): amount
         case .bool, .text, .commandLine, .textList, .duration, .choice, .choiceList, .map, .models, .modelProfiles,
             .textPairs,
-            .sessionWidgets, .token:
+            .sessionWidgets, .flags, .token:
             nil
         }
     }

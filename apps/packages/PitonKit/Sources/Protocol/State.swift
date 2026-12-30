@@ -21,6 +21,8 @@ public struct QueuedMessage: Codable, Sendable, Hashable, Identifiable {
     /// How it's delivered: a steer at the next turn boundary, a follow-up when the run would stop.
     public let lane: Delivery
     public let text: String
+    /// The references in `text`.
+    public let references: [WrittenReference]
     public let images: [QueuedImage]
     public let state: QueuedState
     /// Whether Send Now applies (the core decides: the agent is idle, and it's waiting or kept after an abort).
@@ -30,12 +32,14 @@ public struct QueuedMessage: Codable, Sendable, Hashable, Identifiable {
     public let messageIDs: [String]
 
     public init(
-        id: QueuedMessageID, lane: Delivery, text: String, images: [QueuedImage] = [], state: QueuedState,
+        id: QueuedMessageID, lane: Delivery, text: String, references: [WrittenReference] = [],
+        images: [QueuedImage] = [], state: QueuedState,
         sendable: Bool = false, messageIDs: [String] = []
     ) {
         self.id = id
         self.lane = lane
         self.text = text
+        self.references = references
         self.images = images
         self.state = state
         self.sendable = sendable
@@ -43,7 +47,7 @@ public struct QueuedMessage: Codable, Sendable, Hashable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, lane, text, images, state, sendable
+        case id, lane, text, references, images, state, sendable
         case messageIDs = "message_ids"
     }
 
@@ -52,6 +56,7 @@ public struct QueuedMessage: Codable, Sendable, Hashable, Identifiable {
         id = try c.decode(QueuedMessageID.self, forKey: .id)
         lane = try c.decode(Delivery.self, forKey: .lane)
         text = try c.decode(String.self, forKey: .text)
+        references = try c.decodeIfPresent([WrittenReference].self, forKey: .references) ?? []
         images = try c.decode([QueuedImage].self, forKey: .images)
         state = try c.decode(QueuedState.self, forKey: .state)
         sendable = try c.decode(Bool.self, forKey: .sendable)

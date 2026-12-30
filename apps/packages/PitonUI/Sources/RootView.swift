@@ -7,6 +7,13 @@ public enum RootMode: Hashable, Sendable {
     case settings
 }
 
+/// The sidebar's limits: the user drags it between them.
+enum SidebarWidth {
+    static let least: CGFloat = 260
+    static let ideal: CGFloat = 320
+    static let most: CGFloat = 480
+}
+
 /// The app: a sidebar and the content beside it. On the Mac and the iPhone it shows sessions only; their settings live
 /// elsewhere (the Settings window, the phone's Settings tab). On the iPad (`address` set) a switcher at the bottom of
 /// the sidebar flips it between sessions and settings; each keeps its selection while the other is shown.
@@ -25,6 +32,9 @@ public struct RootView: View {
     @State private var images: ImageLibraries
     /// Each shown session's conversation rows (their heights and state), kept while the store keeps its model.
     @State private var conversationRows = ConversationRowCache()
+    #if os(iOS)
+        @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
     /// The window's width: the conversation column is centered on it (`SessionLayout`).
     @State private var windowWidth: CGFloat = 0
 
@@ -55,11 +65,11 @@ public struct RootView: View {
             })
     }
 
-    /// The sidebar is hidden while the Inspector shows: it takes the whole window. Hiding it by hand, otherwise, stays the
-    /// user's.
+    /// The sidebar is hidden while the Inspector shows, which takes all of the window. Hiding it by hand, otherwise, stays the
+    /// user's. The Review Panel over the window is drawn over the sidebar, which stays as it is under it.
     private var columns: Binding<NavigationSplitViewVisibility> {
         Binding(
-            get: { actions.inspector == nil ? sidebarColumns : .detailOnly },
+            get: { actions.inspector != nil ? .detailOnly : sidebarColumns },
             set: { visibility in if actions.inspector == nil { sidebarColumns = visibility } })
     }
 
@@ -92,7 +102,9 @@ public struct RootView: View {
                 #endif
             }
             // Room for a title and the workspace/status line; the user can still drag it.
-            .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 480)
+            .navigationSplitViewColumnWidth(
+                min: SidebarWidth.least, ideal: SidebarWidth.ideal, max: SidebarWidth.most
+            )
             .canvasBars()
             #if os(iOS)
                 .toolbar {
@@ -137,6 +149,8 @@ public struct RootView: View {
             // The traffic lights on the top rows, whichever columns show (the sidebar hidden too).
             .background(TrafficLights())
         #endif
+        .accessibilityHidden(reviewPanelShown != nil && actions.reviewPanelCovers)
+        .overlay(alignment: .topTrailing) { reviewPanel }
         .environment(\.openInspector, OpenInspector(actions))
         .readingType()
         .environment(\.windowWidth, windowWidth)
@@ -165,25 +179,26 @@ public struct RootView: View {
                 .id(start.id)
             }
         }
-        // The memory editor on the iPhone: a sheet (elsewhere a panel over the window, after the floating chat's).
-        .sheet(
-            item: Binding(
-                get: { PanelPresentation.current == .sheet ? actions.editingMemory : nil },
-                set: { if $0 == nil { actions.editingMemory = nil } })
-        ) { chat in
-            MemoryEditorView(store: store, chat: chat, presentation: .sheet) { actions.editingMemory = nil }
-                .modalKeys()
+        // The session list's filters. With one column the list has them itself.
+        .overlay {
+            if actions.sessionFilter.presentation == .floating, actions.sessionFilter.page != nil {
+                SessionFilterPanel(model: actions.sessionFilter)
+            }
         }
-        .modalDismissal(isPresented: actions.editingMemory != nil) { actions.editingMemory = nil }
-        // The floating chat on the iPhone: a half-height sheet (elsewhere it floats over the main area).
+        .onChange(of: actions.sidebarRequests) { showSidebar() }
+        .onChange(of: columnsFit, initial: true) { _, fit in
+            actions.sessionFilter.presentation = fit ? .floating : .sheet
+        }
+        // The floating panel on the iPhone: a half-height sheet (elsewhere it floats over the main area).
         .sheet(
             isPresented: Binding(
-                get: { actions.floating != nil && PanelPresentation.current == .sheet },
-                set: { if !$0 { actions.floating = nil } })
+                get: { floatingSheet != nil },
+                set: { if !$0 { actions.closeFloating() } })
         ) {
-            if let chat = actions.floating {
-                FloatingChat(store: store, chat: chat, presentation: .sheet)
-                    .presentationDetents([.medium, .large])
+            if let screen = floatingSheet {
+                FloatingPanel(store: store, screen: screen, presentation: .sheet)
+                    .windowOverlays(store: store, isFront: true)
+                    .presentationDetents([.medium, .large], selection: floatingDetent)
                     .modalKeys()
             }
         }
@@ -207,68 +222,23 @@ public struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: actions.explorerShown?.modal)
-        // The floating chat (Mac, iPad), over the whole window: its backdrop dims the sidebar too.
+        // The floating panel (Mac, iPad), over the whole window: its backdrop dims the sidebar too.
         .overlay {
-            if let chat = actions.floating, PanelPresentation.current == .floating {
-                FloatingChat(store: store, chat: chat, presentation: .floating)
+            if let screen = actions.floating, PanelPresentation.current == .floating {
+                FloatingPanel(store: store, screen: screen, presentation: .floating)
                     .transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.15), value: actions.floating)
-        // The memory editor (Mac, iPad): the same kind of panel, over the floating chat when both are open.
+        // The search of every session (⇧⌘F), over all of it: the panel too.
         .overlay {
-            if let chat = actions.editingMemory, PanelPresentation.current == .floating {
-                PitonPanel(surface: .overlay, size: MemoryEditorView.size(in:), close: { actions.editingMemory = nil })
-                {
-                    _ in
-                    MemoryEditorView(store: store, chat: chat, presentation: .floating) { actions.editingMemory = nil }
-                }
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: actions.editingMemory?.chat)
-        .overlay {
-            // It joins the modal stack itself (`PitonPicker`), under the id its key handling checks.
-            if let path = actions.palette {
-                CommandPalette(handler: actions, path: path)
-            }
-        }
-        .overlay {
-            // The session picker (⌘T), a picker like the palette: it joins the modal stack itself.
-            if actions.switchingSession {
-                SessionPicker(handler: actions)
-            }
-        }
-        .overlay {
-            // The session action picker (⌘K), over the floating chat when it acts on it.
-            if let target = actions.choosingSessionAction {
-                SessionActionPicker(handler: actions, target: target)
-            }
-        }
-        .overlay {
-            // The floating chat's chat picker (⌘T inside it), over the floating chat.
-            if actions.switchingFloatingChat, actions.floating != nil {
-                FloatingChatPicker(handler: actions)
-            }
-        }
-        // A select's menu (the prompt box's model, thinking, where it runs), over everything.
-        .windowMenu(actions.menu) { actions.menu = nil }
-        // A tooltip, over everything but never in the way of a click.
-        .windowTooltip(actions.tooltip)
-        // A question over everything (the trust question, a new worker's protected files): over the sidebar and any
-        // picker too.
-        .modalDialog(actions.dialog)
-        #if os(iOS)
-            // Over the whole app, without a sheet: the conversation shows through as a swipe down fades the backdrop.
-            .overlay {
-                if let gallery = viewer.gallery {
-                    ImageViewer(gallery: gallery) { viewer.close() }
+            if actions.searchingSessions {
+                SearchBrowser(model: actions.searchBrowser, store: store, close: actions.closeSearch)
                     .transition(.opacity)
-                }
             }
-            .animation(.easeInOut(duration: 0.2), value: viewer.gallery == nil)
-            .modalDismissal(isPresented: viewer.gallery != nil) { viewer.close() }
-        #endif
+        }
+        .animation(.easeOut(duration: 0.15), value: actions.searchingSessions)
+        .windowOverlays(store: store, isFront: floatingSheet == nil)
         .environment(viewer)
         .environment(\.imageLibraries, images)
         .environment(\.conversationRows, conversationRows)
@@ -282,21 +252,18 @@ public struct RootView: View {
         .keyDispatch(actions)
         // The selection is the source of truth for which session is watched: it changes only when the user navigates
         // (on iPhone, going back clears it). View appear/disappear events aren't reliable for this on iPhone. It stays
-        // watched while the iPad shows the settings, so switching back finds it current. Only a live session has a view
-        // to watch: a draft is watched once it goes live, and a session that stops is let go.
-        .onChange(of: watched, initial: true) { old, new in
-            guard old != new else { return }
-            if let old { store.unwatch(old) }
-            if let new { store.watch(new) }
+        // watched while the iPad shows the settings, so switching back finds it current. A live session's view is watched,
+        // or a stopped one's file: a draft is watched once it goes live, and one that stops or resumes is watched anew.
+        // The floating panel's session and the search view's are watched beside the selection (the store counts screens, so
+        // the same session on two is one watch). The first call has the same as both: a window opened on a session that's
+        // loaded already, with nothing to let go.
+        .onChange(of: actions.watchedConversations, initial: true) { old, new in
+            actions.watch(new, after: old == new ? [] : old)
         }
-        // The floating chat's session, while it shows a live one: watched beside the selection (the store counts
-        // screens, so the same session on both is one watch).
-        .onChange(of: floatingWatched, initial: true) { old, new in
-            guard old != new else { return }
-            if let old { store.unwatch(old) }
-            if let new { store.watch(new) }
-        }
+        .onChange(of: actions.floatingListing) { old, new in actions.floatingListingChanged(from: old, to: new) }
         .onChange(of: onScreen, initial: true) { _, session in store.presence.shows = session }
+        // A new mockup opens beside the conversation the user is looking at.
+        .onChange(of: actions.newestMockup) { old, new in actions.newestMockupChanged(from: old, to: new) }
         // A closed window, or a tab in front of this one, shows none.
         .onAppear { store.presence.shows = onScreen }
         .onDisappear { store.presence.shows = nil }
@@ -307,49 +274,116 @@ public struct RootView: View {
         }
     }
 
-    /// The session on screen, in any state: the floating chat's over the selection. The host sends no notification for it
+    /// The Review Panel while the sessions show: an iPad's settings never have it over them.
+    private var reviewPanelShown: PreviewPanelModel? {
+        switch mode {
+        case .sessions: actions.reviewPanel
+        case .settings: nil
+        }
+    }
+
+    /// The Review Panel, beside the conversation (`SessionLayout` leaves it the room) or over all of the window. It's one view in
+    /// one place either way, so its page stays as it is when it takes the whole window, and neither changes the sidebar.
+    @ViewBuilder private var reviewPanel: some View {
+        let covers = actions.reviewPanelCovers
+        if let model = reviewPanelShown {
+            PreviewPanelView(model: model, covers: covers)
+                .frame(maxWidth: covers ? .infinity : actions.reviewPanelBeside.map { CGFloat($0.panel) })
+                .padding(.top, covers ? 0 : actions.reviewPanelTop)
+                .ignoresSafeArea(.container, edges: panelIgnores(covers: covers))
+                // The agent showed something more, it was opened on another device, or the user is back at it.
+                .onChange(of: actions.previewsLookedAt, initial: true) { _, previews in
+                    if previews != nil { model.refresh() }
+                }
+                .id(model.panel.session)
+                // It slides as one: without this, what loads on the way is at its final place at once, ahead of the panel.
+                .geometryGroup()
+                .transition(.move(edge: .trailing))
+        }
+    }
+
+    /// The Mac's window has no title bar, and beside the conversation the panel starts where the detail does.
+    private func panelIgnores(covers: Bool) -> Edge.Set {
+        #if os(macOS)
+            .top
+        #else
+            covers ? [] : .top
+        #endif
+    }
+
+    /// The iPhone's sheet as the user has it, all of its height while a prompt is expanded in it.
+    @State private var sheetDetent = PresentationDetent.medium
+    private var floatingDetent: Binding<PresentationDetent> {
+        Binding(
+            get: { actions.expandedPrompt == nil ? sheetDetent : .large },
+            set: { if actions.expandedPrompt == nil { sheetDetent = $0 } })
+    }
+
+    /// What the iPhone's sheet shows, while the floating panel is one.
+    private var floatingSheet: SessionScreen? {
+        switch PanelPresentation.current {
+        case .floating: nil
+        case .sheet: actions.floating
+        }
+    }
+
+    /// The session on screen, in any state: the floating panel's over the selection. The host sends no notification for it
     /// while the app is in use (`Presence`).
     private var onScreen: SessionKey? {
         switch mode {
-        case .sessions: actions.floating.flatMap { store.chat($0)?.session?.key } ?? selection
-        case .settings: nil
+        case .sessions:
+            // The search view and an expanded prompt cover them all, and nothing happens in a conversation that's only read.
+            if actions.searchingSessions || actions.expandedPrompt != nil { return nil }
+            if case .past = actions.floating ?? actions.selected { return nil }
+            return actions.session(of: actions.floating) ?? selection
+        case .settings: return nil
+        }
+    }
+
+    /// Whether the window has room for the sidebar beside a session: an iPhone's hasn't, nor a narrow window of an iPad.
+    private var columnsFit: Bool {
+        #if os(macOS)
+            true
+        #else
+            sizeClass != .compact
+        #endif
+    }
+
+    /// Brings the session list on screen, for a key that goes to it: with one column, from the session over it.
+    private func showSidebar() {
+        mode = .sessions
+        if !columnsFit {
+            actions.selected = nil
+        } else if sidebarColumns == .detailOnly {
+            sidebarColumns = .all
         }
     }
 
     /// Shows the session a tapped notification is about.
     private func show(_ requested: NotificationReply.ShownSession) {
         mode = .sessions
-        actions.floating = nil
+        actions.closeExpandedPrompt()
+        actions.closeFloating()
         switch requested {
         case .session(let key): actions.select(key)
         case .chat(let chat, _): actions.select(chat: chat)
         }
     }
 
-    /// The floating chat's session while it's live.
-    private var floatingWatched: SessionKey? {
-        guard let chat = actions.floating, let session = store.chat(chat)?.session, session.live != nil else {
-            return nil
-        }
-        return session.key
-    }
-
-    /// The selected session while it's live: a chat's too.
-    private var watched: SessionKey? {
-        guard let selection, store.entry(selection)?.live != nil else { return nil }
-        return selection
-    }
-
     #if os(macOS)
-        /// The sidebar's top row: the traffic lights' room, then the sidebar's toggle and New Session at its trailing end.
+        /// The sidebar's top row: the traffic lights' room, then the Assistant, New Session, and the sidebar's toggle at its
+        /// trailing end.
         private var sidebarHeader: some View {
-            WindowHeader(trafficLights: true) {
+            WindowHeader(trafficLights: true, roomBelow: true) {
                 Spacer(minLength: 0)
+                AssistantButton(store: store)
                 Button("New Session", systemImage: "plus") { actions.perform(.startSession, on: Self.listPath) }
                     .buttonStyle(PitonButton(.glyph, role: .quiet))
                     .disabled(!actions.canRun(.startSession, on: Self.listPath))
                     .help("New Session")
                 sidebarToggle
+                    // Its symbol is wider than the others: this makes the gaps between the symbols equal.
+                    .padding(.leading, 1.5)
                     .padding(.trailing, theme.space.s)
             }
         }
@@ -369,21 +403,26 @@ public struct RootView: View {
         private static let listPath = KeymapContext.sessionList.path
     #endif
 
-    private var selectedBinding: Binding<Selected?> {
+    private var selectedBinding: Binding<SessionScreen?> {
         Binding(get: { actions.selected }, set: { actions.selected = $0 })
     }
 
     @ViewBuilder private var sidebar: some View {
         switch (mode, address) {
         case (.sessions, _), (.settings, nil):
-            SessionListView(store: store, selected: selectedBinding)
+            sessionList
         case (.settings, .some):
             #if os(iOS)
                 SettingsSidebar(sections: settingsSections(store), selection: $settingsSelection)
             #else
-                SessionListView(store: store, selected: selectedBinding)
+                sessionList
             #endif
         }
+    }
+
+    private var sessionList: some View {
+        SessionListView(store: store, selected: selectedBinding)
+            .focusArea(.sidebar, isEnabled: columns.wrappedValue != .detailOnly, outlined: false)
     }
 
     @ViewBuilder private var detail: some View {
@@ -410,12 +449,10 @@ public struct RootView: View {
 
     /// The selected session in the conversation column, with its widgets (`SessionLayout`).
     private var sessionDetail: some View {
-        SessionLayout(store: store, session: shownSession) { selectedDetail }
+        // Its widgets are there while its conversation shows and it's live. A session being created, failed, or stopped has none,
+        // as a new session.
+        SessionLayout(store: store, session: actions.widgetsSession) { selectedDetail }
     }
-
-    /// The session whose context the widgets show: the selected one while its conversation shows (it's live). A session
-    /// being created, failed, or stopped shows a centered screen instead, with no widgets, as a new session does.
-    private var shownSession: SessionKey? { watched }
 
     @ViewBuilder private var selectedDetail: some View {
         if case .newSession(let prompt) = actions.selected {
@@ -427,16 +464,24 @@ public struct RootView: View {
                 switch shown {
                 case .session(let key): actions.select(key)
                 case .chat(let chat): actions.select(chat: chat)
-                case .newSession: break
+                case .newSession, .past: break
                 }
             }
             .id(prompt.id)
+            .barTitle("New Session", phone: .large)
             .canvasBars()
             #if os(iOS)
                 .toolbar(.hidden, for: .tabBar)
             #endif
         } else if let chat = actions.selectedChat {
             ChatView(store: store, chat: chat)
+                .canvasBars()
+                #if os(iOS)
+                    .toolbar(.hidden, for: .tabBar)
+                #endif
+        } else if case .past(let past) = actions.selected {
+            PastConversationView(store: store, past: past)
+                .id(past)
                 .canvasBars()
                 #if os(iOS)
                     .toolbar(.hidden, for: .tabBar)

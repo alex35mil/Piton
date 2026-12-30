@@ -1,0 +1,111 @@
+{
+  "agents": [
+    {
+      "address": {
+        "kind": "chat",
+        "chat": 1
+      },
+      "kind": "project_chat",
+      "name": "kiddo's agent",
+      "state": "idle"
+    },
+    {
+      "address": {
+        "kind": "chat",
+        "chat": 4
+      },
+      "kind": "parent_chat",
+      "name": "Offline",
+      "item": {
+        "id": "github:o/r#9",
+        "reference": "#9",
+        "title": "Offline"
+      },
+      "state": "stopped"
+    },
+    {
+      "address": {
+        "kind": "session",
+        "session": 5
+      },
+      "kind": "thread",
+      "name": "Pricing",
+      "state": "stopped"
+    },
+    {
+      "address": {
+        "kind": "session",
+        "session": 87
+      },
+      "kind": "session",
+      "name": "#12 Fix login",
+      "item": {
+        "id": "github:o/r#12",
+        "reference": "#12",
+        "title": "Fix login"
+      },
+      "worker": "12-fix-login",
+      "state": "working"
+    }
+  ],
+  "composed": [
+    {
+      "text": "Ask "
+    },
+    {
+      "reference": {
+        "kind": "agent",
+        "agent": {
+          "kind": "session",
+          "session": 87
+        },
+        "name": "#12 Fix login"
+      }
+    },
+    {
+      "text": " and "
+    },
+    {
+      "reference": {
+        "kind": "agent",
+        "agent": {
+          "kind": "chat",
+          "chat": 4
+        },
+        "name": "Offline"
+      }
+    }
+  ],
+  "references": [
+    {
+      "written": "[agent: #12 Fix login, session:87]",
+      "reference": {
+        "kind": "agent",
+        "agent": {
+          "kind": "session",
+          "session": 87
+        },
+        "name": "#12 Fix login"
+      }
+    },
+    {
+      "written": "[agent: Offline, chat:4]",
+      "reference": {
+        "kind": "agent",
+        "agent": {
+          "kind": "chat",
+          "chat": 4
+        },
+        "name": "Offline"
+      }
+    }
+  ],
+  "found": {
+    "session": 87,
+    "place": {
+      "kind": "archived"
+    },
+    "title": "Fix login",
+    "project": "/p/kiddo"
+  }
+}

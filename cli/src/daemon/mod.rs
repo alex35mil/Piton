@@ -6,19 +6,32 @@
 //! - [`protocol`]: the local socket's messages, shared with the CLI.
 //! - [`awake`], [`watch`]: keep-awake, and reloading on file changes.
 
+mod agent_conversations;
+mod app_runs;
 mod awake;
+mod blockers;
+mod browser;
 mod chats;
+mod commands;
 mod context;
 mod control;
+mod conversation;
 mod credentials;
 mod defaults;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod failed_starts;
+mod files;
+mod flags;
 mod limits;
+mod linked_work;
+mod lookup;
+mod merge_queue;
 mod messages;
 mod models;
 mod notifications;
+mod preview_comments;
+mod previews;
 mod processes;
 mod projects;
 mod protocol;
@@ -27,9 +40,12 @@ mod relations;
 mod restart;
 mod route;
 mod rpc;
+mod search;
 mod session_starts;
 mod socket;
 mod source_updates;
+mod stages;
+mod status_publishing;
 mod titles;
 mod tracker;
 mod watch;
@@ -50,11 +66,34 @@ use tokio::{
     sync::Notify,
 };
 
+#[cfg(test)]
 pub use self::{
+    app_runs::Holder,
+    conversation::Match,
+    credentials::{
+        Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
+        Listing as CredentialListing, Outcome as CredentialOutcome, Reply as CredentialReply,
+    },
+    projects::{
+        OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
+        Projects, TrackerState, WorkflowsState,
+    },
+    restart::Restarted,
+    search::{FoundSession, ResultPlace, SearchResult, SearchResults},
+    worker_deletions::{
+        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
+        SeenContents, SeenWorker, SessionFate, SessionNow,
+    },
+};
+pub use self::{
+    app_runs::{AppRunAction, AppRunPlan, AppRunRefusal, AppRunStart, Asks},
+    browser::Getting,
     chats::{ChatEntry, ChatRequestError, ChatState},
+    conversation::Conversation,
     credentials::{Secrets as CredentialSecrets, Shown as CredentialRefresh},
     drafts::TargetRequest as DraftTargetRequest,
     failed_starts::RetryRefusal,
+    merge_queue::MergeTurn,
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
     projects::PROJECT_HISTORY_PAGE,
@@ -66,23 +105,7 @@ pub use self::{
     route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
-    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted},
-};
-#[cfg(test)]
-pub use self::{
-    credentials::{
-        Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
-        Listing as CredentialListing, Outcome as CredentialOutcome, Reply as CredentialReply,
-    },
-    projects::{
-        OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
-        Projects, TrackerState, WorkflowsState,
-    },
-    restart::Restarted,
-    worker_deletions::{
-        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
-        SeenContents, SeenWorker, SessionFate, SessionNow,
-    },
+    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted, NotCleared},
 };
 use crate::{
     config::DaemonConfig,
@@ -140,24 +163,44 @@ pub struct Daemon {
     providers: crate::pi::providers::Cache,
     /// The models a workspace's new sessions can use (`pi::models`).
     models: crate::pi::models::Cache,
+    /// The commands a workspace's new sessions have (`pi::commands`).
+    commands: crate::pi::commands::Cache,
     /// Drafts' images, as files in the state folder.
     attachments: crate::session::attachments::Store,
+    /// Previews' pages, as files in the state folder (`previews`).
+    preview_files: crate::previews::Files,
+    /// Held while a preview's drafts go to an agent (`preview_comments`).
+    comment_sends: tokio::sync::Mutex<()>,
     /// The credential refresh (`credentials`): waiting for its sessions, restarting them, or how the last one ended.
     refresh: Mutex<credentials::Refresh>,
     /// The newest rate limits per account, and each live session's accounts (`limits`).
     limits: Mutex<limits::Store>,
     /// Each live session's context reads: scheduled, watched, and its last tracker and forge read (`context`).
     context_reads: Mutex<context::Reads>,
+    /// The sessions in their first run (`stages`): one for a tracker item is starting until its workflow starts.
+    first_runs: Mutex<std::collections::BTreeSet<SessionKey>>,
+    /// The projects whose Statuses are being written to their tracker (`status_publishing`).
+    publishing: Mutex<status_publishing::Publishing>,
     /// The chats the user let start sessions until the daemon restarts (`session_starts`).
     session_starts: session_starts::Grants,
     /// Messages between agents: the loop limit's counts and the child events last sent (`messages`).
     mailbox: Mutex<messages::Mailbox>,
+    /// Held while a merge queue changes, so each change starts from the one before (`merge_queue`).
+    merge_queue_changes: Mutex<()>,
     /// Where the user is, and the notifications they haven't dealt with (`notifications`).
     notifier: Mutex<notifications::Notifier>,
     /// The connections to the relay notifications go to.
     relay: reqwest::Client,
     /// What every session's pi and commands started (`processes`).
     processes: Arc<crate::processes::Registry>,
+    /// The projects' apps the sessions run (`app_runs`).
+    app_runs: crate::app_runs::AppRuns,
+    /// The browser web pages open in (`browser`).
+    browser: browser::Browser,
+    /// Searching every session (`search`): the files there are, and the thread that indexes them.
+    search: search::Search,
+    /// The chat Find last looked in: its earlier files' messages (`chats/history.rs`).
+    earlier_messages: chats::EarlierMessages,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -260,6 +303,8 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     crate::log!("state: {} (host {host_id})", config.state_db().display());
     let app_settings = crate::apps::SettingsSnapshot::new(&config.paths, &integrations);
     let attachments = crate::session::attachments::Store::new(&config.state_dir());
+    let preview_files = crate::previews::Files::new(&config.state_dir());
+    let versions = crate::browser::Versions::new(&config.state_dir());
     let daemon = Arc::new(Daemon {
         config: std::sync::RwLock::new(Arc::new(config)),
         app_settings: Mutex::new(app_settings),
@@ -282,25 +327,41 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         deletions: Mutex::new(worker_deletions::Deletions::default()),
         providers: crate::pi::providers::Cache::default(),
         models: crate::pi::models::Cache::default(),
+        commands: crate::pi::commands::Cache::default(),
         attachments,
+        preview_files,
+        comment_sends: tokio::sync::Mutex::default(),
         refresh: Mutex::new(credentials::Refresh::default()),
         limits: Mutex::new(limits::Store::default()),
         context_reads: Mutex::new(context::Reads::default()),
+        publishing: Mutex::default(),
+        first_runs: Mutex::default(),
         session_starts: session_starts::Grants::default(),
         mailbox: Mutex::new(messages::Mailbox::default()),
+        merge_queue_changes: Mutex::default(),
         notifier: Mutex::new(notifications::Notifier::default()),
         relay: crate::notifications::relay::client(),
         processes: Arc::default(),
+        app_runs: crate::app_runs::AppRuns::default(),
+        browser: browser::Browser::new(versions, crate::browser::release::Source::default()),
+        search: search::Search::default(),
+        earlier_messages: chats::EarlierMessages::default(),
     });
     daemon.follow_processes();
     daemon.load_deletions()?;
     let interrupted = daemon.load_sessions()?;
+    daemon.sweep_previews();
+    daemon.end_left_app_runs().await;
     daemon.resume_restored();
     daemon.archive_missed();
     daemon.messages_at_start();
+    daemon.merge_queues_at_start();
+    daemon.publish_at_start();
+    daemon.check_blockers();
     daemon.ensure_listed_chats();
     daemon.failed_starts_at_start(interrupted);
     daemon.continue_deletions();
+    daemon.start_indexing();
     tokio::spawn(crate::daemon::awake::run(daemon.clone()));
     tokio::spawn(credential_refresh_watch(daemon.clone()));
     tokio::spawn(logging_expiry(daemon.clone()));
@@ -450,6 +511,8 @@ impl Daemon {
             settings: app_settings.info(device),
             settings_sections: crate::apps::settings_sections(device),
             keyboard_shortcuts: app_settings.keyboard_shortcuts.clone(),
+            session_flags: self.config().flags.offered(),
+            status_labels: self.config().status_labels.clone(),
             theme: app_settings.theme(device),
             settings_error: app_settings.error.clone(),
             credential_refresh: self.credential_refresh(),
@@ -621,6 +684,7 @@ impl Daemon {
         session: SessionArg,
         key: SessionKey,
         name: Option<String>,
+        reading: launch::fnox_daemon::Reading,
     ) -> Result<SessionHandle, LaunchError> {
         let SessionLaunch {
             config,
@@ -764,6 +828,17 @@ impl Daemon {
         };
         let weak = Arc::downgrade(self);
         let hooks = Hooks {
+            ending: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key| {
+                    let daemon = daemon.clone();
+                    Box::pin(async move {
+                        if let Some(daemon) = daemon.upgrade() {
+                            daemon.end_app_runs(key).await;
+                        }
+                    })
+                })
+            },
             ended: Box::new(move |key, reason| {
                 if let Some(folder) = &sockets {
                     launch::claude_sockets::remove(folder);
@@ -775,6 +850,7 @@ impl Daemon {
                     lock(&daemon.sessions).remove(&key);
                     daemon.messages_pi_ended(key);
                     daemon.pi_ended(key, reason);
+                    daemon.merge_queue_pi_ended(key, reason);
                     let _ = daemon.list_changed.send(());
                 }
             }),
@@ -830,7 +906,11 @@ impl Daemon {
                 Box::new(move |key, status| {
                     if let Some(daemon) = daemon.upgrade() {
                         // Off the session's task: it reads the state database and the records.
-                        tokio::spawn(async move { daemon.messages_status(key, status) });
+                        tokio::spawn(async move {
+                            daemon.messages_status(key, status);
+                            daemon.stage_status(key, status);
+                            daemon.merge_queue_status(key, status);
+                        });
                     }
                 })
             },
@@ -840,6 +920,14 @@ impl Daemon {
                     if let Some(daemon) = daemon.upgrade() {
                         // Off the session's task: it reads the state database and the records.
                         tokio::spawn(async move { daemon.attention(key, attention) });
+                    }
+                })
+            },
+            messages_dropped: {
+                let daemon = Arc::downgrade(self);
+                Box::new(move |key, ids| {
+                    if let Some(daemon) = daemon.upgrade() {
+                        daemon.messages_dropped(key, ids);
                     }
                 })
             },
@@ -899,6 +987,7 @@ impl Daemon {
             policy,
             facts,
             proxy,
+            reading,
             commands,
             source: launch_config.source.clone(),
             checkout: launch_config.checkout.clone(),
@@ -955,6 +1044,7 @@ impl Daemon {
         );
         lock(&self.limits).launched(key, limits_scopes);
         lock(&self.sessions).insert(key, handle.clone());
+        self.compare_ready(key, stages::Compared::Launched);
         self.tell_survivors(key);
         let _ = self.list_changed.send(());
         // Keep-awake follows live sessions, not only working ones.
@@ -968,7 +1058,8 @@ impl Daemon {
     }
 
     /// Launches the pi of session `key` in `workspace`, its pi session named `name` (the session's title). A repository
-    /// whose trust the user hasn't decided refuses with [`LaunchError::TrustNeeded`], so the client asks.
+    /// whose trust the user hasn't decided refuses with [`LaunchError::TrustNeeded`], so the client asks. Behind fnox,
+    /// its secrets are read as `reading` says, and pi starts only once they are ([`SessionHandle::pi_started`]).
     async fn launch_in(
         self: &Arc<Self>,
         workspace: &Path,
@@ -976,6 +1067,7 @@ impl Daemon {
         run: &session::Run,
         key: SessionKey,
         name: Option<String>,
+        reading: launch::fnox_daemon::Reading,
     ) -> Result<SessionHandle, LaunchError> {
         let launch = self.prepare_session(workspace, runtime).await?;
         // Every launch names the model, so pi never picks one: on a resume, pi restores its file's model only when that
@@ -1026,7 +1118,7 @@ impl Daemon {
             Some(file) => SessionArg::Resume(file.clone(), main),
             None => SessionArg::New(main),
         };
-        self.launch(launch, session, key, name)
+        self.launch(launch, session, key, name, reading)
     }
 
     /// A resumed chat session's reviewer, with the rest of its chat's models. One that can't be saved stays as it was.
@@ -1122,6 +1214,16 @@ impl Daemon {
             .map_err(|e| TrustError::Decide(e.into()))?
         {
             crate::log!("trust: {} reset", inputs.source.display());
+        }
+        // What the user always allows this project's agents on the host goes with it.
+        if state
+            .forget_app_run_host(&inputs.source)
+            .map_err(|e| TrustError::Decide(e.into()))?
+        {
+            crate::log!(
+                "app runs: {} is allowed nothing on the host any more",
+                inputs.source.display()
+            );
         }
         Ok(crate::trust::TrustState::decide(&inputs, None))
     }

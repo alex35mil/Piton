@@ -48,12 +48,13 @@ struct SessionActionPicker: View {
             ])
     }
 
-    /// The session or chat it acts on, by name: with the floating chat open, not the one the window's heading names.
+    /// The session or chat it acts on, by name: with the floating panel open, not the one the window's heading names.
     @MainActor
     private static func title(_ target: SessionMenuTarget, _ store: Store) -> String {
         switch target {
         case .session(let key): store.entry(key)?.displayTitle ?? "Session"
         case .chat(let chat): store.chat(chat)?.name ?? "Chat"
+        case .past(let past): past.title
         }
     }
 }

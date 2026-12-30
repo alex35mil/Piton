@@ -12,7 +12,7 @@ import {
     INCOMING_PR_INTAKE_SCRIPT,
     renderIncomingPrIntake,
 } from "../workflows/extensions/project-setup/incoming-pr-intake.ts"
-import { kindLabels } from "./workflow-phase-fixtures.ts"
+import { kindLabels } from "./workflow-config-fixtures.ts"
 
 function input() {
     return {
@@ -34,10 +34,6 @@ function input() {
                         done: "Done",
                         canceled: "Canceled",
                     },
-                },
-                phase: {
-                    field: "Phase",
-                    values: { planning: "Planning", execution: "Execution", selfReview: "Self-Review" },
                 },
                 priority: { scope: "project", field: "Priority", values: ["High", "Low"] },
             },

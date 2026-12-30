@@ -376,7 +376,7 @@ public enum KeymapIssue: Sendable, Hashable {
     case outsideContext
     /// Its first chord is the system's on this device: the app never sees it. Not bound.
     case systemKey
-    /// Its first chord is a standard command's (`name`: Find Previous, Copy), which this binding takes over; removing
+    /// Its first chord is a standard command's (`name`: Minimize, Copy), which this binding takes over; removing
     /// it gives the key back. Bound.
     case takesStandard(String)
     /// Its first chord has no ⌘, ⌃, or ⌥ in a context that holds text, and the field uses it (`FieldUse`). Not bound.
@@ -510,17 +510,26 @@ public struct Keymap: Sendable, Hashable {
             (KeySequence(KeyChord(.n, [.shift, .command])), .action(.startSessionInCurrentProject)),
             (KeySequence(KeyChord(.n, [.control, .shift])), .action(.startSessionFromTrackerInCurrentProject)),
             (KeySequence(KeyChord(.r, [.control, .command])), .action(.renameSession)),
+            // F for flag, beside ⌘F for find. It takes macOS's Emacs-style "move right" from text fields: → does the same.
+            (KeySequence(KeyChord(.f, [.control])), .action(.flagSession)),
             (KeySequence(KeyChord(.delete, [.shift, .command])), .action(.stopSession)),
             (KeySequence(KeyChord(.p, [.command])), .action(.openCommandPalette)),
             (KeySequence(KeyChord(.t, [.command])), .action(.switchSession)),
+            // Find is this conversation's; with ⇧, every session's. In the prompt box ⇧⌘G is its gates.
+            (KeySequence(KeyChord(.f, [.command])), .action(.findInSession)),
+            (KeySequence(KeyChord(.f, [.shift, .command])), .action(.searchSessions)),
+            (KeySequence(KeyChord(.f, [.option, .command])), .action(.filterSidebar)),
+            (KeySequence(KeyChord(.g, [.command])), .action(.findNext)),
+            (KeySequence(KeyChord(.g, [.shift, .command])), .action(.findPrevious)),
             // As ⌘K in a picker lists the selected row's actions.
             (KeySequence(KeyChord(.k, [.command])), .action(.showSessionActions)),
             (KeySequence(KeyChord(.j, [.command])), .action(.openFloatingChat)),
             (KeySequence(KeyChord(.a, [.shift, .command])), .action(.openAssistant)),
-            // The explorer, on the checkout's files or its changes. ⌘E is also macOS's Use Selection for Find, which has no
-            // use without a find bar.
+            // The explorer, on the checkout's files or its changes.
             (KeySequence(KeyChord(.e, [.command])), .action(.openFiles)),
             (KeySequence(KeyChord(.d, [.command])), .action(.openChanges)),
+            // R for review.
+            (KeySequence(KeyChord(.r, [.command])), .action(.toggleReviewPanel)),
             // Workstream Chat has no key: the Assistant binds one for the user when asked.
             (KeySequence(KeyChord(.p, [.shift, .command])), .action(.openProjectChat)),
             // In the window, not the session list: on the Mac the prompt box keeps focus, so the list rarely has it.
@@ -529,14 +538,23 @@ public struct Keymap: Sendable, Hashable {
             // The conversation's ⌥⌘ and the arrows, with ⌃ for the sidebar.
             (KeySequence(KeyChord(.up, [.control, .option, .command])), .action(.scrollSidebarUp)),
             (KeySequence(KeyChord(.down, [.control, .option, .command])), .action(.scrollSidebarDown)),
+            // The arrows, as between Neovim's windows. macOS holds ⌃⇧ with them while its Mission Control and Spaces shortcuts
+            // are on (they run slowly with ⇧), so ⌘ added does it too: nothing has that. They win over a text field's
+            // selecting to the line's start and end, which ⇧⌘← and ⇧⌘→ do as well.
+            (KeySequence(KeyChord(.left, [.control, .shift])), .action(.focus(.left))),
+            (KeySequence(KeyChord(.right, [.control, .shift])), .action(.focus(.right))),
+            (KeySequence(KeyChord(.up, [.control, .shift])), .action(.focus(.up))),
+            (KeySequence(KeyChord(.down, [.control, .shift])), .action(.focus(.down))),
+            (KeySequence(KeyChord(.left, [.control, .shift, .command])), .action(.focus(.left))),
+            (KeySequence(KeyChord(.right, [.control, .shift, .command])), .action(.focus(.right))),
+            (KeySequence(KeyChord(.up, [.control, .shift, .command])), .action(.focus(.up))),
+            (KeySequence(KeyChord(.down, [.control, .shift, .command])), .action(.focus(.down))),
         ]),
-        // The floating chat's, over the window's: ⌘T switches the chat it shows rather than the window's session.
         KeymapBlock(
-            context: [.floatingChat],
-            values: [
-                (KeySequence(KeyChord(.t, [.command])), .action(.switchFloatingChat)),
-                (KeySequence(KeyChord(.return, [.shift, .command])), .action(.openFloatingChatInWindow)),
-            ]),
+            // ⌃↩ for the window, from the panel's prompt box too, where a text view's own ⌃↩ (a line break) gives way to it and ⇧⌘↩
+            // expands the box.
+            context: [.floatingPanel],
+            values: [(KeySequence(KeyChord(.return, [.control])), .action(.openFloatingInWindow))]),
         // The conversation's, so they work from its prompt box too. ⌥⌘ and the arrows: ⌘↑ and ⌘↓ are the box's own
         // (the text's start and end), ⌥↑ and ⌥↓ switch sessions, and ⌃ with an arrow is the Mac's.
         KeymapBlock(
@@ -549,11 +567,31 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.left, [.option, .command])), .action(.scrollToFirstResponse)),
                 (KeySequence(KeyChord(.right, [.option, .command])), .action(.scrollToLastResponse)),
                 (KeySequence(KeyChord(.b, [.option, .command])), .action(.scrollToBottom)),
+                // As a question's details, whose context is inside this one.
+                (KeySequence(KeyChord(.d, [.shift, .command])), .action(.toggleMessage)),
+                (KeySequence(KeyChord(.period, [.command])), .action(.quoteSelection)),
+                // As in a terminal. A question's own ⌃C, which says no, wins while it has the keys.
+                (KeySequence(KeyChord(.c, [.control])), .action(.stopAgent)),
                 // Only while the session asks something: otherwise ⇥ is the box's.
                 (KeySequence(KeyChord(.tab)), .action(.answerQuestion)),
             ]),
+        // While matches are marked, wherever the focus is: in the prompt box too, whose ⇧⌘G is the gates' otherwise.
+        KeymapBlock(
+            context: [.find],
+            values: [
+                (KeySequence(KeyChord(.escape)), .action(.closeFind)),
+                (KeySequence(KeyChord(.g, [.shift, .command])), .action(.findPrevious)),
+            ]),
+        // A conversation opens at its end, so ↩ goes up from there, as a terminal's find does.
+        KeymapBlock(
+            context: [.find, .findBar],
+            values: [
+                (KeySequence(KeyChord(.return)), .action(.findPrevious)),
+                (KeySequence(KeyChord(.return, [.shift])), .action(.findNext)),
+            ]),
         // The question's, while it has the keys. The ones that type (digits, R, D) only while none of its fields is typed
-        // in; there, ↩ and ⇧↩ are the prompt box's below, so a text is sent and broken the same way in both.
+        // in; there, ↩ and ⇧↩ are the prompt box's below, so a text is sent and broken the same way in both. ⌘↩ sends
+        // from any field, also where ↩ opens one.
         KeymapBlock(
             context: [.conversation, .question],
             values: [
@@ -561,6 +599,7 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.tab, [.shift])), .action(.selectPreviousQuestionField)),
                 (KeySequence(KeyChord(.down)), .action(.selectNextQuestionRow)),
                 (KeySequence(KeyChord(.up)), .action(.selectPreviousQuestionRow)),
+                (KeySequence(KeyChord(.return, [.command])), .action(.sendQuestion)),
                 (KeySequence(KeyChord(.c, [.control])), .action(.refuseQuestion)),
                 (KeySequence(KeyChord(.escape)), .action(.goBackInQuestion)),
                 (KeySequence(KeyChord(.up, [.shift])), .action(.scrollQuestionUp)),
@@ -599,10 +638,13 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.g, [.shift, .command])), .action(.openGates)),
                 (KeySequence(KeyChord(.u, [.shift, .command])), .action(.attachImages)),
                 (KeySequence(KeyChord(.i, [.shift, .command])), .action(.selectImages)),
+                (KeySequence(KeyChord(.e, [.shift, .command])), .action(.openPaste)),
                 // ↩ sends (steering while the agent works), ⌥↩ follows up; ⇧↩ breaks the line.
                 (KeySequence(KeyChord(.return)), .action(.sendOrSteer)),
                 (KeySequence(KeyChord(.return, [.option])), .action(.sendOrFollowUp)),
                 (KeySequence(KeyChord(.return, [.shift])), .action(.insertNewline)),
+                // The panels take the window with ⌃↩, so this is only the box's.
+                (KeySequence(KeyChord(.return, [.shift, .command])), .action(.toggleFullWindowPrompt)),
                 // In an empty box only; with text, ↑ moves the caret.
                 (KeySequence(KeyChord(.up)), .action(.editLastQueued)),
                 // Only while a queued message is open in the box: Cancel's key.
@@ -623,10 +665,13 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.k, [.shift, .command])), .every(.action(.showPickerMenu))),
                 (KeySequence(KeyChord(.o, [.command])), .every(.action(.changeProject))),
             ]),
-        // The session picker's row: shows the chat or session, or opens the draft.
+        // The session picker's row: the chat, session, or draft, in the screen in front or in the floating panel.
         KeymapBlock(
             context: [.picker, .sessionPicker],
-            values: [(KeySequence(KeyChord(.return)), .every(.action(.showSession)))]),
+            values: [
+                (KeySequence(KeyChord(.return)), .every(.action(.showSession))),
+                (KeySequence(KeyChord(.return, [.command])), .every(.action(.openFloating))),
+            ]),
         // A row action's place sets its default key: first ↩, then ⌘↩, ⌥↩, ⌃↩. Folders and tabs move on → and ←,
         // giving the keys back to the field's caret while a query is typed.
         KeymapBlock(
@@ -697,6 +742,48 @@ public struct Keymap: Sendable, Hashable {
                 (KeySequence(KeyChord(.up, [.option, .command])), .action(.scrollFileUp)),
                 (KeySequence(KeyChord(.down, [.option, .command])), .action(.scrollFileDown)),
             ]),
+        // The Review Panel's: ⌃⌘ for all that moves in it, so they work from the prompt box beside it. ⌃↩ is the floating
+        // panel's key for the window too, and with that one open over this it's that one's.
+        KeymapBlock(
+            context: [.reviewPanel],
+            values: [
+                (KeySequence(KeyChord(.escape)), .action(.reviewPanel(.close))),
+                (KeySequence(KeyChord(.return, [.control])), .action(.reviewPanel(.toggleFullWindow))),
+                (KeySequence(KeyChord(.return, [.control, .command])), .action(.reviewPanel(.toggleFocus))),
+                (KeySequence(KeyChord(.right, [.control, .command])), .action(.reviewPanel(.selectNextVariant))),
+                (KeySequence(KeyChord(.left, [.control, .command])), .action(.reviewPanel(.selectPreviousVariant))),
+                (KeySequence(KeyChord(.up, [.control, .command])), .action(.reviewPanel(.selectNewerRevision))),
+                (KeySequence(KeyChord(.down, [.control, .command])), .action(.reviewPanel(.selectOlderRevision))),
+                (KeySequence(KeyChord(.rightBracket, [.control, .command])), .action(.reviewPanel(.selectNextMockup))),
+                (
+                    KeySequence(KeyChord(.leftBracket, [.control, .command])),
+                    .action(.reviewPanel(.selectPreviousMockup))
+                ),
+                (KeySequence(KeyChord(.digit1, [.control, .command])), .action(.reviewPanel(.showPanelSize))),
+                (KeySequence(KeyChord(.digit2, [.control, .command])), .action(.reviewPanel(.showWideSize))),
+                (KeySequence(KeyChord(.digit3, [.control, .command])), .action(.reviewPanel(.showTabletSize))),
+                (KeySequence(KeyChord(.digit4, [.control, .command])), .action(.reviewPanel(.showMobileSize))),
+                (KeySequence(KeyChord(.equal, [.control, .command])), .action(.reviewPanel(.widen))),
+                (KeySequence(KeyChord(.minus, [.control, .command])), .action(.reviewPanel(.narrow))),
+                (KeySequence(KeyChord(.c, [.control, .command])), .action(.reviewPanel(.comment))),
+                (KeySequence(KeyChord(.period, [.control, .command])), .action(.reviewPanel(.selectNextComment))),
+                (KeySequence(KeyChord(.comma, [.control, .command])), .action(.reviewPanel(.selectPreviousComment))),
+                (KeySequence(KeyChord(.l, [.control, .command])), .action(.reviewPanel(.toggleComments))),
+                (KeySequence(KeyChord(.p, [.control, .command])), .action(.reviewPanel(.pickVariant))),
+            ]),
+        // Only with the keys in the panel: in the prompt box, ⌘↩ would send comments for a message.
+        KeymapBlock(
+            context: [.reviewPanel, .focusedReviewPanel],
+            values: [
+                (KeySequence(KeyChord(.return, [.command])), .action(.reviewPanel(.sendComments)))
+            ]),
+        // The search view, and in it the conversation's own keys. The results are the sidebar there, so its scrolling keys
+        // are the window's; ↑ and ↓ select them as in every picker, and Esc closes the view as any modal.
+        KeymapBlock(
+            context: [.search],
+            values: [
+                (KeySequence(KeyChord(.return)), .action(.openSearchResult))
+            ]),
         KeymapBlock(
             context: [.changes],
             values: [
@@ -747,6 +834,15 @@ public struct Keymap: Sendable, Hashable {
         -> [ActiveBinding]
     {
         active(on: path, kind: kind ?? action.rowKinds.first).filter { $0.binding == .action(action) }
+    }
+
+    /// The kinds of flags the file's bindings name, by key, in name order: one may be gone from the host's.
+    public var boundFlags: [String] {
+        let keys = layers.flatMap(\.0.bindings).compactMap { binding -> String? in
+            guard case .action(.flagSessionAs(let key)) = binding.action else { return nil }
+            return key
+        }
+        return Set(keys).sorted()
     }
 
     /// The first single-chord sequence that runs `action` on `path`: what a menu item shows.

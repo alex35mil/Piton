@@ -6,7 +6,8 @@ import {
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent"
 import { declaredView, withNestedViews, type NestedViews } from "../__lib/tool-view.js"
-import { decorateReviewCodemode, readReview } from "./review.js"
+import { readReview } from "../__lib/review-notes.js"
+import { decorateReviewCodemode } from "./review.js"
 
 type Outcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>
 
@@ -22,7 +23,7 @@ export type ScriptCall =
     /** A failure that rejected in the script, which it may have caught. */
     | { kind: "rejected"; name: string; error: string }
 
-/** Native codemode cuts nested-call errors to this length in `details.calls`. */
+/** The most a listed error shows: native codemode's length for nested-call errors in `details.calls`. */
 export const FAILED_CALL_ERROR_CHARS = 500
 /** Failed calls listed with their errors; later ones are named only. */
 export const FAILED_CALLS_SHOWN = 10
@@ -31,8 +32,11 @@ function textOf(result: AgentToolResult<unknown>): string {
     return result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n")
 }
 
+/** `text` cut in its middle: a tool names the failure first, but bash says how a command ended after its output. */
 function truncate(text: string, maxChars: number): string {
-    return text.length > maxChars ? `${text.slice(0, maxChars - 3)}...` : text
+    if (text.length <= maxChars) return text
+    const start = Math.floor((maxChars - 3) / 4)
+    return `${text.slice(0, start)}...${text.slice(start + 3 - maxChars)}`
 }
 
 /**
@@ -47,8 +51,7 @@ export function classifyScriptCall(
 ): ScriptCall {
     if (!outcome.isError) return { kind: "ok" }
     if (aborted) return { kind: "cancelled" }
-    if ((name === "edit" || name === "write") && readReview(outcome.result.details)?.notes.length)
-        return { kind: "reviewed" }
+    if (readReview(name, outcome.result.details)?.notes.length) return { kind: "reviewed" }
     const tool = tools.find((candidate) => candidate.name === name)
     if (tool?.outputSchema && outcome.result.structuredContent !== undefined) return { kind: "returned" }
     const error = truncate(textOf(outcome.result) || `Tool "${name}" failed`, FAILED_CALL_ERROR_CHARS)

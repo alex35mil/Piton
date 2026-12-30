@@ -8,6 +8,7 @@ use super::{
     duration::{ConfigDuration, Timeout},
     tables::{nearer, notifications::NotificationsTable},
 };
+use crate::session::flag::{FlagKey, FlagKinds, FlagSetting};
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +28,12 @@ pub struct HostFile {
     /// How the daemon runs pi.
     #[serde(default, skip_serializing_if = "PiTable::is_empty")]
     pub pi: PiTable,
+    /// The limits this Mac sets on the agent's tools; how they behave in a project is `config.toml`'s.
+    #[serde(default, skip_serializing_if = "ToolsTable::is_empty")]
+    pub tools: ToolsTable,
+    /// What you can do with your sessions, the same in every project; how a project's sessions start is `config.toml`'s.
+    #[serde(default, skip_serializing_if = "SessionsTable::is_empty")]
+    pub sessions: SessionsTable,
     /// What a session's view shows that the daemon decides, the same on every device; the rest is the client file's.
     #[serde(default, skip_serializing_if = "WorkspaceTable::is_empty")]
     pub workspace: WorkspaceTable,
@@ -91,6 +98,35 @@ pub struct ApprovalsTable {
     /// How long an approval waits for an answer before the action doesn't happen; `"never"` waits. Default: `"10m"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<Timeout>,
+}
+
+/// `[sessions]`: what the user can do with their sessions, whatever the project:
+///
+/// ```toml
+/// [sessions]
+/// flag_order = ["needs_review", "blocked"]
+///
+/// [sessions.flags]
+/// blocked = { name = "Blocked by Someone", short = "Blocked", color = "red", priority = "low" }
+/// monitoring = false
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionsTable {
+    /// The flags' keys in the order you're offered them, which ⌘1 to ⌘9 follow. One you leave out comes after the ones
+    /// you name: the default flags first, then yours as the file has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag_order: Option<Vec<FlagKey>>,
+    /// Your kinds of flags by key, over the default ones (`needs_decision`, `needs_review`,
+    /// `monitoring`, `on_hold`): each entry adds a
+    /// flag, or changes the one that has its key; `false` removes it. Sessions and shortcuts
+    /// (`app.flag_session_as.on_hold`) name a flag by its key, so its name and color change without them. A session
+    /// whose flag is gone keeps its note under a gray flag.
+    #[serde(default, skip_serializing_if = "indexmap::IndexMap::is_empty")]
+    pub flags: indexmap::IndexMap<FlagKey, FlagSetting>,
+    /// The words your sessions show for how they're doing, on every device, in place of Piton's.
+    #[serde(default)]
+    pub status_labels: crate::session::status_labels::StatusLabelsTable,
 }
 
 /// `[workspace]`: what the daemon decides about a session's view. The client file's `[workspace]` has what each device
@@ -221,9 +257,6 @@ pub struct PiTable {
     /// How a session's pi is stopped.
     #[serde(default, skip_serializing_if = "StopTable::is_empty")]
     pub stop: StopTable,
-    /// Limits on the commands the agent runs.
-    #[serde(default, skip_serializing_if = "CommandsTable::is_empty")]
-    pub commands: CommandsTable,
 }
 
 /// `[pi.stop]`: how a session's pi is stopped.
@@ -238,12 +271,22 @@ pub struct StopTable {
     pub kill_after: Option<ConfigDuration>,
 }
 
-/// `[pi.commands]`: limits on the commands the agent runs.
+/// `[tools]`: the limits this Mac sets on the agent's tools.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct CommandsTable {
-    /// How much of this Mac's memory the processes of one command may use together, in percent. A command over it is
-    /// stopped with everything it started, and the agent is told. Default: 50.
+pub struct ToolsTable {
+    /// The bash tool.
+    #[serde(default, skip_serializing_if = "BashTable::is_empty")]
+    pub bash: BashTable,
+}
+
+/// `[tools.bash]`: the bash tool's memory limit. Its time limit is `config.toml`'s, which a project may set.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BashTable {
+    /// How much of this Mac's memory the processes of one command may use together, in percent: a bash command of the
+    /// agent's, or your own `!` command. A command over it is stopped with everything it started, and its result says
+    /// so. Default: 50.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_percent: Option<u8>,
 }
@@ -334,7 +377,9 @@ is_empty!(
     ApprovalsTable,
     PiTable,
     StopTable,
-    CommandsTable,
+    ToolsTable,
+    BashTable,
+    SessionsTable,
     WorkspaceTable,
     RunsTable,
     VerbsTable,
@@ -377,10 +422,12 @@ impl HostFile {
         if self.pi.command.as_ref().is_some_and(Vec::is_empty) {
             return Err("pi.command must not be empty".into());
         }
-        if self.pi.commands.memory_percent.is_some_and(|p| !(1..=100).contains(&p)) {
-            return Err("pi.commands.memory_percent is a percentage from 1 to 100".into());
+        if self.tools.bash.memory_percent.is_some_and(|p| !(1..=100).contains(&p)) {
+            return Err("tools.bash.memory_percent is a percentage from 1 to 100".into());
         }
         self.notifications.check()?;
+        FlagKinds::check(&self.sessions.flags)?;
+        self.sessions.status_labels.check()?;
         for (name, integration) in [
             ("mise", &self.integrations.mise),
             ("fnox", &self.integrations.fnox),
@@ -447,7 +494,10 @@ impl HostFile {
         nearer(&mut self.pi.package, n.pi.package);
         nearer(&mut self.pi.stop.terminate_after, n.pi.stop.terminate_after);
         nearer(&mut self.pi.stop.kill_after, n.pi.stop.kill_after);
-        nearer(&mut self.pi.commands.memory_percent, n.pi.commands.memory_percent);
+        nearer(&mut self.tools.bash.memory_percent, n.tools.bash.memory_percent);
+        nearer(&mut self.sessions.flag_order, n.sessions.flag_order);
+        self.sessions.flags.extend(n.sessions.flags);
+        self.sessions.status_labels.merge(n.sessions.status_labels);
         self.workspace.merge(n.workspace);
         self.integrations.mise.merge(n.integrations.mise);
         self.integrations.fnox.merge(n.integrations.fnox);
@@ -499,6 +549,32 @@ mod tests {
         let empty: HostFile = toml::from_str("[workspace.runs.verbs]\ncustom = [[\"Brewing\", \" \"]]\n").unwrap();
         assert!(empty.check().unwrap_err().contains("workspace.runs.verbs.custom"));
         assert!(toml::from_str::<HostFile>("[workspace.runs.verbs]\ncustom = [[\"one\"]]\n").is_err());
+    }
+
+    #[test]
+    fn flags_merge_by_key_and_are_checked() {
+        let parse = |text: &str| toml::from_str::<HostFile>(&format!("[sessions.flags]\n{text}\n"));
+        let mut file = parse("a = { name = \"A\", color = \"red\" }\nb = { name = \"B\", color = \"red\" }").unwrap();
+        file.merge(parse("b = { name = \"Mine\", color = \"blue\" }").unwrap());
+        file.merge(parse("on_hold = false").unwrap());
+        let offered = FlagKinds::new(file.sessions.flags.clone()).offered();
+        let names: Vec<&str> = offered.iter().map(|offered| offered.kind.name.as_str()).collect();
+        assert_eq!(
+            (names, file.check()),
+            (
+                vec!["Needs Decision", "Needs Review", "Monitoring", "A", "Mine"],
+                Ok(())
+            )
+        );
+        for (bad, says) in [
+            ("a = { name = \"A\", color = \"pink\" }", "pink"),
+            ("a = { name = \"A\" }", "color"),
+            ("\"On Hold\" = { name = \"A\", color = \"red\" }", "On Hold"),
+        ] {
+            assert!(parse(bad).unwrap_err().to_string().contains(says), "{bad}");
+        }
+        let unnamed = parse("a = { name = \" \", color = \"red\" }").unwrap();
+        assert!(unnamed.check().unwrap_err().contains("sessions.flags.a"));
     }
 
     #[test]
@@ -582,6 +658,7 @@ mod tests {
             "[projects]\nroots = []\n",
             "[logging]\nlevel = \"debug\"\n",
             "[integrations.mise]\nport = 1\n",
+            "[pi.commands]\nmemory_percent = 50\n",
         ] {
             assert!(toml::from_str::<HostFile>(text).is_err(), "{text:?}");
         }

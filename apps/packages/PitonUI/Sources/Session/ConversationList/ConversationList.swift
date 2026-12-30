@@ -17,6 +17,10 @@ struct ConversationList: View {
     let bottomInset: CGFloat?
     /// The ↓ button and the keyboard's moves: each new value is handled once.
     let command: ConversationListCommand?
+    /// What a search marks in it.
+    let matches: RowMatches?
+    /// Whether what follows the entries shows (`TailContent`): not where the conversation is only read.
+    var showsTail = true
     /// The queue's and pending messages' actions, as the prompt box keeps them.
     let queue: QueueRowActions
     let report: (ConversationListReport) -> Void
@@ -34,13 +38,17 @@ struct ConversationList: View {
                 store: store, session: session, images: images, rows: rows,
                 view: store.models[session]?.resumePoint?.view, hasMore: store.models[session]?.hasMore,
                 style: RowStyle.cached(theme: theme, typography: typography), column: column,
-                bottomInset: bottomInset, command: command, cache: cache ?? ConversationRowCache(),
+                bottomInset: bottomInset, command: command, matches: matches, cache: cache ?? ConversationRowCache(),
                 actions: actions, viewer: viewer, openInspector: openInspector, queue: queue, report: report))
     }
 
     /// The session's rows as the model and the store have them now.
     private var rows: [ConversationRow] {
         let model = store.models[session]
+        guard showsTail else {
+            return ConversationRow.rows(
+                entries: model?.entries ?? [], turnCopies: model?.turnCopies ?? [:], tail: TailContent())
+        }
         let pending = store.pending(for: session)
         let tail = TailContent(
             pending: pending, connected: store.link.isConnected, queue: model?.state?.queue.messages ?? [],
@@ -53,7 +61,13 @@ struct ConversationList: View {
 
 /// What the conversation's owner asks of the list: each has its own number, so the same move twice is two moves.
 struct ConversationListCommand: Equatable {
-    let event: ConversationPosition.Event
+    enum Ask: Equatable {
+        case position(ConversationPosition.Event)
+        /// Opens or folds the lowest long message on screen.
+        case toggleMessage
+    }
+
+    let ask: Ask
     let count: Int
 }
 
@@ -82,12 +96,22 @@ private struct ListInputs {
     let column: ConversationColumn
     let bottomInset: CGFloat?
     let command: ConversationListCommand?
+    let matches: RowMatches?
     let cache: ConversationRowCache
     let actions: ActionHandler
     let viewer: ImageViewerModel?
     let openInspector: OpenInspector
     let queue: QueueRowActions
     let report: (ConversationListReport) -> Void
+
+    /// Its texts' selections are quoted into a prompt box, which the window chooses.
+    @MainActor var quoting: QuoteOffer {
+        QuoteOffer(
+            isOffered: { [weak actions] in actions?.canQuote ?? false }, quote: { [weak actions] in actions?.quote($0) }
+        )
+    }
+
+    @MainActor var references: ReferenceOffer { actions.references(of: session) }
 }
 
 /// The list's side of the SwiftUI host: one controller per view, given the session, its rows, and the column as they
@@ -210,8 +234,13 @@ private final class ListCoordinator {
         }
         if let command = inputs.command, command.count != self.command {
             self.command = command.count
-            list.handle(command.event)
+            switch command.ask {
+            case .position(let event): list.handle(event)
+            case .toggleMessage: list.toggleMessage()
+            }
         }
+        // After its rows and a session's start: a result opens at its message.
+        list.mark(inputs.matches)
     }
 
     /// The window's and the session's actions, as they are now.
@@ -270,6 +299,8 @@ private final class ListCoordinator {
         }
 
         func updateNSView(_ view: ConversationScrollView, context: Context) {
+            view.quoting = inputs.quoting
+            view.references = inputs.references
             context.coordinator.lists.update(inputs)
         }
 
@@ -290,11 +321,13 @@ private final class ListCoordinator {
 
         func makeCoordinator() -> Coordinator { Coordinator(style: inputs.style) }
 
-        func makeUIView(context: Context) -> UICollectionView {
+        func makeUIView(context: Context) -> ConversationCollectionView {
             context.coordinator.collection.view
         }
 
-        func updateUIView(_ view: UICollectionView, context: Context) {
+        func updateUIView(_ view: ConversationCollectionView, context: Context) {
+            view.quoting = inputs.quoting
+            view.references = inputs.references
             context.coordinator.lists.update(inputs)
         }
 

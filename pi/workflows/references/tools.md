@@ -3,7 +3,7 @@
 Workflow operations are native deferred tools, grouped under `workflows_<group>` namespaces such as `workflows_initialization`. In Codemode, read a tool's signature with `api("<name>")` before its first call ([core tool calls](./core.md#tool-calls)); `api("workflows_<group>")` lists a namespace's tools, and `api({ query })` searches by purpose. Discovering a tool grants no approval. The permissions-decorated Codemode is required: when an explicit tool allowlist excludes it, use `--tools +codemode`.
 
 - Each tool takes only its own operation's fields; optional fact fields may be omitted only when they were read and found empty.
-- **Step tools** return the calls to run: `start_task`, `start_epic`, `process_plan_tasks`, `publish_plan`, `set_activity`, `submit_task`, `ship_task`, and `start_pr_review`. How to run their replies is in [core tool calls](./core.md#tool-calls).
+- **Step tools** return the calls to run: `start_task`, `start_epic`, `process_plan_tasks`, `publish_plan`, `set_stage`, `submit_task`, `ship_task`, and `start_pr_review`. How to run their replies is in [core tool calls](./core.md#tool-calls).
 
 ## Initialization
 
@@ -38,17 +38,16 @@ Workflow operations are native deferred tools, grouped under `workflows_<group>`
 | Prepare plan publication | `prepare_integration_projection` |
 | Prepare PR submission | `prepare_integration_pull_request` |
 | Prepare shipping; validate PR merge evidence | `prepare_integration_shipping`, `prepare_integration_merge` |
-| Set lifecycle or Priority | `prepare_lifecycle_mutation`, `prepare_priority_mutation` |
+| Set the stage, which Status follows, or Priority | `set_stage`, `prepare_priority_mutation` |
 | Prepare an item's label change | `prepare_label_mutation` |
 | Decide whether a gate waits: a plan on resume, or delivery | `inspect_gate`, `inspect_delivery_gate` |
 | Check whether a finished workflow ends with session analysis | `inspect_session_analysis` |
-| Set or clear native Phase | `prepare_github_phase_mutation`, `prepare_linear_phase_mutation` |
 
 Context tools return configuration, addressing, evidence requirements, or native call arguments. They never call providers or grant approval.
 
 ## Blocked-by relations
 
-`read_blockers`, `read_blocked_items`, `add_blocker`, and `remove_blocker` read and write native tracker relations between work items, addressed by tracker reference ([blocked-by relations](./integrations/shared.md#blocked-by-relations)). The official MCP servers have no dependency methods, so these call the tracker's API directly with the registered server's credential. Writes read first, so a rerun is safe.
+`read_blockers`, `read_blocked_items`, `add_blocker`, and `remove_blocker` read and write native tracker relations between work items, addressed by tracker reference; one with a local Task, addressed by its directory, is kept by Piton. `waive_blockers` records that the user said to continue despite the open ones ([blocked-by relations](./integrations/shared.md#blocked-by-relations)). The official MCP servers have no dependency methods, so these call the tracker's API directly with the registered server's credential. Writes read first, so a rerun is safe.
 
 ## Resource identity and publication
 
@@ -73,6 +72,7 @@ None of these turn identity, lifecycle, or merge facts into cache. They call pro
   - Task reviews, and parent reviews for an umbrella branch, also have `conflict-plan` and `conflict-merge` categories for [conflict resolution](./deliverable/conflicts.md). A parent with an umbrella branch also has a `final` round before it ships ([umbrella branches](./umbrella.md#shipping)).
   - Epic and Task reviewers read files with `read`, `grep`, `find`, and `ls`, and Git with the read-only `git_read`. They run headless under your permission settings, so with `default_mode = "ask"` those tools must be allowed. Incoming-PR reviewers get file reads only.
 - **Delivery:** PR creation, shipping, cleanup, and user review work on a delivered branch: a Task's branch into its target, the current part of a Task that ships in parts into the Task's base, or a parent's umbrella branch into its base. A parent without one has none, and a Task between parts has none; they refuse both.
+- **Merge queue:** deliveries into the same branch take turns, kept by piton's daemon, unless `[workflows] merge_queue = false`. `submit_task` (when shipping follows), `ship_task`, and `prepare_integration_merge` take the turn themselves; `take_merge_turn` takes it before a conflict's resolution, and `leave_merge_queue` gives up the place.
 - **Delivery cleanup:** `cleanup_delivery_branch` takes the merged PR read as `evidence`. It doesn't establish Done or authorize cleanup outside the shipping gates. It refuses a part.
 - **The user's checkout:** `update_source_branch` has piton's daemon bring the merged-into branch up to date in the project's source checkout, after every merge. The daemon asks the user about protected files. It updates only the default branch and branches the workflow records name as a base.
 - **Kind:** `set_task_kind` records a Kind change ([changing kind](./deliverable/extras.md#changing-kind)).

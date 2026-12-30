@@ -6,11 +6,11 @@ import Foundation
 public struct UnsavedDraft: Codable, Sendable, Equatable {
     public let key: String
     public let target: DraftTarget
-    public let text: String
+    public let text: MessageText
     /// Unix milliseconds of when the text was typed.
     public let at: UInt64
 
-    public init(key: String, target: DraftTarget, text: String, at: UInt64) {
+    public init(key: String, target: DraftTarget, text: MessageText, at: UInt64) {
         self.key = key
         self.target = target
         self.text = text

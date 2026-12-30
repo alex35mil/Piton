@@ -45,7 +45,7 @@ run = "node scripts/tests.mjs run pi:test:unit pi:test:sockets"
 description = "pi package tests that need nothing but the debug piton (pi/tests/*.test.ts)"
 dir = "pi"
 depends = ["cli:build"]
-run = "node ../scripts/bounded.mjs 20 --idle 20 -- npx tsx --test --test-timeout=180000 --test-force-exit --test-reporter=\"${PITON_TEST_REPORTER:-./tests/reporter.ts}\" 'tests/*.test.ts'"
+run = "node ../scripts/bounded.mjs 20 --idle 20 -- npx tsx --test ${PITON_NODE_JOBS:+\"--test-concurrency=$PITON_NODE_JOBS\"} --test-timeout=180000 --test-force-exit --test-reporter=\"${PITON_TEST_REPORTER:-./tests/reporter.ts}\" 'tests/*.test.ts'"
 
 [tasks."pi:test:sockets"]
 description = "pi package tests against a fake daemon on a local Unix socket (pi/tests/sockets/)"
@@ -53,7 +53,7 @@ dir = "pi"
 depends = ["cli:build"]
 run = [
   "node ../scripts/tests.mjs need pi:test:sockets",
-  "node ../scripts/bounded.mjs 20 --idle 20 -- npx tsx --test --test-timeout=180000 --test-force-exit --test-reporter=\"${PITON_TEST_REPORTER:-./tests/reporter.ts}\" 'tests/sockets/*.test.ts'",
+  "node ../scripts/bounded.mjs 20 --idle 20 -- npx tsx --test ${PITON_NODE_JOBS:+\"--test-concurrency=$PITON_NODE_JOBS\"} --test-timeout=180000 --test-force-exit --test-reporter=\"${PITON_TEST_REPORTER:-./tests/reporter.ts}\" 'tests/sockets/*.test.ts'",
 ]
 
 [tasks."pi:typecheck"]
@@ -96,6 +96,7 @@ set -eu
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
+node ../scripts/bounded.mjs 2 -- node --test --test-timeout=30000 ../scripts/tests.test.mjs
 node ../scripts/bounded.mjs 30 -- cargo test
 for suite in environment setup mcp; do
   node ../scripts/bounded.mjs 10 -- node "tests/e2e/$suite.mjs"
@@ -112,7 +113,7 @@ node ../scripts/tests.mjs need cli:test:sockets
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
-for suite in attach worker seed project-setup view notifications websocket logging fnox; do
+for suite in attach worker app-runs browser seed project-setup view notifications merge-queue blockers websocket logging fnox; do
   node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
 done
 '''
@@ -130,7 +131,7 @@ export PITON_TEST_BINARY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs" "$(dirname "$PITON_TEST_BINARY")"' EXIT
 export PITON_LOGS_DIR="$logs"
-for suite in environment-host worker-host blocks network sandbox fnox-sandbox chats messages dev; do
+for suite in environment-host worker-host app-runs-host browser-host blocks network sandbox fnox-sandbox chats messages dev; do
   node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
 done
 '''
@@ -216,11 +217,7 @@ piton="{{config_root}}/cli/target/debug/piton"
 # is started from.
 piton=$(bash scripts/signed-copy.sh)
 trap 'rm -rf "$(dirname "$piton")"' EXIT
-seed=()
-if [ -n "${usage_seed:-}" ]; then
-  seed=(--seed "$usage_seed")
-  "$piton" dev check "$usage_seed"
-fi
+[ -z "${usage_seed:-}" ] || "$piton" dev check "$usage_seed"
 # Its output only when it fails: a worker's build folder is a clone, and Xcode warns about each file of the original's.
 log=apps/.build/dev-app.log
 mkdir -p apps/.build
@@ -233,9 +230,7 @@ xcodebuild -project apps/Piton.xcodeproj -scheme 'Piton Dev macOS' -configuratio
   echo "error: Piton Dev didn't build; the whole log is $log" >&2
   exit 1
 }
-# The app first: it keeps its unsent work in the folder the new instance replaces.
-bash scripts/quit-dev-app.sh
-"$piton" dev up ${seed[@]+"${seed[@]}"}
+bash scripts/dev-daemon.sh "$piton" "${usage_seed:-}"
 app="apps/.build/xcode/Build/Products/Debug/Piton Dev.app"
 # An incremental build leaves the bundle's date as it was, so macOS would keep showing an icon that has changed.
 touch "$app"
@@ -243,12 +238,29 @@ touch "$app"
 if [ "${usage_onboarding:-false}" = true ]; then open "$app" --args --onboarding; else open "$app"; fi
 '''
 
+[tasks."dev:daemon"]
+description = "Run this checkout's daemon as the dev instance, without the app: for an app run that builds the app (host only)"
+depends = ["cli:build"]
+usage = '''
+flag "--seed <seed>" help="What it starts with, as `mise run dev` takes it"
+'''
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+piton="{{config_root}}/cli/target/debug/piton"
+[ "$("$piton" sandbox inside)" != true ] || { echo "error: the dev instance is host-only" >&2; exit 1; }
+piton=$(bash scripts/signed-copy.sh)
+trap 'rm -rf "$(dirname "$piton")"' EXIT
+bash scripts/dev-daemon.sh "$piton" "${usage_seed:-}"
+'''
+
 [tasks."dev:stop"]
 description = "Quit Piton Dev and stop its daemon (host only)"
-depends = ["cli:build"]
+# With the `piton` the instance runs, never a build: stopping has to work, and at once, while the checkout doesn't compile.
 run = '''
 set -eu
-piton="{{config_root}}/cli/target/debug/piton"
+piton="$HOME/.local/state/piton-dev/bin/piton"
+[ -x "$piton" ] || { echo "no dev instance to stop"; exit 0; }
 [ "$("$piton" sandbox inside)" != true ] || { echo "error: the dev instance is host-only" >&2; exit 1; }
 bash scripts/quit-dev-app.sh
 "$piton" dev stop
@@ -284,11 +296,27 @@ flags=()
 [ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flags=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
 # A worker's build folder is a clone, and Xcode warns about each file of the original's.
 shown() { grep -v 'Stale file' || true; }
-xcodebuild -project Piton.xcodeproj -scheme 'Piton iOS' -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet build ${flags[@]+"${flags[@]}"} 2>&1 | shown
+# Piton Screens too: only it compiles the prepared screens for iOS.
+for scheme in 'Piton iOS' 'Piton Screens iOS'; do
+  xcodebuild -project Piton.xcodeproj -scheme "$scheme" -configuration Debug \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode -quiet build ${flags[@]+"${flags[@]}"} 2>&1 | shown
+done
 xcodebuild -project Piton.xcodeproj -scheme 'Piton macOS' -configuration Debug \
   -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath .build/xcode -quiet build \
   CODE_SIGNING_ALLOWED=NO ${flags[@]+"${flags[@]}"} 2>&1 | shown
+"""
+
+[tasks."apps:screens"]
+description = "Build Piton Screens, the prepared screens as an iOS app for the Simulator, and print its path (docs/development.md)"
+dir = "apps"
+depends = ["apps:generate", "cli:build"]
+run = """
+set -euo pipefail
+flags=()
+[ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flags=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
+xcodebuild -project Piton.xcodeproj -scheme 'Piton Screens iOS' -configuration Debug \
+  -destination "generic/platform=iOS Simulator" -derivedDataPath .build/xcode -quiet build ${flags[@]+"${flags[@]}"} 2>&1 | { grep -v 'Stale file' || true; }
+echo "{{config_root}}/apps/.build/xcode/Build/Products/Debug-iphonesimulator/Piton Screens.app"
 """
 
 # The Swift package tests: unit tests (protocol fixtures and the like), and the integration tests (IntegrationTests),
@@ -332,6 +360,48 @@ export PITON_LOGS_DIR="$logs"
 flag=
 [ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flag=--disable-sandbox
 node ../scripts/bounded.mjs 30 -- swift test --filter "IntegrationTests${usage_filter:+.*$usage_filter}" $flag
+"""
+
+[tasks."apps:render"]
+description = "Draw the apps' screens from fixed data to PNGs, after clicks and keys, with nothing shown; without a screen, list them (docs/development.md)"
+dir = "apps"
+depends = ["cli:build"]
+usage = '''
+arg "[screens]" var=#true help="Screens by name; a group is `settings/`"
+flag "--layout <layout>" var=#true help="mac or phone (the Mac build at a phone's width); every one the screen has unless set"
+flag "--appearance <appearance>" var=#true help="light or dark; both unless set"
+flag "--size <size>" help="The window's size in points, as in 1000x700, instead of the screen's own"
+flag "--do <step>" var=#true help="A step done to the screen first, repeated for several: `click Send`, `click 120,40`, `double-click`, `right-click`, `hover`, `scroll 200`, `key command+k`, `type hello`, `wait 300`, `shot name`"
+flag "--elements" help="Also list what's on screen: each element's role, label, value, and place"
+flag "--out <dir>" help="Where the PNGs go, from the repository's root" default="apps/.build/renders"
+'''
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+flag=
+[ "$("{{config_root}}/cli/target/debug/piton" sandbox inside)" != true ] || flag=--disable-sandbox
+log=$(mktemp "${TMPDIR:-/tmp}/piton-render-build.XXXXXX")
+trap 'rm -f "$log"' EXIT
+swift build --product piton-render $flag >"$log" 2>&1 || { cat "$log" >&2; exit 1; }
+args=(--out "${usage_out?}")
+[ -z "${usage_size:-}" ] || args+=(--size "$usage_size")
+[ "${usage_elements:-false}" != true ] || args+=(--elements)
+# A repeated value arrives space-separated, each shell-quoted.
+add() {
+  [ -n "$2" ] || return 0
+  eval "values=($2)"
+  for value in "${values[@]}"; do
+    [ -z "$1" ] || args+=("$1")
+    args+=("$value")
+  done
+}
+add --layout "${usage_layout:-}"
+add --appearance "${usage_appearance:-}"
+add --do "${usage_do:-}"
+add "" "${usage_screens:-}"
+cd "{{config_root}}"
+# A step can hold the app (a system panel): it ends by itself.
+node scripts/bounded.mjs 30 --idle 1 -- apps/.build/debug/piton-render "${args[@]}"
 """
 
 [tasks."apps:bench"]
@@ -480,12 +550,12 @@ echo "uploaded build $build ($(git rev-parse --short HEAD)); TestFlight shows it
 description = "Format Swift sources (swift-format from the Xcode toolchain, config in .swift-format)"
 dir = "apps"
 # Piton's own sources: the vendored Mermaid renderer and ElkSwift keep their upstream style (only Mermaid's tests are ours).
-run = "swift format --in-place --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/Mermaid/Tests ios macos"
+run = "swift format --in-place --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/PitonRender packages/PitonScreens packages/Mermaid/Tests ios macos"
 
 [tasks."apps:lint"]
 description = "Check Swift formatting without changing files"
 dir = "apps"
-run = "swift format lint --strict --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/Mermaid/Tests ios macos"
+run = "swift format lint --strict --recursive --parallel Package.swift packages/PitonKit packages/PitonUI packages/PitonBench packages/PitonRender packages/PitonScreens packages/Mermaid/Tests ios macos"
 
 # Neovim plugin (nvim/): no user configuration or installed plugin dependencies in tests.
 
@@ -507,11 +577,11 @@ depends = ["cli:build", "apps:build"]
 
 [tasks.test]
 description = "Every test group this environment can run; lists the ones it skipped"
-# One after another: the e2e suites run real pi with timing-sensitive streaming, and flake when they share the CPU.
+# The aggregate builds once. scripts/tests.mjs keeps real-pi groups exclusive.
 depends = ["cli:build"]
 run = '''
-node scripts/tests.mjs run cli:test:unit cli:test:sockets cli:test:host apps:test:unit apps:test:e2e nvim:test \
-  pi:test:unit pi:test:sockets relay:test
+node scripts/tests.mjs run cli:test:unit cli:test:sockets cli:test:host apps:test:unit pi:test:unit \
+  pi:test:sockets nvim:test relay:test apps:test:e2e
 '''
 
 # The relay (relay/): hands the daemons' notifications to Apple, each with one app's key.

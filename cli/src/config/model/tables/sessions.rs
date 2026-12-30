@@ -100,7 +100,8 @@ pub struct SessionPermissions {
     /// new worker when it needs one. A repository's committed `"allow"` counts only once you trust it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_session: Option<PermissionMode>,
-    /// An agent deleting a worker (`delete_worker`). One with uncommitted or unpushed work asks you even when allowed.
+    /// An agent deleting a worker (`delete_worker`). One with uncommitted or unpushed work, or with sessions you flagged,
+    /// asks you even when allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delete_worker: Option<PermissionMode>,
 }
@@ -193,7 +194,8 @@ pub struct GateDefaults {
     /// Whether submitting (commit, push, pull request) waits for you: `true` (the default) or `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submit: Option<bool>,
-    /// Whether shipping (merge, Done, cleanup) waits for you: `true` (the default) or `false`.
+    /// Whether shipping (merge, Done, cleanup) waits for you: `true` (the default) or `false`. Completing an Epic or a
+    /// parent Task waits whatever this says, until you turn Ship off in its own chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ship: Option<bool>,
 }

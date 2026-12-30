@@ -35,6 +35,8 @@ pub enum PitonArea {
     SshWrapper,
     /// The addon pi consumes lift tokens with, readable (an allow).
     Native,
+    /// The browser for web pages and a running one's folder, in that browser's own sandbox only (an allow).
+    Browser,
     /// `agent.sock`, which a sandbox may connect to (an allow).
     AgentSocket,
     /// The daemon's control socket.
@@ -70,6 +72,7 @@ impl PitonArea {
             PitonArea::Logs => "Piton's logs",
             PitonArea::SshWrapper => "the ssh wrapper that tunnels SSH through the network gate",
             PitonArea::Native => "the addon pi widens its sandbox with, after the user approves",
+            PitonArea::Browser => "the browser for web pages, and its own folder",
             PitonArea::AgentSocket => "the agent socket (the channel to the daemon)",
             PitonArea::ControlSocket => "the daemon's control socket (clients only)",
             PitonArea::PiCredentials => {

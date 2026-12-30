@@ -42,10 +42,12 @@ impl Remedy {
                 | WorkerRefusal::InvalidConfiguration { .. }
                 | WorkerRefusal::IntegrationUnavailable { .. }
                 | WorkerRefusal::BadWorkersDir { .. }
+                | WorkerRefusal::NotCleared { .. }
                 | WorkerRefusal::UnknownDefault { .. } => Remedy::User,
                 WorkerRefusal::NotARepository { .. }
                 | WorkerRefusal::InvalidName { .. }
                 | WorkerRefusal::Exists { .. }
+                | WorkerRefusal::BeingDeleted { .. }
                 | WorkerRefusal::NotAWorker { .. }
                 | WorkerRefusal::Leftovers { .. }
                 | WorkerRefusal::HasChildren { .. }

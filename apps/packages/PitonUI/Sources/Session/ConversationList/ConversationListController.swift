@@ -21,6 +21,8 @@ final class ConversationListController: GlidingScroll {
     private var layouts: RowLayouts?
     /// The column: where the rows' content starts across the list, and how wide it is.
     private var column = ConversationColumn.unbounded
+    /// The matches its rows mark.
+    private var matches: RowMatches?
     /// The room the prompt box covers at the bottom, once it's measured: a new view's box is measured after the list may
     /// have its frame (iOS's return), and its first height isn't the box growing.
     private var boxRoom: CGFloat?
@@ -69,6 +71,10 @@ final class ConversationListController: GlidingScroll {
         session.use(style)
         layouts = RowLayouts(context: session.context, style: style)
         session.context.changed = { [weak self] id in self?.remeasure(id) }
+        session.context.refolding = { [weak self] message, anchor, change in
+            guard let self else { return change() }
+            refold(message, keeping: anchor, change)
+        }
         self.rows = rows
         reindex()
         let (position, action) = ConversationPosition.starting(start)
@@ -176,6 +182,133 @@ final class ConversationListController: GlidingScroll {
         noteHeights([row])
         reload([row])
         restore(kept)
+    }
+
+    // MARK: Folding
+
+    /// Opens or folds one of the user's messages (`change`), and keeps what `anchor` says where it is. Opening one at the
+    /// conversation's end stops following it: what the user opened stays, instead of its end taking its place.
+    private func refold(_ message: String, keeping anchor: FoldAnchor, _ change: @MainActor () -> Void) {
+        guard case .framed = framing, let before = shownFold(where: { $0.message == message }) else {
+            // Not on screen: what shows stays where it is.
+            let kept = keeping()
+            change()
+            measureAgain(message)
+            restore(kept)
+            return
+        }
+        glider.stop()
+        own { view.stopUserScroll() }
+        let top = view.visible.minY
+        let place = place()
+        let endShows = before.frame.maxY <= top + visibleHeight
+        change()
+        measureAgain(message)
+        measureNeighbors(of: before.row)
+        own { view.settle() }
+        guard let after = placedFolds(in: before.row).last(where: { $0.fold.id == before.fold.id })?.frame else {
+            return land()
+        }
+        // A message whose top is above the screen's, with its end past it, folds to its top.
+        let toTop = after.minY - style.space.xl
+        let withPlace = place.flatMap { place in
+            index[.entry(place.entry)].map { view.top(of: $0) + place.offset }
+        }
+        switch anchor {
+        case .above: scrollTo(withPlace ?? top)
+        case .below: scrollTo(after.maxY - (before.frame.maxY - top))
+        case .nearest:
+            if endShows {
+                scrollTo(after.maxY - (before.frame.maxY - top))
+            } else if before.frame.minY >= top {
+                scrollTo(withPlace ?? top)
+            } else {
+                scrollTo(toTop)
+            }
+        }
+        land()
+    }
+
+    /// The key's: opens the lowest message on screen that has something folded, its code included, or folds all of it when
+    /// nothing is. Nothing without such a message.
+    func toggleMessage() {
+        guard case .framed = framing, let shown = shownFold(where: { _ in true })?.fold else { return }
+        if shown.hidesSome {
+            session?.context.refold(shown.message, keeping: .above) { $0.openAll(codes: shown.codes.map(\.code)) }
+        } else {
+            session?.context.refold(shown.message, keeping: .nearest) { $0.foldAll() }
+        }
+    }
+
+    /// The lowest message on screen, above the prompt box, that folds and `matches`: its row, and its frame in the content.
+    private func shownFold(where matches: (PlacedFold) -> Bool) -> (row: Int, fold: PlacedFold, frame: CGRect)? {
+        let top = view.visible.minY
+        for row in visibleRows(margin: 0).reversed() where rows.indices.contains(row) {
+            let shown = placedFolds(in: row).last {
+                matches($0.fold) && $0.frame.maxY > top && $0.frame.minY < top + visibleHeight
+            }
+            if let shown { return (row, shown.fold, shown.frame) }
+        }
+        return nil
+    }
+
+    /// `row`'s messages that fold, with their frames in the content.
+    private func placedFolds(in row: Int) -> [(fold: PlacedFold, frame: CGRect)] {
+        guard let layouts, !rows[row].messages.isEmpty else { return [] }
+        let top = view.top(of: row)
+        return layouts.layout(rows[row], width: width).folds.map { ($0, $0.frame.offsetBy(dx: 0, dy: top)) }
+    }
+
+    /// Measures and draws again every row that shows `message`.
+    private func measureAgain(_ message: String) {
+        let changed = IndexSet(rows.indices.filter { rows[$0].messages.contains(message) })
+        guard !changed.isEmpty else { return }
+        for row in changed { session?.forgetHeight(of: rows[row].id) }
+        if case .framed = framing { for row in changed { _ = height(row) } }
+        noteHeights(changed)
+        reload(changed)
+    }
+
+    /// The rows a screen each way from `row`, measured before they come into view.
+    private func measureNeighbors(of row: Int) {
+        var missing = IndexSet()
+        for rows in [Array(rows.indices[..<row].reversed()), Array(rows.indices[(row + 1)...])] {
+            var room = view.visible.height
+            for row in rows where room > 0 {
+                if session?.height(of: self.rows[row], width: width) == nil { missing.insert(row) }
+                room -= height(row)
+            }
+        }
+        if !missing.isEmpty { noteHeights(missing) }
+    }
+
+    /// Marks `new` in the rows, and goes to its current match when it's asked for again (`visits`).
+    func mark(_ new: RowMatches?) {
+        guard new != matches else { return }
+        let old = matches
+        matches = new
+        let drawn = IndexSet(visibleRows(margin: view.visible.height).filter(view.isDrawn))
+        if !drawn.isEmpty { reload(drawn) }
+        if let new, new.visits != old?.visits { showCurrent(new) }
+    }
+
+    /// Scrolls to the current match: a third down the visible height, unless it shows already.
+    private func showCurrent(_ matches: RowMatches) {
+        guard let place = matches.current, let row = index[.entry(place.item)] else { return }
+        var offset: CGFloat = 0
+        if case .framed = framing {
+            if let hiding = layouts?.hiding(place.index, matches.matcher, in: rows[row], width: width) {
+                session?.context.refold(hiding.message, keeping: .above) { $0.open(code: hiding.code) }
+            }
+            let kept = keeping()
+            measure(around: row)
+            noteHeights([row])
+            restore(kept)
+            offset = layouts?.top(of: place.index, matches.matcher, in: rows[row], width: width) ?? 0
+            let shown = view.top(of: row) + offset - view.visible.minY
+            guard shown < style.space.xl || shown > visibleHeight - style.space.xl * 2 else { return }
+        }
+        handle(.move(.place(ReadingSpot(entry: place.item, offset: offset - visibleHeight / 3))))
     }
 
     /// The column moved or changed width, or the prompt box's room changed (nil: not measured yet).
@@ -359,6 +492,8 @@ final class ConversationListController: GlidingScroll {
             visibleHeightChanged()
             remeasureForWidth(target)
             restore(target)
+            // A match gone to before the frame: only now can what folds it be opened, and its line found.
+            if let matches, matches.visits > 0 { showCurrent(matches) }
             askIfNearTop()
         case .framed:
             // A new width measures the rows around the end or the place again before anything shows; a new height
@@ -411,7 +546,7 @@ final class ConversationListController: GlidingScroll {
         }
         return RowDrawing(
             row: item, parts: layout.parts, leading: column.leading + style.space.l, style: style,
-            context: layouts.context)
+            marks: matches?.marks(in: item, style: style), context: layouts.context)
     }
 
     // MARK: Heights
@@ -618,6 +753,8 @@ struct RowDrawing {
     let parts: [PlacedPart]
     let leading: CGFloat
     let style: RowStyle
+    /// What a search found in its texts.
+    let marks: MatchMarks?
     let context: RowContext
 }
 

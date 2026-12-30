@@ -23,10 +23,35 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 
 /// Every action's name starts with a context it runs in (`AppAction.context` stops on one that doesn't).
 @Test func everyActionNameStartsWithItsContext() {
-    for action in AppAction.allCases {
+    for action in AppAction.builtIn {
         let prefix = String(action.rawValue.prefix { $0 != "." })
         #expect(KeymapContext(rawValue: prefix) != nil, "\(action.rawValue)")
+        #expect(AppAction(rawValue: action.rawValue) == action)
     }
+}
+
+/// Each kind of flag has an action named by its key, listed after Flag Session; a kind
+/// that's gone is listed while it still has a shortcut, which runs all the same.
+@Test func aKindOfFlagHasItsOwnAction() throws {
+    let monitoring = SessionFlagKind(key: "monitoring", name: "Monitoring", color: .blue)
+    let onHold = SessionFlagKind(key: "on_hold", name: "On Hold", color: .yellow)
+    let action = try #require(AppAction(rawValue: "app.flag_session_as.on_hold"))
+    #expect(action == .flagSessionAs("on_hold") && action.rawValue == "app.flag_session_as.on_hold")
+    #expect(AppAction(rawValue: "app.flag_session_as.") == nil)
+    #expect(action.title([monitoring, onHold]) == "Flag as On Hold…")
+    #expect(action.title([monitoring]) == "Flag as on_hold…", "it's gone")
+    let listed = { (flags: [SessionFlagKind], bound: [String]) in
+        AppAction.all(flags: flags, bound: bound).filter { !AppAction.builtIn.contains($0) }
+    }
+    #expect(listed([], []).isEmpty)
+    #expect(
+        listed([monitoring, onHold], ["on_hold", "old"]).map(\.rawValue).map { $0.split(separator: ".").last } == [
+            "monitoring", "on_hold", "old",
+        ])
+    let keymap = Keymap(file: [wire([("command+1", .action("app.flag_session_as.on_hold"))])], device: .mac)
+    #expect(keymap.resolve(try seq("command+1"), on: window) == .action(action))
+    #expect(keymap.boundFlags == ["on_hold"] && keymap.unknown.isEmpty)
+    #expect(KeymapShortcuts(keymap).shortcuts(for: action).map(\.state) == [.added])
 }
 
 /// The names `[keyboard]` takes are the daemon's (fixture written by `fixtures` in cli/src/session/view.rs).
@@ -52,7 +77,7 @@ private let conversation: [KeymapContext] = [.app, .conversation]
             ($0.rawValue, $0.rowKinds.map(\.rawValue))
         })
     #expect(names.rowKinds == kinds)
-    #expect(names.actions == AppAction.allCases.map(\.rawValue))
+    #expect(names.actions == AppAction.builtIn.map(\.rawValue))
     #expect(names.modifiers == Modifier.allCases.map(\.rawValue))
     #expect(names.keys == Key.allCases.map(\.rawValue))
 }
@@ -167,22 +192,13 @@ private let conversation: [KeymapContext] = [.app, .conversation]
 }
 
 /// Every default runs in its context, isn't the system's or a plain key where text is typed, and clashes with nothing,
-/// on every device; only Open Gates' ⇧⌘G and Files' ⌘E take a standard command's key over (Find Previous and Use
-/// Selection for Find: Piton has no Find). Every action is bound by default but Refresh Credentials, which clears secrets and restarts sessions and has
+/// on every device; none takes a standard command's key over. Every action is bound by default but Refresh Credentials, which clears secrets and restarts sessions and has
 /// no key unless the user binds one.
 @Test func theDefaultsAreValid() throws {
-    let takenOver: Set<KeySequence> = [try seq("shift+command+g"), try seq("command+e")]
     for device in ClientDevice.allCases {
         let keymap = Keymap(file: [], device: device)
         for path in KeymapContext.allCases.map(\.path) {
-            let unclean = keymap.resolved(on: path).filter { entry in
-                entry.issues.contains { issue in
-                    switch issue {
-                    case .takesStandard: !takenOver.contains(entry.binding.sequence)
-                    case .outsideContext, .systemKey, .fieldKey, .prefixClash: true
-                    }
-                }
-            }
+            let unclean = keymap.resolved(on: path).filter { !$0.issues.isEmpty }
             #expect(unclean.isEmpty, "\(device) \(path): \(unclean.map { "\($0.binding) \($0.issues)" })")
         }
     }
@@ -195,17 +211,20 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     // row's actions past its first four places (favorites, copying, links, the tracker step's menu) have no key. A
     // chat's Clear Context and memory editor are in its menu and the palette. The model control's direct lists are
     // reached through its overview (⇧⌘M). Workstream Chat has no key: the Assistant binds one when asked.
-    // Mark as Unread is in a card's menu and swipe. Restart Session and Compact Context are in the session's menu.
+    // Clear Flag is the × over the prompt box, and in the flag's panel. Mark as Unread is in a card's menu and swipe. Restart Session and Compact Context are in the session's menu.
+    // Skipping a pick is a button beside it, and an answer on the question's card. Clear Sidebar Filter is Clear under the
+    // filter's field, and Esc in it.
     #expect(
         bound
-            == Set(AppAction.allCases).subtracting([
+            == Set(AppAction.builtIn).subtracting([
                 .refreshCredentials, .clearContext, .editChatMemory, .copyDiagram, .copyFile, .copyChanges,
                 .toggleFavorite,
-                .openWorkstreamChat, .markSessionUnread, .restartSession, .compactContext,
+                .openWorkstreamChat, .markSessionUnread, .clearSessionFlag, .restartSession, .compactContext,
                 .changeModel, .changeThinking,
                 .copyAbsolutePath, .copyHomeRelativePath,
                 .copyFolderName,
                 .openItemPage, .copyItemLink, .openItemBoardPage, .copyItemBoardLink, .openTrackerPromptInNewWorker,
+                .reviewPanel(.skipPick), .clearSidebarFilter,
             ]))
 }
 
@@ -512,9 +531,9 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         others(keymap.check(try seq("command+p"), for: .startSession, in: .app, on: ClientDevice.allCases))
             == [.openCommandPalette])
-    // ⌘F is a standard command's on the Mac only: a binding may take it over there too. No chord is the system's on
+    // ⌘M is a standard command's on the Mac only: a binding may take it over there too. No chord is the system's on
     // the Mac (a key that reaches the recorder is free); ⌘Space and ⌃↓ are still the system's on iPhone and iPad.
-    #expect(keymap.check(try seq("command+f"), for: .startSession, in: .app, on: ClientDevice.allCases) == .ok)
+    #expect(keymap.check(try seq("command+m"), for: .startSession, in: .app, on: ClientDevice.allCases) == .ok)
     #expect(
         keymap.check(try seq("command+space"), for: .startSession, in: .app, on: [.mac]) == .ok)
     #expect(keymap.check(try seq("control+down"), for: .startSession, in: .app, on: [.mac]) == .ok)
@@ -568,17 +587,75 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(!stack.closeTop())
 }
 
-/// Inside the floating chat, ⌘T switches its chat instead of the window's session, and ⇧⌘↩ opens it in the window;
-/// ⇧⌘P opens the project's chat from anywhere.
-@Test func theFloatingChatsKeys() throws {
+/// ⌃↩ opens in the window what the floating panel shows, from its prompt box too, where ⇧⌘↩ expands the box and ⇧↩ breaks the line;
+/// beside the conversation it gives the Review Panel the window. ⌘T is the same session picker as the window's, whose rows ↩ shows
+/// and ⌘↩ opens in the panel. ⇧⌘P opens the project's chat from anywhere.
+@Test func theFloatingPanelsKeys() throws {
     for device in ClientDevice.allCases {
         let keymap = Keymap(file: [], device: device)
-        let floating: [KeymapContext] = [.app, .floatingChat, .conversation, .prompt]
-        #expect(keymap.resolve(try seq("command+t"), on: floating) == .action(.switchFloatingChat))
+        let floating: [KeymapContext] = [.app, .floatingPanel, .conversation, .prompt]
+        #expect(keymap.resolve(try seq("command+t"), on: floating) == .action(.switchSession))
         #expect(keymap.resolve(try seq("command+t"), on: window) == .action(.switchSession))
-        #expect(keymap.resolve(try seq("shift+command+return"), on: floating) == .action(.openFloatingChatInWindow))
+        #expect(keymap.resolve(try seq("shift+command+return"), on: floating) == .action(.toggleFullWindowPrompt))
+        #expect(keymap.resolve(try seq("shift+return"), on: floating) == .action(.insertNewline))
+        #expect(keymap.resolve(try seq("shift+command+return"), on: floating.dropLast()) == .unbound)
+        for path in [floating, floating.dropLast(), [.app, .floatingPanel, .conversation, .question, .questionRows]] {
+            #expect(keymap.resolve(try seq("control+return"), on: path) == .action(.openFloatingInWindow))
+        }
+        #expect(keymap.resolve(try seq("control+return"), on: KeymapContext.prompt.path) == .unbound)
+        switch device {
+        case .mac, .ipad:
+            for path in [[.app, .reviewPanel, .conversation, .prompt], KeymapContext.focusedReviewPanel.path] {
+                #expect(
+                    keymap.resolve(try seq("control+return"), on: path) == .action(.reviewPanel(.toggleFullWindow)))
+                #expect(
+                    keymap.resolve(try seq("control+command+return"), on: path) == .action(.reviewPanel(.toggleFocus)))
+            }
+        case .iphone: break
+        }
+        let rows = KeymapContext.sessionPicker.path
+        #expect(keymap.resolve(try seq("return"), on: rows) == .action(.showSession))
+        #expect(keymap.resolve(try seq("command+return"), on: rows) == .action(.openFloating))
         #expect(keymap.resolve(try seq("shift+command+p"), on: window) == .action(.openProjectChat))
     }
+}
+
+/// Find in the conversation, and in every session; ↩ and ⇧↩ in the bar go up and down. In the prompt box ⇧⌘G stays the
+/// gates', but while matches are marked.
+@Test func theSearchKeys() throws {
+    let bar: [KeymapContext] = KeymapContext.findBar.path
+    for device in ClientDevice.allCases {
+        let keymap = Keymap(file: [], device: device)
+        for path in [window, bar, KeymapContext.prompt.path] {
+            #expect(keymap.resolve(try seq("command+f"), on: path) == .action(.findInSession))
+            #expect(keymap.resolve(try seq("shift+command+f"), on: path) == .action(.searchSessions))
+            #expect(keymap.resolve(try seq("command+g"), on: path) == .action(.findNext))
+        }
+        #expect(keymap.resolve(try seq("shift+command+g"), on: bar) == .action(.findPrevious))
+        #expect(keymap.resolve(try seq("shift+command+g"), on: KeymapContext.prompt.path) == .action(.openGates))
+        #expect(keymap.resolve(try seq("return"), on: bar) == .action(.findPrevious))
+        #expect(keymap.resolve(try seq("shift+return"), on: bar) == .action(.findNext))
+        #expect(keymap.resolve(try seq("escape"), on: bar) == .action(.closeFind))
+        let marked = KeymapContext.prompt.path + [.find]
+        #expect(keymap.resolve(try seq("shift+command+g"), on: marked) == .action(.findPrevious))
+        #expect(keymap.resolve(try seq("escape"), on: marked) == .action(.closeFind))
+        #expect(keymap.resolve(try seq("escape"), on: window + [.find]) == .action(.closeFind))
+        #expect(keymap.resolve(try seq("return"), on: marked) == .action(.sendOrSteer), "only the bar's field's")
+    }
+}
+
+/// The search view's results scroll by the sidebar's keys, the user's own too, unless the view has others.
+@Test func theResultsScrollByTheSidebarsKeys() throws {
+    let view: [KeymapContext] = [.app, .search, .conversation]
+    let defaults = Keymap(file: [], device: .mac)
+    #expect(defaults.resolve(try seq("control+option+command+down"), on: view) == .action(.scrollSidebarDown))
+    let moved = wire([("option+shift+down", .action("app.scroll_sidebar_down"))])
+    let keymap = Keymap(file: [moved], device: .mac)
+    #expect(keymap.resolve(try seq("option+shift+down"), on: view) == .action(.scrollSidebarDown))
+    let own = Keymap(
+        file: [moved, wire(["search"], [("option+j", .action("app.scroll_sidebar_down"))])], device: .mac)
+    #expect(own.resolve(try seq("option+j"), on: view) == .action(.scrollSidebarDown))
+    #expect(own.resolve(try seq("option+j"), on: window) == .unbound)
 }
 
 /// The four new-session triggers: ⌘ an empty prompt, ⌃ the tracker, ⇧ in the project on screen.
@@ -597,17 +674,20 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     #expect(
         AppAction.available(on: window, device: .mac) == [
             .startSession, .startSessionFromTracker, .startSessionInCurrentProject,
-            .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .stopSession,
+            .startSessionFromTrackerInCurrentProject, .renameSession, .markSessionUnread, .flagSession,
+            .clearSessionFlag, .stopSession,
             .restartSession, .compactContext, .clearContext, .editChatMemory,
             .openFloatingChat, .openAssistant, .openProjectChat, .openWorkstreamChat, .refreshCredentials,
-            .openFiles, .openChanges, .openCommandPalette, .switchSession, .showSessionActions, .selectNextSession,
+            .openFiles, .openChanges, .toggleReviewPanel, .openCommandPalette, .switchSession, .searchSessions,
+            .filterSidebar, .clearSidebarFilter, .findInSession, .findNext,
+            .findPrevious, .showSessionActions, .selectNextSession,
             .selectPreviousSession,
             .scrollSidebarUp,
-            .scrollSidebarDown,
+            .scrollSidebarDown, .focus(.left), .focus(.right), .focus(.up), .focus(.down),
         ])
     #expect(
-        AppAction.available(on: [.app, .floatingChat], device: .mac).filter { $0.context == .floatingChat } == [
-            .switchFloatingChat, .openFloatingChatInWindow,
+        AppAction.available(on: [.app, .floatingPanel], device: .mac).filter { $0.context == .floatingPanel } == [
+            .openFloatingInWindow
         ])
     #expect(AppAction.available(on: [.app, .conversation, .prompt], device: .mac).contains(.changeModel))
     #expect(!AppAction.available(on: list, device: .mac).contains(.changeModel))
@@ -741,11 +821,46 @@ private let conversation: [KeymapContext] = [.app, .conversation]
     // Another action on ↑ in the box would take the caret's key: refused.
     #expect(keymap.check(try seq("up"), for: .changeModel, in: .prompt, on: ClientDevice.allCases) == .fieldKey(.moves))
     #expect(
-        AppAction.allCases.filter(\.passesThroughWhenUnavailable) == [
-            .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab, .editLastQueued,
+        AppAction.builtIn.filter(\.passesThroughWhenUnavailable) == [
+            .closeFind, .focus(.left), .focus(.right), .focus(.up), .focus(.down),
+            .selectParentFolder, .openFolder, .closeFolder, .selectNextTab, .selectPreviousTab,
+            .editLastQueued,
             .cancelEdit, .answerQuestion, .selectNextQuestionRow, .selectPreviousQuestionRow, .goBackInQuestion,
-            .scrollQuestionUp, .scrollQuestionDown,
+            .scrollQuestionUp, .scrollQuestionDown, .reviewPanel(.close),
         ])
+}
+
+/// ⌘. quotes the conversation's selected text, wherever the keys are in it.
+@Test(arguments: ClientDevice.allCases) func commandPeriodQuotes(device: ClientDevice) throws {
+    let keymap = Keymap(file: [], device: device)
+    for path: [KeymapContext] in [
+        [.app, .conversation], [.app, .conversation, .prompt], [.app, .floatingPanel, .conversation],
+        [.app, .search, .conversation], [.app, .conversation, .question],
+    ] {
+        #expect(keymap.resolve(try seq("command+period"), on: path) == .action(.quoteSelection), "\(path)")
+    }
+    #expect(keymap.resolve(try seq("command+period"), on: [.app]) == .unbound)
+}
+
+/// ⌃C stops the agent from the conversation and its box; a question with the keys has it for its own no. It can be rebound.
+@Test(arguments: ClientDevice.allCases) func controlCStopsTheAgent(device: ClientDevice) throws {
+    let keymap = Keymap(file: [], device: device)
+    let prompt: [KeymapContext] = [.app, .conversation, .prompt]
+    for path in [[.app, .conversation], prompt, [.app, .floatingPanel, .conversation, .prompt]] {
+        #expect(keymap.resolve(try seq("control+c"), on: path) == .action(.stopAgent), "\(path)")
+    }
+    for path in [KeymapContext.question.path, KeymapContext.questionRows.path] {
+        #expect(keymap.resolve(try seq("control+c"), on: path) == .action(.refuseQuestion), "\(path)")
+    }
+    let rebound = Keymap(
+        file: [
+            KeymapBlockWire(
+                context: ["conversation"], device: nil,
+                bindings: [("command+shift+period", .action("conversation.stop_agent"))])
+        ], device: device)
+    #expect(rebound.resolve(try seq("command+shift+period"), on: prompt) == .action(.stopAgent))
+    #expect(rebound.resolve(try seq("control+c"), on: prompt) == .unbound)
+    #expect(AppAction.builtIn.filter { !$0.runsWhileHeld } == [.stopAgent])
 }
 
 /// Esc in the prompt box cancels editing a queued message, by default; when no message is open, it goes on to the box.

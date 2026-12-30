@@ -2,7 +2,7 @@
  * Where a session's turns and context went, by workflow lifecycle stage. A turn belongs to the stage set by the last
  * workflow call before it, or in it; turns before the first such call are `pre`.
  */
-import { eventsOf, type Event } from "./events.js"
+import { eventsOf, isStageChange, type Event } from "./events.js"
 import { toolCalls, type Session } from "./session.js"
 
 export const STAGES = ["pre", "start", "resume", "plan", "implement", "review", "submit", "ship"] as const
@@ -69,9 +69,12 @@ export function stageOf(event: Event): Stage | undefined {
         case "prepare_github_phase_mutation":
         case "prepare_linear_phase_mutation":
         case "set_activity":
+        case "set_stage":
             switch (event.phase) {
                 case "planning":
                     return "plan"
+                case "implementing":
+                // Older sessions' names, and their Phase for the final review.
                 case "execution":
                     return "implement"
                 case "selfReview":
@@ -126,22 +129,17 @@ function boardSetupEnd(events: Event[]): number | undefined {
     const planning =
         stepStart >= 0
             ? stepStart
-            : events.findIndex((event, i) => i > start && isPhaseChange(event) && event.phase === "planning")
+            : events.findIndex((event, i) => i > start && isStageChange(event) && event.phase === "planning")
     if (planning < 0) return undefined
-    // Another stage's work (a plan review, Execution) ends the start even without a blocker check.
+    // Another stage's work (a plan review, the implementation) ends the start even without a blocker check.
     const after = events.slice(planning + 1)
     const otherStage = after.findIndex((event) => {
         const stage = stageOf(event)
-        return stage !== undefined && stage !== "start" && !(isPhaseChange(event) && stage === "plan")
+        return stage !== undefined && stage !== "start" && !(isStageChange(event) && stage === "plan")
     })
     const window = otherStage < 0 ? after : after.slice(0, otherStage)
     const blockers = window.find((event) => event.name === "read_blockers")
     return Math.max(events[planning].turn, blockers?.turn ?? -1)
-}
-
-/** A Phase change: a Phase mutation, or the `set_activity` step that writes one. */
-function isPhaseChange(event: Event): boolean {
-    return /phase_mutation$/.test(event.name) || event.name === "set_activity"
 }
 
 const GUIDANCE = /workflows\/(skills|references)\/(.+\.md)/

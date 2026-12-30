@@ -4,7 +4,10 @@
 
 use std::{path::Path, time::Duration};
 
-use super::providers::{self, Found, Key, LookupError};
+use super::{
+    lookup,
+    providers::{self, Found, Key, LookupError},
+};
 use crate::launch::{self, SessionRuntime, oneoff};
 
 /// What a title run needs from the daemon.
@@ -18,7 +21,8 @@ pub struct Context<'a> {
 }
 
 /// The title for `prompt` in `workspace`'s launch in `runtime`, with its selected title model, within [`TIMEOUT`]
-/// (preparing the launch, looking up the provider, and pi's answer together). `trust` reads the user's decision for
+/// (preparing the launch, looking up the provider, and pi's answer together) and what the lookup and pi may wait for fnox
+/// to read secrets. `trust` reads the user's decision for
 /// the workspace's repository: the run gets the grants and project trust a session there would.
 pub async fn for_workspace(
     context: &Context<'_>,
@@ -29,9 +33,10 @@ pub async fn for_workspace(
     pattern: Option<&str>,
 ) -> Result<Title, TitleError> {
     // One deadline for the whole title; the children of a run that's dropped are killed with it.
-    tokio::time::timeout(TIMEOUT, within(context, workspace, runtime, trust, prompt, pattern))
+    let limit = TIMEOUT + context.integrations.fnox_waits(2);
+    tokio::time::timeout(limit, within(context, workspace, runtime, trust, prompt, pattern))
         .await
-        .unwrap_or(Err(TitleError::TimedOut { after: TIMEOUT }))
+        .unwrap_or(Err(TitleError::TimedOut { after: limit }))
 }
 
 /// Reads the user's trust decision for a workspace's repository.
@@ -69,13 +74,6 @@ async fn within(
     let pi = &config.pi.command;
     let pi_program = pi.first().map(String::as_str).unwrap_or("pi");
     let project_trusted = state.pi_trusts();
-    let key = Key {
-        package: providers::package(pi_program, run.env())?,
-        checkout: workspace.checkout.clone(),
-        runtime,
-        project_trusted,
-        pattern,
-    };
     let agent_dir = launch::sandbox::agent_dir(
         run.env()
             .get("PI_CODING_AGENT_DIR")
@@ -84,14 +82,24 @@ async fn within(
         &config.paths.home,
         &workspace.path,
     );
-    let watched = providers::watched(&agent_dir, &workspace.checkout);
-    let found = match context.providers.get(&key, &watched) {
+    let key = Key {
+        package: lookup::package(pi_program, run.env()).map_err(LookupError::from)?,
+        checkout: workspace.checkout.clone(),
+        agent_dir: agent_dir.clone(),
+        runtime,
+        project_trusted,
+        pattern,
+    };
+    let found = match context.providers.get(&key) {
         Some(found) => found,
         None => {
             let started = std::time::Instant::now();
             let found = providers::lookup(&run, context.tokens, pi_program, &key).await;
             crate::debug!("title: provider lookup in {}ms", started.elapsed().as_millis());
-            context.providers.put(key, &watched, &found);
+            if providers::kept(&found) {
+                let watched = providers::watched(&agent_dir, &workspace.checkout);
+                context.providers.put(key, watched, &found);
+            }
             found
         }
     }?;

@@ -25,11 +25,38 @@
                 return window
             }
 
+            /// Give SwiftUI successive layout passes to install deferred views and move the caret. Require a
+            /// stable responder and geometry across frames, not just the first layout with no work pending.
             func settle() async {
-                for _ in 0..<8 {
-                    contentView?.layoutSubtreeIfNeeded()
-                    try? await Task.sleep(for: .milliseconds(20))
-                }
+                // Other suites can occupy the main actor for seconds at startup. Count actual layout
+                // opportunities even when the first suspension alone outlasts the deadline.
+                let deadline = ContinuousClock.now + .seconds(2)
+                var passes = 0
+                var stable = 0
+                var previous = layout()
+                repeat {
+                    try? await Task.sleep(for: .milliseconds(12))
+                    passes += 1
+                    let current = layout()
+                    stable = previous == current && contentView?.needsLayout == false ? stable + 1 : 0
+                    if stable == 3 { return }
+                    previous = current
+                } while passes < 8 || ContinuousClock.now < deadline
+                Issue.record("The window didn't settle")
+            }
+
+            private struct Layout: Equatable {
+                let responder: ObjectIdentifier?
+                let selection: NSRange?
+                let frames: [CGRect]
+            }
+
+            private func layout() -> Layout {
+                contentView?.layoutSubtreeIfNeeded()
+                return Layout(
+                    responder: firstResponder.map(ObjectIdentifier.init),
+                    selection: (firstResponder as? NSTextView)?.selectedRange(),
+                    frames: [contentView?.bounds ?? .zero] + fields.map { $0.convert($0.bounds, to: nil) })
             }
 
             /// The editable fields, from the leading edge.
@@ -102,6 +129,26 @@
             /// Whether there's a view named `label`.
             func has(_ label: String) async -> Bool { await !elements(label).isEmpty }
 
+            /// Where the button named `label` is on the screen; nil when there's none.
+            func frame(of label: String) async -> CGRect? {
+                await elements(label).first { $0.accessibilityRole?() == .button }?.accessibilityFrame?()
+            }
+
+            /// Whether `text` is in a view's label or value.
+            func shows(_ text: String) async -> Bool {
+                _ = await elements(text)
+                func shows(_ element: AnyObject) -> Bool {
+                    // A plain text says itself as its value, which SwiftUI's elements answer by name only.
+                    let value = (element as? NSObject)?.value(forKey: "accessibilityValue") as? String
+                    if [element.accessibilityLabel?(), value].contains(where: { $0?.contains(text) == true }) {
+                        return true
+                    }
+                    let children = (element.accessibilityChildren?() ?? nil) ?? []
+                    return children.contains { shows($0 as AnyObject) }
+                }
+                return contentView.map(shows) ?? false
+            }
+
             /// The views named `label`, from the top.
             private func elements(_ label: String) async -> [AnyObject] {
                 // SwiftUI describes its views only once an assistive app asks.
@@ -110,7 +157,14 @@
                 NSApplication.shared.perform(
                     NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber,
                     with: "AXEnhancedUserInterface")
-                await settle()
+                // A missing label is also an assertion: give a late element the whole observation window.
+                let deadline = ContinuousClock.now + .milliseconds(180)
+                repeat {
+                    contentView?.layoutSubtreeIfNeeded()
+                    let matches = find(label)
+                    if !matches.isEmpty { return matches }
+                    try? await Task.sleep(for: .milliseconds(10))
+                } while ContinuousClock.now < deadline
                 return find(label)
             }
 

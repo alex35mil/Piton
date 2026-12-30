@@ -47,20 +47,47 @@ struct RowBuilder {
                 embeds: context.embeds(row, style: style)))
     }
 
+    /// The text of a message of the user's, sent, pending, or queued, which folds when it's long. `last`: nothing follows it
+    /// in its card, so its control takes clicks over the card's padding below it.
+    func userText(
+        _ id: String, _ message: String, _ document: MarkdownDocument, tone: MarkdownStyle.Tone, row: RowID, last: Bool
+    ) -> RowNode {
+        let fold = context.folds[message]
+        let text = MarkdownText(
+            document: document, style: tone == .primary ? style.markdown : style.pendingMarkdown,
+            embeds: context.embeds(row, style: style, folding: context.codeFolding(in: message)))
+        return .message(
+            id, text,
+            MessageFolding(
+                message: message, fold: fold, codes: document.longCode, reachBelow: last ? style.space.m : 0
+            ) { [context] in
+                context.refold(message, keeping: fold.isOpen ? .below : .above) { $0.toggle() }
+            })
+    }
+
     func time(_ stamp: Int64?) -> LineItem? {
         stamp.map { .label(style.line(MessageTime.header($0, now: .now), font: style.label, color: style.dim)) }
     }
 
+    /// Where a message of the user's sits, sent, pending, or queued: a little narrower than the column, against its
+    /// trailing edge.
+    func userSide(_ card: RowNode) -> RowNode {
+        .trailing(card, share: 0.85)
+    }
+
     /// The card a user's message is: sent, or pending (dimmed, its status in the header, its menu).
     func userCard(
-        header: [LineItem], markdown: MarkdownDocument?, tone: MarkdownStyle.Tone, refusal: String?,
+        header: [LineItem], message: String, markdown: MarkdownDocument?, tone: MarkdownStyle.Tone, refusal: String?,
         images: [ImageSource], row: RowID, accent: PlatformColor, fill: CGFloat,
         menu: (@MainActor () -> [MenuEntry])?, key: String = "user"
     ) -> RowNode {
         let content = RowNode.column(
             [
                 .line("\(key).header", header),
-                markdown.map { .text("\(key).text", text($0, tone: tone, row: row)) },
+                markdown.map {
+                    userText(
+                        "\(key).text", message, $0, tone: tone, row: row, last: refusal == nil && images.isEmpty)
+                },
                 refusal.map {
                     .text(
                         "\(key).refusal",
@@ -71,16 +98,15 @@ struct RowBuilder {
                 images.isEmpty ? nil : .images("\(key).images", images),
             ], spacing: 6)
         let look = CardLook(
-            fill: accent.withAlphaComponent(fill), border: accent.withAlphaComponent(0.45), marker: accent,
-            menu: menu, hover: true)
-        return .card(key, look, padding: style.space.m, content)
+            fill: accent.withAlphaComponent(fill), marker: accent, menu: menu, hover: true)
+        return userSide(.card(key, look, padding: style.space.m, content))
     }
 
     /// A message in the conversation as a row (`PitonBanner` `.row`).
     func banner(_ message: String, role: Role, id: String) -> RowNode {
         let color = style.color(role)
         let icon = BannerMeasure.icon(style)
-        var look = CardLook(fill: style.tint(role), border: color.withAlphaComponent(0.25), marker: nil)
+        var look = CardLook(fill: style.tint(role))
         look.squareLeading = true
         return .card(
             id, look, padding: 0,

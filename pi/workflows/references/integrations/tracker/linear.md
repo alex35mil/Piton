@@ -10,7 +10,7 @@ An Epic is a Linear Project; a Task is an issue. Read configuration through the 
 | standalone Task | issue | no Project | static format, or the issue's exact `gitBranchName` for `tracker` |
 
 - With a configured `kind` group, Tasks carry a `kind` issue label. Epics carry none: a Project is always an Epic.
-- Phase is a label from the configured single-select group: Project labels for Epics, issue labels for Tasks. `set_activity` asks for the label facts it needs ([Phase](../../phase.md#fresh-native-facts)).
+- **Label facts** a step asks for are `{ catalog, applied }`, both required even when empty: the applied label IDs, and the Project labels (Epic) or issue labels (Task) with complete pagination. Each catalog entry has `id`, `name`, and `isGroup`, plus `team`, `parentId`, `groupType`, and `retiredAt` when present.
 - Native Priority is fixed: `Urgent=1`, `High=2`, `Medium=3`, `Low=4`, `not set=0`.
 - An issue's `id` is its display identifier and `uuid` its identity.
 - A Task issue can't become a Project. Turning Task work into an Epic creates a Project and cancels the issue ([Epic conversion](../../deliverable/epic-conversion.md)).
@@ -20,7 +20,7 @@ An Epic is a Linear Project; a Task is an issue. Read configuration through the 
 After [intake](../../intake.md) and preflight, one registered `save_project` (Epic) or `save_issue` (Task), with no search first:
 
 - the intake title and Request, the configured team, native In Progress, and Priority;
-- the Planning label from the Phase group when configured, and the labels preflight returned;
+- the labels preflight returned;
 - `me` as the issue assignee, or as the Project lead for an Epic.
 
 An Epic reads the new Project with `get_project` and calls `start_epic` with it as `reads.item` and the create call as `reads.created`; a Linear Epic's name depends on its creation date, so initialization catches its rare name collision. A Task reads the new issue with `get_issue` and calls `start_task` with it as `reads.issue` and the create call as `reads.created`. The create already set the board, so the start returns only the blocker check. When its outcome is uncertain, read [recovery](../recovery.md#uncertain-tracker-creation).

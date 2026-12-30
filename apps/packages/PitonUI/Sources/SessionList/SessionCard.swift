@@ -1,9 +1,12 @@
 import PitonKit
 import SwiftUI
 
-/// A session in the session list, as a tile: in its normal form where it runs and its state, its title, then its item,
+/// A session in the session list, as a tile: in its normal form where it runs and its state (its work's stage, with the
+/// dot and color saying whether the agent runs), its title, then its item,
 /// runtime, and clients, with the draft mark and last activity on the right, and a bell on its corner while it's unread; in its compact form one line
-/// (`[workspace.session_list] cards`). Where it runs is an uppercase label, like its state across from it. A thread is always
+/// (`[workspace.session_list] cards`). A flag's badge and note take the clients' place in the normal form, so the card
+/// isn't taller; in the compact form the badge ends the title's line, with the note under it; a thread has both on a line
+/// under its own (`FlagLine`). Where it runs is an uppercase label, like its state across from it. A thread is always
 /// one line, as the chat's row it sits under: its title, then the draft and host marks, its status dot, and when it
 /// last moved. Selection is the tile's leading accent bar, nothing else.
 struct SessionCard: View {
@@ -12,6 +15,7 @@ struct SessionCard: View {
     let cards: SessionCards
     @Environment(\.theme) private var theme
     @Environment(\.typography) private var typography
+    @Environment(\.statusLabels) private var labels
 
     /// How it's drawn: a thread as a chat's row, any other session by the device's card setting.
     private enum Form {
@@ -27,11 +31,13 @@ struct SessionCard: View {
     }
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: theme.space.xs + 2) {
             switch form {
             case .normal: normal
             case .compact: compact
-            case .thread: thread
+            case .thread:
+                thread
+                if let flag = session.flag { FlagLine(flag: flag) }
             }
         }
         .padding(.vertical, padding.vertical)
@@ -42,50 +48,43 @@ struct SessionCard: View {
     }
 
     private var normal: some View {
-        VStack(alignment: .leading, spacing: theme.space.xs + 2) {
-            HStack(spacing: theme.space.s) {
-                SectionLabel(session.checkout.label, color: theme.secondary)
-                    .truncationMode(.middle)
-                    .layoutPriority(1)
-                Spacer(minLength: theme.space.s)
-                StatusDot(state: session.state)
-                SectionLabel(session.state.label, color: theme.state(session.state))
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            Text(session.displayTitle)
-                .font(typography.content(.sessionCardTitle))
-                .foregroundStyle(session.isStopped ? theme.secondary : theme.text)
-                .lineLimit(1)
-            HStack(spacing: theme.space.s + 2) {
-                if let reference = session.item?.reference {
-                    Text(reference)
-                }
-                RuntimeMark(runtime: session.runtime)
-                if let clients = session.live?.clients, clients > 0 {
-                    ClientsMark(count: clients)
-                }
-                Spacer(minLength: theme.space.s)
-                if session.draft != nil { DraftMark() }
-                if let at = session.messageAt { LastMessage(at: at) }
-            }
-            .foregroundStyle(theme.dim)
-            .marksKeepLineHeight()
-            // After the wrapper, so its hidden line is caption-size too.
-            .font(typography.data(.caption))
+        CardLines(
+            word: labels.word(session), state: session.state, title: session.displayTitle,
+            reference: session.item?.reference, flag: session.flag, at: session.messageAt
+        ) {
+            SectionLabel(session.checkout.label, color: theme.secondary)
+                .truncationMode(.middle)
+        } marks: {
+            RuntimeMark(runtime: session.runtime)
+            if session.flag == nil, let clients = session.live?.clients, clients > 0 { ClientsMark(count: clients) }
+        } trailing: {
+            if session.draft != nil { DraftMark() }
         }
     }
 
-    private var compact: some View {
+    @ViewBuilder private var compact: some View {
         HStack(spacing: theme.space.s) {
             StatusDot(state: session.state)
             Text(session.displayTitle)
                 .font(typography.content(.sessionCardTitle))
                 .foregroundStyle(session.isStopped ? theme.secondary : theme.text)
                 .lineLimit(1)
+                .frame(
+                    minWidth: session.flag == nil ? nil : typography.points(.sessionCardTitle) * 4, alignment: .leading)
             Spacer(minLength: 0)
             if session.draft != nil { DraftMark().font(typography.data(.caption)) }
+            if let flag = session.flag {
+                FlagBadge(flag: flag, form: .short)
+                    .keepsLineHeight()
+                    .pitonTooltip(flag.text, tap: .containerTaps)
+                    // The title gives way first, down to a few letters.
+                    .layoutPriority(1)
+            }
         }
         .marksKeepLineHeight()
+        if let flag = session.flag, flag.summary != nil {
+            FlagSummary(flag: flag).pitonTooltip(flag.text, tap: .containerTaps)
+        }
     }
 
     /// A chat's row's layout (`ChatRow`): the title gives way first; the dot only while there's something to show
@@ -161,7 +160,7 @@ struct DraftCard: View {
     }
 
     private var title: some View {
-        Text(draft.text.split(separator: "\n").first.map(String.init) ?? "")
+        Text(draft.text.firstLine ?? "")
             .font(typography.content(.sessionCardTitle))
             .foregroundStyle(theme.text)
             .lineLimit(1)
@@ -188,9 +187,14 @@ private struct CardMark: View {
 }
 
 extension View {
+    /// Something taller than a card's line (a badge) drawn on it without making it taller, as `CardMark` is.
+    func keepsLineHeight() -> some View {
+        fixedSize(horizontal: false, vertical: true).frame(height: 0)
+    }
+
     /// A card's line as tall as one line of its text, with or without marks (`CardMark`) or text in it: a hidden line
     /// of text under it sets the height (a background wouldn't: it never sizes its view).
-    fileprivate func marksKeepLineHeight() -> some View {
+    func marksKeepLineHeight() -> some View {
         ZStack(alignment: .leading) {
             Text(verbatim: " ").hidden()
             self
@@ -240,7 +244,7 @@ private struct ClientsMark: View {
 
 /// When a session's conversation last moved (its newest message), relative to now; a restart or a stop doesn't change
 /// it.
-private struct LastMessage: View {
+struct LastMessage: View {
     let at: UInt64
 
     var body: some View {

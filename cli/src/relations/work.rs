@@ -5,8 +5,11 @@
 
 use serde::Serialize;
 
-use super::{Kept, TrackerItemId, TrackerItemView};
-use crate::session::context::{Checks, PullState};
+use super::{Kept, ShownStage, TrackerItemId, TrackerItemStatus, TrackerItemView};
+use crate::session::{
+    SessionKey,
+    context::{Checks, PullState},
+};
 
 /// Where a work item's base came from in the relations, with the branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,9 +22,23 @@ pub enum WorkBase {
     Parent { branch: String },
 }
 
+impl WorkBase {
+    pub fn into_branch(self) -> String {
+        match self {
+            WorkBase::Task { branch } | WorkBase::PlannedTask { branch } | WorkBase::Parent { branch } => branch,
+        }
+    }
+}
+
 /// What the relations say about a work item, for its session's widgets.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WorkRecord {
+    /// How far it is ([`ChildRecord::status`]).
+    pub status: Option<TrackerItemStatus>,
+    /// Why that Status isn't on the tracker yet, when the last try to write it failed.
+    pub unpublished: Option<String>,
+    /// The open blockers it waits for, while it's being planned or done.
+    pub blocked_by: Vec<LinkedRecord>,
     /// The published plan's page (a GitHub issue comment, a Linear document).
     pub plan: Option<String>,
     /// Its own pull requests, in the order they were recorded.
@@ -30,10 +47,35 @@ pub struct WorkRecord {
     pub children: Vec<ChildRecord>,
 }
 
-/// One of a parent's children, for its Work: its item with its kept state, and its latest pull request.
+/// Work the Work widget names beside the session's own: what it's called, who works on it, and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedRecord {
+    /// None for a local Task, which has only its title.
+    pub item: Option<TrackerItemId>,
+    pub reference: Option<String>,
+    pub title: String,
+    pub url: Option<String>,
+    /// The sessions that work on it now, newest first, archived ones too: which one to open is the daemon's
+    /// (`daemon/linked_work.rs`).
+    pub sessions: Vec<SessionKey>,
+    /// Its stage as one with no agent running shows it; for work that never started here, how it finished on the tracker.
+    pub stage: Option<ShownStage>,
+}
+
+/// A local Task a session works on: it has no tracker item, so its title names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalWork {
+    pub title: String,
+    pub work: WorkRecord,
+}
+
+/// One of a parent's children, for its Work: its item with its kept state, how far it is, and its latest pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildRecord {
     pub item: TrackerItemView,
+    pub link: LinkedRecord,
+    /// Worked out from its stage once it started here, else the tracker's Status as last known; none when neither says.
+    pub status: Option<TrackerItemStatus>,
     pub pull_request: Option<RecordedPullRequest>,
 }
 
@@ -43,6 +85,9 @@ pub struct ChildRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTrackerItem {
     pub item: TrackerItemView,
+    pub link: LinkedRecord,
+    /// How far it is ([`ChildRecord::status`]).
+    pub status: Option<TrackerItemStatus>,
     pub pull_requests: Vec<RecordedPullRequest>,
     pub changed_at: Option<u64>,
 }
@@ -68,15 +113,15 @@ pub struct ParentRecord {
     pub kind: ParentKind,
     /// Its children's items, planned and started, in plan order.
     pub children: Vec<TrackerItemId>,
-    /// Its item's Status as last kept; none when nothing has said.
-    pub status: Option<super::TrackerItemStatus>,
+    /// How far it is ([`ChildRecord::status`]).
+    pub status: Option<TrackerItemStatus>,
 }
 
 impl ParentRecord {
     /// Whether its work is still going: not Done or Canceled. A Status nothing has said, or one the configuration
     /// doesn't map, counts as going.
     pub fn open(&self) -> bool {
-        use super::{Lifecycle, TrackerItemStatus};
+        use super::Lifecycle;
         match &self.status {
             Some(TrackerItemStatus::Lifecycle {
                 lifecycle: Lifecycle::Done | Lifecycle::Canceled,

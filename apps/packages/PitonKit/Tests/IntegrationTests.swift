@@ -241,7 +241,8 @@ extension Connection {
             switch entry?.state {
             case .live?: return key
             case .failed(_, _, _, let message)?: throw Connection.RequestError.refused(message)
-            case .creating?, .stopped?, .deleting?, .deleteFailed?, nil: try await Task.sleep(for: .milliseconds(50))
+            case .creating?, .stopped?, .deleting?, .deleteFailed?, .clearFailed?, nil:
+                try await Task.sleep(for: .milliseconds(50))
             }
         }
         throw Connection.RequestError.badReply("session \(key) didn't go live")
@@ -580,7 +581,7 @@ struct IntegrationTests {
         #expect(users?.count == 2, "the first prompt, then the message, sent once")
 
         // Several messages written quickly reach pi in the order they were written.
-        for text in ["slow 20", "second", "third"] { store.send(session.key, text: text) }
+        for text in ["slow 20", "second", "third"] { store.send(session.key, text: MessageText(text)) }
         try await eventually(
             state: { "\(store.outbox)" },
             { store.outbox.isEmpty && store.models[session.key].flatMap(assistantText) == "echo: third" })

@@ -13,9 +13,10 @@ use std::{
     sync::Arc,
 };
 
+pub(in crate::daemon) use history::EarlierMessages;
 pub use list::ChatEntry;
 pub(in crate::daemon) use list::chat_name;
-pub(in crate::daemon) use parents::{ItemStart, ParentItem};
+pub(in crate::daemon) use parents::{ItemStart, ParentItem, ParentRecorded};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -35,7 +36,7 @@ use crate::{
     relations::ParentKind,
     session::{
         self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand,
-        gates::Gates, lock,
+        gates::Gates, lock, message_text::MessageText,
     },
 };
 
@@ -48,8 +49,8 @@ pub struct ChatView {
     pub session: Option<SessionEntry>,
     pub settings: Settings,
     pub memory: MemorySize,
-    /// A parent's chat's gates: which wait for the user in the work it drives (the ones the user chose, else the
-    /// configured defaults). None for the Assistant's and a project's chat.
+    /// A parent's chat's gates: which wait for the user in the parent's own work (the ones the user chose, else what a
+    /// parent takes from the configured defaults). None for the Assistant's and a project's chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gates: Option<Gates>,
     /// The models its sessions run with: its own or the configured default, and what that default is now.
@@ -64,6 +65,51 @@ pub(in crate::daemon) enum NextModels {
     Own(ModelChoice),
     /// The chat follows a default its configuration can't say now: the session keeps what it ran with.
     Kept,
+}
+
+/// What a project's chats, or the Assistant, follow until the user chooses otherwise. One whose configuration can't be
+/// read has the built-in ones.
+#[derive(Default)]
+struct ChatDefaults {
+    gates: Gates,
+    models: ModelChoice,
+}
+
+impl ChatDefaults {
+    /// `Daemon::chat_gates`, over these defaults.
+    fn gates(&self, chat: &Chat) -> Option<Gates> {
+        gates_over(chat, || self.gates)
+    }
+
+    /// `Daemon::chat_models_view`, over these defaults.
+    fn models(&self, chat: &Chat) -> ChatModelsView {
+        ChatModelsView {
+            chosen: chat.models.clone(),
+            default: self.models.clone(),
+        }
+    }
+}
+
+/// A parent's chat's gates: its own, else what a parent takes from the configured `default`. The other chats have none.
+pub(in crate::daemon) fn gates_over(chat: &Chat, default: impl FnOnce() -> Gates) -> Option<Gates> {
+    match chat.scope {
+        ChatScope::Parent { .. } => Some(chat.gates.unwrap_or_else(|| default().for_parent())),
+        ChatScope::App | ChatScope::Project { .. } => None,
+    }
+}
+
+fn configured_gates(config: &crate::config::Resolved) -> Gates {
+    config
+        .sessions
+        .as_ref()
+        .map(|sessions| sessions.defaults.gates.resolve())
+        .unwrap_or_default()
+}
+
+fn configured_models(config: &crate::config::Resolved) -> std::result::Result<ModelChoice, String> {
+    super::defaults::SessionDefaults::resolve(config)
+        .map(|defaults| defaults.choice)
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -232,14 +278,11 @@ impl Daemon {
         scope.settings(&table)
     }
 
-    /// The gates a parent's chat drives its work with: the ones the user chose, else the defaults its scope's
-    /// configuration gives. None for the Assistant's and a project's chat: they drive no work of their own, so they have no
+    /// The gates of a parent's own work: the ones the user chose in its chat, else what a parent takes from the defaults
+    /// its scope's configuration gives (`Gates::for_parent`). None for the Assistant's and a project's chat: they drive no work of their own, so they have no
     /// gates to choose (their session follows the configured defaults, `chat_session_gates`).
-    pub(super) fn chat_gates(&self, chat: &Chat) -> Option<Gates> {
-        match chat.scope {
-            ChatScope::Parent { .. } => Some(chat.gates.unwrap_or_else(|| self.default_gates(&chat.scope))),
-            ChatScope::App | ChatScope::Project { .. } => None,
-        }
+    fn chat_gates(&self, chat: &Chat) -> Option<Gates> {
+        gates_over(chat, || self.default_gates(&chat.scope))
     }
 
     /// The gates a chat's session follows: its chat's, else the configured defaults.
@@ -250,10 +293,20 @@ impl Daemon {
     /// `[sessions.defaults] gates` for the chat's scope. A configuration that can't be read leaves today's behavior.
     fn default_gates(&self, scope: &ChatScope) -> Gates {
         self.chat_config(scope)
-            .ok()
-            .and_then(|r| r.sessions.ok())
-            .map(|sessions| sessions.defaults.gates.resolve())
+            .map(|config| configured_gates(&config))
             .unwrap_or_default()
+    }
+
+    /// What the chats of `scope`'s project (or the Assistant) follow until the user chooses otherwise: its configuration
+    /// read once, for a list of chats.
+    fn chat_defaults(&self, scope: &ChatScope) -> ChatDefaults {
+        let Ok(config) = self.chat_config(scope) else {
+            return ChatDefaults::default();
+        };
+        ChatDefaults {
+            gates: configured_gates(&config),
+            models: configured_models(&config).unwrap_or_default(),
+        }
     }
 
     /// The user's choice of a parent's chat's gates, kept until they change it again. Its session reads them at its
@@ -277,9 +330,7 @@ impl Daemon {
     /// The default a chat of `scope` follows: `[sessions.defaults] models` of its scope's configuration, now.
     fn default_models(&self, scope: &ChatScope) -> std::result::Result<ModelChoice, String> {
         let config = self.chat_config(scope).map_err(|e| e.to_string())?;
-        super::defaults::SessionDefaults::resolve(&config)
-            .map(|defaults| defaults.choice)
-            .map_err(|e| e.to_string())
+        configured_models(&config)
     }
 
     /// What the default the live chat session `record` can follow is now, complete, for its model list; `None` for a
@@ -309,7 +360,7 @@ impl Daemon {
     }
 
     /// A chat's models for the apps. A configuration that can't be read shows pi's defaults as the default.
-    pub(super) fn chat_models_view(&self, chat: &Chat) -> ChatModelsView {
+    fn chat_models_view(&self, chat: &Chat) -> ChatModelsView {
         ChatModelsView {
             chosen: chat.models.clone(),
             default: self.default_models(&chat.scope).unwrap_or_default(),
@@ -384,14 +435,37 @@ impl Daemon {
         self: &Arc<Self>,
         id: ChatId,
     ) -> std::result::Result<crate::pi::models::ModelList, super::models::ModelsError> {
-        let chat = self.chat(id).map_err(|e| RouteError::WrongState {
-            state: "chat",
-            message: e.to_string(),
-        })?;
-        if let Some(key) = chat.session.filter(|key| self.live_model_source(*key).is_some()) {
+        let chat = self.lookup_chat(id)?;
+        if let Some(key) = chat.session.filter(|key| self.live_handle(*key).is_some()) {
             return self.session_models(key).await;
         }
         self.scope_model_list(&chat.scope).await
+    }
+
+    /// Chat `id`, for what its box lists.
+    pub(super) fn lookup_chat(&self, id: ChatId) -> std::result::Result<Chat, RouteError> {
+        self.chat(id).map_err(|e| RouteError::WrongState {
+            state: "chat",
+            message: e.to_string(),
+        })
+    }
+
+    /// Where what a chat of `scope` can use (its models, its commands) is looked up before it runs, and in which runtime.
+    pub(super) async fn chat_lookup_workspace(
+        self: &Arc<Self>,
+        scope: &ChatScope,
+    ) -> std::result::Result<(PathBuf, crate::launch::SessionRuntime), RouteError> {
+        let (project, checkout, runtime, _) = self.chat_placement(scope).await.map_err(|e| RouteError::WrongState {
+            state: "chat",
+            message: e.to_string(),
+        })?;
+        let workspace = match checkout {
+            NewCheckout::Worker { name } => crate::project::workers_dir(&project)
+                .map(|dir| dir.join(name))
+                .unwrap_or_else(|| project.clone()),
+            NewCheckout::Source | NewCheckout::NewWorker => project,
+        };
+        Ok((workspace, runtime))
     }
 
     /// The models for the defaults and the profiles Settings edits, which belong to no project: what the Assistant can
@@ -407,16 +481,7 @@ impl Daemon {
         self: &Arc<Self>,
         scope: &ChatScope,
     ) -> std::result::Result<crate::pi::models::ModelList, super::models::ModelsError> {
-        let (project, checkout, runtime, _) = self.chat_placement(scope).await.map_err(|e| RouteError::WrongState {
-            state: "chat",
-            message: e.to_string(),
-        })?;
-        let workspace = match checkout {
-            NewCheckout::Worker { name } => crate::project::workers_dir(&project)
-                .map(|dir| dir.join(name))
-                .unwrap_or_else(|| project.clone()),
-            NewCheckout::Source | NewCheckout::NewWorker => project.clone(),
-        };
+        let (workspace, runtime) = self.chat_lookup_workspace(scope).await?;
         let mut list = self.list_models(&workspace, runtime).await?;
         list.profiles = self
             .chat_config(scope)
@@ -459,7 +524,7 @@ impl Daemon {
         self: &Arc<Self>,
         id: ChatId,
         message_id: String,
-        text: String,
+        text: MessageText,
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
     ) -> Result<Value> {
@@ -474,45 +539,16 @@ impl Daemon {
         self: &Arc<Self>,
         id: ChatId,
         message_id: String,
-        text: String,
+        text: MessageText,
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
         first: Option<crate::pi::models::ModelChoice>,
         by: session::StartedBy,
     ) -> Result<Value> {
-        let chat = self.in_use(self.chat(id)?)?;
-        let record = chat.session.and_then(|key| self.records.get(key));
-        let key = match record {
-            // A session it can run: live, or stopped, which resumes (with the chat's models, `resumed_models`).
-            Some(record) if record.workspace().is_some() => {
-                self.enter_session_worker(record.key)?;
-                match record.placement.lifecycle() {
-                    Some(Lifecycle::Stopped { .. }) => {
-                        self.resume_session(
-                            record.key,
-                            Caller::Chat {
-                                chat: id,
-                                started_by: by,
-                            },
-                        )
-                        .await?
-                    }
-                    Some(Lifecycle::Live { .. } | Lifecycle::Creating { .. } | Lifecycle::Failed { .. }) | None => {}
-                }
-                record.key
-            }
-            // None yet, or its worker was deleted: a new one.
-            Some(_) | None => {
-                return self.start_chat_session(&chat, text, draft, first, by).await;
-            }
+        let Some((key, handle)) = self.chat_session_ready(id, by, mode).await? else {
+            let chat = self.in_use(self.chat(id)?)?;
+            return self.start_chat_session(&chat, text, draft, first, by).await;
         };
-        let handle = self.await_live(key).await.map_err(|e| RouteError::WrongState {
-            state: "chat",
-            message: e.to_string(),
-        })?;
-        if matches!(handle.snapshot().status, SessionStatus::Idle) && matches!(mode, session::SendMode::Prompt) {
-            self.rotate_before_prompt(&chat, &handle).await?;
-        }
         let images = match draft.as_ref().map(|key| self.images_for_pi(key)).transpose() {
             Ok(images) => images.unwrap_or_default(),
             Err(e) => return Err(e.into()),
@@ -522,7 +558,7 @@ impl Daemon {
             watcher: 0,
             command: ViewCommand::Send {
                 message: message_id,
-                text,
+                text: text.written(),
                 images,
                 mode,
                 from: by.into(),
@@ -539,6 +575,45 @@ impl Daemon {
             .map_err(|message| ChatError::Failed { message })?;
         self.message_sent(key);
         Ok(json!({"session": key, "sent": sent}))
+    }
+
+    /// The chat's session, ready for a message of `by`'s sent as `mode`: live, resumed when it was stopped (with the
+    /// chat's models, `resumed_models`), and rotated when it's time. None when it has none it can run: none yet, or its
+    /// worker was deleted.
+    pub(in crate::daemon) async fn chat_session_ready(
+        self: &Arc<Self>,
+        id: ChatId,
+        by: session::StartedBy,
+        mode: session::SendMode,
+    ) -> Result<Option<(SessionKey, session::SessionHandle)>> {
+        let chat = self.in_use(self.chat(id)?)?;
+        let record = chat.session.and_then(|key| self.records.get(key));
+        let Some(record) = record.filter(|record| record.workspace().is_some()) else {
+            return Ok(None);
+        };
+        let key = record.key;
+        self.enter_session_worker(key)?;
+        match record.placement.lifecycle() {
+            Some(Lifecycle::Stopped { .. }) => {
+                self.resume_session(
+                    key,
+                    Caller::Chat {
+                        chat: id,
+                        started_by: by,
+                    },
+                )
+                .await?
+            }
+            Some(Lifecycle::Live { .. } | Lifecycle::Creating { .. } | Lifecycle::Failed { .. }) | None => {}
+        }
+        let handle = self.await_live(key).await.map_err(|e| RouteError::WrongState {
+            state: "chat",
+            message: e.to_string(),
+        })?;
+        if matches!(handle.snapshot().status, SessionStatus::Idle) && matches!(mode, session::SendMode::Prompt) {
+            self.rotate_before_prompt(&chat, &handle).await?;
+        }
+        Ok(Some((key, handle)))
     }
 
     /// Before a prompt starts a run in the chat's idle session (the user's message, or other agents' messages that wake
@@ -569,7 +644,7 @@ impl Daemon {
     async fn start_chat_session(
         self: &Arc<Self>,
         chat: &Chat,
-        text: String,
+        text: MessageText,
         draft: Option<session::DraftKey>,
         choice: Option<crate::pi::models::ModelChoice>,
         started_by: session::StartedBy,
@@ -613,7 +688,14 @@ impl Daemon {
             OwnSession::Created(entry) => {
                 // Only the session: its pi's reports may have changed the chain already (`chat_identity`), and the old
                 // chain stays, so a new session after a deleted worker continues the conversation.
-                lock(&self.state).set_chat_session(chat.id, entry.key)?;
+                let state = lock(&self.state);
+                state.set_chat_session(chat.id, entry.key)?;
+                // The user flagged the chat, not the session that ran it, and its conversation goes on with its mockups.
+                if let Some(earlier) = chat.session {
+                    state.move_flag(earlier, entry.key)?;
+                    state.move_previews(earlier, entry.key)?;
+                }
+                drop(state);
                 crate::log!("chat {}: session {} created", chat.id, entry.key);
                 // The list carries the chat's session.
                 let _ = self.list_changed.send(());
@@ -624,7 +706,7 @@ impl Daemon {
     }
 
     /// Where a chat's session runs: the project, the checkout, the runtime, and the item a new worker is named from.
-    async fn chat_placement(
+    pub(in crate::daemon) async fn chat_placement(
         self: &Arc<Self>,
         scope: &ChatScope,
     ) -> Result<(

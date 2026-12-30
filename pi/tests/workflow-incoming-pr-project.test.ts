@@ -13,7 +13,7 @@ import type { IncomingProjectContextInput } from "../workflows/extensions/integr
 import { startPrReview } from "../workflows/extensions/pr/start.ts"
 import { shipIncomingPr } from "../workflows/extensions/pr/ship.ts"
 
-import { kindLabels, minimalTracker } from "./workflow-phase-fixtures.ts"
+import { kindLabels, minimalTracker } from "./workflow-config-fixtures.ts"
 import { workflowMcpCatalog } from "./mcp-catalog-fixture.ts"
 
 const mcpTools = workflowMcpCatalog("forge", "board")
@@ -142,10 +142,6 @@ function fixture() {
             labels: kindLabels(),
             fields: {
                 status: { field: "Status", values: statuses },
-                phase: {
-                    field: "Phase",
-                    values: { planning: "Planning", execution: "Execution", selfReview: "Self-Review" },
-                },
                 priority: { scope: "project", field: "Priority", values: ["High", "Low"] },
             },
         },
@@ -619,8 +615,16 @@ describe("start_pr_review with a configured Project", () => {
         try {
             const run = (reads: Record<string, unknown>) =>
                 startPrReview(f.root, { reference: "#12", reads: { pullRequest: read(), ...reads } }, mcpTools)
+            // The board's pages don't need the PR read, so the first call asks for all three.
+            const first = startPrReview(f.root, { reference: "#12" }, mcpTools)
+            assert.ok(first.state === "readRequired")
+            assert.deepEqual(
+                first.reads.map((r) => r.as),
+                ["pullRequest", "membership", "fields"],
+            )
             const round1 = run({})
             assert.ok(round1.state === "readRequired")
+            assert.deepEqual(round1.reads, first.reads.slice(1))
             // Both keys collect every page, so the reply marks them as lists.
             assert.deepEqual(
                 round1.reads.map((r) => [r.as, r.arguments.method, r.list]),
@@ -715,6 +719,21 @@ describe("start_pr_review with a configured Project", () => {
 })
 
 describe("ship_incoming_pr with a configured Project", () => {
+    it("asks for the PR read, the board's pages, and the commit title together", () => {
+        const f = fixture()
+        try {
+            const asked = shipIncomingPr(f.root, { reference: "#12", reviewed: read() }, mcpTools)
+            assert.ok(asked.state === "readRequired")
+            assert.deepEqual(
+                asked.reads.map((r) => r.as),
+                ["pullRequest", "membership", "fields"],
+            )
+            assert.ok(asked.also?.length === 1 && asked.also[0].startsWith("commitTitle"))
+        } finally {
+            f.close()
+        }
+    })
+
     it("sets Done after the merge, then cleans up with the item read as its proof", () => {
         const f = fixture()
         try {

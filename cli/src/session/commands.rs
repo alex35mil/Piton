@@ -322,6 +322,8 @@ pub struct Calls {
     /// The session's tag: a call's sandbox is tagged `<session tag>-<number>`.
     tag_prefix: String,
     next: u64,
+    next_app_run: u64,
+    next_browser: u64,
     calls: HashMap<String, BashCall>,
     /// Calls that ended, newest last, with their refusals: a rerun is a new call with the same command, and the kernel's
     /// record of the first run's refusals may arrive after it ended.
@@ -338,6 +340,8 @@ impl Calls {
         Self {
             tag_prefix: session_tag.to_string(),
             next: 0,
+            next_app_run: 0,
+            next_browser: 0,
             calls: HashMap::new(),
             ended: std::collections::VecDeque::new(),
         }
@@ -529,8 +533,20 @@ impl Calls {
         format!("{}-p", self.tag_prefix)
     }
 
-    /// Whose sandbox a tag names: a call's (running or recently ended), a typed command's, a run from pi's process, or
-    /// pi's own.
+    /// The tag of an app run's commands (`<session tag>-a<number>`), one for each run.
+    pub fn next_app_run_tag(&mut self) -> String {
+        self.next_app_run += 1;
+        format!("{}-a{}", self.tag_prefix, self.next_app_run)
+    }
+
+    /// The tag of a new browser's sandbox (`crate::browser`): `<session tag>-b<number>`.
+    pub fn next_browser_tag(&mut self) -> String {
+        self.next_browser += 1;
+        format!("{}-b{}", self.tag_prefix, self.next_browser)
+    }
+
+    /// Whose sandbox a tag names: a call's (running or recently ended), a typed command's, a run from pi's process, an
+    /// app run's, a browser's, or pi's own.
     pub fn owner(&self, tag: &str) -> TagOwner {
         if tag == self.tag_prefix {
             return TagOwner::Session;
@@ -541,11 +557,16 @@ impl Calls {
         if tag == self.pi_run_tag() {
             return TagOwner::PiRun;
         }
-        let Some(number) = tag
-            .strip_prefix(&self.tag_prefix)
-            .and_then(|t| t.strip_prefix('-'))
-            .and_then(|n| n.parse::<u64>().ok())
-        else {
+        let Some(own) = tag.strip_prefix(&self.tag_prefix).and_then(|t| t.strip_prefix('-')) else {
+            return TagOwner::Other;
+        };
+        if own.strip_prefix('a').is_some_and(|n| n.parse::<u64>().is_ok()) {
+            return TagOwner::AppRun;
+        }
+        if own.strip_prefix('b').is_some_and(|n| n.parse::<u64>().is_ok()) {
+            return TagOwner::Browser;
+        }
+        let Ok(number) = own.parse::<u64>() else {
             return TagOwner::Other;
         };
         let call = Some(number).and_then(|number| {
@@ -575,6 +596,10 @@ pub enum TagOwner {
     Typed,
     /// A run from pi's process (#407).
     PiRun,
+    /// An app run (`crate::app_runs`).
+    AppRun,
+    /// The browser for web pages (`crate::browser`).
+    Browser,
     /// Not this session's.
     Other,
 }
@@ -621,6 +646,19 @@ impl Widen {
 }
 
 impl Commands {
+    /// Where an app run's commands run: the session's own sandbox, tagged `tag`, or the host once the user allowed it.
+    pub fn app_run_runtime(&self, host: bool, tag: &str) -> Runtime {
+        match host {
+            true => Runtime::Host { by: Why::Approval },
+            false => Runtime::Session(tagged(&self.policies.session, tag)),
+        }
+    }
+
+    /// Where the browser for web pages runs, before what it needs besides: a command's sandbox, tagged `tag`.
+    pub fn browser_runtime(&self, tag: &str) -> Runtime {
+        Runtime::Session(tagged(&self.policies.session, tag))
+    }
+
     /// The first decision for `request`. `calls` is the session's running calls.
     pub fn decide(&self, calls: &mut Calls, request: &RunRequest) -> First {
         use crate::agent::run::Origin;
@@ -845,8 +883,9 @@ impl Commands {
                     (true, _) => Treated::Silenced,
                     // The gate already asked the user about this host, or a `silence` entry refused it.
                     (false, GATE_PROCESS) => Treated::Shown("refused by the network gate"),
-                    (false, _) => {
-                        match command_block(&self.policies.session, &self.policies.all, &r.operation, &r.target) {
+                    (false, process) => {
+                        let (session, all) = (&self.policies.session, &self.policies.all);
+                        match command_block(session, all, process, &r.operation, &r.target) {
                             CommandBlock::Liftable => Treated::Asked,
                             CommandBlock::CredentialRead => Treated::Shown("a credential read"),
                             CommandBlock::Floor => Treated::Shown("protected: no approval lifts it"),
@@ -968,7 +1007,7 @@ impl Commands {
     /// The command as the daemon runs it: where `runtime` says, the shell and prefix from pi's settings (or a program
     /// with no shell), and the environment the runtime gets.
     fn approved(&self, request: &RunRequest, runtime: Runtime) -> Approved {
-        use crate::agent::run::{Origin, Program, Spawn};
+        use crate::agent::run::{Origin, Program, Spawn, TimeLimit};
         let env = match (&runtime, &request.origin) {
             // The session's own sandbox: the extension's (pi's shell environment). It reaches only the command, inside
             // its sandbox (`launch::handoff::for_helper`), never the helper that applies it.
@@ -999,7 +1038,7 @@ impl Commands {
             timeout: request
                 .timeout
                 .filter(|t| t.is_finite() && *t > 0.0)
-                .map(Duration::from_secs_f64),
+                .map(|seconds| TimeLimit::new(Duration::from_secs_f64(seconds))),
         }
     }
 
@@ -1096,6 +1135,7 @@ mod tests {
             },
             listen: crate::launch::sandbox::Listen::Closed,
             tag: String::new(),
+            own_services: Vec::new(),
             lifts: Default::default(),
         }
     }
@@ -1449,6 +1489,18 @@ mod tests {
         );
         let (blocks, _) = reported(after(&c, &mut calls, &req, true));
         assert_eq!(blocks, ["sysctl-write kern.grade_cputype (incidental)"]);
+        // `simctl`'s own preference: from another program it asks, as above.
+        let req = begin(&c, &mut calls, &dir, "8s", "xcrun simctl boot x");
+        let written = refusal("user-preference-write", "com.apple.coresimulator");
+        calls.note(
+            "8s",
+            CallRefusal {
+                process: "simctl".into(),
+                ..written
+            },
+        );
+        let (blocks, _) = reported(after(&c, &mut calls, &req, true));
+        assert_eq!(blocks, ["user-preference-write com.apple.coresimulator (incidental)"]);
         let req = begin(&c, &mut calls, &dir, "9", "touch ~/w");
         calls.note("9", refusal("sysctl-write", "kern.grade_cputype"));
         calls.note("9", refusal("file-write-create", &home.join("w").display().to_string()));
@@ -1662,7 +1714,7 @@ mod tests {
         );
         let granted = run(c.decide(&mut calls, &request(&dir, "1", "git push", false)));
         assert_eq!(shell_command(&granted), "set -e\ngit push", "pi's prefix");
-        assert_eq!(granted.timeout, Some(Duration::from_secs(5)));
+        assert_eq!(granted.timeout.as_ref().unwrap().after, Duration::from_secs(5));
         assert_eq!(sandbox(&granted).tag, "7-ab-1");
         assert!(matches!(granted.runtime, Runtime::Widened { by: Why::Grant(_), .. }));
         assert_eq!(
@@ -1693,6 +1745,7 @@ mod tests {
         );
         assert_eq!(calls.owner(&sandbox(&typed).tag), TagOwner::Typed);
         assert_eq!(calls.owner("7-ab-p"), TagOwner::PiRun, "a run from pi's process");
+        assert_eq!(calls.owner("7-ab-a2"), TagOwner::AppRun);
 
         let First::Ask { tag, .. } = ({
             start(&mut calls, "9", "husky install", true);

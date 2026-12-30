@@ -28,7 +28,7 @@ apps/              Swift side
   Package.swift    all library code (PitonKit, PitonUI, Mermaid, ElkSwift)
   project.yml      XcodeGen spec for the app targets; Piton.xcodeproj and Info.plist are generated, not committed
   packages/        PitonKit (protocol, connection, session store; no UI), PitonUI (shared SwiftUI); both grouped by
-                   the same feature folders. Mermaid (the diagram renderer, vendored from beautiful-mermaid-swift and
+                   the same feature folders. PitonBench, PitonRender, and PitonScreens: development tools, never in Piton. Mermaid (the diagram renderer, vendored from beautiful-mermaid-swift and
                    owned here) and ElkSwift (its layout engine, vendored unmodified, EPL-2.0) keep their upstream
                    style: format and lint skip them. Each ships its LICENSE and NOTICES.md
   ios/             iOS/iPadOS app target (thin)
@@ -57,10 +57,13 @@ load when they read the area's files.
 | `mise run dev [--seed <seed>] [--onboarding]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
 | `mise run relay:dev`, `relay:local` | A notification relay on this Mac: Piton Dev's, or an installed Piton's, each with its own key from fnox (host only; `relay/README.md`) |
 | `mise run relay:install`, `relay:status`, `relay:uninstall` | The local relay as a launchd agent, running from login on (host only; ends no session) |
+| `mise run dev:daemon [--seed <seed>]` | Only this checkout's daemon as the dev instance, for an app run that builds the app itself (host only) |
 | `mise run dev:stop` | Quit Piton Dev and stop its daemon (host only) |
 | `mise run dev:iphone` / `dev:ipad` | Install Piton Dev on the phone or the iPad, beside Piton (host only) |
 | `mise run apps:generate` | Generate `apps/Piton.xcodeproj` from `apps/project.yml` |
-| `mise run apps:build` | Build the iOS (simulator) and macOS apps into `apps/.build/xcode` |
+| `mise run apps:build` | Build the iOS (simulator) and macOS apps into `apps/.build/xcode`, and Piton Screens |
+| `mise run apps:screens` | Build Piton Screens, the prepared screens as an iOS app for the Simulator ([below](#in-an-ios-simulator)) |
+| `mise run apps:render [<screen>…]` | Draw the apps' screens from fixed data to PNGs, after clicks and keys, with nothing shown ([below](#seeing-and-driving-the-ui)) |
 | `mise run apps:test` | Every Swift package test group this environment can run: `apps:test:unit`, `apps:test:e2e` |
 | `mise run apps:test:unit` | Swift package unit tests (protocol fixtures; no daemon or pi) |
 | `mise run apps:test:e2e` | PitonKit's `Connection` against this checkout's debug daemon and real pi (faux model, host mode) |
@@ -72,7 +75,15 @@ load when they read the area's files.
 | `mise run workflows:measure -- <sessions>` | What workflows cost and whether they ran their steps, from pi session files ([below](#measuring-workflows)) |
 | `mise run build` / `test` / `lint` / `format` | Aggregate project tasks |
 
-- `mise run test` runs the groups one after another: the e2e suites stream real pi and flake when they share the CPU.
+- `mise run test` builds the debug CLI once. The real-pi groups run alone (streaming is timing sensitive), as do
+  Cargo and the host tests. With at least 12 available CPUs the Swift units can run beside one other group (Pi,
+  Neovim or relay), two groups at most, with Pi limited to half the CPUs or eight processes, whichever is fewer.
+  On smaller machines groups run in order. No two SwiftPM commands use the same build tree together.
+- Independent daemon cases have their own processes, directories and logs. They and the independent seed checks
+  run up to half the available CPUs at a time, capped at eight; seed dependencies run in order. Attach, host and
+  shared process-control checks stay serial. The Swift key-window tests still share a serial suite.
+- Compare warm `mise run test` runs on the same machine with the same groups enabled. Use total elapsed time,
+  not the sum of the overlapping `timed` lines. The CLI case times include setup and teardown for isolated cases.
 
 ### Test groups
 
@@ -93,6 +104,8 @@ Every suite belongs to one group by what it needs, and each group is a task. `sc
   (`sample`); it ends everything the run started and exits 124. It reads the lines each runner prints when a test starts
   and shows only failures and summaries. A new kind of runner needs its lines in `LINES` there; a new e2e suite prints
   `run  <name>` before each test.
+- **A Swift test that ends its process fails the run** (#979), also with exit code 0, which `swift test` takes for a pass:
+  the script sees that the process's run never finished, and prints the tests that were running.
 - For some of the Swift tests, `mise run apps:test:unit --filter <pattern>` (and `apps:test:e2e --filter <pattern>`), never
   a bare `swift test`: it has no limit, and shows nothing of a hung run when its output is piped.
 - The aggregates (`test`, `cli:test`, `apps:test`, `pi:test`) run every group whose need is met, skip the rest, and
@@ -167,7 +180,8 @@ daemon isn't restarted and its sessions keep running. `mise run dev:stop` quits 
 - **What it can't reach:** the apps start sessions only in the instance's own projects, and every sandbox closes both
   daemons' state folders.
 - **It never starts by itself:** the daemon is a plain process, not a login item. It runs until `mise run dev:stop`, a
-  logout, or a restart; quitting Piton Dev leaves it running for the phone and the iPad.
+  logout, or a restart; quitting Piton Dev leaves it running for the phone and the iPad. `dev:stop` builds nothing, so it
+  works while the checkout doesn't compile. Started by an agent, it also ends with the agent's session.
 - **The Mac's role:** Piton Dev opens as its daemon's host. `--onboarding` opens it as on a Mac never set up. Settings ›
   Connection changes the role until it quits. As a client it needs another Mac's Piton (port 7357, set under Host
   Address): a daemon refuses connections from its own Mac, so with this Mac's address it only keeps reconnecting, which
@@ -231,10 +245,13 @@ live = "ask"                                # instead of `turns`: running, with 
 - At most 1,000 sessions, 24 of them live, and 20,000 turns, repeats counted.
 - `cli/target/debug/piton dev check <seed>` checks a seed without starting anything, in a sandbox too.
 
-**For agents.** Asked to run the dev app, do all of it: write the seed for the change, check it in the sandbox, then
-ask for one host run of `mise run dev --seed <path>` (the bash tool's `rerun`, runtime `host`, up front: the task is
-host-only). An agent can't `open` Piton Dev itself: Piton refuses to open an app from a folder a sandbox can write to, and
-sees only the command it's given, not what the task runs. Say what to look at in the app. Run `mise run dev:stop` the same way when the user is done.
+**For agents.** The dev instance is this project's app run `dev` (`[app_runs.dev]` in `.piton/config.toml`,
+[App runs](daemon.md#app-runs)). Asked to run the dev app, do all of it: write the seed for the change, check it in the
+sandbox, then call `start_app_run` with `dev` and the seed's path. Piton asks the user, says who holds the instance when
+another session does, and returns once Piton Dev is open or the build failed. Say what to look at in the app, and call
+`stop_app_run` when the user is done; it ends with the session anyway. Never run `mise run dev` with bash: the daemon
+wouldn't know about it. A session without these tools (an installed Piton older than this) asks for one host run of
+`mise run dev --seed <path>` instead.
 
 ## Apps
 
@@ -248,6 +265,75 @@ sees only the command it's given, not what the task runs. Say what to look at in
   helper need an active Apple Developer Program membership.
 - Apple-side conventions (project setup, signing, app structure, theming) follow the author's Kiddo app (private):
   align with its patterns, but don't copy its code or internals into this public repository.
+
+### Seeing and driving the UI
+
+`mise run apps:render <screen>…` draws the app's screens to PNGs, in a sandboxed worker too, without launching an app or
+showing a window. Without a screen it lists them: the Mac's whole window, the session list, a session in each state,
+questions, the search of every session, every settings page, setup, widgets, and components. `settings/` draws a group.
+
+```sh
+mise run apps:render session/idle                       # each layout it has, light and dark
+mise run apps:render window/idle --appearance dark --do "key command+p" --do "type gate" --do "shot found" --do "key return"
+mise run apps:render components/fields --layout phone --do "click Name" --do "type hello" --elements
+```
+
+- **Pictures** are `<screen>-<layout>-<appearance>.png` in `apps/.build/renders`, or in `--out`. `--layout mac|phone` and
+  `--appearance light|dark` narrow them; `--size 900x600` changes the window.
+- **Steps** (`--do`, in order) go to the drawn window as the user's would, through the app's own shortcuts and focus:
+  `click`, `double-click`, `right-click`, and `hover` on `x,y` (points from the top left) or on an element's label;
+  `scroll 200` toward the end (`scroll -200 on 400,300`); `key` with the keymap's names (`command+k`, `shift+return`, `down
+  down`); `type`; `wait 300` (milliseconds); `resize 900x700` and `sidebar 420`, as the user drags the window and the sidebar's edge; and `shot name`, which saves the picture as it is then. After each step it says
+  where the focus is, with the text and the caret: `click Name → focus: text "Name", "", caret at 0`.
+- **`--elements`** lists what's on screen at the end, with labels and places, to find what to click.
+- **It fails** (exit 1) on an unknown screen, a layout the screen doesn't have, a step that finds nothing to act on, or data the app can't read. A `note:`
+  names a request the fixture daemon has no answer to.
+
+**Adding a screen.** One entry in its feature's file in `apps/packages/PitonScreens/Sources/Screens/`: a name, what it
+shows, its sizes, and its view. `inAppWindow` gives a view on its own what the app's window does (actions, keys, menus,
+dialogs); `steps` are done before its picture, to open what it's about. Its data is `Fixtures.app()` unless it has its own:
+an in-process daemon (`FixtureDaemon`) serves it through the app's real store. The settings, a session's context, and the
+questions are PitonKit's protocol fixtures, which the daemon's tests keep current. `apps:test:unit` draws every screen.
+
+**What it can't show:**
+
+- **iOS's own code.** `phone` is the Mac build at an iPhone's width, in a compact size class: the shared SwiftUI layout,
+  without the UIKit conversation rows, navigation and tab bars, sheets, touch, or the on-screen keyboard. For those, use
+  a Simulator ([below](#in-an-ios-simulator)).
+- **What the window server draws:** blurs look flat, and a system menu isn't shown (its entries are printed).
+- **Input methods, dragging, and wheel events:** `scroll` moves the scroll view itself.
+- **Every setting:** a settings page has those of the protocol fixture, one or a few a section.
+
+Nothing it does reaches your Mac: its windows are clear and off every display, it never becomes the active app, Copy
+writes to a pasteboard of its own, links are only printed, and it keeps no preferences or logs.
+
+### In an iOS Simulator
+
+An agent looks at iOS itself with the app tools (`pi/extensions/app-control/`): `open_ios_app` opens an app in a Simulator of the
+session's own, in the sandbox too, and the others see it, press, type, scroll, drag, and read its output. Use them only for
+what a render on the Mac can't show, since a render is faster and draws light and dark at once. Never write `simctl` scripts or a
+throwaway app for it.
+
+1. `mise run apps:screens` builds Piton Screens and prints its path.
+2. `open_ios_app` with that path and the screen's name as its argument (`["session/idle"]`). Without a name the app lists its
+   screens: those with a phone's layout. `device` picks an iPad.
+3. A screen's own steps are written for the Mac's driver: the app prints them (`read_app_output`), and you do them.
+
+Piton's own iOS app is in `apps/.build/xcode/Build/Products/Debug-iphonesimulator/Piton.app` after `mise run apps:build`. It opens
+on its Connection page, with no daemon to reach.
+
+- **Typing** connects a hardware keyboard, which hides the on-screen one. To check that one, press its keys.
+- **An app there reads no files of the Mac's,** the checkout included: bundle what a screen needs. Piton Screens bundles the
+  protocol fixtures.
+- **Changing the native helpers** (`simulator/native/`): no test runs them. Check by hand what they do: open an app, press, type,
+  drag, end the run, and kill pi, then see that `$TMPDIR/piton-simulators` is empty.
+
+### The browser for web pages
+
+Tests use a script in Chrome's place (`cli/tests/e2e/browser-fixture.mjs`) and a fake of Playwright's pages: none downloads or starts
+a browser. After changing `pi/extensions/app-control/page/`, the browser's arguments or sandbox (`cli/src/browser/process.rs`), or
+Playwright's version, check by hand on the host that Chrome opens a page, a popup, and a page after one crashed, in a sandboxed
+session with an open and with a filtered network. Inside a sandboxed session Chrome starts only with `--single-process`.
 
 ### Measuring the conversation
 

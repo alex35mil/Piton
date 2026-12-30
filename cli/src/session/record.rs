@@ -85,8 +85,8 @@ impl Record {
         }
     }
 
-    /// Where the session's models are looked up: the folder pi runs in, else the project a new worker is cloned from.
-    pub fn models_workspace(&self) -> PathBuf {
+    /// Where what the session can use (its models, its commands) is looked up before it runs: the folder pi runs in, else the project a new worker is cloned from.
+    pub fn lookup_workspace(&self) -> PathBuf {
         self.workspace().unwrap_or_else(|| self.project.clone())
     }
 
@@ -139,10 +139,27 @@ pub enum ListedState {
     },
     /// Resumes any time.
     Stopped,
-    /// Its worker is being deleted, and it with it.
+    /// Its worker is being deleted, and it with it: until the worker's files are gone.
     Deleting,
     /// Its worker's deletion failed: the worker is as it was, and the session stopped.
     DeleteFailed { message: String },
+    /// Its worker was deleted, but some of its files couldn't be removed. It can't resume; it goes once they're gone.
+    ClearFailed { message: String },
+}
+
+impl ListedState {
+    /// Its pi's status; none when no pi runs.
+    pub fn status(&self) -> Option<super::SessionStatus> {
+        match self {
+            ListedState::Live { live } => Some(live.status),
+            ListedState::Creating { .. }
+            | ListedState::Failed { .. }
+            | ListedState::Stopped
+            | ListedState::Deleting
+            | ListedState::DeleteFailed { .. }
+            | ListedState::ClearFailed { .. } => None,
+        }
+    }
 }
 
 /// The step a creating session runs, with what it says about itself.
@@ -213,6 +230,11 @@ pub struct SessionEntry {
     pub item: Option<TrackerItem>,
     #[serde(flatten)]
     pub state: ListedState,
+    /// Where the agent's work stands: the word a session shows, in place of its status. Absent for a thread, a chat's
+    /// session but an Epic's or a parent Task's, one with no entity (but a new session for an item, which is starting),
+    /// canceled work, and finished work while the agent runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<crate::relations::ShownStage>,
     /// The model and thinking level a first run launches with, until it launched (a live session's are its view's);
     /// absent when nothing was chosen (pi's defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,6 +256,13 @@ pub struct SessionEntry {
     /// Something happened here the user hasn't seen (`crate::notifications`): the list marks it. Absent when not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// The user's flag, until they clear it. Absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag: Option<super::flag::ShownFlag>,
+    /// What its agent showed the user (`crate::previews`): the newest, and whether there's one they haven't opened.
+    /// Absent without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previews: Option<crate::previews::PreviewsMark>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -244,7 +273,7 @@ fn is_zero(n: &usize) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ListedDraft {
     pub key: super::DraftKey,
-    pub text: String,
+    pub text: super::message_text::MessageText,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<super::attachments::Attachment>,
     pub updated_at: u64,
@@ -330,9 +359,12 @@ impl SessionEntry {
             created_at: record.created_at,
             updated_at: record.updated_at,
             message_at: record.message_at,
-            // The daemon's to know: `daemon/route.rs` fills both.
+            // The daemon's to know: `daemon/route.rs` fills them.
+            stage: None,
             messages_waiting: 0,
             unread: false,
+            flag: None,
+            previews: None,
         })
     }
 }
@@ -404,9 +436,9 @@ mod tests {
         assert_eq!(source.workspace(), Some("/p/app".into()));
         assert_eq!(record(pending()).workspace(), None);
         assert_eq!(
-            record(pending()).models_workspace(),
+            record(pending()).lookup_workspace(),
             PathBuf::from("/p/app"),
-            "no worker yet: the project's models"
+            "no worker yet: the project's"
         );
         let active = record(Placement::Worker {
             worker: WorkerPlacement::Active {
@@ -415,7 +447,7 @@ mod tests {
             },
         });
         assert_eq!(active.workspace(), Some("/p/app.workers/fix".into()));
-        assert_eq!(active.models_workspace(), PathBuf::from("/p/app.workers/fix"));
+        assert_eq!(active.lookup_workspace(), PathBuf::from("/p/app.workers/fix"));
         let mut new = record(pending());
         assert!(new.needs(Step::Title) && new.needs(Step::Worker));
         new.title = Some("t".into());
@@ -457,7 +489,7 @@ mod tests {
         assert_eq!(SessionEntry::of(&archived, None, None, None), None);
         let draft = ListedDraft {
             key: crate::session::DraftKey::parse("d1").unwrap(),
-            text: "hi".into(),
+            text: crate::session::message_text::MessageText::plain("hi"),
             images: Vec::new(),
             updated_at: 3,
         };

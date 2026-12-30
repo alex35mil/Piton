@@ -42,7 +42,7 @@ function grantsFor(tools: Tools): Grant[] {
                     {
                         rule: mcp("projects_write"),
                         label: "Update Project items",
-                        description: "Status, phase, and priority",
+                        description: "Status and priority",
                     },
                     { rule: mcp("issue_write"), label: "Create and edit issues" },
                     { rule: mcp("add_issue_comment"), label: "Comment on issues" },

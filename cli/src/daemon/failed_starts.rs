@@ -160,7 +160,7 @@ impl Daemon {
         let record = self.records.get(key).ok_or_else(not_yours)?;
         // The user is deleting its worker, or decides about one whose deletion failed.
         match self.session_deletion(&record) {
-            Some(DeletionState::Deleting) => {
+            Some(DeletionState::Deleting | DeletionState::Clearing) => {
                 return Err(RetryRefusal::NotFailed {
                     session: key,
                     state: "deleting",
@@ -171,7 +171,12 @@ impl Daemon {
                     error: format!("its worker wasn't deleted: {message}"),
                 });
             }
-            Some(DeletionState::Clearing) | None => {}
+            Some(DeletionState::NotCleared { message }) => {
+                return Err(RetryRefusal::TheUsers {
+                    error: format!("its worker was deleted, but not all of its files: {message}"),
+                });
+            }
+            None => {}
         }
         let Some(error) = record.placement.failure() else {
             return Err(RetryRefusal::NotFailed {

@@ -26,7 +26,7 @@ pub struct DaemonConfig {
     pub env: EnvConfig,
     pub stop: StopConfig,
     /// How much of the Mac's memory one command's processes may use together, in percent.
-    pub command_memory_percent: u8,
+    pub bash_memory_percent: u8,
     /// How long an approval (the block question about a command, the network question about a held connection) waits
     /// for the user before the action doesn't happen (`agent/block.rs`).
     pub approval_timeout: Timeout,
@@ -43,6 +43,10 @@ pub struct DaemonConfig {
     pub zones: ZonesConfig,
     /// The pairs runs' verbs are picked from (`[workspace.runs.verbs]`).
     pub verbs: crate::session::runs::Verbs,
+    /// The kinds of flags a session can have (`[sessions.flags]`), in order (`flag_order`).
+    pub flags: crate::session::flag::FlagKinds,
+    /// The words sessions show for their status (`[sessions.status_labels]`).
+    pub status_labels: crate::session::status_labels::StatusLabels,
     /// Whether notifications are pushed, and through which relay (`[notifications.push]`).
     pub push: crate::notifications::PushDelivery,
     /// How long one is held while the user seems to be at its session.
@@ -256,7 +260,7 @@ impl DaemonConfig {
                     .unwrap_or(ConfigDuration::from_millis(15_000)),
                 kill_after: host.pi.stop.kill_after.unwrap_or(ConfigDuration::from_millis(3_000)),
             },
-            command_memory_percent: host.pi.commands.memory_percent.unwrap_or(50),
+            bash_memory_percent: host.tools.bash.memory_percent.unwrap_or(50),
             approval_timeout: host
                 .approvals
                 .timeout
@@ -289,6 +293,9 @@ impl DaemonConfig {
                 host.workspace.runs.verbs.built_in.unwrap_or(true),
                 host.workspace.runs.verbs.custom.as_deref().unwrap_or_default(),
             ),
+            flags: crate::session::flag::FlagKinds::new(host.sessions.flags)
+                .ordered(&host.sessions.flag_order.unwrap_or_default()),
+            status_labels: crate::session::status_labels::StatusLabels::new(host.sessions.status_labels),
             paths,
         }
     }

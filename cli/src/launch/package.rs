@@ -146,7 +146,7 @@ impl PackageLoad {
     pub fn decide(package: &PiPackage, workflows: &Result<Workflows, ConfigError>) -> Result<Self, PackageError> {
         let folder = package.folder()?.to_path_buf();
         let workflows = match workflows {
-            Ok(Workflows::On) | Err(_) => true,
+            Ok(Workflows::On { .. }) | Err(_) => true,
             Ok(Workflows::Off { .. }) => false,
         };
         Ok(Self { folder, workflows })
@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn a_launch_without_a_usable_package_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let on = Ok(Workflows::On);
+        let on = Ok(Workflows::On { merge_queue: true });
         let missing = PiPackage::Missing { bundled: None };
         let error = PackageLoad::decide(&missing, &on).unwrap_err();
         assert!(error.to_string().contains("[pi] package"), "{error}");
@@ -252,7 +252,9 @@ mod tests {
         let general = vec!["--extension".to_string(), root];
         let with_workflows = [general.clone(), vec!["--extension".into(), workflows]].concat();
         assert_eq!(
-            PackageLoad::decide(&package, &Ok(Workflows::On)).unwrap().args(),
+            PackageLoad::decide(&package, &Ok(Workflows::On { merge_queue: true }))
+                .unwrap()
+                .args(),
             with_workflows
         );
         let off = Ok(Workflows::Off {
@@ -266,7 +268,7 @@ mod tests {
         );
         // The Assistant: only the general part, whatever the workspace decided.
         assert_eq!(
-            PackageLoad::decide(&package, &Ok(Workflows::On))
+            PackageLoad::decide(&package, &Ok(Workflows::On { merge_queue: true }))
                 .unwrap()
                 .without_workflows()
                 .args(),

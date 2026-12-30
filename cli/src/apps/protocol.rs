@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::session::message_text::MessageText;
+
 /// A request on a `view` connection. Replies echo `id`: `{"type":"reply","id":..,"ok":true,"data":..}` or
 /// `{"type":"reply","id":..,"ok":false,"error":..}`. Pushed lines have no id: `sessions` (the session list, after
 /// `sessions.subscribe` and on every change), `snapshot`, and `change` (see crate::session's view). A `conversation.history` page is a reply's `data`, not a pushed line.
@@ -89,7 +91,7 @@ pub enum ViewRequest {
     DraftSave {
         draft: crate::session::DraftKey,
         target: crate::daemon::DraftTargetRequest,
-        text: String,
+        text: MessageText,
         at: u64,
     },
     /// Adds an image to a draft (`data` base64) as `image`, the client's id for it, creating the draft for `target` when
@@ -143,6 +145,10 @@ pub enum ViewRequest {
     /// where its sessions run.
     #[serde(rename = "models.list")]
     ModelsList(ModelsFor),
+    /// What a prompt box offers after a `/` (`pi::commands::CommandList`): a live session's from its pi, otherwise what a
+    /// session there would have.
+    #[serde(rename = "commands.list")]
+    CommandsList(PromptPlace),
     /// A complete model choice: a live session's pi takes Main's model and level and the session its reviewer; a
     /// failed first run saves it for its retry.
     #[serde(rename = "session.choose")]
@@ -172,6 +178,13 @@ pub enum ViewRequest {
         server: String,
         action: crate::session::mcp_servers::Action,
     },
+    /// What the user does to one of a live session's app runs. Open opens it on this Mac.
+    #[serde(rename = "session.app_run")]
+    SessionAppRun {
+        session: u64,
+        name: String,
+        action: crate::daemon::AppRunAction,
+    },
     #[serde(rename = "session.set_model")]
     SessionSetModel {
         session: u64,
@@ -190,6 +203,25 @@ pub enum ViewRequest {
     /// leaves it first, since a session on screen is read again when its user comes back.
     #[serde(rename = "session.mark_unread")]
     SessionMarkUnread { session: u64 },
+    /// Flags a session (a chat's too) for the user, or changes its flag: `{}`. `kind` is one of
+    /// `DaemonState::session_flags`; `note` is what it's for, empty or absent for none.
+    #[serde(rename = "session.flag")]
+    SessionFlag {
+        session: u64,
+        kind: crate::session::flag::FlagKey,
+        #[serde(default)]
+        note: String,
+    },
+    /// Clears a session's flag, if it has one: `{}`.
+    #[serde(rename = "session.clear_flag")]
+    SessionClearFlag { session: u64 },
+    /// Gives every session flagged with `kind` the flag `with`, or clears it without one: `{}`. For a kind that's removed.
+    #[serde(rename = "session.replace_flag")]
+    SessionReplaceFlag {
+        kind: crate::session::flag::FlagKey,
+        #[serde(default)]
+        with: Option<crate::session::flag::FlagKey>,
+    },
     /// Deletes a session for good (its record and pi's file), or a pi session file of a project that no record has.
     #[serde(rename = "session.delete")]
     SessionDelete(ResumeTarget),
@@ -211,6 +243,9 @@ pub enum ViewRequest {
     /// Keeps a worker whose deletion failed: its sessions are as they were, stopped. `{}`.
     #[serde(rename = "worker.keep")]
     WorkerKeep { path: PathBuf },
+    /// Tries again to remove what's left of a deleted worker's files. `{}`: the session list shows how it goes on.
+    #[serde(rename = "worker.clear")]
+    WorkerClear { path: PathBuf },
     /// One list of the workspace's tracker's open items that no worker is for yet, for the creation route's tabs:
     /// `priority` or `recent`. Replies `workflows_off`, `no_tracker`, or `ready` with the items.
     #[serde(rename = "tracker.issues")]
@@ -243,8 +278,28 @@ pub enum ViewRequest {
     /// pi summarizes the conversation now: `{}` once pi has it. Refused while the session works or asks something.
     #[serde(rename = "session.compact")]
     SessionCompact { session: u64 },
+    /// The newest messages of any session, running or not, with every word of `query` (`daemon::SearchResults`).
+    #[serde(rename = "sessions.search")]
+    SessionsSearch { query: String },
+    /// Where a `text`, or a search's `words`, is in a session's whole conversation, oldest first:
+    /// `{matches: [{item, count}]}`.
+    #[serde(rename = "conversation.find")]
+    ConversationFind {
+        session: u64,
+        #[serde(flatten)]
+        sought: crate::search::Sought,
+    },
+    /// The item that shows a message (a search result's `role` and `at`) in a session's conversation: `{item}`, null when
+    /// the conversation doesn't have it.
+    #[serde(rename = "conversation.locate")]
+    ConversationLocate {
+        session: u64,
+        #[serde(flatten)]
+        message: crate::search::MessageRef,
+    },
     /// Watch one session: a snapshot (or, with `from`, a catch-up from the client's copy), then every change. One watch
-    /// per session per connection; watching again replaces it.
+    /// per session per connection; watching again replaces it. One no pi runs is read from its file: its snapshot has no
+    /// state, and nothing follows it.
     #[serde(rename = "session.watch")]
     SessionWatch {
         session: u64,
@@ -267,6 +322,46 @@ pub enum ViewRequest {
     /// One image's data, by the id in its reference block (items and tool outputs never carry image data).
     #[serde(rename = "session.image")]
     SessionImage { session: u64, image: u64 },
+    /// What a session's agent showed the user, oldest first: `{previews}` (`previews::Preview`). Running or not.
+    #[serde(rename = "previews.list")]
+    PreviewsList { session: u64 },
+    /// One variant's page, by its place in its revision: `{data}`, its HTML in base64. The user opens it: the revision
+    /// is seen from now on, on every device.
+    #[serde(rename = "preview.page")]
+    PreviewPage {
+        preview: crate::previews::PreviewId,
+        revision: crate::previews::RevisionNumber,
+        variant: usize,
+    },
+    /// Begins a comment on a revision's variant, as a draft: `{number}`. `key` is the client's id for it: one sent twice
+    /// is one comment. `picture`: the part it's about, a PNG in base64.
+    #[serde(rename = "comment.add")]
+    CommentAdd {
+        preview: crate::previews::PreviewId,
+        revision: crate::previews::RevisionNumber,
+        variant: usize,
+        key: crate::previews::comments::CommentKey,
+        size: crate::previews::comments::ViewSize,
+        target: Box<crate::target::Target>,
+        text: String,
+        picture: String,
+    },
+    /// A draft's text.
+    #[serde(rename = "comment.edit")]
+    CommentEdit {
+        preview: crate::previews::PreviewId,
+        number: crate::previews::comments::CommentNumber,
+        text: String,
+    },
+    /// Deletes a draft.
+    #[serde(rename = "comment.delete")]
+    CommentDelete {
+        preview: crate::previews::PreviewId,
+        number: crate::previews::comments::CommentNumber,
+    },
+    /// Sends a preview's drafts to its session's agent, as one message from the user.
+    #[serde(rename = "comments.send")]
+    CommentsSend { preview: crate::previews::PreviewId },
     /// The diffs of the file changes a question is about, in its subject's order, highlighted
     /// (`session::file_change::FileDiff`), by the question's id.
     #[serde(rename = "session.file_review")]
@@ -274,10 +369,19 @@ pub enum ViewRequest {
     /// An `edit` or `write` call's diff, highlighted (`session::file_change::FileDiff`), by its call id.
     #[serde(rename = "session.tool_diff")]
     SessionToolDiff { session: u64, call_id: String },
-    /// The files of the session's checkout (`project::files::Files`).
-    #[serde(rename = "session.files")]
-    SessionFiles { session: u64 },
-    /// One of its files, highlighted (`project::files::FileContent`), by its path from the checkout's top folder.
+    /// The files of the checkout a prompt box's session has or will have (`project::files::Listing`): what the explorer shows,
+    /// and what the box offers after an `@`.
+    #[serde(rename = "files.list")]
+    FilesList(PromptPlace),
+    /// The agents a message in a prompt box can reference, which it offers after an `@` too:
+    /// `{agents: [messages::agents::AgentEntry]}`.
+    #[serde(rename = "agents.list")]
+    AgentsList(PromptPlace),
+    /// Where the apps find a referenced agent the session list doesn't have: `{found: daemon::FoundSession}`, null once it was
+    /// deleted.
+    #[serde(rename = "agent.find")]
+    AgentFind { agent: crate::messages::Recipient },
+    /// One file of the session's checkout, highlighted (`project::files::FileContent`), by its path from the checkout's top folder.
     /// `preview`: only its first lines.
     #[serde(rename = "session.file")]
     SessionFile {
@@ -312,7 +416,7 @@ pub enum ViewRequest {
     SessionSend {
         session: u64,
         message_id: String,
-        text: String,
+        text: MessageText,
         #[serde(default)]
         mode: SendModeWire,
         /// The prompt box's draft: its images go with the message.
@@ -384,7 +488,7 @@ pub enum ViewRequest {
     ChatSend {
         chat: crate::chat::ChatId,
         message_id: String,
-        text: String,
+        text: MessageText,
         /// As in `session.send`; a rotation happens only before a prompt to an idle session.
         #[serde(default)]
         mode: SendModeWire,
@@ -453,15 +557,22 @@ pub struct ResumePoint {
     pub seq: u64,
 }
 
-/// What `models.list` lists for: a session (live: its pi; a first run not launched: its project), a chat (its live
-/// session's pi, else where it runs), a new session's target, or the settings of no project (`{settings: "models"}`: the
-/// defaults and the profiles).
+/// The prompt box something is listed for: a session's (live: its pi says; a first run not launched: its project), a
+/// chat's (its live session's pi, else where it runs), or a new session's, by its target.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
-pub enum ModelsFor {
+pub enum PromptPlace {
     Session { session: u64 },
     Chat { chat: crate::chat::ChatId },
     Target { target: crate::daemon::DraftTargetRequest },
+}
+
+/// What `models.list` lists for: a prompt box, or the settings of no project (`{settings: "models"}`: the defaults and the
+/// profiles).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ModelsFor {
+    Prompt(PromptPlace),
     Settings { settings: ModelsSettings },
 }
 
@@ -599,6 +710,10 @@ pub struct DaemonState {
     /// The client file's `[[keyboard.shortcuts]]` blocks as written, every device's (the apps resolve them and check a
     /// write for the devices it covers): the last good read's when the file can't be used.
     pub keyboard_shortcuts: Vec<crate::config::KeymapBlock>,
+    /// The kinds of flags a session can have, in the order the user is offered them.
+    pub session_flags: Vec<crate::session::flag::OfferedKind>,
+    /// The word each session status shows.
+    pub status_labels: crate::session::status_labels::StatusLabels,
     /// The theme this device draws with (or why its selection can't be used), and every theme for the selects.
     pub theme: crate::apps::ThemeState,
     /// Why the global files' latest version can't be used (the settings are the last good values).
@@ -636,7 +751,10 @@ mod tests {
         );
         let request = parse(serde_json::json!({"id": "r3", "type": "models.list", "session": 3}));
         assert!(
-            matches!(request, ViewRequest::ModelsList(ModelsFor::Session { session: 3 })),
+            matches!(
+                request,
+                ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Session { session: 3 }))
+            ),
             "{request:?}"
         );
         let request = parse(serde_json::json!({"id": "r3s", "type": "models.list", "settings": "models"}));
@@ -651,7 +769,10 @@ mod tests {
         );
         let request = parse(serde_json::json!({"id": "r3c", "type": "models.list", "chat": 4}));
         assert!(
-            matches!(request, ViewRequest::ModelsList(ModelsFor::Chat { chat: 4 })),
+            matches!(
+                request,
+                ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Chat { chat: 4 }))
+            ),
             "{request:?}"
         );
         let request = parse(serde_json::json!({
@@ -681,13 +802,113 @@ mod tests {
             "target": {"kind": "new_session", "project": "/p", "checkout": {"kind": "new_worker"}}
         }));
         assert!(
-            matches!(request, ViewRequest::ModelsList(ModelsFor::Target { .. })),
+            matches!(
+                request,
+                ViewRequest::ModelsList(ModelsFor::Prompt(PromptPlace::Target { .. }))
+            ),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": "r4c", "type": "commands.list", "session": 3}));
+        assert!(
+            matches!(request, ViewRequest::CommandsList(PromptPlace::Session { session: 3 })),
             "{request:?}"
         );
         let unknown = serde_json::from_value::<ViewEnvelope>(serde_json::json!({
             "id": "r5", "type": "session.set_thinking", "session": 3, "level": "extreme"
         }));
         assert!(unknown.is_err(), "a level pi doesn't have is refused at the boundary");
+    }
+
+    #[test]
+    fn search_requests_parse() {
+        use crate::search::{MessageRef, Role, Sought};
+        let request = parse(serde_json::json!({"id": 1, "type": "sessions.search", "query": "firewall signing"}));
+        assert!(
+            matches!(&request, ViewRequest::SessionsSearch { query } if query == "firewall signing"),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 2, "type": "agent.find", "agent": {"kind": "chat", "chat": 4}}));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::AgentFind {
+                    agent: crate::messages::Recipient::Chat { chat: 4 }
+                }
+            ),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 2, "type": "conversation.find", "session": 4, "text": "sign"}));
+        assert!(
+            matches!(&request, ViewRequest::ConversationFind { session: 4, sought: Sought::Text(text) } if text == "sign"),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 2, "type": "conversation.find", "session": 4, "words": ["sign"]}));
+        assert!(
+            matches!(&request, ViewRequest::ConversationFind { session: 4, sought: Sought::Words(words) } if words == &["sign"]),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({
+            "id": 3, "type": "conversation.locate", "session": 4, "role": "agent", "at": 17
+        }));
+        let message = MessageRef {
+            role: Role::Agent,
+            at: 17,
+        };
+        assert!(
+            matches!(&request, ViewRequest::ConversationLocate { session: 4, message: m } if *m == message),
+            "{request:?}"
+        );
+    }
+
+    #[test]
+    fn preview_requests_parse() {
+        let request = parse(serde_json::json!({"id": 1, "type": "previews.list", "session": 4}));
+        assert!(
+            matches!(request, ViewRequest::PreviewsList { session: 4 }),
+            "{request:?}"
+        );
+        let request =
+            parse(serde_json::json!({"id": 2, "type": "preview.page", "preview": 3, "revision": 2, "variant": 1}));
+        assert!(
+            matches!(
+                request,
+                ViewRequest::PreviewPage {
+                    preview: 3,
+                    revision: 2,
+                    variant: 1
+                }
+            ),
+            "{request:?}"
+        );
+    }
+
+    #[test]
+    fn comment_requests_parse() {
+        let request = parse(serde_json::json!({
+            "id": 1, "type": "comment.add", "preview": 3, "revision": 2, "variant": 0, "key": "K-1",
+            "size": {"name": "mobile", "width": 390, "height": 844}, "target": {"kind": "position", "on": "page", "x": 1, "y": 2},
+            "text": "Bigger", "picture": "cG5n"
+        }));
+        assert!(
+            matches!(&request, ViewRequest::CommentAdd { preview: 3, key, .. } if key.as_str() == "K-1"),
+            "{request:?}"
+        );
+        let request =
+            parse(serde_json::json!({"id": 2, "type": "comment.edit", "preview": 3, "number": 1, "text": "Smaller"}));
+        assert!(
+            matches!(request, ViewRequest::CommentEdit { number: 1, .. }),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 3, "type": "comment.delete", "preview": 3, "number": 1}));
+        assert!(
+            matches!(request, ViewRequest::CommentDelete { preview: 3, number: 1 }),
+            "{request:?}"
+        );
+        let request = parse(serde_json::json!({"id": 4, "type": "comments.send", "preview": 3}));
+        assert!(
+            matches!(request, ViewRequest::CommentsSend { preview: 3 }),
+            "{request:?}"
+        );
     }
 
     #[test]

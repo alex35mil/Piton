@@ -32,6 +32,7 @@ final class DiagramBlockView: PlatformView, EmbeddedBlockView {
     private var diagram: MarkdownDiagram
     private var page: MarkdownDiagram.Page
     private let actions: Actions
+    var markedText: TextKitView? { nil }
 
     init(
         diagram: MarkdownDiagram, drawn: MermaidDiagram, page: MarkdownDiagram.Page, look: CodeBlockLook,
@@ -49,6 +50,8 @@ final class DiagramBlockView: PlatformView, EmbeddedBlockView {
         #else
             isOpaque = false
             backgroundColor = .clear
+            // A new size (its source shown, a turned iPad) draws the panel again instead of stretching it.
+            contentMode = .redraw
         #endif
         SidewaysScroll.hold(canvas, in: scroll)
         // A click (a tap) on the drawing opens it in the Inspector, as the expand button does.
@@ -121,17 +124,18 @@ final class DiagramBlockView: PlatformView, EmbeddedBlockView {
     /// A diagram block's height on `page`: its header, the divider, and the diagram with room above and below, or its
     /// source's lines as a code block's.
     static func height(
-        _ diagram: MarkdownDiagram, drawn: MermaidDiagram, page: MarkdownDiagram.Page, look: CodeBlockLook
+        _ diagram: MarkdownDiagram, drawn: MermaidDiagram, page: MarkdownDiagram.Page, width: CGFloat,
+        look: CodeBlockLook
     ) -> CGFloat {
         switch page {
-        case .drawing: ceil(look.header + look.border + drawn.size.height + look.pad * 2)
-        case .source: look.height(source(diagram))
+        case .drawing: look.height(page: drawn.size.height + look.pad * 2)
+        case .source: look.height(source(diagram), width: width)
         }
     }
 
     private func layoutCanvas() {
         let size = canvas.diagram?.size ?? .zero
-        let width = max(size.width + look.pad * 2, bounds.width)
+        let width = max(size.width + look.pad * 2, look.page(in: bounds).width)
         canvas.frame = CGRect(x: 0, y: 0, width: width, height: size.height + look.pad * 2)
         canvas.inset = look.pad
         SidewaysScroll.fit(scroll, to: canvas.frame.size)
@@ -170,10 +174,9 @@ final class DiagramBlockView: PlatformView, EmbeddedBlockView {
 
     private func place() {
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: look.header)
-        let top = look.header + look.border
-        let body = CGRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 0))
-        scroll.frame = body
-        code.frame = body
+        let page = look.page(in: bounds)
+        scroll.frame = page
+        code.frame = page
         layoutCanvas()
     }
 }

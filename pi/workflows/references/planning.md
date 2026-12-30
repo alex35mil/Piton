@@ -49,10 +49,10 @@ Apply this bar when planning, implementing, and handling review findings. Review
 
 ## Task plans
 
-1. Call `set_activity` with `planning` (start already set it for a new Task), then `review_task` with `phase: "plan"`, and handle the cycle.
+1. Call `set_stage` with `planning` (start already set it for a new Task), then `review_task` with `phase: "plan"`, and handle the cycle.
 2. Call `publish_plan`. A plan listing `## Subtasks` waits for acceptance first ([parent Tasks](./deliverable/parent-task.md)).
 3. Send one message: about five highlights, any [unhandled cases](#credible-cases), open concerns from the review, and any questions.
-4. When the plan [waits for approval](#plan-approval), keep Planning and ask for it. Otherwise call `set_activity` with `execution` and, with no question pending, continue into implementation in the same turn.
+4. When the plan [waits for approval](#plan-approval), keep Planning and ask for it. Otherwise call `set_stage` with `implementing` and, with no question pending, continue into implementation in the same turn.
 
 ### Plan approval
 

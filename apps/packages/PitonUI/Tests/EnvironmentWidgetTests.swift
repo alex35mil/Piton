@@ -6,7 +6,7 @@
     @testable import PitonKit
     @testable import PitonUI
 
-    /// The Environment widget's MCP servers: how tall each form is says what it shows, and pictures for a look by eye.
+    /// The Environment widget's MCP servers: how tall each form is says what it shows. For a look: `mise run apps:render widgets/`.
     @MainActor
     struct EnvironmentWidgetTests {
         private let actions = ActionHandler(
@@ -33,9 +33,9 @@
         private let off = #"{"name":"old-notes","state":{"kind":"off"}}"#
 
         private func show(
-            _ environment: SessionContext.Environment, extended: Bool, dark: Bool = true
+            _ environment: SessionContext.Environment, extended: Bool
         ) async -> NSHostingView<AnyView> {
-            let theme = Theme(Theme.builtIn, appearance: dark ? .dark : .light)
+            let theme = Theme(Theme.builtIn, appearance: .dark)
             let host = NSHostingView(
                 rootView: AnyView(
                     EnvironmentWidget(environment: environment, act: { _, _ in }, extended: .constant(extended))
@@ -48,7 +48,7 @@
                 contentRect: CGRect(x: 0, y: 0, width: 324, height: 700), styleMask: [.titled], backing: .buffered,
                 defer: false)
             window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.appearance = NSAppearance(named: .darkAqua)
             window.contentView = host
             for _ in 0..<5 {
                 host.layoutSubtreeIfNeeded()
@@ -167,11 +167,44 @@
             #expect(clicked.extended)
         }
 
+        @Observable final class Opened {
+            var count = 0
+        }
+
+        struct SessionRow: View {
+            let opened: Opened
+
+            var body: some View {
+                // A page `Browser` never opens: the test mustn't reach the user's browser.
+                PitonWidgetRow("#500", link: .inside(open: { opened.count += 1 }, page: "test:page")) {
+                    PitonChip("Ready")
+                }
+                .frame(width: 300)
+            }
+        }
+
+        /// A row that opens in Piton: a click anywhere on it does, also on its chip, but on its arrow, which is the page's.
+        @Test func aRowOpensInPitonButForItsArrow() async throws {
+            let opened = Opened()
+            let host = try await clickable(SessionRow(opened: opened))
+            defer { host.window?.orderOut(nil) }
+            let middle = host.bounds.height / 2
+            try await click(host, x: 30, y: middle)
+            #expect(opened.count == 1)
+            try await click(host, x: 240, y: middle)
+            #expect(opened.count == 2, "its chip")
+            for x in [274, 296] as [CGFloat] {
+                try await click(host, x: x, y: middle)
+                #expect(opened.count == 2, "the arrow, to the row's edge: at \(x) of \(host.bounds.width)")
+            }
+        }
+
         /// A click on a tag or a row extends the widget; one on a row's button only acts.
         @Test func aClickExtendsExceptOnAButton() async throws {
             let clicked = Clicked()
             let host = try await clickable(Clickable(environment: try environment(failed("github")), clicked: clicked))
             defer { host.window?.orderOut(nil) }
+            let collapsed = host.fittingSize.height
             let row = host.bounds.height - 22
 
             try await click(host, x: 255, y: row)
@@ -179,8 +212,17 @@
             #expect(!clicked.extended, "the button's click is its own")
             try await click(host, x: 60, y: row)
             #expect(clicked.extended, "a row extends")
+            // The expanded form consumes the click itself. The binding can change before the next
+            // layout, so check both transitions and drive layout throughout the observation window.
+            host.layoutSubtreeIfNeeded()
+            try #require(host.fittingSize.height > collapsed)
             clicked.extended = false
-            try await Task.sleep(for: .milliseconds(400))
+            for _ in 0..<10 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            try #require(abs(host.fittingSize.height - collapsed) < 1)
+            try #require(abs(host.bounds.height - collapsed) < 1, "the window fits the collapsed form again")
             try await click(host, x: 50, y: 62)
             #expect(clicked.extended, "and so does a tag")
             #expect(clicked.acts == [.reconnect])
@@ -194,35 +236,6 @@
         @Test func tagsShareTheRoomLeft() {
             #expect(PitonFillRow.widths([60, 20, 40], room: 150) == [70, 30, 50])
             #expect(PitonFillRow.widths([60, 20, 40], room: 60) == [30, 10, 20])
-        }
-
-        /// Written only when asked for: `PITON_WIDGET_SHOTS=<folder>`.
-        @Test(.enabled(if: ProcessInfo.processInfo.environment["PITON_WIDGET_SHOTS"] != nil))
-        func pictures() async throws {
-            let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PITON_WIDGET_SHOTS"]!)
-            let shots: [(String, String)] = [
-                ("fine", [connected("github"), connected("piton"), connected("slack")].joined(separator: ",")),
-                ("failed", [failed("github"), connected("piton"), connected("slack")].joined(separator: ",")),
-                ("several", [failed("github"), failed("linear"), connected("piton"), signIn].joined(separator: ",")),
-                ("many", [failed("a"), failed("linear-dev"), failed("wakes-up"), signIn].joined(separator: ",")),
-                (
-                    "names",
-                    [failed("linear-dev"), signIn, failed("a-server-with-a-long-name")].joined(separator: ",")
-                ),
-                ("off", [connected("github"), off, connected("piton")].joined(separator: ",")),
-            ]
-            for (name, servers) in shots {
-                for extended in [false, true] {
-                    for dark in [true, false] {
-                        let host = await show(try environment(servers), extended: extended, dark: dark)
-                        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                        host.cacheDisplay(in: host.bounds, to: rep)
-                        let png = try #require(rep.representation(using: .png, properties: [:]))
-                        let file = "\(name)-\(extended ? "extended" : "default")-\(dark ? "dark" : "light").png"
-                        try png.write(to: folder.appending(path: file))
-                    }
-                }
-            }
         }
     }
 #endif
