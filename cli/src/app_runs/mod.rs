@@ -22,7 +22,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::sync::{mpsc, oneshot, watch};
 
 #[cfg(test)]
@@ -36,6 +36,7 @@ pub use self::{
 use crate::{
     config::tables::app_runs::{AppRunDefinition, Launch, OncePer},
     launch::Env,
+    project::identity::FolderId,
     session::{SessionKey, lock},
 };
 
@@ -43,13 +44,15 @@ use crate::{
 const SHOWN_LINES: usize = 12;
 
 /// Everything a run was started with but its environment, which may hold secrets: what the daemon keeps on disk to end
-/// it after a crash.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// it after a crash (`state/app_runs.rs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
     /// Unique among all runs, in letters, digits, and `_`: `PITON_APP_RUN`.
     pub id: String,
     pub session: SessionKey,
     pub name: String,
+    /// The project folder it runs in. The database keeps this, and reads the two paths from it.
+    pub folder: FolderId,
     /// The project's source checkout, whose configuration has the definition.
     pub source: PathBuf,
     pub checkout: PathBuf,
@@ -365,6 +368,7 @@ pub mod tests {
             id: new_id("web"),
             session,
             name: "web".into(),
+            folder: FolderId(1),
             source: "/p/app".into(),
             checkout: checkout.into(),
             host: false,
