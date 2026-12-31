@@ -18,7 +18,7 @@ public struct SessionListContent: Sendable, Hashable {
         public let chatLines: [GroupLine]
         public let drafts: [Draft]
         /// Its groups and the sessions in none.
-        public let rows: [ProjectRow]
+        public let rows: [Row]
         /// The fold for its stopped sessions; nil without any, and while a filter is on: it lists what it matches.
         public let fold: Fold?
         /// How many of its rows the filter shows, and how many it has; nil with none on.
@@ -29,6 +29,19 @@ public struct SessionListContent: Sendable, Hashable {
         /// The rows that open something, top to bottom.
         var order: [SessionListRow] {
             chatLines.compactMap(\.row) + drafts.map { .draft($0.key) } + rows.flatMap(\.listRows)
+        }
+    }
+
+    /// A session in no group, or a group as the lines the list draws.
+    public enum Row: Sendable, Hashable, Identifiable {
+        case session(SessionEntry)
+        case group(id: String, lines: [GroupLine])
+
+        public var id: String {
+            switch self {
+            case .session(let session): ProjectRow.id(ofSession: session.key)
+            case .group(let id, _): id
+            }
         }
     }
 
@@ -60,13 +73,15 @@ public struct SessionListContent: Sendable, Hashable {
     /// The row that stays though it doesn't match: the open one, until another opens.
     public let kept: SessionListRow?
 
-    /// `unfolded`: the projects whose stopped sessions show. `keeping`: the open row, which stays when it stops matching.
+    /// `unfolded`: the projects whose stopped sessions show. `shipped`: how groups' shipped sessions do with no filter on;
+    /// what a filter lists is whole. `keeping`: the open row, which stays when it stops matching.
     public init(
-        _ projects: [ProjectGroup], unfolded: Set<String>, filter: SessionFilter = SessionFilter(),
+        _ projects: [ProjectGroup], unfolded: Set<String>, shipped: ShippedCards,
+        filter: SessionFilter = SessionFilter(),
         keeping: SessionListRow? = nil, now: Date = .now, calendar: Calendar = .current
     ) {
         guard filter.isOn else {
-            self.projects = projects.map { Project($0, unfolded: unfolded.contains($0.path)) }
+            self.projects = projects.map { Project($0, unfolded: unfolded.contains($0.path), shipped: shipped) }
             filtered = nil
             matches = []
             kept = nil
@@ -100,6 +115,11 @@ public struct SessionListContent: Sendable, Hashable {
 
     /// Whether `row` is only there for the matching ones under it.
     public func isContext(_ row: SessionListRow) -> Bool { !matches(row) && row != kept }
+
+    /// The pile `session` is in, covered or expanded; nil when it's in none.
+    public func pile(holding session: SessionKey) -> ShippedPile? {
+        projects.lazy.flatMap(\.rows).flatMap(\.lines).compactMap(\.pile).first { $0.sessions.contains(session) }
+    }
 
     /// The id of `row` in the list, which it scrolls to; nil when it isn't there.
     public func id(of row: SessionListRow) -> String? {
@@ -150,11 +170,13 @@ public struct SessionListContent: Sendable, Hashable {
 
 extension SessionListContent.Project {
     /// All of `project`, its stopped sessions while it's unfolded.
-    fileprivate init(_ project: ProjectGroup, unfolded: Bool) {
+    fileprivate init(_ project: ProjectGroup, unfolded: Bool, shipped: ShippedCards) {
         let folded = project.sessions.filter(\.folds)
         self.init(
             group: project, chatLines: project.chatLines(\.showsUnderChat), drafts: project.drafts,
-            rows: project.rows.compactMap { $0.filtered({ !$0.folds || unfolded }) },
+            rows: project.rows.compactMap { $0.filtered({ !$0.folds || unfolded }) }.map {
+                .init($0, shipped: shipped)
+            },
             fold: folded.isEmpty
                 ? nil : .init(count: folded.count, unread: folded.count(where: \.unread), unfolded: unfolded),
             filtered: nil)
@@ -171,28 +193,44 @@ extension SessionListContent.Project {
             // The chat alone only when it matches.
             chatLines: chatLines.count > 1 || chatLines.first?.row.map(shown) == true ? chatLines : [],
             drafts: project.drafts.filter { shown(.draft($0.key)) },
-            rows: project.rows.compactMap { $0.filtered(session, keeping: { shown(.chat($0.chat)) }) },
+            rows: project.rows.compactMap { $0.filtered(session, keeping: { shown(.chat($0.chat)) }) }
+                .map { .init($0, shipped: .whole) },
             fold: nil, filtered: count)
     }
 }
 
 extension GroupLine {
-    /// What it opens; nothing for a parent's header.
+    /// What it opens; nothing for a parent's header or an expanded pile's row.
     public var row: SessionListRow? {
         switch item {
         case .projectChat(let chat), .chat(let chat, _): .chat(chat.chat)
-        case .session(let session): .session(session.key)
-        case .header: nil
+        case .session(let session), .covered(let session, _): .session(session.key)
+        case .header, .pile: nil
+        }
+    }
+
+    /// The pile it's of: a covered session's, or the expanded one it's over.
+    fileprivate var pile: ShippedPile? {
+        switch item {
+        case .covered(_, let pile), .pile(let pile): pile
+        case .projectChat, .chat, .session, .header: nil
         }
     }
 }
 
-extension ProjectRow {
+extension SessionListContent.Row {
+    fileprivate init(_ row: ProjectRow, shipped: ShippedCards) {
+        switch row {
+        case .session(let session): self = .session(session)
+        case .group(let group): self = .group(id: row.id, lines: group.lines(shipped: shipped))
+        }
+    }
+
     /// A group's lines; none for a session in no group.
     fileprivate var lines: [GroupLine] {
         switch self {
         case .session: []
-        case .group(let group): group.lines
+        case .group(_, let lines): lines
         }
     }
 
@@ -200,10 +238,12 @@ extension ProjectRow {
     fileprivate var listRows: [SessionListRow] {
         switch self {
         case .session(let session): [.session(session.key)]
-        case .group: lines.compactMap(\.row)
+        case .group(_, let lines): lines.compactMap(\.row)
         }
     }
+}
 
+extension ProjectRow {
     /// The row with only the sessions `shown` keeps; nil when nothing is left of it.
     fileprivate func filtered(
         _ shown: (SessionEntry) -> Bool, keeping: (ChatEntry) -> Bool = { _ in true }

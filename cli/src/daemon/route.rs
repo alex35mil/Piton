@@ -22,7 +22,7 @@ use crate::{
     },
     project::{
         WorkerPhase, WorkerRefusal,
-        deletion::{DeletionState, WorkerSessions},
+        deletion::{DeletionState, WorkerDeletion, WorkerSessions},
         name::Naming,
         remote::RemoteRetry,
         update::{ProtectedFilesAnswer, Sha},
@@ -983,6 +983,18 @@ impl Daemon {
             message_at: None,
             model: None,
         };
+        // Asked again: looking the item up may have taken a while, and its worker may be in deletion or gone by now.
+        match &checkout {
+            NewCheckout::Worker { name } => {
+                self.enter_worker(&project, name)?;
+                if !crate::project::workers_dir(&project).is_some_and(|dir| dir.join(name).is_dir()) {
+                    return Err(RouteError::Project {
+                        message: format!("the worker {name} is gone"),
+                    });
+                }
+            }
+            NewCheckout::Source | NewCheckout::NewWorker => {}
+        }
         let held = self.records.lock_of(key).lock_owned().await;
         self.insert(&record, Some(draft))?;
         // A project the user started a session in; a chat's own session is no such start.
@@ -1528,15 +1540,16 @@ impl Daemon {
         HeldSessions(held)
     }
 
-    /// Applies a deleted worker to its sessions (`CheckoutDeleted`), or deletes them with their pi files, under the
-    /// locks `held` took. Their pis must have ended.
-    pub(super) fn archive_worker_sessions(&self, name: &str, held: HeldSessions, sessions: WorkerSessions) {
+    /// Applies a deleted worker to its sessions (`CheckoutDeleted`), or deletes the ones its confirmation listed with
+    /// their pi files, under the locks `held` took. Their pis must have ended.
+    pub(super) fn archive_worker_sessions(&self, deletion: &WorkerDeletion, held: HeldSessions) {
+        let name = &deletion.name;
         for (key, _guard) in held.0 {
             let Some(record) = self.records.get(key) else { continue };
             // A chat's session keeps its conversation: the chat goes to History with it (`retire_chat`).
             let fate = match record.owner {
-                session::Owner::Standalone => sessions,
-                session::Owner::Chat { .. } => WorkerSessions::Archive,
+                session::Owner::Standalone if deletion.listed.contains(&key) => deletion.sessions,
+                session::Owner::Standalone | session::Owner::Chat { .. } => WorkerSessions::Archive,
             };
             let outcome = match fate {
                 WorkerSessions::Archive => match self.record(key).map(|r| r.placement) {
@@ -1550,8 +1563,8 @@ impl Daemon {
                     Err(e) => Err(e),
                 },
                 WorkerSessions::Delete => {
-                    let file = record.placement.file().cloned();
-                    file.map_or(Ok(()), |f| remove_pi_file(&f))
+                    let file = record.placement.file().filter(|file| self.only_session_with(key, file));
+                    file.map_or(Ok(()), |f| remove_pi_file(f))
                         .and_then(|()| self.forget(key))
                         .map(|()| crate::log!("session {key}: deleted with its worker {name}"))
                 }
@@ -1560,6 +1573,20 @@ impl Daemon {
                 crate::log!("session {key}: {e}");
             }
         }
+    }
+
+    /// Whether pi's `file` is session `key`'s alone: no other session and no chat has it, by any path. When that can't be
+    /// told, it isn't.
+    fn only_session_with(&self, key: SessionKey, file: &Path) -> bool {
+        let Ok(chats) = lock(&self.state).chat_files() else {
+            return false;
+        };
+        let records = self.records.all();
+        let others = records.iter().filter(|r| r.key != key);
+        !others
+            .filter_map(|r| r.placement.file())
+            .chain(&chats)
+            .any(|other| may_be_same_file(other, file))
     }
 
     /// Renames a session in any state; a live one's pi gets the name too.
@@ -2276,6 +2303,19 @@ async fn within_local_time<T>(
     }
 }
 
+/// Whether two paths are one file, also through a link, or may be: one of them can't be looked at.
+fn may_be_same_file(a: &Path, b: &Path) -> bool {
+    use std::{io::ErrorKind, os::unix::fs::MetadataExt};
+    if a == b {
+        return true;
+    }
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        (Err(e), _) | (_, Err(e)) if e.kind() == ErrorKind::NotFound => false,
+        (Err(_), _) | (_, Err(_)) => true,
+    }
+}
+
 /// Removes pi's session file; one that's already gone is fine.
 fn remove_pi_file(file: &Path) -> Result<()> {
     match std::fs::remove_file(file) {
@@ -2290,6 +2330,29 @@ fn remove_pi_file(file: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_file_by_two_paths() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let at = |path: &str| dir.path().join(path);
+        std::fs::create_dir(at("sessions")).unwrap();
+        std::os::unix::fs::symlink(at("sessions"), at("link")).unwrap();
+        for file in ["sessions/a.jsonl", "sessions/b.jsonl"] {
+            std::fs::write(at(file), "{}").unwrap();
+        }
+        assert!(may_be_same_file(&at("sessions/a.jsonl"), &at("link/a.jsonl")));
+        assert!(!may_be_same_file(&at("sessions/a.jsonl"), &at("link/b.jsonl")));
+        assert!(!may_be_same_file(&at("sessions/a.jsonl"), &at("link/gone")));
+        // One that can't be looked at may be any.
+        std::fs::create_dir(at("closed")).unwrap();
+        std::fs::write(at("closed/c.jsonl"), "{}").unwrap();
+        let mode = |mode| std::fs::set_permissions(at("closed"), std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o000);
+        let unknown = may_be_same_file(&at("closed/c.jsonl"), &at("sessions/a.jsonl"));
+        mode(0o755);
+        assert!(unknown);
+    }
 
     /// Waiting for another worker and reading the remote may take any time; work on this Mac adds up to the limit.
     #[tokio::test(start_paused = true)]

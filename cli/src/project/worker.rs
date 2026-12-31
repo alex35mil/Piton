@@ -969,8 +969,9 @@ mod tests {
             refuse_leftovers(&worker.path, &[("w".into(), worker.path.clone())], Vec::new())?;
         }
         let aside = deletion::aside_of(&worker.path, 1).unwrap();
-        deletion::move_aside(&worker.path, &aside, mise).unwrap();
-        deletion::clear(&aside).unwrap();
+        let folder = deletion::FolderId::of(&worker.path).ok();
+        deletion::move_aside(&worker.path, folder, &aside, mise).unwrap();
+        deletion::clear(&aside, folder).unwrap();
         deletion::tidy(&aside);
         Ok(())
     }
@@ -1623,7 +1624,8 @@ mod tests {
         let blocked = trusted.path.parent().unwrap().join(".deleted");
         std::fs::write(&blocked, "not a folder").unwrap();
         let aside = crate::project::deletion::aside_of(&trusted.path, 1).unwrap();
-        assert!(crate::project::deletion::move_aside(&trusted.path, &aside, Some(&mise)).is_err());
+        let folder = crate::project::deletion::FolderId::of(&trusted.path).ok();
+        assert!(crate::project::deletion::move_aside(&trusted.path, folder, &aside, Some(&mise)).is_err());
         assert!(trusted.path.is_dir() && mise.trusts(&trusted.path).unwrap());
         std::fs::remove_file(&blocked).unwrap();
 
@@ -1751,6 +1753,15 @@ mod tests {
         )
         .unwrap();
         let w = &info.path;
+        let library = source.parent().unwrap().join("library");
+        git(source.parent().unwrap(), &["init", "-q", library.to_str().unwrap()]);
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        git(
+            &library,
+            &[&identity[..], &["commit", "-q", "--allow-empty", "-m", "one"]].concat(),
+        );
+        let add = ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add"];
+        git(w, &[&add[..], &[library.to_str().unwrap(), "library"]].concat());
         std::fs::write(w.join("mise.toml"), "base\n").unwrap();
         git(w, &["add", "mise.toml"]);
         git(w, &["commit", "-q", "-m", "base"]);
@@ -1789,6 +1800,11 @@ mod tests {
         std::fs::write(&file, record("contributorReview", w).to_string()).unwrap();
         assert_eq!(pr_review(w), pristine);
         assert!(!uncommitted(&leftovers(w)) && !unpublished(&leftovers(w)));
+        // Work inside a submodule isn't the review's.
+        std::fs::write(w.join("library/new"), "work").unwrap();
+        assert_eq!(pr_review(w), pristine);
+        assert!(uncommitted(&leftovers(w)));
+        std::fs::remove_file(w.join("library/new")).unwrap();
 
         // A record for another checkout or a finished review doesn't apply.
         std::fs::write(&file, record("contributorReview", &source).to_string()).unwrap();

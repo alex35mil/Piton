@@ -724,7 +724,7 @@ private let decoder = JSONDecoder()
     // The list's rows, one per item: the Epic's chat, its sessions a level in, the parent Task's header, and its
     // sessions two levels in. The Epic's rail runs past its children and turns into its last (the Task's header), and
     // stops there: nothing of it beside the Task's sessions; the Task's own rail turns into its last session.
-    let lines = drawn.lines
+    let lines = drawn.lines(shipped: .whole)
     #expect(
         lines.map(\.id) == [
             "group:github:me/app#10", "session:1", "session:2", "group:github:me/app#20", "session:3", "session:4",
@@ -740,7 +740,10 @@ private let decoder = JSONDecoder()
     // A nested group that isn't the last: the outer rail runs on beside its rows.
     let middle = GroupedSessions(
         parent: drawn.parent, chat: nil, children: [.group(nested), drawn.children[0]])
-    #expect(middle.lines.map(\.rails) == [[], [.through], [.beside, .through], [.beside, .turn], [.turn]])
+    #expect(
+        middle.lines(shipped: .whole).map(\.rails) == [
+            [], [.through], [.beside, .through], [.beside, .turn], [.turn],
+        ])
     // Only session 4 shown (the rest filtered out): the nested group stays, as a header over it.
     let onlySubtask = drawn.filtered { $0.key == 4 }
     #expect(onlySubtask?.sessions.map(\.key) == [4])

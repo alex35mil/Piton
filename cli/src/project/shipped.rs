@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     diff::{DiffError, branch, merge_base},
-    git,
+    git, submodules,
 };
 
 /// The work a branch would ship, as hashes.
@@ -57,12 +57,14 @@ impl ShippedContent {
     /// What `checkout`'s branch would ship into `origin/<base>` now.
     pub fn read(checkout: &Path, base: &str) -> Result<Self, ShippedError> {
         let merge_base = merge_base(checkout, base)?;
+        let hidden = submodules::hidden(checkout);
         let names = |args: &[&str]| -> Result<Vec<String>, DiffError> {
             let out = git::bytes(checkout, args).map_err(DiffError::Git)?;
             Ok(out
                 .split(|byte| *byte == 0)
                 .filter(|name| !name.is_empty())
                 .map(|name| String::from_utf8_lossy(name).into_owned())
+                .filter(|name| !hidden.contains(name))
                 .collect())
         };
         // Modified files (`M`, and `U` while a merge is unresolved) have a change of their own; the rest are whole.

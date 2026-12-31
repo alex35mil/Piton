@@ -114,6 +114,7 @@ fn matches_review(checkout: &Path, state: &ReviewWorkspace) -> bool {
     let scratch = std::env::temp_dir().join(format!("piton-pr-review-{}-{nanos}.index", std::process::id()));
     let with_index = |args: &[&str]| {
         super::git::command(checkout, args)
+            .ok()?
             .env("GIT_INDEX_FILE", &scratch)
             .output()
             .ok()

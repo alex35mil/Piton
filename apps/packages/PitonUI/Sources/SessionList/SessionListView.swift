@@ -67,13 +67,16 @@ struct SessionListView: View {
                         ForEach(project.rows) { projectRow in
                             switch projectRow {
                             case .session(let session): row(session)
-                            case .group(let group):
+                            case .group(_, let lines):
                                 // One list row per item, so each card has its own menu, swipe actions, and selection.
-                                ForEach(group.lines) { line in groupLine(line) }
+                                ForEach(lines) { line in groupLine(line) }
                             }
                         }
                         if let fold = project.fold {
-                            StoppedToggle(count: fold.count, unread: fold.unread, unfolded: fold.unfolded) {
+                            ListFold(
+                                title: fold.unfolded ? "Hide stopped" : "\(fold.count) stopped",
+                                unread: fold.unfolded ? 0 : fold.unread, unfolded: fold.unfolded
+                            ) {
                                 actions.toggleStopped(in: project.group.path)
                             }
                             .listRowStyle()
@@ -287,9 +290,11 @@ struct SessionListView: View {
     /// depth with the groups' hairlines beside it (`GroupRails`). Each is a list row of its own: a card's menu, swipe
     /// actions, and selection are the card's.
     @ViewBuilder private func groupLine(_ line: GroupLine) -> some View {
+        let coveredEnd = CoveredEnd(line: line, selection: selected?.listRow)
         switch line.item {
         case .chat(let chat, _):
             chatRow(chat)
+                .modifier(coveredEnd)
                 .groupRails(line)
                 .listRowStyle(ListRowSpacing(line))
                 .swipeActions(edge: .leading) { unreadAction(chat.session) }
@@ -311,11 +316,39 @@ struct SessionListView: View {
                 .selectionDisabled()
         case .session(let session):
             card(session)
+                .modifier(coveredEnd)
                 .groupRails(line)
                 .listRowStyle(ListRowSpacing(line))
                 .swipeActions(edge: .trailing) { stopAction(session) }
                 .swipeActions(edge: .leading) { unreadAction(session) }
+        case .covered(let session, let pile):
+            coveredCard(session, in: pile)
+                .modifier(coveredEnd)
+                .groupRails(line)
+                .listRowStyle(ListRowSpacing(line))
+                .selectionDisabled()
+                .swipeActions(edge: .trailing) { stopAction(session) }
+                .swipeActions(edge: .leading) { unreadAction(session) }
+        case .pile(let pile):
+            ListFold(title: "Stack \(pile.sessions.count) shipped", unfolded: true) { actions.collapse(pile) }
+                .padding(.vertical, theme.space.xs)
+                .groupRails(line)
+                .listRowStyle(ListRowSpacing(line))
+                .selectionDisabled()
         }
+    }
+
+    /// A shipped session's card under the next one (`ActionHandler.press(covered:in:)`).
+    private func coveredCard(_ session: SessionEntry, in pile: ShippedPile) -> some View {
+        Button {
+            actions.press(covered: session.key, in: pile)
+        } label: {
+            CoveredCard(session: session, selected: selection == session.key, place: actions.listPlace)
+        }
+        .buttonStyle(.plain)
+        .modifier(RowOutline(row: .session(session.key)))
+        .contextMenu { SessionMenuItems(target: .session(session.key)) }
+        .cardMenuPreview(cardShape)
     }
 
     /// The shape a long press lifts and a right-click outlines: the card's own, not the row around it.
@@ -401,7 +434,7 @@ extension EnvironmentValues {
     /// The row the keys are on (`ActionHandler.outlinedRow`).
     @Entry fileprivate var outlinedRow: SessionScreen?
     /// What the list shows: how a row stands to the filter.
-    @Entry fileprivate var sessionList = SessionListContent([], unfolded: [])
+    @Entry fileprivate var sessionList = SessionListContent([], unfolded: [], shipped: .whole)
 }
 
 /// Nothing in the list matches the filter. Messages aren't looked in here: the search of every session is offered with
@@ -464,6 +497,24 @@ private struct RowOutline: ViewModifier {
     }
 }
 
+/// Draws the end of the covered card above behind a row's own, as that card looks (`GroupLine.covers`).
+private struct CoveredEnd: ViewModifier {
+    let line: GroupLine
+    let selection: SessionListRow?
+    @Environment(\.outlinedRow) private var outlined
+
+    func body(content: Content) -> some View {
+        if let session = line.covers {
+            content.coveredTileEnd(
+                selected: selection == .session(session),
+                focused: outlined.map { $0.isSame(as: .session(session)) } ?? false,
+                underSelected: selection != nil && selection == line.row, gap: ListRowSpacing.gap)
+        } else {
+            content
+        }
+    }
+}
+
 extension View {
     /// On touch, a long press lifts `shape` (the card), not the row around it. The Mac's menu outlines its row: it has
     /// no preview shape.
@@ -482,9 +533,13 @@ extension View {
         let insets =
             switch spacing {
             case .row, .closingGroup:
-                EdgeInsets(top: 4, leading: SessionListInsets.side, bottom: 4, trailing: SessionListInsets.side)
+                EdgeInsets(
+                    top: ListRowSpacing.gap, leading: SessionListInsets.side, bottom: ListRowSpacing.gap,
+                    trailing: SessionListInsets.side)
             case .inGroup:
-                EdgeInsets(top: 4, leading: SessionListInsets.side, bottom: 0, trailing: SessionListInsets.side)
+                EdgeInsets(
+                    top: ListRowSpacing.gap, leading: SessionListInsets.side, bottom: 0,
+                    trailing: SessionListInsets.side)
             }
         #if os(macOS)
             return padding(insets)
@@ -507,6 +562,10 @@ enum SessionListInsets {
 /// its group's too), or a group's last row (spaced as an ordinary row from what follows).
 enum ListRowSpacing {
     case row, inGroup, closingGroup
+
+    /// Over every row, and under the ones that aren't followed by one of their group: what a group's hairlines and a covered
+    /// card's end reach up across.
+    static let gap: CGFloat = 4
 
     init(_ line: GroupLine) {
         self = line.closesGroup ? .closingGroup : .inGroup
@@ -566,12 +625,12 @@ struct ProjectHeader: View {
     }
 }
 
-/// The fold for a project's stopped sessions.
-struct StoppedToggle: View {
+/// The row that shows or hides some of the list's sessions: a project's stopped ones, or an expanded pile's.
+struct ListFold: View {
     @Environment(\.theme) private var theme
-    let count: Int
-    /// How many of them are unread: shown while they're folded away.
-    let unread: Int
+    let title: String
+    /// How many of the hidden ones are unread.
+    var unread = 0
     let unfolded: Bool
     let toggle: () -> Void
     @Environment(\.typography) private var typography
@@ -580,8 +639,8 @@ struct StoppedToggle: View {
         Button(action: toggle) {
             HStack(spacing: 6) {
                 Image(systemName: unfolded ? "chevron.down" : "chevron.right")
-                Text(unfolded ? "Hide stopped" : "\(count) stopped")
-                if !unfolded { UnreadCount(count: unread) }
+                Text(title)
+                UnreadCount(count: unread)
             }
             .font(typography.data(.caption))
             .foregroundStyle(theme.dim)

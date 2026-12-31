@@ -695,10 +695,14 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::WorkerKeep { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
-            daemon.keep_worker(&path);
-            json!({})
-        })),
+        ViewRequest::WorkerKeep { path } => {
+            // Known by its source, as one that's gone: another folder may be at its path.
+            let known = daemon.failed_deletion_source(&path).unwrap_or_else(|| path.clone());
+            Handled::Now(checked_worker(daemon, &known).map(|_| {
+                daemon.keep_worker(&path);
+                json!({})
+            }))
+        }
         // The session list shows how it goes on.
         ViewRequest::WorkerClear { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
             crate::log!("view client {watcher}: remove what's left of worker {}", path.display());

@@ -5,7 +5,7 @@
 //! When it can't tell, the answer is never "the user's own".
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::Metadata,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
@@ -149,22 +149,28 @@ fn absent(e: &std::io::Error) -> bool {
     )
 }
 
-/// Git in `repository`, running nothing of its own: a broken one never answers for the one around it.
+/// Git in `repository`: a broken one never answers for the one around it.
 fn git(repository: &Path, args: &[&str]) -> Option<Output> {
-    let mut command = Command::new("git");
-    for (variable, _) in std::env::vars_os().filter(|(name, _)| name.as_bytes().starts_with(b"GIT_")) {
-        command.env_remove(variable);
+    prepared(repository, args)?.output().ok()
+}
+
+/// The daemon's own Git (`project::git`), without any `GIT_*` variable this process inherited: none may change the answer.
+fn prepared(repository: &Path, args: &[&str]) -> Option<Command> {
+    let mut command = crate::project::git::command(repository, args).ok()?;
+    let set: Vec<OsString> = command
+        .get_envs()
+        .filter(|(_, value)| value.is_some())
+        .map(|(name, _)| name.to_os_string())
+        .collect();
+    for (name, _) in std::env::vars_os() {
+        if name.as_bytes().starts_with(b"GIT_") && !set.contains(&name) {
+            command.env_remove(name);
+        }
     }
     command
-        .arg("-C")
-        .arg(repository)
-        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
         .env("GIT_CEILING_DIRECTORIES", repository.parent().unwrap_or(repository))
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .ok()
+        .stdin(std::process::Stdio::null());
+    Some(command)
 }
 
 /// Whether `repository` has `.piton/<name>` of `checkout`, which is it or is inside it, as far back as `reach` says;
@@ -466,6 +472,38 @@ mod tests {
         git(&r.checkout, &["rm", "-qf", ".piton/config.local.toml"]);
         git(&r.checkout, &["commit", "-qm", "y"]);
         assert_eq!(new(&r), LocalOrigin::Repository, "its history");
+    }
+
+    /// Replacing the commit that had the file doesn't take it out of the history.
+    #[test]
+    fn a_replaced_commit_still_counts() {
+        let r = repo();
+        std::fs::write(r.file(), "").unwrap();
+        git(&r.checkout, &["init", "-q"]);
+        git(&r.checkout, &["commit", "-qm", "empty", "--allow-empty"]);
+        git(&r.checkout, &["tag", "empty"]);
+        git(&r.checkout, &["add", "-f", ".piton"]);
+        git(&r.checkout, &["commit", "-qm", "x"]);
+        git(&r.checkout, &["replace", "HEAD", "empty"]);
+        git(&r.checkout, &["rm", "-q", "--cached", ".piton/config.local.toml"]);
+        assert_eq!(r.origin(), Some(LocalOrigin::Repository));
+    }
+
+    /// The daemon's own Git keeps what it sets, and nothing inherited is left to change the answer.
+    #[test]
+    fn git_runs_without_inherited_variables() {
+        let command = prepared(Path::new("/r/app"), &["ls-files"]).unwrap();
+        let set = |name: &str| {
+            let found = command.get_envs().find(|(key, _)| *key == OsStr::new(name));
+            found.map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        };
+        assert_eq!(set("GIT_CEILING_DIRECTORIES"), Some(Some("/r".into())));
+        assert_eq!(set("GIT_NO_REPLACE_OBJECTS"), Some(Some("1".into())));
+        assert_eq!(set("GIT_OPTIONAL_LOCKS"), Some(Some("0".into())));
+        for (name, _) in std::env::vars_os().filter(|(name, _)| name.as_bytes().starts_with(b"GIT_")) {
+            let name = name.to_string_lossy();
+            assert!(set(&name).is_some(), "{name} is inherited");
+        }
     }
 
     #[test]

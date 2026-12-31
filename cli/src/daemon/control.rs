@@ -77,10 +77,12 @@ impl Daemon {
                 force,
                 with_children,
             } => {
-                match self
-                    .delete_worker(path, super::DeleteConsent::Leftovers { force, with_children })
-                    .await
-                {
+                let consent = super::DeleteConsent::Leftovers {
+                    folder: super::AskedFolder::Any,
+                    force,
+                    with_children,
+                };
+                match self.delete_worker(path, consent).await {
                     Ok(super::Deleted { stopped }) => ControlResponse::WorkerDeleted { stopped },
                     Err(refusal) => ControlResponse::WorkerRefused { refusal },
                 }

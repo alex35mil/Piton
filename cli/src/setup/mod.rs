@@ -17,7 +17,7 @@ pub use self::service::{
     reload as reload_service, status as service_status, uninstall as uninstall_service,
     uninstall_collector as uninstall_collector_service,
 };
-use crate::config::DaemonConfig;
+use crate::{config::DaemonConfig, project::git};
 
 /// Version of the JSON output. The Mac app refuses one it doesn't know.
 pub const FORMAT: u32 = 1;
@@ -318,15 +318,7 @@ fn configuration(config: &DaemonConfig) -> Status {
 /// ignored there.
 fn local_files_in_git(global: &Path) -> Option<String> {
     let dir = std::fs::canonicalize(global).ok()?;
-    let inside = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&dir)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
-        .ok()?;
-    if !inside.status.success() {
-        return None;
-    }
+    git::read(&dir, &["rev-parse", "--is-inside-work-tree"]).ok()?;
     let local: Vec<String> = std::fs::read_dir(&dir)
         .ok()?
         .flatten()
@@ -335,14 +327,7 @@ fn local_files_in_git(global: &Path) -> Option<String> {
         .collect();
     let exposed: Vec<&String> = local
         .iter()
-        .filter(|name| {
-            !std::process::Command::new("git")
-                .arg("-C")
-                .arg(&dir)
-                .args(["check-ignore", "-q", "--", name])
-                .status()
-                .is_ok_and(|status| status.success())
-        })
+        .filter(|name| git::read(&dir, &["check-ignore", "-q", "--", name]).is_err())
         .collect();
     (!exposed.is_empty()).then(|| {
         format!(

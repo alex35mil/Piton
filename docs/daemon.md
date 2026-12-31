@@ -35,7 +35,7 @@ never recorded.
 
 Deleting a worker, from any client, archives its sessions: they leave the list, and their conversations stay in the
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
-file, and can delete a worker with all its sessions.
+file, and can delete a worker with the sessions its confirmation lists.
 
 The apps don't wait for a worker's deletion: its sessions show "Deleting" until the clone's files are gone, and a restart
 of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens
@@ -134,6 +134,11 @@ the apps ask, and `piton worker create` refuses (`protected_files_update`) and p
 (`--approve-protected-files <sha>`). To answer once for all of them, set
 `update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
 creating a worker and leaves your checkout as it is after shipping.
+
+Outside the sandbox, Piton's own Git runs the filters your settings name, such as Git LFS, and no filter only the
+repository's `.git/config` names (except Git LFS's own). A touched file under one, such as git-crypt's, can show as
+changed until you run `git status` there. In a partial clone, Piton's reads download nothing by themselves: when a diff
+is missing, run `git diff origin/<base>` in the checkout.
 
 Creating workers and updating your checkout run one at a time for each repository, whoever asks: a second one there waits
 for the first. A deletion waits for neither. A deleted worker's folder is moved to `<repo>.workers/.deleted/` first and its
@@ -489,6 +494,7 @@ which ⇧⌘← and ⇧⌘→ still do.
 What has the focus is outlined; the prompt box shows its caret.
 
 - **Sidebar:** the outline starts on the open session. ↑ and ↓ move it, and open nothing; ↩ opens the outlined session.
+  → expands the pile of shipped sessions it's in, and ← collapses it.
 - **Widgets:** the outline starts on the first. ↑ and ↓ move it; Space or ↩ expands or collapses the outlined one. With the Review Panel
   open they're hidden, and the key for right goes to the mockup. On an iPad the key slides them in, and going back puts them away.
 - **Comments:** ↑ and ↓ go through them, and ↩ opens an unsent one.

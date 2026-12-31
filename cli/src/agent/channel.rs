@@ -1,7 +1,7 @@
 //! The channel's contract: who may ask the daemon what, over `agent.sock`.
 //!
 //! Every request names its caller with a token, and the daemon also checks the process on the other end of the
-//! connection ([`Peer`]): a token is accepted only from the process it was given to. Each [`Caller`] has its own
+//! connection ([`Peer`]): a token is accepted only from the process it was given to, while that process runs. Each [`Caller`] has its own
 //! token, so a bash call never holds pi's, and [`authorize`] says which callers may send each [`Request`], matched
 //! exhaustively.
 //!
@@ -10,7 +10,7 @@
 //! | pi's process | the session token, issued at launch | pi's process |
 //! | a process pi started | pi's session token | a descendant of pi's process (`facts` only) |
 //! | a bash call | a call token, issued when the daemon starts the call | the call's process group |
-//! | the launch helper | the one-time launch token | any process (spent once) |
+//! | the launch helper | the one-time launch token | the process the daemon started for the launch, or a descendant (spent once) |
 
 use std::collections::HashMap;
 
@@ -114,6 +114,11 @@ impl AuditToken {
     pub fn pid(self) -> i32 {
         self.0[5] as i32
     }
+
+    /// The pid's version (`audit_token_to_pidversion`: the last word): another process with the same pid has another.
+    fn version(self) -> u32 {
+        self.0[7]
+    }
 }
 
 /// Why the connecting process couldn't be identified.
@@ -151,6 +156,21 @@ impl Peer {
     }
 }
 
+impl Peer {
+    /// Whether the process that connected still runs, and is what it was then: a connection can outlive it in a child's
+    /// hands, and its pid can be another process's by the time a request comes. False when the system doesn't say.
+    pub fn current(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            crate::processes::pid_version(self.pid) == Some(self.audit.version())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            group_of(self.pid).is_some()
+        }
+    }
+}
+
 /// `pid`'s process group, when it still runs.
 fn group_of(pid: i32) -> Option<i32> {
     nix::unistd::getpgid(Some(nix::unistd::Pid::from_raw(pid)))
@@ -181,7 +201,16 @@ enum Credential {
     },
     Launch {
         launch: Launch,
+        starter: Starter,
     },
+}
+
+/// The process the daemon started for a launch, which the helper is or descends from: unknown from when the token is put
+/// in its environment until the daemon started it.
+#[derive(Debug, Clone, Copy)]
+enum Starter {
+    Starting,
+    Started { pid: i32 },
 }
 
 /// A call's process group: unknown from when the token is put in the call's environment until the daemon started it.
@@ -199,8 +228,8 @@ pub enum Unaccepted {
     UnknownToken,
     /// The token belongs to another process.
     WrongProcess,
-    /// The process the token belongs to isn't known yet: pi's before the daemon recorded its start, a call's before the
-    /// daemon started it. Only for a moment; the socket asks again before refusing.
+    /// The process the token belongs to isn't known yet: pi's before the daemon recorded its start, a call's or a
+    /// launch's before the daemon started it. Only for a moment; the socket asks again before refusing.
     NotYet,
 }
 
@@ -228,6 +257,7 @@ impl Tokens {
                     launch.clone(),
                     Credential::Launch {
                         launch: Launch::Session(session),
+                        starter: Starter::Starting,
                     },
                 );
                 Some(launch)
@@ -241,6 +271,13 @@ impl Tokens {
     pub fn pi_started(&self, session: SessionKey, pid: i32) {
         if let Some(entry) = lock(&self.pi).get_mut(&session) {
             *entry = PiProcess::Known { pid };
+        }
+    }
+
+    /// The launch `token` was made for started as process `pid`: only it and what descends from it may use the token.
+    pub fn launch_started(&self, token: &str, pid: i32) {
+        if let Some(Credential::Launch { starter, .. }) = lock(&self.tokens).get_mut(token) {
+            *starter = Starter::Started { pid };
         }
     }
 
@@ -273,6 +310,7 @@ impl Tokens {
             token.clone(),
             Credential::Launch {
                 launch: Launch::Run(run),
+                starter: Starter::Starting,
             },
         );
         lock(&self.runs).insert(run, report);
@@ -303,7 +341,8 @@ impl Tokens {
         }
     }
 
-    /// The caller `token` names, checked against `peer`. A launch token is spent.
+    /// The caller `token` names, checked against `peer`. A launch token is spent once it's accepted: another process's
+    /// try leaves it to its launch.
     pub fn accept(&self, token: &str, peer: &Peer) -> Result<Caller, Unaccepted> {
         let mut tokens = lock(&self.tokens);
         let credential = *tokens.get(token).ok_or(Unaccepted::UnknownToken)?;
@@ -321,10 +360,14 @@ impl Tokens {
                 CallGroup::Started(_) => Err(Unaccepted::WrongProcess),
                 CallGroup::Starting => Err(Unaccepted::NotYet),
             },
-            Credential::Launch { launch } => {
-                tokens.remove(token);
-                Ok(Caller::Launcher { launch })
-            }
+            Credential::Launch { launch, starter } => match starter {
+                Starter::Started { pid } if pid == peer.pid || crate::processes::descends_from(peer.pid, pid) => {
+                    tokens.remove(token);
+                    Ok(Caller::Launcher { launch })
+                }
+                Starter::Started { .. } => Err(Unaccepted::WrongProcess),
+                Starter::Starting => Err(Unaccepted::NotYet),
+            },
         }
     }
 
@@ -340,8 +383,11 @@ impl Tokens {
             | Credential::Call { session: s, .. }
             | Credential::Launch {
                 launch: Launch::Session(s),
+                ..
             } => *s != session,
-            Credential::Launch { launch: Launch::Run(_) } => true,
+            Credential::Launch {
+                launch: Launch::Run(_), ..
+            } => true,
         });
         lock(&self.pi).remove(&session);
     }
@@ -361,6 +407,13 @@ pub struct RunToken {
 }
 
 impl RunToken {
+    /// The run started as process `pid`: only it and what descends from it may use the token.
+    pub fn started(&self, pid: i32) {
+        if let Some(tokens) = self.tokens.upgrade() {
+            tokens.launch_started(&self.token, pid);
+        }
+    }
+
     /// The helper's report: fnox's proxy URL, or `None` when it has none. Resolves once; `None` after that, or when the
     /// token was forgotten.
     pub async fn reported(&mut self) -> Option<Option<String>> {
@@ -1285,19 +1338,102 @@ mod tests {
         assert!(tokens.accept(&other.token, &peer(700, 700)).is_ok());
     }
 
-    /// The launch token is spent once, from whichever process (the helper isn't pi yet).
+    /// A launch token is its launch's: the process the daemon started, once it's known. It's spent once, by it alone.
     #[test]
-    fn the_launch_token_is_spent_once() {
+    fn the_launch_token_is_spent_once_by_its_launch() {
         let tokens = Tokens::default();
-        let issued = tokens.issue_session(3, true).unwrap();
-        let launch = issued.launch.unwrap();
+        let launch = tokens.issue_session(3, true).unwrap().launch.unwrap();
+        assert_eq!(tokens.accept(&launch, &peer(42, 42)), Err(Unaccepted::NotYet));
+        tokens.launch_started(&launch, 42);
+        assert_eq!(
+            tokens.accept(&launch, &peer(1, 42)),
+            Err(Unaccepted::WrongProcess),
+            "another process, whatever its group"
+        );
         assert_eq!(
             tokens.accept(&launch, &peer(42, 42)),
             Ok(Caller::Launcher {
                 launch: Launch::Session(3)
-            })
+            }),
+            "the refused try didn't spend it"
         );
         assert_eq!(tokens.accept(&launch, &peer(42, 42)), Err(Unaccepted::UnknownToken));
+    }
+
+    /// What descends from the started process may use its launch token (behind fnox the helper is its child), also from
+    /// an operating-system session of its own. Real processes: this test process plays the started one.
+    #[test]
+    fn a_launch_token_is_its_descendants_too() {
+        let me = std::process::id() as i32;
+        let mut child = std::process::Command::new("/usr/bin/perl")
+            .args(["-MPOSIX", "-e", "$| = 1; print POSIX::setsid(), \"\\n\"; sleep 5"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+        let pid = child.id() as i32;
+        let tokens = Arc::new(Tokens::default());
+        let session = tokens.issue_session(5, true).unwrap().launch.unwrap();
+        let run = tokens.issue_run().unwrap();
+        let answers = [(&session, Launch::Session(5)), (&run.token, Launch::Run(run.run))].map(|(token, launch)| {
+            // Started as the child: this process, its parent, isn't its descendant.
+            tokens.launch_started(token, pid);
+            let parent = tokens.accept(token, &peer(me, me));
+            tokens.launch_started(token, me);
+            let child = [(); 2].map(|()| tokens.accept(token, &peer(pid, pid)));
+            (launch, parent, child)
+        });
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(line.trim(), pid.to_string(), "it leads a session of its own");
+        for (launch, parent, child) in answers {
+            assert_eq!(parent, Err(Unaccepted::WrongProcess));
+            assert_eq!(child, [Ok(Caller::Launcher { launch }), Err(Unaccepted::UnknownToken)]);
+        }
+    }
+
+    /// A peer is current while the process that connected runs; not once it ended, though its child still holds the
+    /// connection, and not when its pid has another version.
+    #[tokio::test]
+    async fn a_peer_is_current_while_its_process_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let Ok(listener) = tokio::net::UnixListener::bind(&path) else {
+            eprintln!("skipped: this environment refuses test sockets");
+            return;
+        };
+        let connect = "use IO::Socket::UNIX; $s = IO::Socket::UNIX->new(Peer => $ARGV[0]) or exit 3; \
+                       if (fork) { <STDIN>; exit } sleep 5";
+        let mut child = std::process::Command::new("/usr/bin/perl")
+            .args(["-e", connect])
+            .arg(&path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let accepted = tokio::time::timeout(std::time::Duration::from_secs(3), listener.accept()).await;
+        let Ok(Ok((stream, _))) = accepted else {
+            let _ = child.kill();
+            assert_eq!(
+                child.wait().unwrap().code(),
+                Some(3),
+                "only a refused connection skips this test"
+            );
+            eprintln!("skipped: this environment refuses test sockets");
+            return;
+        };
+        let peer = Peer::of(&stream).unwrap();
+        assert_eq!(peer.pid, child.id() as i32);
+        assert!(peer.current());
+        #[cfg(target_os = "macos")]
+        {
+            let mut later = peer;
+            later.audit.0[7] = later.audit.0[7].wrapping_add(1);
+            assert!(!later.current(), "another process with its pid");
+        }
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert!(!peer.current(), "it ended; its child holds the connection");
     }
 
     /// A one-off run's launch token is spent once too; its report reaches the run's guard, and dropping the guard
@@ -1306,6 +1442,9 @@ mod tests {
     async fn a_run_token_reports_to_its_run() {
         let tokens = Arc::new(Tokens::default());
         let mut issued = tokens.issue_run().unwrap();
+        assert_eq!(tokens.accept(&issued.token, &peer(42, 42)), Err(Unaccepted::NotYet));
+        issued.started(42);
+        assert_eq!(tokens.accept(&issued.token, &peer(1, 1)), Err(Unaccepted::WrongProcess));
         let caller = tokens.accept(&issued.token, &peer(42, 42)).unwrap();
         let Caller::Launcher {
             launch: Launch::Run(run),

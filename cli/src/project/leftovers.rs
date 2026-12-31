@@ -11,6 +11,7 @@ use serde::Serialize;
 use super::{
     git,
     pr_review::{PrReview, pr_review},
+    submodules,
 };
 
 /// How many changes, and how many commits, are listed for the apps; the rest are only counted.
@@ -86,9 +87,22 @@ pub fn leftovers(path: &Path) -> Leftovers {
         Some(PrReview::Changed { .. }) | None => (None, false),
     };
     // NUL-separated, so a path is read as it is, never quoted.
-    let changes = git::bytes(path, &["status", "--porcelain", "-z"]).map(|out| match pristine {
-        true => Vec::new(),
-        false => changed_files(&out),
+    let changes = git::bytes(path, &["status", "--porcelain", "-z"]).and_then(|out| {
+        let mut changes = match pristine {
+            true => Vec::new(),
+            false => changed_files(&out),
+        };
+        // Work inside a submodule is never the review's.
+        for submodule in submodules::with_work(path, submodules::Counted::Everything)? {
+            // Listed already when it's at another commit too.
+            if !changes.iter().any(|file| file.path == submodule) {
+                changes.push(ChangedFile {
+                    path: submodule,
+                    change: FileChange::Changed,
+                });
+            }
+        }
+        Ok(changes)
     });
     let commits = git::read(path, &["log", "--branches", "--not", "--remotes", "--format=%h%x09%s"])
         .map(|out| unpushed_commits(&out));
@@ -283,6 +297,103 @@ mod tests {
         let other = leftovers(repo);
         assert_eq!(other.changes, many.changes);
         assert_ne!(other.fingerprint, many.fingerprint);
+    }
+
+    /// Work in a submodule, or in one inside it, would be lost too; one without any isn't listed.
+    #[test]
+    fn work_in_a_submodule_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let run = |at: &Path, args: &[&str]| {
+            let settings = [
+                "-c",
+                "protocol.file.allow=always",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+            ];
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(at)
+                .args(settings)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        for name in ["inner", "library", "app"] {
+            run(&root, &["init", "-q", "-b", "main", name]);
+            std::fs::write(root.join(name).join("file"), "1").unwrap();
+            run(&root.join(name), &["add", "."]);
+            run(&root.join(name), &["commit", "-qm", "one"]);
+        }
+        let add = |at: &str, name: &str| {
+            let url = root.join(name);
+            run(
+                &root.join(at),
+                &["submodule", "--quiet", "add", url.to_str().unwrap(), name],
+            );
+            run(&root.join(at), &["commit", "-qm", "submodule"]);
+        };
+        add("library", "inner");
+        add("app", "library");
+        let app = root.join("app");
+        run(&app, &["submodule", "--quiet", "update", "--init", "--recursive"]);
+        let listed = |changes: &[ChangedFile]| Found::Listed {
+            first: changes.to_vec(),
+            total: changes.len(),
+        };
+        assert_eq!(leftovers(&app).changes, listed(&[]));
+        // What only the checkout ignores is new in its submodule.
+        std::fs::write(root.join("ignored"), "generated\n").unwrap();
+        run(
+            &app,
+            &["config", "core.excludesFile", root.join("ignored").to_str().unwrap()],
+        );
+        std::fs::write(app.join(".git/info/exclude"), "generated\n").unwrap();
+        std::fs::write(app.join("library/generated"), "").unwrap();
+        assert_eq!(leftovers(&app).changes, listed(&[file("library", FileChange::Changed)]));
+        // What the submodule itself ignores isn't.
+        let exclude = git::read(&app.join("library"), &["rev-parse", "--git-path", "info/exclude"]).unwrap();
+        std::fs::write(app.join("library").join(exclude), "generated\n").unwrap();
+        assert_eq!(leftovers(&app).changes, listed(&[]));
+        std::fs::remove_file(app.join("library/generated")).unwrap();
+        // Programs the submodule's own settings name don't run.
+        let ran = root.join("ran");
+        let program = format!("touch '{}'; cat", ran.display());
+        let library = app.join("library");
+        run(&library, &["config", "filter.x.clean", &program]);
+        run(&library, &["config", "core.fsmonitor", &program]);
+        let attributes = git::read(&library, &["rev-parse", "--git-path", "info/attributes"]).unwrap();
+        std::fs::create_dir_all(library.join(&attributes).parent().unwrap()).unwrap();
+        std::fs::write(library.join(&attributes), "* filter=x\n").unwrap();
+        // Touched, with the same content.
+        std::fs::write(app.join("library/file"), "1").unwrap();
+        assert_eq!(leftovers(&app).changes, listed(&[]));
+        for path in ["library/file", "library/new", "library/inner/file", "library/inner/new"] {
+            let before = std::fs::read(app.join(path)).ok();
+            std::fs::write(app.join(path), "work").unwrap();
+            assert_eq!(
+                leftovers(&app).changes,
+                listed(&[file("library", FileChange::Changed)]),
+                "{path}"
+            );
+            match before {
+                Some(content) => std::fs::write(app.join(path), content).unwrap(),
+                None => std::fs::remove_file(app.join(path)).unwrap(),
+            }
+        }
+        assert!(!ran.exists());
+        // Staged only: the file on disk is as it was committed.
+        std::fs::write(app.join("library/file"), "staged").unwrap();
+        run(&app.join("library"), &["add", "file"]);
+        std::fs::write(app.join("library/file"), "1").unwrap();
+        assert_eq!(leftovers(&app).changes, listed(&[file("library", FileChange::Changed)]));
     }
 
     #[test]

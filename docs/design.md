@@ -456,16 +456,22 @@ says "worker".
   for every caller. It uses no network and leaves the source as it is.
   1. **Accepted** after local checks only: the worker exists, nothing differs from what the user confirmed, nothing
      would be lost unforced, and mise is installed when it's on. It never waits for the source's lock or a session's
-     running step. The deletion of each worker is saved (`worker_deletions`), and the apps get their answer.
+     running step. The deletion of each worker is saved (`worker_deletions`) with what was agreed to: which folder it is
+     (device and inode) and the sessions the confirmation listed. The apps get their answer. The folder is the one the
+     user was asked about: another one at the path by then (the worker deleted and made again, say) is `changed`, for an
+     agent's `delete_worker` too.
   2. **Stopping:** nothing launches in the workers from here on (a resume, a new session, or a message is refused).
      Their pis stop at once, then their sessions' locks are taken, so a step going on ends first. Work that a session
      left behind meanwhile refuses an unforced deletion.
   3. **Moved aside:** the clone is renamed to `<repo>.workers/.deleted/<name>-<time>`, in one step, so a failure leaves
-     the whole worker. mise's trust in it is dropped just before, and given back when the rename fails. Its row goes,
+     the whole worker. Only the folder that was agreed to is moved: with another one or a link at its path, or when it
+     can't be told, the deletion fails. All the workers' folders are looked at before the first is moved. mise's trust in it is dropped just before, and given back when the rename fails. Its row goes,
      and whoever waits (the CLI, an agent) gets their answer. Its sessions stay listed as deleting, and its name taken.
-  4. **Cleared:** its files are removed, `.piton/.local` first, as a link; the clones of one deletion at the same time,
-     which is faster than one by one. Then its sessions are archived or deleted, and a parent's chat moves to History
-     (unless it went on in another worker meanwhile). Each worker leaves the list when its own files are gone.
+  4. **Cleared:** its files are removed (another folder at the place it was moved to stays, as `NotCleared`), `.piton/.local` first, as a link; the clones of one deletion at the same time,
+     which is faster than one by one. Then its sessions are archived, or the ones the confirmation listed are deleted,
+     each with its pi file unless another session or a chat has that file too. Conversations that were archived before
+     stay, also those of an earlier worker of the same name. A parent's chat moves to History (unless it went on in
+     another worker meanwhile). Each worker leaves the list when its own files are gone.
 
   A parent's children go first, deepest first; the first failure ends it, and the workers not reached yet stay. A failed
   deletion is kept on the worker that was asked for, until the user keeps the worker (`worker.keep`, or by resuming or
@@ -502,8 +508,23 @@ says "worker".
   agent's Git does (SSH through the SSH agent with `~/.ssh/config` and `known_hosts` readable, as the `standard`
   profile grants; HTTPS with the keychain readable, a `"read"` entry in `[sandbox.filesystem]`); when it can't,
   creation is refused naming that (`fetch`). Commands that run hooks have no limit. The target is the commit `git ls-remote` reports, never a
-  remote-tracking ref an agent could have rewritten. Read-only Git commands and index bookkeeping run on the host
-  with hooks and fsmonitor off.
+  remote-tracking ref an agent could have rewritten. Read-only Git commands and index bookkeeping run on the host,
+  with the daemon's own Git:
+  - **The daemon's own Git** (`project/git.rs`) is the one place that starts Git on the host, here and for everything
+    else the daemon reads in a checkout. What it runs comes from the user's settings, never from the checkout's: no
+    hooks (files or `hook.*` settings), fsmonitor, signature checks, external diffs, or textconv. A filter runs as the
+    system's or the user's settings have it, unless they include it from a file in the project; one only the checkout
+    sets doesn't, except exactly what `git lfs install` writes. So a file under another filter of the checkout's own
+    can show as changed once it's touched, until Git run in the checkout refreshes its index. Reading those settings
+    costs one more Git process for commands that could run a filter or a hook.
+  - It never enters a submodule, which shows by its commit. Uncommitted work inside one (`project/submodules.rs`)
+    counts where it matters, deleting a worker and updating the source (there `submodule.<name>.ignore` and `diff.ignoreSubmodules` apply): Git reads the submodule's index and files with
+    the checkout's settings.
+    When the project's settings add an extension to Git LFS, which would run it, no filter runs.
+  - It ignores `refs/replace/` and fetches no object. Where an update needs content a partial
+    clone lacks, the same command runs in the sandbox first, which fetches it. Elsewhere it stays missing until Git in
+    the clone fetches it: the context panel then shows no diff, the explorer an error for that file, and a change to
+    work reported Ready isn't noticed.
   - **A connection that stalls or drops** (`project/remote.rs`): a Git command that talks to the remote and prints
     nothing for 30 s is ended with everything it started, over SSH and HTTPS alike. The fetch goes through `index-pack`
     with `--progress`, so it prints as data arrives (in blocks of about 64 KB: from about 2 KB/s up), and one that's
@@ -522,12 +543,16 @@ says "worker".
     source's update asks in the session that shipped (`agent/source_updates.rs`), an approval with a choice: write these
     files, or leave the checkout as it is, and the run goes on either way. Denying leaves it too, by the rule every
     denial follows ("Denied without a reason, the run stops"). An approval of a commit the remote has since moved past asks again.
-  - Approved, the daemon writes exactly the approved files itself: each path's blob from the target commit (by hash,
-    with its mode), or its removal, through the no-follow writer protected writes use, staged with `git update-index`.
+  - Approved, the daemon writes exactly the approved files itself: each path's blob from the target commit, with
+    its mode, or its removal, through the no-follow writer protected writes use, staged with `git update-index`.
     Then the checkout or merge runs in the sandbox with every rule in place, finding those paths done. Nothing is
     lifted, so a hook can't write any other protected file (`.piton/config.local.toml`, which no diff shows). A
-    symlink or submodule among them refuses (change it by hand); a source merge that fails puts the paths back from
-    `HEAD`.
+    symlink or submodule among them refuses (change it by hand); a source merge that fails puts the paths back as
+    they were on disk and in the index, each one even when another can't be, and the error names those.
+  - The commit, each tree, and the blob on the way to a file are checked against their hashes; a damaged one refuses.
+    For the source, `HEAD` must be in the target's history by the commits themselves, and a removed file must be one
+    `HEAD` has, so only what the remote removed is removed. An approval there covers the files the question named: when
+    the update changes others by then, it asks again.
   - The user's settings can answer before anyone is asked: `update_protected_files` in `[workers.permissions]` of the
     source checkout's chain. `"allow"` writes the protected files without asking, through the same approval path;
     `"deny"` refuses creation (`update_denied`) and leaves the source as it is after shipping, saying why; `"ask"` or no setting asks. The nearest level that sets it wins; a repository's committed
@@ -854,9 +879,9 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   pi never saved) is removed. A pending worker isn't created yet and is untouched. A source session can't
   take the event. Until the worker's files are gone, the list shows its sessions as `deleting`, whatever their own
   state; after a deletion that failed as `delete_failed {message}` (stopped under it), and after one that left files as
-  `clear_failed {message}` (they can't resume); none of these is in the record. With "delete all
-  worker sessions", every one is deleted instead, with its file
-  (`archive_worker_sessions`, `daemon/route.rs`).
+  `clear_failed {message}` (they can't resume); none of these is in the record. With "Delete
+  Sessions Too", the ones the confirmation listed are deleted instead, each with its file unless another session or a
+  chat has that file too (`archive_worker_sessions`, `daemon/route.rs`).
 - **Discarding** (`session.discard`): a failed first run is removed (a first run pi saved stops on its file
   instead). A failed resume goes back to `stopped`. A worker it created stays: deleting it is the worker's deletion.
 - **Deleting** (`session.delete {session}`) removes a session for good: its record, its draft, and pi's file. Not
@@ -1784,7 +1809,7 @@ arrive out of request order.
 | `worker.delete_check {path}` | `{state: "deleting"}` (it's being deleted already), `{state: "gone"}`, or `{state: "ready", worker: {name, path, label?}, sessions: [{key, title?, now, fate, flag?}], chat?: {chat, name, now, flag?}, leftovers: {review?, changes, commits}, children: [{worker, reference?, unfinished, sessions, chat?, leftovers}], seen}`: every session in the worker with what it's doing (`starting`, `idle`, `working`, `needs_input`, `stopping`, `stopped`) and what deleting does to it (`archived`, `removed`), the parent's chat that moves to History with it, the work it would lose (`changes` and `commits` are each `{state: "listed", first, total}`, at most 200 listed, or `{state: "unreadable", message}` when Git fails; `review` is an incoming PR's unpublished work), and for a parent's worker each child's worker deleted with it (`unfinished`: its item isn't Done or Canceled) |
 | `worker.keep {path}` | `{}`; a worker whose deletion failed stays, its sessions stopped |
 | `worker.clear {path}` | `{}`; tries again to remove what's left of a deleted worker's files. The session list shows how it goes on |
-| `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's sessions or leftovers differ from `seen`, a session is busy that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
+| `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's folder, sessions, or leftovers differ from `seen`, a session is busy that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
 | `trust.decide {workspace, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` (one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
 | `session.stop {session}` | `{forced}` |
 | `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
@@ -1910,6 +1935,17 @@ on touch the rows are a native list (its row selection, swipe actions), on the M
 right-click and the menu's outline are the card's own and a group's hairlines run unbroken; a project's
 stopped sessions fold inside groups too, and the next and previous session actions move through the chats and cards in
 the order drawn.
+
+**Piles of shipped sessions** (`ShippedPile`). In a group, each card that says Shipped is covered by the next one, so only
+its first line shows: its worker and its status. The order stays the group's: each run of shipped cards between others is a pile of its own,
+and the card after it covers its last one. With no card there (the group's end, or a nested group with only a header), that one stays whole. A flagged
+card isn't covered, nor is any while a filter is on (it lists what it matches) or with compact cards (one line already).
+A click or a tap on a covered card expands its pile and opens its session; in a window with one column, where opening it would
+take the list away, it only expands (`ActionHandler.press(covered:in:)`). A row over the expanded pile ("Stack 3 shipped") collapses it.
+In the focused sidebar → and ← expand and collapse, from any of its cards, and open nothing. Expanded piles are the window's, unsaved, kept by their sessions
+(`ActionHandler.expandedShipped`): one that ships into an expanded pile leaves it expanded. A covered session is opened as any
+other by the keys and the pickers, and its line is then drawn as selected. A covered card never reaches out of its row, since the
+native list clips and orders its rows itself: the next row draws its end behind its own card's corners (`coveredTileEnd`).
 
 Switch Session (⌘T, `app.switch_session`, also in the Go menu and the palette) opens one picker over the chats, the live
 sessions, and the drafts of sessions not created yet, where the order does follow state: the unread ones first
@@ -2272,7 +2308,8 @@ its height from page to page (about its content's, by the sections it has; dragg
 with a push jumps as the pages slide; the model list is read before the sheet opens for the same reason. The model dialog stays the row's
 and the keyboard's. What a box doesn't have isn't
 there. A new session on the host shows on the button: Host first, its symbol, and the warning color. Every button there is
-at least 44 by 44 points, with a gap between neighbors, Steer and its caret included. While the sheet is open, the window's
+at least 44 by 44 points, with a gap between neighbors, Steer and its caret included, and the settings button's label has about
+the room at its sides that a symbol has in its square. While the sheet is open, the window's
 menus, tooltips, and dialogs are drawn in it (`windowMenus`); an expanded prompt it's opened from stays under it. A hardware
 keyboard's shortcuts for the settings open their menus at the button, without the sheet.
 
@@ -2499,8 +2536,8 @@ merge on github.com) show at the next of these events.
   reported them, there's none.
 - **Local** (on every read): the session's items (`State::session_tracker_items`), and the work relations for its current item
   (`State::work`: the plan's page, its PRs in the order they were recorded, a Task's parts included, and a parent's
-  children in plan order, each with its latest PR), with each item's and PR's kept state (see "Relations"), Git (`project/diff.rs`, with the daemon's read-only Git: no
-  hooks or fsmonitor run), pi's stats, and the session's own state.
+  children in plan order, each with its latest PR), with each item's and PR's kept state (see "Relations"), Git (`project/diff.rs`, with the daemon's own Git, which runs
+  nothing the checkout names), pi's stats, and the session's own state.
 - **Live** (only while some app watches, with the tracker's and forge's MCP credentials as the creation route reads
   them, `tracker/live.rs`): the current item's and its children's Status (one query per tracker, an alias
   per item; one the tracker answers as missing, deleted or transferred, is left out and logged, and the current
@@ -3464,7 +3501,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Focus Left, Right, Up, and Down (⌃⇧ with an arrow) go to the nearest area by where they are on screen (`FocusMap`): a view takes part by
   `.focusArea(_:)`, which measures it, so nothing lists which is beside which. The mockup's is all the panel's room for the page, whatever
   size that has. Only what's in front takes part. An area with the focus has its plain keys (`AreaKeys`): ↑ and ↓ go
-  through what it has, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar (but its filter's field) or the
+  through what it has, → and ← expand and collapse the sidebar's pile of shipped sessions, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar (but its filter's field) or the
   widgets is the first responder then: the window's key handling has every key, and typing goes to the prompt box.
 - **The outlined card and widget** (`ActionHandler.outlinedRow`, `outlinedWidget`, drawn by `tileFocus`) are where the keys are in the sidebar
   and the widgets. The card is apart from the open session (`selected`): moving it opens nothing. Each starts anew as its area gets
@@ -4334,14 +4371,16 @@ state folder, with a typed answer (#395). The sandbox can connect to this one so
 
 **Callers** (`agent/channel.rs`, `Caller`). Every request names its caller with a token, and the daemon also checks
 the process on the other end of the connection: on macOS its audit token (`LOCAL_PEERTOKEN`, whose pid is the
-process's), elsewhere its credentials. A token presented by the wrong process is refused.
+process's), elsewhere its credentials. A token presented by the wrong process is refused, and so is every token once the
+process that connected ended or its pid is another's (the audit token names the pid's version): a connection can outlive
+its process in a child's hands.
 
 | Caller | Token | Accepted from |
 | --- | --- | --- |
 | pi's process | the session token, issued at launch, forgotten when the session ends | pi's process |
 | a process pi started | pi's session token | a descendant of pi's process, by its chain of parent processes |
 | a bash call | a call token, issued when the daemon starts a sandboxed call, forgotten when it ends | the call's process group |
-| the launch helper | the one-time launch token, behind fnox only | any process (spent once) |
+| the launch helper | the one-time launch token, behind fnox only | the process the daemon started for the launch, or a descendant (spent once) |
 
 - `PITON_AGENT_TOKEN` carries the process's own token: pi gets the session token, a sandboxed call its call token.
   The daemon puts the call token in place of pi's in every call's environment, and the extension leaves pi's token out
@@ -4349,7 +4388,9 @@ process's), elsewhere its credentials. A token presented by the wrong process is
 - pi's process is the one the daemon started (the sandbox helper and pi's launcher `exec`, keeping the pid). Behind
   fnox, pi is fnox's child: the helper (`sandbox-exec` or `launch-exec`) sends `launched` with the launch token
   (`PITON_LAUNCH_TOKEN`, its own variable) just before it becomes pi, and the daemon records that connection's
-  process as pi's. Until then, the session token is refused.
+  process as pi's. Until then, the session token is refused. Another process's try is refused and leaves the token to
+  its launch, and a helper whose report isn't recorded ends instead of starting pi. What descends from fnox by then is the
+  helper, and the user's own secret providers and fnox daemon, which hold the real secrets anyway.
 - A process pi starts (a `piton config` call, an MCP server, the reviewer pi, and in a host session the agent's bash)
   inherits pi's token and is a caller of its own: the daemon follows the peer's parent processes (`proc_pidinfo` on
   macOS, `/proc` elsewhere) and finds pi's. It may read facts and ask for `config_set` (configuration keys, never a
@@ -4802,7 +4843,7 @@ approved.
 
 **Every bash call runs through the daemon.** A sandboxed process can't apply a new sandbox (pi-findings: "Sandboxes
 don't nest"), and a refusal can't be traced to the command that caused it afterwards: macOS reports the refused
-process's pid, which is usually gone, and hides another process's environment from a non-root reader. So in a
+process's pid, which is usually gone. So in a
 sandboxed session the daemon, outside any sandbox, starts every bash call and `!` command itself, through
 `piton sandbox-exec` (`agent/run.rs`), each in its own sandbox: the session's policy, unless a grant or an approval
 widens it, tagged with the call. pi, its extensions, and MCP servers stay in pi's sandbox, which carries the session's

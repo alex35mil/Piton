@@ -50,7 +50,7 @@ private struct FocusAreaModifier: ViewModifier {
 }
 
 /// The plain keys of an area with the focus that nothing is typed in: ↑ and ↓ go through what it has, ↩ takes the one they're on,
-/// Esc goes back to the prompt box, or the question over it. A key the user bound there is the keymap's.
+/// → and ← expand and collapse the sidebar's pile of shipped sessions they're in, Esc goes back to the prompt box, or the question over it. A key the user bound there is the keymap's.
 @MainActor
 final class AreaKeys: OverlayKeys {
     enum Area {
@@ -70,7 +70,9 @@ final class AreaKeys: OverlayKeys {
     var chords: [KeyChord] {
         let own: [KeyChord] =
             switch area {
-            case .sidebar, .comments: [KeyChord(.up), KeyChord(.down), KeyChord(.return)]
+            case .sidebar:
+                [KeyChord(.up), KeyChord(.down), KeyChord(.right), KeyChord(.left), KeyChord(.return)]
+            case .comments: [KeyChord(.up), KeyChord(.down), KeyChord(.return)]
             case .widgets: [KeyChord(.up), KeyChord(.down), KeyChord(.return), KeyChord(.space)]
             case .reading: [KeyChord(.up), KeyChord(.down)]
             }
@@ -92,6 +94,10 @@ final class AreaKeys: OverlayKeys {
         case .sidebar:
             if chord == KeyChord(.return) {
                 actions.openOutlinedRow()
+            } else if chord == KeyChord(.right) {
+                if let pile = actions.outlinedPile { actions.expand(pile) }
+            } else if chord == KeyChord(.left) {
+                if let pile = actions.outlinedPile { actions.collapse(pile) }
             } else {
                 actions.moveOutlinedRow(by: chord == KeyChord(.up) ? -1 : 1)
             }

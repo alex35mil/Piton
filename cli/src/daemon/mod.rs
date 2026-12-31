@@ -105,7 +105,9 @@ pub use self::{
     route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
-    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted, NotCleared},
+    worker_deletions::{
+        Accepted as DeletionAccepted, AskedFolder, DeleteConsent, DeleteSeen, Deleted, NotCleared, folder_at,
+    },
 };
 use crate::{
     config::DaemonConfig,
@@ -1060,7 +1062,7 @@ impl Daemon {
             SessionArg::Resume(file, _) => format!("resume {}", file.display()),
         };
         let workspace_text = format!("{}{relation}", spec.workspace.path.display());
-        let reported = spec.launch_token.is_some();
+        let launch_token = spec.launch_token.clone();
         let handle = match session::spawn(config, spec, hooks) {
             Ok(handle) => handle,
             Err(e) => {
@@ -1069,9 +1071,13 @@ impl Daemon {
                 return Err(e);
             }
         };
-        // pi's process is the one started, unless the helper reports it (behind fnox, pi is fnox's child).
-        if let (false, Some(pid)) = (reported, handle.snapshot().pid) {
-            self.agent_tokens.pi_started(key, pid as i32);
+        // pi's process is the one started, unless the helper reports it (behind fnox, pi is fnox's child): then the
+        // report is taken only from the process started, or what descends from it.
+        if let Some(pid) = handle.snapshot().pid {
+            match &launch_token {
+                Some(token) => self.agent_tokens.launch_started(token, pid as i32),
+                None => self.agent_tokens.pi_started(key, pid as i32),
+            }
         }
         crate::log!(
             "session {key}: launched pid {} in {workspace_text} ({runtime:?}, {resume})",

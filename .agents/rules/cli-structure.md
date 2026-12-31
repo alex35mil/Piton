@@ -45,6 +45,9 @@ every new file.
 - **Configuration's meaning** is its types' doc comments: every key of `config/model` says what it means in user
   terms, generated into the JSON Schema `piton mcp` serves (`config/model/schema.rs`); a key without one fails a test.
   A type read by a custom deserializer writes its schema next to it (`described!`).
+- **Git on the host** is started only by `project/git.rs`, whoever needs it: its rules decide what runs and what's read (a
+  test fails for another file that starts it). Git that may run a checkout's code goes through the sandbox (`launch/git.rs`).
+  Uncommitted work inside submodules is `project/submodules.rs`.
 - **A concept reached by several callers** keeps its model in its domain module, with one thin file per entry point
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
   every caller shares), `agent/workers.rs` (what a session's agent may ask). Their deletion: `project/leftovers.rs` (the

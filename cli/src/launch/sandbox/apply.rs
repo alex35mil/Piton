@@ -21,6 +21,8 @@ pub enum ApplyError {
     Invalid(String),
     #[error("can't apply the sandbox: {0}")]
     Sandbox(String),
+    #[error(transparent)]
+    Unreported(#[from] Unreported),
     #[error("no command to run")]
     NoCommand,
     #[error("can't run {program}: {source}")]
@@ -114,22 +116,30 @@ pub fn capabilities(policy: &Policy) -> Result<CapabilitySet, ApplyError> {
     Ok(caps)
 }
 
+/// Why the daemon didn't record a launch the helper has to report.
+#[derive(Debug, thiserror::Error)]
+pub enum Unreported {
+    #[error("no agent socket to report pi's start to")]
+    NoSocket,
+    #[error("the session ended before pi started")]
+    Ended,
+    #[error("can't report pi's start to the daemon: {0}")]
+    Refused(#[from] crate::agent::client::ClientError),
+}
+
 /// Tells the daemon over `agent.sock`, once, that this process is about to become pi (behind fnox, pi isn't the
 /// process the daemon started), with fnox's proxy URL (its `HTTPS_PROXY`, set for this process) when `gate` says the
-/// session's gate forwards through it. Failure leaves pi's own requests refused and the gate refusing connections,
-/// each saying why.
-pub fn report_launched(program: &str, env: Option<&crate::launch::Env>, gate: bool) {
+/// session's gate forwards through it. Nothing to do without a launch token. On an error the caller must not start pi:
+/// the daemon wouldn't know it.
+pub fn report_launched(program: &str, env: Option<&crate::launch::Env>, gate: bool) -> Result<(), Unreported> {
     use crate::agent::client::{self, Launched, LaunchedAnswer};
     let Ok(token) = std::env::var(crate::agent::LAUNCH_TOKEN_ENV) else {
-        return;
+        return Ok(());
     };
     let socket = env
         .and_then(|e| e.get(crate::agent::SOCKET_ENV).cloned())
         .or_else(|| std::env::var(crate::agent::SOCKET_ENV).ok());
-    let Some(socket) = socket else {
-        eprintln!("piton {program}: no agent socket to report pi's start to");
-        return;
-    };
+    let socket = socket.ok_or(Unreported::NoSocket)?;
     let upstream = match gate {
         true => {
             let url = std::env::var("HTTPS_PROXY").ok();
@@ -140,10 +150,9 @@ pub fn report_launched(program: &str, env: Option<&crate::launch::Env>, gate: bo
         }
         false => None,
     };
-    match client::request::<LaunchedAnswer>(Path::new(&socket), &token, &Launched { upstream }) {
-        Ok(LaunchedAnswer::Recorded) => {}
-        Ok(LaunchedAnswer::Ended) => eprintln!("piton {program}: the session ended before pi started"),
-        Err(e) => eprintln!("piton {program}: can't report pi's start to the daemon: {e}"),
+    match client::request::<LaunchedAnswer>(Path::new(&socket), &token, &Launched { upstream })? {
+        LaunchedAnswer::Recorded => Ok(()),
+        LaunchedAnswer::Ended => Err(Unreported::Ended),
     }
 }
 
@@ -159,7 +168,7 @@ pub fn exec(command: &[std::ffi::OsString]) -> ApplyError {
         let handoff = crate::launch::handoff::from_process().map_err(|e| ApplyError::Invalid(e.to_string()))?;
         // Behind fnox: this process becomes pi, so it tells the daemon, with fnox's proxy for a filtered network's gate.
         // Before the sandbox, though `agent.sock` stays open: the token is spent once either way.
-        report_launched("sandbox-exec", handoff.as_ref(), policy.network.proxy().is_some());
+        report_launched("sandbox-exec", handoff.as_ref(), policy.network.proxy().is_some())?;
         nono::Sandbox::apply_auto(&caps).map_err(|e| ApplyError::Sandbox(e.to_string()))?;
         use std::os::unix::process::CommandExt;
         let mut cmd = std::process::Command::new(program);

@@ -1298,16 +1298,7 @@ fn ensure_app_folder(folder: &Path) -> std::result::Result<(), String> {
     if folder.join(".git").exists() {
         return Ok(());
     }
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(folder)
-        .args(["-c", "core.hooksPath=/dev/null", "init", "-q"])
-        .output()
-        .map_err(|e| format!("can't run git: {e}"))?;
-    match out.status.success() {
-        true => Ok(()),
-        false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-    }
+    crate::project::git::read(folder, &["init", "-q"]).map(drop)
 }
 
 #[cfg(test)]

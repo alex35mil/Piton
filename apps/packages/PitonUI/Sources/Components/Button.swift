@@ -205,7 +205,7 @@ private struct PromptButton: View {
         case .label:
             configuration.label
                 .labelStyle(.titleAndIcon)
-                .padding(.horizontal, theme.space.s)
+                .padding(.horizontal, layout.labelPadding(theme))
                 .frame(minWidth: height, minHeight: height, maxHeight: height)
         case .icon, .floatingIcon:
             configuration.label
