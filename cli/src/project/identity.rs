@@ -22,6 +22,14 @@ impl std::fmt::Display for ProjectId {
 #[serde(transparent)]
 pub struct FolderId(pub u64);
 
+/// Where a project folder is, as its row says: nobody looked whether it's still there (`daemon/places.rs` does).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderPaths {
+    /// Its project's source checkout: the folder itself, unless it's a clone.
+    pub source: PathBuf,
+    pub checkout: PathBuf,
+}
+
 /// A project as the apps get it: its number, its name, and where its source is now.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ProjectRef {

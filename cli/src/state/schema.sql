@@ -282,9 +282,10 @@ CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with);
 -- The live app runs (`app_runs.rs`).
 CREATE TABLE app_runs (
     id TEXT PRIMARY KEY,
-    spec TEXT NOT NULL,                                      -- what it was started with: JSON `app_runs::Spec`
+    folder INTEGER NOT NULL REFERENCES project_folders (id), -- where it runs
+    spec TEXT NOT NULL,                                      -- what else it was started with: JSON `StoredSpec`
     processes TEXT NOT NULL                                  -- JSON, each by its pid and when it started (Unix microseconds)
-);
+) STRICT;
 
 -- The runs the user always allows on the host, each with exactly the definition they saw (JSON `AppRunDefinition`).
 CREATE TABLE app_run_host_answers (

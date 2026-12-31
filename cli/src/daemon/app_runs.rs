@@ -16,6 +16,7 @@ use crate::{
     app_runs::{self, AppRun, Driven, Job, Logs, Opens, Phase, Place, Refused, ShownAppRun, Spec},
     config::tables::app_runs::AppRunDefinition,
     launch::{self, SessionRuntime},
+    project::place::CheckoutPlace,
     session::{Holds, SessionCmd, SessionKey, lock},
     state::KeptAppRun,
 };
@@ -141,16 +142,13 @@ impl Daemon {
             .map_err(|issue| configuration(format!("{}: {}", issue.key, issue.reason)))
     }
 
-    /// `session`'s workspace, or that it ended.
-    fn app_run_workspace(
-        &self,
-        session: SessionKey,
-    ) -> Result<(crate::project::Workspace, SessionRuntime), AppRunRefusal> {
+    /// `session`'s checkout as it is now, or that the session ended.
+    fn app_run_checkout(&self, session: SessionKey) -> Result<(CheckoutPlace, SessionRuntime), AppRunRefusal> {
         let handle = self.session(session).ok_or(AppRunRefusal::Ended)?;
         let shared = handle.snapshot();
         let record = self.records.get(session).ok_or(AppRunRefusal::Ended)?;
         let place = self.record_place(&record).map_err(failed)?;
-        Ok((place.workspace(), shared.runtime))
+        Ok((place, shared.runtime))
     }
 
     /// What `session`'s project describes.
@@ -158,14 +156,15 @@ impl Daemon {
         &self,
         session: SessionKey,
     ) -> Result<BTreeMap<String, AppRunDefinition>, AppRunRefusal> {
-        let (workspace, _) = self.app_run_workspace(session)?;
-        self.app_run_definitions(workspace.source())
+        let (place, _) = self.app_run_checkout(session)?;
+        self.app_run_definitions(place.source())
     }
 
-    /// Resolves and checks a start. Nothing is started, and no place is taken.
+    /// Resolves and checks a start. Nothing is started, and no place is taken. A folder that can't be recorded is refused: a
+    /// run nobody can name would outlive a killed daemon unknown.
     pub fn plan_app_run(&self, session: SessionKey, start: &AppRunStart) -> Result<AppRunPlan, AppRunRefusal> {
-        let (workspace, runtime) = self.app_run_workspace(session)?;
-        let source = workspace.source().to_path_buf();
+        let (place, runtime) = self.app_run_checkout(session)?;
+        let source = place.source().to_path_buf();
         let mut definitions = self.app_run_definitions(&source)?;
         let Some(definition) = definitions.remove(&start.name) else {
             return Err(AppRunRefusal::Unknown {
@@ -176,7 +175,7 @@ impl Daemon {
         let seed = start
             .seed
             .as_deref()
-            .map(|seed| app_runs::seed_file(seed, &workspace.checkout, &source))
+            .map(|seed| app_runs::seed_file(seed, place.checkout(), &source))
             .transpose()
             .map_err(|e| AppRunRefusal::Seed { message: e.to_string() })?;
         let (host, asks_host) = match runtime {
@@ -189,12 +188,14 @@ impl Daemon {
             }
             SessionRuntime::Sandbox => (false, false),
         };
+        let folder = lock(&self.state).checkout_folder(&place).map_err(failed)?;
         let spec = Spec {
             id: app_runs::new_id(&start.name),
             session,
             name: start.name.clone(),
+            folder,
             source,
-            checkout: workspace.checkout,
+            checkout: place.checkout().to_path_buf(),
             host,
             ports: self.app_runs.free_ports(&definition.ports).map_err(failed)?,
             definition,
