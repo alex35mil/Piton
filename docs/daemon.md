@@ -1433,7 +1433,11 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
   directory (`sessionDir`, `PI_CODING_AGENT_SESSION_DIR`) needs a `"write"` entry.
 - **Always closed:** protected files (`.piton/`, `.pi/`, except the lock pi takes to read `.pi/settings.json`), every
   configuration level, pi's agent directory except its runtime state, the files fnox loads, what their symlinks point
-  to (a dotfiles repository), and the folders on the way to each, so none can be moved aside and replaced. Also the
+  to (a dotfiles repository), and the folders on the way to each, so none can be moved aside and replaced. The project's
+  folder, its source, and the folders above them stay in place the same way: files in the project are created, moved,
+  and removed freely, but the folder itself can't be moved, deleted, or touched. So `touch .` fails there, and unpacking
+  straight into it with a tool that also sets the folder's own time (`rsync -a x/ .`, `cp -Rp x/. .`, `tar` with a `./`
+  entry) writes the files and then reports an error; `rsync -r`, `cp -R`, or a subfolder avoid it. Also the
   daemon's state folder (except `logs/` for reading and `agent.sock`), the daemon's control socket, and the state
   folder of a development daemon running beside it.
 - **Closed to commands:** pi's credentials in its agent directory, `auth.json` (provider logins) and `mcp-auth.json`
@@ -1456,7 +1460,8 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
   branches, fetches, pushes, worktrees, and updating initialized submodules work. What writes a repository's
   configuration or hooks fails in the sandbox: run `husky install`, `git config --local`, `git remote add`,
   `git submodule update --init`, and `git clone` or `git init` into the checkout on the host (or clone outside the
-  checkout); `git push -u` pushes but can't record tracking. Known limit, as in Claude Code: an agent can create a
+  checkout); `git push -u` pushes but can't record tracking. A linked worktree whose repository can't be found doesn't
+  start in the sandbox until it's repaired (`git worktree repair`). Known limit, as in Claude Code: an agent can create a
   `.git` file or symlink in a subfolder pointing at a repository it built elsewhere, whose settings Git uses when run
   in that folder; check a folder an agent created before running Git there. Hooks still run in the sandbox; only
   writing these files is closed. `allow_git_control_files = true` (below) lifts it.

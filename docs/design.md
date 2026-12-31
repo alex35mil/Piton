@@ -4182,12 +4182,17 @@ denies:
    (a dotfiles repository), is write-denied; protected files (below) too. Every folder on the way to a level, an agent
    directory, or a link target is fixed in place (a literal write deny on the folder, not what's in it, as for the
    files fnox loads): Seatbelt checks a rename only against the paths it names, so otherwise an agent in a dotfiles
-   workspace could move a linked folder aside and put its own in its place. These files change only through a write
+   workspace could move a linked folder aside and put its own in its place. The project's own folders are fixed the same
+   way, with the folders above them: the session's folder, its checkout, the checkout's source, and a `.config/` of theirs that
+   holds a fnox file. What's in them is
+   written as the other rules decide; `touch .` in the project's folder is refused. These files change only through a write
    the user approves ("Protected files"). The workspace's own `.agents/` stays writable. So are Git's hooks and
    configuration (`agent/git.rs`), which Git on the host runs: in any `.git` folder of the checkout and its source,
    `hooks/`, `config`, `config.worktree`, and `commondir` (which points Git at another git directory); the
    checkout's own `.git`, which can't be removed or replaced; and, for a checkout whose `.git` is a file (a linked
-   worktree, a submodule), that file and the shared git directory's same entries. The rest of `.git` stays writable:
+   worktree, a submodule) or a link, that entry and the same entries of the shared git directory and of the
+   worktree's own folder in it, with both and the folders above them fixed in place. When Git can't say which directory that is, the launch is refused
+   (`SandboxError::UnknownGitDir`). The rest of `.git` stays writable:
    commits, branches, fetches, pushes, rebases, `git worktree add`, and `git submodule update` of initialized
    submodules work. What writes a `config` or `hooks/` in a `.git` folder fails, and the user runs it on the host or
    outside the checkout: `git config --local`, `git remote add`, `husky install`, `git submodule init` (so
@@ -4195,7 +4200,7 @@ denies:
    record tracking. Not covered, as in Claude Code: a `.git` entry created below the checkout's top level (a `gitdir:`
    file or a symlink to a git directory the agent built elsewhere), which makes Git run in that folder use it; denying
    it would also break `git worktree add` and checking out initialized submodules, which create such `.git` files. Nor
-   the git directories Git keeps inside `.git` for linked worktrees (`worktrees/`) and submodules (`modules/`).
+   the git directories Git keeps inside `.git` for other linked worktrees (`worktrees/`) and submodules (`modules/`).
    Hook logic in tracked files (husky, lefthook) runs wherever Git runs; the daemon's Git that runs hooks runs in the
    sandbox ("Workers"). `allow_git_control_files = true` (in `yolo`, or the user's own) drops these Git rules, for users
    who'd rather let agents set up hooks; it's accepted only in the user's own files ("Where a key may be set"), so a repository can't turn the protection off for
@@ -4333,7 +4338,8 @@ Changes are gated where they're written:
 1. **OS sandbox.** Each sandboxed launch carries raw Seatbelt rules: `(deny file-write* ...)` with regexes
    for `<source>/.piton` (excluding `<source>/.piton/.local`), `.pi` at any depth in the checkout (excluding
    the `.pi/settings.json.lock` folder itself, which pi creates to read the project's settings), and fnox's config
-   file names at any depth. Every
+   file names at any depth. In a worker's session the source's `.pi/` and fnox config files are closed too, the lock included
+   (`ProtectedRoots::closes`); the worker's agent can't propose changes to them. Every
    protected name matches in any case (`.PI`, `.PITON`), since APFS is case-insensitive by
    default; the daemon's own path check compares the same way. So every write by any process in the sandbox fails:
    shell commands, scripts, `git checkout`, MCP servers, pi itself. The library's typed grants can't express a
@@ -4767,7 +4773,7 @@ and by block reports; the daemon checks it again before granting anything.
 | --- | --- | --- |
 | The control socket | A sandbox that reached it could approve its own requests and start host sessions | None; the daemon's operations go through the channel |
 | The state folder, for writing | It holds trust decisions and the agent socket | None; reads go through fact requests |
-| Configuration levels, pi's agent directory, protected files, fnox's files, and the folders on their way | They decide what later sessions may do | An approved write (diff), delete, or rename through the channel |
+| Configuration levels, pi's agent directory, protected files, fnox's files, the project's folders, and the folders on their way | They decide what later sessions may do | An approved write (diff), delete, or rename through the channel |
 | A socket an entry allows, and the folders on its way | Moved aside, another socket could take its place | None |
 | The user's own `"deny"`, `"read"`, and `false` switches | The user's explicit choice | None; the user edits the entry |
 | Credentials while fnox is on | The sandbox could run `fnox get` | A host run the user approves |

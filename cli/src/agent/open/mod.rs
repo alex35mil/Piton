@@ -33,7 +33,7 @@ pub fn check(commands: &[String], cwd: &Path, policy: &Policy) -> OpenCheck {
 }
 
 /// [`check`], with `handler` naming the app a URL scheme opens in.
-fn check_with(
+pub(crate) fn check_with(
     commands: &[String],
     cwd: &Path,
     policy: &Policy,
@@ -93,6 +93,9 @@ fn check_with(
     }
 }
 
+/// The folder every app's bundle has, with all it runs in it.
+const APP_CONTENTS: &str = "Contents";
+
 enum Target {
     Web,
     /// Another scheme, and the app Launch Services hands it to.
@@ -108,9 +111,17 @@ enum Target {
 }
 
 fn classify(target: &str, cwd: &Path, policy: &Policy, handler: &impl Fn(&str) -> Option<PathBuf>) -> Target {
+    // What's in a folder counts too: one kept in place (the project's, and those above it) is closed itself, while what's
+    // in it isn't. In an app, anything the sandbox may write does: it could be what the app runs.
     let writable = |path: &Path| {
         let path = crate::agent::canonical_target(&cwd.join(path));
-        policy.decide(&path, Access::Write).allowed.then_some(path)
+        let allowed = |path: &Path| policy.decide(path, Access::Write).allowed;
+        let inside = match (path.join(APP_CONTENTS).is_dir(), path.is_dir()) {
+            (true, _) => policy.opens_within(&path, Access::Write),
+            (false, true) => policy.opens_folder(&path, Access::Write),
+            (false, false) => false,
+        };
+        (allowed(&path) || inside).then_some(path)
     };
     let Some(scheme) = scheme(target) else {
         return match writable(Path::new(target)) {
@@ -269,5 +280,47 @@ mod tests {
             }
         );
         assert_eq!(check_one("git push"), OpenCheck::Other);
+    }
+
+    /// An app that is the folder the session works in, or holds it: kept in place itself, but the sandbox writes what it
+    /// runs. Refused by its path, a `file:` URL, and a scheme it handles. (By a resolved policy: `resolve.rs`.)
+    #[test]
+    fn an_app_whose_contents_are_writable_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = std::fs::canonicalize(dir.path()).unwrap().join("Built.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        let app = app.to_str().unwrap();
+        let mut kept = policy(app);
+        for folder in ["", "Contents", "Contents/MacOS"] {
+            kept.rules.push(Rule {
+                effect: Effect::Deny,
+                access: vec![Access::Write],
+                target: RuleTarget::Literal {
+                    path: Path::new(app).join(folder),
+                },
+                source: Source::Workspace,
+            });
+        }
+        assert!(!kept.decide(Path::new(app), Access::Write).allowed);
+        // One of its programs, and nothing else in it.
+        let one = policy(&format!("{app}/Contents/MacOS/Built"));
+        let elsewhere = policy("/w");
+        for command in [
+            "open .".to_string(),
+            format!("open {app}"),
+            format!("open file://{app}"),
+            "open built://x".to_string(),
+        ] {
+            let check = |policy: &Policy| {
+                check_with(std::slice::from_ref(&command), Path::new(app), policy, |_| {
+                    Some(app.into())
+                })
+            };
+            for writable in [&kept, &one] {
+                let checked = check(writable);
+                assert!(matches!(checked, OpenCheck::Refused { .. }), "{command}: {checked:?}");
+            }
+            assert!(matches!(check(&elsewhere), OpenCheck::Ask { .. }), "{command}");
+        }
     }
 }
