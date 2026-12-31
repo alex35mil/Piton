@@ -132,6 +132,10 @@ let sessionScreens: [Screen] = [
     list("stages", "Every stage, running and stopped, and what keeps its own word", data: Fixtures.stages),
     list("epics", "Epics' chats with their stage, over their groups", data: Fixtures.epics),
     list("epics-compact", "Epics' chats with compact cards", data: Fixtures.compactEpics),
+    list("shipped", "An Epic's shipped Tasks in piles", data: Fixtures.shippedTasks, selected: 63),
+    list("shipped-open", "A covered Task's session is open", data: Fixtures.shippedTasks, selected: 61),
+    list(
+        "shipped-compact", "Compact cards, none covered", data: Fixtures.compactShippedTasks, selected: 63),
     list("stages-long-labels", "The longest status label on every card", data: Fixtures.longLabels.stages),
     list("epics-long-labels", "The longest status label on Epics' chats", data: Fixtures.longLabels.epics),
     Screen("sessions/filter-sheet", "The filters, as their sheet has them", .phone(520), data: Fixtures.projects) {

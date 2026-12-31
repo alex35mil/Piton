@@ -2316,10 +2316,10 @@ public struct ProjectGroup: Sendable, Hashable, Identifiable {
     public func chatLines(_ shown: (SessionEntry) -> Bool) -> [GroupLine] {
         guard let chat else { return [] }
         let kept = threads.filter(shown)
-        var lines = [GroupLine(item: .projectChat(chat), rails: [], opensGroup: !kept.isEmpty)]
+        var lines = [GroupLine(item: .projectChat(chat), rails: [], opensGroup: !kept.isEmpty, covers: nil)]
         for (index, thread) in kept.enumerated() {
             let rail: GroupLine.Rail = index == kept.count - 1 ? .turn : .through
-            lines.append(GroupLine(item: .session(thread), rails: [rail], opensGroup: false))
+            lines.append(GroupLine(item: .session(thread), rails: [rail], opensGroup: false, covers: nil))
         }
         return lines
     }
@@ -2419,6 +2419,10 @@ public struct GroupLine: Sendable, Hashable, Identifiable {
         /// A group's head before it has a chat: the parent's kind, reference, and title.
         case header(SessionGroup.Parent)
         case session(SessionEntry)
+        /// A shipped session under the next line's card: only its first line shows.
+        case covered(SessionEntry, ShippedPile)
+        /// Over an expanded pile's sessions, to collapse it.
+        case pile(ShippedPile)
     }
 
     /// How a group's hairline passes a row: down beside it to a later sibling, turning into it (the group's last child),
@@ -2431,6 +2435,8 @@ public struct GroupLine: Sendable, Hashable, Identifiable {
     public var rails: [Rail]
     /// A group's head with children below it: its own hairline starts under it.
     public let opensGroup: Bool
+    /// The session of the line before, when this one's card covers it.
+    public let covers: SessionKey?
 
     public var depth: Int { rails.count }
 
@@ -2450,7 +2456,8 @@ public struct GroupLine: Sendable, Hashable, Identifiable {
         switch item {
         case .chat(_, let parent), .header(let parent): "group:\(parent.id)"
         case .projectChat(let chat): "chat:\(chat.chat)"
-        case .session(let session): ProjectRow.id(ofSession: session.key)
+        case .session(let session), .covered(let session, _): ProjectRow.id(ofSession: session.key)
+        case .pile(let pile): "pile:\(pile.sessions.map(String.init).joined(separator: ","))"
         }
     }
 }
@@ -2524,24 +2531,53 @@ public struct GroupedSessions: Sendable, Hashable {
 
     /// The group as the list's rows, one per item, top to bottom: its head (the chat, or a header), then each child at
     /// one level deeper, a nested group's own rows inside it. Each row says how every enclosing group's rail passes it
-    /// (`rails`), so the rows draw the groups' hairlines between them.
-    public var lines: [GroupLine] { lines(rails: []) }
+    /// (`rails`), so the rows draw the groups' hairlines between them. `shipped` says how its shipped sessions show: in
+    /// piles, a session's row is covered, or its expanded pile has a row of its own over it.
+    public func lines(shipped: ShippedCards) -> [GroupLine] { lines(rails: [], covers: nil, shipped: shipped) }
 
-    private func lines(rails: [GroupLine.Rail]) -> [GroupLine] {
+    private func lines(rails: [GroupLine.Rail], covers: SessionKey?, shipped: ShippedCards) -> [GroupLine] {
         let head: GroupLine.Item =
             switch chat {
             case .some(let chat): .chat(chat, parent: parent)
             case nil: .header(parent)
             }
-        var out = [GroupLine(item: head, rails: rails, opensGroup: !children.isEmpty)]
+        var out = [GroupLine(item: head, rails: rails, opensGroup: !children.isEmpty, covers: covers)]
+        var coveredPiles: [Int: ShippedPile] = [:]
+        var expandedPiles: [Int: ShippedPile] = [:]
+        switch shipped {
+        case .whole: break
+        case .piled(let expanded):
+            for place in ShippedPile.places(among: children) {
+                if expanded.isDisjoint(with: place.pile.sessions) {
+                    for index in place.covered { coveredPiles[index] = place.pile }
+                } else {
+                    expandedPiles[place.run.lowerBound] = place.pile
+                }
+            }
+        }
+        /// The session the next child's card covers.
+        var under: SessionKey?
         for (index, child) in children.enumerated() {
             let last = index == children.count - 1
             // The rail of this group past its child: it turns into the last one, and runs on past the others.
             let own = rails + [last ? GroupLine.Rail.turn : .through]
+            if let pile = expandedPiles[index] {
+                out.append(GroupLine(item: .pile(pile), rails: rails + [.through], opensGroup: false, covers: nil))
+            }
+            let covers = under
+            under = nil
             switch child {
-            case .session(let session): out.append(GroupLine(item: .session(session), rails: own, opensGroup: false))
+            case .session(let session):
+                let item: GroupLine.Item
+                if let pile = coveredPiles[index] {
+                    item = .covered(session, pile)
+                    under = session.key
+                } else {
+                    item = .session(session)
+                }
+                out.append(GroupLine(item: item, rails: own, opensGroup: false, covers: covers))
             case .group(let nested):
-                var nestedLines = nested.lines(rails: own)
+                var nestedLines = nested.lines(rails: own, covers: covers, shipped: shipped)
                 // Below a nested group's head this group's rail runs on beside its rows, or not at all past the last.
                 for i in nestedLines.indices.dropFirst() {
                     nestedLines[i].rails[rails.count] = last ? .none : .beside

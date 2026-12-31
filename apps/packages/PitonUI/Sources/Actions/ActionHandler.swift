@@ -170,6 +170,8 @@ public final class ActionHandler {
     let sidebar = KeyScroller()
     /// Projects whose stopped sessions the session list shows: the rows ⌥↓ and ⌥↑ move through follow it.
     private(set) var unfoldedProjects: Set<String> = []
+    /// The shipped sessions whose piles the session list shows expanded.
+    private var expandedShipped: Set<SessionKey> = []
     /// What narrows the session list, and the field over it.
     @ObservationIgnored private(set) lazy var sessionFilter = SessionFilterModel(
         handler: self, preferences: filterPreferences)
@@ -573,6 +575,14 @@ public final class ActionHandler {
         let rows = sessionOrder
         guard let index = rows.firstIndex(where: { $0.isSame(as: outlinedRow) }) else { return }
         pointedRow = rows[min(max(index + offset, 0), rows.count - 1)]
+    }
+
+    /// The pile of shipped sessions the outlined row is in.
+    var outlinedPile: ShippedPile? {
+        switch outlinedRow?.listRow {
+        case .session(let key): sessionList.pile(holding: key)
+        case .chat, .draft, nil: nil
+        }
     }
 
     /// Opens the outlined row in the window, whose prompt box has the keys.
@@ -2212,8 +2222,15 @@ public final class ActionHandler {
 
     /// What the session list shows.
     var sessionList: SessionListContent {
-        SessionListContent(
-            store.projects, unfolded: unfoldedProjects, filter: sessionFilter.filter, keeping: keptRow)
+        let shipped: ShippedCards =
+            switch LayoutPreferences().sessionCards(store.daemon) {
+            case .normal: .piled(expanded: expandedShipped)
+            // One line already: there's nothing to cover.
+            case .compact: .whole
+            }
+        return SessionListContent(
+            store.projects, unfolded: unfoldedProjects, shipped: shipped, filter: sessionFilter.filter,
+            keeping: keptRow)
     }
 
     /// The open row stays in the list from now on, if the filter shows it.
@@ -2259,6 +2276,12 @@ public final class ActionHandler {
             unfoldedProjects.insert(project)
         }
     }
+
+    /// Shows each of a pile's cards whole.
+    func expand(_ pile: ShippedPile) { expandedShipped.formUnion(pile.sessions) }
+
+    /// Covers a pile's cards again.
+    func collapse(_ pile: ShippedPile) { expandedShipped.subtract(pile.sessions) }
 
     /// The next or previous row the list shows, stopping at the ends; the first when the selection isn't shown.
     private func moveSelection(by offset: Int) {

@@ -65,6 +65,77 @@ struct PitonTile: ViewModifier {
     }
 }
 
+/// The top of a tile the next one covers: a step deeper than a tile, outlined, with no bottom edge. It never reaches into the
+/// next row, since a native list clips and orders its rows itself: that row draws the end of this one behind its own tile's
+/// corners (`coveredTileEnd`). Applied as `.pitonCoveredTile(...)`.
+struct PitonCoveredTile: ViewModifier {
+    let selected: Bool
+    @Environment(\.theme) private var theme
+    @Environment(\.tileHasFocus) private var hasFocus
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                Color.clear.overlay {
+                    let shape = selected ? PitonShape(.l, in: theme).squaredLeading() : PitonShape(.l, in: theme)
+                    ZStack(alignment: .leading) {
+                        shape.fill(CoveredTileLook.fill(selected: selected, theme))
+                        shape.strokeBorder(
+                            CoveredTileLook.border(hasFocus: hasFocus, theme), lineWidth: theme.borderWidth)
+                        if selected { CoveredTileLook.bar(theme) }
+                    }
+                    // Its lower corners are out of sight.
+                    .padding(.bottom, -2 * theme.corner(.l) - theme.borderWidth)
+                }
+                .clipped()
+            }
+            .contentShape(Rectangle())
+            .pointingCursor(true)
+    }
+}
+
+/// The end of a covered tile, in the row of the tile over it: from the gap above the row down behind its top corners.
+private struct CoveredTileEnd: View {
+    let selected: Bool
+    let gap: CGFloat
+    @Environment(\.theme) private var theme
+    @Environment(\.tileHasFocus) private var hasFocus
+
+    var body: some View {
+        let border = CoveredTileLook.border(hasFocus: hasFocus, theme)
+        ZStack(alignment: .leading) {
+            CoveredTileLook.fill(selected: selected, theme)
+            HStack {
+                border.frame(width: theme.borderWidth)
+                Spacer(minLength: 0)
+                border.frame(width: theme.borderWidth)
+            }
+            if selected { CoveredTileLook.bar(theme) }
+        }
+        .frame(height: gap + theme.corner(.l))
+        .offset(y: -gap)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// What a covered tile's top and its end share.
+@MainActor
+private enum CoveredTileLook {
+    static func fill(selected: Bool, _ theme: Theme) -> Color {
+        theme.color(selected ? "tile.selected.background" : "tile.nested.background")
+    }
+
+    static func border(hasFocus: Bool, _ theme: Theme) -> Color { hasFocus ? theme.accent.fg : theme.hairline }
+
+    static func bar(_ theme: Theme) -> some View {
+        Rectangle()
+            .fill(theme.color("tile.selected.indicator.color"))
+            .frame(width: theme.length("tile.selected.indicator.width"))
+    }
+}
+
 extension EnvironmentValues {
     /// Whether the keys are on the tile here.
     @Entry fileprivate var tileHasFocus = false
@@ -74,8 +145,16 @@ extension View {
     /// Outlines the tile in this while the keys are on it: apart from its being selected.
     func tileFocus(_ has: Bool) -> some View { environment(\.tileHasFocus, has) }
 
+    /// This content as the top of a tile the next one covers (`PitonCoveredTile`).
+    func pitonCoveredTile(selected: Bool) -> some View { modifier(PitonCoveredTile(selected: selected)) }
+
     /// This content as a tile (`PitonTile`); `clickable` turns the Mac's pointer into a hand over it.
     func pitonTile(_ emphasis: TileEmphasis = .plain, clickable: Bool = false) -> some View {
         modifier(PitonTile(emphasis: emphasis, clickable: clickable))
+    }
+
+    /// Draws the end of the covered tile above behind this one, `gap` below it. `focused`: whether the keys are on that one.
+    func coveredTileEnd(selected: Bool, focused: Bool, gap: CGFloat) -> some View {
+        background(alignment: .top) { CoveredTileEnd(selected: selected, gap: gap).tileFocus(focused) }
     }
 }

@@ -82,13 +82,13 @@ enum ListedSessions {
         drafts: [try ListedSessions.draft("d", "Try it")],
         groups: [ListedSessions.epic([.session(40), .session(41)])],
         chats: [ListedSessions.projectChat, ListedSessions.epicChat()])
-    let folded = SessionListContent(groups, unfolded: [])
+    let folded = SessionListContent(groups, unfolded: [], shipped: .whole)
     #expect(
         folded.order == [
             .chat(2), .session(22), .session(20), .draft("d"), .session(60), .chat(3), .session(40), .session(39),
         ])
     #expect(folded.projects[0].fold == .init(count: 2, unread: 1, unfolded: false))
-    let unfolded = SessionListContent(groups, unfolded: ["/p/app"])
+    let unfolded = SessionListContent(groups, unfolded: ["/p/app"], shipped: .whole)
     #expect(
         unfolded.order == [
             .chat(2), .session(22), .session(20), .draft("d"), .session(60), .chat(3), .session(40), .session(41),
