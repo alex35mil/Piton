@@ -60,9 +60,9 @@ struct SessionWidgetsView: View {
                     work: work, session: store.entry(session), checkedAt: context.checkedAt, problems: context.problems,
                     extended: extended(.work, context), extends: SessionWidget.work.extends(in: context))
             }
-        case .appRuns:
-            if !context.appRuns.isEmpty {
-                AppRunsWidget(runs: context.appRuns, endpoint: store.endpoint) { run, action in
+        case .apps:
+            if !context.projectApps.isEmpty {
+                ProjectAppsWidget(runs: context.projectApps, endpoint: store.endpoint) { run, action in
                     actions.act(action, on: run, of: session)
                 }
             }

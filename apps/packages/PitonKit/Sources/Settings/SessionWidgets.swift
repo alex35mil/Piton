@@ -3,7 +3,7 @@ import Foundation
 /// A widget of the session's view: an entry's `name` in `[workspace.widgets] shown`.
 public enum SessionWidget: String, Sendable, CaseIterable, Identifiable {
     case work
-    case appRuns = "app_runs"
+    case apps
     case diff, context, limits, environment
 
     public var id: String { rawValue }
@@ -12,7 +12,7 @@ public enum SessionWidget: String, Sendable, CaseIterable, Identifiable {
     public var title: String {
         switch self {
         case .work: "Work"
-        case .appRuns: "App Runs"
+        case .apps: "Apps"
         case .diff: "Diff"
         case .context: "Context"
         case .limits: "Limits"
@@ -25,7 +25,7 @@ public enum SessionWidget: String, Sendable, CaseIterable, Identifiable {
         switch self {
         case .environment: true
         case .work: context.work != nil
-        case .appRuns: !context.appRuns.isEmpty
+        case .apps: !context.projectApps.isEmpty
         case .diff: context.diff != nil
         case .context: context.context != nil
         case .limits: context.limits != nil
@@ -37,7 +37,7 @@ public enum SessionWidget: String, Sendable, CaseIterable, Identifiable {
     public func extends(in context: SessionContext) -> Bool {
         switch self {
         case .context, .environment: true
-        case .limits, .appRuns: false
+        case .limits, .apps: false
         case .work: context.work?.extendedAddsDetail ?? false
         case .diff: context.diff?.extendedAddsDetail ?? false
         }

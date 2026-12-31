@@ -1,7 +1,7 @@
 import PitonKit
 import SwiftUI
 
-extension AppRunAction {
+extension ProjectAppAction {
     /// Beside the run it's about.
     var title: String {
         switch self {
@@ -12,7 +12,7 @@ extension AppRunAction {
     }
 
     /// Among other actions, where it has to say which run it's about.
-    func title(of run: AppRun) -> String {
+    func title(of run: ProjectApp) -> String {
         switch self {
         case .open: "Open \(run.name)"
         case .reset: "Reset \(run.name) to Seed"
@@ -29,7 +29,7 @@ extension AppRunAction {
     }
 }
 
-extension AppRunState {
+extension ProjectAppState {
     var title: String {
         switch self {
         case .preparing: "Preparing"
@@ -54,7 +54,7 @@ extension AppRunState {
     }
 }
 
-extension AppRunUpdate {
+extension ProjectAppUpdate {
     /// What the user reads, with when it was: two saves of one view would look the same.
     var text: String? {
         let time = Date(timeIntervalSince1970: Double(at) / 1000).formatted(date: .omitted, time: .standard)
@@ -76,39 +76,39 @@ extension AppRunUpdate {
 }
 
 extension ActionHandler {
-    /// Does something to one of `session`'s app runs; the context line brings the result.
-    func act(_ action: AppRunAction, on run: AppRun, of session: SessionKey) {
+    /// Does something to one of `session`'s project apps; the context line brings the result.
+    func act(_ action: ProjectAppAction, on run: ProjectApp, of session: SessionKey) {
         let failure =
             switch action {
             case .open: "\(run.name) didn't open"
             case .reset: "\(run.name) didn't reset"
             case .stop: "\(run.name) didn't stop"
             }
-        self.run(failure) { [store] in try await store.appRun(session, run.name, action) }
+        self.run(failure) { [store] in try await store.projectApp(session, run.name, action) }
     }
 }
 
 /// The project's apps the session runs: each with its state, where it is, and what the user can do to it now. A failed one
 /// says why, over the last lines it printed. The same actions are in the session's menu, for the keyboard.
-struct AppRunsWidget: View {
-    let runs: [AppRun]
+struct ProjectAppsWidget: View {
+    let runs: [ProjectApp]
     let endpoint: Endpoint
-    let act: @MainActor (AppRun, AppRunAction) -> Void
+    let act: @MainActor (ProjectApp, ProjectAppAction) -> Void
 
     var body: some View {
-        PitonWidget(title: SessionWidget.appRuns.title) {
+        PitonWidget(title: SessionWidget.apps.title) {
             ForEach(runs) { run in
                 if run.id != runs.first?.id { PitonWidgetDivider() }
-                AppRunRows(run: run, actions: run.actions(from: endpoint)) { act(run, $0) }
+                ProjectAppRows(run: run, actions: run.actions(from: endpoint)) { act(run, $0) }
             }
         }
     }
 }
 
-private struct AppRunRows: View {
-    let run: AppRun
-    let actions: [AppRunAction]
-    let act: @MainActor (AppRunAction) -> Void
+private struct ProjectAppRows: View {
+    let run: ProjectApp
+    let actions: [ProjectAppAction]
+    let act: @MainActor (ProjectAppAction) -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
