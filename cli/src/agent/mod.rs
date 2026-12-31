@@ -90,8 +90,8 @@ pub use self::{
     socket::{FILE, bind, random_hex, serve},
     write::{
         ChangeAnswer, ChangeOutcome, Entry, FileMode, ProtectedAsk, Removable, Removed, WriteAnswer, WriteApproval,
-        WriteDenial, WriteOutcome, WriteRequest, check_delete, check_rename, delete_question, read_change_answer,
-        read_review_answer, read_write_answer, remove_entry, rename_entry, rename_question, write_approved, write_file,
-        write_question, write_review,
+        WriteDenial, WriteOutcome, WriteRequest, check_delete, check_rename, delete_question, read_bytes,
+        read_change_answer, read_review_answer, read_write_answer, remove_entry, rename_entry, rename_question,
+        write_approved, write_file, write_question, write_review,
     },
 };

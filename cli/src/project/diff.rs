@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::git;
+use super::{git, submodules};
 
 /// How many files a summary lists, biggest change first.
 const FILES_LISTED: usize = 20;
@@ -66,7 +66,9 @@ pub fn read(checkout: &Path, base: &str) -> Result<Diff, DiffError> {
     let merge_base = merge_base(checkout, base)?;
     // The working tree (staged and unstaged together) against the merge base: what's committed and what isn't.
     let numstat = git::read(checkout, &["diff", "--numstat", "--no-renames", &merge_base]).map_err(DiffError::Git)?;
+    let hidden = submodules::hidden(checkout);
     let mut files = parse_numstat(&numstat);
+    files.retain(|file| !hidden.contains(&file.path));
     let uncommitted_tracked =
         git::read(checkout, &["diff", "--name-only", "--no-renames", "HEAD"]).map_err(DiffError::Git)?;
     let mut uncommitted: std::collections::BTreeSet<String> = uncommitted_tracked.lines().map(str::to_string).collect();

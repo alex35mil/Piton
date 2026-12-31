@@ -1751,6 +1751,15 @@ mod tests {
         )
         .unwrap();
         let w = &info.path;
+        let library = source.parent().unwrap().join("library");
+        git(source.parent().unwrap(), &["init", "-q", library.to_str().unwrap()]);
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        git(
+            &library,
+            &[&identity[..], &["commit", "-q", "--allow-empty", "-m", "one"]].concat(),
+        );
+        let add = ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add"];
+        git(w, &[&add[..], &[library.to_str().unwrap(), "library"]].concat());
         std::fs::write(w.join("mise.toml"), "base\n").unwrap();
         git(w, &["add", "mise.toml"]);
         git(w, &["commit", "-q", "-m", "base"]);
@@ -1789,6 +1798,11 @@ mod tests {
         std::fs::write(&file, record("contributorReview", w).to_string()).unwrap();
         assert_eq!(pr_review(w), pristine);
         assert!(!uncommitted(&leftovers(w)) && !unpublished(&leftovers(w)));
+        // Work inside a submodule isn't the review's.
+        std::fs::write(w.join("library/new"), "work").unwrap();
+        assert_eq!(pr_review(w), pristine);
+        assert!(uncommitted(&leftovers(w)));
+        std::fs::remove_file(w.join("library/new")).unwrap();
 
         // A record for another checkout or a finished review doesn't apply.
         std::fs::write(&file, record("contributorReview", &source).to_string()).unwrap();

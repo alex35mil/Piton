@@ -135,6 +135,11 @@ the apps ask, and `piton worker create` refuses (`protected_files_update`) and p
 `update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
 creating a worker and leaves your checkout as it is after shipping.
 
+Outside the sandbox, Piton's own Git runs the filters your settings name, such as Git LFS, and no filter only the
+repository's `.git/config` names (except Git LFS's own). A touched file under one, such as git-crypt's, can show as
+changed until you run `git status` there. In a partial clone, Piton's reads download nothing by themselves: when a diff
+is missing, run `git diff origin/<base>` in the checkout.
+
 Creating workers and updating your checkout run one at a time for each repository, whoever asks: a second one there waits
 for the first. A deletion waits for neither. A deleted worker's folder is moved to `<repo>.workers/.deleted/` first and its
 files removed from there, which can take half a minute; `piton worker delete` returns once it's moved. Until the files

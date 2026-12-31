@@ -24,7 +24,7 @@ const PAUSE: Duration = Duration::from_secs(2);
 const PAUSE: Duration = Duration::ZERO;
 /// How long Git may print nothing before its connection counts as stalled. Received data shows in blocks of about 64 KB,
 /// so this also is the slowest connection that works: about 2 KB/s.
-const SILENCE: Duration = Duration::from_secs(30);
+pub(super) const SILENCE: Duration = Duration::from_secs(30);
 /// The same while Git fetches submodules, whose progress it doesn't show.
 const SUBMODULES_SILENCE: Duration = Duration::from_secs(300);
 

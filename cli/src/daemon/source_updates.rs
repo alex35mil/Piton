@@ -10,7 +10,7 @@ use crate::{
     launch::git::CheckoutGit,
     project::{
         Relation, Workspace,
-        update::{self, Blocked, GitRunner, ProtectedFilesAnswer, Sha, SourcePlan, UpdateError},
+        update::{self, Blocked, GitRunner, Sha, SourceAnswer, SourcePlan, UpdateError},
     },
     session::lock,
 };
@@ -52,7 +52,7 @@ impl Daemon {
         self: &Arc<Self>,
         source: &Path,
         branch: &str,
-        answer: ProtectedFilesAnswer,
+        answer: SourceAnswer,
     ) -> Result<SourceUpdated, SourceUpdateError> {
         let started = std::time::Instant::now();
         let outcome = self.update_branch(source, branch, answer).await;
@@ -78,7 +78,7 @@ impl Daemon {
         self: &Arc<Self>,
         source: &Path,
         branch: &str,
-        answer: ProtectedFilesAnswer,
+        answer: SourceAnswer,
     ) -> Result<SourceUpdated, SourceUpdateError> {
         // An agent names the branch: only ones the user's work ships into.
         let tracked = {
@@ -121,7 +121,7 @@ fn bring_up(
     git: &dyn GitRunner,
     source: &Path,
     branch: &str,
-    answer: &ProtectedFilesAnswer,
+    answer: &SourceAnswer,
     rule: crate::config::PermissionMode,
 ) -> Result<SourceUpdated, SourceUpdateError> {
     let plan = match update::plan_source(git, source, branch, answer, rule) {
@@ -156,21 +156,17 @@ mod tests {
     use super::*;
     use crate::{
         config::PermissionMode,
-        project::update::tests::{Recorder, push, repos},
+        project::update::tests::{Recorder, approve, push, repos},
     };
 
-    fn update(
-        source: &Path,
-        answer: ProtectedFilesAnswer,
-        rule: PermissionMode,
-    ) -> Result<SourceUpdated, SourceUpdateError> {
+    fn update(source: &Path, answer: SourceAnswer, rule: PermissionMode) -> Result<SourceUpdated, SourceUpdateError> {
         bring_up(&Recorder::default(), source, "main", &answer, rule)
     }
 
     #[test]
     fn an_update_says_what_it_came_to() {
         let (_dir, source, upstream) = repos();
-        let ask = || ProtectedFilesAnswer::Ask;
+        let ask = || SourceAnswer::Ask;
         assert_eq!(update(&source, ask(), PermissionMode::Ask), Ok(SourceUpdated::Current));
         let target = push(&upstream, &[("src/lib.rs", Some("x"))]);
         assert_eq!(
@@ -188,7 +184,13 @@ mod tests {
             update(&source, ask(), PermissionMode::Deny),
             Ok(SourceUpdated::Left { reason }) if reason.contains("update_protected_files")
         ));
-        let approved = ProtectedFilesAnswer::Approve { target: target.clone() };
+        // An approval of other files than it changes now asks again.
+        let other = approve(&target, &[".pi/settings.json"]);
+        assert!(matches!(
+            update(&source, other, PermissionMode::Ask),
+            Err(SourceUpdateError::Blocked(b)) if b.files == [".piton/config.toml"]
+        ));
+        let approved = approve(&target, &[".piton/config.toml"]);
         assert_eq!(
             update(&source, approved, PermissionMode::Ask),
             Ok(SourceUpdated::Updated { target })

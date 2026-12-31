@@ -15,14 +15,12 @@ pub mod name;
 mod pr_review;
 pub mod remote;
 pub mod shipped;
+mod submodules;
 pub mod tools;
 pub mod update;
 mod worker;
 
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 pub use self::leftovers::{ChangedFile, FileChange, Found, UnpublishedReview, UnpushedCommit};
@@ -149,16 +147,7 @@ pub fn is_worker_layout(worker: &Path, source: &Path) -> bool {
 
 /// `key` in the local config of the repository rooted at `path` (callers check that `path` has a `.git`).
 fn git_config_local(path: &Path, key: &str) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(["config", "--local", "--get", key])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let value = git::read(path, &["config", "--local", "--get", key]).ok()?;
     (!value.is_empty()).then_some(value)
 }
 
