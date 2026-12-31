@@ -65,7 +65,7 @@ await runCases({
             assert.equal((await cli(ctx, ["worker", "delete", worker.path, "--json"])).code, 0);
             await until(async () => (await entry(c, keys.at(-1))) === undefined, "it wasn't archived");
         }
-        const ran = () => rows(ctx, "SELECT s.key, f.item, f.state, f.name FROM sessions s JOIN project_folders f ON f.id = s.folder ORDER BY s.key");
+        const ran = () => rows(ctx, "SELECT s.id, f.item, f.state, f.name FROM sessions s JOIN project_folders f ON f.id = s.folder ORDER BY s.id");
         const expected = keys.map((key, n) => `${key}|${items[n]}|deleted|fix`);
         assert.deepEqual(ran(), expected);
         assert.equal(new Set(rows(ctx, "SELECT folder FROM sessions")).size, 2, "two clones, not one");
@@ -120,7 +120,7 @@ await runCases({
         const { chat } = await c.req("chat.open", { scope: { kind: "app" } });
         // Its pi runs in the sandbox, which can't start inside another one: its session is there either way.
         await c.reqRaw("chat.send", { chat, message_id: "a", text: "hi" });
-        await until(async () => rows(ctx, "SELECT key FROM sessions").length === 1, "it has no session");
+        await until(async () => rows(ctx, "SELECT id FROM sessions").length === 1, "it has no session");
         const listed = (await c.req("sessions.list")).chats.find((one) => one.chat === chat);
         assert.deepEqual(listed.scope, { kind: "app" });
         assert.equal(listed.session?.project, undefined);
@@ -191,19 +191,24 @@ await runCases({
         const target = { kind: "new_session", project: ctx.source, checkout: { kind: "new_worker" }, runtime: "host" };
         const { key } = (await c.req("session.create", { target, text: "hi", title: "Fix login" })).session;
         const failed = async () => (await entry(c, key)).state === "failed";
-        const folder = () => rows(ctx, `SELECT ifnull(folder, 'none') FROM sessions WHERE key = ${key}`);
+        // It has a planned folder, one through every try, that no list shows.
+        const ran = `SELECT f.path, f.state, f.base FROM sessions s JOIN project_folders f ON f.id = s.folder WHERE s.id = ${key}`;
+        const planned = () => rows(ctx, "SELECT id FROM project_folders WHERE state = 'planned'");
         await until(failed, "it didn't fail");
-        assert.deepEqual(folder(), ["none"]);
+        assert.deepEqual(rows(ctx, ran), ["|planned|"]);
+        const waiting = planned();
+        assert.equal(waiting.length, 1);
+        assert.deepEqual((await c.req("project.workers", { project: await projectID(c, ctx.source) })).workers, []);
         c.close();
         await ctx.restart(() => renameSync(away, origin));
         c = viewClient(socket(ctx));
         assert.ok(await failed());
-        assert.deepEqual(folder(), ["none"]);
+        assert.deepEqual(planned(), waiting);
         await c.req("session.retry", { session: key });
         await until(async () => (await entry(c, key)).state === "live", "the retry didn't make it");
         const worker = (await entry(c, key)).workspace;
-        const ran = `SELECT f.path, f.state, f.base FROM sessions s JOIN project_folders f ON f.id = s.folder WHERE s.key = ${key}`;
         assert.deepEqual(rows(ctx, ran), [`${worker}|present|main`]);
+        assert.deepEqual(planned(), []);
         c.close();
     },
 
@@ -452,9 +457,9 @@ await runCases({
         // The daemon found the workers missing: a conversation is archived, a session without one goes with its draft.
         assert.equal((await entry(c, atSource)).state, "stopped");
         assert.deepEqual([await entry(c, talked), await entry(c, silent)], [undefined, undefined]);
-        const kept = rows(ctx, "SELECT key, placement FROM sessions ORDER BY key").map((row) => row.split("|"));
+        const kept = rows(ctx, "SELECT id, state_detail FROM sessions ORDER BY id").map((row) => row.split("|"));
         assert.deepEqual(kept.map(([key]) => Number(key)), [atSource, talked].sort((a, b) => a - b));
-        assert.match(kept.find(([key]) => Number(key) === talked)[1], /"archived"/);
+        assert.match(kept.find(([key]) => Number(key) === talked)[1], /"archived":true/);
         assert.deepEqual(rows(ctx, "SELECT key FROM drafts"), []);
         assert.equal((await c.reqRaw("session.resume", { session: atSource })).ok, false, "its folder is gone");
         // The new place is asked about anew, and has nothing of the old one's. Its workers still name the old source.

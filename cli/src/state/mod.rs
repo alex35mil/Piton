@@ -5,6 +5,7 @@
 //! - [`db`]: opening, the schema's migrations, and the backup before migrating. `schema.sql` is version 1.
 //! - [`file`]: what is at the database's path, so an earlier Piton's is refused before anything touches it.
 //! - [`sessions`]: Piton sessions and their drafts.
+//! - [`conversations`]: the pi files sessions work on.
 //! - [`relations`]: work relations: tracker items, workflow entities, pull requests, state changes, and sessions'
 //!   tracker items.
 //! - [`blockers`]: what blocks started workflow entities.
@@ -24,7 +25,7 @@
 //!   CLI makes without the daemon (trust, workers).
 //!
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
-//! each repository's grants, `crate::trust`), `sessions`, `drafts`, `session_flags`, and `failed_starts`
+//! each repository's grants, `crate::trust`), `sessions`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`,
 //! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
@@ -34,6 +35,7 @@
 mod app_runs;
 mod blockers;
 mod chats;
+mod conversations;
 mod db;
 mod devices;
 mod failed_starts;

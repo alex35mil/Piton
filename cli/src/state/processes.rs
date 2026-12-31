@@ -65,6 +65,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::{Lifecycle, Placement};
 
     #[test]
     fn survivors_outlive_the_daemon_until_they_are_gone() {
@@ -94,9 +95,11 @@ mod tests {
     fn a_survivor_outlives_its_session() {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(&dir.path().join("piton.db")).unwrap();
-        let session = "INSERT INTO sessions (key, project, runtime, placement, created_at, updated_at) \
-                       VALUES (7, '/p/app', 'host', '{}', 1, 1)";
-        state.conn().execute(session, []).unwrap();
+        let lifecycle = Lifecycle::Stopped {
+            file: "/s/a.jsonl".into(),
+        };
+        let session = crate::state::sessions::tests::record(7, Placement::Source { lifecycle });
+        state.put_session(&session).unwrap();
         let survivor = Survivor {
             session: 7,
             pid: 10,
@@ -106,7 +109,7 @@ mod tests {
         };
         state.put_survivor(&survivor).unwrap();
         state.delete_session(7).unwrap();
-        assert_eq!(state.max_session_key().unwrap(), None);
+        assert_eq!(state.sessions().unwrap(), []);
         assert_eq!(state.survivors().unwrap(), std::slice::from_ref(&survivor));
         state.delete_survivor(&survivor).unwrap();
         assert_eq!(state.survivors().unwrap(), []);

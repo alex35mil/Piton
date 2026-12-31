@@ -522,22 +522,25 @@ CREATE TABLE sessions (
   project INTEGER REFERENCES projects (id),              -- none: the Assistant's
   folder INTEGER NOT NULL REFERENCES project_folders (id),   -- and through it, the machine
   chat INTEGER REFERENCES chats (id),                    -- the chat it runs
-  item INTEGER,                                          -- the work it's on now
-  attempt INTEGER,
+  conversation INTEGER REFERENCES conversations (id),    -- the one it's on; two sessions can be on one file, which is one row and one session's
+  item INTEGER,                                          -- the work it's on now; until #1120 and #1133 the tracker item it was created for, JSON
+  attempt INTEGER,                                       -- with #1121
   title TEXT,
   runtime TEXT NOT NULL CHECK (runtime IN ('sandbox', 'host')),
   state TEXT NOT NULL CHECK (state IN ('creating', 'live', 'failed', 'stopped')),
-  state_detail TEXT NOT NULL DEFAULT '{}',               -- the state's own facts: the step, the error
+  state_detail TEXT NOT NULL DEFAULT '{}',               -- the state's own facts: the run, the step, the error, whether it's archived
   started_by TEXT NOT NULL CHECK (started_by IN ('user', 'chat', 'session')),
-  started_by_chat INTEGER REFERENCES chats (id),
+  started_by_chat INTEGER REFERENCES chats (id),         -- these two refer to rows with #1169: until then a deleted starter's row goes, and its number stays here
   started_by_session INTEGER REFERENCES sessions (id),
   model TEXT, gates TEXT NOT NULL,
-  reviewers TEXT NOT NULL,                               -- the reviewers its reviews use, in order, JSON
+  reviewers TEXT NOT NULL,                               -- the reviewers its reviews use, in order, JSON; one, as `reviewer`, until #1108
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   message_at INTEGER,
-  deleted_at INTEGER,                                    -- its title, drafts, and conversations are gone
+  deleted_at INTEGER,                                    -- its title, drafts, and conversations are gone; with #1169
   UNIQUE (id, project),
+  CHECK ((started_by = 'chat') = (started_by_chat IS NOT NULL)),
+  CHECK ((started_by = 'session') = (started_by_session IS NOT NULL)),
   FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
   FOREIGN KEY (item, project) REFERENCES items (id, project),
   FOREIGN KEY (attempt, item) REFERENCES attempts (id, item),
@@ -567,12 +570,12 @@ CREATE INDEX subagents_session ON subagents (session);
 CREATE TABLE conversations (       -- one pi file; a chat has a chain of them; deleted with its session, chat, or subagent
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session INTEGER REFERENCES sessions (id),
-  chat INTEGER REFERENCES chats (id),
-  subagent INTEGER REFERENCES subagents (id),            -- a subagent's own, when it's kept
+  chat INTEGER REFERENCES chats (id),                    -- with #1109, and so are reason and message_at: which file a time pi reports is for needs the chain's rule
+  subagent INTEGER REFERENCES subagents (id),            -- a subagent's own, when it's kept; with #1127
   position INTEGER NOT NULL,                             -- in the chat, else in the session
   machine INTEGER NOT NULL REFERENCES machines (id),     -- where pi writes it
   path TEXT NOT NULL,                                    -- there
-  copied INTEGER,                                        -- bytes the host has of a runner's file; none: the host's own
+  copied INTEGER,                                        -- bytes the host has of a runner's file; none: the host's own; with #1090
   reason TEXT,                                           -- why a chat started it
   started_at INTEGER NOT NULL,
   message_at INTEGER,

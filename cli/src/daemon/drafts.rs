@@ -583,11 +583,17 @@ impl Daemon {
         })
     }
 
-    /// A key for a draft the daemon makes itself.
+    /// A key for a draft the daemon makes itself, which no kept draft has: they count with the sessions, whose numbers
+    /// say nothing of drafts.
     fn fresh_key(&self) -> Result<DraftKey> {
-        DraftKey::parse(&format!("d{}", self.next_key())).ok_or_else(|| RouteError::State {
-            message: "can't make a draft key".into(),
-        })
+        loop {
+            let key = DraftKey::parse(&format!("d{}", self.next_key())).ok_or_else(|| RouteError::State {
+                message: "can't make a draft key".into(),
+            })?;
+            if self.drafts.get(&key).is_none() {
+                return Ok(key);
+            }
+        }
     }
 
     /// A new-session draft made by the daemon itself (`piton start --draft`), keyed by a fresh id.
