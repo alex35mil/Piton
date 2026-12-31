@@ -83,6 +83,14 @@ enum PromptControlsLayout: Equatable {
         case .touch: max(height, Self.leastTouch)
         }
     }
+
+    /// At each side of a button's label: on touch about the room a symbol has in its square, so the two look alike.
+    @MainActor func labelPadding(_ theme: Theme) -> CGFloat {
+        switch self {
+        case .row: theme.space.s
+        case .touch: theme.space.l
+        }
+    }
 }
 
 extension EnvironmentValues {
