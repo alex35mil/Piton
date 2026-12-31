@@ -15,7 +15,7 @@ use super::{StateError, db::State, sqlite};
 use crate::{
     project::{
         Relation, WorkerInfo,
-        identity::{FolderId, FolderPaths, ProjectId, ProjectRef},
+        identity::{FolderId, ProjectId, ProjectRef},
         place::{CheckoutPlace, Mark},
     },
     relations::{TrackerItemId, WorkerRow},
@@ -65,6 +65,14 @@ enum Occupant {
     Assistant {
         folder: FolderId,
     },
+}
+
+/// Where a folder is, as its row says: nobody looked whether it's still there (`daemon/places.rs` does).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderCheckout {
+    /// Its project's source checkout: the folder itself, unless it's a clone.
+    pub source: PathBuf,
+    pub checkout: PathBuf,
 }
 
 /// What a session's folder is to it.
@@ -432,7 +440,7 @@ impl State {
     }
 
     /// Where `folder` is, or was before it was deleted.
-    pub fn folder_paths(&self, folder: FolderId) -> Result<FolderPaths, StateError> {
+    pub fn folder_checkout(&self, folder: FolderId) -> Result<FolderCheckout, StateError> {
         let (kind, project, path) = self.sql(self.conn().query_row(
             "SELECT kind, project, path FROM project_folders WHERE id = ?1",
             params![folder.0 as i64],
@@ -451,7 +459,7 @@ impl State {
             ("source" | "assistant", _) => checkout.clone(),
             (other, _) => return Err(self.corrupt(format!("folder kind {other:?}"))),
         };
-        Ok(FolderPaths { source, checkout })
+        Ok(FolderCheckout { source, checkout })
     }
 
     /// The number of the clone a session of `source` keeps as its place, which nobody looked for now: where something else
@@ -932,11 +940,11 @@ mod tests {
             let place = CheckoutPlace::at(checkout).unwrap();
             let folder = state.checkout_folder(&place).unwrap();
             assert_eq!(state.checkout_folder(&place).unwrap(), folder);
-            let paths = FolderPaths {
+            let at = FolderCheckout {
                 source: source.clone(),
                 checkout: checkout.clone(),
             };
-            assert_eq!(state.folder_paths(folder).unwrap(), paths);
+            assert_eq!(state.folder_checkout(folder).unwrap(), at);
         }
         let place = CheckoutPlace::at(&fix).unwrap();
         assert_eq!(state.checkout_folder(&place).unwrap(), made);
@@ -946,7 +954,7 @@ mod tests {
         state.conn().execute_batch(full).unwrap();
         let other = CheckoutPlace::at(&disk.repository("other")).unwrap();
         assert!(state.checkout_folder(&other).is_err());
-        assert!(state.folder_paths(FolderId(99)).is_err());
+        assert!(state.folder_checkout(FolderId(99)).is_err());
     }
 
     #[test]

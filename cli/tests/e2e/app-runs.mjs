@@ -289,21 +289,26 @@ await runTests({
         const left = [await serve(sessions[0], fix, "seed"), await serve(sessions[1], path)];
         c.close();
         const [away, others] = [join(ctx.dir, "away"), join(ctx.dir, "others")];
+        // Another clone of the source, trusted: only that it's another one can refuse it.
+        mkdirSync(others);
+        execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), join(others, "app")]);
+        await trust(ctx, join(others, "app"));
         await ctx.restart(() => {
             // Where the worker was, a repository of its own.
             renameSync(fix, away);
             mkdirSync(fix);
             git(fix, "init", "-q", "-b", "main");
-            // Where the source was, a link to another clone of it.
+            // Where the source was, a link to the other clone.
             move();
             rmSync(team);
-            mkdirSync(others);
-            execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), join(others, "app")]);
             symlinkSync(others, team);
         }, "SIGKILL");
         for (const { pid } of left) await ended(pid);
         for (const place of [fix, join(others, "app")]) assert.ok(!existsSync(join(place, "order")), place);
         assert.deepEqual([stops(away), stops(moved)], [[], []]);
-        assert.equal(ctx.daemon.err().match(/its `stop` didn't run/g)?.length, 2);
+        const refused = ctx.daemon.err().match(/its `stop` didn't run: .*/g);
+        assert.equal(refused?.length, 2, ctx.daemon.err());
+        for (const why of [/isn't a worker of .* any more/, /is a checkout of .* now/])
+            assert.ok(refused.some((line) => why.test(line)), refused.join("\n"));
     },
 });

@@ -9,12 +9,9 @@ use std::{
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{StateError, db::State, sqlite};
+use super::{StateError, db::State, projects::FolderCheckout, sqlite};
 use crate::{
-    app_runs::Spec,
-    config::tables::app_runs::AppRunDefinition,
-    project::identity::{FolderId, FolderPaths},
-    session::SessionKey,
+    app_runs::Spec, config::tables::app_runs::AppRunDefinition, project::identity::FolderId, session::SessionKey,
 };
 
 /// A run the daemon keeps, with the processes it had when they were last read (pid, and when each started).
@@ -60,7 +57,7 @@ impl StoredSpec {
         }
     }
 
-    fn spec(self, id: String, folder: FolderId, paths: FolderPaths) -> Spec {
+    fn spec(self, id: String, folder: FolderId, at: FolderCheckout) -> Spec {
         let StoredSpec {
             session,
             name,
@@ -69,7 +66,7 @@ impl StoredSpec {
             ports,
             seed,
         } = self;
-        let FolderPaths { source, checkout } = paths;
+        let FolderCheckout { source, checkout } = at;
         Spec {
             id,
             session,
@@ -128,7 +125,7 @@ impl State {
                 let spec: StoredSpec = serde_json::from_str(&spec).map_err(|e| encoding(self, e))?;
                 let folder = FolderId(folder as u64);
                 Ok(KeptAppRun {
-                    spec: spec.spec(id, folder, self.folder_paths(folder)?),
+                    spec: spec.spec(id, folder, self.folder_checkout(folder)?),
                     processes: serde_json::from_str(&processes).map_err(|e| encoding(self, e))?,
                 })
             })
@@ -190,7 +187,10 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_runs::tests::spec;
+    use crate::{
+        app_runs::tests::spec,
+        project::place::{CheckoutPlace, tests::Disk},
+    };
 
     #[test]
     fn a_live_run_outlives_the_daemon() {
@@ -247,6 +247,29 @@ mod tests {
         let later = state.clone_folder(Path::new("/new/app"), Path::new("/new/a")).unwrap();
         assert_ne!(later, run.spec.folder);
         assert_eq!(state.app_runs().unwrap(), [run]);
+    }
+
+    /// The Assistant's folder is no project's: it's its own source.
+    #[test]
+    fn a_run_in_the_assistants_folder_is_kept() {
+        let disk = Disk::new();
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&dir.path().join("piton.db")).unwrap();
+        let assistant = disk.repository("assistant");
+        state.use_assistant_folder(&assistant).unwrap();
+        let folder = state.checkout_folder(&CheckoutPlace::at(&assistant).unwrap()).unwrap();
+        let run = KeptAppRun {
+            spec: Spec {
+                folder,
+                source: assistant.clone(),
+                checkout: assistant.clone(),
+                ..spec(1, "/w/a", "")
+            },
+            processes: vec![(10, 1)],
+        };
+        state.put_app_run(&run).unwrap();
+        assert_eq!(state.app_runs().unwrap(), [run]);
+        assert_eq!(state.project_at(&assistant).unwrap(), None);
     }
 
     /// An answer is for one project, one run, and exactly the definition the user saw.
