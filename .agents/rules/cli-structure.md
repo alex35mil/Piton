@@ -39,6 +39,9 @@ every new file.
   daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol; `apps/pushed.rs` the list and
   state a connection is sent as they change), `agent` (a sandboxed
   session's channel), `commands` (the CLI), `mcp` (`piton mcp`: configuration and docs over MCP for any client).
+- **Whose a settings file is** has one owner per step: `config/read/ownership.rs` reads where a file came from (the file system and
+  Git), `trust` joins that with what's recorded and the user's answers (`WorkspaceTrust`), and every resolution takes the result
+  (`config::KeptGrants`). Nothing else asks Git about a settings file; a session is told by the daemon (`facts`).
 - **Configuration's meaning** is its types' doc comments: every key of `config/model` says what it means in user
   terms, generated into the JSON Schema `piton mcp` serves (`config/model/schema.rs`); a key without one fails a test.
   A type read by a custom deserializer writes its schema next to it (`described!`).

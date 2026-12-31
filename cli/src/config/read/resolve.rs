@@ -1,18 +1,24 @@
 //! A chain of folders into one merged value, or one error, per part: each table of `config.toml`, the MCP servers,
 //! policies, the project agent's instructions, and instruction folders.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::Serialize;
 
-use super::parse::{ConfigDoc, FileOrigin, load_mcp, read_config, read_text};
+use super::{
+    ownership::{self, LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach},
+    parse::{ConfigDoc, FileOrigin, load_mcp, read_config, read_text},
+};
 pub use crate::launch::SessionRuntime;
 use crate::{
     config::{
         ConfigError,
         model::{
             duration::Timeout,
-            grants::{GrantEntry, GrantFilter, Grants},
+            grants::{GrantEntry, GrantFilter, Grants, KeptGrants, Owner},
             key::Location,
             level::{Chain, Level, LevelKind},
             paths::{FilePair, PITON_DIR, Paths, Sharing},
@@ -124,8 +130,11 @@ pub struct Resolved {
     /// `[workflows]`: whether the workspace uses workflows, and which file turned them off.
     #[serde(serialize_with = "section")]
     pub workflows: Section<Workflows>,
-    /// The repository's committed grants left out because the user hasn't trusted them (`crate::trust`).
+    /// The grants left out because the user hasn't trusted what they came with (`crate::trust`).
     pub untrusted: Vec<GrantEntry>,
+    /// The same, by the file each is in.
+    #[serde(skip)]
+    pub left_out: LeftOut,
     /// Every file read, with its level.
     pub files: Vec<FileOrigin>,
     /// Every path whose appearance, change, or removal changes the result: each level folder and each candidate
@@ -200,6 +209,7 @@ impl Resolved {
             rules,
             workflows,
             untrusted: _,
+            left_out: _,
             workspace: _,
             source: _,
             checkout: _,
@@ -417,33 +427,32 @@ impl Doc {
     }
 }
 
-/// Every level's configuration files, read once, in merge order: per level the shared file, then the local one. The
-/// repository's committed file's grants are kept only as `filter` says (`crate::trust` decides it).
-struct Docs<'a> {
+/// The grants a resolution left out, by the file each is in: what `piton sandbox show`, `piton config check`, and
+/// `explain` name.
+pub type LeftOut = BTreeMap<PathBuf, Grants>;
+
+/// Every grant of `left_out` once, sorted.
+fn flat(left_out: &LeftOut) -> Vec<GrantEntry> {
+    let all: Grants = left_out.values().flatten().cloned().collect();
+    all.into_iter().collect()
+}
+
+/// Every level's configuration files, read once, in merge order: per level the shared file, then the local one. Each
+/// file's grants are kept as its owner says ([`KeptGrants`], which `crate::trust` makes).
+struct Docs {
     docs: Vec<Doc>,
-    filter: &'a GrantFilter,
-    /// What the filter left out, per part: what `piton sandbox show` and `piton config check` name.
-    left_out: std::cell::RefCell<Vec<GrantEntry>>,
+    left_out: std::cell::RefCell<LeftOut>,
 }
 
-/// Whether a file's grants are gated by trust: only a repository's committed `config.toml`. Parent folders' files, the
-/// global tier, and every `config.local.toml` are the user's own.
-fn gated(doc: &ConfigDoc) -> bool {
-    match (doc.origin.level, doc.sharing) {
-        (LevelKind::Repository, Sharing::Shared) => true,
-        (LevelKind::Global | LevelKind::Parent, Sharing::Shared | Sharing::Local)
-        | (LevelKind::Repository, Sharing::Local) => false,
-    }
-}
-
-impl<'a> Docs<'a> {
-    fn read(levels: &[Level], files: &mut Vec<FileOrigin>, filter: &'a GrantFilter) -> Self {
+impl Docs {
+    fn read(levels: &[Level], files: &mut Vec<FileOrigin>, kept: &KeptGrants) -> Self {
         let mut docs = Vec::new();
         for level in levels {
             let pair = FilePair::project(&level.dir);
             for (sharing, path) in pair.paths() {
                 let path = path.to_path_buf();
-                match read_config(&path, level.kind, sharing) {
+                let owner = kept.owner(level, &path, sharing);
+                match read_config(&path, level.kind, sharing, owner) {
                     Ok(None) => {}
                     Ok(Some(doc)) => {
                         files.push(FileOrigin {
@@ -460,6 +469,7 @@ impl<'a> Docs<'a> {
                             | ConfigError::ProjectOnly { .. }
                             | ConfigError::GlobalOnly { .. }
                             | ConfigError::LocalOnly { .. }
+                            | ConfigError::NotTheUsersOwn { .. }
                             | ConfigError::Conflict { .. }) => FailedRead::Invalid {
                                 at: None,
                                 reason: other.to_string(),
@@ -472,25 +482,27 @@ impl<'a> Docs<'a> {
         }
         Self {
             docs,
-            filter,
-            left_out: std::cell::RefCell::new(Vec::new()),
+            left_out: Default::default(),
         }
     }
 
-    /// Each file's `table` part that it sets, in merge order, the repository's committed one gated. A file that can't
-    /// be read fails every part.
+    /// Each file's `table` part that it sets, in merge order, with the grants its owner keeps. A file that can't be read
+    /// fails every part.
     fn parts<T: TableValue>(&self, table: Table) -> Result<Vec<(T, &ConfigDoc)>, ConfigError> {
         let mut parts = Vec::new();
         for doc in &self.docs {
             let doc = doc.get()?;
             if let Some(value) = doc.part::<T>(table)? {
-                let value = match gated(doc) {
-                    true => {
-                        let (value, out) = value.gated(self.filter);
-                        self.left_out.borrow_mut().extend(out);
+                let value = match doc.owner.filter() {
+                    Some(filter) => {
+                        let (value, out) = value.gated(filter);
+                        if !out.is_empty() {
+                            let mut left_out = self.left_out.borrow_mut();
+                            left_out.entry(doc.origin.path.clone()).or_default().extend(out);
+                        }
                         value
                     }
-                    false => value,
+                    None => value,
                 };
                 parts.push((value, doc));
             }
@@ -498,13 +510,13 @@ impl<'a> Docs<'a> {
         Ok(parts)
     }
 
-    /// What the repository's committed file grants, in every gated part: what trust is asked about. A part that can't
-    /// be read grants nothing here; its error is the part's own.
-    fn grants(&self) -> Grants {
+    /// What the files in `dir` that aren't the user's own grant, in every gated part: what trust is asked about. A part
+    /// that can't be read grants nothing here; its error is the part's own.
+    fn grants(&self, dir: &Path) -> Grants {
         let mut grants = Grants::new();
         for doc in &self.docs {
             let Ok(doc) = doc.get() else { continue };
-            if !gated(doc) {
+            if doc.owner.filter().is_none() || doc.origin.path.parent() != Some(dir) {
                 continue;
             }
             if let Ok(Some(table)) = doc.part::<SandboxTable>(Table::Sandbox) {
@@ -521,6 +533,9 @@ impl<'a> Docs<'a> {
             }
             if let Ok(Some(table)) = doc.part::<WorkersTable>(Table::Workers) {
                 grants.extend(TableValue::grants(&table));
+            }
+            if let Ok(Some(table)) = doc.part::<TrustTable>(Table::Trust) {
+                grants.extend(table.grants());
             }
         }
         grants
@@ -593,16 +608,16 @@ impl<'a> Docs<'a> {
     }
 }
 
-/// Resolves a workspace: both chains, each part on its own, the repository's committed grants kept as `filter` says.
+/// Resolves a workspace: both chains, each part on its own, with the grants `kept` keeps.
 /// Fails as a whole only when a level folder exists but can't be listed, since skipping it could drop a deny rule.
 pub fn resolve(
     workspace: &Workspace,
     paths: &Paths,
     runtime: SessionRuntime,
-    filter: &GrantFilter,
+    kept: &KeptGrants,
 ) -> Result<Resolved, ConfigError> {
     let chain = Chain::for_workspace(workspace, &paths.home, &paths.global);
-    read_chain(&chain, &workspace.path, &paths.home, runtime, filter)
+    read_chain(&chain, &workspace.path, &paths.home, runtime, kept)
 }
 
 /// The global tier's `config.toml` alone: the defaults every project inherits, without any project's files.
@@ -613,46 +628,197 @@ pub fn resolve_global_project(paths: &Paths) -> Result<Resolved, ConfigError> {
         &paths.global,
         &paths.home,
         SessionRuntime::Host,
-        &GrantFilter::All,
+        &KeptGrants::none(),
     )
 }
 
-/// What trust is decided from, for a workspace: the repository's committed grants, and the nearest `[trust]` of the
-/// user's own files. Reads no other part, and never filters.
+/// What a trust decision is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrustSubject {
+    /// A project's repository: its committed file, and its local files that came with it.
+    Repository,
+    /// The settings of a folder above projects that are in a Git repository: whether they're the user's own.
+    Folder,
+}
+
+/// What one trust decision is made from: what its files grant, and the nearest `[trust]` of the user's own files.
 #[derive(Debug, Clone)]
 pub struct TrustInputs {
-    /// The checkout whose `.piton/` was read (a worker's source): what the decision is keyed on.
+    pub about: TrustSubject,
+    /// What the decision is kept for: the checkout whose `.piton/` was read (a worker's source), or the folder.
     pub source: PathBuf,
     /// The workspace's own checkout, where pi reads `.pi/` and `.agents/skills/`.
     pub checkout: PathBuf,
     pub grants: Grants,
+    /// Those of `grants` that never apply before the user saw them, however long they've trusted the rest.
+    pub shown_first: Grants,
     pub trust: TrustTable,
-    /// The repository's `.piton/mcp.json` servers, which pi loads only in a trusted project.
+    /// The servers its MCP files add, which pi loads only once it's trusted.
     pub mcp_servers: Vec<String>,
 }
 
-pub fn trust_inputs(workspace: &Workspace, paths: &Paths) -> Result<TrustInputs, ConfigError> {
+/// What a workspace's trust is decided from: the folders above it that need a decision of their own, farthest first, then
+/// the repository, and where the project's local files came from.
+#[derive(Debug, Clone)]
+pub struct WorkspaceInputs {
+    pub folders: Vec<TrustInputs>,
+    pub repository: TrustInputs,
+    /// The local files that aren't the user's own, by path.
+    pub locals: Vec<(PathBuf, LocalOrigin)>,
+    levels: Vec<Level>,
+}
+
+impl WorkspaceInputs {
+    /// The nearest `[trust]` of the files that are the user's own under `kept`.
+    pub fn trust_table(&self, kept: &KeptGrants) -> Result<TrustTable, ConfigError> {
+        Docs::read(&self.levels, &mut Vec::new(), kept).merged(Table::Trust)
+    }
+}
+
+/// What's known about a project's local file from before (`crate::trust`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+    Nothing,
+    /// It was seen in the repository: it stays the repository's when Git no longer has it.
+    CameWithGit,
+    /// The user said it's theirs: its history no longer counts, only what Git has now.
+    Claimed,
+}
+
+/// What `workspace`'s trust is decided from. `known` says what was recorded about a local file.
+pub fn trust_inputs(
+    workspace: &Workspace,
+    paths: &Paths,
+    known: &dyn Fn(&Path) -> Known,
+) -> Result<WorkspaceInputs, ConfigError> {
     let chain = Chain::for_workspace(workspace, &paths.home, &paths.global);
     let (piton, _) = existing_levels(&chain)?;
-    let docs = Docs::read(&piton, &mut Vec::new(), &GrantFilter::All);
-    let repository: Vec<Level> = piton
-        .iter()
-        .filter(|level| level.kind == LevelKind::Repository)
-        .cloned()
+    let own = chain.source.join(PITON_DIR);
+
+    let mut owners = BTreeMap::new();
+    let mut locals = Vec::new();
+    let mut lines = Grants::new();
+    for name in LOCAL_FILES {
+        let file = own.join(name);
+        let (reach, sighted) = match known(&file) {
+            Known::Nothing => (Reach::History, false),
+            Known::CameWithGit => (Reach::Now, true),
+            Known::Claimed => (Reach::Now, false),
+        };
+        let found = ownership::local_file(&chain.source, name, &paths.home, reach);
+        let origin = match (found, sighted) {
+            (None | Some(LocalOrigin::User), false) => continue,
+            (Some(LocalOrigin::Unverified), false) => LocalOrigin::Unverified,
+            (Some(LocalOrigin::Unknown), false) => LocalOrigin::Unknown,
+            (Some(LocalOrigin::Repository), _) | (_, true) => LocalOrigin::Repository,
+        };
+        let owner = match origin {
+            LocalOrigin::User => Owner::User,
+            LocalOrigin::Unverified => Owner::Unverified,
+            LocalOrigin::Repository | LocalOrigin::Unknown => {
+                if found.is_some() {
+                    lines.insert(GrantEntry::local_file(name));
+                }
+                Owner::Repository(GrantFilter::All)
+            }
+        };
+        owners.insert(file.clone(), owner);
+        locals.push((file, origin));
+    }
+
+    let mut folders: Vec<PathBuf> = Vec::new();
+    let parents = chain.piton.iter().chain(&chain.agents);
+    for folder in parents
+        .filter(|l| l.kind == LevelKind::Parent)
+        .filter_map(|l| l.dir.parent())
+    {
+        if !folders.iter().any(|f| f == folder) && ownership::folder_in_repository(folder, &paths.home) {
+            folders.push(folder.to_path_buf());
+        }
+    }
+    folders.sort_by_key(|folder| folder.components().count());
+    for folder in &folders {
+        owners.insert(folder.clone(), Owner::Folder(GrantFilter::All));
+    }
+
+    let kept = KeptGrants::checked(GrantFilter::All, owners);
+    let docs = Docs::read(&piton, &mut Vec::new(), &kept);
+    let servers = |files: &[PathBuf]| {
+        files
+            .iter()
+            .filter_map(|file| load_mcp(file).ok().flatten())
+            .flat_map(|file| file.mcp_servers.keys().cloned().collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    };
+    let folders = folders
+        .into_iter()
+        .map(|folder| {
+            // A folder only above the checkout (the one a source's workers are in) has skills alone.
+            let dir = folder.join(PITON_DIR);
+            let read = piton.iter().any(|level| level.dir == dir);
+            let grants = docs.grants(&dir);
+            TrustInputs {
+                about: TrustSubject::Folder,
+                shown_first: grants
+                    .intersection(&[GrantEntry::host_runtime()].into())
+                    .cloned()
+                    .collect(),
+                grants,
+                trust: TrustTable::default(),
+                mcp_servers: match read {
+                    true => servers(&[dir.join("mcp.json"), dir.join(LOCAL_MCP)]),
+                    false => Vec::new(),
+                },
+                checkout: folder.clone(),
+                source: folder,
+            }
+        })
         .collect();
-    // Only the committed file: `mcp.local.json` is the user's own.
-    let mcp_servers = repository
-        .iter()
-        .filter_map(|level| load_mcp(&level.dir.join("mcp.json")).ok().flatten())
-        .flat_map(|file| file.mcp_servers.keys().cloned().collect::<Vec<_>>())
-        .collect();
-    Ok(TrustInputs {
-        source: chain.source.clone(),
-        checkout: chain.checkout.clone(),
-        grants: docs.grants(),
-        trust: docs.merged(Table::Trust)?,
-        mcp_servers,
+    let mut mcp = vec![own.join("mcp.json")];
+    if !matches!(kept.local(&own.join(LOCAL_MCP)), Owner::User | Owner::Unverified) {
+        mcp.push(own.join(LOCAL_MCP));
+    }
+    let mut grants = docs.grants(&own);
+    grants.extend(lines.iter().cloned());
+    Ok(WorkspaceInputs {
+        folders,
+        repository: TrustInputs {
+            about: TrustSubject::Repository,
+            source: chain.source.clone(),
+            checkout: chain.checkout.clone(),
+            grants,
+            shown_first: lines,
+            trust: TrustTable::default(),
+            mcp_servers: servers(&mcp),
+        },
+        locals,
+        levels: piton,
     })
+}
+
+/// The MCP files whose hosts the network gate trusts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpHosts {
+    pub files: Vec<PathBuf>,
+    /// The project's own local file among them, by its checkout: one that comes with a pull isn't the user's, so it's
+    /// looked at again each time it's read.
+    pub source: PathBuf,
+}
+
+impl McpHosts {
+    /// The project's own local file.
+    pub fn local(&self) -> PathBuf {
+        self.source.join(PITON_DIR).join(LOCAL_MCP)
+    }
+
+    /// Whether it's the user's as Git says now.
+    pub fn local_is_own(&self, home: &Path) -> bool {
+        match ownership::local_file(&self.source, LOCAL_MCP, home, Reach::Now) {
+            None | Some(LocalOrigin::User | LocalOrigin::Unverified) => true,
+            Some(LocalOrigin::Repository | LocalOrigin::Unknown) => false,
+        }
+    }
 }
 
 /// What a launch or a new worker needs from a workspace's configuration.
@@ -668,33 +834,50 @@ pub struct LaunchConfig {
     pub checkout: PathBuf,
     /// The existing level folders of both chains, farthest first: a sandbox reads its whole configuration.
     pub levels: Vec<PathBuf>,
-    /// The repository's committed `[sandbox]` grants the filter left out: what `piton sandbox show` names.
+    /// The MCP files whose hosts the network gate trusts, farthest first: the global level's, and the `mcp.local.json` of
+    /// every folder above and of the source that's the user's own, there or not. Never a file of an `.agents/` folder.
+    pub mcp_hosts: McpHosts,
+    /// The `[sandbox]` grants left out: what `piton sandbox show` names.
     pub untrusted: Vec<GrantEntry>,
 }
 
 /// The parts of a workspace's configuration a launch reads: `[sandbox]` and `[workers]` merged along the `.piton/`
-/// chain, the repository's committed grants kept as `filter` says, and the chains' existing folders. Only these two
-/// parts can refuse a launch; the pi package's parts are checked by [`resolve`] in the pi package.
-pub fn resolve_launch(workspace: &Workspace, paths: &Paths, filter: &GrantFilter) -> Result<LaunchConfig, ConfigError> {
+/// chain with the grants `kept` keeps, and the chains' existing folders. Only these two parts can refuse a launch; the pi
+/// package's parts are checked by [`resolve`] in the pi package.
+pub fn resolve_launch(workspace: &Workspace, paths: &Paths, kept: &KeptGrants) -> Result<LaunchConfig, ConfigError> {
     let chain = Chain::for_workspace(workspace, &paths.home, &paths.global);
     let (piton, levels) = existing_levels(&chain)?;
-    let docs = Docs::read(&piton, &mut Vec::new(), filter);
+    let docs = Docs::read(&piton, &mut Vec::new(), kept);
     let mut sandbox = SandboxSettings::default();
     for (table, doc) in docs.parts::<SandboxTable>(Table::Sandbox)? {
-        let origin = match gated(doc) {
-            true => Origin::Committed,
-            false => Origin::UsersOwn,
+        let origin = match &doc.owner {
+            Owner::Repository(_) | Owner::Folder(GrantFilter::None) => Origin::Committed,
+            Owner::User | Owner::Unverified | Owner::Folder(GrantFilter::All | GrantFilter::Only(_)) => {
+                Origin::UsersOwn
+            }
         };
         sandbox.add(table, &doc.origin.path, origin);
     }
     let workers = docs.merged(Table::Workers)?;
+    let locals = chain.piton.iter().filter_map(|level| {
+        let file = level.dir.join(LOCAL_MCP);
+        match kept.owner(level, &file, Sharing::Local) {
+            Owner::User | Owner::Unverified | Owner::Folder(GrantFilter::All | GrantFilter::Only(_)) => Some(file),
+            Owner::Folder(GrantFilter::None) | Owner::Repository(_) => None,
+        }
+    });
+    let mcp_hosts = McpHosts {
+        files: std::iter::once(chain.global.join("mcp.json")).chain(locals).collect(),
+        source: chain.source.clone(),
+    };
     Ok(LaunchConfig {
         sandbox,
         workers,
         source: chain.source.clone(),
         checkout: chain.checkout.clone(),
         levels,
-        untrusted: docs.left_out.take(),
+        mcp_hosts,
+        untrusted: flat(&docs.left_out.take()),
     })
 }
 
@@ -703,7 +886,8 @@ pub fn resolve_launch(workspace: &Workspace, paths: &Paths, filter: &GrantFilter
 pub fn resolve_workflows(workspace: &Workspace, paths: &Paths) -> Section<Workflows> {
     let chain = Chain::for_workspace(workspace, &paths.home, &paths.global);
     let (piton, _) = existing_levels(&chain)?;
-    Docs::read(&piton, &mut Vec::new(), &GrantFilter::All).workflows()
+    // It grants nothing, so nobody's trust matters.
+    Docs::read(&piton, &mut Vec::new(), &KeptGrants::none()).workflows()
 }
 
 /// A workspace's existing level folders of both chains, farthest first, without reading their files: what
@@ -751,7 +935,7 @@ fn read_chain(
     workspace: &Path,
     home: &Path,
     runtime: SessionRuntime,
-    filter: &GrantFilter,
+    kept: &KeptGrants,
 ) -> Result<Resolved, ConfigError> {
     let mut watch = Vec::new();
     let mut files = Vec::new();
@@ -777,15 +961,22 @@ fn read_chain(
             watch.push(level.dir.join(name));
         }
     }
+    // Whose a local file is changes with Git, too.
+    if LOCAL_FILES
+        .iter()
+        .any(|name| chain.source.join(PITON_DIR).join(name).symlink_metadata().is_ok())
+    {
+        watch.extend(ownership::git_state(&chain.source, home));
+    }
     let global_levels: Vec<Level> = piton
         .iter()
         .filter(|level| level.kind == LevelKind::Global)
         .cloned()
         .collect();
-    let docs = Docs::read(&piton, &mut files, filter);
+    let docs = Docs::read(&piton, &mut files, kept);
 
-    let mcp = read_mcp(&mut files, &piton);
-    let mcp_global = read_mcp(&mut Vec::new(), &global_levels);
+    let mcp = read_mcp(&mut files, &piton, kept);
+    let mcp_global = read_mcp(&mut Vec::new(), &global_levels, kept);
     let policies = read_policies(&mut files, &piton);
     let role_instructions = read_role_instructions(&mut files, &piton);
     // Every candidate folder, existing or not: clients watch them, and a missing one simply has no files.
@@ -794,7 +985,11 @@ fn read_chain(
         skills: chain
             .agents
             .iter()
-            .filter(|level| level.kind != LevelKind::Repository)
+            .filter(|level| match level.kind {
+                LevelKind::Global => true,
+                LevelKind::Parent => kept.folder(level.dir.parent().unwrap_or(&level.dir)).adds(),
+                LevelKind::Repository => false,
+            })
             .map(|level| level.dir.join("skills"))
             .collect(),
     });
@@ -812,7 +1007,7 @@ fn read_chain(
         }
         Ok(table)
     });
-    Ok(Resolved {
+    let mut resolved = Resolved {
         workspace: workspace.to_path_buf(),
         source: chain.source.clone(),
         checkout: chain.checkout.clone(),
@@ -848,15 +1043,14 @@ fn read_chain(
         instructions,
         rules: docs.merged(Table::Rules),
         workflows: docs.workflows(),
-        untrusted: {
-            let mut left_out = docs.left_out.take();
-            left_out.sort();
-            left_out.dedup();
-            left_out
-        },
+        untrusted: Vec::new(),
+        left_out: LeftOut::new(),
         files,
         watch,
-    })
+    };
+    resolved.left_out = docs.left_out.take();
+    resolved.untrusted = flat(&resolved.left_out);
+    Ok(resolved)
 }
 
 /// A level's instruction files of one kind: the shared one, then its local one. Names are exact, as pi's own prompt
@@ -1004,19 +1198,34 @@ fn read_tools(docs: &Docs, runtime: SessionRuntime) -> Section<ResolvedTools> {
 
 /// The MCP servers: Piton's own first, when this binary can be found (a session's is the daemon's, `PITON_BIN`), then
 /// the files farthest first.
-fn read_mcp(files: &mut Vec<FileOrigin>, levels: &[Level]) -> Section<ResolvedMcp> {
+fn read_mcp(files: &mut Vec<FileOrigin>, levels: &[Level], kept: &KeptGrants) -> Section<ResolvedMcp> {
     let binary = std::env::current_exe().and_then(std::fs::canonicalize).ok();
-    read_mcp_with(files, levels, binary.as_deref())
+    read_mcp_with(files, levels, kept, binary.as_deref())
 }
 
-fn read_mcp_with(files: &mut Vec<FileOrigin>, levels: &[Level], binary: Option<&Path>) -> Section<ResolvedMcp> {
+fn read_mcp_with(
+    files: &mut Vec<FileOrigin>,
+    levels: &[Level],
+    kept: &KeptGrants,
+    binary: Option<&Path>,
+) -> Section<ResolvedMcp> {
     let mut mcp = ResolvedMcp::default();
     if let Some(binary) = binary {
         mcp.servers.push(built_in_mcp(binary));
     }
     for level in levels {
-        for name in ["mcp.json", "mcp.local.json"] {
+        for (sharing, name) in [(Sharing::Shared, "mcp.json"), (Sharing::Local, LOCAL_MCP)] {
             let path = level.dir.join(name);
+            // The repository's committed file is left to pi: it loads a project's servers only in one the user trusts.
+            let used = match (level.kind, sharing) {
+                (LevelKind::Repository, Sharing::Shared) | (LevelKind::Global, _) => true,
+                (LevelKind::Repository, Sharing::Local) | (LevelKind::Parent, _) => {
+                    kept.owner(level, &path, sharing).adds()
+                }
+            };
+            if !used {
+                continue;
+            }
             let Some(file) = load_mcp(&path)? else {
                 continue;
             };
@@ -1138,7 +1347,16 @@ mod tests {
     }
 
     fn run(t: &Tree, ws: &Workspace, runtime: SessionRuntime) -> Result<Resolved, ConfigError> {
-        resolve(ws, &t.paths, runtime, &GrantFilter::All)
+        resolve(ws, &t.paths, runtime, &GrantFilter::All.into())
+    }
+
+    /// As [`run`], with every file whose it is and nothing trusted.
+    fn undecided(t: &Tree, ws: &Workspace) -> Result<Resolved, ConfigError> {
+        let trust = crate::trust::WorkspaceTrust::read(ws, &t.paths, &|_| Ok(None)).map_err(|e| match e {
+            crate::trust::ReadError::Config(e) => e,
+            crate::trust::ReadError::State(e) => panic!("{e}"),
+        })?;
+        resolve(ws, &t.paths, SessionRuntime::Sandbox, &trust.filter())
     }
 
     /// The nearest `max_working` wins, and the folder whose files set it is its pool: the global files' (or none) the
@@ -1150,7 +1368,7 @@ mod tests {
         let repo = work.join("app");
         let ws = source(repo.clone());
         let cap = |filter: &GrantFilter| {
-            resolve(&ws, &t.paths, SessionRuntime::Sandbox, filter)
+            resolve(&ws, &t.paths, SessionRuntime::Sandbox, &filter.clone().into())
                 .unwrap()
                 .working_cap
                 .unwrap()
@@ -1215,7 +1433,7 @@ mod tests {
             &shared,
             "[sessions.defaults]\ncheckout='source'\nmodels='work'\n[models.profiles.work]\nmain='b/second:high'",
         );
-        let inputs = trust_inputs(&ws, &t.paths).unwrap();
+        let inputs = trust_inputs(&ws, &t.paths, &|_| Known::Nothing).unwrap().repository;
         assert_eq!(inputs.grants.len(), 2);
         assert!(
             inputs
@@ -1224,7 +1442,7 @@ mod tests {
                 .any(|grant| grant.as_str().starts_with("models.profiles.work = "))
         );
         let selected = |filter: &GrantFilter| {
-            let r = resolve(&ws, &t.paths, SessionRuntime::Sandbox, filter).unwrap();
+            let r = resolve(&ws, &t.paths, SessionRuntime::Sandbox, &filter.clone().into()).unwrap();
             let table = r.models.unwrap();
             table.profiles["work"].choice(&["models", "profiles", "work"]).unwrap()
         };
@@ -1262,7 +1480,7 @@ mod tests {
             )
         };
         git(&["init", "-q"]);
-        let personal = run(&t, &ws, SessionRuntime::Sandbox).unwrap().sessions.unwrap();
+        let personal = undecided(&t, &ws).unwrap().sessions.unwrap();
         assert_eq!(personal.defaults.runtime, Some(SessionRuntime::Host));
         git(&["add", "-f", ".piton/config.local.toml"]);
         git(&[
@@ -1276,12 +1494,7 @@ mod tests {
         ]);
         let clone = t.home.join("clone");
         git(&["clone", "-q", "--local", ".", clone.to_str().unwrap()]);
-        assert!(
-            run(&t, &source(clone), SessionRuntime::Sandbox)
-                .unwrap()
-                .sessions
-                .is_err()
-        );
+        assert!(undecided(&t, &source(clone)).unwrap().sessions.is_err());
         git(&["mv", "-f", ".piton/config.local.toml", ".piton/Config.Local.toml"]);
         git(&[
             "-c",
@@ -1299,22 +1512,17 @@ mod tests {
         if !lower.exists() {
             std::fs::copy(mixed.join(".piton/Config.Local.toml"), &lower).unwrap();
         }
-        assert!(
-            run(&t, &source(mixed), SessionRuntime::Sandbox)
-                .unwrap()
-                .sessions
-                .is_err()
-        );
+        assert!(undecided(&t, &source(mixed)).unwrap().sessions.is_err());
         git(&["mv", "-f", ".piton/Config.Local.toml", ".piton/config.local.toml"]);
         write(&t.global.join("config.toml"), "[trust]\nreconfirm='on-change'");
         write(&local, "[trust]\nreconfirm='never'");
-        assert!(trust_inputs(&ws, &t.paths).is_err());
+        assert!(undecided(&t, &ws).is_err());
         git(&["rm", "-q", "-f", ".piton/config.local.toml"]);
         let elsewhere = repo.join("settings");
         write(&elsewhere, "[sessions.defaults]\nruntime='host'");
         std::fs::create_dir_all(local.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(elsewhere, local).unwrap();
-        assert!(run(&t, &ws, SessionRuntime::Sandbox).unwrap().sessions.is_err());
+        assert!(undecided(&t, &ws).unwrap().sessions.is_err());
     }
 
     /// The whole chain, every part: global tier, a parent folder, and the repository.
@@ -1424,7 +1632,7 @@ canceled = "Canceled"
         assert_eq!(fs("/local"), Write);
         assert_eq!(fs("/r"), Deny, "the nearer value wins");
         // A launch keeps each entry's file, and whether it's the user's own.
-        let launch = resolve_launch(&source(repo.clone()), &t.paths, &GrantFilter::All)
+        let launch = resolve_launch(&source(repo.clone()), &t.paths, &GrantFilter::All.into())
             .unwrap()
             .sandbox;
         let entry = |key: &str| launch.filesystem[&crate::config::PathKey::new(key).unwrap()].clone();
@@ -1631,7 +1839,7 @@ deny = ["bash(rm *)"]
         );
         write(&parent.join(".piton/config.toml"), "[sandbox]\npresets = [\"node\"]\n");
         let ws = source(repo.clone());
-        let inputs = trust_inputs(&ws, &t.paths).unwrap();
+        let inputs = trust_inputs(&ws, &t.paths, &|_| Known::Nothing).unwrap().repository;
         let names: Vec<String> = inputs.grants.iter().map(ToString::to_string).collect();
         assert_eq!(
             names,
@@ -1644,7 +1852,7 @@ deny = ["bash(rm *)"]
             "only the repository's committed file"
         );
 
-        let none = resolve(&ws, &t.paths, SessionRuntime::Host, &GrantFilter::None).unwrap();
+        let none = resolve(&ws, &t.paths, SessionRuntime::Host, &GrantFilter::None.into()).unwrap();
         let permissions = &none.tools.as_ref().unwrap().permissions.merged;
         assert_eq!(permissions.allow, ["read"], "the user's own allow stays");
         assert_eq!(permissions.deny, ["bash(rm *)"], "restrictions always apply");
@@ -1667,12 +1875,12 @@ deny = ["bash(rm *)"]
             .find(|g| g.as_str().contains("rust"))
             .unwrap()
             .clone();
-        let launch = resolve_launch(&ws, &t.paths, &GrantFilter::Only([rust].into())).unwrap();
+        let launch = resolve_launch(&ws, &t.paths, &GrantFilter::Only([rust].into()).into()).unwrap();
         let presets: Vec<_> = launch.sandbox.presets.iter().map(|p| p.value.name()).collect();
         assert_eq!(presets, ["node", "rust"]);
         assert_eq!(launch.untrusted.len(), 2, "swift and /w");
 
-        let all = resolve(&ws, &t.paths, SessionRuntime::Host, &GrantFilter::All).unwrap();
+        let all = resolve(&ws, &t.paths, SessionRuntime::Host, &GrantFilter::All.into()).unwrap();
         assert_eq!(
             all.tools.as_ref().unwrap().permissions.merged.allow,
             ["bash(*)", "read"]
@@ -1707,7 +1915,7 @@ deny = ["bash(rm *)"]
         let levels = |repo: &Path| Chain::for_workspace(&source(repo.to_path_buf()), &t.home, &t.global).piton;
         let binary = Path::new("/opt/piton/bin/piton");
 
-        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), Some(binary)).unwrap();
+        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), &GrantFilter::All.into(), Some(binary)).unwrap();
         let [server] = mcp.servers.as_slice() else {
             panic!("{:?}", mcp.servers)
         };
@@ -1723,7 +1931,7 @@ deny = ["bash(rm *)"]
         );
 
         // No binary to run it: no built-in entry.
-        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), None).unwrap();
+        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), &GrantFilter::All.into(), None).unwrap();
         assert!(mcp.servers.is_empty());
 
         // The user turns it off from the global tier; a repository's own entry replaces that in turn.
@@ -1731,7 +1939,7 @@ deny = ["bash(rm *)"]
             &t.global.join("mcp.json"),
             r#"{"mcpServers":{"piton":{"enabled":false}}}"#,
         );
-        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), Some(binary)).unwrap();
+        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), &GrantFilter::All.into(), Some(binary)).unwrap();
         assert_eq!(mcp.servers.len(), 1);
         assert_eq!(
             serde_json::Value::Object(mcp.servers[0].config.clone()),
@@ -1748,7 +1956,7 @@ deny = ["bash(rm *)"]
             &repo.join(".piton/mcp.local.json"),
             r#"{"mcpServers":{"piton":{"command":"/mine"}}}"#,
         );
-        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), Some(binary)).unwrap();
+        let mcp = read_mcp_with(&mut Vec::new(), &levels(&repo), &GrantFilter::All.into(), Some(binary)).unwrap();
         assert_eq!(mcp.servers.len(), 1);
         assert_eq!(mcp.servers[0].config["command"], "/mine");
     }
@@ -1810,7 +2018,7 @@ deny = ["bash(rm *)"]
         assert!(matches!(r.branches, Err(ConfigError::Invalid { .. })));
         assert_eq!(r.sandbox.as_ref().unwrap().presets, [crate::config::Preset::Rust]);
         assert_eq!(
-            resolve_launch(&source(repo.clone()), &t.paths, &GrantFilter::All)
+            resolve_launch(&source(repo.clone()), &t.paths, &GrantFilter::All.into())
                 .unwrap()
                 .sandbox
                 .presets[0]
@@ -1850,7 +2058,7 @@ deny = ["bash(rm *)"]
                 name: "w".into(),
             },
         };
-        assert!(resolve_launch(&ws, &t.paths, &GrantFilter::All).is_ok());
+        assert!(resolve_launch(&ws, &t.paths, &GrantFilter::All.into()).is_ok());
         let r = run(&t, &ws, SessionRuntime::Sandbox).unwrap();
         assert!(r.errors().is_empty(), "{:?}", r.errors());
         let permissions = &r.tools.as_ref().unwrap().permissions.merged;

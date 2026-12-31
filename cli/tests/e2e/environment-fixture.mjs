@@ -1,6 +1,6 @@
 // The scratch workspace environment.mjs and environment-host.mjs share: a repository with real mise on, a folder the
 // sandbox denies, and `piton` against the test's configuration.
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,8 @@ import { piton, pitonArgs, testEnv, writeConfig } from "./config.mjs";
 export function setup() {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-env-")));
     const repo = join(dir, "repo");
-    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(repo, { recursive: true });
+    execFileSync("git", ["-C", repo, "init", "-q"]);
     // What a sandboxed agent must not write, though it's in the temp folder the sandbox may write.
     const guarded = join(dir, "guarded");
     mkdirSync(guarded);

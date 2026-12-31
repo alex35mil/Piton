@@ -1678,6 +1678,7 @@ mod tests {
             source: "/w".into(),
             checkout: "/w".into(),
             levels: Vec::new(),
+            mcp_hosts: Default::default(),
             untrusted: Vec::new(),
         }
     }

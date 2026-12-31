@@ -132,6 +132,7 @@ pub fn run(action: &ConfigAction, config_home: Option<&Path>) -> ExitCode {
             unset,
             dry_run,
         } => set(
+            &view,
             &paths,
             &SetRequest {
                 key,
@@ -237,6 +238,7 @@ fn workspace_protected(
         source: workspace.source().to_path_buf(),
         checkout: workspace.checkout.clone(),
         levels: levels.clone(),
+        mcp_hosts: Default::default(),
         untrusted: Vec::new(),
     };
     let mut excluded = crate::launch::sandbox::never_configuration(&no_lists, &paths.home, &Default::default());
@@ -267,28 +269,37 @@ fn workflows_line(resolved: &Resolved) -> Option<String> {
     }
 }
 
-/// `piton config check`'s trust line: whether the repository's committed grants apply, and which are left out.
+/// `piton config check`'s trust lines: whether the grants of the repository, and of each folder above that's in one, apply,
+/// and which are left out of which file.
 fn print_trust(paths: &Paths, resolved: &Resolved) {
     let Ok(workspace) = crate::launch::resolve_workspace(&resolved.workspace) else {
         return;
     };
-    let Ok(inputs) = crate::config::trust_inputs(&workspace, paths) else {
-        return;
+    let trust = match crate::trust::read_state(&crate::trust::state_db(paths), &workspace, paths) {
+        Ok(trust) => trust,
+        Err(e) => return println!("trust: {} unknown ({e})", workspace.source().display()),
     };
-    let state = crate::trust::read_state(&crate::trust::state_db(paths), &inputs);
-    let line = match &state {
-        Ok(crate::trust::TrustState::NothingToTrust) => "nothing to trust".to_string(),
-        Ok(crate::trust::TrustState::Trusted { .. }) => "trusted".to_string(),
-        Ok(crate::trust::TrustState::Declined { .. }) => "declined: its grants are left out".to_string(),
-        Ok(crate::trust::TrustState::Needed { added, .. }) => format!(
-            "not decided ({} grant(s) to decide): the next launch asks; `piton trust allow` answers ahead",
-            added.len()
-        ),
-        Err(e) => format!("unknown ({e})"),
-    };
-    println!("trust: {} {line}", inputs.source.display());
-    for grant in &resolved.untrusted {
-        println!("  untrusted  {grant}");
+    for decided in trust.decisions() {
+        let source = decided.inputs.source.display();
+        let allow = match decided.inputs.about {
+            crate::config::TrustSubject::Repository => format!("piton trust allow {source}"),
+            crate::config::TrustSubject::Folder => format!("piton trust allow --folder {source}"),
+        };
+        let line = match &decided.state {
+            crate::trust::TrustState::NothingToTrust => "nothing to trust".to_string(),
+            crate::trust::TrustState::Trusted { .. } => "trusted".to_string(),
+            crate::trust::TrustState::Declined { .. } => "declined: its grants are left out".to_string(),
+            crate::trust::TrustState::Needed { added, .. } => format!(
+                "not decided ({} grant(s) to decide): the next launch asks; `{allow}` answers ahead",
+                added.len()
+            ),
+        };
+        println!("trust: {} {line}", decided.inputs.source.display());
+    }
+    for (file, grants) in &resolved.left_out {
+        for grant in grants {
+            println!("  untrusted  {grant}  ({})", file.display());
+        }
     }
 }
 
@@ -313,6 +324,7 @@ fn resolve(
         | ConfigError::ProjectOnly { .. }
         | ConfigError::GlobalOnly { .. }
         | ConfigError::LocalOnly { .. }
+        | ConfigError::NotTheUsersOwn { .. }
         | ConfigError::Conflict { .. } => ErrorBody::Invalid { message: e.to_string() },
     })
 }
@@ -346,7 +358,7 @@ struct Planned {
 
 /// `piton config set`: one key of a level's `config.toml` or `config.local.toml`, written with its comments and layout
 /// kept, and refused when the file would no longer be valid.
-fn set(paths: &Paths, request: &SetRequest) -> ExitCode {
+fn set(view: &View, paths: &Paths, request: &SetRequest) -> ExitCode {
     use crate::config::{ConfigFile, KeyChange, KeyPath, Sharing, WriteLevel};
     let invalid = |message: String| print_error(ErrorBody::Invalid { message });
     let level = match (request.scope, request.global) {
@@ -361,9 +373,7 @@ fn set(paths: &Paths, request: &SetRequest) -> ExitCode {
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| PathBuf::from("."));
             match crate::launch::resolve_workspace(&path) {
-                Ok(workspace) => WriteLevel::Repository {
-                    source: workspace.source().to_path_buf(),
-                },
+                Ok(workspace) => crate::trust::repository_level(view, workspace.source(), paths),
                 Err(e) => return print_error(ErrorBody::Workspace { message: e.to_string() }),
             }
         }
@@ -455,7 +465,7 @@ mod tests {
             &workspace,
             &paths,
             SessionRuntime::Sandbox,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
         )
         .unwrap();
         let json = serde_json::to_value(Output {

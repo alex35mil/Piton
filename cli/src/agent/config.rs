@@ -121,7 +121,9 @@ fn plan(facts: &super::facts::Facts, home: PathBuf, request: ConfigSetRequest) -
     };
     let level = match request.level {
         ConfigLevel::Global => WriteLevel::Global,
-        ConfigLevel::Repository => WriteLevel::Repository { source },
+        ConfigLevel::Repository => {
+            crate::trust::repository_level(&crate::agent::facts::View::NoSession, &source, &paths)
+        }
         ConfigLevel::Host => WriteLevel::Host,
         ConfigLevel::Client => WriteLevel::Client,
     };
@@ -154,7 +156,7 @@ mod tests {
             runtime: crate::config::SessionRuntime::Sandbox,
             reviewer: Default::default(),
             gates: Default::default(),
-            grants: crate::config::GrantFilter::All,
+            grants: crate::config::GrantFilter::All.into(),
             protected: super::super::Protected::new(&super::super::ProtectedFacts {
                 source,
                 checkout: source,
@@ -166,6 +168,7 @@ mod tests {
                 excluded: &[],
             }),
             global: home.join(".config/piton"),
+            local_config: None,
             workspace: super::super::facts::FactWorkspace {
                 path: source.to_path_buf(),
                 checkout: source.to_path_buf(),

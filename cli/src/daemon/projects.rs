@@ -157,21 +157,8 @@ impl Daemon {
         let trust = self
             .trust_state(&workspace)
             .map_err(|e| RouteError::Project { message: e.to_string() })?;
-        if let crate::trust::TrustState::Needed {
-            grants,
-            resources,
-            added,
-            ..
-        } = &trust
-        {
-            return Ok(ProjectOpen::TrustNeeded {
-                needed: crate::trust::TrustNeeded {
-                    source: source.clone(),
-                    grants: grants.clone(),
-                    resources: resources.clone(),
-                    added: added.clone(),
-                },
-            });
+        if let Some(needed) = trust.needed() {
+            return Ok(ProjectOpen::TrustNeeded { needed });
         }
         let resolved = crate::config::resolve(
             &workspace,

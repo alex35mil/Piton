@@ -378,7 +378,7 @@ type Result<T> = std::result::Result<T, WorkerRefusal>;
 fn permissions(
     source: &Path,
     paths: &crate::config::Paths,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
 ) -> Result<crate::config::WorkerPermissions> {
     let workspace = project::Workspace {
         path: source.to_path_buf(),
@@ -397,7 +397,7 @@ fn permissions(
 pub fn protected_files_rule(
     source: &Path,
     paths: &crate::config::Paths,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
 ) -> Result<crate::config::PermissionMode> {
     Ok(permissions(source, paths, filter)?.update_protected_files())
 }
@@ -430,7 +430,7 @@ pub fn clone(
     found: Option<WorkBase>,
     mise: Option<&Mise>,
     paths: &crate::config::Paths,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
 ) -> Result<Cloned> {
     let source = source_of(&request.source)?;
     let slug = project::name::slug(&request.name).ok_or_else(|| WorkerRefusal::InvalidName {
@@ -599,7 +599,7 @@ pub fn create(
     found: Option<WorkBase>,
     mise: Option<&Mise>,
     paths: &crate::config::Paths,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
     git: &dyn GitRunner,
 ) -> Result<WorkerInfo> {
     clone(request, found, mise, paths, filter)?.reset(git, &|_| {})
@@ -940,7 +940,7 @@ mod tests {
             found,
             mise,
             paths,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &Recorder::default(),
         )
     }
@@ -1356,7 +1356,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &git,
         )
         .unwrap();
@@ -1371,7 +1371,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &git,
         ) {
             Err(WorkerRefusal::ProtectedFilesUpdate(blocked)) => blocked,
@@ -1399,7 +1399,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &git,
         )
         .unwrap();
@@ -1431,7 +1431,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &Recorder::default(),
         ) {
             Err(WorkerRefusal::UpdateDenied {
@@ -1456,7 +1456,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &Recorder::default(),
         )
         .unwrap();
@@ -1471,7 +1471,7 @@ mod tests {
                 None,
                 None,
                 &p,
-                &crate::config::GrantFilter::All,
+                &crate::config::GrantFilter::All.into(),
                 &Recorder::default()
             ),
             Err(WorkerRefusal::ProtectedFilesUpdate(_))
@@ -1490,14 +1490,14 @@ mod tests {
         )
         .unwrap();
         let mode = |filter| permissions(&source, &p, &filter).unwrap().update_protected_files();
-        assert_eq!(mode(GrantFilter::All), PermissionMode::Allow);
-        assert_eq!(mode(GrantFilter::None), PermissionMode::Ask);
+        assert_eq!(mode(GrantFilter::All.into()), PermissionMode::Allow);
+        assert_eq!(mode(GrantFilter::None.into()), PermissionMode::Ask);
         std::fs::write(
             source.join(".piton/config.toml"),
             "[workers.permissions]\nupdate_protected_files = \"deny\"\n",
         )
         .unwrap();
-        assert_eq!(mode(GrantFilter::None), PermissionMode::Deny);
+        assert_eq!(mode(GrantFilter::None.into()), PermissionMode::Deny);
     }
 
     /// Deletion never touches the network or the source: an unreachable remote that has commits the source lacks.

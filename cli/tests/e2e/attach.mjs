@@ -24,7 +24,8 @@ function setup(options = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-e2e-")));
     const ws = join(dir, "ws");
     const agent = join(dir, "agent");
-    mkdirSync(join(ws, ".git"), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    execFileSync("git", ["-C", ws, "init", "-q"]);
     mkdirSync(agent);
     if (options.models) writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: options.models }));
     const socket = join(dir, "piton.sock");

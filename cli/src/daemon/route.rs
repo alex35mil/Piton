@@ -1017,26 +1017,10 @@ impl Daemon {
         };
         let workspace =
             crate::launch::resolve_workspace(project).map_err(|e| RouteError::Project { message: e.to_string() })?;
-        let source = workspace.source().to_path_buf();
         let trust = self
             .trust_state(&workspace)
             .map_err(|e| RouteError::Project { message: e.to_string() })?;
-        match trust {
-            crate::trust::TrustState::Needed {
-                grants,
-                resources,
-                added,
-                ..
-            } => Ok(Some(crate::trust::TrustNeeded {
-                source,
-                grants,
-                resources,
-                added,
-            })),
-            crate::trust::TrustState::NothingToTrust
-            | crate::trust::TrustState::Trusted { .. }
-            | crate::trust::TrustState::Declined { .. } => Ok(None),
-        }
+        Ok(trust.needed())
     }
 
     /// The user retries a failed run from its failed step.

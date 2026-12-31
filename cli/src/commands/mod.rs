@@ -239,12 +239,18 @@ enum TrustAction {
     Status {
         /// Workspace (default: current directory).
         workspace: Option<PathBuf>,
+        /// The settings of the folder itself, for the projects below it, instead of its repository.
+        #[usage(long)]
+        folder: bool,
         #[usage(long)]
         json: bool,
     },
     /// Trust the repository's committed grants, and let pi load its project files.
     Allow {
         workspace: Option<PathBuf>,
+        /// The settings of the folder itself, for the projects below it, instead of its repository.
+        #[usage(long)]
+        folder: bool,
         /// The grants you were shown, as a JSON list (`trust status --json`'s `grants`): refused when they changed
         /// since. Default: the grants as they are now.
         #[usage(long)]
@@ -253,11 +259,23 @@ enum TrustAction {
     /// Don't trust it: its restrictions still apply, its grants don't, and pi loads none of its project files.
     Deny {
         workspace: Option<PathBuf>,
+        /// The settings of the folder itself, for the projects below it, instead of its repository.
+        #[usage(long)]
+        folder: bool,
         #[usage(long)]
         grants: Option<String>,
     },
     /// Forget the decision: the next launch asks again.
-    Reset { workspace: Option<PathBuf> },
+    Reset {
+        workspace: Option<PathBuf>,
+        /// The settings of the folder itself, for the projects below it, instead of its repository.
+        #[usage(long)]
+        folder: bool,
+        /// Instead: the project's config.local.toml and mcp.local.json are your own, though Git had them once. Refused while
+        /// it has them.
+        #[usage(long)]
+        local_files: bool,
+    },
 }
 
 #[derive(Subcommands)]

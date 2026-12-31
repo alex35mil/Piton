@@ -234,10 +234,7 @@ async fn policy(
     launch::check_workspace_links(&dir).map_err(|e| e.to_string())?;
     let workspace = launch::resolve_workspace(&dir).map_err(|e| e.to_string())?;
     // What a launch keeps: the session's filter inside one, the user's decision outside.
-    let filter = crate::config::trust_inputs(&workspace, &config.paths)
-        .map_or(crate::config::GrantFilter::None, |inputs| {
-            crate::trust::current_filter(view, &config.state_db(), &inputs)
-        });
+    let filter = crate::trust::current_filter(view, &config.state_db(), &workspace, &config.paths);
     let resolved = launch::resolve_config(config, &workspace, &filter).map_err(|e| e.to_string())?;
     let untrusted = resolved.untrusted.clone();
     let base: launch::Env = match config.env.login_shell {
@@ -266,11 +263,11 @@ async fn policy(
             .first()
             .and_then(|pi| crate::pi::catalog::builtin_for(pi, &sandboxed.env).ok())
             .unwrap_or_default();
-        let files = crate::pi::catalog::Files::new(
-            sandboxed.resolution.agent_dirs[1].clone(),
-            &config.paths.global,
-            &resolved.levels,
-        );
+        let files = crate::pi::catalog::Files {
+            agent_dir: sandboxed.resolution.agent_dirs[1].clone(),
+            mcp: resolved.mcp_hosts.clone(),
+            local: crate::pi::catalog::LocalFile::as_git_says(&resolved.mcp_hosts, &config.paths.home),
+        };
         let catalog = crate::pi::catalog::Catalog::new(builtin, files);
         (sandboxed.resolution, sandboxed.warnings, catalog, untrusted)
     })

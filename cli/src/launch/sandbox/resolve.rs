@@ -1964,7 +1964,7 @@ mod tests {
             checkout: f.repo.clone(),
             relation: Relation::Source,
         };
-        crate::config::resolve_launch(&ws, &paths, &crate::config::GrantFilter::All).unwrap()
+        crate::config::resolve_launch(&ws, &paths, &crate::config::GrantFilter::All.into()).unwrap()
     }
 
     fn policy_with(f: &Fixture, base: &Env, launch: &Env) -> Result<Policy, SandboxError> {

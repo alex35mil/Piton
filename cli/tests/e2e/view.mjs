@@ -881,11 +881,11 @@ const tests = {
         assert.ok(early.trust_needed && !early.session, "no session before the decision");
         // The grants changed after they were shown: refused, so the user never trusts what they didn't see.
         writeFileSync(join(repo, ".piton/config.toml"), '[sandbox]\npresets = ["rust", "node"]\n');
-        const stale = await c.reqRaw("trust.decide", { workspace: repo, decision: "trusted", grants: asked.needed.grants });
+        const stale = await c.reqRaw("trust.decide", { workspace: repo, source: repo, decision: "trusted", grants: asked.needed.grants });
         assert.equal(stale.ok, false);
         assert.match(stale.error, /changed since they were shown/);
         const again = await open();
-        const { trust } = await c.req("trust.decide", { workspace: repo, decision: "trusted", grants: again.needed.grants });
+        const { trust } = await c.req("trust.decide", { workspace: repo, source: repo, decision: "trusted", grants: again.needed.grants });
         assert.equal(trust.state, "trusted");
         const opened = await open();
         assert.equal(opened.state, "ready", "open once decided");

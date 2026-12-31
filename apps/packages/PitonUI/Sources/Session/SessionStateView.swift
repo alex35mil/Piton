@@ -115,12 +115,13 @@ struct SessionStateView: View {
 
     private func askTrust(_ needed: TrustNeeded) {
         let key = session.key
-        let project = session.project
+        // Where it launches: a worker can have folders above it that its project doesn't.
+        let workspace = session.workspace ?? session.project
         actions.dialog = .trust(needed) { decision in
             actions.dialog = nil
             guard let decision else { return }
             request {
-                try await store.decideTrust(workspace: project, decision, grants: needed.grants)
+                try await store.decideTrust(workspace: workspace, needed, decision)
                 try await store.retry(key)
             }
         }

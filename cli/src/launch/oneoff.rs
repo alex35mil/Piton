@@ -60,7 +60,7 @@ impl From<fnox::FnoxError> for RunError {
 impl Launch {
     /// The launch `prepared` for `workspace`: its catalog of pi's own hosts read with pi's environment, as a session's
     /// is.
-    pub fn new(config: &DaemonConfig, prepared: &Prepared, levels: &[std::path::PathBuf]) -> Self {
+    pub fn new(config: &DaemonConfig, prepared: &Prepared, mcp: &crate::config::McpHosts) -> Self {
         let state_dir = config.state_dir();
         match prepared {
             Prepared::Host { env, proxy, .. } => Self {
@@ -88,7 +88,11 @@ impl Launch {
                                 crate::pi::catalog::Builtin::default()
                             });
                         let agent_dir = resolution.agent_dirs[1].clone();
-                        let files = crate::pi::catalog::Files::new(agent_dir, &config.paths.global, levels);
+                        let files = crate::pi::catalog::Files {
+                            agent_dir,
+                            mcp: mcp.clone(),
+                            local: crate::pi::catalog::LocalFile::as_git_says(mcp, &config.paths.home),
+                        };
                         Some(crate::pi::catalog::Catalog::new(builtin, files))
                     }
                     sandbox::Network::Open { .. } | sandbox::Network::Direct { .. } => None,

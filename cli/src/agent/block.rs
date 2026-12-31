@@ -50,7 +50,7 @@ impl PersistScope {
     }
 
     /// The file it saves in, for the project at `source`.
-    pub fn file(self, source: &Path) -> crate::config::ConfigFile {
+    pub fn file(self, paths: &crate::config::Paths, source: &Path) -> crate::config::ConfigFile {
         use crate::config::{ConfigFile, Sharing, WriteLevel};
         match self {
             PersistScope::Global => ConfigFile {
@@ -58,9 +58,7 @@ impl PersistScope {
                 sharing: Sharing::Shared,
             },
             PersistScope::Project => ConfigFile {
-                level: WriteLevel::Repository {
-                    source: source.to_path_buf(),
-                },
+                level: crate::trust::repository_level(&crate::agent::facts::View::NoSession, source, paths),
                 sharing: Sharing::Local,
             },
         }
@@ -75,7 +73,7 @@ impl PersistScope {
         permission: crate::config::SessionPermission,
     ) -> Result<PathBuf, String> {
         use crate::config::{KeyChange, KeyPath};
-        let file = self.file(source);
+        let file = self.file(paths, source);
         let path = file.path(paths).map_err(|e| e.to_string())?;
         file.write(
             paths,
@@ -88,7 +86,8 @@ impl PersistScope {
         Ok(path)
     }
 
-    /// [`Self::allow`], its outcome in the daemon's log: the answer holds for this request whether or not it's saved.
+    /// [`Self::allow`], its outcome in the daemon's log: the answer holds for this request whether or not it's saved, and
+    /// the user is told when it isn't.
     pub fn allow_logged(
         self,
         daemon: &crate::daemon::Daemon,
@@ -99,7 +98,13 @@ impl PersistScope {
         let key = permission.path();
         match self.allow(&daemon.config().paths, source, permission) {
             Ok(file) => crate::log!("session {session}: saved `{key} = \"allow\"` in {}", file.display()),
-            Err(e) => crate::log!("session {session}: couldn't save `{key} = \"allow\"`: {e}"),
+            Err(e) => {
+                crate::log!("session {session}: couldn't save `{key} = \"allow\"`: {e}");
+                if let Some(handle) = daemon.session(session) {
+                    let notice = format!("Allowed this time, but it couldn't be saved: {e}");
+                    let _ = handle.tx.send(crate::session::SessionCmd::Notice(notice));
+                }
+            }
         }
     }
 }
@@ -123,7 +128,7 @@ pub struct ScopeFiles {
 impl ScopeFiles {
     /// Those of the project at `source`.
     pub fn of(paths: &crate::config::Paths, source: &Path) -> Result<Self, String> {
-        let path = |scope: PersistScope| scope.file(source).path(paths).map_err(|e| e.to_string());
+        let path = |scope: PersistScope| scope.file(paths, source).path(paths).map_err(|e| e.to_string());
         Ok(Self {
             project: path(PersistScope::Project)?,
             global: path(PersistScope::Global)?,

@@ -457,6 +457,8 @@ pub enum SessionCmd {
     },
     /// The session's app runs changed: the task sends watchers the context.
     AppRuns(Vec<crate::app_runs::ShownAppRun>),
+    /// Something the user should read in the conversation, from a part of the daemon that isn't the session's task.
+    Notice(String),
     /// Someone who asked a question stopped waiting (or got its answer): the session's questions drop or end it.
     Settle,
     /// A bash call the agent asks the daemon to run (agent.sock): with a per-command grant, or after the user approves.

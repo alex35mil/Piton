@@ -55,7 +55,7 @@ pub use self::{
     app_runs::KeptAppRun,
     blockers::WaitedFor,
     chats::Hit,
-    db::{Decision, FILE, State, TrustRecord},
+    db::{Decision, FILE, State, TrustKey, TrustRecord},
     devices::NotifiedDevice,
     preview_comments::Added,
     relations::StatusPublication,

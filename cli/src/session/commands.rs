@@ -308,7 +308,7 @@ impl Commands {
     }
 
     fn file(&self, scope: PersistScope) -> ConfigFile {
-        scope.file(&self.source)
+        scope.file(&self.paths, &self.source)
     }
 
     /// The files a question's "always" saves in.
@@ -1170,6 +1170,7 @@ mod tests {
                         source: dir.to_path_buf(),
                         checkout: dir.to_path_buf(),
                         levels: Vec::new(),
+                        mcp_hosts: Default::default(),
                         untrusted: Vec::new(),
                     },
                     |_| Ok(policy()),

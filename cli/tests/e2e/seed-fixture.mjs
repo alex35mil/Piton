@@ -86,7 +86,7 @@ export async function startSeed(name) {
     };
 }
 
-/// The project as `piton dev up` plants it: its files in one commit, and a bare origin workers are made from.
+/// The project as `piton dev up` plants it: its files in one commit, its local settings ignored, and a bare origin workers are made from.
 function plant(dir, project, source) {
     const origin = join(dir, `${project.name}.git`);
     mkdirSync(source, { recursive: true });
@@ -98,7 +98,8 @@ function plant(dir, project, source) {
     }
     git(source, "config", "user.email", "t@t");
     git(source, "config", "user.name", "t");
-    git(source, "add", "--all", "--force");
+    writeFileSync(join(source, ".git/info/exclude"), "/.piton/*.local.*\n");
+    git(source, "add", "--all", "--force", "--", ".", ":(exclude,top,glob).piton/*.local.*");
     git(source, "commit", "-q", "-m", "Seed");
     git(source, "remote", "add", "origin", origin);
     git(source, "push", "-q", "-u", "origin", "main");

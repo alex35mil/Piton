@@ -766,6 +766,7 @@ impl SessionTask {
             }
             SessionCmd::BrowserEnded { tag } => self.browser_ended(&tag),
             SessionCmd::AppRuns(runs) => self.app_runs_changed(runs),
+            SessionCmd::Notice(text) => self.show_notice(text),
             SessionCmd::Approve { request, reply } => self.approval(request, reply),
             SessionCmd::Save { request, reply } => self.save(request, reply),
             SessionCmd::Told { call, reply } => {

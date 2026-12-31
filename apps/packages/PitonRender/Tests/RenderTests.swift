@@ -117,6 +117,30 @@ struct RenderTests {
         #expect(run.code == 0 && run.output.contains(#"statictext "LIMITS""#), "\(run.output)")
     }
 
+    /// Two trust questions in a row, by the keys: each opens on Trust, Tab moves, and Escape and ⌘W cancel only their own.
+    @Test(arguments: [
+        (["key return", "wait 300", "key escape"], ["folder: trusted", "repository: cancelled"]),
+        (["key return", "wait 300", "key return"], ["folder: trusted", "repository: trusted"]),
+        (["key command+w"], ["folder: cancelled"]),
+        (
+            ["key tab", "key tab", "key space", "wait 300", "key command+w"],
+            ["folder: declined", "repository: cancelled"]
+        ),
+    ])
+    func trustQuestionsAreAnsweredByKeys(_ steps: [String], _ answers: [String]) async throws {
+        let run = try await render(
+            ["trust/folder", "--layout", "mac", "--appearance", "light", "--elements"] + steps.flatMap { ["--do", $0] })
+        defer { try? FileManager.default.removeItem(at: run.folder) }
+        #expect(run.code == 0)
+        for answer in answers { #expect(run.output.contains("statictext \"\(answer)\""), "\(run.output)") }
+        if steps.contains("key tab") {
+            #expect(run.output.contains(#"key tab → focus: button "DON\'T TRUST""#), "\(run.output)")
+        }
+        if steps.count > 1 {
+            #expect(run.output.contains(#"wait 300 → focus: button "TRUST""#), "the second opens like the first")
+        }
+    }
+
     @Test func clicksOpenMenusAndLinksAreOnlySaid() async throws {
         let select = try await render(
             "components/fields", "--layout", "mac", "--appearance", "dark", "--do", "click Claude Opus", "--do",
@@ -156,7 +180,8 @@ struct RenderTests {
 
     /// The groups of screens.
     private static let groups = [
-        "window", "previews", "sessions", "session", "question", "search", "settings", "setup", "widgets", "components",
+        "window", "previews", "sessions", "session", "question", "search", "settings", "setup", "trust", "widgets",
+        "components",
     ]
 
     /// Spread neighboring screens (often the same, expensive window) across processes. Balance by pictures,

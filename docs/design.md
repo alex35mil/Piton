@@ -356,8 +356,9 @@ The runtime is chosen per session, defaulted by the project's configuration. Sea
 - The daemon resolves `sessions.defaults` when opening a project or receiving an implicit CLI choice. Checkout,
   runtime, model selection, and each gate inherit independently (see "Gates"). A profile name or inline table supplies a complete selection.
   A new worker and sandbox are the defaults. Explicit actions and stored drafts win. See [Models](daemon.md#models).
-- Committed profiles and model selections are grants. Only personal configuration can choose host. For host,
-  models and trust reconfirmation the source's local file must be untracked and neither it nor its directory a symlink.
+- Committed profiles and model selections are grants. Only the user's own files can choose host ("Repository trust"). An
+  unverified local file (a link out of the checkout, or a project without Git) that sets host, models, or trust
+  reconfirmation is refused whole.
 - A session resumes in its recorded runtime; a pi file without a record resumes in the sandbox from the apps or
   in the current session's runtime when pi.nvim switches to it. `piton attach` only joins.
 
@@ -1758,7 +1759,7 @@ arrive out of request order.
 | `draft.detach {draft, image}` | `{draft?}`: absent when the draft is gone (no text, no images left) |
 | `draft.image {draft, image}` | `{mime_type, data}`: one image's base64 data |
 | `draft.retarget {draft, target}` | `{draft}`; a new session's draft only |
-| `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), `{chat}` when the item is an Epic's or a parent Task's (the first prompt went to the parent's chat: "Parents start in their chat"), or `{trust_needed: {source, grants, added, resources: {pi, mcp_servers}}}` when the repository needs the user's trust first (nothing created). `expected` is the displayed target for a saved draft. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
+| `session.create {draft, expected}` or `{target, text, title?}` | `{session}` (its list entry, its steps started), `{chat}` when the item is an Epic's or a parent Task's (the first prompt went to the parent's chat: "Parents start in their chat"), or `{trust_needed: {about, source, grants, added, resources: {pi, mcp_servers}}}` when the repository, or a folder above it (`about`: `repository` or `folder`), needs the user's trust first (nothing created). `expected` is the displayed target for a saved draft. `target` is a new session's (`project` a checkout under a root; a worker names its project and itself). See "Sessions" |
 | `session.retry {session, approve?}` | `{}`; runs a failed session again from its failed step; `approve` is the commit a new worker's protected-files refusal named |
 | `session.resume {session}` or `{project, file}` | `{session}`; a stopped session, or a pi session file of the project no record has (it becomes a session) |
 | `session.discard {session}` | `{}`; a failed first run; a failed resume goes back to `stopped` |
@@ -1784,7 +1785,7 @@ arrive out of request order.
 | `worker.keep {path}` | `{}`; a worker whose deletion failed stays, its sessions stopped |
 | `worker.clear {path}` | `{}`; tries again to remove what's left of a deleted worker's files. The session list shows how it goes on |
 | `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's sessions or leftovers differ from `seen`, a session is busy that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
-| `trust.decide {workspace, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the `grants` the user was shown; refused when the repository's grants changed since |
+| `trust.decide {workspace, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` (one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
 | `session.stop {session}` | `{forced}` |
 | `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
 | `session.compact {session}` | `{}` once pi has its `compact`; the state's `compaction`, then the summary or a notice, say how it goes. Refused while the session works or asks something: pi would abort the run |
@@ -3762,16 +3763,35 @@ file or placement rules involved.
     (a personal value; a repository can't choose how its own grants are re-checked).
   - Everything else, every `[sandbox]` and `[tools.permissions]` key included: either file, any level. What a
     repository's committed file grants is decided by trust instead (below).
-- **Repository trust** (#381). A repository's committed `config.toml` (the source checkout's `.piton/config.toml`;
-  parent folders' files, the global tier, and every `config.local.toml` are the user's own) always restricts; what it
-  grants applies only once the user trusts the repository:
+- **Whose a file is** (`config/read/ownership.rs`, the only code that looks; `config::Owner`). The global tier is the
+  user's own. Otherwise:
+  - A folder above the project is the user's own unless a `.git` of any kind is in it or above it, below the home folder:
+    looked for from its `.piton/`, `.agents/`, `.agents/skills/`, and settings files, as named and at their real paths.
+    Then it needs a decision of its own, which lists the grants of both `config` files (the host default and `reconfirm =
+    "never"` included), its MCP servers, and its skills. Trusted, it's the user's own; otherwise it only restricts.
+  - A project's `config.local.toml` or `mcp.local.json` is the user's own unless Git lists it in the index or `HEAD`, or in
+    any commit a ref or the reflog leads to, in the project's repository or one around it; `.piton` is tracked itself or a repository; it links into a repository; or
+    Git can't say. Then it's read as the committed file, and the project's grants name it. Names match without case and by
+    inode. The history is searched at a launch or an open, only the index and `HEAD` when a session reads its settings.
+  - What was seen in Git is kept in the `trust` table under a key of its own (`TrustKey::CameWithGit`), apart from the
+    user's answer. Only `piton trust reset --local-files` takes it
+    back.
+  - `trust::WorkspaceTrust` joins these with the user's answers into `config::KeptGrants`, which every resolution takes. The
+    daemon alone decides it: `facts` carries the launch's, narrowed by a new look at each request, so a file a pull brings
+    grants nothing. Git's index and `HEAD` are among the files a session watches for its settings, and the network gate asks at each
+    decision. When nobody could look, no file but the global ones grants anything.
+  - An answer covers only a local file, or a folder's host default, that it showed, whatever `reconfirm` says. A folder in a
+    repository with nothing to ask about adds nothing, and an app's answer counts only for an open question.
+  - Writes (`WriteLevel::Repository`) are checked with the same decision, so nothing is saved that readers wouldn't follow.
+- **Repository trust** (#381). A repository's files always restrict; what they grant applies only once the user trusts the
+  repository:
   - Restrictions: `"deny"` in every sandbox map, `false` switches, `silence`; tool-permission `ask` and `deny`,
     `default_mode = "ask"`/`"deny"`, `skill_grants = false`.
   - Grants (`config::GrantEntry`, one canonical line each): `"read"`, `"write"`, `"allow"` entries, `true` switches,
     every preset, `profile`, `[[sandbox.commands]]`; tool-permission `allow`, `default_mode = "allow"`,
     `skill_grants = true`, in each of the three permission tables.
   - The decision is the user's, in the state database's `trust` table, keyed on the canonical source checkout (workers
-    share it): `trusted` or `declined`, with the grants shown when it was given. `crate::trust` decides a repository's
+    share it) or on the folder above: `trusted` or `declined`, with the grants shown when it was given. `crate::trust` decides a repository's
     state from its grants, what pi would load (the checkout's `.pi/` resources pi's trust gates, `.agents/skills`, the
     repository's `.piton/mcp.json` servers), the record, and `[trust] reconfirm`, a sum type matched where it's used:
     `NothingToTrust` (no grants, no pi resources, no record: no question; grants committed later stay out),
@@ -4182,8 +4202,9 @@ writable from the sandbox, which runs the real `ssh` with `ProxyCommand=piton ga
 - **pi's trusted hosts** (`pi/catalog.rs`): the hosts of every provider built into the installed pi and the sign-in hosts
   in its OAuth code, read by running `builtin.mjs` with Node against pi's package folder (found from its launcher,
   npm's link or aube's shim), once per package folder; `baseUrl`s in the agent directory's `models.json`; and
-  remote MCP `url`s in the user's own MCP files (the global tier's `mcp.json` and `mcp.local.json`, every level's
-  `mcp.local.json`). Never `models-store.json`: pi rewrites that cache at startup, so the sandbox can write it, and pi
+  remote MCP `url`s in the user's own MCP files (the global tier's `mcp.json` and `mcp.local.json`, and the
+  `mcp.local.json` of the project's and folders' `.piton/` that are the user's own: `LaunchConfig::mcp_hosts`; the
+  project's is checked again each time it's read). Never `models-store.json`: pi rewrites that cache at startup, so the sandbox can write it, and pi
   uses its `baseUrl`s with the user's keys (#362). Files are re-read when their modification time changes. The same
   module lists discovered models (untrusted) for the provider selector.
 - **Resolved addresses** (`launch/sandbox/network/addresses.rs`). An allowed name is resolved once and an address that's loopback,

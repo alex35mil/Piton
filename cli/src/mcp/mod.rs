@@ -88,10 +88,23 @@ impl Server {
         }
     }
 
+    /// The session's view as the daemon has it now: this server lives as long as the session, which may keep less by then.
+    fn view_now(&self) -> Result<View, Answer> {
+        match &self.writer {
+            Writer::Session { socket, token } => View::of(&Context::Session {
+                socket: socket.clone(),
+                token: token.clone(),
+            })
+            .map_err(|e| Answer::error("session", e.to_string())),
+            Writer::Outside => Ok(self.view.clone()),
+        }
+    }
+
     /// The workspace's resolved configuration, its committed grants kept as the session or the user's trust decided.
     pub fn resolve(&self, workspace: &Workspace) -> Result<Resolved, Answer> {
-        let filter = crate::trust::workspace_filter(&self.view, workspace, &self.paths);
-        crate::config::resolve(workspace, &self.paths, self.view.runtime(), &filter)
+        let view = self.view_now()?;
+        let filter = crate::trust::workspace_filter(&view, workspace, &self.paths);
+        crate::config::resolve(workspace, &self.paths, view.runtime(), &filter)
             .map_err(|e| Answer::error("invalid", e.to_string()))
     }
 }

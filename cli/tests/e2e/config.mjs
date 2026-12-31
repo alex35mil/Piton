@@ -104,9 +104,9 @@ export async function liveSession(
 /// A session started in the checkout `cwd` with `piton start` (titled, so no title model runs), for a test that then
 /// joins it with `piton attach`: its key, once its pi is idle and its file holds the answer to the first prompt (the
 /// session is live then, and the session of `cwd` that changed last, the one `piton attach` joins). `host: false` runs it
-/// in the sandbox.
-export async function startSession(piton, ctx, cwd, { host = true, prompt = "hi", title = "e2e session" } = {}) {
-    const args = ["start", cwd, "--source", "--title", title, "--prompt", prompt, ...(host ? ["--host"] : [])];
+/// in the sandbox; `worker: true` is for a `cwd` that's a worker's clone.
+export async function startSession(piton, ctx, cwd, { host = true, prompt = "hi", title = "e2e session", worker = false } = {}) {
+    const args = ["start", cwd, ...(worker ? [] : ["--source"]), "--title", title, "--prompt", prompt, ...(host ? ["--host"] : [])];
     const out = execFileSync(piton, pitonArgs(ctx.dir, args), { env: ctx.env, encoding: "utf8" });
     const key = Number(/started (\d+)/.exec(out)?.[1]);
     if (!key) throw new Error(`piton start: ${out}`);

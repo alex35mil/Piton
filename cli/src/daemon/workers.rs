@@ -147,13 +147,13 @@ impl Daemon {
             .collect())
     }
 
-    /// Which of a source checkout's committed grants apply to work the daemon does there (worker Git, the update rule,
+    /// Which grants of a source checkout's settings apply to work the daemon does there (worker Git, the update rule,
     /// `[workers.permissions]`), from the user's decision; none when it can't be read.
-    pub(crate) fn source_filter(&self, source: &std::path::Path) -> crate::config::GrantFilter {
+    pub(crate) fn source_filter(&self, source: &std::path::Path) -> crate::config::KeptGrants {
         crate::launch::resolve_workspace(source)
             .ok()
             .and_then(|ws| self.trust_state(&ws).ok())
-            .map_or(crate::config::GrantFilter::None, |state| state.filter())
+            .map_or_else(crate::config::KeptGrants::none, |trust| trust.filter())
     }
 
     /// Git for a checkout (a new worker, or a source after shipping), run in the sandbox a launch there gets, with the

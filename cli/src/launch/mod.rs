@@ -471,7 +471,7 @@ fn with_piton_vars(mut env: Env) -> Env {
 pub fn resolve_config(
     config: &DaemonConfig,
     workspace: &Workspace,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
 ) -> Result<LaunchConfig, LaunchError> {
     Ok(crate::config::resolve_launch(workspace, &config.paths, filter)?)
 }
@@ -876,7 +876,7 @@ mod tests {
         .into();
         let tools = crate::integrations::Integrations::resolve(&config, &base);
         let workspace = resolve_workspace(&repo).unwrap();
-        let resolved = resolve_config(&config, &workspace, &crate::config::GrantFilter::All).unwrap();
+        let resolved = resolve_config(&config, &workspace, &crate::config::GrantFilter::All.into()).unwrap();
         let prepared = async || {
             prepare(&config, &tools, &resolved, &base, &repo, SessionRuntime::Sandbox)
                 .await

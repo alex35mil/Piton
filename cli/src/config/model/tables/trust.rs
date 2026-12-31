@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Merge, Rule, TableValue, nearer, present};
+use crate::config::model::grants::{GrantEntry, GrantFilter, Grants};
 
 /// How your decision to trust a repository's committed grants is kept. Your own files only: the global tier, a parent
 /// folder, or a `config.local.toml`.
@@ -35,9 +36,25 @@ impl TrustTable {
     }
 }
 
+/// Asking less often loosens; asking again only restricts.
+fn grant(reconfirm: Reconfirm) -> Option<GrantEntry> {
+    match reconfirm {
+        Reconfirm::Never => Some(GrantEntry::set("trust.reconfirm", "never")),
+        Reconfirm::OnChange => None,
+    }
+}
+
 impl TableValue for TrustTable {
     fn ruled_keys(&self) -> Vec<(&'static str, Rule)> {
         present(Rule::USERS_OWN, &[("trust.reconfirm", self.reconfirm.is_some())])
+    }
+    fn grants(&self) -> Grants {
+        self.reconfirm.and_then(grant).into_iter().collect()
+    }
+    fn gated(mut self, filter: &GrantFilter) -> (Self, Vec<GrantEntry>) {
+        let mut out = vec![];
+        filter.retain_option(&mut self.reconfirm, |reconfirm| grant(*reconfirm), &mut out);
+        (self, out)
     }
 }
 

@@ -432,7 +432,10 @@ pub struct Envelope {
 pub enum Request {
     /// The session's facts (`facts.rs`): asked by anyone in the session, never approval-gated. A struct variant, so an
     /// unknown field is refused as for every other request.
-    Facts {},
+    Facts {
+        #[serde(default)]
+        local_config: bool,
+    },
     /// What the session's sandbox closes (`sandbox_limits.rs`).
     SandboxLimits {},
     /// Start the session's browser for web pages and pass DevTools' messages on this connection (`browser.rs`).
@@ -612,7 +615,7 @@ pub enum Request {
 impl Request {
     pub fn kind(&self) -> &'static str {
         match self {
-            Request::Facts {} => "facts",
+            Request::Facts { .. } => "facts",
             Request::SandboxLimits {} => "sandbox_limits",
             Request::BrowserOpen {} => "browser_open",
             Request::Write { .. } => "write",
@@ -663,7 +666,7 @@ impl Request {
     /// Whether it asks the user, and the answers it offers, read from its answer type.
     pub fn asks(&self) -> Asks {
         match self {
-            Request::Facts {} | Request::SandboxLimits {} | Request::BrowserOpen {} => Asks::Never,
+            Request::Facts { .. } | Request::SandboxLimits {} | Request::BrowserOpen {} => Asks::Never,
             // A change to a protected file changes what later sessions may do: once (a write's diff as shown or the user's
             // version), or deny.
             Request::Write { .. } => Asks::Always(super::write::WriteAnswer::OFFERED),
@@ -744,6 +747,7 @@ impl Request {
 pub enum Authorized {
     Facts {
         session: SessionKey,
+        local_config: bool,
     },
     SandboxLimits {
         session: SessionKey,
@@ -869,10 +873,11 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         request: request.kind(),
     };
     match (request, caller) {
-        (Request::Facts {}, Caller::Pi { session } | Caller::PiChild { session } | Caller::Call { session, .. }) => {
-            Ok(Authorized::Facts { session })
-        }
-        (request @ Request::Facts {}, Caller::Launcher { .. }) => Err(not_allowed(&request)),
+        (
+            Request::Facts { local_config },
+            Caller::Pi { session } | Caller::PiChild { session } | Caller::Call { session, .. },
+        ) => Ok(Authorized::Facts { session, local_config }),
+        (request @ Request::Facts { .. }, Caller::Launcher { .. }) => Err(not_allowed(&request)),
         (Request::SandboxLimits {}, Caller::Pi { session }) => Ok(Authorized::SandboxLimits { session }),
         (Request::BrowserOpen {}, Caller::Pi { session }) => Ok(Authorized::BrowserOpen { session }),
         (Request::Write { path, content }, Caller::Pi { session }) => Ok(Authorized::Protected {

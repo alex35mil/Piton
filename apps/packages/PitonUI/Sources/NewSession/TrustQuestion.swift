@@ -5,8 +5,8 @@ extension TrustNeeded: Identifiable {
     public var id: String { source + grants.joined(separator: "\n") }
 }
 
-/// Asks whether to trust a repository before its first session, as a dialog over everything: its committed grants (new
-/// ones marked) and what pi would load from it. Trust is the primary action. `answer` gets the decision, or nil to
+/// Asks whether to trust a repository, or a folder's settings above it, before the first session there, as a dialog over
+/// everything: the grants (new ones marked) and what pi would load. Trust is the primary action. `answer` gets the decision, or nil to
 /// cancel.
 struct TrustQuestion: View {
     let needed: TrustNeeded
@@ -15,9 +15,8 @@ struct TrustQuestion: View {
 
     var body: some View {
         PitonDialog(
-            title: "Trust \(URL(fileURLWithPath: needed.source).lastPathComponent)?",
-            message:
-                "Trusting it applies its committed grants and lets pi load its project files. Its restrictions apply either way.",
+            title: title,
+            message: message,
             actions: [
                 DialogAction(title: "Don't Trust", role: .danger) { answer(.declined) },
                 DialogAction(title: "Trust", primary: true) { answer(.trusted) },
@@ -26,10 +25,45 @@ struct TrustQuestion: View {
         ) { answer(nil) }
     }
 
+    private var title: String {
+        let name = URL(fileURLWithPath: needed.source).lastPathComponent
+        return switch needed.about {
+        case .repository: "Trust \(name)?"
+        case .folder: "Trust Settings in \(name)?"
+        }
+    }
+
+    private var message: String {
+        switch needed.about {
+        case .repository:
+            "Trusting it applies its committed grants and lets pi load its project files. Its restrictions apply either way."
+        case .folder:
+            """
+            The settings in \(needed.source) are in a Git repository, so Piton can't tell whether they're yours. If you \
+            trust them, they count as yours in every project below that folder. Their restrictions apply either way.
+            """
+        }
+    }
+
+    private var grantsTitle: String {
+        switch needed.about {
+        case .repository: "Committed grants"
+        case .folder: "Grants"
+        }
+    }
+
+    private var filesNote: String? {
+        switch needed.about {
+        case .repository: "Extensions run code in pi's process."
+        // Only skills.
+        case .folder: nil
+        }
+    }
+
     private var details: some View {
         VStack(alignment: .leading, spacing: theme.space.m) {
             if !needed.grants.isEmpty {
-                group("Committed grants") {
+                group(grantsTitle) {
                     ForEach(needed.grants, id: \.self) { grant in
                         HStack(spacing: theme.space.s) {
                             Text(grant).font(theme.typography.data(.caption)).foregroundStyle(theme.text)
@@ -39,7 +73,7 @@ struct TrustQuestion: View {
                 }
             }
             if !needed.resources.pi.isEmpty {
-                group("pi's project files", note: "Extensions run code in pi's process.") {
+                group("pi's project files", note: filesNote) {
                     ForEach(needed.resources.pi, id: \.self) { file in
                         Text(file).font(theme.typography.data(.caption)).foregroundStyle(theme.text)
                     }
