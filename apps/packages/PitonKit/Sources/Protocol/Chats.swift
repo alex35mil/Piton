@@ -139,7 +139,7 @@ public struct ChatEntry: Decodable, Sendable, Hashable, Identifiable {
     /// A parent's chat's kind (Epic or parent Task); nil for the others, and for a parent nothing has said the kind of.
     public let parentKind: SessionGroup.Kind?
     /// The session running it; nil before its first message.
-    public let session: SessionEntry?
+    public internal(set) var session: SessionEntry?
     /// Unix milliseconds of its newest message, across its sessions; nil before its first.
     public let messageAt: UInt64?
     /// A project chat whose project is a favorite: the sidebar lists the project even with nothing running.

@@ -123,24 +123,23 @@ public enum Reply: Sendable, Hashable {
 public struct SessionList: Decodable, Sendable, Hashable {
     public let sessions: [SessionEntry]
     public let drafts: [Draft]
+    /// The host's count of draft changes this list has at least (`DraftAnswer.revision`).
+    public let draftRevision: UInt64
     /// Sessions under their Epic or parent Task, as the daemon groups them.
     public let groups: [SessionGroup]
     /// The chats: the app's first, then by name.
     public let chats: [ChatEntry]
 
-    public init(sessions: [SessionEntry], drafts: [Draft], groups: [SessionGroup] = [], chats: [ChatEntry] = []) {
-        self.sessions = sessions
-        self.drafts = drafts
-        self.groups = groups
-        self.chats = chats
+    private enum Keys: String, CodingKey {
+        case sessions, drafts, groups, chats
+        case draftRevision = "draft_revision"
     }
-
-    private enum Keys: String, CodingKey { case sessions, drafts, groups, chats }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         sessions = try c.decode([SessionEntry].self, forKey: .sessions)
         drafts = try c.decodeIfPresent([Draft].self, forKey: .drafts) ?? []
+        draftRevision = try c.decode(UInt64.self, forKey: .draftRevision)
         groups = try c.decodeIfPresent([SessionGroup].self, forKey: .groups) ?? []
         chats = try c.decodeIfPresent([ChatEntry].self, forKey: .chats) ?? []
     }

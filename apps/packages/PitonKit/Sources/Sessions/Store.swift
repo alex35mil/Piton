@@ -129,6 +129,8 @@ public final class Store {
     @ObservationIgnored private var pendingMarkdown: [String: MarkdownDocument] = [:]
     /// Prompt boxes' text saves the host hasn't answered, the last one per draft key; see `saveDraft`.
     var unsavedDrafts: [UnsavedDraft] { unsentWork.texts }
+    /// What the host answered about drafts that the session list doesn't have yet: put over each list.
+    @ObservationIgnored private var draftAnswers = DraftAnswers()
     /// Writes the unsent work to the device, off the main thread.
     private let writer: UnsentWriter
     /// Loading what an earlier run left: nothing is delivered before it's in.
@@ -1322,6 +1324,12 @@ public final class Store {
         unsentWork.images(of: draft)
     }
 
+    /// The images of the messages from `draft`'s box still on their way: the host's draft has them until it sent the
+    /// message, and the box doesn't.
+    public func sendingImages(of draft: String) -> Set<String> {
+        Set(outbox.filter { $0.draft == draft }.flatMap(\.images))
+    }
+
     /// A waiting image's data: in memory, or kept on the device.
     public func waitingImage(_ id: String) async -> Data? {
         if let data = images[id] { return data }
@@ -1912,7 +1920,24 @@ public final class Store {
     private func open(trace: Diagnostics) async throws -> Connection {
         try await Connection(
             transport: try await connector.open(trace.id), client: client, device: device, diagnosticID: trace.id,
-            liveness: connector.liveness)
+            liveness: connector.liveness,
+            draftAnswered: { [weak self, id = trace.id] in self?.take($0, over: id) })
+    }
+
+    /// What the host answered about a draft, over `connection`: every box and list shows it from now on, and no list from
+    /// before it brings the older draft back.
+    private func take(_ answer: DraftAnswer, over connection: String) {
+        guard draftAnswers.connection == connection, draftAnswers.take(answer) else { return }
+        show(sessions, drafts: drafts, chats: chats)
+    }
+
+    /// Shows a session list, with what the host answered about drafts since.
+    private func show(_ sessions: [SessionEntry], drafts: [Draft], chats: [ChatEntry]) {
+        var (sessions, drafts, chats) = (sessions, drafts, chats)
+        draftAnswers.put(over: &sessions, drafts: &drafts, chats: &chats)
+        if self.sessions != sessions { self.sessions = sessions }
+        if self.drafts != drafts { self.drafts = drafts }
+        if self.chats != chats { self.chats = chats }
     }
 
     /// The delay before attempt `failures + 1`: 0.5 s doubling to 15 s, each ±20 % so many clients don't retry in step.
@@ -1954,6 +1979,7 @@ public final class Store {
                     trace.record("connect.transport_ready elapsed=\(started.duration(to: .now))")
                 }
                 self.connection = connection
+                draftAnswers = DraftAnswers(connection: trace.id)
                 try await prepare(connection, trace: trace, started: started)
             } catch {
                 Diagnostics().record(
@@ -2025,10 +2051,9 @@ public final class Store {
     private func apply(_ event: Connection.Event) {
         switch event {
         case .sessions(let list):
-            sessions = list.sessions.sorted(by: Self.order)
-            drafts = list.drafts
+            draftAnswers.list(at: list.draftRevision)
+            show(list.sessions.sorted(by: Self.order), drafts: list.drafts, chats: list.chats)
             sessionGroups = list.groups
-            chats = list.chats
             // A watched or kept session that isn't live any more (stopped, gone) has no view to follow: the screen
             // shows its state instead, and watches again when it's live, from a snapshot (its pi's view is new).
             // A chat's session is live through its chat's entry.

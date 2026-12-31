@@ -8,6 +8,7 @@ public protocol ImageQueue: AnyObject {
     func detach(image: String, from draft: String, outcome: @escaping @MainActor (Store.ImageOutcome) -> Void)
     func waitingImages(of draft: String) -> [UnsentImage]
     func waitingImage(_ id: String) async -> Data?
+    func sendingImages(of draft: String) -> Set<String>
     func watch(image id: String, outcome: @escaping @MainActor (Store.ImageOutcome) -> Void)
 }
 
@@ -16,7 +17,8 @@ extension Store: ImageQueue {}
 /// One prompt box's images, in order: the host's (`attached`), then the ones on their way there (`waiting`), kept on
 /// the device until the host has them, through drops and restarts. Adding one creates the draft when the box has none
 /// on the host yet; removing the last one of a draft without text removes the draft. The box follows the host's list
-/// (another device added or removed one, the draft was sent).
+/// (another device added or removed one, the draft was sent), but never shows the images of its own message that's still
+/// on its way: they're in the host's draft until the message is sent.
 @MainActor
 @Observable
 public final class DraftImages {
@@ -66,7 +68,14 @@ public final class DraftImages {
         self.attached = attached
         self.queue = queue
         self.now = now
+        self.attached = own(attached)
         restore()
+    }
+
+    /// `images` without those of a message from this box that's on its way.
+    private func own(_ images: [DraftImage]) -> [DraftImage] {
+        let sending = queue.sendingImages(of: key)
+        return images.filter { !sending.contains($0.id) }
     }
 
     /// The images of `draft`'s box, through `store`.
@@ -80,7 +89,9 @@ public final class DraftImages {
     /// Images waiting for this box's draft show, and the box hears what becomes of them: ones an earlier run left, or
     /// an unsent message's, taken back into the box (Edit).
     public func restore() {
-        for image in queue.waitingImages(of: key) where !waiting.contains(where: { $0.id == image.id }) {
+        let sending = queue.sendingImages(of: key)
+        for image in queue.waitingImages(of: key)
+        where !sending.contains(image.id) && !waiting.contains(where: { $0.id == image.id }) {
             waiting.append(Waiting(id: image.id, mimeType: image.mimeType, data: nil))
             let id = image.id
             queue.watch(image: id) { [weak self] outcome in self?.settle(id, outcome) }
@@ -126,10 +137,10 @@ public final class DraftImages {
         waiting.removeAll { $0.id == id }
         switch outcome {
         case .attached(let images):
-            attached = images
+            attached = own(images)
             onCreated()
         case .removed(let images):
-            attached = images ?? []
+            attached = own(images ?? [])
         case .refused(let refusal):
             problem = .refused(refusal)
         }
@@ -139,13 +150,7 @@ public final class DraftImages {
     public func remove(_ image: DraftImage) async {
         problem = nil
         attached.removeAll { $0.id == image.id }
-        queue.detach(image: image.id, from: key) { [weak self] outcome in
-            switch outcome {
-            case .removed(let images): self?.attached = images ?? []
-            case .attached: break
-            case .refused(let refusal): self?.problem = .refused(refusal)
-            }
-        }
+        detach(image.id)
     }
 
     /// Removes an image that's still waiting: one that never left the device just goes; one whose upload went out is
@@ -153,11 +158,16 @@ public final class DraftImages {
     public func remove(waiting image: Waiting) {
         problem = nil
         waiting.removeAll { $0.id == image.id }
-        queue.detach(image: image.id, from: key) { [weak self] outcome in
+        detach(image.id)
+    }
+
+    private func detach(_ id: String) {
+        queue.detach(image: id, from: key) { [weak self] outcome in
+            guard let self else { return }
             switch outcome {
-            case .removed(let images): self?.attached = images ?? []
+            case .removed(let images): attached = own(images ?? [])
             case .attached: break
-            case .refused(let refusal): self?.problem = .refused(refusal)
+            case .refused(let refusal): problem = .refused(refusal)
             }
         }
     }
@@ -183,8 +193,8 @@ public final class DraftImages {
     /// The host's list changed (another device, or the draft was sent or deleted): the box shows it. An image the host
     /// now lists isn't waiting any more.
     public func follow(_ images: [DraftImage]?) {
-        attached = images ?? []
-        let listed = Set(attached.map(\.id))
+        attached = own(images ?? [])
+        let listed = Set((images ?? []).map(\.id))
         waiting.removeAll { listed.contains($0.id) }
     }
 }

@@ -1,8 +1,7 @@
 //! Drafts (`session::Draft`): the unsent text of every prompt box, kept so every client shows it and it survives
 //! restarts. A draft exists only while it has text; a save older than the one kept loses (each device says when its
-//! text was typed). See "Drafts" in docs/design.md.
-
-use std::collections::BTreeMap;
+//! text was typed). Every change raises their revision, which the session list and each answer about a draft carry, so an
+//! app never takes an older list's draft for a newer one. See "Drafts" in docs/design.md.
 
 use serde::{Deserialize, Serialize};
 
@@ -17,13 +16,13 @@ use crate::{
     },
 };
 
-/// The saved drafts, by key.
+/// The saved drafts.
 #[derive(Default)]
-pub struct Drafts(std::sync::Mutex<BTreeMap<DraftKey, Draft>>);
+pub struct Drafts(std::sync::Mutex<Kept>);
 
 impl Drafts {
     pub fn all(&self) -> Vec<Draft> {
-        lock(&self.0).values().cloned().collect()
+        lock(&self.0).all().cloned().collect()
     }
 
     pub fn get(&self, key: &DraftKey) -> Option<Draft> {
@@ -32,14 +31,105 @@ impl Drafts {
 
     /// The draft of `session`'s prompt box.
     pub fn of_session(&self, session: SessionKey) -> Option<Draft> {
-        lock(&self.0)
-            .values()
-            .find(|d| d.target.session() == Some(session))
-            .cloned()
+        lock(&self.0).of_session(session).cloned()
     }
 
-    pub(super) fn replace(&self, drafts: Vec<Draft>) {
-        *lock(&self.0) = drafts.into_iter().map(|d| (d.key.clone(), d)).collect();
+    /// How many changes there have been. Read before the drafts, it says which changes a list has at least.
+    pub fn revision(&self) -> u64 {
+        lock(&self.0).revision()
+    }
+
+    /// The drafts the state database had at start.
+    pub(super) fn load(&self, drafts: Vec<Draft>) {
+        let mut kept = lock(&self.0);
+        for draft in drafts {
+            kept.insert(draft);
+        }
+    }
+}
+
+use kept::Kept;
+
+/// The drafts and their revision, in a module of their own so nothing changes one without the other.
+mod kept {
+    use std::collections::BTreeMap;
+
+    use super::{Answer, Now};
+    use crate::session::{Draft, DraftKey, SessionKey};
+
+    #[derive(Default)]
+    pub struct Kept {
+        drafts: BTreeMap<DraftKey, Draft>,
+        revision: u64,
+    }
+
+    impl Kept {
+        pub fn all(&self) -> impl Iterator<Item = &Draft> {
+            self.drafts.values()
+        }
+
+        pub fn get(&self, key: &DraftKey) -> Option<&Draft> {
+            self.drafts.get(key)
+        }
+
+        pub fn of_session(&self, session: SessionKey) -> Option<&Draft> {
+            self.all().find(|d| d.target.session() == Some(session))
+        }
+
+        pub fn revision(&self) -> u64 {
+            self.revision
+        }
+
+        /// Keeps `draft`. A session has one draft: another key for it is replaced, and returned.
+        pub fn insert(&mut self, draft: Draft) -> Option<DraftKey> {
+            let replaced = draft
+                .target
+                .session()
+                .and_then(|session| self.of_session(session))
+                .map(|other| other.key.clone())
+                .filter(|key| *key != draft.key);
+            if let Some(key) = &replaced {
+                self.drafts.remove(key);
+            }
+            self.drafts.insert(draft.key.clone(), draft);
+            self.revision += 1;
+            replaced
+        }
+
+        pub fn remove(&mut self, key: &DraftKey) {
+            if self.drafts.remove(key).is_some() {
+                self.revision += 1;
+            }
+        }
+
+        /// What became of the draft `key`, which was in `session`'s box when that's known.
+        pub fn answer(&self, key: &DraftKey, session: Option<SessionKey>) -> Answer {
+            self.at_revision(match self.get(key) {
+                Some(draft) => Now::Draft(Box::new(draft.clone())),
+                None => Now::Gone {
+                    draft: Some(key.clone()),
+                    session: session.filter(|session| self.of_session(*session).is_none()),
+                },
+            })
+        }
+
+        /// What `session`'s box holds.
+        pub fn box_answer(&self, session: SessionKey) -> Answer {
+            self.at_revision(match self.of_session(session) {
+                Some(draft) => Now::Draft(Box::new(draft.clone())),
+                None => Now::Gone {
+                    draft: None,
+                    session: Some(session),
+                },
+            })
+        }
+
+        fn at_revision(&self, now: Now) -> Answer {
+            Answer {
+                now,
+                revision: self.revision,
+            }
+        }
     }
 }
 
@@ -66,11 +156,39 @@ pub enum TargetRequest {
     },
 }
 
-/// A save's outcome: the draft as kept (yours, or a newer one from another device), or none (empty text removed it).
-#[derive(Debug, Clone, Serialize)]
-pub struct Saved {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub draft: Option<Draft>,
+/// What a request that changes a draft answers: `{draft, revision}` or `{gone, revision}`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Answer {
+    #[serde(flatten)]
+    pub now: Now,
+    /// The drafts' revision this was read at: a list with a lower one is older than this answer.
+    pub revision: u64,
+}
+
+/// What became of a draft.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Now {
+    /// As it's kept: with the change, or a newer one from another device.
+    Draft(Box<Draft>),
+    /// There's none: emptied, sent, or gone already.
+    Gone {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        draft: Option<DraftKey>,
+        /// The session whose box has no draft at all now, under any key.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<SessionKey>,
+    },
+}
+
+impl Answer {
+    /// `reply` with this answer in it.
+    pub fn in_reply(&self, mut reply: serde_json::Value) -> serde_json::Value {
+        if let (Some(reply), serde_json::Value::Object(answer)) = (reply.as_object_mut(), serde_json::json!(self)) {
+            reply.extend(answer);
+        }
+        reply
+    }
 }
 
 type Result<T> = std::result::Result<T, RouteError>;
@@ -233,7 +351,7 @@ impl Daemon {
     }
 
     /// Saves a prompt box's text under `key` (the client's id for it): creates the draft, saves its text, or, with empty
-    /// text and no images, deletes it. A save older (`at`) than the kept one loses, and the reply carries the kept one.
+    /// text and no images, deletes it. A save older (`at`) than the kept one loses, and the answer is the kept one.
     /// The images stay as they are (`attach_image`, `detach_image` change them).
     pub fn save_draft(
         &self,
@@ -242,15 +360,13 @@ impl Daemon {
         text: MessageText,
         at: u64,
         caller: super::Caller,
-    ) -> Result<Saved> {
+    ) -> Result<Answer> {
         check_text(&text)?;
         let mut drafts = lock(&self.drafts.0);
         if let Some(kept) = drafts.get(&key)
             && kept.updated_at > at
         {
-            return Ok(Saved {
-                draft: Some(kept.clone()),
-            });
+            return Ok(drafts.answer(&key, None));
         }
         // A draft's target is checked when it's made; later saves keep it (`draft.retarget` changes it).
         let (target, images) = match drafts.get(&key) {
@@ -264,37 +380,30 @@ impl Daemon {
             target,
             updated_at: at,
         };
+        let session = draft.target.session();
         if draft.is_empty() {
             lock(&self.state).delete_draft(&key)?;
             drafts.remove(&key);
-            drop(drafts);
-            let _ = self.list_changed.send(());
-            return Ok(Saved { draft: None });
+        } else {
+            lock(&self.state).put_draft(&draft)?;
+            self.keep(&mut drafts, draft);
         }
-        lock(&self.state).put_draft(&draft)?;
-        self.keep(&mut drafts, draft.clone());
+        let answer = drafts.answer(&key, session);
         drop(drafts);
         let _ = self.list_changed.send(());
-        Ok(Saved { draft: Some(draft) })
+        Ok(answer)
     }
 
     /// Keeps a saved draft in memory. A session has one draft: another key for it replaces the first, images and all
     /// (`put_draft` has replaced its row already).
-    fn keep(&self, drafts: &mut BTreeMap<DraftKey, Draft>, draft: Draft) {
-        if let Some(session) = draft.target.session() {
-            drafts.retain(|k, d| {
-                let replaced = k != &draft.key && d.target.session() == Some(session);
-                if replaced {
-                    self.attachments.remove_all(k);
-                }
-                !replaced
-            });
+    fn keep(&self, drafts: &mut Kept, draft: Draft) {
+        if let Some(replaced) = drafts.insert(draft) {
+            self.attachments.remove_all(&replaced);
         }
-        drafts.insert(draft.key.clone(), draft);
     }
 
     /// Changes what a new-session draft is for: where it runs, sandbox or host, its item. Checked as a new draft is.
-    pub fn retarget_draft(&self, key: &DraftKey, target: TargetRequest, caller: super::Caller) -> Result<Draft> {
+    pub fn retarget_draft(&self, key: &DraftKey, target: TargetRequest, caller: super::Caller) -> Result<Answer> {
         let target = match target {
             new @ TargetRequest::NewSession { .. } => self.draft_target(new, caller)?,
             TargetRequest::Session { .. } => {
@@ -319,19 +428,31 @@ impl Daemon {
         }
         let draft = Draft { target, ..kept.clone() };
         lock(&self.state).put_draft(&draft)?;
-        drafts.insert(key.clone(), draft.clone());
+        self.keep(&mut drafts, draft);
+        let answer = drafts.answer(key, None);
         drop(drafts);
         let _ = self.list_changed.send(());
-        Ok(draft)
+        Ok(answer)
     }
 
-    /// A message was sent from `session`'s prompt box: its draft is done.
-    pub fn message_sent(&self, session: SessionKey) {
+    /// A message was sent from `session`'s prompt box: its draft is done. What the box holds now.
+    pub fn message_sent(&self, session: SessionKey) -> Answer {
         if let Some(draft) = self.drafts.of_session(session)
             && let Err(e) = self.drop_draft(&draft.key)
         {
             crate::log!("session {session}: can't drop its sent draft: {e}");
         }
+        lock(&self.drafts.0).box_answer(session)
+    }
+
+    /// What became of the draft `key` once a session was created from it: the session's, or gone to a parent's chat.
+    pub fn submitted_draft(&self, key: &DraftKey) -> Answer {
+        lock(&self.drafts.0).answer(key, None)
+    }
+
+    /// The drafts' revision ([`Drafts::revision`]).
+    pub fn draft_revision(&self) -> u64 {
+        self.drafts.revision()
     }
 
     /// The drafts of sessions not created yet, for the session list (newest first).
@@ -367,12 +488,12 @@ impl Daemon {
         data: &str,
         at: u64,
         caller: super::Caller,
-    ) -> Result<Draft> {
+    ) -> Result<Answer> {
         let mut drafts = lock(&self.drafts.0);
         if let Some(kept) = drafts.get(&key)
             && kept.images.iter().any(|image| image.id == id.as_str())
         {
-            return Ok(kept.clone());
+            return Ok(drafts.answer(&key, None));
         }
         let mut draft = match drafts.get(&key) {
             Some(kept) => kept.clone(),
@@ -391,43 +512,42 @@ impl Daemon {
             self.attachments.remove(&key, &image.id);
             return Err(e.into());
         }
-        self.keep(&mut drafts, draft.clone());
+        self.keep(&mut drafts, draft);
+        let answer = drafts.answer(&key, None);
         drop(drafts);
         let _ = self.list_changed.send(());
-        Ok(draft)
+        Ok(answer)
     }
 
-    /// Removes one image from a draft; a draft left with no text and no images is gone. The draft as kept, or none.
+    /// Removes one image from a draft; a draft left with no text and no images is gone.
     /// Removing what's already gone is done, not an error, so a removal sent again after its reply was lost settles:
     /// an image the draft doesn't list leaves the draft as it is, and a draft that's gone (the first removal took its
     /// last image) stays gone.
-    pub fn detach_image(&self, key: &DraftKey, image: &str) -> Result<Saved> {
+    pub fn detach_image(&self, key: &DraftKey, image: &str) -> Result<Answer> {
         let mut drafts = lock(&self.drafts.0);
         let Some(kept) = drafts.get(key) else {
-            return Ok(Saved { draft: None });
+            return Ok(drafts.answer(key, None));
         };
         let mut draft = kept.clone();
         let before = draft.images.len();
         draft.images.retain(|i| i.id != image);
         if draft.images.len() == before {
-            return Ok(Saved {
-                draft: Some(kept.clone()),
-            });
+            return Ok(drafts.answer(key, None));
         }
+        let session = draft.target.session();
         if draft.is_empty() {
             lock(&self.state).delete_draft(key)?;
             drafts.remove(key);
             self.attachments.remove_all(key);
-            drop(drafts);
-            let _ = self.list_changed.send(());
-            return Ok(Saved { draft: None });
+        } else {
+            lock(&self.state).put_draft(&draft)?;
+            self.attachments.remove(key, image);
+            self.keep(&mut drafts, draft);
         }
-        lock(&self.state).put_draft(&draft)?;
-        self.attachments.remove(key, image);
-        drafts.insert(key.clone(), draft.clone());
+        let answer = drafts.answer(key, session);
         drop(drafts);
         let _ = self.list_changed.send(());
-        Ok(Saved { draft: Some(draft) })
+        Ok(answer)
     }
 
     /// One image of a draft, with its data (base64).
@@ -475,21 +595,19 @@ impl Daemon {
         session: SessionKey,
         key: DraftKey,
         content: &crate::session::queue::BoxContent,
-    ) -> Result<Option<Draft>> {
+    ) -> Result<Answer> {
         if let Some(old) = self.drafts.of_session(session) {
             self.drop_draft(&old.key)?;
         }
         let at = crate::session::now_ms();
         let target = TargetRequest::Session { session };
-        let mut kept = self
-            .save_draft(
-                key.clone(),
-                target.clone(),
-                content.text.clone(),
-                at,
-                super::Caller::Apps,
-            )?
-            .draft;
+        let mut answer = self.save_draft(
+            key.clone(),
+            target.clone(),
+            content.text.clone(),
+            at,
+            super::Caller::Apps,
+        )?;
         for image in &content.images {
             let (Some(mime_type), Some(data)) = (
                 image.get("mimeType").and_then(serde_json::Value::as_str),
@@ -497,7 +615,7 @@ impl Daemon {
             ) else {
                 continue;
             };
-            kept = Some(self.attach_image(
+            answer = self.attach_image(
                 key.clone(),
                 &ImageId::fresh(),
                 target.clone(),
@@ -505,9 +623,9 @@ impl Daemon {
                 data,
                 at,
                 super::Caller::Apps,
-            )?);
+            )?;
         }
-        Ok(kept)
+        Ok(answer)
     }
 
     /// Keeps in memory a draft the state database has already: a new session's first prompt, saved with its record. A
@@ -539,11 +657,16 @@ impl Daemon {
     /// A new-session draft made by the daemon itself (`piton start --draft`), keyed by a fresh id.
     pub fn new_draft(&self, target: TargetRequest, text: MessageText, caller: super::Caller) -> Result<Draft> {
         let key = self.fresh_key()?;
-        let saved = self.save_draft(key, target, text, crate::session::now_ms(), caller)?;
-        saved.draft.ok_or_else(|| RouteError::WrongState {
-            state: "draft",
-            message: "a draft needs text or images".into(),
-        })
+        match self
+            .save_draft(key, target, text, crate::session::now_ms(), caller)?
+            .now
+        {
+            Now::Draft(draft) => Ok(*draft),
+            Now::Gone { .. } => Err(RouteError::WrongState {
+                state: "draft",
+                message: "a draft needs text or images".into(),
+            }),
+        }
     }
 }
 
@@ -569,6 +692,69 @@ mod tests {
             title: title.into(),
             url: None,
         }
+    }
+
+    fn draft(key: &str, session: Option<SessionKey>, text: &str) -> Draft {
+        Draft {
+            key: DraftKey::parse(key).unwrap(),
+            text: MessageText::read(text),
+            images: Vec::new(),
+            target: match session {
+                Some(session) => DraftTarget::Session { session },
+                None => DraftTarget::NewSession {
+                    project: "/p/app".into(),
+                    checkout: NewCheckout::Source,
+                    runtime: SessionRuntime::Sandbox,
+                    item: None,
+                    choice: Default::default(),
+                    gates: Default::default(),
+                },
+            },
+            updated_at: 1,
+        }
+    }
+
+    #[test]
+    fn every_change_raises_the_revision() {
+        let mut kept = Kept::default();
+        let key = |key: &str| DraftKey::parse(key).unwrap();
+        assert_eq!(kept.insert(draft("a", None, "one")), None);
+        assert_eq!(kept.revision(), 1);
+        kept.insert(draft("a", None, "two"));
+        assert_eq!(kept.revision(), 2);
+        // Another device's box for the same session.
+        kept.insert(draft("b", Some(7), "mine"));
+        assert_eq!(kept.insert(draft("c", Some(7), "theirs")), Some(key("b")));
+        assert_eq!(kept.revision(), 4);
+        assert_eq!(kept.all().count(), 2);
+        kept.remove(&key("b"));
+        assert_eq!(kept.revision(), 4, "gone already: nothing changed");
+        kept.remove(&key("c"));
+        assert_eq!(kept.revision(), 5);
+    }
+
+    #[test]
+    fn an_answer_says_whether_the_sessions_box_is_empty() {
+        let mut kept = Kept::default();
+        let key = |key: &str| DraftKey::parse(key).unwrap();
+        kept.insert(draft("theirs", Some(7), "text"));
+        let wire = |answer: Answer| serde_json::json!(answer);
+        // This box never had a draft; another device's is in the session.
+        assert_eq!(
+            wire(kept.answer(&key("mine"), Some(7))),
+            serde_json::json!({"gone": {"draft": "mine"}, "revision": 1})
+        );
+        assert_eq!(wire(kept.answer(&key("theirs"), None))["draft"]["key"], "theirs");
+        assert_eq!(wire(kept.box_answer(7))["draft"]["key"], "theirs");
+        kept.remove(&key("theirs"));
+        assert_eq!(
+            wire(kept.answer(&key("theirs"), Some(7))),
+            serde_json::json!({"gone": {"draft": "theirs", "session": 7}, "revision": 2})
+        );
+        assert_eq!(
+            kept.box_answer(7).in_reply(serde_json::json!({"seq": 3})),
+            serde_json::json!({"seq": 3, "gone": {"session": 7}, "revision": 2})
+        );
     }
 
     /// #659: a session in an item's worker takes the worker's item, as the relations know it, else by the worker's

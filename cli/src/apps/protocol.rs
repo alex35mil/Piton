@@ -87,6 +87,8 @@ pub enum ViewRequest {
     SessionCreate(crate::daemon::SessionCreate),
     /// Saves a prompt box's text under the client's draft id: creates the draft, saves it, or (empty) deletes it. `at`
     /// is when the text was typed (Unix ms): an older save loses and the reply carries the kept draft.
+    /// Every request that changes a draft replies what became of it: `{draft, revision}` or `{gone: {draft?, session?},
+    /// revision}`.
     #[serde(rename = "draft.save")]
     DraftSave {
         draft: crate::session::DraftKey,
@@ -105,8 +107,8 @@ pub enum ViewRequest {
         data: String,
         at: u64,
     },
-    /// Removes one image from a draft: replies `{draft?}`, absent when the draft is gone (no text, no images left). An
-    /// image or draft already gone is done: the draft as kept, or none.
+    /// Removes one image from a draft: replies the draft, or that it's gone (no text, no images left). An image or draft
+    /// already gone is done.
     #[serde(rename = "draft.detach")]
     DraftDetach {
         draft: crate::session::DraftKey,

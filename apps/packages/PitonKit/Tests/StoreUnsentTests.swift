@@ -22,11 +22,14 @@ private func daemon() -> FakeConnector {
             case "draft.attach":
                 let draft = json["draft"]?.string ?? ""
                 let images = hosted.attach(draft: draft, image: json["image"]?.string ?? "")
-                return .ok(.object(["draft": draftJSON(draft, images)]))
+                return .ok(.object(["draft": draftJSON(draft, images), "revision": .integer(1)]))
             case "draft.detach":
                 let draft = json["draft"]?.string ?? ""
                 let images = hosted.detach(draft: draft, image: json["image"]?.string ?? "")
-                return .ok(images.isEmpty ? .object([:]) : .object(["draft": draftJSON(draft, images)]))
+                let gone: JSON = .object(["gone": .object(["draft": .string(draft)]), "revision": .integer(2)])
+                return .ok(
+                    images.isEmpty
+                        ? gone : .object(["draft": draftJSON(draft, images), "revision": .integer(2)]))
             default:
                 return .ok(.object([:]))
             }

@@ -573,8 +573,8 @@ impl Daemon {
             .await
             .map_err(|_| self.chat_failed("the chat's session ended"))?
             .map_err(|message| ChatError::Failed { message })?;
-        self.message_sent(key);
-        Ok(json!({"session": key, "sent": sent}))
+        let answer = self.message_sent(key);
+        Ok(answer.in_reply(json!({"session": key, "sent": sent})))
     }
 
     /// The chat's session, ready for a message of `by`'s sent as `mode`: live, resumed when it was stopped (with the
@@ -670,13 +670,13 @@ impl Daemon {
         });
         let request = match new_session_draft {
             // Titled from its item by the route: a parent's chat is named by its item's title too.
-            Some(kept) => {
-                let moved = self.retarget_draft(&kept.key, target, caller)?;
-                CreateRequest::Draft {
+            Some(kept) => match self.retarget_draft(&kept.key, target, caller)?.now {
+                super::drafts::Now::Draft(moved) => CreateRequest::Draft {
                     draft: moved.key,
                     expected: Box::new(moved.target),
-                }
-            }
+                },
+                super::drafts::Now::Gone { .. } => return Err(RouteError::NoDraft { key: kept.key }.into()),
+            },
             None => CreateRequest::Direct {
                 target: Box::new(target),
                 text,

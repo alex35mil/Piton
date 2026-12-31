@@ -15,6 +15,8 @@ final class FakeImageQueue: ImageQueue {
     /// Images the queue had before the box opened (an earlier run's).
     var earlier: [UnsentImage] = []
     var watched: [String: @MainActor (Store.ImageOutcome) -> Void] = [:]
+    /// Images of a message from the box that's on its way.
+    var sending: Set<String> = []
 
     enum Change: Equatable {
         case attach(UnsentImage)
@@ -40,6 +42,7 @@ final class FakeImageQueue: ImageQueue {
 
     func waitingImages(of draft: String) -> [UnsentImage] { earlier.filter { $0.draft == draft } }
     func waitingImage(_ id: String) async -> Data? { Data([9]) }
+    func sendingImages(of draft: String) -> Set<String> { sending }
     func watch(image id: String, outcome: @escaping @MainActor (Store.ImageOutcome) -> Void) { watched[id] = outcome }
 
     /// The host answers every queued change, in order.

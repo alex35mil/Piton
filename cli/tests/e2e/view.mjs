@@ -1465,9 +1465,12 @@ const tests = {
         const again = await c.req("draft.detach", { draft: "rep-1", image: "x1" });
         assert.deepEqual(again.draft.images.map((i) => i.id), ["x2"]);
         // The last image's removal twice: the first removes the draft, the second finds it gone.
-        assert.deepEqual(await c.req("draft.detach", { draft: "rep-1", image: "x2" }), {});
-        assert.deepEqual(await c.req("draft.detach", { draft: "rep-1", image: "x2" }), {});
-        assert.equal((await c.req("sessions.list")).drafts.length, 0);
+        const removed = await c.req("draft.detach", { draft: "rep-1", image: "x2" });
+        assert.deepEqual(removed.gone, { draft: "rep-1" });
+        assert.deepEqual(await c.req("draft.detach", { draft: "rep-1", image: "x2" }), removed);
+        const list = await c.req("sessions.list");
+        assert.equal(list.drafts.length, 0);
+        assert.equal(list.draft_revision, removed.revision, "a list from now on has the removal");
         c.close();
     },
 
@@ -1585,7 +1588,7 @@ const tests = {
         assert.equal((await c.req("sessions.list")).drafts[0].images.length, 1);
         await c.req("draft.save", { draft: "img-1", target, text: "", at: 4 });
         assert.equal((await c.req("sessions.list")).drafts.length, 1, "images keep a draft without text");
-        assert.deepEqual(await c.req("draft.detach", { draft: "img-1", image: draft.images[0].id }), {});
+        assert.deepEqual((await c.req("draft.detach", { draft: "img-1", image: draft.images[0].id })).gone, { draft: "img-1" });
         assert.equal((await c.req("sessions.list")).drafts.length, 0);
         const files = join(ctx.state, "attachments", "img-1");
         assert.ok(!existsSync(files), "its files go with it");
@@ -3171,7 +3174,7 @@ const tests = {
             await c.wait(() => c.model(key).state?.status === "idle", 20000);
             assert.equal(queue()[0]?.state, "editing", "held while open");
             const cancelled = await c.req("queue.cancel_edit", { session: key, draft: "box-1" });
-            assert.equal(cancelled.draft, null, "the messages sent since emptied the box");
+            assert.equal(cancelled.gone?.session, key, "the messages sent since emptied the box");
             await c.wait(() => users().some(([t]) => t === "later") && c.model(key).state?.status === "idle", 20000);
             assert.equal(queue().length, 0);
 
