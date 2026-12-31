@@ -446,9 +446,7 @@ Verified on the host, macOS 27.0.1, with `piton sandbox-exec` (#241's spike):
   5-7 s after its first refusal, then every one; in others, all of them. `touch` and `python3` were always reported
   (#342; the rule behind it is unverified). A block in that window isn't asked about unless it happens again, so
   `cli/tests/e2e/blocks.mjs`'s faux tool retries its refused write once a second for 10 s.
-- The pid is the refused process (`touch`, not the shell that ran it), usually gone when the event arrives. macOS
-  returns another process's arguments but not its environment to a non-root reader (`KERN_PROCARGS2`), even for the
-  same user's processes.
+- The pid is the refused process (`touch`, not the shell that ran it), usually gone when the event arrives.
 - A rerun with one more grant opens exactly that grant; `defaults write` works with `~/Library/Preferences` writable
   (cfprefsd checks the caller's write access to the plist).
 - Other apps' refusals stream all the time (WhatsApp, sharingd, WebKit), so only tagged ones are Piton's.
