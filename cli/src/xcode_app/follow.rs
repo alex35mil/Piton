@@ -29,6 +29,7 @@ use super::{
     patch::{self, Compiler, Failed, Part, checked},
     plan::{self, Plan, plan},
 };
+use crate::project::git;
 
 /// One save is several events, and a tool may write several files at once.
 const SETTLE: Duration = Duration::from_millis(40);
@@ -469,12 +470,16 @@ impl Follower<'_> {
                 return Some(self.spec.app.project.clone());
             }
         }
-        let mut list = Command::new("git");
-        list.current_dir(checkout)
-            .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"])
-            .arg(self.builder.project_folder())
-            .args(self.roots());
-        let Ok(files) = checked(&mut list).await else {
+        let args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"];
+        let files = match git::command(checkout, &args) {
+            Ok(list) => {
+                let mut list = Command::from(list);
+                list.arg(self.builder.project_folder()).args(self.roots());
+                checked(&mut list).await.ok()
+            }
+            Err(_) => None,
+        };
+        let Some(files) = files else {
             // Not Git's: nothing says which files are the project's own.
             return Some("a file that isn't followed may have".into());
         };

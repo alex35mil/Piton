@@ -60,8 +60,6 @@ pub fn list(workspace: &Path) -> Result<Changes, CheckoutError> {
             "-z",
             "--untracked-files=all",
             "--no-renames",
-            // Never runs Git inside a submodule, under that repository's own configuration.
-            "--ignore-submodules=dirty",
         ],
     )
     .map_err(CheckoutError::Git)?;

@@ -493,7 +493,17 @@ pub fn rename_question(
 /// The text of the file at `path` (canonical), read from `root` without following any symlink at or below it; none when
 /// nothing is there. Anything but a regular file of UTF-8 text is an error.
 pub fn read_file(root: &Path, path: &Path) -> std::io::Result<Option<String>> {
-    use std::io::Read;
+    let Some((content, _)) = read_bytes(root, path)? else {
+        return Ok(None);
+    };
+    String::from_utf8(content)
+        .map(Some)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// The same for any content, with the file's permissions.
+pub fn read_bytes(root: &Path, path: &Path) -> std::io::Result<Option<(Vec<u8>, u32)>> {
+    use std::{io::Read, os::unix::fs::PermissionsExt};
 
     use nix::{
         fcntl::{OFlag, openat},
@@ -509,9 +519,14 @@ pub fn read_file(root: &Path, path: &Path) -> std::io::Result<Option<String>> {
     }
     // Never waits, should something else than a file have taken its place.
     let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
-    let mut text = String::new();
-    std::fs::File::from(openat(dir.as_fd(), name.as_os_str(), flags, Mode::empty())?).read_to_string(&mut text)?;
-    Ok(Some(text))
+    let mut file = std::fs::File::from(openat(dir.as_fd(), name.as_os_str(), flags, Mode::empty())?);
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(refused(format!("{} isn't a regular file", path.display())));
+    }
+    let mut content = Vec::new();
+    file.read_to_end(&mut content)?;
+    Ok(Some((content, meta.permissions().mode() & 0o7777)))
 }
 
 /// The permissions an approved write gives its file.
@@ -829,6 +844,25 @@ mod tests {
 
     fn answer(value: Value) -> serde_json::Map<String, Value> {
         value.as_object().unwrap().clone()
+    }
+
+    /// A file's bytes and permissions, never through a symlink: the file itself, or a folder on its path.
+    #[test]
+    fn bytes_are_read_from_the_file_itself() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("folder")).unwrap();
+        let file = root.join("folder/file");
+        std::fs::write(&file, [0xff, 0x00]).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(read_bytes(&root, &file).unwrap(), Some((vec![0xff, 0x00], 0o755)));
+        assert_eq!(read_bytes(&root, &root.join("folder/none")).unwrap(), None);
+        assert_eq!(read_bytes(&root, &root.join("none/file")).unwrap(), None);
+        symlink(root.join("folder"), root.join("link")).unwrap();
+        symlink(&file, root.join("folder/link")).unwrap();
+        assert!(read_bytes(&root, &root.join("link/file")).is_err());
+        assert!(read_bytes(&root, &root.join("folder/link")).is_err());
     }
 
     #[test]

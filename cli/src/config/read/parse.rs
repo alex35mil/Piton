@@ -455,18 +455,14 @@ fn verify_personal(path: &Path) -> Result<(), ConfigError> {
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err(refused());
     }
-    let output = std::process::Command::new("git")
-        .current_dir(checkout)
-        .args(["ls-files", "-z", "--", ":(icase,literal).piton/config.local.toml"])
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .output()
-        .map_err(|_| refused())?;
-    if !output.status.success() || !output.stdout.is_empty() {
-        return Err(refused());
+    let tracked = crate::project::git::bytes(
+        checkout,
+        &["ls-files", "-z", "--", ":(icase,literal).piton/config.local.toml"],
+    );
+    match tracked {
+        Ok(names) if names.is_empty() => Ok(()),
+        Ok(_) | Err(_) => Err(refused()),
     }
-    Ok(())
 }
 
 /// A file's text, or `None` when it doesn't exist. A folder or an unreadable file is an error.

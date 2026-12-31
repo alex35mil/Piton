@@ -507,8 +507,23 @@ says "worker".
   agent's Git does (SSH through the SSH agent with `~/.ssh/config` and `known_hosts` readable, as the `standard`
   profile grants; HTTPS with the keychain readable, a `"read"` entry in `[sandbox.filesystem]`); when it can't,
   creation is refused naming that (`fetch`). Commands that run hooks have no limit. The target is the commit `git ls-remote` reports, never a
-  remote-tracking ref an agent could have rewritten. Read-only Git commands and index bookkeeping run on the host
-  with hooks and fsmonitor off.
+  remote-tracking ref an agent could have rewritten. Read-only Git commands and index bookkeeping run on the host,
+  with the daemon's own Git:
+  - **The daemon's own Git** (`project/git.rs`) is the one place that starts Git on the host, here and for everything
+    else the daemon reads in a checkout. What it runs comes from the user's settings, never from the checkout's: no
+    hooks (files or `hook.*` settings), fsmonitor, signature checks, external diffs, or textconv. A filter runs as the
+    system's or the user's settings have it, unless they include it from a file in the project; one only the checkout
+    sets doesn't, except exactly what `git lfs install` writes. So a file under another filter of the checkout's own
+    can show as changed once it's touched, until Git run in the checkout refreshes its index. Reading those settings
+    costs one more Git process for commands that could run a filter or a hook.
+  - It never enters a submodule, which shows by its commit. Uncommitted work inside one (`project/submodules.rs`)
+    counts where it matters, deleting a worker and updating the source (there `submodule.<name>.ignore` and `diff.ignoreSubmodules` apply): Git reads the submodule's index and files with
+    the checkout's settings.
+    When the project's settings add an extension to Git LFS, which would run it, no filter runs.
+  - It ignores `refs/replace/` and fetches no object. Where an update needs content a partial
+    clone lacks, the same command runs in the sandbox first, which fetches it. Elsewhere it stays missing until Git in
+    the clone fetches it: the context panel then shows no diff, the explorer an error for that file, and a change to
+    work reported Ready isn't noticed.
   - **A connection that stalls or drops** (`project/remote.rs`): a Git command that talks to the remote and prints
     nothing for 30 s is ended with everything it started, over SSH and HTTPS alike. The fetch goes through `index-pack`
     with `--progress`, so it prints as data arrives (in blocks of about 64 KB: from about 2 KB/s up), and one that's
@@ -527,12 +542,16 @@ says "worker".
     source's update asks in the session that shipped (`agent/source_updates.rs`), an approval with a choice: write these
     files, or leave the checkout as it is, and the run goes on either way. Denying leaves it too, by the rule every
     denial follows ("Denied without a reason, the run stops"). An approval of a commit the remote has since moved past asks again.
-  - Approved, the daemon writes exactly the approved files itself: each path's blob from the target commit (by hash,
-    with its mode), or its removal, through the no-follow writer protected writes use, staged with `git update-index`.
+  - Approved, the daemon writes exactly the approved files itself: each path's blob from the target commit, with
+    its mode, or its removal, through the no-follow writer protected writes use, staged with `git update-index`.
     Then the checkout or merge runs in the sandbox with every rule in place, finding those paths done. Nothing is
     lifted, so a hook can't write any other protected file (`.piton/config.local.toml`, which no diff shows). A
-    symlink or submodule among them refuses (change it by hand); a source merge that fails puts the paths back from
-    `HEAD`.
+    symlink or submodule among them refuses (change it by hand); a source merge that fails puts the paths back as
+    they were on disk and in the index, each one even when another can't be, and the error names those.
+  - The commit, each tree, and the blob on the way to a file are checked against their hashes; a damaged one refuses.
+    For the source, `HEAD` must be in the target's history by the commits themselves, and a removed file must be one
+    `HEAD` has, so only what the remote removed is removed. An approval there covers the files the question named: when
+    the update changes others by then, it asks again.
   - The user's settings can answer before anyone is asked: `update_protected_files` in `[workers.permissions]` of the
     source checkout's chain. `"allow"` writes the protected files without asking, through the same approval path;
     `"deny"` refuses creation (`update_denied`) and leaves the source as it is after shipping, saying why; `"ask"` or no setting asks. The nearest level that sets it wins; a repository's committed
@@ -2516,8 +2535,8 @@ merge on github.com) show at the next of these events.
   reported them, there's none.
 - **Local** (on every read): the session's items (`State::session_tracker_items`), and the work relations for its current item
   (`State::work`: the plan's page, its PRs in the order they were recorded, a Task's parts included, and a parent's
-  children in plan order, each with its latest PR), with each item's and PR's kept state (see "Relations"), Git (`project/diff.rs`, with the daemon's read-only Git: no
-  hooks or fsmonitor run), pi's stats, and the session's own state.
+  children in plan order, each with its latest PR), with each item's and PR's kept state (see "Relations"), Git (`project/diff.rs`, with the daemon's own Git, which runs
+  nothing the checkout names), pi's stats, and the session's own state.
 - **Live** (only while some app watches, with the tracker's and forge's MCP credentials as the creation route reads
   them, `tracker/live.rs`): the current item's and its children's Status (one query per tracker, an alias
   per item; one the tracker answers as missing, deleted or transferred, is left out and logged, and the current

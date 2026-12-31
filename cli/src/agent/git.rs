@@ -171,15 +171,7 @@ fn covers_git_dir(dir: &Path, path: &Path) -> bool {
 
 /// The git directory `checkout` shares, from Git itself with nothing of the checkout's run.
 fn common_dir(checkout: &Path) -> Option<PathBuf> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(checkout)
-        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())?;
-    let dir = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let dir = crate::project::git::read(checkout, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()?;
     std::fs::canonicalize(dir).ok()
 }
 
