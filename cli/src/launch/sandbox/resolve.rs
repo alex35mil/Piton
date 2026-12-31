@@ -3375,30 +3375,22 @@ mod tests {
             integrations::Program,
             launch::fnox::{FnoxError, KeychainOpener, Proxy},
         };
-        let proxy = |files: Vec<PathBuf>| Proxy {
+        let proxy = Proxy {
             program: Program {
                 program: "fnox".into(),
                 args: vec![],
             },
-            files,
+            folder: PathBuf::new(),
             env: Env::new(),
             rules: vec![],
             secrets: vec![],
             daemon: Default::default(),
         };
         let f = fixture("", "");
-        let global = f.home.join(".config/fnox/config.toml");
-        let built_in = policy(&f);
-        assert!(proxy(vec![global.clone()]).check_sandbox(&built_in, &f.home).is_ok());
-        // The workspace's own fnox file is protected.
-        assert!(
-            proxy(vec![f.repo.join("fnox.toml")])
-                .check_sandbox(&built_in, &f.home)
-                .is_ok()
-        );
+        assert!(proxy.check_sandbox(&policy(&f), &f.home).is_ok());
         let exposed = fixture("[sandbox.filesystem]\n\"~/Library/Keychains\" = \"read\"\n", "");
         assert!(matches!(
-            proxy(vec![]).check_sandbox(&policy(&exposed), &exposed.home),
+            proxy.check_sandbox(&policy(&exposed), &exposed.home),
             Err(FnoxError::Keychain {
                 opened_by: KeychainOpener::Read {
                     from: Some(Provenance::File { .. })
@@ -3408,20 +3400,20 @@ mod tests {
         // Exposing the whole Library opens the keychains too.
         let library = fixture("[sandbox.filesystem]\n\"~/Library\" = \"read\"\n", "");
         assert!(matches!(
-            proxy(vec![]).check_sandbox(&policy(&library), &library.home),
+            proxy.check_sandbox(&policy(&library), &library.home),
             Err(FnoxError::Keychain { .. })
         ));
         // So does the pi-claude-code preset's keychain login, named with the file that set it; the token login
         // doesn't.
         let token = fixture("[sandbox]\npresets = [\"pi-claude-code\"]\n", "");
-        assert!(proxy(vec![]).check_sandbox(&policy(&token), &token.home).is_ok());
+        assert!(proxy.check_sandbox(&policy(&token), &token.home).is_ok());
         let keychain = fixture(
             "[sandbox]\npresets = [{ name = \"pi-claude-code\", login = \"keychain\" }]\n",
             "",
         );
         let global_file = keychain.home.join(".config/piton/config.toml");
         assert!(matches!(
-            proxy(vec![]).check_sandbox(&policy(&keychain), &keychain.home),
+            proxy.check_sandbox(&policy(&keychain), &keychain.home),
             Err(FnoxError::Keychain {
                 opened_by: KeychainOpener::Preset { preset, from: Provenance::File { path } }
             }) if preset == "pi-claude-code" && path == global_file

@@ -66,7 +66,7 @@ impl Launch {
             Prepared::Host { env, proxy, .. } => Self {
                 runtime: SessionRuntime::Host,
                 env: env.clone(),
-                proxy: proxy.clone(),
+                proxy: proxy.as_deref().cloned(),
                 policy: None,
                 catalog: None,
                 state_dir,
@@ -178,11 +178,11 @@ impl Launch {
             extra.insert(sandbox::POLICY_ENV.into(), encoded);
         }
         let behind = self.proxy.as_ref().map(|proxy| (proxy, reading));
-        let process = super::process(self.runtime, argv, &env, behind, extra, &helper)?;
+        let process = super::process(self.runtime, argv, &env, cwd, behind, extra, &helper)?;
         let mut command = Command::from(crate::processes::command(&process.program));
         command
             .args(&process.args)
-            .current_dir(cwd)
+            .current_dir(&process.folder)
             .env_clear()
             .envs(&process.env)
             .stdin(Stdio::piped())

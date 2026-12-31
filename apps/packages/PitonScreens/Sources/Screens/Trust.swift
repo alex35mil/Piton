@@ -50,7 +50,23 @@ private let repository = TrustNeeded(
     added: [".piton/config.local.toml comes with the repository", #"sandbox.presets "rust""#],
     resources: .init(pi: [".pi/extensions"], mcpServers: ["docs"]))
 
+private let fnox = TrustNeeded(
+    about: .fnox, source: "/Users/me/work/app",
+    grants: [
+        "DEPLOY_TOKEN goes to deploy.example.com", "GITHUB_TOKEN goes to api.github.com",
+        "fnox.toml (SHA-256 5f1d7a84db00d2fce00b31a7fc73224f)",
+        #"providers.team = { type = "lua", plugin = "./tools/team.lua" }"#,
+        "providers.team runs a program: only the files listed here are watched, others it uses can change without a "
+            + "question, also by an agent",
+        #"secrets.DEPLOY_TOKEN = { provider = "op", value = "op://Work/Deploy/token" }"#,
+        "tools/team.lua (SHA-256 0cc175b9c0f1b6a831c399e269772661)",
+    ],
+    added: [], resources: .init(pi: [], mcpServers: []))
+
 let trustScreens: [Screen] = [
+    Screen("trust/fnox", "Whether the fnox files in a repository are trusted", .both(900, 620)) { stage in
+        TrustQuestions(questions: [fnox]).inAppWindow(stage)
+    },
     Screen("trust/repository", "Whether a project's repository is trusted", .both(900, 620)) { stage in
         TrustQuestions(questions: [repository]).inAppWindow(stage)
     },

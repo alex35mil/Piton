@@ -17,10 +17,12 @@ public struct TrustNeeded: Sendable, Hashable, Decodable {
         case repository
         /// The settings of a folder above the project that are in a Git repository: whether they're the user's own.
         case folder
+        /// The files in a Git repository that fnox loads: where the user's secrets go, and what fnox runs.
+        case fnox
     }
 
     public let about: Subject
-    /// The source checkout the decision is kept for (workers share it), or the folder.
+    /// The source checkout the decision is kept for (workers share it), the folder, or the workspace fnox's files are for.
     public let source: String
     /// Every granting entry of its settings, one line each.
     public let grants: [String]

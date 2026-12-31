@@ -234,9 +234,12 @@ pub enum TrustTarget {
     Repository(std::path::PathBuf),
     /// The settings of a folder above projects.
     Folder(std::path::PathBuf),
-    /// One of a workspace's own questions, by the source it was asked about: never another folder.
+    /// The fnox files in a repository that fnox loads for a workspace.
+    Fnox(std::path::PathBuf),
+    /// One of a workspace's own questions, by what it was asked about: never another folder.
     Question {
         workspace: std::path::PathBuf,
+        about: crate::config::TrustSubject,
         source: std::path::PathBuf,
     },
 }
@@ -247,6 +250,7 @@ impl TrustTarget {
         match about {
             crate::config::TrustSubject::Repository => TrustTarget::Repository(path),
             crate::config::TrustSubject::Folder => TrustTarget::Folder(path),
+            crate::config::TrustSubject::Fnox => TrustTarget::Fnox(path),
         }
     }
 }
@@ -727,76 +731,84 @@ impl Daemon {
             trust,
         } = launch;
         let package = self.package_for(key, package);
-        let (runtime, mut env, origins, mut policy, proxy, mut commands, warnings, agent_dirs, sockets) = match prepared
-        {
-            launch::Prepared::Host { env, origins, proxy } => {
-                // pi's agent directories as the sandbox would name them: the host's (the daemon's environment) and
-                // this launch's (its environment).
-                let named = |env: &crate::launch::Env| {
-                    launch::sandbox::agent_dir(
-                        env.get("PI_CODING_AGENT_DIR")
-                            .filter(|v| !v.is_empty())
-                            .map(String::as_str),
-                        &config.paths.home,
-                        &workspace.path,
+        let (runtime, mut env, origins, mut policy, proxy, fnox_files, mut commands, warnings, agent_dirs, sockets) =
+            match prepared {
+                launch::Prepared::Host {
+                    env,
+                    origins,
+                    proxy,
+                    fnox_files,
+                } => {
+                    // pi's agent directories as the sandbox would name them: the host's (the daemon's environment) and
+                    // this launch's (its environment).
+                    let named = |env: &crate::launch::Env| {
+                        launch::sandbox::agent_dir(
+                            env.get("PI_CODING_AGENT_DIR")
+                                .filter(|v| !v.is_empty())
+                                .map(String::as_str),
+                            &config.paths.home,
+                            &workspace.path,
+                        )
+                    };
+                    let agent_dirs = [named(&self.base_env), named(&env)];
+                    (
+                        SessionRuntime::Host,
+                        env,
+                        origins,
+                        None,
+                        proxy.map(|proxy| *proxy),
+                        fnox_files,
+                        None,
+                        Vec::new(),
+                        agent_dirs,
+                        None,
                     )
-                };
-                let agent_dirs = [named(&self.base_env), named(&env)];
-                (
-                    SessionRuntime::Host,
-                    env,
-                    origins,
-                    None,
-                    proxy,
-                    None,
-                    Vec::new(),
-                    agent_dirs,
-                    None,
-                )
-            }
-            launch::Prepared::Sandbox(sandboxed) => {
-                let launch::Sandboxed {
-                    mut env,
-                    origins,
-                    resolution,
-                    proxy,
-                    commands,
-                    warnings,
-                    sockets,
-                } = *sandboxed;
-                // The preset's socket folder of this session's own. Without it, `claude` uses the shared folder as
-                // before (its probes meet the block question).
-                let sockets = sockets.filter(|folder| match launch::claude_sockets::create(folder) {
-                    Ok(()) => true,
-                    Err(e) => {
-                        crate::log!(
-                            "sandbox in {}: can't create {}: {e}",
-                            workspace.path.display(),
-                            folder.display()
-                        );
-                        env.remove(launch::claude_sockets::VAR);
-                        false
+                }
+                launch::Prepared::Sandbox(sandboxed) => {
+                    let launch::Sandboxed {
+                        mut env,
+                        origins,
+                        resolution,
+                        proxy,
+                        fnox_files,
+                        commands,
+                        warnings,
+                        sockets,
+                    } = *sandboxed;
+                    // The preset's socket folder of this session's own. Without it, `claude` uses the shared folder as
+                    // before (its probes meet the block question).
+                    let sockets = sockets.filter(|folder| match launch::claude_sockets::create(folder) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            crate::log!(
+                                "sandbox in {}: can't create {}: {e}",
+                                workspace.path.display(),
+                                folder.display()
+                            );
+                            env.remove(launch::claude_sockets::VAR);
+                            false
+                        }
+                    });
+                    for link in &resolution.links {
+                        crate::log!("sandbox in {}: {link}", workspace.path.display());
                     }
-                });
-                for link in &resolution.links {
-                    crate::log!("sandbox in {}: {link}", workspace.path.display());
+                    for warning in &warnings {
+                        crate::log!("sandbox in {}: {warning}", workspace.path.display());
+                    }
+                    (
+                        SessionRuntime::Sandbox,
+                        env,
+                        origins,
+                        Some(resolution.policy),
+                        proxy,
+                        fnox_files,
+                        Some(commands),
+                        warnings,
+                        resolution.agent_dirs,
+                        sockets,
+                    )
                 }
-                for warning in &warnings {
-                    crate::log!("sandbox in {}: {warning}", workspace.path.display());
-                }
-                (
-                    SessionRuntime::Sandbox,
-                    env,
-                    origins,
-                    Some(resolution.policy),
-                    proxy,
-                    Some(commands),
-                    warnings,
-                    resolution.agent_dirs,
-                    sockets,
-                )
-            }
-        };
+            };
         // Which account each limits-reporting provider uses here: from where its credential comes from, never the value.
         let limits_scopes = session::scope::scopes(&session::scope::Inputs {
             home: &config.paths.home,
@@ -832,7 +844,6 @@ impl Daemon {
         );
         // What this session's protected files are, the one definition the daemon checks a write against; `piton config
         // protected` inside the session answers from it (`facts`).
-        let fnox_files: &[std::path::PathBuf] = proxy.as_ref().map_or(&[], |p| p.files.as_slice());
         let mut excluded = launch::sandbox::never_configuration(&launch_config, &config.paths.home, &self.base_env);
         excluded.push(config.state_dir());
         let protected = crate::agent::Protected::new(&crate::agent::ProtectedFacts {
@@ -840,7 +851,7 @@ impl Daemon {
             checkout: &launch_config.checkout,
             levels: &launch_config.levels,
             agent_dirs: &agent_dirs,
-            fnox_files,
+            fnox_files: &fnox_files,
             global: &config.paths.global,
             home: &config.paths.home,
             excluded: &excluded,
@@ -1212,14 +1223,14 @@ impl Daemon {
     /// A workspace's trust, from its configuration and what's recorded. A local file seen in the repository for the first
     /// time is recorded, so it stays the repository's.
     pub fn trust_state(&self, workspace: &Workspace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
-        let trust =
-            crate::trust::WorkspaceTrust::read(workspace, &self.config().paths, &|key| lock(&self.state).trust(key))
-                .map_err(|e| match e {
-                    crate::trust::ReadError::Config(e) => LaunchError::from(e),
-                    crate::trust::ReadError::State(e) => LaunchError::State(e),
-                })?;
+        let recorded = |key: crate::state::TrustKey<'_>| lock(&self.state).trust(key);
+        let paths = &self.config().paths;
+        let trust = crate::trust::WorkspaceTrust::read(workspace, paths, &recorded).map_err(|e| match e {
+            crate::trust::ReadError::Config(e) => LaunchError::from(e),
+            crate::trust::ReadError::State(e) => LaunchError::State(e),
+        })?;
         self.keep_sighted(&trust.sighted).map_err(LaunchError::State)?;
-        Ok(trust)
+        launch::with_fnox_question(trust, &self.integrations, &self.base_env, workspace, paths, &recorded)
     }
 
     fn keep_sighted(&self, files: &[std::path::PathBuf]) -> Result<(), crate::state::StateError> {
@@ -1341,11 +1352,21 @@ impl Daemon {
                         ))
                     })
             }
-            TrustTarget::Question { workspace, source } => {
+            TrustTarget::Fnox(path) => read(&resolve(path)?)?.fnox.ok_or_else(|| {
+                TrustError::Workspace(format!(
+                    "{}: fnox isn't used there, or loads no file in a Git repository: nothing to decide",
+                    path.display()
+                ))
+            }),
+            TrustTarget::Question {
+                workspace,
+                about,
+                source,
+            } => {
                 let trust = read(&resolve(workspace)?)?;
                 let decided = trust
                     .decisions()
-                    .find(|decided| decided.inputs.source == *source)
+                    .find(|decided| decided.inputs.about.subject() == *about && decided.inputs.source == *source)
                     .cloned();
                 decided.ok_or_else(|| {
                     TrustError::Workspace(format!(
@@ -1375,7 +1396,13 @@ impl Daemon {
             // An app's answer where nobody was asked would trust what comes later. An answered question takes another
             // answer, from a session that kept it: for the grants it showed, as every answer is.
             (TrustTarget::Question { .. }, crate::trust::TrustState::NothingToTrust) => return Ok(decided),
-            (TrustTarget::Question { .. } | TrustTarget::Repository(_) | TrustTarget::Folder(_), _) => {}
+            (
+                TrustTarget::Question { .. }
+                | TrustTarget::Repository(_)
+                | TrustTarget::Folder(_)
+                | TrustTarget::Fnox(_),
+                _,
+            ) => {}
         }
         let inputs = decided.inputs;
         let state = crate::trust::record(&lock(&self.state), &inputs, decision, shown).map_err(TrustError::Decide)?;
@@ -1414,8 +1441,10 @@ impl Daemon {
         {
             let state = lock(&self.state);
             let forgotten = match inputs.about {
-                crate::config::TrustSubject::Folder => state.reset_trust(TrustKey::Folder(source)).map_err(failed)?,
-                crate::config::TrustSubject::Repository => {
+                crate::config::TrustAbout::Folder | crate::config::TrustAbout::Fnox { .. } => {
+                    state.reset_trust(crate::trust::key(&inputs)).map_err(failed)?
+                }
+                crate::config::TrustAbout::Repository => {
                     if state.forget_app_run_host(source).map_err(failed)? {
                         crate::log!("app runs: {} is allowed nothing on the host any more", source.display());
                     }

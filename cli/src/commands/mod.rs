@@ -242,6 +242,9 @@ enum TrustAction {
         /// The settings of the folder itself, for the projects below it, instead of its repository.
         #[usage(long)]
         folder: bool,
+        /// The fnox files in a Git repository that fnox loads there: where your secrets go, and what fnox runs.
+        #[usage(long)]
+        fnox: bool,
         #[usage(long)]
         json: bool,
     },
@@ -251,6 +254,9 @@ enum TrustAction {
         /// The settings of the folder itself, for the projects below it, instead of its repository.
         #[usage(long)]
         folder: bool,
+        /// The fnox files in a Git repository that fnox loads there: where your secrets go, and what fnox runs.
+        #[usage(long)]
+        fnox: bool,
         /// The grants you were shown, as a JSON list (`trust status --json`'s `grants`): refused when they changed
         /// since. Default: the grants as they are now.
         #[usage(long)]
@@ -262,6 +268,9 @@ enum TrustAction {
         /// The settings of the folder itself, for the projects below it, instead of its repository.
         #[usage(long)]
         folder: bool,
+        /// The fnox files in a Git repository that fnox loads there: where your secrets go, and what fnox runs.
+        #[usage(long)]
+        fnox: bool,
         #[usage(long)]
         grants: Option<String>,
     },
@@ -271,6 +280,9 @@ enum TrustAction {
         /// The settings of the folder itself, for the projects below it, instead of its repository.
         #[usage(long)]
         folder: bool,
+        /// The fnox files in a Git repository that fnox loads there: where your secrets go, and what fnox runs.
+        #[usage(long)]
+        fnox: bool,
         /// Instead: the project's config.local.toml and mcp.local.json are your own, though Git had them once. Refused while
         /// it has them.
         #[usage(long)]

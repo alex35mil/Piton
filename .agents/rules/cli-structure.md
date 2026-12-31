@@ -43,6 +43,7 @@ every new file.
 - **Whose a settings file is** has one owner per step: `config/read/ownership.rs` reads where a file came from (the file system and
   Git), `trust` joins that with what's recorded and the user's answers (`WorkspaceTrust`), and every resolution takes the result
   (`config::KeptGrants`). Nothing else asks Git about a settings file; a session is told by the daemon (`facts`).
+  fnox's files follow the same steps: `launch/fnox_files.rs` has which ones apply, what they'd do, and the folder fnox runs in.
 - **Configuration's meaning** is its types' doc comments: every key of `config/model` says what it means in user
   terms, generated into the JSON Schema `piton mcp` serves (`config/model/schema.rs`); a key without one fails a test.
   A type read by a custom deserializer writes its schema next to it (`described!`).
