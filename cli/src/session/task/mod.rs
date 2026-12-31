@@ -97,7 +97,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         args.len() + 1
     );
     let program = &program;
-    let mut command = Command::new(program);
+    let mut command = Command::from(crate::processes::command(program));
     command
         .args(&args)
         .current_dir(&spec.workspace.path)

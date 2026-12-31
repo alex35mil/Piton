@@ -42,6 +42,12 @@ of the daemon goes on with it. When it fails, the worker is as it was, with its 
 the session, which shows why, with Keep Worker and Retry. When only some files couldn't be removed, the sessions show
 "Files not removed": the worker can't be kept any more, and Retry removes what's left. See "Sessions" in [design.md](design.md).
 
+Every live session, idle ones included, keeps a few files open in the daemon, so it raises its own limit of open files when it
+starts, whether launchd, a terminal, or the dev instance started it; there's nothing to set. Its log says how many it has room
+for (`open files: room for 10240; what the daemon starts keeps 256`). Sessions, commands, and app runs keep the limit the daemon
+was started with. When it still runs out, a message says that Piton has too many files open: try again in a moment, or stop
+some sessions.
+
 ## Workers
 
 A worker is an agent together with its clone: a copy-on-write copy of your checkout that it works in, so many work on one

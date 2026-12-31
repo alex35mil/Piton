@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     config::{
-        ConfigError, GrantEntry, GrantFilter, Grants, KeptGrants, Known, LocalOrigin, Owner, Paths, Reach, Reconfirm,
-        TrustInputs, TrustSubject, WorkspaceInputs,
+        ConfigError, GitNotRun, GrantEntry, GrantFilter, Grants, KeptGrants, Known, LocalOrigin, Owner, Paths, Reach,
+        Reconfirm, TrustInputs, TrustSubject, WorkspaceInputs,
     },
     project::Workspace,
     state::{Decision, StateError, TrustKey, TrustRecord},
@@ -454,7 +454,8 @@ pub fn look_again(
         let file = source.join(crate::config::PITON_DIR).join(name);
         let origin = match sighted(&file) {
             true => Some(LocalOrigin::Repository),
-            false => crate::config::local_file(source, name, home, reach(&file)),
+            // Git that couldn't run couldn't say either.
+            false => crate::config::local_file(source, name, home, reach(&file)).unwrap_or(Some(LocalOrigin::Unknown)),
         };
         let owner = match origin {
             None | Some(LocalOrigin::User) => continue,
@@ -491,6 +492,64 @@ pub fn sighting() -> TrustRecord {
 /// The user said a local file is theirs, whatever its history.
 pub fn claim() -> TrustRecord {
     about_local(Decision::Trusted)
+}
+
+/// The user saying that a project's local files are theirs, read whole before any of it is kept.
+#[derive(Debug)]
+pub struct LocalClaim {
+    /// The local files, each with what's to be kept about it; `None` keeps nothing.
+    pub records: Vec<(PathBuf, Option<TrustRecord>)>,
+    /// The project's trust once they're kept.
+    pub trust: WorkspaceTrust,
+}
+
+/// Why the user can't say it.
+#[derive(Debug, thiserror::Error)]
+pub enum ClaimRefused {
+    #[error("{} is in Git, or leads into a repository: take it out first", .0.display())]
+    InGit(PathBuf),
+    #[error(transparent)]
+    GitNotRun(#[from] GitNotRun),
+    #[error(transparent)]
+    Read(#[from] ReadError),
+}
+
+impl LocalClaim {
+    /// For `workspace`'s project, over what `recorded` holds. Keeps nothing.
+    pub fn read(
+        workspace: &Workspace,
+        paths: &Paths,
+        recorded: &dyn Fn(TrustKey<'_>) -> Result<Option<TrustRecord>, StateError>,
+    ) -> Result<Self, ClaimRefused> {
+        let (source, home) = (workspace.source(), &paths.home);
+        let files = crate::config::LOCAL_FILES.map(|name| (name, source.join(crate::config::PITON_DIR).join(name)));
+        for (name, file) in &files {
+            match crate::config::local_file(source, name, home, Reach::Now)? {
+                Some(LocalOrigin::Repository | LocalOrigin::Unknown) => return Err(ClaimRefused::InGit(file.clone())),
+                None | Some(LocalOrigin::User | LocalOrigin::Unverified) => {}
+            }
+        }
+        let mut records = Vec::new();
+        for (name, file) in files {
+            // One that isn't there, and never was in Git, is looked at when it comes.
+            let nothing_known = !file.exists()
+                && crate::config::new_local_file(source, name, home, Reach::History)? != LocalOrigin::Repository;
+            records.push((file, (!nothing_known).then(claim)));
+        }
+        let claimed = |key: TrustKey<'_>| match key {
+            TrustKey::CameWithGit(file) => match records.iter().find(|(claimed, _)| claimed == file) {
+                Some((_, record)) => Ok(record.clone()),
+                None => recorded(key),
+            },
+            TrustKey::Repository(_) | TrustKey::Folder(_) => recorded(key),
+        };
+        let trust = WorkspaceTrust::read(workspace, paths, &claimed)?;
+        // Git got it since the look above.
+        match trust.sighted.first() {
+            Some(file) => Err(ClaimRefused::InGit(file.clone())),
+            None => Ok(Self { records, trust }),
+        }
+    }
 }
 
 /// What a local file's record says.
@@ -691,8 +750,12 @@ pub fn local_origin(known: Known, source: &Path, name: &str, home: &Path) -> Loc
         Known::Claimed => Reach::Now,
         Known::Nothing => Reach::History,
     };
-    crate::config::local_file(source, name, home, reach)
-        .unwrap_or_else(|| crate::config::new_local_file(source, name, home, reach))
+    let found = match crate::config::local_file(source, name, home, reach) {
+        Ok(None) => crate::config::new_local_file(source, name, home, reach),
+        Ok(Some(origin)) => Ok(origin),
+        Err(e) => Err(e),
+    };
+    found.unwrap_or(LocalOrigin::Unknown)
 }
 
 /// The state database, from the host file's socket (the daemon's state folder), as the daemon finds it.
@@ -1152,6 +1215,37 @@ mod tests {
         let mut kept = launch.clone();
         let looked = look_again(&mut kept, &p.app, &p.paths.home, &|_| false, &|_| Reach::Now);
         assert_eq!((kept.local(&file), looked.unsure), (gone, vec![file]), "Git can't say");
+    }
+
+    /// Its answer is the one with the files claimed, and what's recorded stays until it's kept.
+    #[test]
+    fn a_claim_is_read_whole_before_it_is_kept() {
+        let p = Place::new();
+        let file = p.app.join(LOCAL);
+        p.write(file.clone(), READ);
+        p.commit(&p.app);
+        let read = || LocalClaim::read(&p.workspace(), &p.paths, &|key| p.db.trust(key));
+        assert!(matches!(read(), Err(ClaimRefused::InGit(refused)) if refused == file));
+        p.git(&p.app, &["rm", "-q", "--cached", LOCAL]);
+        p.git(&p.app, &["commit", "-qm", "y"]);
+        p.db.set_trust(TrustKey::CameWithGit(&file), &sighting()).unwrap();
+        let claimed = read().unwrap();
+        assert_eq!(claimed.trust.filter().local(&file), Owner::User);
+        assert_eq!(
+            claimed
+                .records
+                .iter()
+                .map(|(_, record)| known(record.as_ref()))
+                .collect::<Vec<_>>(),
+            [Known::Claimed, Known::Nothing]
+        );
+        assert_eq!(
+            known(p.db.trust(TrustKey::CameWithGit(&file)).unwrap().as_ref()),
+            Known::CameWithGit
+        );
+        // The last thing read fails: refused, with nothing to undo.
+        p.write(p.app.join(".piton/config.toml"), "[broken\n");
+        assert!(matches!(read(), Err(ClaimRefused::Read(_))));
     }
 
     /// A broken file may hold `[trust]`: nothing launches, and only the user's own files count for `piton config`.

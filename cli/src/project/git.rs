@@ -18,6 +18,8 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+use crate::processes::open_files::explain;
+
 /// `git <args>` in `dir`: its trimmed stdout, or its message (stderr, else stdout) when it fails.
 pub fn read(dir: &Path, args: &[&str]) -> Result<String, String> {
     bytes(dir, args).map(|out| String::from_utf8_lossy(&out).trim().to_string())
@@ -40,7 +42,7 @@ pub fn feed(dir: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("can't run git: {e}"))?;
+        .map_err(|e| format!("can't run git: {}", explain(&e)))?;
     let written = match child.stdin.take() {
         Some(mut stdin) => stdin.write_all(input),
         None => Ok(()),
@@ -67,7 +69,7 @@ pub(super) fn in_submodule(
 }
 
 fn stdout(ran: std::io::Result<Output>) -> Result<Vec<u8>, String> {
-    let out = ran.map_err(|e| format!("can't run git: {e}"))?;
+    let out = ran.map_err(|e| format!("can't run git: {}", explain(&e)))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(if out.stderr.is_empty() {
             &out.stdout
@@ -141,7 +143,7 @@ fn prepared(dir: &Path, checkout: &Path, args: &[&str], env: &[(&str, &Path)]) -
 
 /// Git in `dir` with what holds for every command.
 fn base(dir: &Path, env: &[(&str, &Path)]) -> Command {
-    let mut command = Command::new("git");
+    let mut command = crate::processes::command("git");
     command.arg("-C").arg(dir);
     for setting in [
         "core.fsmonitor=false",
@@ -753,29 +755,7 @@ mod tests {
     /// This module is the only one that starts Git on the host, tests aside.
     #[test]
     fn every_host_git_is_this_one() {
-        fn sources(dir: &Path, into: &mut Vec<PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                match path.is_dir() {
-                    true => sources(&path, into),
-                    false => into.push(path),
-                }
-            }
-        }
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = Vec::new();
-        sources(&src, &mut files);
-        let starts: Vec<String> = files
-            .iter()
-            .filter(|path| path.extension().is_some_and(|ext| ext == "rs") && !path.ends_with("tests.rs"))
-            .filter(|path| {
-                let text = std::fs::read_to_string(path).unwrap();
-                let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
-                let code = code.split("#[cfg(test)]\npub mod tests").next().unwrap();
-                code.contains("Command::new(\"git\")")
-            })
-            .map(|path| path.strip_prefix(&src).unwrap().display().to_string())
-            .collect();
+        let starts = crate::processes::open_files::sources_with(&["Command::new(\"git\")", "command(\"git\")"]);
         assert_eq!(starts, ["project/git.rs"]);
     }
 }

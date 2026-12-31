@@ -172,7 +172,7 @@ async fn download(
 
 /// Unpacks `archive` into `to`, checking its files' checksums, and gives the one folder it holds.
 async fn unpack(archive: &Path, to: &Path) -> Result<PathBuf, InstallError> {
-    let output = Command::new("/usr/bin/unzip")
+    let output = Command::from(crate::processes::command("/usr/bin/unzip"))
         .arg("-q")
         .arg(archive)
         .arg("-d")
@@ -181,7 +181,7 @@ async fn unpack(archive: &Path, to: &Path) -> Result<PathBuf, InstallError> {
         .kill_on_drop(true)
         .output()
         .await
-        .map_err(|e| InstallError::Unpack(e.to_string()))?;
+        .map_err(|e| InstallError::Unpack(crate::processes::open_files::explain(&e)))?;
     if !output.status.success() {
         return Err(InstallError::Unpack(last_line(&output.stderr)));
     }
@@ -199,7 +199,7 @@ async fn unpack(archive: &Path, to: &Path) -> Result<PathBuf, InstallError> {
 
 /// Has `program` load an empty page and exit: it runs on this macOS and this processor. Else what it said.
 async fn first_start(program: &Path, profile: &Path) -> Result<(), String> {
-    let mut command = Command::new(program);
+    let mut command = Command::from(crate::processes::command(program));
     command
         .arg("--dump-dom")
         .arg("--no-first-run")
@@ -214,7 +214,7 @@ async fn first_start(program: &Path, profile: &Path) -> Result<(), String> {
         .kill_on_drop(true);
     let child = crate::processes::own_session(&mut command)
         .spawn()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::processes::open_files::explain(&e))?;
     let output = tokio::time::timeout(FIRST_START, child.wait_with_output())
         .await
         .map_err(|_| format!("no page within {} seconds", FIRST_START.as_secs()))?

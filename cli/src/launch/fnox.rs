@@ -35,7 +35,7 @@ use super::{
 use crate::{
     agent::canonical_target,
     integrations::Program,
-    processes::{Leader, StopOnDrop, own_session},
+    processes::{Leader, StopOnDrop, command, open_files::explain, own_session},
 };
 
 /// What fnox prints when no config with a `[proxy]` table applies to the folder.
@@ -174,7 +174,7 @@ pub enum Cleared {
 
 impl Runner {
     async fn run(&self, args: &[&str]) -> Result<std::process::Output, FnoxError> {
-        Command::new(&self.program.program)
+        Command::from(command(&self.program.program))
             .args(&self.program.args)
             .args(args)
             .env_clear()
@@ -246,7 +246,7 @@ impl Runner {
 
 /// macOS's per-user temp folder (`confstr(_CS_DARWIN_USER_TEMP_DIR)`), through `getconf`, which prints it.
 fn user_temp() -> Option<PathBuf> {
-    let out = std::process::Command::new("/usr/bin/getconf")
+    let out = command("/usr/bin/getconf")
         .arg("DARWIN_USER_TEMP_DIR")
         .stdin(std::process::Stdio::null())
         .output()
@@ -328,7 +328,7 @@ impl Proxy {
         workspace: &Path,
         reading: Reading,
     ) -> Result<Attempt<std::process::Output>, FnoxError> {
-        let mut command = Command::new(&self.program.program);
+        let mut command = Command::from(command(&self.program.program));
         command
             .args(&self.program.args)
             .arg("--non-interactive")
@@ -455,7 +455,7 @@ impl std::fmt::Display for KeychainOpener {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FnoxError {
-    #[error("can't run fnox: {0}")]
+    #[error("can't run fnox: {}", explain(.0))]
     Spawn(std::io::Error),
     #[error("fnox's configuration for {workspace} is invalid: {message}")]
     Config { workspace: PathBuf, message: String },
@@ -484,7 +484,7 @@ pub async fn prepare(
     workspace: &Path,
 ) -> Result<Option<Proxy>, FnoxError> {
     let run = |args: &'static [&'static str]| {
-        Command::new(&program.program)
+        Command::from(command(&program.program))
             .args(&program.args)
             .args(args)
             .current_dir(workspace)
@@ -530,7 +530,7 @@ pub async fn prepare(
             Vec::new()
         }
         Err(e) => {
-            crate::log!("fnox list in {}: {e}", workspace.display());
+            crate::log!("fnox list in {}: {}", workspace.display(), explain(&e));
             Vec::new()
         }
     };

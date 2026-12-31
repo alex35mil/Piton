@@ -19,12 +19,15 @@ pub async fn run(daemon: Arc<Daemon>) {
         let wanted = daemon.keep_awake() && live > 0;
         match (wanted, assertion.is_some()) {
             (true, false) => {
-                assertion = Command::new("caffeinate")
+                assertion = Command::from(crate::processes::command("caffeinate"))
                     .args(["-i", "-w"])
                     .arg(std::process::id().to_string())
                     .kill_on_drop(true)
                     .spawn()
-                    .map_err(|e| crate::log!("keep-awake: caffeinate failed: {e}"))
+                    .map_err(|e| {
+                        let why = crate::processes::open_files::explain(&e);
+                        crate::log!("keep-awake: caffeinate failed: {why}");
+                    })
                     .ok();
                 if assertion.is_some() {
                     crate::log!("keep-awake: holding the Mac awake ({live} live session(s))");

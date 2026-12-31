@@ -325,6 +325,7 @@ fn resolve(
         | ConfigError::GlobalOnly { .. }
         | ConfigError::LocalOnly { .. }
         | ConfigError::NotTheUsersOwn { .. }
+        | ConfigError::GitNotRun(_)
         | ConfigError::Conflict { .. } => ErrorBody::Invalid { message: e.to_string() },
     })
 }
