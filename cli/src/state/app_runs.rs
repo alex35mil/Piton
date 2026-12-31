@@ -118,7 +118,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_runs::tests::spec;
+    use crate::{app_runs::tests::spec, config::tables::app_runs::tests::definition};
 
     #[test]
     fn a_live_run_outlives_the_daemon() {
@@ -139,6 +139,47 @@ mod tests {
         assert_eq!(state.app_runs().unwrap(), [run.clone()]);
         state.delete_app_run(&run.spec.id).unwrap();
         assert_eq!(state.app_runs().unwrap(), []);
+    }
+
+    /// Rows as daemons wrote them before the types here had their present names: what one left is still ended, and an
+    /// "always allow" from then still holds.
+    #[test]
+    fn rows_an_earlier_daemon_wrote_are_read() {
+        const COMMANDS: &str = r#"{"id":"web_3fa9c1d2","session":7,"name":"web","source":"/p/app","checkout":"/w/a","host":true,"definition":{"prepare":"p","seed":"s","launch":{"kind":"command","start":"x","ready":{"output":"Listening"},"reload":"r","url":"http://localhost:$PORT","app":"build/X.app"},"reset":"z","stop":"y","ports":["PORT"],"needs_host":true,"once_per":"mac","timeout":"20m"},"ports":{"PORT":5173},"seed":"/w/a/seed.toml"}"#;
+        const XCODE: &str = r#"{"prepare":null,"seed":null,"launch":{"kind":"xcode","project":"X.xcodeproj","scheme":"X","configuration":"Debug","arguments":["-allowProvisioningUpdates"]},"reset":null,"stop":null,"ports":[],"needs_host":true,"once_per":"checkout","timeout":"10m"}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&dir.path().join("piton.db")).unwrap();
+        let mut commands = spec(
+            7,
+            "/w/a",
+            "prepare = 'p'\nseed = 's'\nready = { output = 'Listening' }\nreload = 'r'\nreset = 'z'\nports = ['PORT']\n\
+             url = 'http://localhost:$PORT'\napp = 'build/X.app'\nneeds_host = true\nonce_per = 'mac'\ntimeout = '20m'\n",
+        );
+        commands.id = "web_3fa9c1d2".into();
+        commands.host = true;
+        commands.ports.insert("PORT".into(), 5173);
+        commands.seed = Some("/w/a/seed.toml".into());
+        let xcode = definition(
+            "[web]\nxcode = { project = 'X.xcodeproj', scheme = 'X', arguments = ['-allowProvisioningUpdates'] }\n",
+        )
+        .unwrap();
+        let conn = state.conn();
+        conn.execute(
+            "INSERT INTO app_runs (id, spec, processes) VALUES ('web_3fa9c1d2', ?1, '[[10,1766600000000000]]')",
+            [COMMANDS],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO app_run_host_answers (source, name, definition) VALUES ('/p/app', 'mac', ?1)",
+            [XCODE],
+        )
+        .unwrap();
+        let kept = KeptAppRun {
+            spec: commands,
+            processes: vec![(10, 1_766_600_000_000_000)],
+        };
+        assert_eq!(state.app_runs().unwrap(), [kept]);
+        assert!(state.app_run_host_allowed(Path::new("/p/app"), "mac", &xcode).unwrap());
     }
 
     /// An answer is for one project, one run, and exactly the definition the user saw.
