@@ -19,7 +19,7 @@ import { SIMULATOR } from "./simulator/app.js"
 import { limitsOf } from "./simulator/containment.js"
 import { SessionSimulator } from "./simulator/device.js"
 import { registerOpenIosAppTool } from "./simulator/open.js"
-import { registerAppTools } from "./tools.js"
+import { registerScreenTools } from "./tools.js"
 
 export default function appControl(pi: ExtensionAPI, platform: NodeJS.Platform = process.platform): void {
     if (platform !== "darwin") return
@@ -31,7 +31,7 @@ export default function appControl(pi: ExtensionAPI, platform: NodeJS.Platform =
     const browser = new SessionBrowser(starting(channel()), (why) => apps.clear(`the browser ended (${why})`, PAGE))
     registerOpenIosAppTool(pi, apps, simulator)
     registerPageTools(pi, apps, browser)
-    registerAppTools(pi, apps)
+    registerScreenTools(pi, apps)
     // Not waited for, but asked for at once: a new run that opens an app then waits its turn. What follows an app's output
     // ends with the Simulator.
     pi.on("agent_settled", () => {

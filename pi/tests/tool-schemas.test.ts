@@ -4,12 +4,12 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { createEventBus, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent"
 
-import { APP_RUN_TOOLS, registerAppRunTools } from "../extensions/app-runs/index.ts"
+import { PROJECT_APP_TOOLS, registerProjectAppTools } from "../extensions/project-apps/index.ts"
 import { registerChat } from "../extensions/chat/index.ts"
 import { ASK_TOOL, PICK_VARIANT_TOOL } from "../extensions/__lib/form.ts"
 import { PAGE_TOOLS } from "../extensions/app-control/page/open.ts"
 import { OPEN_IOS_APP_TOOL } from "../extensions/app-control/simulator/open.ts"
-import { APP_TOOLS } from "../extensions/app-control/tools.ts"
+import { SCREEN_TOOLS } from "../extensions/app-control/tools.ts"
 import appControl from "../extensions/app-control/index.ts"
 import { registerAskTool } from "../extensions/ask/index.ts"
 import { HISTORY_TOOLS } from "../extensions/chat/history.ts"
@@ -55,7 +55,7 @@ async function registeredTools(): Promise<ToolDefinition[]> {
     registerStopProcessTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerShowMockupTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerPickVariantTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
-    registerAppRunTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
+    registerProjectAppTools(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerAskTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserRequestTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
     registerUserNewsTool(pi, { kind: "session", socket: "/nowhere", token: "t" })
@@ -113,8 +113,8 @@ describe("every registered tool's schema", () => {
             PICK_VARIANT_TOOL,
             OPEN_IOS_APP_TOOL,
             ...PAGE_TOOLS,
-            ...APP_TOOLS,
-            ...APP_RUN_TOOLS,
+            ...SCREEN_TOOLS,
+            ...PROJECT_APP_TOOLS,
         ])
             assert.ok(names.includes(name), name)
     })

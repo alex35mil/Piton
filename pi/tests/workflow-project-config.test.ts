@@ -364,7 +364,7 @@ describe("workflow project configuration", () => {
                         "workflows.forge",
                         "rules",
                         "workflows",
-                        "app_runs",
+                        "apps",
                     ],
                 }
                 assert.deepEqual(

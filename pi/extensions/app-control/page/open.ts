@@ -62,7 +62,7 @@ export function registerPageTools(
         name: "open_page",
         label: "open page",
         description:
-            "Open a web page in a browser of your own, in the background, to see it, control it, and read its console and network errors with the other app tools. For what you build: a dev server's address, or an HTML file, such as a mockup before you show it. With a page open it goes to the new one. The browser starts empty, without the user's logins, and closes when your run ends; cookies and storage last for the session. The first time on a Mac it's downloaded.",
+            "Open a web page in a browser of your own, in the background, to see it, control it, and read its console and network errors with the screen tools (view_screen and the others). For what you build: a dev server's address, or an HTML file, such as a mockup before you show it. With a page open it goes to the new one. The browser starts empty, without the user's logins, and closes when your run ends; cookies and storage last for the session. The first time on a Mac it's downloaded.",
         parameters: Type.Object({
             page: Type.String({
                 minLength: 1,
