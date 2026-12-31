@@ -188,9 +188,9 @@ impl SessionTask {
                 let question = asked.question();
                 (Ask::SourceUpdate(asked), question)
             }
-            Ask::AppRun(asked) => {
+            Ask::ProjectApp(asked) => {
                 let question = asked.question();
-                (Ask::AppRun(asked), question)
+                (Ask::ProjectApp(asked), question)
             }
             Ask::Lift(lift) => {
                 let question = crate::agent::lift::question(&lift.targets, &lift.reason);
@@ -305,7 +305,7 @@ impl SessionTask {
                     | Ask::Worker(_)
                     | Ask::SessionStart(_)
                     | Ask::SourceUpdate(_)
-                    | Ask::AppRun(_)
+                    | Ask::ProjectApp(_)
                     | Ask::Lift(_)
                     | Ask::Save(_)
                     | Ask::Form(_)
@@ -388,12 +388,12 @@ impl SessionTask {
                 }
                 Err(unfit) => Err((Ask::SourceUpdate(asked), unfit)),
             },
-            Ask::AppRun(asked) => match crate::agent::app_runs::read_answer(answer) {
+            Ask::ProjectApp(asked) => match crate::agent::project_apps::read_answer(answer) {
                 Ok(answer) => {
                     asked.answer(answer);
                     Ok(())
                 }
-                Err(unfit) => Err((Ask::AppRun(asked), unfit)),
+                Err(unfit) => Err((Ask::ProjectApp(asked), unfit)),
             },
             Ask::Lift(lift) => match crate::agent::lift::read_answer(answer) {
                 Ok(answer) => {

@@ -322,7 +322,7 @@ pub struct Calls {
     /// The session's tag: a call's sandbox is tagged `<session tag>-<number>`.
     tag_prefix: String,
     next: u64,
-    next_app_run: u64,
+    next_project_app: u64,
     next_browser: u64,
     calls: HashMap<String, BashCall>,
     /// Calls that ended, newest last, with their refusals: a rerun is a new call with the same command, and the kernel's
@@ -340,7 +340,7 @@ impl Calls {
         Self {
             tag_prefix: session_tag.to_string(),
             next: 0,
-            next_app_run: 0,
+            next_project_app: 0,
             next_browser: 0,
             calls: HashMap::new(),
             ended: std::collections::VecDeque::new(),
@@ -533,10 +533,10 @@ impl Calls {
         format!("{}-p", self.tag_prefix)
     }
 
-    /// The tag of an app run's commands (`<session tag>-a<number>`), one for each run.
-    pub fn next_app_run_tag(&mut self) -> String {
-        self.next_app_run += 1;
-        format!("{}-a{}", self.tag_prefix, self.next_app_run)
+    /// The tag of a project app's commands (`<session tag>-a<number>`), one for each run.
+    pub fn next_project_app_tag(&mut self) -> String {
+        self.next_project_app += 1;
+        format!("{}-a{}", self.tag_prefix, self.next_project_app)
     }
 
     /// The tag of a new browser's sandbox (`crate::browser`): `<session tag>-b<number>`.
@@ -546,7 +546,7 @@ impl Calls {
     }
 
     /// Whose sandbox a tag names: a call's (running or recently ended), a typed command's, a run from pi's process, an
-    /// app run's, a browser's, or pi's own.
+    /// project app's, a browser's, or pi's own.
     pub fn owner(&self, tag: &str) -> TagOwner {
         if tag == self.tag_prefix {
             return TagOwner::Session;
@@ -561,7 +561,7 @@ impl Calls {
             return TagOwner::Other;
         };
         if own.strip_prefix('a').is_some_and(|n| n.parse::<u64>().is_ok()) {
-            return TagOwner::AppRun;
+            return TagOwner::ProjectApp;
         }
         if own.strip_prefix('b').is_some_and(|n| n.parse::<u64>().is_ok()) {
             return TagOwner::Browser;
@@ -596,8 +596,8 @@ pub enum TagOwner {
     Typed,
     /// A run from pi's process (#407).
     PiRun,
-    /// An app run (`crate::app_runs`).
-    AppRun,
+    /// A project app (`crate::project_apps`).
+    ProjectApp,
     /// The browser for web pages (`crate::browser`).
     Browser,
     /// Not this session's.
@@ -646,8 +646,8 @@ impl Widen {
 }
 
 impl Commands {
-    /// Where an app run's commands run: the session's own sandbox, tagged `tag`, or the host once the user allowed it.
-    pub fn app_run_runtime(&self, host: bool, tag: &str) -> Runtime {
+    /// Where a project app's commands run: the session's own sandbox, tagged `tag`, or the host once the user allowed it.
+    pub fn project_app_runtime(&self, host: bool, tag: &str) -> Runtime {
         match host {
             true => Runtime::Host { by: Why::Approval },
             false => Runtime::Session(tagged(&self.policies.session, tag)),
@@ -1747,7 +1747,7 @@ mod tests {
         );
         assert_eq!(calls.owner(&sandbox(&typed).tag), TagOwner::Typed);
         assert_eq!(calls.owner("7-ab-p"), TagOwner::PiRun, "a run from pi's process");
-        assert_eq!(calls.owner("7-ab-a2"), TagOwner::AppRun);
+        assert_eq!(calls.owner("7-ab-a2"), TagOwner::ProjectApp);
 
         let First::Ask { tag, .. } = ({
             start(&mut calls, "9", "husky install", true);

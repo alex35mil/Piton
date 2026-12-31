@@ -23,8 +23,8 @@ public struct SessionContext: Decodable, Sendable, Hashable {
     public let diff: Diff?
     public let context: ContextUse?
     public let limits: LimitsUse?
-    /// The session's app runs, oldest first.
-    public let appRuns: [AppRun]
+    /// The session's project apps, oldest first.
+    public let projectApps: [ProjectApp]
     public let environment: Environment
     /// Unix ms of the newest live read that confirmed the current item's state; nil while only tools reported it.
     public let checkedAt: UInt64?
@@ -32,7 +32,7 @@ public struct SessionContext: Decodable, Sendable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case work, diff, context, limits, environment, problems
-        case appRuns = "app_runs"
+        case projectApps = "project_apps"
         case checkedAt = "checked_at"
     }
 
@@ -42,7 +42,7 @@ public struct SessionContext: Decodable, Sendable, Hashable {
         diff = try c.decodeIfPresent(Diff.self, forKey: .diff)
         context = try c.decodeIfPresent(ContextUse.self, forKey: .context)
         limits = try c.decodeIfPresent(LimitsUse.self, forKey: .limits)
-        appRuns = try c.decodeIfPresent([AppRun].self, forKey: .appRuns) ?? []
+        projectApps = try c.decodeIfPresent([ProjectApp].self, forKey: .projectApps) ?? []
         environment = try c.decode(Environment.self, forKey: .environment)
         checkedAt = try c.decodeIfPresent(UInt64.self, forKey: .checkedAt)
         problems = try c.decodeIfPresent([Problem].self, forKey: .problems) ?? []

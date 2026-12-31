@@ -1,4 +1,4 @@
-//! One app run's task: it runs the definition's commands in order, finds out when the app is ready, does what's asked of
+//! One project app's task: it runs the definition's commands in order, finds out when the app is ready, does what's asked of
 //! it, and ends everything it started. It alone changes the run's state (`state.rs`).
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -20,7 +20,7 @@ use crate::{
         PiShell, Runtime,
         run::{EXIT_GRACE, Owner, RunSpec, Spawn, Started, exit_code, pump, start, start_with_input},
     },
-    config::tables::app_runs::{AppRunDefinition, Launch, Ready},
+    config::tables::project_apps::{Launch, ProjectAppDefinition, Ready},
     launch::Env,
     processes::{Ending, Process, Registry, Running},
     session::{Holds, SessionKey, now_ms},
@@ -50,10 +50,10 @@ pub type KeepProcesses = Box<dyn Fn(&[(i32, u64)]) + Send + Sync>;
 pub struct Job {
     pub session: SessionKey,
     pub name: String,
-    pub definition: AppRunDefinition,
+    pub definition: ProjectAppDefinition,
     pub checkout: PathBuf,
     pub place: Place,
-    /// `PITON_SEED`, `PITON_APP_RUN`, and the ports.
+    /// `PITON_SEED`, `PITON_APP`, and the ports.
     pub variables: Env,
     pub address: Option<String>,
     pub helper: PathBuf,
@@ -103,11 +103,11 @@ pub type Reloaded = Result<Option<Update>, String>;
 /// Why a run doesn't do what's asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
-    #[error("the app run is busy: wait until it's ready")]
+    #[error("the app is busy: wait until it's ready")]
     Busy,
-    #[error("this app run has no `reload` command: the app takes changes by itself, or needs a reset or a new start")]
+    #[error("this app has no `reload` command: it takes changes by itself, or needs a reset or a new start")]
     NoReload,
-    #[error("the app run ended: start it again")]
+    #[error("the app ended: start it again")]
     Over,
 }
 
@@ -227,11 +227,11 @@ impl Driver {
         let next = self.now.borrow().state.next(event);
         match next {
             Ok(state) => {
-                crate::log!("session {session}: app run {name}: {state:?}");
+                crate::log!("session {session}: project app {name}: {state:?}");
                 self.now.send_modify(|now| (now.state, now.since) = (state, now_ms()));
             }
             // A bug here, never something a user does.
-            Err(invalid) => crate::log!("session {session}: app run {name}: {invalid}"),
+            Err(invalid) => crate::log!("session {session}: project app {name}: {invalid}"),
         }
     }
 
@@ -561,7 +561,7 @@ impl Driver {
 
     fn too_long(&self) -> String {
         format!(
-            "it took longer than {} (the run's `timeout`)",
+            "it took longer than {} (the app's `timeout`)",
             self.job.definition.timeout
         )
     }
@@ -709,8 +709,8 @@ mod tests {
     /// The processes kept for a run, as its `Job` hands them on.
     type Kept = Arc<Mutex<Vec<(i32, u64)>>>;
     use crate::{
-        agent::Why, app_runs::state::Phase, config::tables::app_runs::tests::definition, processes::table::Table,
-        session::lock,
+        agent::Why, config::tables::project_apps::tests::definition, processes::table::Table,
+        project_apps::state::Phase, session::lock,
     };
 
     /// A run of the definition `text` in `dir`, on the host's own shell, driven as the daemon does.
@@ -725,7 +725,7 @@ mod tests {
         let definition = definition(text).unwrap();
         let mut variables: Env = [
             ("PITON_SEED".to_string(), dir.join("seed").display().to_string()),
-            ("PITON_APP_RUN".to_string(), "web_1".to_string()),
+            ("PITON_APP".to_string(), "web_1".to_string()),
         ]
         .into();
         variables.extend(ports.iter().map(|(name, port)| (name.clone(), port.to_string())));
@@ -813,7 +813,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut run = run(
             "[web]\nprepare = 'echo prepare >> order'\nseed = 'echo \"seed $PITON_SEED\" >> order'\n\
-             start = 'echo \"start $PITON_APP_RUN\" >> order; echo Listening; sleep 60 & wait'\n\
+             start = 'echo \"start $PITON_APP\" >> order; echo Listening; sleep 60 & wait'\n\
              ready = { output = 'Listening' }\nstop = 'echo stop >> order'\n",
             dir.path(),
             &BTreeMap::new(),
@@ -1066,7 +1066,7 @@ mod tests {
         let mut run = xcode_run(&script, dir.path());
         assert_eq!(run.settled().await, State::Ready, "{}", run.logs.tail(20));
         let got = read(dir.path(), "got");
-        assert!(got.starts_with("xcode-app {") && got.contains("PITON_APP_RUN"), "{got}");
+        assert!(got.starts_with("xcode-app {") && got.contains("PITON_APP"), "{got}");
         std::fs::write(dir.path().join("saved"), "").unwrap();
         let now = run.updated(|update| matches!(update, Update::Reloaded { .. })).await;
         assert_eq!(now.state, State::Ready, "a hot reload is over before it could be shown");

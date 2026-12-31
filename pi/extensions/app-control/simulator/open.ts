@@ -168,7 +168,7 @@ export function registerOpenIosAppTool(
         name: OPEN_IOS_APP_TOOL,
         label: "open iOS app",
         description:
-            "Open an iOS app in a Simulator of your own, to see it, control it, and read its output with the other app tools. Use this instead of scripts with simctl, and never the user's Simulators. The first time takes half a minute; opening again starts the app over, with its data. The Simulator shuts down when your run ends. The app can't read the Mac's files: bundle what it needs.",
+            "Open an iOS app in a Simulator of your own, to see it, control it, and read its output with the screen tools (view_screen and the others). Use this instead of scripts with simctl, and never the user's Simulators. The first time takes half a minute; opening again starts the app over, with its data. The Simulator shuts down when your run ends. The app can't read the Mac's files: bundle what it needs.",
         parameters: Type.Object({
             app: Type.String({
                 minLength: 1,

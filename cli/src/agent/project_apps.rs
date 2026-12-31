@@ -1,6 +1,6 @@
-//! What a session's agent asks of its app runs (`crate::app_runs`): the ones its project describes, starting one, its
+//! What a session's agent asks of its project apps (`crate::project_apps`): the ones its project describes, starting one, its
 //! output, and reloading, resetting, or stopping it. It names a run, never a command. A start on the host, or in another
-//! session's place, asks the user (`Ask::AppRun`); the agent never approves.
+//! session's place, asks the user (`Ask::ProjectApp`); the agent never approves.
 
 use std::sync::Arc;
 
@@ -9,9 +9,9 @@ use tokio::sync::oneshot;
 
 use super::answer::{UNANSWERED, denied};
 use crate::{
-    app_runs::{AppRun, Phase, Refused, ShownAppRun},
-    config::tables::app_runs::AppRunDefinition,
-    daemon::{AppRunPlan, AppRunRefusal, AppRunStart, Asks, Daemon},
+    config::tables::project_apps::ProjectAppDefinition,
+    daemon::{Asks, Daemon, ProjectAppPlan, ProjectAppRefusal, ProjectAppStart},
+    project_apps::{Phase, ProjectApp, Refused, ShownProjectApp},
     session::{
         SessionCmd, SessionKey,
         question::{
@@ -31,7 +31,7 @@ const FAILED_LINES: usize = 40;
 /// What the agent asks. It reaches only its own session's runs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AppRunOp {
+pub enum ProjectAppOp {
     List {},
     Start {
         name: String,
@@ -61,26 +61,26 @@ pub enum AppRunOp {
 /// What the agent gets back, one line.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum AppRunResponse {
-    AppRuns {
+pub enum ProjectAppResponse {
+    ProjectApps {
         described: Vec<Described>,
-        runs: Vec<ShownAppRun>,
+        runs: Vec<ShownProjectApp>,
     },
     /// The run after what was asked: ready, stopped, or failed with its last output.
-    AppRun {
-        run: ShownAppRun,
+    ProjectApp {
+        run: ShownProjectApp,
         #[serde(skip_serializing_if = "Option::is_none")]
         output: Option<String>,
         /// What became of the changed code, after a reload by Piton's reloader.
         #[serde(skip_serializing_if = "Option::is_none")]
         reloaded: Option<Update>,
     },
-    AppRunLogs {
+    ProjectAppLogs {
         text: String,
     },
-    AppRunRefused {
+    ProjectAppRefused {
         message: String,
-        refusal: AppRunRefusal,
+        refusal: ProjectAppRefusal,
     },
     /// The user denied it or didn't answer.
     NotDone {
@@ -93,37 +93,37 @@ pub enum AppRunResponse {
 pub struct Described {
     pub name: String,
     #[serde(flatten)]
-    pub definition: AppRunDefinition,
+    pub definition: ProjectAppDefinition,
 }
 
 /// Why what the agent asked isn't done.
 enum Declined {
-    Refused(AppRunRefusal),
+    Refused(ProjectAppRefusal),
     /// The user denied it or didn't answer: why, for the agent.
     NotDone(String),
 }
 
-impl From<AppRunRefusal> for Declined {
-    fn from(refusal: AppRunRefusal) -> Self {
+impl From<ProjectAppRefusal> for Declined {
+    fn from(refusal: ProjectAppRefusal) -> Self {
         Declined::Refused(refusal)
     }
 }
 
-impl From<Declined> for AppRunResponse {
+impl From<Declined> for ProjectAppResponse {
     fn from(declined: Declined) -> Self {
         match declined {
-            Declined::Refused(refusal) => AppRunResponse::AppRunRefused {
+            Declined::Refused(refusal) => ProjectAppResponse::ProjectAppRefused {
                 message: refusal.to_string(),
                 refusal,
             },
-            Declined::NotDone(reason) => AppRunResponse::NotDone { reason },
+            Declined::NotDone(reason) => ProjectAppResponse::NotDone { reason },
         }
     }
 }
 
 /// The user's answer to a start.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AppRunAnswer {
+pub enum ProjectAppAnswer {
     Once,
     /// This run on the host from now on, while its definition stays as it is.
     Always,
@@ -133,9 +133,9 @@ pub enum AppRunAnswer {
 /// The question before a start, with where its answer goes. Dropping it unanswered closes its reply: nothing starts.
 #[derive(Debug)]
 pub struct Asked {
-    pub plan: AppRunPlan,
+    pub plan: ProjectAppPlan,
     pub asks: Asks,
-    pub reply: oneshot::Sender<AppRunAnswer>,
+    pub reply: oneshot::Sender<ProjectAppAnswer>,
 }
 
 impl Asked {
@@ -160,7 +160,7 @@ impl Asked {
         }
         if host {
             notes.push(Note::plain(
-                "Always allow covers every later start, reset, and reload of this run by any session of this project, \
+                "Always allow covers every later start, reset, and reload of this app by any session of this project, \
                  until one of its settings changes.",
             ));
         }
@@ -198,17 +198,17 @@ impl Asked {
         self.reply.is_closed()
     }
 
-    pub fn answer(self, answer: AppRunAnswer) {
+    pub fn answer(self, answer: ProjectAppAnswer) {
         let _ = self.reply.send(answer);
     }
 }
 
 /// A client's answer, in this question's terms.
-pub fn read_answer(answer: &Checked) -> Result<AppRunAnswer, Unfit> {
+pub fn read_answer(answer: &Checked) -> Result<ProjectAppAnswer, Unfit> {
     match answer.answer {
-        Kind::Once => Ok(AppRunAnswer::Once),
-        Kind::Always => Ok(AppRunAnswer::Always),
-        Kind::Deny => Ok(AppRunAnswer::Deny(answer.reason.clone())),
+        Kind::Once => Ok(ProjectAppAnswer::Once),
+        Kind::Always => Ok(ProjectAppAnswer::Always),
+        Kind::Deny => Ok(ProjectAppAnswer::Deny(answer.reason.clone())),
         other @ (Kind::UntilSettled | Kind::Session | Kind::Yes | Kind::No | Kind::Send | Kind::Dismiss) => {
             Err(Unfit::NotOffered(other))
         }
@@ -217,40 +217,42 @@ pub fn read_answer(answer: &Checked) -> Result<AppRunAnswer, Unfit> {
 
 /// Answers `op` from `session`. Dropping the future (the agent stopped waiting) withdraws a question; a run that began
 /// goes on.
-pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, op: AppRunOp) -> AppRunResponse {
-    answer(daemon, session, op).await.unwrap_or_else(AppRunResponse::from)
+pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, op: ProjectAppOp) -> ProjectAppResponse {
+    answer(daemon, session, op)
+        .await
+        .unwrap_or_else(ProjectAppResponse::from)
 }
 
-async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: AppRunOp) -> Result<AppRunResponse, Declined> {
+async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: ProjectAppOp) -> Result<ProjectAppResponse, Declined> {
     match op {
-        AppRunOp::List {} => {
-            let definitions = blocking(&daemon, move |daemon| daemon.session_app_run_definitions(session)).await?;
-            Ok(AppRunResponse::AppRuns {
+        ProjectAppOp::List {} => {
+            let definitions = blocking(&daemon, move |daemon| daemon.session_project_app_definitions(session)).await?;
+            Ok(ProjectAppResponse::ProjectApps {
                 described: definitions
                     .into_iter()
                     .map(|(name, definition)| Described { name, definition })
                     .collect(),
-                runs: daemon.session_app_runs(session),
+                runs: daemon.session_project_apps(session),
             })
         }
-        AppRunOp::Start {
+        ProjectAppOp::Start {
             name,
             seed,
             on_host,
             replace,
         } => {
-            let start = AppRunStart {
+            let start = ProjectAppStart {
                 name,
                 seed,
                 on_host,
                 replace,
             };
-            let plan = blocking(&daemon, move |daemon| daemon.plan_app_run(session, &start)).await?;
+            let plan = blocking(&daemon, move |daemon| daemon.plan_project_app(session, &start)).await?;
             if let Some(asks) = plan.asks {
                 match ask(&daemon, session, plan.clone(), asks).await? {
-                    AppRunAnswer::Once => {}
-                    AppRunAnswer::Always => daemon.always_allow_app_run_host(&plan.spec),
-                    AppRunAnswer::Deny(reason) => {
+                    ProjectAppAnswer::Once => {}
+                    ProjectAppAnswer::Always => daemon.always_allow_project_app_host(&plan.spec),
+                    ProjectAppAnswer::Deny(reason) => {
                         return Err(not_done(denied(
                             "the user denied it; don't start it again unless they ask",
                             reason.as_deref(),
@@ -259,22 +261,22 @@ async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: AppRunOp) -> Resul
                 }
             }
             // Its own task: once approved, the start is made whole even when the agent's connection closes.
-            let begun = tokio::spawn(async move { daemon.begin_app_run(plan).await })
+            let begun = tokio::spawn(async move { daemon.begin_project_app(plan).await })
                 .await
                 .map_err(|e| not_done(format!("the start failed: {e}")))??;
             begun.settled().await;
             Ok(now(&begun))
         }
-        AppRunOp::Logs { name, lines } => {
-            let run = daemon.app_run(session, &name)?;
-            Ok(AppRunResponse::AppRunLogs {
+        ProjectAppOp::Logs { name, lines } => {
+            let run = daemon.project_app(session, &name)?;
+            Ok(ProjectAppResponse::ProjectAppLogs {
                 text: run.logs.tail(lines.unwrap_or(LINES).min(MOST_LINES)),
             })
         }
-        AppRunOp::Reload { name } => {
-            let run = daemon.app_run(session, &name)?;
+        ProjectAppOp::Reload { name } => {
+            let run = daemon.project_app(session, &name)?;
             match run.reload().await {
-                Ok(Ok(reloaded)) => Ok(AppRunResponse::AppRun {
+                Ok(Ok(reloaded)) => Ok(ProjectAppResponse::ProjectApp {
                     run: run.shown(),
                     output: None,
                     reloaded,
@@ -284,8 +286,8 @@ async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: AppRunOp) -> Resul
                     run.settled().await;
                     Ok(now(&run))
                 }
-                Err(refused @ (Refused::Busy | Refused::NoReload)) => Err(AppRunRefusal::from(refused).into()),
-                Ok(Err(reason)) => Err(AppRunRefusal::Failed {
+                Err(refused @ (Refused::Busy | Refused::NoReload)) => Err(ProjectAppRefusal::from(refused).into()),
+                Ok(Err(reason)) => Err(ProjectAppRefusal::Failed {
                     message: format!(
                         "the reload failed, and the app runs on as it was: {reason}\n{}",
                         run.logs.tail(FAILED_LINES)
@@ -294,14 +296,14 @@ async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: AppRunOp) -> Resul
                 .into()),
             }
         }
-        AppRunOp::Reset { name } => {
-            let run = daemon.app_run(session, &name)?;
-            run.reset().await.map_err(AppRunRefusal::from)?;
+        ProjectAppOp::Reset { name } => {
+            let run = daemon.project_app(session, &name)?;
+            run.reset().await.map_err(ProjectAppRefusal::from)?;
             run.settled().await;
             Ok(now(&run))
         }
-        AppRunOp::Stop { name } => {
-            let run = daemon.app_run(session, &name)?;
+        ProjectAppOp::Stop { name } => {
+            let run = daemon.project_app(session, &name)?;
             run.stop().await;
             Ok(now(&run))
         }
@@ -309,12 +311,12 @@ async fn answer(daemon: Arc<Daemon>, session: SessionKey, op: AppRunOp) -> Resul
 }
 
 /// The run as it is, with its last output when it's over.
-fn now(run: &AppRun) -> AppRunResponse {
+fn now(run: &ProjectApp) -> ProjectAppResponse {
     let output = match run.phase() {
         Phase::Busy | Phase::Ready => None,
         Phase::Over => Some(run.logs.tail(FAILED_LINES)),
     };
-    AppRunResponse::AppRun {
+    ProjectAppResponse::ProjectApp {
         run: run.shown(),
         output,
         reloaded: None,
@@ -328,7 +330,7 @@ fn not_done(reason: impl Into<String>) -> Declined {
 /// Runs `read`, which reads files and the state database, off the runtime.
 async fn blocking<T: Send + 'static>(
     daemon: &Arc<Daemon>,
-    read: impl FnOnce(&Daemon) -> Result<T, AppRunRefusal> + Send + 'static,
+    read: impl FnOnce(&Daemon) -> Result<T, ProjectAppRefusal> + Send + 'static,
 ) -> Result<T, Declined> {
     let daemon = daemon.clone();
     let answer = tokio::task::spawn_blocking(move || read(&daemon))
@@ -338,14 +340,19 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// Asks the session's user.
-async fn ask(daemon: &Daemon, session: SessionKey, plan: AppRunPlan, asks: Asks) -> Result<AppRunAnswer, Declined> {
-    let handle = daemon.session(session).ok_or(AppRunRefusal::Ended)?;
+async fn ask(
+    daemon: &Daemon,
+    session: SessionKey,
+    plan: ProjectAppPlan,
+    asks: Asks,
+) -> Result<ProjectAppAnswer, Declined> {
+    let handle = daemon.session(session).ok_or(ProjectAppRefusal::Ended)?;
     let (reply, answer) = oneshot::channel();
     let asked = Asked { plan, asks, reply };
     handle
         .tx
-        .send(SessionCmd::AppRunQuestion { asked: Box::new(asked) })
-        .map_err(|_| AppRunRefusal::Ended)?;
+        .send(SessionCmd::ProjectAppQuestion { asked: Box::new(asked) })
+        .map_err(|_| ProjectAppRefusal::Ended)?;
     // Wakes the session when the asker stops waiting, so it drops the question or closes its dialog at once.
     let _wake = super::socket::WakeOnDrop(handle.tx.clone());
     answer.await.map_err(|_| not_done(UNANSWERED))
@@ -356,7 +363,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{app_runs::tests::spec, daemon::Holder};
+    use crate::{daemon::Holder, project_apps::tests::spec};
 
     fn asked(asks: Asks) -> Asked {
         let holder = Holder {
@@ -366,7 +373,7 @@ mod tests {
             checkout: "/w/b".into(),
         };
         Asked {
-            plan: AppRunPlan {
+            plan: ProjectAppPlan {
                 spec: spec(1, "/w/a", "prepare = 'pnpm install'\n"),
                 replaces: match asks {
                     Asks::Host => None,
@@ -379,7 +386,7 @@ mod tests {
         }
     }
 
-    fn read(asks: Asks, answer: Value) -> Option<AppRunAnswer> {
+    fn read(asks: Asks, answer: Value) -> Option<ProjectAppAnswer> {
         let question = asked(asks).question();
         let checked = question.check(serde_json::from_value(answer).unwrap()).ok()?;
         Some(read_answer(&checked).unwrap())
@@ -388,15 +395,18 @@ mod tests {
     /// "Always" is only for the host, never for stopping another session's run.
     #[test]
     fn answers() {
-        assert_eq!(read(Asks::Host, json!({"answer": "once"})), Some(AppRunAnswer::Once));
+        assert_eq!(
+            read(Asks::Host, json!({"answer": "once"})),
+            Some(ProjectAppAnswer::Once)
+        );
         assert_eq!(
             read(Asks::Host, json!({"answer": "always"})),
-            Some(AppRunAnswer::Always)
+            Some(ProjectAppAnswer::Always)
         );
         assert_eq!(read(Asks::Replace, json!({"answer": "always"})), None);
         assert_eq!(
             read(Asks::Replace, json!({"answer": "deny", "reason": "in use"})),
-            Some(AppRunAnswer::Deny(Some("in use".into())))
+            Some(ProjectAppAnswer::Deny(Some("in use".into())))
         );
     }
 

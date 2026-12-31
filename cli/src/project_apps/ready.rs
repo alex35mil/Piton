@@ -1,5 +1,5 @@
 //! Whether an app's address answers. The daemon asks from outside any sandbox, so it only ever connects to this Mac: the
-//! configuration allows no other host (`config/model/tables/app_runs.rs`), and a name is never looked up.
+//! configuration allows no other host (`config/model/tables/project_apps.rs`), and a name is never looked up.
 
 use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -40,7 +40,7 @@ fn client(url: &str) -> Option<reqwest::Client> {
         .resolve_to_addrs(url.host_str()?, &here)
         .timeout(ANSWER)
         .build()
-        .inspect_err(|e| crate::log!("app runs: can't ask whether an app is ready: {e}"))
+        .inspect_err(|e| crate::log!("project apps: can't ask whether an app is ready: {e}"))
         .ok()
 }
 

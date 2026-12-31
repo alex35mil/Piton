@@ -4578,26 +4578,26 @@ mod tests {
                         from_session: 9,
                         scope: Some("CLAUDE_CODE_OAUTH_TOKEN · ~/.config/fnox/config.toml".into()),
                     }),
-                    app_runs: vec![
-                        crate::app_runs::ShownAppRun {
+                    project_apps: vec![
+                        crate::project_apps::ShownProjectApp {
                             name: "web".into(),
-                            state: crate::app_runs::State::Ready,
+                            state: crate::project_apps::State::Ready,
                             since: 1_793_350_000_000,
                             host: false,
                             address: Some("http://localhost:5173".into()),
                             opens: true,
                             output: None,
-                            update: Some(crate::app_runs::ShownUpdate {
+                            update: Some(crate::project_apps::ShownUpdate {
                                 update: crate::xcode_app::Update::Reloaded {
                                     views: vec!["Card".into(), "Row".into()],
                                 },
                                 at: 1_793_350_020_000,
                             }),
                         },
-                        crate::app_runs::ShownAppRun {
+                        crate::project_apps::ShownProjectApp {
                             name: "dev".into(),
-                            state: crate::app_runs::State::Failed {
-                                step: crate::app_runs::Step::Start,
+                            state: crate::project_apps::State::Failed {
+                                step: crate::project_apps::Step::Start,
                                 reason: "its command ended with exit code 1".into(),
                             },
                             since: 1_793_350_030_000,

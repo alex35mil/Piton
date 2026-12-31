@@ -1,4 +1,4 @@
-//! Where an app run is: one state, and the one function that moves it on. Only the run's own task (`driver.rs`) applies
+//! Where a project app is: one state, and the one function that moves it on. Only the run's own task (`driver.rs`) applies
 //! events; everyone else reads the state.
 
 use serde::Serialize;
@@ -66,7 +66,7 @@ pub enum Event {
 
 /// An event that can't happen in a state.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{event:?} can't happen to an app run that's {state:?}")]
+#[error("{event:?} can't happen to a project app that's {state:?}")]
 pub struct Invalid {
     pub state: State,
     pub event: Event,

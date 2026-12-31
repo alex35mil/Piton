@@ -160,9 +160,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
      PRIMARY KEY (preview, number), UNIQUE (preview, key)); \
      CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with); \
      ALTER TABLE previews ADD COLUMN changes INTEGER NOT NULL DEFAULT 0;",
-    // 29: the app runs (`state/app_runs.rs`): the live ones, each with what it was started with (JSON `app_runs::Spec`)
-    // and its processes (JSON, each by its pid and when it started, Unix microseconds); and the runs the user always
-    // allows on the host, each with exactly the definition they saw (JSON `AppRunDefinition`).
+    // 29: the project apps (`state/project_apps.rs`): the live ones, each with what it was started with (JSON
+    // `project_apps::Spec`) and its processes (JSON, each by its pid and when it started, Unix microseconds); and the
+    // ones the user always allows on the host, each with exactly the definition they saw (JSON `ProjectAppDefinition`).
     "CREATE TABLE app_runs (id TEXT PRIMARY KEY, spec TEXT NOT NULL, processes TEXT NOT NULL); \
      CREATE TABLE app_run_host_answers (source TEXT NOT NULL, name TEXT NOT NULL, definition TEXT NOT NULL, \
      PRIMARY KEY (source, name));",

@@ -53,13 +53,13 @@ private func environment(_ name: String, _ about: String, _ servers: [JSON]) -> 
     }
 }
 
-private func appRun(_ name: String, _ state: JSON, _ more: [String: JSON] = [:]) -> JSON {
+private func projectApp(_ name: String, _ state: JSON, _ more: [String: JSON] = [:]) -> JSON {
     .object(["name": .string(name), "state": state, "since": 1, "host": false, "opens": false].merging(more) { $1 })
 }
 
 private func macApp(_ name: String, _ update: [String: JSON], state: String = "ready") -> JSON {
     let update = JSON.object(update.merging(["at": 1_793_350_020_000]) { $1 })
-    return appRun(name, ["kind": .string(state)], ["host": true, "opens": true, "update": update])
+    return projectApp(name, ["kind": .string(state)], ["host": true, "opens": true, "update": update])
 }
 
 private let address: [String: JSON] = ["address": "http://localhost:5173", "opens": true]
@@ -67,20 +67,20 @@ private let address: [String: JSON] = ["address": "http://localhost:5173", "open
 private let onTheMac = Endpoint.local(socket: "/nowhere")
 private let elsewhere = Endpoint.remote(url: URL(string: "ws://mac:7357")!)
 
-private func appRuns(_ name: String, _ about: String, _ runs: [JSON], at endpoint: Endpoint = onTheMac) -> Screen {
-    Screen("widgets/app-runs-\(name)", about, .mac(fitting: 340)) { stage in
-        let runs = try JSON.array(runs).decode([AppRun].self)
-        return AppRunsForm(runs: runs, endpoint: endpoint).inAppWindow(stage)
+private func projectApps(_ name: String, _ about: String, _ runs: [JSON], at endpoint: Endpoint = onTheMac) -> Screen {
+    Screen("widgets/apps-\(name)", about, .mac(fitting: 340)) { stage in
+        let runs = try JSON.array(runs).decode([ProjectApp].self)
+        return ProjectAppsForm(runs: runs, endpoint: endpoint).inAppWindow(stage)
     }
 }
 
-private struct AppRunsForm: View {
-    let runs: [AppRun]
+private struct ProjectAppsForm: View {
+    let runs: [ProjectApp]
     let endpoint: Endpoint
     @Environment(\.theme) private var theme
 
     var body: some View {
-        AppRunsWidget(runs: runs, endpoint: endpoint) { _, _ in }
+        ProjectAppsWidget(runs: runs, endpoint: endpoint) { _, _ in }
             .frame(width: 300)
             .padding(theme.space.l)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -219,16 +219,17 @@ let widgetScreens: [Screen] = [
     environment("many", "More broken than fit", [failed("a"), failed("linear-dev"), failed("wakes-up"), signIn]),
     environment("names", "Long names", [failed("linear-dev"), signIn, failed("a-server-with-a-long-name")]),
     environment("off", "One turned off", [connected("github"), off, connected("piton")]),
-    appRuns("ready", "A web app that runs", [appRun("web", ["kind": "ready"], address)]),
-    appRuns("elsewhere", "The same on another device", [appRun("web", ["kind": "ready"], address)], at: elsewhere),
-    appRuns(
+    projectApps("ready", "A web app that runs", [projectApp("web", ["kind": "ready"], address)]),
+    projectApps(
+        "elsewhere", "The same on another device", [projectApp("web", ["kind": "ready"], address)], at: elsewhere),
+    projectApps(
         "several", "One starting, one on the host, one stopped",
         [
-            appRun("web", ["kind": "starting"], address),
-            appRun("dev", ["kind": "ready"], ["host": true]),
-            appRun("a-storybook-with-a-long-name", ["kind": "stopped"]),
+            projectApp("web", ["kind": "starting"], address),
+            projectApp("dev", ["kind": "ready"], ["host": true]),
+            projectApp("a-storybook-with-a-long-name", ["kind": "stopped"]),
         ]),
-    appRuns(
+    projectApps(
         "updated", "Mac apps that follow their code: hot reloaded, opened again, not built, and building",
         [
             macApp("reloaded", ["kind": "reloaded", "views": ["ConnectionView", "HostRow"]]),
@@ -242,10 +243,10 @@ let widgetScreens: [Screen] = [
                 ]),
             macApp("building", ["kind": "reloaded", "views": ["HostRow"]], state: "reloading"),
         ]),
-    appRuns(
+    projectApps(
         "failed", "One that failed",
         [
-            appRun(
+            projectApp(
                 "web", ["kind": "failed", "step": "seed", "reason": "its command ended with exit code 7"],
                 [
                     "output":

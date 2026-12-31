@@ -435,15 +435,15 @@ pub enum SessionCmd {
     SourceUpdateQuestion {
         asked: crate::agent::source_updates::Asked,
     },
-    /// Starting an app run needs the user (agent.sock): it waits its turn in the session's questions.
-    AppRunQuestion {
-        asked: Box<crate::agent::app_runs::Asked>,
+    /// Starting a project app needs the user (agent.sock): it waits its turn in the session's questions.
+    ProjectAppQuestion {
+        asked: Box<crate::agent::project_apps::Asked>,
     },
-    /// An app run starts for this session: where its commands run. `host`: the user allowed it, or the session is there.
-    AppRunPlace {
+    /// A project app starts for this session: where its commands run. `host`: the user allowed it, or the session is there.
+    ProjectAppPlace {
         host: bool,
-        logs: Arc<crate::app_runs::Logs>,
-        reply: oneshot::Sender<crate::app_runs::Place>,
+        logs: Arc<crate::project_apps::Logs>,
+        reply: oneshot::Sender<crate::project_apps::Place>,
     },
     /// The agent opens a web page: where `browser` runs, with `folder` its own.
     BrowserPlace {
@@ -455,8 +455,8 @@ pub enum SessionCmd {
     BrowserEnded {
         tag: String,
     },
-    /// The session's app runs changed: the task sends watchers the context.
-    AppRuns(Vec<crate::app_runs::ShownAppRun>),
+    /// The session's project apps changed: the task sends watchers the context.
+    ProjectApps(Vec<crate::project_apps::ShownProjectApp>),
     /// Something the user should read in the conversation, from a part of the daemon that isn't the session's task.
     Notice(String),
     /// Someone who asked a question stopped waiting (or got its answer): the session's questions drop or end it.
@@ -736,7 +736,7 @@ pub struct Identity {
 
 /// Called by a session task when it ends, and when its status changes.
 pub struct Hooks {
-    /// pi ended, and what the daemon runs for the session ends now: its app runs. The session's end waits for it.
+    /// pi ended, and what the daemon runs for the session ends now: its project apps. The session's end waits for it.
     pub ending: Box<dyn Fn(SessionKey) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>,
     /// pi ended, and how: the daemon's shutdown leaves a kept session to resume at the next start.
     pub ended: Box<dyn Fn(SessionKey, PiEnd) + Send + Sync>,

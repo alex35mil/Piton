@@ -1,7 +1,7 @@
 // End-to-end tests of the limit of open files in the real sandbox (cli/src/processes/open_files.rs): a sandboxed session's pi,
-// its commands, and its app runs get the limit the daemon was given, and an ended command leaves no file open in the daemon.
+// its commands, and its project apps get the limit the daemon was given, and an ended command leaves no file open in the daemon.
 // Usage (in cli/): cargo build && node tests/e2e/open-files-host.mjs, or `mise run cli:test:host`. A sandboxed session's
-// commands run through the daemon; a host session's don't (open-files.mjs has its pi and its app runs).
+// commands run through the daemon; a host session's don't (open-files.mjs has its pi and its project apps).
 import { connect } from "node:net";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -32,16 +32,16 @@ function bash(ctx, session, command) {
 }
 
 await runTests({
-    async "a sandboxed session, its commands, and its app runs get the limit the daemon was given"(ctx) {
+    async "a sandboxed session, its commands, and its project apps get the limit the daemon was given"(ctx) {
         const given = 40;
         await limited(ctx, { soft: given });
         const c = await viewClient(join(ctx.dir, "state/piton.sock"));
         const before = await settledFiles(ctx);
         const session = await piSession(c, ctx.source, "source", "sandbox");
         assert.deepEqual(written(ctx, "pi-limit"), [String(given)]);
-        const run = await agentRequest(session.relay, session.token, { type: "app_run", op: { kind: "start", name: "limit" } });
+        const run = await agentRequest(session.relay, session.token, { type: "project_app", op: { kind: "start", name: "limit" } });
         assert.equal(run.run?.state.kind, "ready", JSON.stringify(run));
-        assert.deepEqual(written(ctx, "app-run-limit"), [String(given)]);
+        assert.deepEqual(written(ctx, "app-limit"), [String(given)]);
 
         const idle = await settledFiles(ctx);
         for (let i = 0; i < 40; i++) assert.deepEqual(await bash(ctx, session, "ulimit -Sn"), { code: 0, output: String(given) });

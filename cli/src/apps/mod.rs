@@ -627,13 +627,13 @@ fn handle(
             crate::log!("view client {watcher}: session {session}: {action:?} MCP server {server}");
             view_command(find(session), watcher, ViewCommand::McpServer { server, action })
         }
-        ViewRequest::SessionAppRun { session, name, action } => {
-            crate::log!("view client {watcher}: session {session}: {action:?} app run {name}");
+        ViewRequest::SessionProjectApp { session, name, action } => {
+            crate::log!("view client {watcher}: session {session}: {action:?} project app {name}");
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
                     daemon
-                        .act_on_app_run(session, &name, action)
+                        .act_on_project_app(session, &name, action)
                         .await
                         .map(|()| json!({}))
                         .map_err(|e| e.to_string())

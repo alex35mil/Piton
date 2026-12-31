@@ -19,11 +19,11 @@ every new file.
   starts with, in `cli/seeds/`), `processes` (what a command or a pi started: its tree of processes, their memory, stopping
   them, and the ones that wouldn't end; `daemon/processes.rs` follows them and tells the user, `agent/processes.rs` is the
   agent's stop, `state/processes.rs` the table; `open_files.rs` is the daemon's own limit of open files, and `processes::command`,
-  which every program the daemon starts begins with: a test fails for another `Command::new`), `app_runs` (a project's app running from one checkout: its state machine, the
-  task that drives it, its output, and who holds a place; the definition is `config/model/tables/app_runs.rs`,
-  `daemon/app_runs.rs` the operations, `agent/app_runs.rs` the agent's requests and the question, `session/task/app_runs.rs`
-  where a run's commands run, `state/app_runs.rs` the tables), `xcode_app` (an app built from its Xcode project and kept running
-  with its sources' changes: the reloader, a process of an app run that `commands` starts, never the daemon; `app_runs/xcode.rs`
+  which every program the daemon starts begins with: a test fails for another `Command::new`), `project_apps` (a project's app running from one checkout: its state machine, the
+  task that drives it, its output, and who holds a place; the definition is `config/model/tables/project_apps.rs`,
+  `daemon/project_apps.rs` the operations, `agent/project_apps.rs` the agent's requests and the question, `session/task/project_apps.rs`
+  where a run's commands run, `state/project_apps.rs` the tables), `xcode_app` (an app built from its Xcode project and kept running
+  with its sources' changes: the reloader, a process of a project app that `commands` starts, never the daemon; `project_apps/xcode.rs`
   is the daemon's side of it), `browser` (the browser agents' web pages open in: the versions there are, `release.rs` Google's listing,
   `install.rs` getting one, `process.rs` what a running one needs; `daemon/browser.rs` is the one download for all and the daily
   look, `agent/browser.rs` the request and DevTools' messages, `session/task/browser.rs` where it runs), `notifications` (what the user's devices are told: what happened and its text, who is

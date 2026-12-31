@@ -113,7 +113,7 @@ node ../scripts/tests.mjs need cli:test:sockets
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
-for suite in attach worker trust open-files app-runs browser seed project-setup view notifications merge-queue blockers websocket logging fnox; do
+for suite in attach worker trust open-files project-apps browser seed project-setup view notifications merge-queue blockers websocket logging fnox; do
   node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
 done
 '''
@@ -131,7 +131,7 @@ export PITON_TEST_BINARY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs" "$(dirname "$PITON_TEST_BINARY")"' EXIT
 export PITON_LOGS_DIR="$logs"
-for suite in environment-host worker-host trust-host open-files-host app-runs-host browser-host blocks network sandbox fnox-sandbox fnox-files chats messages dev; do
+for suite in environment-host worker-host trust-host open-files-host project-apps-host browser-host blocks network sandbox fnox-sandbox fnox-files chats messages dev; do
   node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
 done
 '''
@@ -239,7 +239,7 @@ if [ "${usage_onboarding:-false}" = true ]; then open "$app" --args --onboarding
 '''
 
 [tasks."dev:daemon"]
-description = "Run this checkout's daemon as the dev instance, without the app: for an app run that builds the app (host only)"
+description = "Run this checkout's daemon as the dev instance, without the app: for a project app (`[apps.<name>]`) that builds it (host only)"
 depends = ["cli:build"]
 usage = '''
 flag "--seed <seed>" help="What it starts with, as `mise run dev` takes it"

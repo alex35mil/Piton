@@ -186,7 +186,7 @@ export async function runWorker(test, dir) {
     });
 }
 
-/// The host, app-run and browser suites stay serial.
+/// The host, project-app and browser suites stay serial.
 export async function runTests(tests) {
     let failed = 0;
     for (const [name, test] of Object.entries(tests)) {

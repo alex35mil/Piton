@@ -661,8 +661,8 @@ pub enum Request {
     PreviewShow(crate::previews::Shown),
     /// The agent needs the user to pick one of a preview's variants (`preview_picks.rs`).
     PreviewPick(super::preview_picks::PreviewPick),
-    /// The session's app runs: what the project describes, a start, its output, and what's done to one (`app_runs.rs`).
-    AppRun { op: super::app_runs::AppRunOp },
+    /// The session's project apps: what the project describes, a start, its output, and what's done to one (`project_apps.rs`).
+    ProjectApp { op: super::project_apps::ProjectAppOp },
 }
 
 impl Request {
@@ -712,7 +712,7 @@ impl Request {
             Request::ProcessStop { .. } => "process_stop",
             Request::PreviewShow(_) => "preview_show",
             Request::PreviewPick(_) => "preview_pick",
-            Request::AppRun { .. } => "app_run",
+            Request::ProjectApp { .. } => "project_app",
         }
     }
 
@@ -786,7 +786,7 @@ impl Request {
             // The user opens it, or doesn't.
             Request::PreviewShow(_) => Asks::Never,
             // A start on the host the user doesn't always allow, or in another session's place.
-            Request::AppRun { .. } => Asks::When(super::answer::Offered {
+            Request::ProjectApp { .. } => Asks::When(super::answer::Offered {
                 narrowest: super::answer::Narrowest::Once,
                 session: false,
                 always: true,
@@ -911,9 +911,9 @@ pub enum Authorized {
         session: SessionKey,
         request: super::preview_picks::PreviewPick,
     },
-    AppRun {
+    ProjectApp {
         session: SessionKey,
-        op: super::app_runs::AppRunOp,
+        op: super::project_apps::ProjectAppOp,
     },
 }
 
@@ -1008,7 +1008,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
         (Request::ProcessStop { pid }, Caller::Pi { session }) => Ok(Authorized::ProcessStop { session, pid }),
         (Request::PreviewShow(shown), Caller::Pi { session }) => Ok(Authorized::PreviewShow { session, shown }),
         (Request::PreviewPick(request), Caller::Pi { session }) => Ok(Authorized::PreviewPick { session, request }),
-        (Request::AppRun { op }, Caller::Pi { session }) => Ok(Authorized::AppRun { session, op }),
+        (Request::ProjectApp { op }, Caller::Pi { session }) => Ok(Authorized::ProjectApp { session, op }),
         (
             Request::WorkflowEntityStarted {
                 start,
@@ -1179,7 +1179,7 @@ pub fn authorize(request: Request, caller: Caller) -> Result<Authorized, Refused
             | Request::BrowserOpen {}
             | Request::PreviewShow(_)
             | Request::PreviewPick(_)
-            | Request::AppRun { .. }
+            | Request::ProjectApp { .. }
             | Request::WorkerList {}
             | Request::WorkerDelete { .. }
             | Request::SourceUpdate { .. }

@@ -11,21 +11,23 @@ import type { OpenApp, OpenApps, Pointed, Shown } from "./app.js"
 import { acted, type Change, changeText, changeWords, listed, named, quoted, settled } from "./outcome.js"
 import type { Point, Target } from "./target.js"
 
-export const APP_TOOLS = [
-    "view_app",
-    "press_in_app",
-    "type_in_app",
-    "scroll_app",
-    "drag_in_app",
-    "read_app_output",
-    "close_app",
+export const SCREEN_TOOLS = [
+    "view_screen",
+    "press_on_screen",
+    "type_on_screen",
+    "scroll_screen",
+    "drag_on_screen",
+    "read_screen_output",
+    "close_screen",
 ] as const
 
 const DEFAULT_LINES = 200
 
 type ToolApi = Pick<ExtensionAPI, "registerTool">
 
-const app = Type.Optional(Type.String({ description: "The open app's name; only needed when several are open" }))
+const app = Type.Optional(
+    Type.String({ description: "What you have open, by its name; only needed when you have several open" }),
+)
 
 const pointed = (description: string) =>
     Type.Union(
@@ -64,7 +66,7 @@ interface ActionDetails {
     change: Change
 }
 
-export function registerAppTools(pi: ToolApi, apps: OpenApps): void {
+export function registerScreenTools(pi: ToolApi, apps: OpenApps): void {
     /** Finds what's pointed at on the screen as it is now, acts there, and says what that did. `about` is it for the user. */
     const act = (
         name: string | undefined,
@@ -94,16 +96,17 @@ export function registerAppTools(pi: ToolApi, apps: OpenApps): void {
             }
             const details = { ...actionDetails, ...words(about(on), changeWords(change)) }
             const said = [did, on].filter(Boolean).join(" ")
-            const state = open.app.state() === "running" ? "" : " The app has ended: read_app_output says why."
+            const state =
+                open.app.state() === "running" ? "" : " What you had open has ended: read_screen_output says why."
             return { content: [text(`${said}. ${changeText(change)}${state}\n\n${listed(open, shown)}`)], details }
         })
     }
 
     pi.registerTool({
-        name: "view_app",
-        label: "view app",
+        name: "view_screen",
+        label: "view screen",
         description:
-            "See the app you have open: its picture, and its elements with a reference each for the other app tools.",
+            "See the screen of what you have open (open_ios_app, open_page): its picture, and its elements with a reference each for the other screen tools.",
         parameters: Type.Object({ app }),
         execute: (_id, params, signal) => {
             const open = apps.get(params.app)
@@ -112,10 +115,10 @@ export function registerAppTools(pi: ToolApi, apps: OpenApps): void {
     })
 
     pi.registerTool({
-        name: "press_in_app",
-        label: "press in app",
+        name: "press_on_screen",
+        label: "press on screen",
         description:
-            "Press an element or a place in the open app, as a finger or a click would. Like every action it returns the new elements, and says when nothing changed.",
+            "Press an element or a place on the screen of what you have open, as a finger or a click would. Like every action it returns the new elements, and says when nothing changed.",
         parameters: Type.Object({
             target: pointed("What to press"),
             times: Type.Optional(
@@ -140,10 +143,10 @@ export function registerAppTools(pi: ToolApi, apps: OpenApps): void {
     })
 
     pi.registerTool({
-        name: "type_in_app",
-        label: "type in app",
+        name: "type_on_screen",
+        label: "type on screen",
         description:
-            "Type into the open app's focused field, or into one you name, after what it holds. A line break is Return. In the Simulator this is a hardware keyboard, which hides the on-screen one: to check that one, press its keys. In a page's dropdown (a combobox whose value lists its options), type an option's name to choose it.",
+            "Type into the focused field of what you have open, or into one you name, after what it holds. A line break is Return. In the Simulator this is a hardware keyboard, which hides the on-screen one: to check that one, press its keys. In a page's dropdown (a combobox whose value lists its options), type an option's name to choose it.",
         parameters: Type.Object({
             text: Type.String({ minLength: 1 }),
             into: Type.Optional(pointed("The field, pressed first")),
@@ -169,9 +172,9 @@ export function registerAppTools(pi: ToolApi, apps: OpenApps): void {
     })
 
     pi.registerTool({
-        name: "scroll_app",
-        label: "scroll app",
-        description: "Scroll the open app, in the middle of the screen or of a target.",
+        name: "scroll_screen",
+        label: "scroll screen",
+        description: "Scroll what you have open, in the middle of the screen or of a target.",
         parameters: Type.Object({
             direction: Type.Enum(["down", "up", "left", "right"], {
                 type: "string",
@@ -206,10 +209,10 @@ export function registerAppTools(pi: ToolApi, apps: OpenApps): void {
     })
 
     pi.registerTool({
-        name: "drag_in_app",
-        label: "drag in app",
+        name: "drag_on_screen",
+        label: "drag on screen",
         description:
-            "Press, move, and release in the open app: a slider, a text selection's handle, a row to reorder. To scroll, use scroll_app.",
+            "Press, move, and release on the screen of what you have open: a slider, a text selection's handle, a row to reorder. To scroll, use scroll_screen.",
         parameters: Type.Object({
             from: pointed("Where to press"),
             to: pointed("Where to release"),
@@ -236,10 +239,10 @@ export function registerAppTools(pi: ToolApi, apps: OpenApps): void {
     })
 
     pi.registerTool({
-        name: "read_app_output",
-        label: "read app output",
+        name: "read_screen_output",
+        label: "read screen output",
         description:
-            "What the open app printed and logged since you last read it, and whether it still runs: after a crash, its reason. For a web page: its console, uncaught errors, failed requests, and answers of 400 and up.",
+            "What the iOS app or web page you have open printed and logged since you last read it, and whether it still runs: after a crash, its reason. For a web page: its console, uncaught errors, failed requests, and answers of 400 and up. Not the output of an app you started with start_app: that's app_logs.",
         parameters: Type.Object({
             all: Type.Optional(Type.Boolean({ description: "Everything since it was opened" })),
             lines: Type.Optional(
@@ -252,7 +255,7 @@ export function registerAppTools(pi: ToolApi, apps: OpenApps): void {
             const output = open.app.output(params.all ? "all" : "new")
             const shown = output.lines.slice(-(params.lines ?? DEFAULT_LINES))
             const left = output.lines.length - shown.length + output.dropped
-            const state = open.app.state() === "running" ? "The app is running." : "The app has ended."
+            const state = open.app.state() === "running" ? "It's running." : "It has ended."
             const body = shown.length === 0 ? [`No ${params.all ? "" : "new "}output.`] : shown
             const count = shown.length === 1 ? "1 line" : `${shown.length} lines`
             return {
@@ -263,15 +266,16 @@ export function registerAppTools(pi: ToolApi, apps: OpenApps): void {
     })
 
     pi.registerTool({
-        name: "close_app",
-        label: "close app",
-        description: "Close the open app and what it runs in. It also closes when your run ends.",
+        name: "close_screen",
+        label: "close screen",
+        description:
+            "Close only what you have open (open_ios_app, open_page), and the Simulator or browser it's in. It also closes when your run ends. An app started with start_app keeps running for the user: stop_app ends that.",
         parameters: Type.Object({ app }),
         async execute(_id, params) {
             const open = apps.get(params.app)
             await apps.close(open)
             const details = { app: open.app.name, ...words(open.app.title) }
-            return { content: [text(`Closed ${open.app.title}.`)], details }
+            return { content: [text(`Closed ${open.app.title}, which only you had open.`)], details }
         },
     })
 }

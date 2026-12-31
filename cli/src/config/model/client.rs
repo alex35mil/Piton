@@ -382,7 +382,7 @@ pub enum SessionWidget {
     /// The work item, its plan, pull requests, and branch.
     Work { extended: bool },
     /// The project's apps the session runs, with what the user does to each: one form only.
-    AppRuns,
+    Apps,
     /// What the checkout changes against its base.
     Diff { extended: bool },
     /// The context window's use and the session's totals.
@@ -394,12 +394,12 @@ pub enum SessionWidget {
 }
 
 impl SessionWidget {
-    pub const NAMES: [&'static str; 6] = ["work", "app_runs", "diff", "context", "limits", "environment"];
+    pub const NAMES: [&'static str; 6] = ["work", "apps", "diff", "context", "limits", "environment"];
 
     /// Every widget as Settings offers it, in the apps' order.
     pub const CHOICES: [WidgetChoice; 6] = [
         WidgetChoice::new("work", "The tracker item, its plan, and its pull requests", true),
-        WidgetChoice::new("app_runs", "The project's apps the session runs", false),
+        WidgetChoice::new("apps", "The project's apps the session runs", false),
         WidgetChoice::new("diff", "What the checkout changes against its base", true),
         WidgetChoice::new("context", "How full the context window is", true),
         WidgetChoice::new("limits", "The account's 5-hour and weekly limits", false),
@@ -409,7 +409,7 @@ impl SessionWidget {
     pub fn name(self) -> &'static str {
         match self {
             SessionWidget::Work { .. } => "work",
-            SessionWidget::AppRuns => "app_runs",
+            SessionWidget::Apps => "apps",
             SessionWidget::Diff { .. } => "diff",
             SessionWidget::Context { .. } => "context",
             SessionWidget::Limits => "limits",
@@ -443,7 +443,7 @@ impl schemars::JsonSchema for SessionWidgets {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "array",
-            "description": "The session's widgets in display order, each at most once: `work` (the item, its plan, pull requests, and branch), `app_runs` (the project's apps the session runs), `diff` (what the checkout changes against its base), `context` (the context window and the session's totals), `limits` (the account's 5-hour and weekly limits), `environment` (sandbox or host, clients, fnox). Each is its name, or `{ name, extended = true }` to start it extended (every widget but `limits` and `app_runs`).",
+            "description": "The session's widgets in display order, each at most once: `work` (the item, its plan, pull requests, and branch), `apps` (the project's apps the session runs), `diff` (what the checkout changes against its base), `context` (the context window and the session's totals), `limits` (the account's 5-hour and weekly limits), `environment` (sandbox or host, clients, fnox). Each is its name, or `{ name, extended = true }` to start it extended (every widget but `limits` and `apps`).",
             "items": {
                 "oneOf": [
                     { "type": "string", "enum": SessionWidget::NAMES },
@@ -465,7 +465,7 @@ impl schemars::JsonSchema for SessionWidgets {
                         "additionalProperties": false,
                         "required": ["name"],
                         "properties": {
-                            "name": { "type": "string", "enum": ["limits", "app_runs"], "description": "The widget." }
+                            "name": { "type": "string", "enum": ["limits", "apps"], "description": "The widget." }
                         }
                     }
                 ]
@@ -496,7 +496,7 @@ enum WidgetTable {
         #[serde(default)]
         extended: bool,
     },
-    AppRuns {},
+    Apps {},
     Diff {
         #[serde(default)]
         extended: bool,
@@ -516,7 +516,7 @@ impl From<WidgetTable> for SessionWidget {
     fn from(table: WidgetTable) -> Self {
         match table {
             WidgetTable::Work { extended } => SessionWidget::Work { extended },
-            WidgetTable::AppRuns {} => SessionWidget::AppRuns,
+            WidgetTable::Apps {} => SessionWidget::Apps,
             WidgetTable::Diff { extended } => SessionWidget::Diff { extended },
             WidgetTable::Context { extended } => SessionWidget::Context { extended },
             WidgetTable::Limits {} => SessionWidget::Limits,
@@ -566,7 +566,7 @@ impl Serialize for SessionWidget {
                 map.end()
             }
             SessionWidget::Work { extended: false }
-            | SessionWidget::AppRuns
+            | SessionWidget::Apps
             | SessionWidget::Diff { extended: false }
             | SessionWidget::Context { extended: false }
             | SessionWidget::Limits

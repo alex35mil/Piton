@@ -68,7 +68,7 @@ pub struct Builder {
 impl Builder {
     pub fn new(checkout: &Path, name: &str, app: XcodeApp) -> std::io::Result<Self> {
         let checkout = std::fs::canonicalize(checkout)?;
-        let runs = checkout.join(".build/piton-app-runs");
+        let runs = checkout.join(".build/piton-apps");
         let folder = runs.join(name);
         std::fs::create_dir_all(&folder)?;
         // Whatever the project ignores.

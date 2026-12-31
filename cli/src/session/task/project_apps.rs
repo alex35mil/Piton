@@ -1,16 +1,16 @@
-//! The session's part in its app runs (`crate::app_runs`): where a run's commands run, which only the session knows, what
-//! its sandbox blocked for one, and the runs its widgets show.
+//! The session's part in its project apps (`crate::project_apps`): where a run's commands run, which only the session
+//! knows, what its sandbox blocked for one, and the runs its widgets show.
 
 use super::*;
-use crate::app_runs::{Logs, Place, ShownAppRun};
+use crate::project_apps::{Logs, Place, ShownProjectApp};
 
 impl SessionTask {
     /// Where a new run's commands run: this session's own sandbox, or the host, which the user allowed or the session
     /// runs on. What the sandbox blocks for it goes to `logs`.
-    pub(super) fn app_run_place(&mut self, host: bool, logs: Arc<Logs>) -> Place {
-        let tag = self.calls.next_app_run_tag();
+    pub(super) fn project_app_place(&mut self, host: bool, logs: Arc<Logs>) -> Place {
+        let tag = self.calls.next_project_app_tag();
         let mut runtime = match &self.commands {
-            Some(commands) => commands.app_run_runtime(host, &tag),
+            Some(commands) => commands.project_app_runtime(host, &tag),
             // A session on the host has no sandbox to run it in.
             None => crate::agent::Runtime::Host {
                 by: crate::agent::Why::Session,
@@ -25,7 +25,7 @@ impl SessionTask {
                 _,
             ) => super::super::Holds::default(),
         };
-        self.app_run_logs.insert(tag, logs);
+        self.project_app_logs.insert(tag, logs);
         Place {
             runtime,
             shell: self.shell.clone(),
@@ -35,14 +35,14 @@ impl SessionTask {
     }
 
     /// Says `text` in the output of the run whose sandbox is tagged `tag`.
-    pub(super) fn note_app_run(&self, tag: &str, text: &str) {
-        if let Some(logs) = self.app_run_logs.get(tag) {
+    pub(super) fn note_project_app(&self, tag: &str, text: &str) {
+        if let Some(logs) = self.project_app_logs.get(tag) {
             logs.note(text);
         }
     }
 
-    pub(super) fn app_runs_changed(&mut self, runs: Vec<ShownAppRun>) {
-        self.context.app_runs = runs;
+    pub(super) fn project_apps_changed(&mut self, runs: Vec<ShownProjectApp>) {
+        self.context.project_apps = runs;
         self.publish_context();
     }
 }

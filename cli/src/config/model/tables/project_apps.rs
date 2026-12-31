@@ -1,6 +1,6 @@
-//! `[app_runs.<name>]`: a project's apps, each by how it's prepared, seeded, started, reloaded, reset, and stopped
-//! (`crate::app_runs`). Files merge per key; a definition is checked whole once every file is merged
-//! ([`AppRunsTable::definitions`]), since one file may hold only a part of it.
+//! `[apps.<name>]`: a project's apps, each by how it's prepared, seeded, started, reloaded, reset, and stopped
+//! (`crate::project_apps`). Files merge per key; a definition is checked whole once every file is merged
+//! ([`ProjectAppsTable::definitions`]), since one file may hold only a part of it.
 //!
 //! A committed definition grants nothing: it runs in the sandbox the session already has, and `needs_host` only makes
 //! a start ask the user. No key allows the host.
@@ -21,23 +21,23 @@ use crate::{
     xcode_app::XcodeApp,
 };
 
-/// The project's app runs by name.
+/// The project's apps by name, each for agents to run from their own checkout.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(transparent)]
-pub struct AppRunsTable(BTreeMap<String, AppRunTable>);
+pub struct ProjectAppsTable(BTreeMap<String, ProjectAppTable>);
 
 /// How one of the project's apps runs. Every command runs in the checkout's top folder with `PITON_SEED` (the seed's
-/// path, when a start gave one), `PITON_APP_RUN` (a name unique to the run, for a database of its own), and `ports`.
+/// path, when a start gave one), `PITON_APP` (a name unique to each run, for a database of its own), and `ports`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AppRunTable {
+pub struct ProjectAppTable {
     /// Run once before the first seed: installing dependencies, building.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepare: Option<String>,
     /// Puts the app's data in the state `PITON_SEED` describes, before every start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<String>,
-    /// Starts the app. Required, unless the run has `xcode`.
+    /// Starts the app. Required, unless the app has `xcode`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
     /// How Piton tells that the app is ready: `url` (its `url` answers), `exit` (`start` finished, and what it launched
@@ -59,19 +59,19 @@ pub struct AppRunTable {
     /// Piton then ends every process the run started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<String>,
-    /// Environment variables that each get a free port, so runs of several workers don't collide.
+    /// Environment variables that each get a free port, so several workers can run the app at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Vec<String>>,
     /// The app's address on this Mac, `http` or `https`; it may name a variable of `ports` (`http://localhost:$PORT`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// A Mac app's bundle in the checkout, which Open opens while the run is on the host.
+    /// A Mac app's bundle in the checkout, which Open opens while the app runs on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
     /// Whether it works only on the host, outside the sandbox. A start then asks you, unless you always allowed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_host: Option<bool>,
-    /// Where only one can run at a time: `checkout` (the default) or `mac` (this project's run once per Mac).
+    /// Where only one can run at a time: `checkout` (the default) or `mac` (once per Mac for the whole project).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub once_per: Option<OncePer>,
     /// How long each step may take, the app getting ready included. Default: `"10m"`.
@@ -109,7 +109,7 @@ pub enum Ready {
     Output(String),
 }
 
-crate::config::model::schema::described!(Ready, "AppRunReady", {
+crate::config::model::schema::described!(Ready, "ProjectAppReady", {
     "description": "How Piton tells that the app is ready: `url`, `exit`, or `{ output = \"text\" }`.",
     "oneOf": [
         { "type": "string", "enum": ["url", "exit"] },
@@ -144,7 +144,7 @@ const NAME_MAX: usize = 40;
 /// A run's definition, merged and checked: what the user is shown and allows, and what the daemon runs. Two
 /// definitions are the same only when every part is.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct AppRunDefinition {
+pub struct ProjectAppDefinition {
     pub prepare: Option<String>,
     pub seed: Option<String>,
     pub launch: Launch,
@@ -182,7 +182,7 @@ impl std::fmt::Display for Launch {
     }
 }
 
-impl AppRunDefinition {
+impl ProjectAppDefinition {
     /// Its address, with its variables replaced by `ports`.
     pub fn address(&self, ports: &BTreeMap<String, u16>) -> Option<String> {
         let url = match &self.launch {
@@ -212,9 +212,9 @@ impl AppRunDefinition {
     }
 }
 
-impl AppRunsTable {
+impl ProjectAppsTable {
     /// Every run whole, by name, or the first problem.
-    pub fn definitions(&self) -> Result<BTreeMap<String, AppRunDefinition>, Issue> {
+    pub fn definitions(&self) -> Result<BTreeMap<String, ProjectAppDefinition>, Issue> {
         self.0
             .iter()
             .map(|(name, table)| Ok((name.clone(), table.definition(name)?)))
@@ -223,21 +223,21 @@ impl AppRunsTable {
 }
 
 fn key(name: &str, field: &str) -> Key {
-    Key::of(&["app_runs", name, field])
+    Key::of(&["apps", name, field])
 }
 
 fn xcode_key(name: &str, field: &str) -> Key {
-    Key::of(&["app_runs", name, "xcode", field])
+    Key::of(&["apps", name, "xcode", field])
 }
 
-impl AppRunTable {
-    fn definition(&self, name: &str) -> Result<AppRunDefinition, Issue> {
+impl ProjectAppTable {
+    fn definition(&self, name: &str) -> Result<ProjectAppDefinition, Issue> {
         let ports = self.ports.clone().unwrap_or_default();
         let (launch, needs_host) = match &self.xcode {
             Some(xcode) => (Launch::Xcode(self.xcode_app(name, xcode)?), true),
             None => (self.command(name, &ports)?, self.needs_host.unwrap_or(false)),
         };
-        Ok(AppRunDefinition {
+        Ok(ProjectAppDefinition {
             prepare: self.prepare.clone(),
             seed: self.seed.clone(),
             launch,
@@ -296,12 +296,12 @@ impl AppRunTable {
         });
         match &ready {
             Ready::Url if self.url.is_none() => {
-                return Err(Issue::new(key(name, "ready"), "`url` needs the run's `url`"));
+                return Err(Issue::new(key(name, "ready"), "`url` needs the app's `url`"));
             }
             Ready::Exit if self.stop.is_none() => {
                 return Err(Issue::new(
                     key(name, "stop"),
-                    "missing: a run that's ready once `start` finishes needs a command that stops what it launched \
+                    "missing: an app that's ready once `start` finishes needs a command that stops what it launched \
                      (for an app `start` keeps running, set `url` or `ready = { output = \"…\" }`)",
                 ));
             }
@@ -399,7 +399,7 @@ fn expand(text: &str, value: impl Fn(&str) -> Option<u16>) -> Result<String, Str
                 after.split_at(end)
             }
         };
-        let port = value(name).ok_or_else(|| format!("`${name}` isn't one of the run's `ports`"))?;
+        let port = value(name).ok_or_else(|| format!("`${name}` isn't one of the app's `ports`"))?;
         out.push_str(&port.to_string());
         rest = next;
     }
@@ -429,7 +429,7 @@ fn check_url(url: &str, ports: &[String]) -> Result<(), String> {
     }
 }
 
-impl TableValue for AppRunsTable {
+impl TableValue for ProjectAppsTable {
     fn check(&self) -> Result<(), Issue> {
         for (name, table) in &self.0 {
             let valid = !name.is_empty()
@@ -439,8 +439,8 @@ impl TableValue for AppRunsTable {
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
             if !valid {
                 return Err(Issue::new(
-                    Key::of(&["app_runs", name]),
-                    format!("a run's name is letters, digits, `-`, and `_`, at most {NAME_MAX}"),
+                    Key::of(&["apps", name]),
+                    format!("an app's name is letters, digits, `-`, and `_`, at most {NAME_MAX}"),
                 ));
             }
             table.check(name)?;
@@ -449,7 +449,7 @@ impl TableValue for AppRunsTable {
     }
 }
 
-impl Merge for AppRunsTable {
+impl Merge for ProjectAppsTable {
     fn merge(&mut self, n: Self) {
         for (name, table) in n.0 {
             let base = self.0.entry(name).or_default();
@@ -481,18 +481,18 @@ impl Merge for AppRunsTable {
 pub(crate) mod tests {
     use super::*;
 
-    fn parse(text: &str) -> AppRunsTable {
+    fn parse(text: &str) -> ProjectAppsTable {
         toml::from_str(text).unwrap()
     }
 
     /// The run `web` that `text` defines.
-    pub(crate) fn definition(text: &str) -> Result<AppRunDefinition, Issue> {
+    pub(crate) fn definition(text: &str) -> Result<ProjectAppDefinition, Issue> {
         let table = parse(text);
         table.check()?;
         Ok(table.definitions()?.remove("web").unwrap())
     }
 
-    fn ready(definition: &AppRunDefinition) -> Ready {
+    fn ready(definition: &ProjectAppDefinition) -> Ready {
         match &definition.launch {
             Launch::Command { ready, .. } => ready.clone(),
             Launch::Xcode(_) => panic!("it has no command"),
@@ -507,7 +507,7 @@ pub(crate) mod tests {
         let mut table = parse(WEB);
         table.merge(parse("[web]\ntimeout = '20m'\n[other]\nseed = 'x'\n"));
         let issue = table.definitions().unwrap_err();
-        assert_eq!(issue.key.to_string(), "app_runs.other.start");
+        assert_eq!(issue.key.to_string(), "apps.other.start");
         table.merge(parse("[other]\nstart = 'run'\nstop = 'halt'\n"));
         let definitions = table.definitions().unwrap();
         assert_eq!(ready(&definitions["web"]), Ready::Url, "its url tells when it's ready");
@@ -545,23 +545,23 @@ pub(crate) mod tests {
             "http://localhost:$OTHER",
             "localhost:3000",
         ] {
-            assert_eq!(with(bad).unwrap_err().key.to_string(), "app_runs.web.url", "{bad}");
+            assert_eq!(with(bad).unwrap_err().key.to_string(), "apps.web.url", "{bad}");
         }
     }
 
     #[test]
     fn what_cant_work_is_refused_where_it_is() {
         for (text, at) in [
-            ("[web]\nstart = 'x'\n", "app_runs.web.stop"),
-            ("[web]\nstart = 'x'\nstop = 'y'\nready = 'url'\n", "app_runs.web.ready"),
-            ("[web]\nstart = ' '\n", "app_runs.web.start"),
-            ("[web]\nstart = 'x'\nready = { output = '' }\n", "app_runs.web.ready"),
-            ("[web]\nports = ['1A']\n", "app_runs.web.ports[0]"),
-            ("[web]\nports = ['A', 'A']\n", "app_runs.web.ports[1]"),
-            ("[web]\nports = ['PITON_SEED']\n", "app_runs.web.ports[0]"),
-            ("[web]\napp = '../X.app'\n", "app_runs.web.app"),
-            ("[web]\napp = 'build/x'\n", "app_runs.web.app"),
-            ("['a b']\nstart = 'x'\n", "app_runs.\"a b\""),
+            ("[web]\nstart = 'x'\n", "apps.web.stop"),
+            ("[web]\nstart = 'x'\nstop = 'y'\nready = 'url'\n", "apps.web.ready"),
+            ("[web]\nstart = ' '\n", "apps.web.start"),
+            ("[web]\nstart = 'x'\nready = { output = '' }\n", "apps.web.ready"),
+            ("[web]\nports = ['1A']\n", "apps.web.ports[0]"),
+            ("[web]\nports = ['A', 'A']\n", "apps.web.ports[1]"),
+            ("[web]\nports = ['PITON_SEED']\n", "apps.web.ports[0]"),
+            ("[web]\napp = '../X.app'\n", "apps.web.app"),
+            ("[web]\napp = 'build/x'\n", "apps.web.app"),
+            ("['a b']\nstart = 'x'\n", "apps.\"a b\""),
         ] {
             assert_eq!(definition(text).unwrap_err().key.to_string(), at, "{text}");
         }
@@ -592,29 +592,29 @@ pub(crate) mod tests {
     #[test]
     fn a_mac_app_has_no_commands_of_its_own() {
         for (more, at) in [
-            ("start = 'x'\n", "app_runs.web.start"),
-            ("ready = 'exit'\n", "app_runs.web.ready"),
-            ("reload = 'x'\n", "app_runs.web.reload"),
-            ("url = 'http://localhost'\n", "app_runs.web.url"),
-            ("app = 'X.app'\n", "app_runs.web.app"),
-            ("needs_host = false\n", "app_runs.web.needs_host"),
+            ("start = 'x'\n", "apps.web.start"),
+            ("ready = 'exit'\n", "apps.web.ready"),
+            ("reload = 'x'\n", "apps.web.reload"),
+            ("url = 'http://localhost'\n", "apps.web.url"),
+            ("app = 'X.app'\n", "apps.web.app"),
+            ("needs_host = false\n", "apps.web.needs_host"),
         ] {
             assert_eq!(definition(&format!("{XCODE}{more}")).unwrap_err().key.to_string(), at);
         }
         for (xcode, at) in [
-            ("{ scheme = 'Desk' }", "app_runs.web.xcode.project"),
-            ("{ project = 'Desk.xcodeproj' }", "app_runs.web.xcode.scheme"),
+            ("{ scheme = 'Desk' }", "apps.web.xcode.project"),
+            ("{ project = 'Desk.xcodeproj' }", "apps.web.xcode.scheme"),
             (
                 "{ project = '../Desk.xcodeproj', scheme = 'Desk' }",
-                "app_runs.web.xcode.project",
+                "apps.web.xcode.project",
             ),
             (
                 "{ project = 'Package.swift', scheme = 'Desk' }",
-                "app_runs.web.xcode.project",
+                "apps.web.xcode.project",
             ),
             (
                 "{ project = 'Desk.xcodeproj', scheme = 'Desk', arguments = ['-quiet'] }",
-                "app_runs.web.xcode.arguments[0]",
+                "apps.web.xcode.arguments[0]",
             ),
         ] {
             let issue = definition(&format!("[web]\nxcode = {xcode}\n")).unwrap_err();
@@ -626,6 +626,6 @@ pub(crate) mod tests {
     #[test]
     fn a_definition_grants_nothing() {
         assert!(TableValue::grants(&parse("[web]\nstart = 'x'\nneeds_host = true\n")).is_empty());
-        assert!(toml::from_str::<AppRunsTable>("[web]\nruntime = 'host'\n").is_err());
+        assert!(toml::from_str::<ProjectAppsTable>("[web]\nruntime = 'host'\n").is_err());
     }
 }

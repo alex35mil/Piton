@@ -481,7 +481,7 @@ private let decoder = JSONDecoder()
         return
     }
     #expect(widgets.map(\.name) == SessionWidget.allCases.map(\.rawValue), "every widget the app draws")
-    #expect(widgets.filter { !$0.extends }.map(\.name) == ["app_runs", "limits"])
+    #expect(widgets.filter { !$0.extends }.map(\.name) == ["apps", "limits"])
     // Unset, a client setting is its default with no section. The apps' own defaults, for before a host answers, are
     // the same.
     let width = try #require(state.setting(.client, LayoutPreferences.columnMaxWidthKey))

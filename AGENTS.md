@@ -65,7 +65,7 @@ Each area's code structure (where a new module, file, or type goes, and how it's
   `apps/packages/PitonScreens/Sources/Screens/`. The PR says what was looked at, and what a picture can't show (iOS's own
   code, blurs) and so wasn't (`docs/development.md`, "Seeing and driving the UI").
 - For what a render on the Mac can't show (touch, the on-screen keyboard, iOS text selection, UIKit rows, sheets), and only for
-  that, use an iOS Simulator through `open_ios_app` and the other app tools, never `simctl` scripts or a throwaway app of your
+  that, use an iOS Simulator through `open_ios_app` and the screen tools, never `simctl` scripts or a throwaway app of your
   own: `mise run apps:screens` builds the prepared screens as an iOS app, and `mise run apps:build` Piton's own
   (`docs/development.md`, "In an iOS Simulator").
 - `apps:bench` (`piton-bench`) takes over the user's screen while it runs: its window stays in front and receives the
@@ -78,7 +78,7 @@ Each area's code structure (where a new module, file, or type goes, and how it's
 - To run or show a branch's app, use the dev instance, never `cli:install` or `apps:mac`: it runs the checkout's daemon
   and Piton Dev beside the installed Piton and ends no session of it. Asked to run it, do it all: write a seed for the
   change in the worker's `.piton/.local/`, check it with `cli/target/debug/piton dev check <seed>`, then call
-  `start_app_run` with `dev` and the seed (without that tool, ask for one host run of `mise run dev --seed <seed>`), and ask
+  `start_app` with `dev` and the seed (without that tool, ask for one host run of `mise run dev --seed <seed>`), and ask
   for a host run of `dev:iphone` or `dev:ipad` when a change to the app should be seen there. The user approves the run and
   types no commands (`docs/development.md`, "Testing a branch beside your Piton").
 - `apps/Piton.xcodeproj` and `apps/*/*Info.plist` are generated from `apps/project.yml` by XcodeGen. Never edit or

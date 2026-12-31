@@ -1,7 +1,6 @@
 //! The task that runs one pi: it owns pi's stdin and stdout and drives the session's models (questions, commands,
 //! the network gate, lifts, the view). Its handlers are split by job, one child module each.
 
-mod app_runs;
 mod asking;
 mod attention;
 mod bash_runs;
@@ -10,6 +9,7 @@ mod clients;
 mod context;
 mod handover;
 mod pi_io;
+mod project_apps;
 mod protected_writes;
 mod sandbox_events;
 mod saves;
@@ -206,7 +206,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         source: spec.source,
         shell,
         env: spec.env,
-        app_run_logs: HashMap::new(),
+        project_app_logs: HashMap::new(),
         commands,
         calls: commands::Calls::new(&session_tag),
         process: commands::ProcessBlocks::default(),
@@ -344,11 +344,11 @@ struct SessionTask {
     approved: std::collections::HashSet<String>,
     /// The project's source checkout: where "this project" saves.
     source: PathBuf,
-    /// pi's shell and the launch environment, which the session's app runs get too.
+    /// pi's shell and the launch environment, which the session's project apps get too.
     shell: crate::agent::PiShell,
     env: launch::Env,
-    /// Each app run's output, by its sandbox's tag: where what the sandbox blocked for it is said.
-    app_run_logs: HashMap<String, Arc<crate::app_runs::Logs>>,
+    /// Each project app's output, by its sandbox's tag: where what the sandbox blocked for it is said.
+    project_app_logs: HashMap<String, Arc<crate::project_apps::Logs>>,
     /// What approved commands run with: sandboxed sessions only.
     commands: Option<commands::Commands>,
     /// The bash calls pi is running, and whose sandbox each tag is.
@@ -561,7 +561,7 @@ impl SessionTask {
         let keep = self.stderr_tail.len().saturating_sub(STDERR_TAIL);
         self.stderr_tail.drain(..keep);
         let key = lock(&self.shared).key;
-        // Before anyone hears the session ended: a worker deleted right after has nothing running in it. The app runs
+        // Before anyone hears the session ended: a worker deleted right after has nothing running in it. The project apps
         // first, by their own `stop`.
         let ending = (self.hooks.ending)(key);
         self.stop_waiters.extend(while_ending(ending, &mut rx).await);
@@ -763,15 +763,15 @@ impl SessionTask {
             SessionCmd::WorkerQuestion { asked } => self.worker_question(asked),
             SessionCmd::StartQuestion { asked } => self.enqueue(Ask::SessionStart(asked)),
             SessionCmd::SourceUpdateQuestion { asked } => self.enqueue(Ask::SourceUpdate(asked)),
-            SessionCmd::AppRunQuestion { asked } => self.enqueue(Ask::AppRun(asked)),
-            SessionCmd::AppRunPlace { host, logs, reply } => {
-                let _ = reply.send(self.app_run_place(host, logs));
+            SessionCmd::ProjectAppQuestion { asked } => self.enqueue(Ask::ProjectApp(asked)),
+            SessionCmd::ProjectAppPlace { host, logs, reply } => {
+                let _ = reply.send(self.project_app_place(host, logs));
             }
             SessionCmd::BrowserPlace { browser, folder, reply } => {
                 let _ = reply.send(self.browser_place(&browser, &folder));
             }
             SessionCmd::BrowserEnded { tag } => self.browser_ended(&tag),
-            SessionCmd::AppRuns(runs) => self.app_runs_changed(runs),
+            SessionCmd::ProjectApps(runs) => self.project_apps_changed(runs),
             SessionCmd::Notice(text) => self.show_notice(text),
             SessionCmd::Approve { request, reply } => self.approval(request, reply),
             SessionCmd::Save { request, reply } => self.save(request, reply),
@@ -934,7 +934,7 @@ fn command_type(command: &Map<String, Value>) -> String {
 
 /// Waits for `ending`, what the daemon ends with the session, and answers what's asked of the session meanwhile: a stop
 /// waits for the end like the others (returned), and nothing else happens any more. Left unread, a request `ending` itself
-/// waits on, such as a starting app run's, would hold both up for good.
+/// waits on, such as a starting project app's, would hold both up for good.
 async fn while_ending(
     ending: impl Future<Output = ()>,
     rx: &mut mpsc::UnboundedReceiver<SessionCmd>,
@@ -959,7 +959,7 @@ async fn while_ending(
 mod tests {
     use super::*;
 
-    /// An app run that starts as its session ends asks where to run: it hears the session ended, so the end that waits for
+    /// A project app that starts as its session ends asks where to run: it hears the session ended, so the end that waits for
     /// that run goes on. A stop asked meanwhile isn't answered before the end.
     #[tokio::test]
     async fn a_session_that_ends_answers_what_is_still_asked() {
@@ -967,7 +967,7 @@ mod tests {
         let (reply, place) = oneshot::channel();
         let logs = Arc::default();
         assert!(
-            tx.send(SessionCmd::AppRunPlace {
+            tx.send(SessionCmd::ProjectAppPlace {
                 host: false,
                 logs,
                 reply

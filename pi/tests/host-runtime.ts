@@ -110,7 +110,7 @@ export function factsLine(runtime: "host" | "sandbox", workspace: string) {
     return {
         type: "facts",
         runtime,
-        grants: { kind: "all" },
+        grants: { repository: { kind: "all" }, others: { kind: "checked", owners: {} }, fnox: { kind: "own" } },
         protected: { source: real, checkout: real, areas: [], global: TEST_CONFIG_HOME, excluded: [] },
         global: TEST_CONFIG_HOME,
         workspace: { path: real, checkout: real, relation: { kind: "source" } },

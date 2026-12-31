@@ -60,7 +60,7 @@ enum SessionMenu {
                     .identity,
                     [rename] + floating(.session(key), actions) + unread(session, actions) + flag(session, actions))
                 + group(.lifecycle, run(session, actions, stop: stop) + delete(session, actions))
-                + appRuns(session, actions) + worker(session, actions)
+                + projectApps(session, actions) + worker(session, actions)
         case .chat(let id):
             guard let chat = actions.store.chat(id) else { return [] }
             let own = memory(chat, actions) + floating(.chat(id), actions)
@@ -77,7 +77,7 @@ enum SessionMenu {
                     + mockups(session, actions))
                 + group(.identity, own + unread(session, actions) + flag(session, actions))
                 + group(.lifecycle, clear(chat, actions) + run(session, actions, stop: stop))
-                + appRuns(session, actions) + worker(session, actions)
+                + projectApps(session, actions) + worker(session, actions)
         case .past(let past):
             return group(.views, find(past.session, actions)) + group(.lifecycle, resume(past, actions))
         }
@@ -236,14 +236,14 @@ enum SessionMenu {
         }
     }
 
-    /// What can be done to each of the session's app runs now. They come with the session's context, so a session no window
-    /// here watches has none.
-    private static func appRuns(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
-        (actions.store.contexts[session.key]?.appRuns ?? []).flatMap { run in
+    /// What can be done to each of the session's project apps now. They come with the session's context, so a session no
+    /// window here watches has none.
+    private static func projectApps(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
+        (actions.store.contexts[session.key]?.projectApps ?? []).flatMap { run in
             run.actions(from: actions.store.endpoint).map { action in
                 MenuEntry(
-                    id: "app-run-\(run.name)-\(action.rawValue)", title: action.title(of: run),
-                    systemImage: action.symbol, section: .titled(SessionWidget.appRuns.title)
+                    id: "project-app-\(run.name)-\(action.rawValue)", title: action.title(of: run),
+                    systemImage: action.symbol, section: .titled(SessionWidget.apps.title)
                 ) { actions.act(action, on: run, of: session.key) }
             }
         }
