@@ -38,7 +38,7 @@ impl Daemon {
     /// is refused when it's no longer that source.
     pub(super) fn chosen_source(&self, path: &Path, caller: Caller) -> Result<CheckoutPlace, RouteError> {
         let place = match caller {
-            Caller::Cli => CheckoutPlace::at(path)?,
+            Caller::Cli => CheckoutPlace::at(path)?.of_its_project()?,
             Caller::Apps => match lock(&self.state).source_known(path)? {
                 true => CheckoutPlace::kept_source(path)?,
                 false => CheckoutPlace::kept_source(CheckoutPlace::at(path)?.checkout())?,
@@ -97,9 +97,13 @@ impl Daemon {
     /// and its settings are read from. A project that was moved, with a link left in its place or above it, is followed when
     /// it's the same repository.
     pub(super) fn record_place(&self, record: &Record) -> Result<CheckoutPlace, PlaceRefusal> {
-        kept_place(record, &record.project).or_else(|refusal| match self.moved_source(&record.project) {
-            Some(moved) => kept_place(record, moved.source()),
-            None => Err(refusal),
+        kept_place(record, &record.project).or_else(|refusal| {
+            // Only to the very folder the record's path leads to now. Whatever else is found, or isn't, the first refusal
+            // stands: a worker that stayed behind when its source was moved isn't gone.
+            let moved = self.moved_source(&record.project);
+            let place = moved.and_then(|moved| kept_place(record, moved.source()).ok());
+            let folder = record.workspace().unwrap_or_else(|| record.project.clone());
+            place.filter(|place| place.is_at(&folder)).ok_or(refusal)
         })
     }
 

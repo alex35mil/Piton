@@ -1211,7 +1211,9 @@ impl Daemon {
         decision: crate::state::Decision,
         shown: &crate::config::Grants,
     ) -> Result<crate::trust::TrustState, TrustError> {
-        let place = CheckoutPlace::containing(workspace).map_err(|e| TrustError::Workspace(e.to_string()))?;
+        let place = CheckoutPlace::containing(workspace)
+            .and_then(CheckoutPlace::of_its_project)
+            .map_err(|e| TrustError::Workspace(e.to_string()))?;
         let inputs = crate::config::trust_inputs(&place.workspace(), &self.config().paths)
             .map_err(|e| TrustError::Workspace(e.to_string()))?;
         crate::trust::record(&lock(&self.state), &inputs, decision, shown).map_err(TrustError::Decide)
@@ -1219,7 +1221,9 @@ impl Daemon {
 
     /// Forgets the decision for the repository of `workspace`.
     pub fn reset_trust(&self, workspace: &Path) -> Result<crate::trust::TrustState, TrustError> {
-        let place = CheckoutPlace::containing(workspace).map_err(|e| TrustError::Workspace(e.to_string()))?;
+        let place = CheckoutPlace::containing(workspace)
+            .and_then(CheckoutPlace::of_its_project)
+            .map_err(|e| TrustError::Workspace(e.to_string()))?;
         let inputs = crate::config::trust_inputs(&place.workspace(), &self.config().paths)
             .map_err(|e| TrustError::Workspace(e.to_string()))?;
         let state = lock(&self.state);

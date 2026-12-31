@@ -2035,15 +2035,26 @@ impl Daemon {
             (Some(_), Err(PlaceRefusal::Gone { .. })) | (None, _) => return Ok(Done::CheckoutGone),
             (Some(_), Err(refusal)) => return Err(LaunchError::from(refusal).into()),
         };
-        // pi works in the folder its file names, wherever it's started. One it hasn't written yet names none.
-        if let Some(folder) = run.file().and_then(|file| crate::pi::sessions::working_folder(file))
-            && !place.is_at(&folder)
-        {
-            return Err(StepError::launch(format!(
-                "this conversation's file belongs to {}, not to {}",
-                folder.display(),
-                place.checkout().display()
-            )));
+        // pi works in the folder its file names, wherever it's started.
+        if let Some(file) = run.file() {
+            use crate::pi::sessions::{NamedFolder, named_folder};
+            match named_folder(file) {
+                NamedFolder::Folder(folder) if place.is_at(&folder) => {}
+                NamedFolder::Unwritten | NamedFolder::Unnamed => {}
+                NamedFolder::Folder(folder) => {
+                    return Err(StepError::launch(format!(
+                        "this conversation's file belongs to {}, not to {}",
+                        folder.display(),
+                        place.checkout().display()
+                    )));
+                }
+                NamedFolder::Unreadable => {
+                    return Err(StepError::launch(format!(
+                        "can't read which folder this conversation belongs to: {}",
+                        file.display()
+                    )));
+                }
+            }
         }
         self.mark_project(record, &place);
         let handle = self

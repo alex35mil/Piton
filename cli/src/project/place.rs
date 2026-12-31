@@ -108,6 +108,13 @@ impl CheckoutPlace {
         }
     }
 
+    /// This place, once its project's source is a source too: for reading its trust or settings. A worker is found without it,
+    /// so one whose project is gone or broken can still be named and deleted.
+    pub fn of_its_project(self) -> Result<CheckoutPlace> {
+        CheckoutPlace::kept_source(self.source())?;
+        Ok(self)
+    }
+
     /// The source checkout Piton kept as `source`, if that's still what is there.
     pub fn kept_source(source: &Path) -> Result<CheckoutPlace> {
         let real = canonical(source)?;

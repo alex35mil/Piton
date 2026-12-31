@@ -131,14 +131,19 @@ await runCases({
         const folder = join(ctx.dir, "agent/sessions", `--${mine.slice(1).replaceAll("/", "-")}--`);
         const file = join(folder, readdirSync(folder)[0]);
         const [header, ...rest] = readFileSync(file, "utf8").split("\n");
-        const name = (cwd) => writeFileSync(file, [JSON.stringify({ ...JSON.parse(header), cwd }), ...rest].join("\n"));
-        name(theirs);
-        await c.req("session.resume", { session: key });
-        const answered = async () => ["stopped", "failed", "live"].includes((await entry(c, key)).state);
-        await until(answered, "no answer");
-        assert.equal((await entry(c, key)).state, "failed");
-        assert.match((await entry(c, key)).message, /this conversation's file belongs to .*theirs, not to .*mine/);
-        name(mine);
+        // pi skips a blank or broken line before the header.
+        const name = (cwd, before) => writeFileSync(file, before + [JSON.stringify({ ...JSON.parse(header), cwd }), ...rest].join("\n"));
+        const asked = ["session.resume", "session.retry"];
+        for (const before of ["", "\n{broken\n"]) {
+            name(theirs, before);
+            await c.req(asked[before === "" ? 0 : 1], { session: key });
+            await until(async () => /this conversation's file belongs to .*theirs, not to .*mine/.test((await entry(c, key)).message ?? ""), "it isn't refused");
+            assert.equal((await entry(c, key)).state, "failed");
+        }
+        writeFileSync(file, "no header\n");
+        await c.req("session.retry", { session: key });
+        await until(async () => /can't read which folder/.test((await entry(c, key)).message ?? ""), "an unreadable one isn't refused");
+        name(mine, "\n");
         await c.req("session.retry", { session: key });
         await until(async () => (await entry(c, key)).state === "live", "its own file doesn't resume");
         c.close();
@@ -189,6 +194,54 @@ await runCases({
         await c.req("session.resume", { session: keys[1] });
         for (const key of keys) await until(async () => (await entry(c, key)).state === "live", "it doesn't resume");
         c.close();
+    },
+
+    // Only the source is moved: its workers stay, laid out for where it was.
+    async "moving a source away from its workers loses no unsent prompt"(ctx) {
+        await trust(ctx);
+        let c = viewClient(socket(ctx));
+        await create(ctx, "fix");
+        const choice = { model: "nowhere/none", reviewer: { kind: "follow" } };
+        const gates = { plan: false, submit: true, ship: true };
+        const target = { kind: "new_session", project: ctx.source, checkout: { kind: "worker", name: "fix" }, runtime: "host", choice, gates };
+        const { key } = (await c.req("session.create", { target, text: "keep me", title: "fix" })).session;
+        await until(async () => (await entry(c, key)).state === "failed", "it didn't fail");
+        const moved = join(ctx.dir, "elsewhere");
+        renameSync(ctx.source, moved);
+        symlinkSync(moved, ctx.source);
+        await c.reqRaw("session.retry", { session: key });
+        const kept = async (when) => {
+            await until(async () => replaced.test((await entry(c, key))?.message ?? "") || (await entry(c, key)) === undefined, `${when}: no answer`);
+            const found = await entry(c, key);
+            assert.equal(found?.state, "failed", when);
+            assert.ok(found.draft, `${when}: its prompt is kept`);
+        };
+        await kept("a retry");
+        c.close();
+        await ctx.restart();
+        c = viewClient(socket(ctx));
+        await kept("a restart");
+        c.close();
+    },
+
+    async "trust isn't read or given for a worker whose source can't be told"(ctx) {
+        await trust(ctx);
+        const worker = await create(ctx, "fix");
+        assert.equal((await cli(ctx, ["trust", "status", "--json"], worker.path)).json.source, ctx.source);
+        const config = join(ctx.source, ".git/config");
+        const before = readFileSync(config);
+        writeFileSync(config, "[[broken");
+        for (const args of [["status"], ["allow", "--grants", "[]"]]) {
+            const asked = await cli(ctx, ["trust", ...args, "--json"], worker.path);
+            assert.notEqual(asked.code, 0, asked.out);
+        }
+        writeFileSync(config, before);
+        assert.equal((await cli(ctx, ["trust", "status", "--json"], worker.path)).json.trust.state, "trusted");
+        // Its worker can still be deleted while the source is broken.
+        writeFileSync(config, "[[broken");
+        const deleted = await cli(ctx, ["worker", "delete", worker.path, "--force", "--json"]);
+        writeFileSync(config, before);
+        assert.equal(deleted.code, 0, deleted.out);
     },
 
     async "a session that was live isn't started again in another project's checkout, nor retried there"(ctx) {

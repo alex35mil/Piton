@@ -33,7 +33,9 @@ impl Daemon {
                 Err(e) => ControlResponse::Error { message: e.to_string() },
             },
             ControlRequest::TrustStatus { workspace } => {
-                let found = CheckoutPlace::containing(&workspace).map_err(|e| e.to_string());
+                let found = CheckoutPlace::containing(&workspace)
+                    .and_then(CheckoutPlace::of_its_project)
+                    .map_err(|e| e.to_string());
                 match found.and_then(|place| {
                     self.trust_state(&place.workspace())
                         .map(|trust| (place.source().to_path_buf(), trust))
@@ -116,7 +118,9 @@ impl Daemon {
         workspace: &std::path::Path,
         result: Result<crate::trust::TrustState, super::TrustError>,
     ) -> ControlResponse {
-        let source = CheckoutPlace::containing(workspace).map(|place| place.source().to_path_buf());
+        let source = CheckoutPlace::containing(workspace)
+            .and_then(CheckoutPlace::of_its_project)
+            .map(|place| place.source().to_path_buf());
         match (result, source) {
             (Ok(trust), Ok(source)) => ControlResponse::Trust { source, trust },
             (Err(super::TrustError::Decide(crate::trust::DecideError::Changed { checkout, state })), _) => {
