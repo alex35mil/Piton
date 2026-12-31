@@ -471,7 +471,7 @@ impl Daemon {
             true => SessionRuntime::Host,
             false => SessionRuntime::Sandbox,
         };
-        let checkout = kept_checkout(&spec.source, &spec.checkout)?;
+        let checkout = self.left_run_place(&spec.source, &spec.checkout)?;
         let launch = self.prepare_session(&checkout, runtime).await?;
         let (runtime, env) = match launch.prepared {
             launch::Prepared::Host { env, .. } => (Runtime::Host { by: Why::Approval }, env),

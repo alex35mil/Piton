@@ -67,8 +67,15 @@ impl Mark {
     }
 }
 
+/// The log of the checkout's own `HEAD`. In a linked worktree or a submodule `.git` is a file that names its Git folder,
+/// which has its own log.
 fn head_log(source: &Path) -> Option<String> {
-    let log = std::fs::read(source.join(".git/logs/HEAD")).ok()?;
+    let git = source.join(".git");
+    let folder = match git.is_dir() {
+        true => git,
+        false => source.join(std::fs::read_to_string(git).ok()?.strip_prefix("gitdir:")?.trim()),
+    };
+    let log = std::fs::read(folder.join("logs/HEAD")).ok()?;
     Some(String::from_utf8_lossy(&log).into_owned())
 }
 
@@ -453,6 +460,59 @@ pub mod tests {
             CheckoutPlace::kept_source(&app).is_err(),
             "only who asks for it follows"
         );
+    }
+
+    /// A linked worktree's `.git` is a file, and its `HEAD` has a log of its own.
+    #[test]
+    fn a_moved_worktree_is_told_from_its_repositorys_others() {
+        let disk = Disk::new();
+        let main = disk.repository("main");
+        Disk::git(
+            &main,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        );
+        for (folder, branch) in [("work", "one"), ("others", "two")] {
+            std::fs::create_dir(disk.root.join(folder)).unwrap();
+            let path = disk.root.join(folder).join("app");
+            Disk::git(&main, &["worktree", "add", "-q", "-b", branch, &path.to_string_lossy()]);
+            // Made in the same second, from the same commit: what's done in each tells them apart.
+            Disk::git(
+                &path,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    branch,
+                ],
+            );
+        }
+        let app = disk.root.join("work/app");
+        let mark = CheckoutPlace::kept_source(&app).unwrap().mark().unwrap();
+        std::fs::rename(disk.root.join("work"), disk.root.join("disk")).unwrap();
+        symlink(disk.root.join("others"), disk.root.join("work")).unwrap();
+        assert!(
+            CheckoutPlace::moved_source(&app, &mark).is_err(),
+            "another worktree of it"
+        );
+        std::fs::remove_file(disk.root.join("work")).unwrap();
+        symlink(disk.root.join("disk"), disk.root.join("work")).unwrap();
+        let moved = CheckoutPlace::moved_source(&app, &mark).unwrap();
+        assert_eq!(moved.checkout(), disk.root.join("disk/app"));
     }
 
     #[test]

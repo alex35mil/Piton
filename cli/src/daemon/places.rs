@@ -99,13 +99,32 @@ impl Daemon {
     /// and its settings are read from. A project that was moved, with a link left in its place or above it, is followed when
     /// it's the same repository.
     pub(super) fn record_place(&self, record: &Record) -> Result<CheckoutPlace, PlaceRefusal> {
-        kept_place(record, &record.project).or_else(|refusal| {
-            // Only to the very folder the record's path leads to now. Whatever else is found, or isn't, the first refusal
-            // stands: a worker that stayed behind when its source was moved isn't gone.
-            let moved = self.moved_source(&record.project);
-            let place = moved.and_then(|moved| kept_place(record, moved.source()).ok());
-            let folder = record.workspace().unwrap_or_else(|| record.project.clone());
-            place.filter(|place| place.is_at(&folder)).ok_or(refusal)
+        let folder = record.workspace().unwrap_or_else(|| record.project.clone());
+        self.followed(&record.project, &folder, |source| kept_place(record, source))
+    }
+
+    /// Where an app run a killed daemon left ran, followed as [`Daemon::record_place`] is.
+    pub(super) fn left_run_place(&self, source: &Path, checkout: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
+        let kept = crate::session::checkout_of(source, checkout);
+        self.followed(source, checkout, |source| match &kept {
+            Some(CheckoutOf::Source) => CheckoutPlace::kept_source(source),
+            Some(CheckoutOf::Worker { name }) => CheckoutPlace::kept_worker(source, name),
+            None => kept_checkout(source, checkout),
+        })
+    }
+
+    /// The place `find` gives in the kept `source`, or, once that was moved, in its new one: only the very folder that
+    /// `folder`, a path kept with it, leads to now. Whatever else is found, or isn't, the first refusal stands: a worker
+    /// that stayed behind when its source was moved isn't gone.
+    fn followed(
+        &self,
+        source: &Path,
+        folder: &Path,
+        find: impl Fn(&Path) -> Result<CheckoutPlace, PlaceRefusal>,
+    ) -> Result<CheckoutPlace, PlaceRefusal> {
+        find(source).or_else(|refusal| {
+            let moved = self.moved_source(source).and_then(|moved| find(moved.source()).ok());
+            moved.filter(|place| place.is_at(folder)).ok_or(refusal)
         })
     }
 
