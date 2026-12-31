@@ -735,7 +735,7 @@ fn begin(spec: &RunSpec<'_>, input: Stdio) -> Result<Started, String> {
         // No helper and no policy: the shell or program itself, with the environment the daemon chose for a host run.
         Runtime::Host { .. } => {
             let argv = spec.spawn.argv();
-            let mut command = Command::new(argv[0]);
+            let mut command = Command::from(processes::command(argv[0]));
             command.args(&argv[1..]).env_clear().envs(spec.env);
             command
         }
@@ -749,7 +749,7 @@ fn begin(spec: &RunSpec<'_>, input: Stdio) -> Result<Started, String> {
         .kill_on_drop(true);
     let mut child = processes::own_session(&mut command)
         .spawn()
-        .map_err(|e| format!("can't start {program}: {e}"))?;
+        .map_err(|e| format!("can't start {program}: {}", processes::open_files::explain(&e)))?;
     let root = child.id().map(|pid| pid as i32).ok_or("it has no pid")?;
     // The child's pid is its group's and its session's: the call's token is its processes' from now on.
     if let Some(call) = spec.call {
@@ -857,7 +857,7 @@ fn sandboxed(spec: &RunSpec<'_>, policy: &Policy) -> Result<Command, String> {
         .collect();
     let env =
         crate::launch::handoff::for_helper(spec.env, own).map_err(|e| format!("can't encode the environment: {e}"))?;
-    let mut command = Command::new(spec.helper);
+    let mut command = Command::from(processes::command(spec.helper));
     command
         .args(["sandbox-exec", "--"])
         .args(spec.spawn.argv())

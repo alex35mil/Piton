@@ -76,14 +76,17 @@ pub async fn watch(daemon: Arc<super::Daemon>) {
     loop {
         match stream(&daemon).await {
             Ok(()) => crate::log!("sandbox refusals: log stream ended; restarting"),
-            Err(e) => crate::log!("sandbox refusals: can't read the kernel's log: {e}"),
+            Err(e) => {
+                let why = crate::processes::open_files::explain(&e);
+                crate::log!("sandbox refusals: can't read the kernel's log: {why}");
+            }
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
 
 async fn stream(daemon: &super::Daemon) -> std::io::Result<()> {
-    let mut child = Command::new("/usr/bin/log")
+    let mut child = Command::from(crate::processes::command("/usr/bin/log"))
         .args(arguments())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

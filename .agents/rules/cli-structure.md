@@ -18,7 +18,8 @@ every new file.
   `state/merge_queue.rs` the table), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
   starts with, in `cli/seeds/`), `processes` (what a command or a pi started: its tree of processes, their memory, stopping
   them, and the ones that wouldn't end; `daemon/processes.rs` follows them and tells the user, `agent/processes.rs` is the
-  agent's stop, `state/processes.rs` the table), `app_runs` (a project's app running from one checkout: its state machine, the
+  agent's stop, `state/processes.rs` the table; `open_files.rs` is the daemon's own limit of open files, and `processes::command`,
+  which every program the daemon starts begins with: a test fails for another `Command::new`), `app_runs` (a project's app running from one checkout: its state machine, the
   task that drives it, its output, and who holds a place; the definition is `config/model/tables/app_runs.rs`,
   `daemon/app_runs.rs` the operations, `agent/app_runs.rs` the agent's requests and the question, `session/task/app_runs.rs`
   where a run's commands run, `state/app_runs.rs` the tables), `xcode_app` (an app built from its Xcode project and kept running

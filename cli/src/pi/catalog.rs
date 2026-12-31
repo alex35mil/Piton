@@ -78,7 +78,7 @@ pub struct Builtin {
 pub enum BuiltinError {
     #[error("pi's package folder wasn't found from {launcher}")]
     NoPackage { launcher: String },
-    #[error("can't run node: {0}")]
+    #[error("can't run node: {}", crate::processes::open_files::explain(.0))]
     Spawn(std::io::Error),
     #[error("reading pi's catalog failed: {0}")]
     Failed(String),
@@ -131,7 +131,7 @@ pub fn builtin_for(command: &str, env: &crate::launch::Env) -> Result<Builtin, B
 
 /// Runs `builtin.mjs` with `node` against pi's package folder.
 pub fn read_builtin(node: &Path, package: &Path, env: &crate::launch::Env) -> Result<Builtin, BuiltinError> {
-    let out = std::process::Command::new(node)
+    let out = crate::processes::command(node)
         .args(["--input-type=module", "-e", BUILTIN_SCRIPT, "--"])
         .arg(package)
         .env_clear()

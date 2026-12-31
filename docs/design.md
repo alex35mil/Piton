@@ -2999,6 +2999,20 @@ what only its delegate hears):
   connection drops, and enforces a maximum duration and a low-battery/thermal cutoff.
 - The helper needs the app bundle; the bare daemon gets only the assertion.
 
+### Open files
+
+macOS gives a program room for 256 open files, launchd and a terminal alike. A live session holds three in the daemon (pi's
+input, output, and errors), a sandboxed one a fourth (its `lifts` stream), and a running command three more, so about 50
+sessions, idle ones included, filled it: commands, Git, and starts failed in every session (#1204, measured with `lsof`).
+
+- **The daemon makes room for itself** as it starts (`processes/open_files.rs`): 10,240 files, or its hard limit when that's
+  lower. When it can't, it says so in its log and runs with what it has.
+- **What it starts gets back the limit the daemon was given.** Limits are inherited, and some programs behave differently with a
+  high one. So every program the daemon starts begins with `processes::command`, which sets it between fork and exec; a test
+  fails for a source file that starts one without it. It costs about 1 ms a start, since macOS's `posix_spawn` can't set a limit.
+  Node raises its own limit anyway, so what pi itself starts in a host session has a high one, as before.
+- **When files run out anyway,** the messages say that Piton has too many files open, and it works again once some are closed.
+
 ### Logging and agent access
 
 The Info level records essential events; opt-in Debug adds detailed traces and expires after an hour by default unless
@@ -3810,6 +3824,8 @@ file or placement rules involved.
     any commit a ref or the reflog leads to, in the project's repository or one around it; `.piton` is tracked itself or a repository; it links into a repository; or
     Git can't say. Then it's read as the committed file, and the project's grants name it. Names match without case and by
     inode. The history is searched at a launch or an open, only the index and `HEAD` when a session reads its settings.
+    When Git couldn't even be started (`GitNotRun`), there's no answer: a launch is refused with that reason instead of asking
+    the user to trust the file, and a running session reads it as the repository's until the next look.
   - What was seen in Git is kept in the `trust` table under a key of its own (`TrustKey::CameWithGit`), apart from the
     user's answer. Only `piton trust reset --local-files` takes it
     back.

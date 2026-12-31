@@ -12,7 +12,10 @@ use std::net::{IpAddr, SocketAddr};
 use serde::Deserialize;
 use tokio::process::Command;
 
-use crate::integrations::Program;
+use crate::{
+    integrations::Program,
+    processes::{self, open_files::explain},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelfNode {
@@ -52,7 +55,7 @@ pub enum Refusal {
 
 #[derive(Debug, thiserror::Error)]
 pub enum TailnetError {
-    #[error("can't run tailscale: {0}")]
+    #[error("can't run tailscale: {}", explain(.0))]
     Spawn(std::io::Error),
     #[error("tailscale {command} failed: {stderr}")]
     Failed { command: &'static str, stderr: String },
@@ -110,7 +113,7 @@ pub fn check(me: &SelfNode, peer: &Peer) -> Result<(), Refusal> {
 const CLI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 async fn run(cli: &Program, args: &[&str], command: &'static str) -> Result<Vec<u8>, TailnetError> {
-    let child = Command::new(&cli.program)
+    let child = Command::from(processes::command(&cli.program))
         .args(&cli.args)
         .args(args)
         .stdin(std::process::Stdio::null())

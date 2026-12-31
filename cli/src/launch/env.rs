@@ -298,7 +298,7 @@ async fn run(
         stderr,
     };
     let call = invocation(tool, base, workspace, runner).map_err(failed)?;
-    let out = Command::new(&call.program)
+    let out = Command::from(crate::processes::command(&call.program))
         .args(&call.args)
         .current_dir(workspace)
         .env_clear()

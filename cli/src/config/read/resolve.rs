@@ -33,6 +33,7 @@ use crate::{
             },
         },
     },
+    processes::open_files::explain,
     project::Workspace,
 };
 
@@ -408,6 +409,26 @@ enum FailedRead {
     Invalid { at: Option<Location>, reason: String },
 }
 
+impl From<ConfigError> for FailedRead {
+    fn from(error: ConfigError) -> Self {
+        match error {
+            // As the user reads it: the text loses the system's error number.
+            ConfigError::Read { source, .. } => FailedRead::Io(source.kind(), explain(&source)),
+            ConfigError::Invalid { at, reason, .. } => FailedRead::Invalid { at, reason },
+            other @ (ConfigError::NotInProjectConfig { .. }
+            | ConfigError::ProjectOnly { .. }
+            | ConfigError::GlobalOnly { .. }
+            | ConfigError::LocalOnly { .. }
+            | ConfigError::NotTheUsersOwn { .. }
+            | ConfigError::GitNotRun(_)
+            | ConfigError::Conflict { .. }) => FailedRead::Invalid {
+                at: None,
+                reason: other.to_string(),
+            },
+        }
+    }
+}
+
 impl Doc {
     fn get(&self) -> Result<&ConfigDoc, ConfigError> {
         match self {
@@ -461,22 +482,10 @@ impl Docs {
                         });
                         docs.push(Doc::Read(doc));
                     }
-                    Err(error) => {
-                        let error = match error {
-                            ConfigError::Read { source, .. } => FailedRead::Io(source.kind(), source.to_string()),
-                            ConfigError::Invalid { at, reason, .. } => FailedRead::Invalid { at, reason },
-                            other @ (ConfigError::NotInProjectConfig { .. }
-                            | ConfigError::ProjectOnly { .. }
-                            | ConfigError::GlobalOnly { .. }
-                            | ConfigError::LocalOnly { .. }
-                            | ConfigError::NotTheUsersOwn { .. }
-                            | ConfigError::Conflict { .. }) => FailedRead::Invalid {
-                                at: None,
-                                reason: other.to_string(),
-                            },
-                        };
-                        docs.push(Doc::Failed { path, error });
-                    }
+                    Err(error) => docs.push(Doc::Failed {
+                        path,
+                        error: error.into(),
+                    }),
                 }
             }
         }
@@ -706,7 +715,7 @@ pub fn trust_inputs(
             Known::CameWithGit => (Reach::Now, true),
             Known::Claimed => (Reach::Now, false),
         };
-        let found = ownership::local_file(&chain.source, name, &paths.home, reach);
+        let found = ownership::local_file(&chain.source, name, &paths.home, reach)?;
         let origin = match (found, sighted) {
             (None | Some(LocalOrigin::User), false) => continue,
             (Some(LocalOrigin::Unverified), false) => LocalOrigin::Unverified,
@@ -815,8 +824,8 @@ impl McpHosts {
     /// Whether it's the user's as Git says now.
     pub fn local_is_own(&self, home: &Path) -> bool {
         match ownership::local_file(&self.source, LOCAL_MCP, home, Reach::Now) {
-            None | Some(LocalOrigin::User | LocalOrigin::Unverified) => true,
-            Some(LocalOrigin::Repository | LocalOrigin::Unknown) => false,
+            Ok(None | Some(LocalOrigin::User | LocalOrigin::Unverified)) => true,
+            Ok(Some(LocalOrigin::Repository | LocalOrigin::Unknown)) | Err(_) => false,
         }
     }
 }
@@ -2068,6 +2077,23 @@ deny = ["bash(rm *)"]
             r.instructions.as_ref().unwrap().rules.last().unwrap(),
             &worker.join(".agents/rules")
         );
+    }
+
+    /// A file's failed read is kept, and each part that needs the file reports it as the read did.
+    #[test]
+    fn a_kept_read_error_says_what_the_read_said() {
+        use nix::errno::Errno;
+        for errno in [Errno::EMFILE, Errno::ENFILE, Errno::EACCES] {
+            let error = || ConfigError::Read {
+                path: "/c".into(),
+                source: errno.into(),
+            };
+            let kept = Doc::Failed {
+                path: "/c".into(),
+                error: error().into(),
+            };
+            assert_eq!(kept.get().err().map(|e| e.to_string()), Some(error().to_string()));
+        }
     }
 
     #[test]
