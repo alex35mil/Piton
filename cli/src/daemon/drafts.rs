@@ -269,13 +269,13 @@ impl Daemon {
     /// another project's since, or its worker may be gone.
     pub(super) fn check_saved_target(&self, target: &DraftTarget) -> Result<()> {
         match target {
-            DraftTarget::NewSession { project, checkout, .. } => match checkout {
-                NewCheckout::Source | NewCheckout::NewWorker => Ok(checkout_place(project, checkout).map(drop)?),
-                NewCheckout::Worker { name } => {
-                    checkout_place(project, &NewCheckout::Source)?;
-                    self.existing_worker(project, name).map(drop)
+            DraftTarget::NewSession { project, checkout, .. } => {
+                let place = self.project_source(project)?;
+                match checkout {
+                    NewCheckout::Source | NewCheckout::NewWorker => Ok(()),
+                    NewCheckout::Worker { name } => self.existing_worker(place.source(), name).map(drop),
                 }
-            },
+            }
             DraftTarget::Session { .. } => Ok(()),
         }
     }

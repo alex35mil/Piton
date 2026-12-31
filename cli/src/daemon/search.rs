@@ -24,7 +24,7 @@ use super::{Daemon, chats::chat_name};
 use crate::{
     chat::{Chat, ChatId, Place as ChatPlace},
     messages::Recipient,
-    project::{identity::ProjectRef, place::CheckoutPlace},
+    project::identity::ProjectRef,
     search::{
         MessageRef, Words,
         index::{FILE, FileOf, Hit, Index, IndexError, Indexed, Reader},
@@ -318,7 +318,8 @@ impl Daemon {
         let home = self.config().paths.home.clone();
         let mut unrecorded = HashMap::new();
         for project in projects {
-            let trusted = CheckoutPlace::kept_source(&project)
+            let trusted = self
+                .project_source(&project)
                 .ok()
                 .and_then(|place| self.trust_state(&place.workspace()).ok())
                 .is_some_and(|trust| trust.pi_trusts());

@@ -738,9 +738,19 @@ impl Daemon {
                 Ok((canonical, NewCheckout::Source, SessionRuntime::Sandbox, None))
             }
             ChatScope::Project { project: source } => {
-                Ok((source.clone(), NewCheckout::Source, SessionRuntime::Sandbox, None))
+                let source = self
+                    .project_source(source)
+                    .map_err(RouteError::from)?
+                    .source()
+                    .to_path_buf();
+                Ok((source, NewCheckout::Source, SessionRuntime::Sandbox, None))
             }
             ChatScope::Parent { project: source, item } => {
+                let source = &self
+                    .project_source(source)
+                    .map_err(RouteError::from)?
+                    .source()
+                    .to_path_buf();
                 let runtime = self.session_defaults(source).map(|d| d.runtime)?;
                 let existing = {
                     let (source, id) = (source.clone(), item.id.clone());

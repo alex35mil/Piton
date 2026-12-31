@@ -37,10 +37,12 @@ impl Daemon {
     /// the source an opened project gave them, and the daemon's own callers one it kept: what's at such a path by now
     /// is refused when it's no longer that source.
     pub(super) fn chosen_source(&self, path: &Path, caller: Caller) -> Result<CheckoutPlace, RouteError> {
+        // Asked before the match: `project_source` takes the state's lock itself.
+        let known = lock(&self.state).source_known(path)?;
         let place = match caller {
             Caller::Cli => CheckoutPlace::at(path)?.of_its_project()?,
-            Caller::Apps => match lock(&self.state).source_known(path)? {
-                true => CheckoutPlace::kept_source(path)?,
+            Caller::Apps => match known {
+                true => self.project_source(path)?,
                 false => CheckoutPlace::kept_source(CheckoutPlace::at(path)?.checkout())?,
             },
             Caller::Chat { .. } | Caller::Agent { .. } => self.project_source(path)?,
@@ -53,7 +55,7 @@ impl Daemon {
         let found = lock(&self.state).project(project)?.ok_or_else(|| RouteError::Project {
             message: format!("no project {project}"),
         })?;
-        self.under_roots(CheckoutPlace::kept_source(&found.path)?, Caller::Apps)
+        self.under_roots(self.project_source(&found.path)?, Caller::Apps)
     }
 
     pub(super) fn under_roots(&self, place: CheckoutPlace, caller: Caller) -> Result<CheckoutPlace, RouteError> {
@@ -107,10 +109,24 @@ impl Daemon {
         })
     }
 
-    /// The kept `source`, also after it was moved, as [`Daemon::record_place`] follows it: for what a session or a chat of its
-    /// project asks. The apps' own requests go by its place alone.
+    /// The kept `source`, also after it was moved, as [`Daemon::record_place`] follows it: for everything asked for a kept
+    /// project, whoever asks.
     pub(super) fn project_source(&self, source: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
         CheckoutPlace::kept_source(source).or_else(|refusal| self.moved_source(source).ok_or(refusal))
+    }
+
+    /// [`Daemon::project_source`], for a worker its session will look for beside the kept `source`: a source that was moved
+    /// alone, away from the folder its workers are in, is refused.
+    pub(super) fn project_source_with_workers(&self, source: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
+        let place = self.project_source(source)?;
+        let beside = |source: &Path| Some(std::fs::canonicalize(source.parent()?).ok()?.join(source.file_name()?));
+        match beside(source).as_deref() == Some(place.source()) {
+            true => Ok(place),
+            false => Err(PlaceRefusal::Another {
+                path: source.into(),
+                found: place.source().into(),
+            }),
+        }
     }
 
     fn moved_source(&self, source: &Path) -> Option<CheckoutPlace> {

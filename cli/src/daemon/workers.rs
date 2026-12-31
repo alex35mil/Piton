@@ -41,7 +41,7 @@ impl Daemon {
 
     /// The workers of the kept `source`, their items and bases from the recorded rows. Blocking.
     pub fn source_workers(&self, source: &std::path::Path) -> Result<Vec<WorkerInfo>> {
-        let place = CheckoutPlace::kept_source(source)?;
+        let place = self.project_source(source)?;
         crate::project::list_workers(place.source(), &|source| self.worker_rows(source))
     }
 

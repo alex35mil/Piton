@@ -896,6 +896,8 @@ impl Daemon {
                 message: "this draft is a session's already".into(),
             });
         };
+        // A project that was moved since the draft was made: the session is its new place's from the start.
+        let project = self.project_source(&project)?.source().to_path_buf();
         let request = super::drafts::TargetRequest::NewSession {
             project: project.clone(),
             checkout: Some(checkout.clone()),
@@ -1281,7 +1283,7 @@ impl Daemon {
             Ok(place) => self.under_roots(place, caller)?,
             // The launch finds a worker that's gone, and archives its session.
             Err(PlaceRefusal::Gone { .. }) if record.placement.worker_name().is_some() => {
-                self.under_roots(CheckoutPlace::kept_source(&record.project)?, caller)?
+                self.under_roots(self.project_source(&record.project)?, caller)?
             }
             Err(refusal) => return Err(refusal.into()),
         };
@@ -1940,7 +1942,9 @@ impl Daemon {
             true => crate::pi::title::Title::named("Images"),
             false => self
                 .title(
-                    &CheckoutPlace::kept_source(&record.project).map_err(|e| StepError::title(e.to_string()))?,
+                    &self
+                        .project_source(&record.project)
+                        .map_err(|e| StepError::title(e.to_string()))?,
                     record.runtime,
                     &prompt,
                     record.placement.choice().and_then(|c| c.titles.as_deref()),
@@ -1971,7 +1975,9 @@ impl Daemon {
             refusal: WorkerRefusal::Failed { message },
         };
         // The session kept its source's path: a worker made where another project's checkout is would be that one's.
-        let source = CheckoutPlace::kept_source(&record.project).map_err(|e| failed(e.to_string()))?;
+        let source = self
+            .project_source_with_workers(&record.project)
+            .map_err(|e| failed(e.to_string()))?;
         let naming = match (&record.item, &record.title) {
             (
                 Some(TrackerItem {
@@ -2211,7 +2217,8 @@ impl Daemon {
     async fn is_project_session_file(&self, project: &Path, file: &Path) -> bool {
         let env = self.base_env.clone();
         let home = self.config().paths.home.clone();
-        let trusted = CheckoutPlace::kept_source(project)
+        let trusted = self
+            .project_source(project)
             .ok()
             .and_then(|place| self.trust_state(&place.workspace()).ok())
             .is_some_and(|t| t.pi_trusts());

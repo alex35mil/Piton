@@ -175,6 +175,28 @@ await runCases({
         await trust(ctx, path);
         await create(ctx, "w", undefined, path);
         const keys = [await stopped(c, path), await stopped(c, path, { worker: "w" })];
+        // Its worker could not be made, for want of the remote.
+        renameSync(join(ctx.dir, "origin.git"), join(ctx.dir, "gone.git"));
+        const failing = { kind: "new_session", project: path, checkout: { kind: "new_worker" }, runtime: "host" };
+        const late = (await c.req("session.create", { target: failing, text: "x", title: "Late work" })).session.key;
+        await until(async () => (await entry(c, late)).state === "failed", "it did not fail");
+        renameSync(join(ctx.dir, "gone.git"), join(ctx.dir, "origin.git"));
+        const project = await projectID(c, path);
+        const { chat } = await c.req("chat.open", { scope: { kind: "project", project } });
+        const target = { kind: "new_session", project: path, checkout: { kind: "source" }, runtime: "host", item: { id: "github:o/r#10", title: "Kept" } };
+        const kept = (await c.req("draft.save", { draft: "kept", target, text: "typed before", at: 1 })).draft.target;
+        // An agent that goes on working while its project is moved, and an item for it to start.
+        const agent = await piSession(c, path);
+        const item = { id: "github:o/r#9", reference: "#9", title: "Task 9" };
+        const started = await agentRequest(agent.relay, agent.token, {
+            type: "workflow_entity_started",
+            start: "new",
+            directory: join(path, ".piton/.local/tasks/9-t"),
+            owner: { kind: "tracked", item },
+            shape: { kind: "task", branch: { name: "9-t", start: "main", target: "main" } },
+            workflow: { kind: "task" },
+        });
+        assert.equal(started.type, "relations", JSON.stringify(started));
         // The same project cloned once more isn't it.
         const clones = join(ctx.dir, "clones");
         mkdirSync(clones);
@@ -182,6 +204,8 @@ await runCases({
         renameSync(team, join(ctx.dir, "disk"));
         symlinkSync(clones, team);
         await refused(c, "session.resume", { session: keys[0] });
+        await refused(c, "files.list", { chat });
+        await refused(c, "session.create", { draft: "kept", expected: kept });
         rmSync(team);
         symlinkSync(join(ctx.dir, "disk"), team);
         const moved = join(ctx.dir, "disk/app");
@@ -193,6 +217,26 @@ await runCases({
         await c.req("session.retry", { session: keys[0] });
         await c.req("session.resume", { session: keys[1] });
         for (const key of keys) await until(async () => (await entry(c, key)).state === "live", "it doesn't resume");
+        // So does what else its chat, its agent, and the apps ask for the project.
+        await c.req("files.list", { chat });
+        await c.req("project.sessions", { project });
+        assert.deepEqual((await c.req("project.workers", { project })).workers.map((w) => w.name), ["w"]);
+        for (const type of ["models.list", "commands.list"]) {
+            // The chat's pi runs in the sandbox, which can't start inside another one: only the place is looked at here.
+            const reply = await c.reqRaw(type, { chat });
+            assert.doesNotMatch(reply.error ?? "", replaced, type);
+        }
+        let answer;
+        const asking = agentRequest(agent.relay, agent.token, { type: "session_start", work: { kind: "item", item: "#9" } }).then((a) => (answer = a), () => {});
+        await until(async () => answer !== undefined || (await entry(c, agent.key)).status === "needs_input", "no question");
+        assert.equal(answer, undefined, `it's planned, and the user is asked: ${JSON.stringify(answer)}`);
+        const { session } = await c.req("session.create", { draft: "kept", expected: kept });
+        await until(async () => (await entry(c, session.key)).state === "live", "the draft isn't sent");
+        assert.equal((await entry(c, session.key)).workspace, moved);
+        await c.req("session.retry", { session: late });
+        await until(async () => (await entry(c, late)).state === "live", "its worker is not made after the move");
+        await c.req("session.stop", { session: agent.key });
+        await asking;
         c.close();
     },
 
