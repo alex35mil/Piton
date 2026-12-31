@@ -380,7 +380,7 @@ Questions for the user always go to the host.
 
 ## How the apps reach work
 
-The apps keep one connection to the host and the protocol they have, with new requests for boards, items, documents, and conflicts. The host sends a board once, then only its changes, as it does for the session list.
+The apps keep one connection to the host and the protocol they have, with new requests for boards, items, documents, and conflicts. The host sends a board once, then only its changes. The session list, which is sent whole for every change today, goes the same way.
 
 On the converted data, with 633 items, a board query took 2 ms and a search 0.2 ms.
 
