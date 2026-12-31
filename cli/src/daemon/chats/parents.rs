@@ -184,7 +184,7 @@ impl Daemon {
     ) -> Result<crate::chat::ChatId, RouteError> {
         let ParentItem { item, kind } = parent;
         let scope = ChatScope::Parent {
-            source: source.to_path_buf(),
+            project: source.to_path_buf(),
             item,
         };
         let chat_error = |e: super::ChatRequestError| match e {
@@ -229,7 +229,7 @@ impl Daemon {
             return;
         };
         let scope = ChatScope::Parent {
-            source: source.to_path_buf(),
+            project: source.to_path_buf(),
             item: item.clone(),
         };
         let used = {
@@ -338,7 +338,7 @@ impl Daemon {
             }
         };
         chats.into_iter().find(|chat| match (&chat.scope, chat.place) {
-            (ChatScope::Parent { source: s, item: i }, Place::Listed) => s == source && i.id == item,
+            (ChatScope::Parent { project: s, item: i }, Place::Listed) => s == source && i.id == item,
             (ChatScope::Parent { .. }, Place::InHistory { .. }) | (ChatScope::App | ChatScope::Project { .. }, _) => {
                 false
             }
@@ -372,7 +372,7 @@ impl Daemon {
         chats
             .into_iter()
             .filter_map(|chat| match (&chat.scope, chat.place) {
-                (ChatScope::Parent { source: s, .. }, Place::InHistory { since }) if s == source => {
+                (ChatScope::Parent { project: s, .. }, Place::InHistory { since }) if s == source => {
                     Some(super::super::projects::ProjectHistoryEntry::Chat {
                         chat: chat.id,
                         name: super::chat_name(&chat.scope),
@@ -608,7 +608,7 @@ mod tests {
             models: Default::default(),
         };
         let scope = ChatScope::Parent {
-            source: "/p".into(),
+            project: "/p".into(),
             item: item.clone(),
         };
         let recorded = ParentRecord {

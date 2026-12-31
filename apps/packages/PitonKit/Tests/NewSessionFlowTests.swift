@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -8,7 +9,8 @@ private func opened(_ path: String, firstOpen: Bool = false) throws -> ProjectOp
     return try JSON.object([
         "state": .string("ready"),
         "project": .object([
-            "path": .string(path), "name": .string(URL(fileURLWithPath: path).lastPathComponent),
+            "id": .integer(Int64(ProjectRef.at(path).id)), "path": .string(path),
+            "name": .string(ProjectRef.at(path).name),
             "workflows": .string("ready"), "tracker": .string("available"), "first_open": .bool(firstOpen),
             "defaults": .object([
                 "checkout": .object(["kind": .string("source")]), "runtime": .string("host"),
@@ -70,7 +72,7 @@ private func steps(
 @Test @MainActor func aProjectNeverWorkedInOpensItsChat() async throws {
     let log = Opened()
     await steps({ try opened($0, firstOpen: true) }, log).go(.defaults)
-    #expect(log.outcomes == [.projectChat(project: "/p/app")])
+    #expect(log.outcomes == [.projectChat(project: .at("/p/app"))])
     await steps({ try opened($0, firstOpen: true) }, log).go(.prompt(.newWorker))
     #expect(log.chosen.count == 1, "an explicit prompt opens the prompt")
     let tracker = steps({ try opened($0, firstOpen: true) }, log)
@@ -93,7 +95,7 @@ private func steps(
         Issue.record("not the tracker step: \(String(describing: toTracker.step))")
         return
     }
-    #expect(project.path == "/p/app")
+    #expect(project.project.path == "/p/app")
     // An item's prompt opens in a new worker; Esc (back) returns to the projects with the project still selected.
     #expect(toTracker.back())
     #expect(toTracker.steps == [.project] && toTracker.selected == "/p/app")
@@ -155,10 +157,14 @@ private func steps(
         Issue.record("not the second tracker step: \(String(describing: flow.step))")
         return
     }
-    #expect(site.path == "/p/site")
+    #expect(site.project.path == "/p/site")
     #expect(flow.back() && flow.step == .project)
     #expect(flow.back())
-    if case .tracker(let app)? = flow.step { #expect(app.path == "/p/app") } else { Issue.record("not back on app") }
+    if case .tracker(let app)? = flow.step {
+        #expect(app.project.path == "/p/app")
+    } else {
+        Issue.record("not back on app")
+    }
     #expect(!flow.back())
 }
 

@@ -56,8 +56,8 @@ public struct SearchResult: Decodable, Sendable, Hashable, Identifiable {
     public let session: SessionKey
     public let place: Place
     public let title: String?
-    /// The project's source checkout; nil for the Assistant.
-    public let project: String?
+    /// Nil for the Assistant.
+    public let project: ProjectRef?
     public let message: MessageRef
     /// Its text around the match, on one line.
     public let text: String
@@ -79,7 +79,7 @@ public struct SearchResult: Decodable, Sendable, Hashable, Identifiable {
     public var id: String { "\(session):\(message.role.rawValue):\(message.at)" }
 
     public init(
-        session: SessionKey, place: Place, title: String?, project: String?, message: MessageRef, text: String
+        session: SessionKey, place: Place, title: String?, project: ProjectRef?, message: MessageRef, text: String
     ) {
         self.session = session
         self.place = place
@@ -96,7 +96,7 @@ public struct SearchResult: Decodable, Sendable, Hashable, Identifiable {
         session = try c.decode(SessionKey.self, forKey: .session)
         place = try c.decode(Place.self, forKey: .place)
         title = try c.decodeIfPresent(String.self, forKey: .title)
-        project = try c.decodeIfPresent(String.self, forKey: .project)
+        project = try c.decodeIfPresent(ProjectRef.self, forKey: .project)
         message = try MessageRef(from: decoder)
         text = try c.decode(String.self, forKey: .text)
     }

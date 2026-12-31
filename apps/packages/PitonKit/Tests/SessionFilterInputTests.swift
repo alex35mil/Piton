@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -15,7 +16,7 @@ private struct Field {
             try ["api", "billing", "blog", "site"].enumerated().map { index, name in
                 try ListedSessions.session(
                     Int64(index + 1),
-                    ["project": .string("/p/\(name)"), "stage": .string(index == 3 ? "ready" : "planning")])
+                    ["project": ProjectRef.at("/p/\(name)").json, "stage": .string(index == 3 ? "ready" : "planning")])
             })
     }
 
@@ -68,7 +69,7 @@ private struct Field {
 
 /// A tag opens its page on what's checked in it, though typing would start on the first value that leaves something.
 @Test func aTagOpensOnWhatsChecked() throws {
-    var field = try Field([.stage(.ready), .project("/p/api")])
+    var field = try Field([.stage(.ready), .project(.init(.at("/p/api")))])
     field.type("stage")
     #expect(field.highlighted == "Planning", "api's only one")
     field.open(.stage)
@@ -111,7 +112,7 @@ private struct Field {
     field.press(.tab, .tab, .enter)
     #expect(field.checked == ["api", "billing"], "not the row it went on to")
     field.type("proj")
-    field.input.click(.project("/p/site"), filter: &field.filter)
+    field.input.click(.project(.init(.at("/p/site"))), filter: &field.filter)
     field.press(.enter)
     #expect(field.checked == ["api", "billing", "site"], "a click counts as Tab does")
 }
@@ -125,7 +126,7 @@ private struct Field {
     field.press(.shiftTab)
     #expect(field.checked.isEmpty && field.highlighted == "api")
     // The row it went on to was checked already: it stays.
-    field = try Field([.project("/p/blog")])
+    field = try Field([.project(.init(.at("/p/blog")))])
     field.type("proj b")
     #expect(field.highlighted == "blog", "the checked ones come first")
     field.press(.down, .tab)
@@ -149,7 +150,7 @@ private struct Field {
 
 /// A filter's values let go by a click are a change like any: Enter only closes, and there's no Tab to take back.
 @Test func clearingAFilterIsAChange() throws {
-    var field = try Field([.project("/p/billing"), .stage(.planning)])
+    var field = try Field([.project(.init(.at("/p/billing"))), .stage(.planning)])
     field.open(.project)
     #expect(field.highlighted == "billing")
     field.input.clear(.project, filter: &field.filter)
@@ -212,7 +213,7 @@ private struct Field {
 
 /// In text, Esc clears it, then the filter, then leaves; the arrows and Enter are the session list's.
 @Test func keysInTextAreTheListsAndTheFilters() throws {
-    var field = try Field([.project("/p/api"), .stage(.ready), .project("/p/blog")])
+    var field = try Field([.project(.init(.at("/p/api"))), .stage(.ready), .project(.init(.at("/p/blog")))])
     field.type("fix")
     #expect(field.press(.up) == .moveRow(-1) && field.press(.down) == .moveRow(1))
     #expect(field.press(.enter) == .openRow && field.press(.tab) == .ignored && field.press(.shiftTab) == .ignored)
@@ -220,7 +221,9 @@ private struct Field {
     #expect(field.press(.escape) == .done && field.input.typed.isEmpty && field.filter.text.isEmpty)
     #expect(field.checked.count == 3)
     field.press(.deleteBackward)
-    #expect(field.filter.criteria == [.project("/p/api"), .project("/p/blog")], "the last tag's last value")
+    #expect(
+        field.filter.criteria == [.project(.init(.at("/p/api"))), .project(.init(.at("/p/blog")))],
+        "the last tag's last value")
     #expect(field.press(.escape) == .done && !field.filter.isOn)
     #expect(field.press(.escape) == .leave)
     #expect(field.press(.deleteBackward) == .ignored)
@@ -228,7 +231,7 @@ private struct Field {
 
 /// ⌘⌫ empties the field with its tags, whatever is open; without tags it's the text's own.
 @Test func deleteAllClearsTheTags() throws {
-    var field = try Field([.project("/p/api"), .stage(.ready)])
+    var field = try Field([.project(.init(.at("/p/api"))), .stage(.ready)])
     field.type("fix")
     #expect(field.press(.deleteAll) == .done && !field.filter.isOn && field.input.typed.isEmpty)
     #expect(field.press(.deleteAll) == .ignored)

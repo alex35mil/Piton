@@ -370,7 +370,7 @@ struct SearchBrowser: View {
             HStack(spacing: theme.space.m) {
                 if let result = model.reading?.result {
                     VStack(alignment: .leading, spacing: 1) {
-                        if let project = Self.project(result.project) {
+                        if let project = result.project?.name {
                             Text(project).font(typography.content(.caption)).foregroundStyle(theme.dim)
                         }
                         Text(result.title ?? "Untitled")
@@ -516,7 +516,7 @@ struct SearchBrowser: View {
             Text(group.title)
                 .font(typography.content(.callout).weight(.semibold))
                 .foregroundStyle(theme.text)
-            if let project = Self.project(group.project) {
+            if let project = group.project?.name {
                 Text(project).font(typography.data(.caption)).foregroundStyle(theme.dim)
             }
             Spacer(minLength: 0)
@@ -614,8 +614,6 @@ struct SearchBrowser: View {
             GridBackground()
         }
     }
-
-    private static func project(_ path: String?) -> String? { path.map(SessionHeading.projectName) }
 }
 
 extension MessageRole {

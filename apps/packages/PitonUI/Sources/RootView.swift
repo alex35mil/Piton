@@ -168,7 +168,7 @@ public struct RootView: View {
                     actions.picking = nil
                     switch outcome {
                     case .prompt(let chosen): actions.selected = .newSession(NewPrompt(chosen))
-                    case .projectChat(let project): Task { await actions.openChat(.project(source: project)) }
+                    case .projectChat(let project): Task { await actions.openChat(.project(project)) }
                     }
                 } showSession: { key in
                     actions.picking = nil

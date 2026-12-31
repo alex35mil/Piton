@@ -95,7 +95,12 @@ pub async fn start(config: &DaemonConfig, workspace: Option<PathBuf>, start: Sta
             println!(
                 "started {} in {} ({:?})",
                 session.key,
-                session.workspace.as_deref().unwrap_or(&session.project).display(),
+                session
+                    .workspace
+                    .as_deref()
+                    .or(session.project_folder())
+                    .unwrap_or(std::path::Path::new("a new worker"))
+                    .display(),
                 session.runtime
             );
             ExitCode::SUCCESS

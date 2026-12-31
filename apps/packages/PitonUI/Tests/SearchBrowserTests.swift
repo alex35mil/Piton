@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import SwiftUI
 import Testing
 
@@ -56,7 +57,7 @@ private actor SearchHost: Transport {
     private static func result(_ session: Int64, _ at: Int64) -> JSON {
         .object([
             "session": .integer(session), "place": .object(["kind": .string("archived")]),
-            "title": .string("Session \(session)"), "project": .string("/p/app"), "role": .string("user"),
+            "title": .string("Session \(session)"), "project": ProjectRef.at("/p/app").json, "role": .string("user"),
             "at": .integer(at), "text": .string("sign and sign"),
         ])
     }
@@ -67,7 +68,7 @@ private actor SearchHost: Transport {
             "type": .string("sessions"), "drafts": .array([]), "groups": .array([]),
             "sessions": .array([
                 .object([
-                    "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"),
+                    "key": .integer(7), "kind": .string("session"), "project": ProjectRef.at("/p/app").json,
                     "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
                     "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
                     "created_at": .integer(7), "updated_at": .integer(7), "workspace": .string("/p/app"),

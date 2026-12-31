@@ -41,13 +41,12 @@ pub use self::{
     },
 };
 
-/// A worker as the relations keep it: its folder, its source, the item it's for, and its base branch.
+/// A source's worker as the state database keeps it: its folder, the item it's for, and its base branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerRow {
     pub path: std::path::PathBuf,
-    pub source: std::path::PathBuf,
     /// The stable ID of what it's for (an incoming pull request's too), as its creation was given it.
     pub item: Option<String>,
-    pub base: String,
-    pub created_at: u64,
+    /// None for a clone Piton has no record of making: only its folder is known.
+    pub base: Option<String>,
 }

@@ -34,7 +34,7 @@ struct SessionPicker: View {
 
     @MainActor
     private static func item(_ row: Switchable, handler: ActionHandler) -> PickerItem {
-        let project = row.project.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let project = row.project?.name
         let labels = handler.store.statusLabels
         switch row {
         case .chat(let chat):

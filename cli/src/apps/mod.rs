@@ -294,13 +294,11 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::TrackerIssues { workspace, list } => {
+        ViewRequest::TrackerIssues { project, list } => {
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
-                    let roots = crate::apps::workspaces::roots(&daemon.config().roots);
-                    let workspace =
-                        crate::apps::workspaces::check_start(&roots, &workspace).map_err(|e| e.to_string())?;
+                    let workspace = checked_project(&daemon, project)?;
                     let listing = daemon
                         .tracker_issues(&workspace, list)
                         .await
@@ -310,13 +308,11 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::TrackerSearch { workspace, query } => {
+        ViewRequest::TrackerSearch { project, query } => {
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
-                    let roots = crate::apps::workspaces::roots(&daemon.config().roots);
-                    let workspace =
-                        crate::apps::workspaces::check_start(&roots, &workspace).map_err(|e| e.to_string())?;
+                    let workspace = checked_project(&daemon, project)?;
                     let found = daemon
                         .tracker_search(&workspace, &query)
                         .await
@@ -377,6 +373,7 @@ fn handle(
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
+                    let project = checked_project(&daemon, project)?;
                     let workers = daemon.project_workers(&project).await.map_err(|e| e.to_string())?;
                     Ok(json!({"workers": workers}))
                 }
@@ -387,6 +384,7 @@ fn handle(
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
+                    let project = checked_project(&daemon, project)?;
                     let history = daemon
                         .project_history(
                             &project,
@@ -490,6 +488,7 @@ fn handle(
                                 .map(|()| session)
                         }
                         ResumeTarget::File { project, file } => {
+                            let project = checked_project(&daemon, project)?;
                             crate::log!("view client {watcher}: resume a session file of {}", project.display());
                             daemon
                                 .resume_file(
@@ -644,6 +643,10 @@ fn handle(
                     route(async move { daemon.delete_session(session).await })
                 }
                 ResumeTarget::File { project, file } => {
+                    let project = match checked_project(&daemon, project) {
+                        Ok(project) => project,
+                        Err(e) => return Handled::Now(Err(e)),
+                    };
                     crate::log!("view client {watcher}: delete a session file of {}", project.display());
                     route(async move { daemon.delete_file(&project, &file, crate::daemon::Caller::Apps).await })
                 }
@@ -1242,6 +1245,16 @@ fn ask(
         return Handled::Now(Err("session ended".to_string()));
     }
     Handled::Later(async move { rx.await.map_err(|_| "session ended".to_string())? }.boxed())
+}
+
+/// Where the project an app names by its number is, held to the roots.
+fn checked_project(
+    daemon: &Daemon,
+    project: crate::project::identity::ProjectId,
+) -> Result<std::path::PathBuf, String> {
+    let source = daemon.project_source(project).map_err(|e| e.to_string())?;
+    let roots = crate::apps::workspaces::roots(&daemon.config().roots);
+    crate::apps::workspaces::check_start(&roots, &source).map_err(|e| e.to_string())
 }
 
 fn sessions_value(daemon: &Daemon) -> Value {

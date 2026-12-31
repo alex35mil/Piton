@@ -22,8 +22,9 @@ use serde::Serialize;
 
 use super::{Daemon, chats::chat_name};
 use crate::{
-    chat::{Chat, ChatId, ChatScope, Place as ChatPlace},
+    chat::{Chat, ChatId, Place as ChatPlace},
     messages::Recipient,
+    project::identity::ProjectRef,
     search::{
         MessageRef, Words,
         index::{FILE, FileOf, Hit, Index, IndexError, Indexed, Reader},
@@ -61,9 +62,9 @@ pub struct SearchResult {
     pub place: ResultPlace,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// The project's source checkout; none for the Assistant.
+    /// None for the Assistant.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<PathBuf>,
+    pub project: Option<ProjectRef>,
     #[serde(flatten)]
     pub message: MessageRef,
     /// Its text around the match, on one line.
@@ -230,12 +231,24 @@ impl Daemon {
     /// was deleted.
     pub fn find_agent(&self, agent: Recipient) -> Option<FoundSession> {
         match agent {
-            Recipient::Session { session } => self.records.get(session).map(|record| FoundSession::session(&record)),
-            Recipient::Chat { chat } => {
-                let chat = self.chat(chat).ok()?;
-                FoundSession::chat(&chat, &self.records.all())
-            }
+            Recipient::Session { session } => self.records.get(session).map(|record| self.found_session(&record)),
+            Recipient::Chat { chat } => self.found_chat(&self.chat(chat).ok()?),
         }
+    }
+
+    fn found_session(&self, record: &Record) -> FoundSession {
+        FoundSession {
+            project: self.project_ref(&record.project),
+            ..FoundSession::session(record)
+        }
+    }
+
+    fn found_chat(&self, chat: &Chat) -> Option<FoundSession> {
+        let found = FoundSession::chat(chat, &self.records.all())?;
+        Some(FoundSession {
+            project: chat.scope.source().and_then(|source| self.project_ref(source)),
+            ..found
+        })
     }
 
     /// Whose conversation `file` is now.
@@ -252,17 +265,20 @@ impl Daemon {
             }
         };
         if let Some(chat) = chat {
-            return FoundSession::chat(&chat, &self.records.all());
+            return self.found_chat(&chat);
         }
         if let Some(record) = self.records.with_file(file) {
-            return Some(FoundSession::session(&record));
+            return Some(self.found_session(&record));
         }
-        let mut files = lock(&self.search.files);
-        let unrecorded = files.unrecorded.get(file)?.clone();
-        let session = *files
-            .keys
-            .entry(file.to_path_buf())
-            .or_insert_with(|| self.next_key.fetch_add(1, Ordering::Relaxed));
+        let (unrecorded, session) = {
+            let mut files = lock(&self.search.files);
+            let unrecorded = files.unrecorded.get(file)?.clone();
+            let session = *files
+                .keys
+                .entry(file.to_path_buf())
+                .or_insert_with(|| self.next_key.fetch_add(1, Ordering::Relaxed));
+            (unrecorded, session)
+        };
         Some(FoundSession {
             session,
             place: ResultPlace::File {
@@ -270,7 +286,7 @@ impl Daemon {
                 resumable: unrecorded.cwd.is_dir(),
             },
             title: None,
-            project: Some(unrecorded.project),
+            project: self.project_ref(&unrecorded.project),
         })
     }
 
@@ -291,7 +307,7 @@ impl Daemon {
                 files.insert(file, FileOf::Chat);
             }
             let used = state.recent_projects(usize::MAX >> 1).unwrap_or_default();
-            projects.extend(used.into_iter().map(|project| project.source));
+            projects.extend(used.into_iter().map(|project| project.path));
         }
         for record in self.records.standalone() {
             if let Some(file) = record.placement.file() {
@@ -330,11 +346,12 @@ pub struct FoundSession {
     pub place: ResultPlace,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// The project's source checkout; none for the Assistant.
+    /// None for the Assistant.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<PathBuf>,
+    pub project: Option<ProjectRef>,
 }
 
+/// What a session's or a chat's records say; `Daemon::found_session` and `found_chat` add the project.
 impl FoundSession {
     fn session(record: &Record) -> FoundSession {
         FoundSession {
@@ -344,7 +361,7 @@ impl FoundSession {
                 false => ResultPlace::Session,
             },
             title: record.title.clone(),
-            project: Some(record.project.clone()),
+            project: None,
         }
     }
 
@@ -367,10 +384,7 @@ impl FoundSession {
             session: session.key,
             place,
             title: Some(chat_name(&chat.scope)),
-            project: match &chat.scope {
-                ChatScope::App => None,
-                ChatScope::Project { source } | ChatScope::Parent { source, .. } => Some(source.clone()),
-            },
+            project: None,
         })
     }
 }
@@ -496,7 +510,10 @@ fn read(index: &mut Index, file: &Path, of: FileOf) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{Lifecycle, SessionKind};
+    use crate::{
+        chat::ChatScope,
+        session::{Lifecycle, SessionKind},
+    };
 
     fn record(key: SessionKey, owner: Owner, placement: Placement) -> Record {
         Record {
@@ -538,7 +555,7 @@ mod tests {
         Chat {
             id: 3,
             scope: ChatScope::Project {
-                source: "/p/app".into(),
+                project: "/p/app".into(),
             },
             created_at: 0,
             session,

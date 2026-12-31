@@ -84,7 +84,7 @@ struct PastConversationView: View {
     }
 
     @ViewBuilder private var headed: some View {
-        let project = past.project.map(SessionHeading.projectName)
+        let project = past.project?.name
         #if os(macOS)
             conversation.sessionHeading(.past(past), project: project, title: past.title)
         #else
@@ -109,7 +109,7 @@ extension View {
         #if os(macOS)
             self.sessionHeading(
                 .session(session),
-                project: entry.map { SessionHeading.projectName($0.project) },
+                project: entry?.project?.name,
                 title: entry?.displayTitle ?? "Session")
         #else
             // In the bar: a large title stays over the conversation's top and never collapses, since the conversation's
@@ -117,7 +117,7 @@ extension View {
             self.barTitle(entry?.displayTitle ?? "Session", phone: .inline)
                 // Its project under the title, as the Mac's heading has it over: on the phone the title alone doesn't say
                 // where you are.
-                .navigationSubtitle(entry.map { SessionHeading.projectName($0.project) } ?? "")
+                .navigationSubtitle(entry?.project?.name ?? "")
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) { PreviewsButton(session: session) }
                         .sharedBackgroundVisibility(.hidden)

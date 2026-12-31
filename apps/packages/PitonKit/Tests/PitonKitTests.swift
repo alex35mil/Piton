@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -267,12 +268,12 @@ private let decoder = JSONDecoder()
 @Test func theChatsAroundStartNearestWhatsOnScreen() {
     let item = SessionItem(id: "github:o/r#10", reference: "#10", title: "Epic")
     let app = ChatEntry(chat: 1, scope: .app, name: "Assistant")
-    let project = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's Agent")
-    let epic = ChatEntry(chat: 3, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic)
+    let project = ChatEntry(chat: 2, scope: .project(.at("/p/app")), name: "app's Agent")
+    let epic = ChatEntry(chat: 3, scope: .parent(.at("/p/app"), item: item), name: "Epic", parentKind: .epic)
     let task = ChatEntry(
-        chat: 4, scope: .parent(source: "/p/app", item: SessionItem(id: "github:o/r#20", reference: "#20", title: "T")),
+        chat: 4, scope: .parent(.at("/p/app"), item: SessionItem(id: "github:o/r#20", reference: "#20", title: "T")),
         name: "T", parentKind: .task)
-    let other = ChatEntry(chat: 5, scope: .project(source: "/p/site"), name: "site's Agent")
+    let other = ChatEntry(chat: 5, scope: .project(.at("/p/site")), name: "site's Agent")
     let chats = [app, project, epic, task, other]
     // Epic #10 holds session 7 and parent Task #20, which holds session 8.
     let nested = SessionGroup(
@@ -284,7 +285,7 @@ private let decoder = JSONDecoder()
             children: [.session(7), .group(nested)])
     ]
     let around = { (focus: Store.ChatFocus) in
-        Store.chatsAround(focus, chats: chats, groups: groups, project: { _ in "/p/app" }).map(\.chat)
+        Store.chatsAround(focus, chats: chats, groups: groups, project: { _ in .at("/p/app") }).map(\.chat)
     }
     #expect(around(.session(8)) == [4, 2, 1], "the nearest parent's chat, the project's, the app's")
     #expect(around(.session(7)) == [3, 2, 1])
@@ -293,24 +294,24 @@ private let decoder = JSONDecoder()
     #expect(around(.chat(3)) == [2, 1], "an Epic's chat: its project's")
     #expect(around(.chat(5)) == [1], "a project's chat: the app's, never itself")
     #expect(around(.chat(1)).isEmpty, "the Assistant: nothing above it")
-    #expect(around(.project("/p/app")) == [2, 1])
+    #expect(around(.project(.at("/p/app"))) == [2, 1])
     #expect(around(.nothing) == [1])
 
     // Project's Chat: the project of what's on screen, an Epic's chat's included; none over a project's or the app's.
     let source = { (focus: Store.ChatFocus) in
-        Store.projectChatSource(for: focus, chats: chats, project: { _ in "/p/app" })
+        Store.projectOfChat(for: focus, chats: chats, project: { _ in .at("/p/app") })
     }
-    #expect(source(.session(7)) == "/p/app")
-    #expect(source(.chat(3)) == "/p/app", "an Epic's chat runs in its project")
+    #expect(source(.session(7)) == .at("/p/app"))
+    #expect(source(.chat(3)) == .at("/p/app"), "an Epic's chat runs in its project")
     #expect(source(.chat(2)) == nil && source(.chat(1)) == nil)
-    #expect(source(.project("/p/site")) == "/p/site")
+    #expect(source(.project(.at("/p/site"))) == .at("/p/site"))
     #expect(source(.nothing) == nil)
     // Workstream Chat: the nearest Epic or parent Task holding it.
     let parent = { (focus: Store.ChatFocus) in Store.parentChat(for: focus, groups: groups) }
     #expect(parent(.session(8)) == 4)
     #expect(parent(.session(7)) == 3)
     #expect(parent(.chat(4)) == 3, "a parent Task's chat: its Epic's")
-    #expect(parent(.chat(3)) == nil && parent(.session(9)) == nil && parent(.project("/p/app")) == nil)
+    #expect(parent(.chat(3)) == nil && parent(.session(9)) == nil && parent(.project(.at("/p/app"))) == nil)
 }
 
 /// A chat's memory as the daemon sends it: entries with their sources, the size against the budget, the write mode, and
@@ -628,7 +629,8 @@ private let decoder = JSONDecoder()
         -> SessionEntry
     {
         var fields: [String: JSON] = [
-            "key": .integer(Int64(key)), "kind": .string(thread ? "thread" : "session"), "project": .string(project),
+            "key": .integer(Int64(key)), "kind": .string(thread ? "thread" : "session"),
+            "project": ProjectRef.at(project).json,
             "runtime": .string("sandbox"),
             "reviewer": .object(["kind": .string("follow")]),
             "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
@@ -655,6 +657,7 @@ private let decoder = JSONDecoder()
         drafts: [
             try JSON.object([
                 "key": .string("d1"), "text": MessageText("later").json, "updated_at": .integer(9),
+                "project": ProjectRef.at("/p/new").json,
                 "target": .object([
                     "kind": .string("new_session"), "project": .string("/p/new"),
                     "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
@@ -700,9 +703,9 @@ private let decoder = JSONDecoder()
         children: [.session(1), .session(2), .group(task)])
     let epicChat = ChatEntry(
         chat: 7,
-        scope: .parent(source: "/p/app", item: SessionItem(id: "github:me/app#10", reference: "#10", title: "Rollout")),
+        scope: .parent(.at("/p/app"), item: SessionItem(id: "github:me/app#10", reference: "#10", title: "Rollout")),
         name: "Rollout")
-    let projectChat = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's Agent")
+    let projectChat = ChatEntry(chat: 2, scope: .project(.at("/p/app")), name: "app's Agent")
     let grouped = Store.group(
         [
             try session(1, "/p/app", nil, live("idle")),
@@ -753,8 +756,8 @@ private let decoder = JSONDecoder()
         [try session(5, "/p/app", nil, live("working"))], groups: [epic],
         chats: [
             projectChat, epicChat,
-            ChatEntry(chat: 3, scope: .project(source: "/p/quiet"), name: "quiet's Agent", favorite: true),
-            ChatEntry(chat: 4, scope: .project(source: "/p/old"), name: "old's Agent"),
+            ChatEntry(chat: 3, scope: .project(.at("/p/quiet")), name: "quiet's Agent", favorite: true),
+            ChatEntry(chat: 4, scope: .project(.at("/p/old")), name: "old's Agent"),
         ])
     #expect(chatOnly.map(\.name) == ["app", "quiet"], "a favorite is listed; a non-favorite with nothing isn't")
     #expect(chatOnly[0].rows.map(\.id) == ["session:5", "group:github:me/app#10"])
@@ -825,7 +828,7 @@ private let decoder = JSONDecoder()
                 chat: epicChat.chat, scope: epicChat.scope, name: "Epic", parentKind: .epic,
                 session: try session(8, "/p/app", nil, unread("idle"))),
             ChatEntry(
-                chat: 9, scope: .project(source: "/p/old"), name: "old's Agent",
+                chat: 9, scope: .project(.at("/p/old")), name: "old's Agent",
                 session: try session(9, "/p/old", nil, unread("idle"))),
         ])
     #expect(counted.map(\.name) == ["app", "old"])
@@ -840,6 +843,7 @@ private let decoder = JSONDecoder()
     let draft = { (key: String, at: Int64) throws -> Draft in
         try JSON.object([
             "key": .string(key), "text": MessageText("later").json, "updated_at": .integer(at),
+            "project": ProjectRef.at("/p/new").json,
             "target": .object([
                 "kind": .string("new_session"), "project": .string("/p/new"),
                 "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
@@ -867,7 +871,7 @@ private let decoder = JSONDecoder()
         picked.map(\.id) == [
             "session:4", "session:9", "draft:d2", "draft:d1", "session:2", "session:0", "session:1",
         ])
-    #expect(picked[2].project == "/p/new", "a draft's project is its new session's")
+    #expect(picked[2].project == .at("/p/new"), "a draft's project is its new session's")
 
     // Unread sessions and chats come before everything seen, a session needing input too, in the same order among
     // themselves; a chat is one of them, running or not.
@@ -888,7 +892,7 @@ private let decoder = JSONDecoder()
                 session: try session(7, "/p/app", nil, missed(["state": .string("stopped")])), messageAt: 95),
             projectChat,
             ChatEntry(
-                chat: 3, scope: .project(source: "/p/site"), name: "site's Agent",
+                chat: 3, scope: .project(.at("/p/site")), name: "site's Agent",
                 session: try session(8, "/p/site", nil, missed(active("working", 1)))),
         ])
     #expect(
@@ -920,7 +924,7 @@ private let decoder = JSONDecoder()
         ], drafts: [try draft("d1", 7)],
         chats: [
             ChatEntry(
-                chat: 3, scope: .project(source: "/p/site"), name: "site's Agent",
+                chat: 3, scope: .project(.at("/p/site")), name: "site's Agent",
                 session: try session(8, "/p/site", nil, flagged("high", active("working", 1))))
         ])
     #expect(
@@ -935,7 +939,7 @@ private let decoder = JSONDecoder()
 @Test func aGroupKeepsItsPlaceAsItsSessionsComeAndGo() throws {
     func session(_ key: SessionKey, createdAt: Int64) throws -> SessionEntry {
         try JSON.object([
-            "key": .integer(Int64(key)), "kind": .string("session"), "project": .string("/p/app"),
+            "key": .integer(Int64(key)), "kind": .string("session"), "project": ProjectRef.at("/p/app").json,
             "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
             "gates": Gates.defaults.json,
             "created_at": .integer(createdAt), "updated_at": .integer(createdAt),
@@ -943,7 +947,7 @@ private let decoder = JSONDecoder()
         ]).decode(SessionEntry.self)
     }
     let item = SessionItem(id: "github:me/app#10", reference: "#10", title: "Epic")
-    let chat = ChatEntry(chat: 7, scope: .parent(source: "/p/app", item: item), name: "Epic", parentKind: .epic)
+    let chat = ChatEntry(chat: 7, scope: .parent(.at("/p/app"), item: item), name: "Epic", parentKind: .epic)
     func rows(_ sessions: [SessionEntry], group children: [SessionKey], createdAt: UInt64, chats: [ChatEntry])
         -> [String]
     {
@@ -1022,7 +1026,7 @@ private let decoder = JSONDecoder()
     #expect(live.live?.piFile == "/Users/me/.config/pi/agent/sessions/--app--/s.jsonl")
     #expect(live.title == "Fix login")
     #expect(live.checkout == .worker(name: "fix-login"))
-    #expect(live.project == "/Users/me/Projects/app")
+    #expect(live.project == ProjectRef(id: 1, name: "app", path: "/Users/me/Projects/app"))
     #expect(live.draft?.text == "and then")
     #expect(live.messageAt == 1_700_000_000_500, "when its conversation last moved")
     #expect(sessions[1].messageAt == nil, "none before its first message")
@@ -1092,7 +1096,7 @@ private let decoder = JSONDecoder()
     #expect(list.chats[1].models.default == ModelChoice(thinking: .low), "what following would give")
     #expect(list.chats[2].models.chosen == .default && list.chats[2].models.choice == ModelChoice(thinking: .low))
     #expect(sessions[0].gates == .defaults)
-    #expect(list.chats[1].scope == .project(source: "/Users/me/Projects/app"))
+    #expect(list.chats[1].scope == .project(ProjectRef(id: 1, name: "app", path: "/Users/me/Projects/app")))
     #expect(list.chats[1].favorite)
     #expect(list.chats[1].session?.key == 13 && list.chats[1].live != nil)
     #expect(!sessions.contains { $0.key == 13 }, "a chat's session is listed only with its chat")
@@ -1303,7 +1307,7 @@ private let decoder = JSONDecoder()
     #expect(retry["type"]?.string == "session.retry")
     #expect(retry["approve"]?.string == "abc")
     #expect(Request.sessionResume(3).json(id: "r")["type"]?.string == "session.resume")
-    let file = Request.sessionResumeFile(project: "/p", file: "/s.jsonl").json(id: "r")
+    let file = Request.sessionResumeFile(project: 4, file: "/s.jsonl").json(id: "r")
     #expect(file["type"]?.string == "session.resume" && file["session"] == nil && file["file"]?.string == "/s.jsonl")
     #expect(Request.sessionRename(3, title: "x").json(id: "r")["title"]?.string == "x")
     let mark = Request.sessionMarkUnread(3).json(id: "u")
@@ -1320,7 +1324,7 @@ private let decoder = JSONDecoder()
     #expect(restart["interrupt"] == .bool(true))
     let compact = Request.sessionCompact(3).json(id: "c")
     #expect(compact["type"]?.string == "session.compact" && compact["session"]?.uint64 == 3)
-    #expect(Request.projectSessions(project: "/p", before: 20, limit: nil).json(id: "r")["before"] == .integer(20))
+    #expect(Request.projectSessions(project: 4, before: 20, limit: nil).json(id: "r")["before"] == .integer(20))
     let trust = Request.trustDecide(workspace: "/r", decision: .declined, grants: ["a", "b"]).json(id: "t")
     #expect(trust["type"]?.string == "trust.decide")
     #expect(trust["decision"]?.string == "declined")
@@ -1547,12 +1551,12 @@ private func decodeSnapshot(_ name: String) throws -> Snapshot {
 }
 
 @Test func encodesTrackerRequests() {
-    let priority = Request.trackerIssues(workspace: "/p/r", list: .priority).json(id: "1")
+    let priority = Request.trackerIssues(project: 4, list: .priority).json(id: "1")
     #expect(priority["type"]?.string == "tracker.issues")
-    #expect(priority["workspace"]?.string == "/p/r")
+    #expect(priority["project"] == .integer(4))
     #expect(priority["list"]?.string == "priority")
-    #expect(Request.trackerIssues(workspace: "/p/r", list: .recent).json(id: "2")["list"]?.string == "recent")
-    let search = Request.trackerSearch(workspace: "/p/r", query: "#473").json(id: "3")
+    #expect(Request.trackerIssues(project: 4, list: .recent).json(id: "2")["list"]?.string == "recent")
+    let search = Request.trackerSearch(project: 4, query: "#473").json(id: "3")
     #expect(search["type"]?.string == "tracker.search")
     #expect(search["query"]?.string == "#473")
 }

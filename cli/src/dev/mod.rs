@@ -28,7 +28,6 @@ use crate::{
     launch::Env,
     pi::models::{ModelChoice, ModelRef, SessionModel, ThinkingLevel},
     project::{self, git, remote::CommandFailure, update::GitRunner},
-    relations::WorkerRow,
     session::{Lifecycle, NewCheckout, Owner, Placement, Record, StartedBy, WorkerPlacement, now_ms},
 };
 
@@ -293,13 +292,7 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                         let worker = project::clone_worker(&request, None, None, &instance.paths(), &GrantFilter::None)
                             .and_then(|cloned| cloned.reset(&ScratchGit, &|_| {}))
                             .map_err(|e| failed(format!("worker {name}: {e}")))?;
-                        state.put_worker(&WorkerRow {
-                            path: worker.path,
-                            source: source.clone(),
-                            item: None,
-                            base: worker.base.branch().to_string(),
-                            created_at: now,
-                        })?;
+                        state.worker_made(&worker, now)?;
                     }
                     project::workers_dir(&source)
                         .ok_or_else(|| failed("it has no parent folder".into()))?
@@ -495,7 +488,7 @@ mod tests {
         let workers = state.workers(&source).unwrap();
         assert_eq!(workers.len(), 2);
         for worker in &workers {
-            assert_eq!(worker.base, "main");
+            assert_eq!(worker.base.as_deref(), Some("main"));
             assert!(worker.path.join("src/main.rs").is_file());
             assert_eq!(project::resolve(&worker.path).unwrap().source(), source);
         }

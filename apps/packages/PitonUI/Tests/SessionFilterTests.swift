@@ -221,3 +221,21 @@ private func openKind(_ model: SessionFilterModel) -> SessionCriterion.Kind? {
     actions.perform(.selectPreviousSession)
     #expect(actions.selected == .session(3))
 }
+
+/// A project's number is its host's: on another host the filter keeps everything but the projects, on the same one all.
+@MainActor
+@Test func projectsLeaveTheFilterOnAnotherHost() throws {
+    let defaults = try #require(UserDefaults(suiteName: "filter-\(UUID().uuidString)"))
+    let project = SessionCriterion.project(.init(ProjectRef(id: 1, name: "app", path: "/p/app")))
+    let first = try filtering(defaults).sessionFilter
+    first.change { $0 = SessionFilter([project, .agent(.working)]) }
+    first.reached("a")
+    #expect(first.filter.criteria == [project, .agent(.working)], "chosen before the host said who it is")
+    let again = try filtering(defaults).sessionFilter
+    again.reached("a")
+    #expect(again.filter.criteria == [project, .agent(.working)])
+    let elsewhere = try filtering(defaults).sessionFilter
+    elsewhere.reached("b")
+    #expect(elsewhere.filter.criteria == [.agent(.working)])
+    #expect(try filtering(defaults).sessionFilter.filter.criteria == [.agent(.working)], "and stays so")
+}

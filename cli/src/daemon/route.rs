@@ -630,6 +630,7 @@ impl Daemon {
         let unread = self.unread_sessions();
         let mut flags = self.shown_flags();
         let previews = self.preview_marks();
+        let mut projects = BTreeMap::new();
         let drafts = self.drafts.all();
         let draft_of = |key: SessionKey| {
             drafts
@@ -652,6 +653,10 @@ impl Daemon {
                     session::Owner::Standalone => crate::messages::Recipient::Session { session: r.key },
                 };
                 let waiting = self.messages_waiting(recipient);
+                entry.project = projects
+                    .entry(r.project.clone())
+                    .or_insert_with(|| self.project_ref(&r.project))
+                    .clone();
                 entry.messages_waiting = waiting.total;
                 entry.unread = unread.contains(&r.key);
                 entry.flag = flags.remove(&r.key);
@@ -708,22 +713,22 @@ impl Daemon {
         sessions: &[SessionEntry],
         chats: &[super::ChatEntry],
     ) -> Vec<session::groups::SessionGroup> {
+        use crate::chat::ChatScope;
         let parent_chats = Self::parent_chats(chats);
         let projects: std::collections::BTreeSet<PathBuf> = sessions
             .iter()
             .filter(|s| s.item.is_some())
-            .map(|s| s.project.clone())
+            .filter_map(|s| s.project.as_ref().map(|project| project.path.clone()))
             .chain(parent_chats.keys().map(|(source, _)| source.clone()))
             .collect();
         let parents: BTreeMap<PathBuf, Vec<crate::relations::ParentRecord>> = projects
             .into_iter()
             .map(|project| {
                 let started = chats.iter().filter_map(|entry| match (&entry.scope, entry.parent) {
-                    (crate::chat::ChatScope::Parent { source, item }, Some(kind)) if *source == project => {
-                        Some((item, kind))
+                    (ChatScope::Parent { project: its, item }, Some(kind)) if its.path == project => Some((item, kind)),
+                    (ChatScope::Parent { .. }, Some(_) | None) | (ChatScope::App | ChatScope::Project { .. }, _) => {
+                        None
                     }
-                    (crate::chat::ChatScope::Parent { .. }, Some(_) | None)
-                    | (crate::chat::ChatScope::App | crate::chat::ChatScope::Project { .. }, _) => None,
                 });
                 let parents = session::groups::with_started(self.parents(&project), started);
                 (project, parents)
@@ -882,6 +887,7 @@ impl Daemon {
                     }
                 };
                 self.check_new_session(&target, caller)?;
+                self.check_saved_target(&draft.target)?;
                 (FirstPrompt::Saved(draft), None)
             }
             CreateRequest::Direct { target, text, title } => {

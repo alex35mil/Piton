@@ -90,7 +90,7 @@ impl Daemon {
         if !tracked {
             return Ok(SourceUpdated::NotTracked);
         }
-        let _held = self.worker_locks.hold(source).await;
+        let _held = self.source_lock(source).await.map_err(failed)?;
         let workspace = Workspace {
             path: source.to_path_buf(),
             checkout: source.to_path_buf(),

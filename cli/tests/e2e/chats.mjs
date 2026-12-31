@@ -11,7 +11,7 @@ import { basename, join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { asParts, configHome, liveSession, piton, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { asParts, configHome, liveSession, piton, pitonArgs, projectID, requireHost, testEnv, writeConfig } from "./config.mjs";
 import { answering, said } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -217,7 +217,7 @@ const tests = {
                 ["project", "repo's agent", true],
             ],
         );
-        assert.equal(first.chats[1].scope.source, ctx.source);
+        assert.equal(first.chats[1].scope.project.path, ctx.source);
         assert.equal(first.chats[1].session, undefined, "no pi until the first message");
         // The favorite was never worked in: its chat is saved, but has no message, so opening it says it's new.
         const fresh = await c.req("project.open", { project: ctx.source });
@@ -269,7 +269,7 @@ const tests = {
         );
         const epicChat = listed.chats.find((chat) => chat.scope.kind === "parent").chat;
         assert.equal(listed.chats.find((chat) => chat.chat === epicChat).session, undefined, "no pi until its first message");
-        assert.equal((await c.req("chat.open", { scope: { kind: "parent", source: ctx.source, item } })).chat, epicChat);
+        assert.equal((await c.req("chat.open", { scope: { kind: "parent", project: await projectID(c, ctx.source), item } })).chat, epicChat);
         const grouped = await until(
             () => list(c),
             (l) => l.groups.some((g) => g.chat === epicChat),
@@ -293,9 +293,9 @@ const tests = {
         assert.equal(opened.state, "ready", JSON.stringify(opened));
         assert.equal(opened.project.first_open, true);
         // Its chat opened but never used: still new.
-        await c.req("chat.open", { scope: { kind: "project", source: other } });
+        await c.req("chat.open", { scope: { kind: "project", project: await projectID(c, other) } });
         assert.equal((await c.req("project.open", { project: other })).project.first_open, true);
-        assert.ok((await list(c)).chats.some((chat) => chat.scope.source === other), "the opened chat is listed");
+        assert.ok((await list(c)).chats.some((chat) => chat.scope.project?.path === other), "the opened chat is listed");
         // A session there: worked in.
         const made = await liveSession(c, other, { title: "work" });
         assert.equal(made.state, "live", JSON.stringify(made));
@@ -308,7 +308,7 @@ const tests = {
         const other = join(ctx.dir, "Projects/other");
         mkdirSync(other);
         git(other, "init", "-q", "-b", "main");
-        const chatOf = (l) => l.chats.find((chat) => chat.scope.kind === "project" && chat.scope.source === other);
+        const chatOf = (l) => l.chats.find((chat) => chat.scope.kind === "project" && chat.scope.project?.path === other);
         assert.equal(chatOf(await list(c)), undefined, "not listed before it's worked in");
         // A session there, its chat never opened: the list carries the chat, with no pi.
         await liveSession(c, other, { title: "work" });
@@ -321,7 +321,7 @@ const tests = {
 
     async "a project chat is opened, starts on its first prompt, and stays out of the session list and History"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         const opened = await c.req("chat.open", { scope });
         assert.equal(opened.session, undefined, "no pi until the first prompt");
         assert.equal(opened.settings.kind, "rotating");
@@ -340,7 +340,7 @@ const tests = {
         const files = chain(ctx, opened.chat);
         assert.equal(files.length, 2, JSON.stringify(files));
         assert.ok(files[0].ended_at && files[0].last_message_at, "the first file closed with its messages");
-        const history = await c.req("project.sessions", { project: ctx.source });
+        const history = await c.req("project.sessions", { project: await projectID(c, ctx.source) });
         assert.deepEqual(history.sessions, [], "the chat's files aren't the project's History");
         // `piton attach` in the source never joins the chat's session.
         const attach = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.source, env: ctx.env, stdio: ["pipe", "pipe", "pipe"] });
@@ -351,7 +351,7 @@ const tests = {
 
     async "a chat's commands: looked up in the sandbox before its first message, the ones its pi then has"(ctx) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         const skill = join(ctx.agent, "skills/probe");
         mkdirSync(skill, { recursive: true });
         writeFileSync(join(skill, "SKILL.md"), "---\nname: probe\ndescription: A probe.\n---\n\nbody\n");
@@ -365,7 +365,7 @@ const tests = {
 
     async "a chat's models: chosen before its first message, kept across a rotation, a stop, and a choice in its session"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         const { chat } = await c.req("chat.open", { scope });
         const entry = async () => (await list(c)).chats.find((x) => x.chat === chat);
         assert.deepEqual(
@@ -408,7 +408,7 @@ const tests = {
 
     async "a chat that follows the default takes a changed one at its next conversation or resume; its own choice stays"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         mkdirSync(join(ctx.source, ".piton"), { recursive: true });
         // The daemon reads the project's defaults at each decision.
         const configure = (models, chats = "") =>
@@ -495,7 +495,7 @@ const tests = {
 
     async "a chat's refused first prompt retries on what the chat's models are then, the default complete"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         // A provider with no credentials: pi starts, and refuses the prompt.
         writeFileSync(
             join(ctx.agent, "models.json"),
@@ -561,7 +561,7 @@ const tests = {
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
             workflow: { kind: "epic" },
         });
-        const scope = { kind: "parent", source: ctx.source, item };
+        const scope = { kind: "parent", project: await projectID(c, ctx.source), item };
         const { chat } = await c.req("chat.open", { scope });
         const own = { model: { provider: "faux", id: "faux-1" }, reviewer: { kind: "follow" } };
         await c.req("chat.choose", { chat, models: { kind: "own", choice: own } });
@@ -605,7 +605,7 @@ const tests = {
         // No tracker here can say #10 is an Epic, so its record does while its chat is opened, and then goes: what's left
         // is what a start from the tracker leaves, a chat with its kind and no record.
         await record();
-        const { chat } = await c.req("chat.open", { scope: { kind: "parent", source: ctx.source, item } });
+        const { chat } = await c.req("chat.open", { scope: { kind: "parent", project: await projectID(c, ctx.source), item } });
         execFileSync("sqlite3", [
             "-cmd",
             ".timeout 5000",
@@ -635,7 +635,7 @@ const tests = {
 
     async "rotation by the idle gap, the token budget, and Clear Context; never twice without a message"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         const { chat } = await c.req("chat.open", { scope });
         await say(c, chat, scope, "one", "a");
         assert.equal(chain(ctx, chat).length, 1);
@@ -818,11 +818,11 @@ const tests = {
         assert.equal(planned.type, "relations", JSON.stringify(planned));
         await c.req("session.stop", { session: key });
         // Not a recorded parent: refused.
-        const unknown = await c.reqRaw("chat.open", { scope: { kind: "parent", source: ctx.source, item: item(30) } });
+        const unknown = await c.reqRaw("chat.open", { scope: { kind: "parent", project: await projectID(c, ctx.source), item: item(30) } });
         assert.equal(unknown.ok, false);
         assert.match(unknown.error, /isn't an Epic or a parent Task/);
         // A new worker, named from the item.
-        const scope = { kind: "parent", source: ctx.source, item: item(10) };
+        const scope = { kind: "parent", project: await projectID(c, ctx.source), item: item(10) };
         const { chat, settings } = await c.req("chat.open", { scope });
         assert.equal(settings.kind, "parent");
         await c.req("chat.send", { chat, message_id: "a", text: "env" });
@@ -845,7 +845,7 @@ const tests = {
         // The other Epic's worker exists already: its chat runs there.
         const made = execFileSync(piton, pitonArgs(ctx.dir, ["worker", "create", "epic twenty", "--source", ctx.source, "--item-id", "github:o/r#20", "--json"]), { env: ctx.env }).toString();
         const worker = JSON.parse(made).worker.path;
-        const other = { kind: "parent", source: ctx.source, item: item(20) };
+        const other = { kind: "parent", project: await projectID(c, ctx.source), item: item(20) };
         const opened = await c.req("chat.open", { scope: other });
         await c.req("chat.send", { chat: opened.chat, message_id: "b", text: "hello" });
         const reused = await until(() => c.req("chat.open", { scope: other }), (o) => o.session?.state === "live", "no reused session", 60000);
@@ -873,7 +873,7 @@ const tests = {
         assert.ok(!existsSync(childWorker), "the child's worker is deleted with its Epic's");
         assert.ok(!existsSync(worker));
         await until(() => list(c), (l) => !l.chats.some((chat) => chat.chat === opened.chat), "the chat is still listed");
-        const history = await c.req("project.sessions", { project: ctx.source });
+        const history = await c.req("project.sessions", { project: await projectID(c, ctx.source) });
         const retired = history.sessions.find((e) => e.kind === "chat");
         assert.equal(retired?.chat, opened.chat, JSON.stringify(history));
         assert.equal(retired.name, "Epic 20");
@@ -902,7 +902,7 @@ const tests = {
         await c.req("worker.delete", { path: again.workspace, seen: check10b.seen });
         await until(() => list(c), (l) => !l.chats.some((c2) => c2.chat === chat), "Epic 10's chat is still listed");
         await c.req("chat.delete", { chat });
-        assert.ok(!(await c.req("project.sessions", { project: ctx.source })).sessions.some((e) => e.kind === "chat" && e.chat === chat));
+        assert.ok(!(await c.req("project.sessions", { project: await projectID(c, ctx.source) })).sessions.some((e) => e.kind === "chat" && e.chat === chat));
         assert.equal(chain(ctx, chat).length, 0, "its chain is gone");
         c.close();
     },
@@ -931,7 +931,7 @@ const tests = {
         const saved = await c.req("draft.save", { draft: "epic-40", target, text: "/epic #40 Epic 40", at: 2 });
         const started = await c.req("session.create", { draft: "epic-40", expected: saved.draft.target });
         assert.ok(started.chat, `the Epic's prompt went to its chat: ${JSON.stringify(started)}`);
-        const scope40 = { kind: "parent", source: ctx.source, item: item(40, "Epic 40") };
+        const scope40 = { kind: "parent", project: await projectID(c, ctx.source), item: item(40, "Epic 40") };
         const opened = await until(() => c.req("chat.open", { scope: scope40 }), (o) => o.session?.state === "live", "no Epic chat session", 60000);
         assert.equal(opened.chat, started.chat);
         assert.ok(!(await c.req("sessions.list")).sessions.some((s) => s.key === opened.session.key), "the chat's session isn't listed");
@@ -962,7 +962,7 @@ const tests = {
         const from = c.lines.length;
         const direct = await c.req("session.create", { target: { ...target, item: item(41, "Epic 41") }, text: "/epic #41 Epic 41" });
         assert.ok(direct.chat, JSON.stringify(direct));
-        const scope41 = { kind: "parent", source: ctx.source, item: item(41, "Epic 41") };
+        const scope41 = { kind: "parent", project: await projectID(c, ctx.source), item: item(41, "Epic 41") };
         await until(() => c.req("chat.open", { scope: scope41 }), (o) => o.session?.state === "live", "no session in Epic 41's chat", 60000);
         const lists = c.lines.slice(from).filter((m) => m.type === "sessions");
         assert.ok(lists.length > 0, "the lists were sent");
@@ -979,7 +979,7 @@ const tests = {
             workflow: { kind: "feature" },
         });
         assert.ok(parent === null || parent.type === "relations", JSON.stringify(parent));
-        const scope50 = { kind: "parent", source: ctx.source, item: item(50, "Task 50") };
+        const scope50 = { kind: "parent", project: await projectID(c, ctx.source), item: item(50, "Task 50") };
         const moved = await until(() => c.req("chat.open", { scope: scope50 }), (o) => o.session?.key === task.key, "the Task's session didn't move");
         assert.equal(chain(ctx, moved.chat).length, 1, "its file is the chain's first link");
         assert.ok(!(await c.req("sessions.list")).sessions.some((s) => s.key === task.key), "it left the session list");
@@ -1002,7 +1002,8 @@ const tests = {
     async "a session in a worker that starts an Epic, or turns its Task into one, becomes the Epic's chat's"(ctx, d) {
         const c = viewClient(ctx);
         const item = (n) => ({ id: `github:o/r#${n}`, reference: `#${n}`, title: `Item ${n}` });
-        const scope = (n) => ({ kind: "parent", source: ctx.source, item: item(n) });
+        const project = await projectID(c, ctx.source);
+        const scope = (n) => ({ kind: "parent", project, item: item(n) });
         const epic = { kind: "epic", branches: { base: "main", relation: "none" } };
         const task = { kind: "task", branch: { name: "t", start: "main", target: "main" } };
         // An idle session's pi may restart, closing this channel, before the reply: `null`.
@@ -1129,7 +1130,7 @@ const tests = {
         writeFileSync(join(ctx.source, ".piton/config.local.toml"), "[sessions]\nmax_working = 2\n");
 
         // The project's chat, and its pi's channel.
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         const { chat } = await c.req("chat.open", { scope });
         await c.req("chat.send", { chat, message_id: "m1", text: "env" });
         const pi = await piChannel(c, chat, scope);
@@ -1177,7 +1178,7 @@ const tests = {
         await answer(asked65, "once");
         const started65 = await splitting;
         assert.equal(started65.started?.kind, "chat", JSON.stringify(started65));
-        const chat65 = await idle(c, { kind: "parent", source: ctx.source, item: item(65, "Task 65") });
+        const chat65 = await idle(c, { kind: "parent", project: await projectID(c, ctx.source), item: item(65, "Task 65") });
         assert.equal(chat65.chat, started65.started.chat);
         assert.deepEqual(chat65.gates, { plan: true, submit: true, ship: false }, "the chat took the chosen gates");
         // Once, with the gates the user chose: a new worker for the item, the first prompt the item's, started by the chat.
@@ -1236,7 +1237,7 @@ const tests = {
         assert.equal(startedEpic.started.kind, "chat");
         // Both count while they work: a prompt starts once they settle. Instructions go with items only.
         await settled([started64.started.session.key]);
-        await idle(c, { kind: "parent", source: ctx.source, item: item(70, "Epic 70") });
+        await idle(c, { kind: "parent", project: await projectID(c, ctx.source), item: item(70, "Epic 70") });
         const prompt = await start({ work: { kind: "prompt", text: "env", title: "Look around" } });
         assert.equal(prompt.type, "session_started", JSON.stringify(prompt));
         const instructed = await start({ work: { kind: "prompt", text: "x" }, instructions: "y" });
@@ -1262,7 +1263,7 @@ const tests = {
 
     async "asking up front, and always in this project"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         const { chat } = await c.req("chat.open", { scope });
         await c.req("chat.send", { chat, message_id: "m1", text: "env" });
         const pi = await piChannel(c, chat, scope);
@@ -1286,7 +1287,7 @@ const tests = {
 
     async "for this chat outlives its rotation; always everywhere saves the global file"(ctx, d) {
         const c = viewClient(ctx);
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         const { chat } = await c.req("chat.open", { scope });
         await c.req("chat.send", { chat, message_id: "m1", text: "env" });
         let pi = await piChannel(c, chat, scope);
@@ -1325,7 +1326,7 @@ const tests = {
         mkdirSync(other, { recursive: true });
         git(other, "init", "-q", "-b", "main");
         git(other, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
-        const otherScope = { kind: "project", source: other };
+        const otherScope = { kind: "project", project: await projectID(c, other) };
         const otherChat = (await c.req("chat.open", { scope: otherScope })).chat;
         await c.req("chat.send", { chat: otherChat, message_id: "o1", text: "env" });
         const otherPi = await piChannel(c, otherChat, otherScope);

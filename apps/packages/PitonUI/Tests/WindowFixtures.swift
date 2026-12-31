@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 
 @testable import PitonKit
 @testable import PitonUI
@@ -40,7 +41,8 @@ func liveSession(_ status: SessionStatus, _ fields: [String: JSON] = [:]) throws
 /// A session in a worker with `fields` (its state among them) over the usual ones.
 func sessionEntry(_ fields: [String: JSON]) throws -> SessionEntry {
     let session: [String: JSON] = [
-        "key": .integer(7), "kind": .string("session"), "project": .string("/p/app"), "runtime": .string("sandbox"),
+        "key": .integer(7), "kind": .string("session"), "project": ProjectRef.at("/p/app").json,
+        "runtime": .string("sandbox"),
         "reviewer": .object(["kind": .string("follow")]),
         "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
         "created_at": .integer(7), "updated_at": .integer(7),

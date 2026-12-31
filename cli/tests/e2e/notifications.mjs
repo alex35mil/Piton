@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { http2Post, serve } from "../../../relay/src/node.ts";
 import { Relay } from "../../../relay/src/relay.ts";
 import { runCases, startDaemon, withDaemon } from "./cases.mjs";
-import { asParts, configHome, liveSession, newSession, testEnv, writeConfig } from "./config.mjs";
+import { asParts, configHome, liveSession, newSession, projectID, testEnv, writeConfig } from "./config.mjs";
 import { picking } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -260,7 +260,7 @@ async function epicChat(ctx, c) {
         workflow: { kind: "epic" },
     });
     assert.equal(recorded.type, "relations", JSON.stringify(recorded));
-    const scope = { kind: "parent", source: ctx.ws, item };
+    const scope = { kind: "parent", project: await projectID(c, ctx.ws), item };
     const { chat } = await c.req("chat.open", { scope });
     await c.req("chat.send", { chat, message_id: "env", text: "env" });
     const key = await until(async () => {
@@ -525,7 +525,7 @@ const tests = {
             workflow: { kind: "epic" },
         });
         assert.equal(recorded.type, "relations", JSON.stringify(recorded));
-        const scope = { kind: "parent", source: ctx.ws, item };
+        const scope = { kind: "parent", project: await projectID(phone, ctx.ws), item };
         const epic = async () => (await phone.req("chat.open", { scope })).session;
         // Its chat's first session, then the same chat again.
         for (const start of ["new", "in use"]) {
@@ -547,7 +547,7 @@ const tests = {
         const phone = viewClient(ctx, "phone", "iphone");
         await register(phone, "phone", "aa01");
         const { recorder, epic } = await epicChat(ctx, phone);
-        const scope = { kind: "parent", source: ctx.ws, item: { id: "github:o/r#40", reference: "#40", title: "Epic 40" } };
+        const scope = { kind: "parent", project: await projectID(phone, ctx.ws), item: { id: "github:o/r#40", reference: "#40", title: "Epic 40" } };
         const { key } = (await phone.req("chat.open", { scope })).session;
         await service.wait(shows(key));
         // A chat's session isn't among the list's sessions: its chat's entry has it.

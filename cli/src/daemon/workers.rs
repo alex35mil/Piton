@@ -2,13 +2,13 @@
 //! a session's channel (`agent/workers.rs`). Creations and updates in one source run one at a time, whoever asks: each
 //! holds its source's lock from its first check to its last change. Deleting them is `worker_deletions.rs`'s.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use tokio::sync::watch;
 
 use super::{Daemon, protocol::WorkerEntry};
 use crate::{
-    project::{CreateRequest, WorkerInfo, WorkerPhase, WorkerRefusal, Workspace},
+    project::{CreateRequest, WorkerInfo, WorkerPhase, WorkerRefusal, Workspace, identity::ProjectId},
     session::lock,
 };
 
@@ -21,17 +21,14 @@ pub(super) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T>
         .unwrap_or_else(|e| Err(WorkerRefusal::Failed { message: e.to_string() }))
 }
 
-/// One lock per source checkout (canonical), made on first use.
+/// One lock per project, for its source checkout, made on first use.
 #[derive(Debug, Default)]
-pub struct SourceLocks(std::sync::Mutex<std::collections::HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>);
+pub struct SourceLocks(std::sync::Mutex<HashMap<ProjectId, Arc<tokio::sync::Mutex<()>>>>);
 
 impl SourceLocks {
-    /// Waits for `source`'s lock: held for a whole creation or update there.
-    pub async fn hold(&self, source: &std::path::Path) -> tokio::sync::OwnedMutexGuard<()> {
-        let slot = lock(&self.0)
-            .entry(source.to_path_buf())
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-            .clone();
+    /// Waits for the lock of `project`'s source: held for a whole creation or update there.
+    async fn hold(&self, project: ProjectId) -> tokio::sync::OwnedMutexGuard<()> {
+        let slot = lock(&self.0).entry(project).or_default().clone();
         slot.lock_owned().await
     }
 }
@@ -62,8 +59,14 @@ impl Daemon {
             .and_then(|worker| worker.path.file_name().map(|n| n.to_string_lossy().into_owned())))
     }
 
-    async fn source_lock(&self, source: &std::path::Path) -> tokio::sync::OwnedMutexGuard<()> {
-        self.worker_locks.hold(source).await
+    /// Waits for the lock of the project whose source is at `source`.
+    pub(super) async fn source_lock(&self, source: &std::path::Path) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        let failed = |message: String| WorkerRefusal::Failed { message };
+        let project = lock(&self.state)
+            .project_at(source)
+            .map_err(|e| failed(e.to_string()))?
+            .ok_or_else(|| failed(format!("{} is the Assistant's folder", source.display())))?;
+        Ok(self.worker_locks.hold(project.id).await)
     }
 
     /// Creates a worker of `request.source`'s source: clones its working tree as it is, then brings the clone to its
@@ -75,7 +78,7 @@ impl Daemon {
             move || crate::project::source_of(&from)
         })
         .await?;
-        let _held = self.source_lock(&source).await;
+        let _held = self.source_lock(&source).await?;
         // The sessions of the last worker of that name are still listed, in it.
         if let Some(refusal) =
             crate::project::name::slug(&request.name).and_then(|name| self.name_in_deletion(&source, name.as_str()))
@@ -83,6 +86,35 @@ impl Daemon {
             return Err(refusal);
         }
         phase.send_replace(WorkerPhase::Local);
+        // Only where nothing is. A path that can't be read may still have its worker: the creation refuses it, and its
+        // row stays.
+        let path = crate::project::name::slug(&request.name)
+            .and_then(|name| Some(crate::project::workers_dir(&source)?.join(name.as_str())))
+            .filter(|path| matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound));
+        let recorded = |change: std::result::Result<(), crate::state::StateError>, path: &std::path::Path| {
+            if let Err(e) = change {
+                crate::log!("worker {}: can't record it: {e}", path.display());
+            }
+        };
+        if let Some(path) = &path {
+            recorded(lock(&self.state).making_clone(path, crate::session::now_ms()), path);
+        }
+        let made = self.make_worker(source, request, phase).await;
+        // One that failed was removed again, whoever had listed it meanwhile.
+        if let (Err(_), Some(path)) = (&made, &path) {
+            let gone = lock(&self.state).worker_deleted(path, crate::session::now_ms());
+            recorded(gone.map(drop), path);
+        }
+        made
+    }
+
+    /// Makes the worker, with its source's lock held.
+    async fn make_worker(
+        &self,
+        source: PathBuf,
+        request: CreateRequest,
+        phase: watch::Sender<WorkerPhase>,
+    ) -> Result<WorkerInfo> {
         let mise = self.worker_mise()?;
         let paths = self.config().paths.clone();
         let filter = self.source_filter(&source);
@@ -184,14 +216,14 @@ mod tests {
     #[tokio::test]
     async fn one_operation_at_a_time_per_source() {
         let locks = SourceLocks::default();
-        let (a, b) = (PathBuf::from("/p/a"), PathBuf::from("/p/b"));
-        let held = locks.hold(&a).await;
-        let same = tokio::time::timeout(Duration::from_millis(50), locks.hold(&a)).await;
+        let (a, b) = (ProjectId(1), ProjectId(2));
+        let held = locks.hold(a).await;
+        let same = tokio::time::timeout(Duration::from_millis(50), locks.hold(a)).await;
         assert!(same.is_err(), "the same source waits");
-        let other = tokio::time::timeout(Duration::from_millis(50), locks.hold(&b)).await;
+        let other = tokio::time::timeout(Duration::from_millis(50), locks.hold(b)).await;
         assert!(other.is_ok(), "another source doesn't");
         drop(held);
-        let after = tokio::time::timeout(Duration::from_millis(50), locks.hold(&a)).await;
+        let after = tokio::time::timeout(Duration::from_millis(50), locks.hold(a)).await;
         assert!(after.is_ok(), "free once released");
     }
 }

@@ -74,6 +74,7 @@ pub use self::{
         Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
         Listing as CredentialListing, Outcome as CredentialOutcome, Reply as CredentialReply,
     },
+    drafts::NewSessionDraft,
     projects::{
         OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
         Projects, TrackerState, WorkflowsState,

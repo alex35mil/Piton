@@ -4,11 +4,11 @@
 //!
 //! - [`db`]: opening, the schema's migrations, and the backup before migrating. `schema.sql` is version 1.
 //! - [`file`]: what is at the database's path, so an earlier Piton's is refused before anything touches it.
-//! - [`sessions`]: Piton sessions, their drafts, and recent projects.
+//! - [`sessions`]: Piton sessions and their drafts.
 //! - [`relations`]: work relations: tracker items, workflow entities, pull requests, state changes, and sessions'
 //!   tracker items.
 //! - [`blockers`]: what blocks started workflow entities.
-//! - [`workers`]: the workers the daemon made.
+//! - [`projects`]: projects and their folders (sources, workers' clones), with the machine and scope they're in.
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
 //! - [`messages`]: messages between agents, kept until pi takes them.
 //! - [`merge_queue`]: who's in line to merge into each target.
@@ -24,9 +24,9 @@
 //!   CLI makes without the daemon (trust, workers).
 //!
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
-//! each repository's grants, `crate::trust`), `sessions`, `drafts`, `projects`, `session_flags`, and `failed_starts`
+//! each repository's grants, `crate::trust`), `sessions`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`,
-//! `workflow_entity_blockers`, and `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
+//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `app_runs` and
 //! `app_run_host_answers` (`crate::app_runs`), and `merge_queues` (`crate::merge_queue`).
@@ -44,12 +44,12 @@ mod messages;
 mod preview_comments;
 mod previews;
 mod processes;
+mod projects;
 mod relations;
 mod sessions;
 mod transfer;
 mod unread;
 mod worker_deletions;
-mod workers;
 
 use std::path::PathBuf;
 

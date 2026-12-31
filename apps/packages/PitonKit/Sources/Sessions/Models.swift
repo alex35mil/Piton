@@ -273,12 +273,12 @@ public struct ModelList: Sendable, Hashable, Decodable {
 /// default model by project.
 public struct ModelNames: Sendable, Hashable {
     private var byName: [String: String] = [:]
-    private var defaults: [String: String] = [:]
+    private var defaults: [ProjectID: String] = [:]
 
     public init() {}
 
     /// Remembers every model `list` names, and its default model as `project`'s (none for a list of no project).
-    public mutating func remember(_ list: ModelList, project: String?) {
+    public mutating func remember(_ list: ModelList, project: ProjectID?) {
         for model in list.models {
             byName[Self.key(model.provider, model.id)] = model.name
         }
@@ -286,7 +286,7 @@ public struct ModelNames: Sendable, Hashable {
     }
 
     /// The name of the model `choice` starts with in `project`: the chosen one, else the project's default.
-    public func name(for choice: ModelChoice, project: String) -> String? {
+    public func name(for choice: ModelChoice, project: ProjectID) -> String? {
         choice.model.map(name(of:)) ?? defaults[project]
     }
 

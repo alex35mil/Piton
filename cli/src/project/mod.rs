@@ -10,6 +10,7 @@ pub mod deletion;
 pub mod diff;
 pub mod files;
 pub mod git;
+pub mod identity;
 mod leftovers;
 pub mod name;
 mod pr_review;

@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -15,9 +16,9 @@ private func failed(_ run: String) throws -> SessionEntry {
     ])
 }
 
-private let project = ChatScope.project(source: "/p/app")
+private let project = ChatScope.project(.at("/p/app"))
 private let epic = ChatScope.parent(
-    source: "/p/app", item: SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic"))
+    .at("/p/app"), item: SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic"))
 
 @MainActor
 private func ids(_ session: SessionEntry) -> [String] {
@@ -138,7 +139,7 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     ]
     #expect(actions.sessionList.order == [.session(2)])
     #expect(actions.sessionList.projects.first?.fold?.count == 1)
-    actions.toggleStopped(in: try #require(actions.store.projects.first).path)
+    actions.toggleStopped(in: try #require(actions.store.projects.first).id)
     #expect(actions.sessionList.order == [.session(2), .session(1)])
     #expect(try !stoppedSession(atSource).showsUnderChat)
     #expect(try stoppedSession(atSource.merging(["flag": flag]) { $1 }).showsUnderChat)

@@ -307,7 +307,7 @@ checkout, trust decision, and pattern until pi's settings, `models.json`, packag
 `.pi/settings.json` or `.pi/extensions/`, change.
 
 **Tracker issues** (`tracker/`): the creation route offers a workspace's open tracker items that no worker of the
-project is for yet (the items of its `workers` rows), read by the daemon over HTTPS (`reqwest`), fresh on each request.
+project is for yet (the items its workers are recorded for), read by the daemon over HTTPS (`reqwest`), fresh on each request.
 Nothing is read when the workspace doesn't use workflows or has no `[workflows.tracker]`; the reply says which, so the apps show
 the tracker step only when there is one. Open means not the configured Done or Canceled Status and not closed (on
 Linear, no `completed` or `canceled` state type, which also leaves out Duplicate). Items carry their Status (its name
@@ -406,8 +406,8 @@ says "worker".
   `rebase-apply`, `sequencer`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, the linked `worktrees`, and
   `index.lock`), one `clonefile(2)` per entry; links `.piton/.local`; and sets `agent.source` and `agent.label` in its
   Git config. The stable ID of the work item the worker is for (a tracker issue or Project, an incoming pull request)
-  and its base branch (see "A worker's base" below) are its `workers` row in the state database, written once the
-  worker exists and removed when it's deleted; its item changes only when its session becomes a parent's chat's
+  and its base branch (see "A worker's base" below) are in its folder's row in the state database (`project_folders`), written once the
+  worker exists; when it's deleted the row stays, marked deleted, and nothing lists it; its item changes only when its session becomes a parent's chat's
   ("Parents start in their chat"). Then it brings the clone to
   that branch (see "Updating a checkout" below): fetch, check out the base at the remote's commit with its upstream
   set, delete every other local branch (the source's branches stay in the source; in the worker they'd count as
@@ -427,7 +427,7 @@ says "worker".
 - **`piton worker info [<path>]`:** the worker containing a path (the worker itself or a folder inside it), or
   `not_a_worker`. Read by the CLI itself with the daemon's own resolver and the worker's row from the state database,
   opened read-only, so it works without the daemon. The Neovim plugin asks it instead of checking the layout itself.
-- **A worker's item and base** come from its `workers` row. A worker with no row (one made before the daemon kept
+- **A worker's item and base** come from its folder's row. A worker with no recorded base (one made before the daemon kept
   them) has no item, and the default branch as its base (`unrecorded`).
 - **A worker's base** is the branch its work starts from and ships into. Piton's core decides it; clients send only the
   work item (`--item-id`), never a branch. The core looks the item up in the source's work relations (see
@@ -627,12 +627,15 @@ skipped.
 
 Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
 
+- A project has a number (`ProjectId`), given the first time its source's folder is seen and never reused; its path and name are facts
+  about it. What the apps get names a project as `{id, name, path}`, and they ask for one by its number (`project` below).
+  `project.open` and `project.favorite` take its folder instead: one from the roots' tree may have no number yet. The daemon
+  checks a project's path against the roots on every request, however it was named.
 - `project.open {project}` → a project chosen for a new session: `{state: "trust_needed", needed}` when the user
-  hasn't decided its repository's trust (asked before any prompt), else `{state: "ready", project: {path, name,
+  hasn't decided its repository's trust (asked before any prompt), else `{state: "ready", project: {id, path, name,
   workflows, tracker, defaults: {checkout, runtime, choice}, first_open}}`. `workflows` is `off`, `not_set_up` (on, but the source checkout has no `.piton/`: a
   candidate for project setup), or `ready`; `tracker` is `available` when there's a tracker or a GitHub forge.
-  `first_open` is true when Piton has never worked in it: no session was ever created there (the state database's
-  `projects`) and its chat never had a message (a favorite's chat is saved before it's used). Computed under the trust the user gave. Where the flow goes next is its trigger's,
+  `first_open` is true when Piton has never worked in it: no session was ever created there (its `last_used_at` in the state database) and its chat never had a message (a favorite's chat is saved before it's used). Computed under the trust the user gave. Where the flow goes next is its trigger's,
   never the project's, with one exception: New Session's empty prompt on a `first_open` project opens the project's
   chat instead ("Chats").
 - `workspaces.tree` lists grouping folders and projects only: workers and the `<repo>.workers` folders that hold
@@ -647,13 +650,13 @@ Where sessions start, for the apps' new-session flow (`daemon/projects.rs`):
   so the apps show it without another request.
 
 - `projects.list` → `{favorites, recent}`: the host file's `projects.favorites`, by folder name (whatever its case, then by path; the file keeps its own order), and the 10 projects sessions were
-  most recently created in (the state database's `projects`, updated by `session.create`). Each is `{path, name,
+  most recently created in (`projects.last_used_at` in the state database, set by `session.create`). Each is `{path, name,
   state}`, `state` `available` or `unavailable` with its `reason` (missing, not a checkout, outside the roots).
 - `project.favorite {project, favorite}` → `{favorites, recent}` after the change: adds the project to the host file's
   `projects.favorites` (last, written from the home folder as `~/…`) or removes every entry that expands to it. The project is
   checked against the roots; adding it twice or removing one that isn't listed changes nothing. The apps offer it as
   Add to Favorites and Remove from Favorites in a project row's ⌘K.
-- `project.workers {project}` → `{workers}`: the project's workers (`name`, `path`, `label`, `item_id?`, `base`), the
+- `project.workers {project}` → `{workers}`: the project's workers (`id`, its folder's number, `name`, `path`, `label`, `item_id?`, `base`), the
   listing `piton worker ls` uses, for the prompt's choice of where it runs.
 - `project.sessions {project, before?, limit?}` → `{sessions, has_more}`: the project's history, newest first, 20 a
   page: its `stopped` sessions (`{kind: "session", key, title?, checkout, updated_at}`), its archived ones (`{kind:
@@ -881,7 +884,7 @@ created: it exists for its scope, and its pi starts on its first prompt, through
 The project's chat discusses, files work, and starts sessions, fire and forget: it doesn't follow or manage them;
 threads ("Threads" below) are its focused siblings at the source. Only a parent's chat manages.
 
-- **Scope**, a sum type: `app` (Piton itself); `project {source}`; `parent {source, item}`, an Epic or parent Task the
+- **Scope**, a sum type: `app` (Piton itself); `project {project}`; `parent {project, item}` (the project by its source's path; in the apps' protocol, `{id, name, path}` as sent, the number as asked for), an Epic or parent Task the
   project's relations record (anything else is refused, `not_a_parent`). One chat per scope (the state database's
   `chats`, unique by the scope's key: the app; the source; the source and the item's id).
 - **Where it runs:**
@@ -1076,7 +1079,7 @@ read refuses the creation (`item_unreadable`, naming the item): starting a sessi
   session's owner is the chat, its pi file the chain's first link, and the models it runs with and its gates the chat's
   own (gates the user already set for the chat stay; the session's `ship` doesn't come along, since it wasn't chosen for
   the parent: it waits). Its worker is the parent's from then on, whatever it was made for
-  (its `workers` row's item), so deleting it retires the chat. It leaves the session list, and the group shows the
+  (its recorded item), so deleting it retires the chat. It leaves the session list, and the group shows the
   chat. pi decides whether it's a chat's session at load, so it restarts on its file
   (`StopReason::Restart`) once the session is idle, waiting up to 30 minutes for a run to end; a stopped session
   resumes as the chat's. A client attached through `piton attach` loses the session at the restart and can't join it
@@ -1743,15 +1746,15 @@ arrive out of request order.
 
 | Request | Data |
 | --- | --- |
-| `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, created_at, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, created_at, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
+| `sessions.list` | `{sessions, drafts, groups, chats}`: every session the host keeps but archived ones: `{key, project, checkout, workspace?, runtime, reviewer, title?, item?, state, ..., draft?, created_at, updated_at, message_at?, messages_waiting?}`; and the drafts of sessions not created yet, each with its `project` (newest first). `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (a pending worker), or `{kind: "worker", name}`. `state` is `creating` (`run`, `step`), `live` (`status`, `active_at`: Unix ms of the status's last change or the launch, `clients`, `pid?`, `pi_id?`, `pi_file?`), `failed` (`run`, `step`, `error`, `message`), or `stopped` (resumes any time). `draft` is its prompt box's `{key, text, updated_at}`. `choice` is a first run's model choices until it launches, absent when nothing was chosen. `workspace` is absent until a new worker is created. `item` is the session's current item: the latest it took up (`session_tracker_items`), else the one it was created for. `message_at` is Unix ms of its conversation's newest message, absent until it has one. `messages_waiting` counts other agents' messages its pi doesn't have yet, absent at none ("Messages between agents"). `groups` is `[{parent: {id, reference?, title, kind: "epic" \| "task"}, chat?, created_at, children}]`, each child `{kind: "session", session}` or `{kind: "group", group}` (a parent Task's group nested in its Epic's): sessions under their Epic or parent Task, each session once, headed by the parent's chat (see the session list). `chats` is the chats' list (see "Chats"). See "Sessions" |
 | `sessions.subscribe` | `{}`; then pushes `sessions` and `daemon {state}` lines on change |
 | `daemon.state` | `{state}`: `host_id`, `keep_awake` (enabled), `awake` (held now), `sessions` (live count), `logging` (`policy`, `default`), `credential_refresh` (`state`: `none`, `waiting` with `secrets` and `sessions` (`session`, `title?`, `status`), `restarting`, `ended` with `restarted` and `failed` (`session`, `message`), or `canceled`; see "Credential proxy"), `settings` (each with `key`, `scope` (`host`, `client`, `project`), `value` (a client setting's on this connection's device), `location` (`file` with `placement` `shared`, `local`, or null; for a client setting, `devices` with `sections`, the value of each section the file sets, and `section`, the one in effect on this device or null; or, for a value the global pair merges entry by entry (a `[sandbox]` map, `presets`, `workers.clone.skipped_paths`, `models.profiles`), `entries`: each entry of each file, the local one before the shared one for the same entry, with `entry`, `value` (as the file writes it; a profile's is its model choice), `placement`, `overridden` (`no`, `whole`, or `options` with `keys`: a preset's options the local entry sets), and a list item's `options` (`key`, `set?`, the `value` in effect and its `source`: `shared`, `local`, or `default`)), `value_type` (`bool`, `text`, `command_line` (a command as one line, as typed in a terminal; the daemon splits it, quotes and backslashes only, into the file's list of arguments), `text_list`, `integer` with `min`, `max`, `step`, and `unit?`, `integer_or_word` with an `integer`'s fields, `start` (the number a change from the word starts with), `number_title`, and `word` (a choice), `duration` with `never`, `choice` with `options`, `choice_list` with `choices` (each `name`, `description?`, and `options?`: `key`, `title`, `values`, `default`), `map` with `values` and `placeholder`, `models` (its value is `{kind: "profile", name, choice}`, `{kind: "own", choice}`, or null), `model_profiles`, `text_pairs` with `placeholders` (an example of each half), `session_widgets` with `widgets` (each `name`, `description`, and `extends`), `token` with `token_type`; a choice or a value is `{name, title?, description?}`), `applies` (`live`, or `restart` with `pending`), `place` (`section`, `subsection`, `advanced`, and `widget?`: the session widget a subsection is about, on whose own page a phone shows it), `title`, `description?`, `warning?`, `sorted?`: for a list shown by name (`projects.folders`, `projects.favorites`), each shown item's place in `value`, which keeps the file's order), `settings_sections` (each `section`, `group`, `group_title`, `title`, and `subsections` with `title` and `caption`, in order), `theme` (`resolved` or `error`, `contrast`, `themes`, `tokens`: each token the user can set, `{key, title, group, group_title, summary, advanced, token_type}`, with `token_type` `{kind}` (`color`, `length` or `number` with `min`, `max?`, `step`, and `unit?`, `font_family`, `font_weight` or `keyword` with `names`); `customizations`: the overrides in effect on this connection's device (every theme's, the theme in use's own, its palettes in use's colors), each `{target, token, setting}`, `target` `{kind: "every_theme"}`, `{kind: "theme", theme}`, or `{kind: "palette", theme, palette}`, `setting` a client setting as above with `value_type` `token`; see "Themes"), `settings_error` |
 | `settings.set {scope, key, value, local?, section?}` | `{state}`; the key in the global file of `scope`; `value: null` resets. `host`, `project`: `local` moves the key between the shared and `.local` file; `section` is refused. `client`: `section` (`default`, `mac`, `mobile`, `iphone`, `ipad`) is required and `local` refused; a value sets that section and removes the narrower sections that apply to this connection's device, so it's the one in effect there; `null` removes only that section. A customization's key (`appearance.tokens."<token>"`, `appearance.overrides.<theme>.tokens."<token>"`, `appearance.overrides.<theme>.palettes.<palette>."<token>"`) is a client setting too, checked against the token catalog (the token exists, fits there: colors only in a palette, and the value parses for its type) |
 | `settings.entry {scope, key, entry, file, change}` | `{state}`; one entry of a setting whose location is `entries`, in the global file `file` (`shared` or `local`) names and nowhere else: `change` is `{kind: "set", value}` (a map key's value, a profile's model choice, a flag's `{name, color}`, or the list item: its name, or a table with its name and options; a new entry is added), `{kind: "add", value}` (a new flag, `entry` being its name: the daemon makes its key, one neither file has), `{kind: "rename", to}` (a map key, a profile, or a text item), `{kind: "remove"}`, or `{kind: "move"}` (to the other file, refused when that file has the entry). Renaming or removing a profile is refused while a global file's defaults name it and no other global file has it. `settings.set` refuses a value for such a setting; `null` clears both files |
 | `daemon.logging {policy}` | `{state}`; until it expires or the daemon restarts |
 | `workspaces.tree` | `{roots, truncated}`; see "Workspace roots" |
-| `tracker.issues {workspace, list: "priority" \| "recent"}` | `{state: "workflows_off", path}`, `{state: "no_tracker", reason: "absent" \| "disabled", path?}`, or `{state: "ready", provider?, items, problems?}`, items (`id`, `reference?`, `title`, `url`, `kind` (`epic`, `task`, `pull_request`, `unclassified`), `status` (`{state: "set", name, lifecycle?}` or `{state: "unset"}`), `priority?`, `created_at`, `prompt`); see "Tracker issues" and "Projects". `workspace` is checked as for `session.create` |
-| `tracker.search {workspace, query}` | The same reply: the item a reference (`#12`, `ENG-12`) or a link names (a GitHub issue or pull request, a GitHub Project item's pane: by `issue=owner|repo|n`, or by `itemId=`, which the daemon reads through GitHub's REST API, as the board's own links carry only the item, a Linear issue or Project), each with `worker` when the project has one for it; or a text search, which leaves those out. A link to another repository or team is refused, naming it |
+| `tracker.issues {project, list: "priority" \| "recent"}` | `{state: "workflows_off", path}`, `{state: "no_tracker", reason: "absent" \| "disabled", path?}`, or `{state: "ready", provider?, items, problems?}`, items (`id`, `reference?`, `title`, `url`, `kind` (`epic`, `task`, `pull_request`, `unclassified`), `status` (`{state: "set", name, lifecycle?}` or `{state: "unset"}`), `priority?`, `created_at`, `prompt`); see "Tracker issues" and "Projects". `workspace` is checked as for `session.create` |
+| `tracker.search {project, query}` | The same reply: the item a reference (`#12`, `ENG-12`) or a link names (a GitHub issue or pull request, a GitHub Project item's pane: by `issue=owner|repo|n`, or by `itemId=`, which the daemon reads through GitHub's REST API, as the board's own links carry only the item, a Linear issue or Project), each with `worker` when the project has one for it; or a text search, which leaves those out. A link to another repository or team is refused, naming it |
 | `projects.list`, `project.favorite {project, favorite}`, `project.open {project}`, `project.workers {project}`, `project.sessions {project, before?, limit?}` | See "Projects" |
 | `draft.save {draft, target, text, at}` | `{draft?}`: the draft as kept (this one, or a newer one), absent once emptied (no text, no images). See "Sessions" |
 | `draft.attach {draft, target, mime_type, data, at}` | `{draft}`: an image (base64) added to the draft, created for `target` when needed. Refused with the reason: a type pi doesn't take, over 20 MB, over 10 images. See "Images" |
@@ -1817,7 +1820,7 @@ arrive out of request order.
 | `credentials.refresh {secrets, wait?}` | `secrets` is `{kind: "all"}` or `{kind: "named", names}`. `{state: "busy", sessions}` (some are busy and `wait` is false: nothing changed), `{state: "waiting", sessions}` (the daemon state shows it), or `{state: "done", restarted, failed}`. Refused when no session runs behind the proxy, none uses those secrets, another refresh waits or restarts, or clearing fnox's daemon fails |
 | `credentials.cancel` | `{}`; the waiting refresh is canceled. Refused when none waits |
 
-A session's `project` is its source checkout, and its `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (not createdyet), or `{kind: "worker", name}` for a worker `<repo>.workers/<name>`. The daemon decides it the way it does for the
+A session's `project` is `{id, name, path}`, absent for the Assistant's, whose folder is no project's, and its `checkout` is `{kind: "source"}`, `{kind: "new_worker"}` (not createdyet), or `{kind: "worker", name}` for a worker `<repo>.workers/<name>`. The daemon decides it the way it does for the
 sandbox (the worker's `agent.source` git config, accepted only for the `<repo>.workers/<name>` layout next to
 `<repo>`), so clients never parse folder names: a repository whose own name ends in `.workers` stays a project. The
 apps list projects by name. Each project shows its chat and threads, then its drafts (sessions not created yet),
@@ -1862,6 +1865,7 @@ Agent, Stage, Flag, Unread, Draft, or Last Activity. A row has a set of them (`S
 every filter that has any, and every word of the text in its title, project, worker, reference, flag and note, or its parents' names. What
 a row can't have hides it: a session not created yet has no agent, so any Agent value does. Agent is what the agent does, whatever word the
 card shows; Stage is the stage the daemon sends. The chosen values are kept on the device (`SessionFilterPreferences`), the text isn't.
+They're kept with their host, since a project's number belongs to one: on another host the chosen projects go, and the rest stays.
 While it's on:
 
 - a parent that doesn't match stays over a child that does, dimmed; the keys pass it by and no count has it;
@@ -3887,10 +3891,12 @@ file or placement rules involved.
 SQLite (`rusqlite`, bundled), WAL, owned by the daemon alone, in its `0700` state folder. Tables, each added by the
 work that needs it: `host` (`host_id`); `trust` (per canonical source checkout: `trusted` or `declined`, the grants it
 was given for, when; see "Repository trust"); `sessions` (Piton's sessions: key, project, checkout, runtime, title, tracker
-item, placement and state as a JSON sum type, times; see "Sessions"); `drafts` (every prompt box's unsent text, at
+item, placement and state as a JSON sum type, the folder it runs in or ran in, times; see "Sessions"); `drafts` (every prompt box's unsent text, at
 most 256 KiB, its images' listing as JSON (`images`; the files are in the state folder's `attachments/`),
-its target as a JSON sum type, at most one per session); `projects` (canonical source path, last used, for the recent
-list); and the work relations (`relations/`): `tracker_items` (a tracker item's stable ID, its
+its target as a JSON sum type, at most one per session); `machines` and `scopes` (one of each: the host, and the default
+scope), `projects` (name, and when the user last started a session there, for the recent list), and `project_folders` (a
+project's source, its workers' clones, and the Assistant's folder: path, state, and a clone's item and base, the only record
+of them; see "Projects and folders" below); and the work relations (`relations/`): `tracker_items` (a tracker item's stable ID, its
 reference, title, and URL as last seen, and its last-known Status, with its source and time),
 `workflow_entities` (an Epic, Task, or parent Task per source checkout: planned, with no directory, or started, with
 its directory and branch contract as a JSON sum type; its tracker item, or a local Task's title; its parent; its plan's
@@ -3899,14 +3905,32 @@ sum type; and what its Status still owes the tracker, and the Status its parent 
 entity's pull requests, a part's order and title, last-known state and checks), `state_changes` (every kept change,
 with its source and time), `session_tracker_items` (the tracker items each session took up, in order; the last is its current one, which the Work
 widget and the session list follow), `session_workflow_entities` (the entity each session works on, the newest it started or
-resumed: a local Task has no item to find it by), and `workers` (each worker
-the daemon created: path, source, item, base branch; the only record of a worker's item and base); and `devices` (the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
+resumed: a local Task has no item to find it by); and `devices` (the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
 where something happened the user hasn't seen, with when), `session_flags` (the sessions the user flagged, each
 with its kind's key and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, the
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
 on them, their pictures beside the pages), and `app_runs` and `app_run_host_answers` (the live app runs, and the
 ones the user always allows on the host; "App runs"). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
+
+**Projects and folders** (`state/projects.rs`, `project/identity.rs`):
+
+- A project is recognized by its source's folder: the one whose source is at that path, made the first time it's seen. Only
+  this module turns a path into a number. A path can change without a new number, though nothing follows a moved folder yet:
+  the new place is a new project, and the sessions of its missing workers are archived, or removed when they never had a
+  conversation.
+- A project can be known without being used: a favorite's chat needs one. The recent list has only used ones.
+- A deleted clone's row stays, and a clone made later at its path is another row. So a session, which keeps its folder, still
+  names the clone it ran in after that was deleted. A clone listed while it's being made keeps that number.
+- A row answers only for its own kind and project: a repository put where a worker's clone was is a project of its own. Only
+  a checkout just found at a path takes the place of what the rows have there, never a path that's only kept, such as an
+  old draft's. What's asked of a project by number, or sent from such a draft, is refused when another project's checkout
+  is at its path by then.
+- A clone Piton has no record of making gets a row without a base when a session or a list has to name it. It stays
+  unrecorded: no item, and no parent's work claims it.
+- No number decides what a sandbox opens, what's trusted, or which files are deleted: that goes by the folder's path and Git
+  configuration, read when it's needed. Trust, host answers for app runs, chats, drafts, relations, and deletions still
+  refer to a project by its path.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
   `VACUUM INTO` backup of the previous version. A database newer than the binary refuses to start.

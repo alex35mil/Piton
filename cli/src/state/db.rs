@@ -17,7 +17,7 @@ pub const FILE: &str = "piton.db";
 pub(super) const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
 
 /// Tables whose rows are this host's identity rather than state an import would lose.
-const IDENTITY_TABLES: &[&str] = &["host"];
+const IDENTITY_TABLES: &[&str] = &["host", "machines", "scopes"];
 
 pub struct State {
     path: PathBuf,
@@ -116,6 +116,7 @@ impl State {
                 "INSERT OR IGNORE INTO host (id, host_id) VALUES (1, ?1)",
                 params![new_host_id(&self.path)?],
             )
+            .and_then(|_| super::projects::ensure_places(&self.conn, crate::session::now_ms()))
             .map_err(|source| sqlite(&self.path, source))?;
         Ok(())
     }

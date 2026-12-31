@@ -1,10 +1,11 @@
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
 
 private func result(_ session: SessionKey, at: Int64) -> SearchResult {
     SearchResult(
-        session: session, place: .session, title: "Session \(session)", project: "/p/app",
+        session: session, place: .session, title: "Session \(session)", project: .at("/p/app"),
         message: MessageRef(role: .user, at: at), text: "text")
 }
 

@@ -34,7 +34,7 @@ async function chatDaemon(settings: ChatSettings, previous?: { file: string; end
                 return {
                     type: "state",
                     chat: 7,
-                    scope: { kind: "project", source: dir },
+                    scope: { kind: "project", project: dir },
                     settings,
                     ...(previous ? { previous } : {}),
                 }

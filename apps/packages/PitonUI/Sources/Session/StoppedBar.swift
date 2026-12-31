@@ -8,7 +8,7 @@ enum StoppedConversation: Hashable {
     /// Its worker was deleted.
     case archived
     /// A pi file no session has, of `project`; `resumable`: its checkout is still there.
-    case file(String, project: String, resumable: Bool)
+    case file(String, project: ProjectID, resumable: Bool)
 }
 
 /// A conversation the session list doesn't have, opened from a search: what's read (`session` is the key the host reads
@@ -16,8 +16,8 @@ enum StoppedConversation: Hashable {
 struct PastConversation: Hashable {
     let session: SessionKey
     let title: String
-    /// Its project's source checkout; nil for the Assistant's.
-    let project: String?
+    /// Nil for the Assistant's.
+    let project: ProjectRef?
     let stopped: StoppedConversation
 }
 

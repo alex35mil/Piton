@@ -3,7 +3,23 @@ import Foundation
 // Projects and workers as the creation route lists them: favorites, recent projects, a project's history and workers.
 // Mirrored from the daemon: see `Protocol.swift`.
 
-/// A project the apps offer: a favorite or a recent one.
+/// A project's number: what the daemon knows it by, wherever its folder is.
+public typealias ProjectID = UInt64
+
+/// A project as the daemon sends it with whatever is its: its number, its name, and its source checkout's path now.
+public struct ProjectRef: Decodable, Sendable, Hashable, Identifiable {
+    public let id: ProjectID
+    public let name: String
+    public let path: String
+
+    public init(id: ProjectID, name: String, path: String) {
+        self.id = id
+        self.name = name
+        self.path = path
+    }
+}
+
+/// A project the apps offer: a favorite or a recent one, by its folder.
 public struct ProjectEntry: Decodable, Sendable, Hashable, Identifiable {
     public let path: String
     public let name: String
@@ -52,8 +68,7 @@ public enum ProjectOpen: Sendable, Hashable, Decodable {
 
 /// What the new-session flow knows about a chosen project, decided by the host under the trust the user gave.
 public struct OpenedProject: Decodable, Sendable, Hashable {
-    public let path: String
-    public let name: String
+    public let project: ProjectRef
     public let workflows: WorkflowsState
     public let tracker: TrackerAvailability
     public let defaults: Defaults
@@ -61,8 +76,17 @@ public struct OpenedProject: Decodable, Sendable, Hashable {
     public let firstOpen: Bool
 
     enum CodingKeys: String, CodingKey {
-        case path, name, workflows, tracker, defaults
+        case workflows, tracker, defaults
         case firstOpen = "first_open"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        project = try ProjectRef(from: decoder)
+        workflows = try c.decode(WorkflowsState.self, forKey: .workflows)
+        tracker = try c.decode(TrackerAvailability.self, forKey: .tracker)
+        defaults = try c.decode(Defaults.self, forKey: .defaults)
+        firstOpen = try c.decode(Bool.self, forKey: .firstOpen)
     }
 
     public struct Defaults: Decodable, Sendable, Hashable {
@@ -75,7 +99,7 @@ public struct OpenedProject: Decodable, Sendable, Hashable {
 
     public func prompt(in checkout: CheckoutChoice, item: SessionItem? = nil) -> NewSession {
         NewSession(
-            project: path, checkout: checkout, runtime: defaults.runtime, item: item, choice: defaults.choice,
+            project: project.path, checkout: checkout, runtime: defaults.runtime, item: item, choice: defaults.choice,
             gates: defaults.gates)
     }
 }
@@ -98,15 +122,15 @@ public struct Projects: Decodable, Sendable, Hashable {
 
 /// A project's clone, for the new-session sheet.
 public struct ProjectWorker: Decodable, Sendable, Hashable, Identifiable {
+    /// Its folder's number.
+    public let id: UInt64
     public let name: String
     public let path: String
     public let label: String
     public let itemID: String?
 
-    public var id: String { path }
-
     enum CodingKeys: String, CodingKey {
-        case name, path, label
+        case id, name, path, label
         case itemID = "item_id"
     }
 }
@@ -393,6 +417,8 @@ public enum CheckoutChoice: Sendable, Hashable, Codable {
 
 /// A session not created yet: its project and choices, as a new-session draft holds them.
 public struct NewSession: Sendable, Hashable {
+    /// Its project's source checkout: kept by path in what the device hasn't sent yet (`UnsentWork`), whose format
+    /// this is part of. `Store.project(at:)` finds the project.
     public var project: String
     public var checkout: CheckoutChoice
     public var runtime: SessionRuntime

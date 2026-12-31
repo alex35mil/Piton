@@ -4,7 +4,11 @@
     {
       "key": 7,
       "kind": "session",
-      "project": "/Users/me/Projects/app",
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      },
       "checkout": {
         "kind": "worker",
         "name": "fix-login"
@@ -66,7 +70,11 @@
     {
       "key": 8,
       "kind": "session",
-      "project": "/Users/me/Projects/app",
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      },
       "checkout": {
         "kind": "new_worker"
       },
@@ -105,7 +113,11 @@
     {
       "key": 9,
       "kind": "thread",
-      "project": "/Users/me/Projects/app",
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      },
       "checkout": {
         "kind": "source"
       },
@@ -151,7 +163,11 @@
     {
       "key": 10,
       "kind": "session",
-      "project": "/Users/me/Projects/app",
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      },
       "checkout": {
         "kind": "new_worker"
       },
@@ -203,7 +219,11 @@
     {
       "key": 11,
       "kind": "session",
-      "project": "/Users/me/Projects/app",
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      },
       "checkout": {
         "kind": "worker",
         "name": "done"
@@ -230,7 +250,11 @@
     {
       "key": 12,
       "kind": "thread",
-      "project": "/Users/me/Projects/app",
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      },
       "checkout": {
         "kind": "source"
       },
@@ -263,7 +287,11 @@
     {
       "key": 14,
       "kind": "session",
-      "project": "/Users/me/Projects/app",
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      },
       "checkout": {
         "kind": "worker",
         "name": "going"
@@ -289,7 +317,11 @@
     {
       "key": 15,
       "kind": "session",
-      "project": "/Users/me/Projects/app",
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      },
       "checkout": {
         "kind": "worker",
         "name": "kept"
@@ -316,7 +348,11 @@
     {
       "key": 16,
       "kind": "session",
-      "project": "/Users/me/Projects/app",
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      },
       "checkout": {
         "kind": "worker",
         "name": "left"
@@ -383,7 +419,12 @@
           "ship": true
         }
       },
-      "updated_at": 6
+      "updated_at": 6,
+      "project": {
+        "id": 1,
+        "name": "app",
+        "path": "/Users/me/Projects/app"
+      }
     }
   ],
   "groups": [
@@ -453,13 +494,21 @@
       "chat": 2,
       "scope": {
         "kind": "project",
-        "source": "/Users/me/Projects/app"
+        "project": {
+          "id": 1,
+          "name": "app",
+          "path": "/Users/me/Projects/app"
+        }
       },
       "name": "app's agent",
       "session": {
         "key": 13,
         "kind": "chat",
-        "project": "/Users/me/Projects/app",
+        "project": {
+          "id": 1,
+          "name": "app",
+          "path": "/Users/me/Projects/app"
+        },
         "checkout": {
           "kind": "source"
         },
@@ -511,7 +560,11 @@
       "chat": 3,
       "scope": {
         "kind": "parent",
-        "source": "/Users/me/Projects/app",
+        "project": {
+          "id": 1,
+          "name": "app",
+          "path": "/Users/me/Projects/app"
+        },
         "item": {
           "id": "github:me/app#10",
           "reference": "#10",

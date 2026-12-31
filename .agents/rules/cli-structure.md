@@ -45,7 +45,9 @@ every new file.
 - **A concept reached by several callers** keeps its model in its domain module, with one thin file per entry point
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
   every caller shares), `agent/workers.rs` (what a session's agent may ask). Their deletion: `project/leftovers.rs` (the
-  work it would lose), `project/deletion.rs` (its states, and what's done to the clone), `daemon/worker_deletions.rs`, `state/worker_deletions.rs`. The source's branch after shipping:
+  work it would lose), `project/deletion.rs` (its states, and what's done to the clone), `daemon/worker_deletions.rs`, `state/worker_deletions.rs`. What a project and
+  its folders are, by number: `project/identity.rs` (the numbers, and a project as the apps get it), `state/projects.rs` (the tables, and the only place
+  that turns a path into a number), `daemon/projects.rs`. The source's branch after shipping:
   `project/update.rs` (the rules, which new workers share), `daemon/source_updates.rs`, `agent/source_updates.rs`
   (the request and its question). Chats follow the same split: `chat/`,
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,

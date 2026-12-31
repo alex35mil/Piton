@@ -1,6 +1,7 @@
 {
   "workers": [
     {
+      "id": 4,
       "name": "fix-login",
       "path": "/Users/me/Projects/app.workers/fix-login",
       "label": "Fix login",

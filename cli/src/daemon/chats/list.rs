@@ -19,6 +19,7 @@ use super::{
 };
 use crate::{
     chat::{Chat, ChatId, ChatScope},
+    project::identity::ProjectRef,
     relations::{ParentKind, ParentRecord},
     session::{
         self, SessionEntry,
@@ -31,7 +32,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatEntry {
     pub chat: ChatId,
-    pub scope: ChatScope,
+    pub scope: ChatScope<ProjectRef>,
     /// When it was created, Unix milliseconds: a parent's group takes its place from it (`session::groups`), and the
     /// apps get it with the group.
     #[serde(skip)]
@@ -65,7 +66,7 @@ pub struct ChatEntry {
 pub fn chat_name(scope: &ChatScope) -> String {
     match scope {
         ChatScope::App => "Assistant".into(),
-        ChatScope::Project { source } => {
+        ChatScope::Project { project: source } => {
             let project = project_name(source);
             match project.ends_with('s') || project.ends_with('S') {
                 true => format!("{project}' agent"),
@@ -120,14 +121,16 @@ impl Daemon {
         let mut defaults = BTreeMap::new();
         let mut entries: Vec<ChatEntry> = chats
             .into_iter()
-            .map(|chat| {
+            .filter_map(|chat| {
+                let scope = chat.scope.shown(|source| self.project_ref(source))?;
                 let defaults = defaults
                     .entry(chat.scope.source().map(Path::to_path_buf))
                     .or_insert_with(|| self.chat_defaults(&chat.scope));
-                ChatEntry {
+                Some(ChatEntry {
+                    scope,
                     name: chat_name(&chat.scope),
                     parent: match &chat.scope {
-                        ChatScope::Parent { source, .. } => parent_kind(
+                        ChatScope::Parent { project: source, .. } => parent_kind(
                             &chat,
                             parents.entry(source.clone()).or_insert_with(|| self.parents(source)),
                         ),
@@ -138,17 +141,16 @@ impl Daemon {
                     gates: defaults.gates(&chat),
                     models: defaults.models(&chat),
                     favorite: match &chat.scope {
-                        ChatScope::Project { source } => favorites.contains(source),
+                        ChatScope::Project { project: source } => favorites.contains(source),
                         ChatScope::App | ChatScope::Parent { .. } => false,
                     },
                     chat: chat.id,
                     created_at: chat.created_at,
-                    scope: chat.scope,
-                }
+                })
             })
             .collect();
         entries.sort_by(|a, b| {
-            let rank = |scope: &ChatScope| match scope {
+            let rank = |scope: &ChatScope<ProjectRef>| match scope {
                 ChatScope::App => 0,
                 ChatScope::Project { .. } | ChatScope::Parent { .. } => 1,
             };
@@ -162,8 +164,8 @@ impl Daemon {
         entries
             .iter()
             .filter_map(|entry| match &entry.scope {
-                ChatScope::Parent { source, item } => Some((
-                    (source.clone(), item.id.clone()),
+                ChatScope::Parent { project, item } => Some((
+                    (project.path.clone(), item.id.clone()),
                     GroupHead {
                         chat: entry.chat,
                         created_at: entry.created_at,
@@ -194,7 +196,7 @@ impl Daemon {
         let favorites = self
             .favorite_sources()
             .into_iter()
-            .map(|source| ChatScope::Project { source });
+            .map(|source| ChatScope::Project { project: source });
         let worked_in: std::collections::BTreeSet<PathBuf> = self
             .records
             .standalone()
@@ -213,7 +215,11 @@ impl Daemon {
         let parents = self.recorded_parent_scopes();
         let scopes: Vec<ChatScope> = std::iter::once(ChatScope::App)
             .chain(favorites)
-            .chain(worked_in.into_iter().map(|source| ChatScope::Project { source }))
+            .chain(
+                worked_in
+                    .into_iter()
+                    .map(|source| ChatScope::Project { project: source }),
+            )
             .chain(parents)
             .collect();
         self.save_listed_chats(scopes);
@@ -223,7 +229,7 @@ impl Daemon {
     /// caller sends the list after.
     pub(in crate::daemon) fn ensure_project_chat(&self, source: &Path) {
         self.save_listed_chats([ChatScope::Project {
-            source: source.to_path_buf(),
+            project: source.to_path_buf(),
         }]);
     }
 
@@ -263,7 +269,7 @@ impl Daemon {
                     .into_iter()
                     .filter(ParentRecord::open)
                     .map(move |parent| ChatScope::Parent {
-                        source: source.clone(),
+                        project: source.clone(),
                         item: crate::relations::TrackerItem {
                             id: parent.item,
                             reference: parent.reference,
@@ -285,19 +291,19 @@ mod tests {
         assert_eq!(chat_name(&ChatScope::App), "Assistant");
         assert_eq!(
             chat_name(&ChatScope::Project {
-                source: "/p/kiddo".into()
+                project: "/p/kiddo".into()
             }),
             "kiddo's agent"
         );
         assert_eq!(
             chat_name(&ChatScope::Project {
-                source: "/p/Notes".into()
+                project: "/p/Notes".into()
             }),
             "Notes' agent"
         );
         assert_eq!(
             chat_name(&ChatScope::Parent {
-                source: "/p/kiddo".into(),
+                project: "/p/kiddo".into(),
                 item: crate::relations::TrackerItem {
                     id: "github:me/kiddo#92".parse().unwrap(),
                     reference: Some("#92".into()),

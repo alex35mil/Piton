@@ -7,7 +7,7 @@ import net from "node:net";
 import assert from "node:assert/strict";
 
 import { runCases, startDaemon, withDaemon } from "./cases.mjs";
-import { asParts, liveSession, newSession, piton, pitonArgs, plainOf, testEnv, writeConfig } from "./config.mjs";
+import { asParts, liveSession, newSession, piton, pitonArgs, plainOf, projectID, startSession, testEnv, writeConfig } from "./config.mjs";
 import { answering, picking, said } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -809,11 +809,11 @@ const tests = {
     "tracker: the creation route's issues say why there are none, and a missing credential is named, never sent": {
         async run(ctx) {
         const c = viewClient(ctx, "mac");
-        assert.deepEqual(await c.req("tracker.issues", { workspace: ctx.ws, list: "priority" }), { state: "no_tracker", reason: "absent" });
+        assert.deepEqual(await c.req("tracker.issues", { project: await projectID(c, ctx.ws), list: "priority" }), { state: "no_tracker", reason: "absent" });
         mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
         const config = join(ctx.ws, ".piton/config.toml");
         writeFileSync(config, "[workflows]\nenabled = false\n");
-        assert.deepEqual(await c.req("tracker.search", { workspace: ctx.ws, query: "#1" }), { state: "workflows_off", path: config });
+        assert.deepEqual(await c.req("tracker.search", { project: await projectID(c, ctx.ws), query: "#1" }), { state: "workflows_off", path: config });
         const status = '{ backlog = "Backlog", todo = "Todo", in_progress = "In Progress", in_review = "In Review", done = "Done", canceled = "Canceled" }';
         writeFileSync(
             config,
@@ -824,11 +824,11 @@ const tests = {
             join(ctx.ws, ".piton/mcp.local.json"),
             JSON.stringify({ mcpServers: { linear: { url: "https://mcp.linear.app/mcp", headers: { Authorization: "Bearer ${PITON_E2E_TRACKER_TOKEN}" } } } }),
         );
-        const missing = await c.reqRaw("tracker.issues", { workspace: ctx.ws, list: "recent" });
+        const missing = await c.reqRaw("tracker.issues", { project: await projectID(c, ctx.ws), list: "recent" });
         assert.equal(missing.ok, false);
         assert.match(missing.error, /PITON_E2E_TRACKER_TOKEN isn't set/);
-        const outside = await c.reqRaw("tracker.issues", { workspace: ctx.dir, list: "priority" });
-        assert.equal(outside.ok, false);
+        const unknown = await c.reqRaw("tracker.issues", { project: 9999, list: "priority" });
+        assert.deepEqual([unknown.ok, unknown.error], [false, "no project 9999"]);
         // An item whose kind can't be read starts nothing. Its prompt given directly leaves no draft and is never
         // listed; the user's own draft for it stays, to send again.
         await c.req("sessions.subscribe");
@@ -2119,7 +2119,7 @@ const tests = {
         assert.deepEqual(words, ["signing", "fire"]);
         assert.deepEqual(results.map((r) => r.text), ["Firewall signing again", "How do we get signing past the firewall?"]);
         for (const result of results) {
-            assert.deepEqual([result.session, result.place, result.title, result.project], [key, { kind: "session" }, "Signing", ctx.ws]);
+            assert.deepEqual([result.session, result.place, result.title, result.project.path], [key, { kind: "session" }, "Signing", ctx.ws]);
         }
         // Find takes the text as typed, in the running session's whole conversation.
         const live = await c.req("conversation.find", { session: key, text: "FIREWALL SIGNING" });
@@ -2166,7 +2166,7 @@ const tests = {
         writeFileSync(file, lines.map((l) => JSON.stringify(l) + "\n").join(""));
         // Every file is compared again some seconds after the last time.
         const [left] = (await search(d, "zeppelin", 1)).results;
-        assert.deepEqual([left.place, left.title, left.project], [{ kind: "file", file, resumable: false }, "The zeppelin decision", ctx.ws]);
+        assert.deepEqual([left.place, left.title, left.project.path], [{ kind: "file", file, resumable: false }, "The zeppelin decision", ctx.ws]);
         await d.req("session.watch", { session: left.session });
         const read = await d.wait((m) => m.type === "snapshot" && m.session === left.session);
         assert.equal(read.items[0].content, "The zeppelin decision");
@@ -2270,7 +2270,7 @@ const tests = {
             workflow: { kind: "epic" },
         });
         assert.equal(recorded.type, "relations", JSON.stringify(recorded));
-        const scope = { kind: "parent", source: ctx.ws, item };
+        const scope = { kind: "parent", project: await projectID(c, ctx.ws), item };
         const { chat } = await c.req("chat.open", { scope });
         const session = async (state) => {
             for (let i = 0; i < 400; i++) {
@@ -2581,8 +2581,28 @@ const tests = {
         mkdirSync(join(ctx.root, "group", "inner.workers", "w", ".git"), { recursive: true });
         const listed = (await c.req("workspaces.tree")).roots[0].children[0].children.map((n) => n.name);
         assert.deepEqual(listed, ["inner"]);
-        // Projects only under the roots too.
-        assert.equal((await c.reqRaw("project.sessions", { project: ctx.dir })).ok, false);
+        // Projects only under the roots too: one started outside them, on this Mac, has a number, which opens nothing.
+        const outsider = join(ctx.dir, "outsider");
+        mkdirSync(outsider);
+        execFileSync("git", ["init", "-q", outsider]);
+        await startSession(piton, ctx, outsider);
+        const { project } = (await c.req("sessions.list")).sessions.find((s) => s.project?.path === outsider);
+        const item = { id: "github:o/r#1", title: "Epic" };
+        const file = join(outsider, "s.jsonl");
+        for (const [request, fields] of [
+            ["project.sessions", { project: project.id }],
+            ["project.workers", { project: project.id }],
+            ["tracker.issues", { project: project.id, list: "recent" }],
+            ["tracker.search", { project: project.id, query: "x" }],
+            ["session.resume", { project: project.id, file }],
+            ["session.delete", { project: project.id, file }],
+            ["chat.open", { scope: { kind: "project", project: project.id } }],
+            ["chat.open", { scope: { kind: "parent", project: project.id, item } }],
+        ]) {
+            const refused = await c.reqRaw(request, fields);
+            assert.equal(refused.ok, false, request);
+            assert.match(refused.error, /isn.t in a configured project folder/, request);
+        }
         // Favorites: written to the host file, listed first, removed again; twice is once; outside the roots refused.
         const inner = join(ctx.root, "group", "inner");
         const added = await c.req("project.favorite", { project: inner, favorite: true });
@@ -2682,7 +2702,7 @@ const tests = {
         // Stopped isn't gone: listed, resumable, and resuming keeps the key and the conversation.
         await c.req("session.stop", { session: draft.key });
         await until(draft.key, (e) => e.state === "stopped", "stopped");
-        const history = await c.req("project.sessions", { project: ctx.ws });
+        const history = await c.req("project.sessions", { project: await projectID(c, ctx.ws) });
         assert.deepEqual(history.sessions.map((s) => [s.kind, s.key]), [["session", draft.key]]);
         await c.req("session.resume", { session: draft.key });
         const resumed = await until(draft.key, (e) => e.state === "live", "resumed");
@@ -2743,12 +2763,12 @@ const tests = {
             if (now.pi_file !== oldFile) break;
             await sleep(50);
         }
-        const found = (await d.req("project.sessions", { project: ctx.ws })).sessions.find((s) => s.file === oldFile);
+        const found = (await d.req("project.sessions", { project: await projectID(d, ctx.ws) })).sessions.find((s) => s.file === oldFile);
         // Its title is pi's session name: the session's title, which pi's file kept.
         assert.deepEqual([found.kind, found.title, found.checkout.kind], ["file", "other", "source"]);
-        const { session: adopted } = await d.req("session.resume", { project: ctx.ws, file: oldFile });
+        const { session: adopted } = await d.req("session.resume", { project: await projectID(d, ctx.ws), file: oldFile });
         assert.notEqual(adopted.key, other.key, "a session of its own");
-        assert.ok(!(await d.req("project.sessions", { project: ctx.ws })).sessions.some((s) => s.file === oldFile), "recorded now");
+        assert.ok(!(await d.req("project.sessions", { project: await projectID(d, ctx.ws) })).sessions.some((s) => s.file === oldFile), "recorded now");
 
         // A stopped session isn't discarded (discard is for a failed run).
         assert.equal((await d.reqRaw("session.discard", { session: draft.key })).ok, false, "a stopped session isn't discarded");
@@ -2775,7 +2795,7 @@ const tests = {
         const liveDelete = await d.reqRaw("session.delete", { session: draft.key });
         assert.equal(liveDelete.ok, false);
         assert.match(liveDelete.error, /stop it first/);
-        assert.equal((await d.reqRaw("session.delete", { project: ctx.ws, file })).ok, false, "a recorded file isn't deleted by path");
+        assert.equal((await d.reqRaw("session.delete", { project: await projectID(d, ctx.ws), file })).ok, false, "a recorded file isn't deleted by path");
         await d.req("session.stop", { session: draft.key });
         await untilNow(draft.key, (e) => e.state === "stopped", "stopped again");
         await d.req("session.delete", { session: draft.key });
@@ -2783,7 +2803,7 @@ const tests = {
         assert.ok(!existsSync(file), "its conversation went with it");
         const stray = join(ctx.dir, "stray.jsonl");
         writeFileSync(stray, '{"type":"session","id":"x","cwd":"/"}\n');
-        const outside = await d.reqRaw("session.delete", { project: ctx.ws, file: stray });
+        const outside = await d.reqRaw("session.delete", { project: await projectID(d, ctx.ws), file: stray });
         assert.equal(outside.ok, false);
         assert.ok(existsSync(stray), "a file outside the project's sessions stays");
         // The adopted session went live on its file; stopped, it deletes with it.
@@ -2818,7 +2838,7 @@ const tests = {
         assert.equal(created.workspace, join(ctx.root, "repo.workers", "fix-login"));
         assert.ok(existsSync(join(ctx.root, "repo.workers", "fix-login", ".git")));
         // The project's workers, for the sheet.
-        const { workers } = await c.req("project.workers", { project: repo });
+        const { workers } = await c.req("project.workers", { project: await projectID(c, repo) });
         assert.deepEqual(workers.map((w) => w.name), ["fix-login"]);
         // A second session in that worker, and two in the source checkout, side by side.
         const second = await live(c, repo, { checkout: { worker: "fix-login" } });
@@ -2846,7 +2866,7 @@ const tests = {
             await sleep(50);
         }
         assert.deepEqual(itemSession.checkout, { kind: "worker", name: "12-fix-login-flow" });
-        const itemWorker = (await c.req("project.workers", { project: repo })).workers.find((w) => w.name === "12-fix-login-flow");
+        const itemWorker = (await c.req("project.workers", { project: await projectID(c, repo) })).workers.find((w) => w.name === "12-fix-login-flow");
         assert.equal(itemWorker.item_id, "github:me/repo#12");
         // Watched, its widgets follow the work relations: a Task and its PR recorded mid-session by a session's workflow
         // tools (as start and submission record them) show in the Work widget without a prompt or a settled run. The widget
@@ -2961,14 +2981,14 @@ const tests = {
         assert.ok(!existsSync(fixWorker));
         const listed = (await c.req("sessions.list")).sessions;
         for (const key of [created.key, second.key, late.key]) assert.ok(!listed.some((s) => s.key === key), `session ${key} left the list`);
-        const history = (await c.req("project.sessions", { project: repo })).sessions;
+        const history = (await c.req("project.sessions", { project: await projectID(c, repo) })).sessions;
         const archived = history.filter((s) => s.kind === "archived").map((s) => [s.key, s.worker]).sort();
         assert.deepEqual(archived, [[created.key, "fix-login"], [second.key, "fix-login"], [late.key, "fix-login"]].sort());
         const notResumable = await c.reqRaw("session.resume", { session: second.key });
         assert.equal(notResumable.ok, false);
         // An archived session deletes like any other: its record and its file.
         await c.req("session.delete", { session: second.key });
-        assert.ok(!(await c.req("project.sessions", { project: repo })).sessions.some((s) => s.key === second.key));
+        assert.ok(!(await c.req("project.sessions", { project: await projectID(c, repo) })).sessions.some((s) => s.key === second.key));
 
         // "Delete all worker sessions": the item's worker goes with its sessions and their files.
         const itemPath = join(ctx.root, "repo.workers", "12-fix-login-flow");
@@ -2978,7 +2998,7 @@ const tests = {
         await gonePath(itemPath);
         assert.ok(!existsSync(itemPath));
         assert.ok(!existsSync(itemFile), "the session's conversation went with it");
-        assert.ok(!(await c.req("project.sessions", { project: repo })).sessions.some((s) => s.key === drafted.key));
+        assert.ok(!(await c.req("project.sessions", { project: await projectID(c, repo) })).sessions.some((s) => s.key === drafted.key));
 
         // A worker deleted outside Piton: its stopped session is archived at the next resume instead of failing.
         const outside = await live(c, repo, { checkout: { worker: "doomed" } });
@@ -2988,7 +3008,7 @@ const tests = {
         await c.req("session.resume", { session: outside.key });
         let gone;
         for (let i = 0; i < 200; i++) {
-            gone = (await c.req("project.sessions", { project: repo })).sessions.find((s) => s.key === outside.key);
+            gone = (await c.req("project.sessions", { project: await projectID(c, repo) })).sessions.find((s) => s.key === outside.key);
             if (gone?.kind === "archived") break;
             await sleep(50);
         }
@@ -3016,7 +3036,7 @@ const tests = {
         const after = (await c.req("sessions.list")).sessions;
         assert.ok(!after.some((s) => s.key === race.key), "no live pi left for it");
         assert.ok(
-            (await c.req("project.sessions", { project: repo })).sessions.some((s) => s.key === race.key && s.kind === "archived"),
+            (await c.req("project.sessions", { project: await projectID(c, repo) })).sessions.some((s) => s.key === race.key && s.kind === "archived"),
         );
 
         // A worker removed by hand while the daemon is down, with a live session in it: at the next start the session
@@ -3029,7 +3049,7 @@ const tests = {
         rmSync(downPath, { recursive: true, force: true });
         ctx.daemon = await startDaemon(ctx);
         const d = viewClient(ctx, "mac");
-        const afterStart = (await d.req("project.sessions", { project: repo })).sessions;
+        const afterStart = (await d.req("project.sessions", { project: await projectID(d, repo) })).sessions;
         assert.equal(afterStart.find((s) => s.key === down.key)?.kind, "archived");
         assert.ok(!(await d.req("sessions.list")).sessions.some((s) => s.key === down.key));
         assert.ok(!readFileSync(join(ctx.dir, "piton.log"), "utf8").includes(`session ${down.key}: resuming`), "not resumed");
@@ -3090,7 +3110,8 @@ const tests = {
         const byKey = await c.reqRaw("session.resume", { session: cli.key });
         assert.equal(byKey.ok, false);
         assert.match(byKey.error, /no project folders configured/);
-        const byFile = await c.reqRaw("session.resume", { project: ctx.ws, file });
+        const { project } = (await sessions()).find((s) => s.key === cli.key);
+        const byFile = await c.reqRaw("session.resume", { project: project.id, file });
         assert.equal(byFile.ok, false);
         c.close();
         },

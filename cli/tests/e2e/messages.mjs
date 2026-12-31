@@ -13,7 +13,7 @@ import net from "node:net";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
-import { asParts, liveSession, piton, pitonArgs, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { asParts, liveSession, piton, pitonArgs, projectID, requireHost, testEnv, writeConfig } from "./config.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const ext = join(root, "tests/fixtures/faux-extension.ts");
@@ -211,7 +211,7 @@ async function epicChat(ctx, c) {
     const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
     const pi = await channelOf(c, task.key);
     await recordEpic(ctx, pi, pi);
-    const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+    const scope = { kind: "parent", project: await projectID(c, ctx.source), item: item(10, "Epic 10") };
     const chat = (await c.req("chat.open", { scope })).chat;
     await c.req("chat.send", { chat, message_id: "a", text: "env" });
     const running = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
@@ -261,7 +261,7 @@ const tests = {
         const chat = listed.chats.find((chat) => chat.scope.kind === "parent").chat;
         // Its first run (the user's message) takes it after the user's prompt: the chat's agent sees it as a message.
         await c.req("chat.send", { chat, message_id: "first", text: "hello" });
-        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+        const scope = { kind: "parent", project: await projectID(c, ctx.source), item: item(10, "Epic 10") };
         const opened = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live", "no chat session", 60000);
         await c.req("session.watch", { session: opened.session.key });
         const delivered = await until(
@@ -296,7 +296,7 @@ const tests = {
         const pi = await channelOf(c, task.key);
         await recordEpic(ctx, pi, pi);
         // The Epic's chat runs, learns its own channel, and stops.
-        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+        const scope = { kind: "parent", project: await projectID(c, ctx.source), item: item(10, "Epic 10") };
         const chat = (await c.req("chat.open", { scope })).chat;
         await c.req("chat.send", { chat, message_id: "a", text: "env" });
         const running = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
@@ -423,7 +423,7 @@ const tests = {
         // A Status change from the Task's workflow tool: a notice, never held.
         const shipped = await moveTask(ctx, pi, "shipped");
         assert.equal(shipped.type, "relations", JSON.stringify(shipped));
-        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+        const scope = { kind: "parent", project: await projectID(c, ctx.source), item: item(10, "Epic 10") };
         const chat = (await c.req("chat.open", { scope })).chat;
         // The chat's first message is the user's: it releases the held one too.
         await c.req("chat.send", { chat, message_id: "a", text: "hello" });
@@ -454,7 +454,7 @@ const tests = {
         const task = await liveSession(c, ctx.source, { prompt: "env", title: "Task 11", item: item(11, "Task 11") });
         const pi = await channelOf(c, task.key);
         await recordEpic(ctx, pi, pi);
-        const scope = { kind: "parent", source: ctx.source, item: item(10, "Epic 10") };
+        const scope = { kind: "parent", project: await projectID(c, ctx.source), item: item(10, "Epic 10") };
         const chat = (await c.req("chat.open", { scope })).chat;
         await c.req("chat.send", { chat, message_id: "a", text: "env" });
         const opened = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);
@@ -506,7 +506,7 @@ const tests = {
         // The project's chat starts a session for work the user asked for. It's no manager: the session has no parent,
         // and writes to the chat as to any agent of its project.
         writeFileSync(join(ctx.source, ".piton/config.local.toml"), '[sessions.permissions]\nstart_session = "allow"\n');
-        const scope = { kind: "project", source: ctx.source };
+        const scope = { kind: "project", project: await projectID(c, ctx.source) };
         const chat = (await c.req("chat.open", { scope })).chat;
         await c.req("chat.send", { chat, message_id: "a", text: "env" });
         const running = await until(() => c.req("chat.open", { scope }), (o) => o.session?.state === "live" && o.session.status === "idle", "no chat session", 60000);

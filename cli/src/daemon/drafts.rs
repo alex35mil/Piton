@@ -66,6 +66,14 @@ pub enum TargetRequest {
     },
 }
 
+/// The draft of a session not created yet, as the session list has it: with its project.
+#[derive(Debug, Clone, Serialize)]
+pub struct NewSessionDraft {
+    #[serde(flatten)]
+    pub draft: Draft,
+    pub project: crate::project::identity::ProjectRef,
+}
+
 /// A save's outcome: the draft as kept (yours, or a newer one from another device), or none (empty text removed it).
 #[derive(Debug, Clone, Serialize)]
 pub struct Saved {
@@ -191,23 +199,9 @@ impl Daemon {
                     NewCheckout::Source => NewCheckout::Source,
                     NewCheckout::NewWorker => NewCheckout::NewWorker,
                     NewCheckout::Worker { name } => {
-                        let path = crate::project::workers_dir(&project).map(|dir| dir.join(&name));
-                        match path.map(|p| self.worker_info(&p)) {
-                            Some(Ok(worker)) => {
-                                item = self.worker_item(&worker, item)?;
-                                NewCheckout::Worker { name }
-                            }
-                            Some(Err(refusal)) => {
-                                return Err(RouteError::Project {
-                                    message: refusal.to_string(),
-                                });
-                            }
-                            None => {
-                                return Err(RouteError::Project {
-                                    message: format!("{} has no workers", project.display()),
-                                });
-                            }
-                        }
+                        let worker = self.existing_worker(&project, &name)?;
+                        item = self.worker_item(&worker, item)?;
+                        NewCheckout::Worker { name }
                     }
                 };
                 Ok(DraftTarget::NewSession {
@@ -229,6 +223,52 @@ impl Daemon {
                     }),
                 }
             }
+        }
+    }
+
+    /// `source`'s worker `name`, when it's there and `source`'s: the folder itself, not a link to another worker.
+    fn existing_worker(&self, source: &std::path::Path, name: &str) -> Result<crate::project::WorkerInfo> {
+        let refused = |message: String| RouteError::Project { message };
+        let path = crate::project::workers_dir(source)
+            .map(|dir| dir.join(name))
+            .ok_or_else(|| refused(format!("{} has no workers", source.display())))?;
+        let worker = self
+            .worker_info(&path)
+            .map_err(|refusal| refused(refusal.to_string()))?;
+        if worker.source != source {
+            return Err(refused(format!(
+                "{} is a worker of {}",
+                path.display(),
+                worker.source.display()
+            )));
+        }
+        // The folder of all workers may be a link; a worker in it may not.
+        let own = path
+            .parent()
+            .and_then(|dir| std::fs::canonicalize(dir).ok())
+            .map(|dir| dir.join(name));
+        match own.as_ref() == Some(&worker.path) {
+            true => Ok(worker),
+            false => Err(refused(format!(
+                "{} is a link to {}",
+                path.display(),
+                worker.path.display()
+            ))),
+        }
+    }
+
+    /// Checks that a kept new session's target still names what it did when it was checked: its paths may have become
+    /// another project's since, or its worker may be gone.
+    pub(super) fn check_saved_target(&self, target: &DraftTarget) -> Result<()> {
+        match target {
+            DraftTarget::NewSession { project, checkout, .. } => {
+                super::projects::still_source(project)?;
+                match checkout {
+                    NewCheckout::Source | NewCheckout::NewWorker => Ok(()),
+                    NewCheckout::Worker { name } => self.existing_worker(project, name).map(drop),
+                }
+            }
+            DraftTarget::Session { .. } => Ok(()),
         }
     }
 
@@ -296,7 +336,15 @@ impl Daemon {
     /// Changes what a new-session draft is for: where it runs, sandbox or host, its item. Checked as a new draft is.
     pub fn retarget_draft(&self, key: &DraftKey, target: TargetRequest, caller: super::Caller) -> Result<Draft> {
         let target = match target {
-            new @ TargetRequest::NewSession { .. } => self.draft_target(new, caller)?,
+            TargetRequest::NewSession { ref project, .. } => {
+                // The app keeps the source it was given: a worker there by now isn't what the user chose.
+                if let Some(DraftTarget::NewSession { project: kept, .. }) = self.drafts.get(key).map(|d| d.target)
+                    && kept == *project
+                {
+                    super::projects::still_source(&kept)?;
+                }
+                self.draft_target(target, caller)?
+            }
             TargetRequest::Session { .. } => {
                 return Err(RouteError::WrongState {
                     state: "draft",
@@ -335,14 +383,20 @@ impl Daemon {
     }
 
     /// The drafts of sessions not created yet, for the session list (newest first).
-    pub fn new_session_drafts(&self) -> Vec<Draft> {
-        let mut drafts: Vec<Draft> = self
+    pub fn new_session_drafts(&self) -> Vec<NewSessionDraft> {
+        let mut drafts: Vec<NewSessionDraft> = self
             .drafts
             .all()
             .into_iter()
-            .filter(|d| d.target.session().is_none())
+            .filter_map(|draft| {
+                let project = match &draft.target {
+                    DraftTarget::NewSession { project, .. } => self.project_ref(project)?,
+                    DraftTarget::Session { .. } => return None,
+                };
+                Some(NewSessionDraft { draft, project })
+            })
             .collect();
-        drafts.sort_by_key(|d| std::cmp::Reverse(d.updated_at));
+        drafts.sort_by_key(|d| std::cmp::Reverse(d.draft.updated_at));
         drafts
     }
 

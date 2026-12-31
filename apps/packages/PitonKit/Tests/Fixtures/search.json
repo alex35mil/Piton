@@ -7,7 +7,11 @@
           "kind": "session"
         },
         "title": "Test builds",
-        "project": "/p/app",
+        "project": {
+          "id": 3,
+          "name": "app",
+          "path": "/p/app"
+        },
         "role": "user",
         "at": 1700000000000,
         "text": "…get signing past the firewall?"
@@ -28,7 +32,11 @@
           "kind": "archived"
         },
         "title": "Test builds",
-        "project": "/p/app",
+        "project": {
+          "id": 3,
+          "name": "app",
+          "path": "/p/app"
+        },
         "role": "user",
         "at": 1700000000000,
         "text": "…get signing past the firewall?"
@@ -41,7 +49,11 @@
           "resumable": true
         },
         "title": "Test builds",
-        "project": "/p/app",
+        "project": {
+          "id": 3,
+          "name": "app",
+          "path": "/p/app"
+        },
         "role": "agent",
         "at": 1700000000000,
         "text": "…get signing past the firewall?"

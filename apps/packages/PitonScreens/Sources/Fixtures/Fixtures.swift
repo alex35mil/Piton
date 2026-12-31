@@ -385,7 +385,7 @@ enum Fixtures {
                 epics.enumerated().map { n, epic in
                     let chat: [String: JSON] = [
                         "chat": .integer(Int64(10 + n)), "name": .string(epic.0), "parent": "epic", "favorite": false,
-                        "scope": ["kind": "parent", "source": .string(project), "item": .object(item(n))],
+                        "scope": ["kind": "parent", "project": ProjectRef.at(project).json, "item": .object(item(n))],
                         "gates": ["plan": false, "submit": false, "ship": true],
                         "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
                     ]
@@ -422,7 +422,7 @@ enum Fixtures {
         func at(_ name: String, _ worker: String, _ fields: [String: JSON]) -> [String: JSON] {
             let source = "/Users/me/Projects/\(name)"
             return fields.merging([
-                "project": .string(source), "workspace": .string("\(source).workers/\(worker)"),
+                "project": ProjectRef.at(source).json, "workspace": .string("\(source).workers/\(worker)"),
                 "checkout": ["kind": "worker", "name": .string(worker)],
             ]) { $1 }
         }
@@ -476,7 +476,7 @@ enum Fixtures {
             "drafts": [
                 [
                     "key": "later", "text": [["text": "Try the sidebar with 200 sessions"]],
-                    "updated_at": ago(minutes: 300),
+                    "updated_at": ago(minutes: 300), "project": ProjectRef.at(project).json,
                     "target": [
                         "kind": "new_session", "project": .string(project), "checkout": ["kind": "new_worker"],
                         "runtime": "sandbox", "gates": ["plan": false, "submit": true, "ship": true],
@@ -496,14 +496,16 @@ enum Fixtures {
                 [
                     "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false, "models": models,
                     "message_at": ago(minutes: 7),
-                    "session": session(39, "Assistant", minutes: 7, live(.needsInput, ["unread": true])),
+                    "session": inNoProject(
+                        session(39, "Assistant", minutes: 7, live(.needsInput, ["unread": true]))),
                 ],
                 [
-                    "chat": 2, "scope": ["kind": "project", "source": .string(project)], "name": "app's agent",
+                    "chat": 2, "scope": ["kind": "project", "project": ProjectRef.at(project).json],
+                    "name": "app's agent",
                     "favorite": true, "message_at": ago(minutes: 90), "models": models,
                 ],
                 [
-                    "chat": 10, "scope": ["kind": "parent", "source": .string(project), "item": epic],
+                    "chat": 10, "scope": ["kind": "parent", "project": ProjectRef.at(project).json, "item": epic],
                     "name": "Notifications", "parent": "epic", "favorite": false, "message_at": ago(minutes: 240),
                     "gates": ["plan": false, "submit": false, "ship": true], "models": models,
                     "session": session(38, "Notifications", minutes: 240, live(.idle, ["stage": "implementing"])),
@@ -512,6 +514,38 @@ enum Fixtures {
         ]
         return data
     }()
+
+    /// The Assistant's first session, starting or not started: its folder is no project's.
+    static func assistant(failed: Bool) -> FixtureData {
+        var data = nothing
+        let folder = "/Users/me/.local/share/piton/chat"
+        var fields: [String: JSON] = [
+            "run": "first", "step": "launch", "workspace": .string(folder), "checkout": ["kind": "source"],
+            "state": failed ? "failed" : "creating",
+            "draft": ["key": "first-39", "text": [["text": "What can you do?"]], "updated_at": 4],
+        ]
+        if failed {
+            fields["message"] = "the launch step didn't finish within 60s"
+            fields["error"] = ["kind": "timed_out", "step": "launch", "after_secs": 60]
+        }
+        data.sessions = [
+            "type": "sessions", "sessions": [], "drafts": [], "groups": [],
+            "chats": [
+                [
+                    "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false,
+                    "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+                    "session": inNoProject(session(39, "Assistant", minutes: 0, fields)),
+                ]
+            ],
+        ]
+        return data
+    }
+
+    private static func inNoProject(_ session: JSON) -> JSON {
+        guard case .object(var fields) = session else { preconditionFailure("a session is an object") }
+        fields["project"] = nil
+        return .object(fields)
+    }
 
     /// `projects`' first session that needs input, once it's answered: it works.
     static let answered: SessionEntry = {
@@ -584,7 +618,7 @@ enum Fixtures {
     private static func session(_ key: SessionKey, _ title: String, minutes: Int64, _ fields: [String: JSON]) -> JSON {
         .object(
             [
-                "key": .integer(Int64(key)), "kind": "session", "project": .string(project),
+                "key": .integer(Int64(key)), "kind": "session", "project": ProjectRef.at(project).json,
                 "workspace": .string("\(project).workers/\(key)"),
                 "checkout": ["kind": "worker", "name": .string("\(key)")], "runtime": "sandbox",
                 "reviewer": ["kind": "follow"], "gates": ["plan": false, "submit": true, "ship": true],
@@ -639,7 +673,7 @@ enum Fixtures {
                 "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
             ],
             [
-                "chat": 2, "scope": ["kind": "project", "source": .string(project)], "name": "app's agent",
+                "chat": 2, "scope": ["kind": "project", "project": ProjectRef.at(project).json], "name": "app's agent",
                 "favorite": true, "message_at": ago(minutes: 90),
                 "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
             ],
@@ -698,7 +732,7 @@ enum Fixtures {
     private static func result(_ session: SessionKey, _ place: String, _ title: String, item: Int) -> JSON {
         [
             "session": .integer(Int64(session)), "place": ["kind": .string(place)], "title": .string(title),
-            "project": .string(project), "role": item == 1 ? "user" : "agent",
+            "project": ProjectRef.at(project).json, "role": item == 1 ? "user" : "agent",
             "at": .integer(LongConversation.time + Int64(item)),
             "text": item == 1
                 ? "Make the row's title follow the session's state, and test it."

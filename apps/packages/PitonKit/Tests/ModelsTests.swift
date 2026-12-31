@@ -94,13 +94,13 @@ import UniformTypeIdentifiers
     let list = ModelList(
         providers: [opus.provider], models: [opus], defaults: .init(model: opus.ref, thinking: .off))
     var names = ModelNames()
-    #expect(names.name(for: ModelChoice(model: .exact(opus.ref)), project: "/p") == nil)
-    names.remember(list, project: "/p")
-    #expect(names.name(for: ModelChoice(model: .exact(opus.ref)), project: "/q") == "Opus")
-    #expect(names.name(for: ModelChoice(model: .pattern("Claude-Code/Opus")), project: "/p") == "Opus")
-    #expect(names.name(for: .defaults, project: "/p") == "Opus")
-    #expect(names.name(for: .defaults, project: "/q") == nil, "another project's default isn't known")
-    #expect(names.name(for: ModelChoice(model: .pattern("other/model")), project: "/p") == nil)
+    #expect(names.name(for: ModelChoice(model: .exact(opus.ref)), project: 1) == nil)
+    names.remember(list, project: 1)
+    #expect(names.name(for: ModelChoice(model: .exact(opus.ref)), project: 2) == "Opus")
+    #expect(names.name(for: ModelChoice(model: .pattern("Claude-Code/Opus")), project: 1) == "Opus")
+    #expect(names.name(for: .defaults, project: 1) == "Opus")
+    #expect(names.name(for: .defaults, project: 2) == nil, "another project's default isn't known")
+    #expect(names.name(for: ModelChoice(model: .pattern("other/model")), project: 1) == nil)
 }
 
 /// The images row's selection by keyboard: ← → move it, ⇧← ⇧→ extend it, ⌘A takes all, and removing what's selected

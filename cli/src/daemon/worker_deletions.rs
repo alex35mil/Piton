@@ -750,8 +750,13 @@ impl Daemon {
                     daemon.worker_cleared(&deletion).await;
                     let _ = done.send(Ok(()));
                     // A creation there may just have made the folder this removes when it's empty.
-                    let _held = daemon.worker_locks.hold(&deletion.source).await;
-                    let _ = tokio::task::spawn_blocking(move || deletion::tidy(&deletion.aside)).await;
+                    match daemon.source_lock(&deletion.source).await {
+                        Ok(_held) => {
+                            let _ = tokio::task::spawn_blocking(move || deletion::tidy(&deletion.aside)).await;
+                        }
+                        // An empty folder left behind is harmless.
+                        Err(e) => crate::log!("worker {worker}: its folder isn't tidied: {e}"),
+                    }
                 }
                 Err(e) => {
                     let message = format!("what's left is in {}: {e}", deletion.aside.display());

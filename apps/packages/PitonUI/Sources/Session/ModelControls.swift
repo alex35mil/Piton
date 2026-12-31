@@ -53,7 +53,7 @@ enum ModelPick: Equatable {
 struct ModelSetting {
     let source: ModelSource
     /// The project the session is in: the default model an earlier list named is its own.
-    let project: String?
+    let project: ProjectID?
     /// What's chosen: a session not running yet's. A live session passes its pi's model and level.
     let choice: ModelChoice
     /// A live session's model and level, from its view state: shown even before the list loads.

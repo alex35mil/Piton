@@ -91,8 +91,8 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// Piton's session key: the session's identity from its draft on, kept across restarts.
     public let key: SessionKey
     public let kind: SessionKind
-    /// The project: its source checkout.
-    public let project: String
+    /// Its project; nil for the Assistant's.
+    public let project: ProjectRef?
     public let checkout: Checkout
     /// The folder pi runs in; nil until a new worker is created.
     public let workspace: String?
@@ -155,7 +155,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
         choice = launch
         key = try c.decode(SessionKey.self, forKey: .key)
         kind = try c.decode(SessionKind.self, forKey: .kind)
-        project = try c.decode(String.self, forKey: .project)
+        project = try c.decodeIfPresent(ProjectRef.self, forKey: .project)
         checkout = try c.decode(Checkout.self, forKey: .checkout)
         workspace = try c.decodeIfPresent(String.self, forKey: .workspace)
         runtime = try c.decode(SessionRuntime.self, forKey: .runtime)
@@ -206,13 +206,15 @@ public struct Draft: Decodable, Sendable, Hashable, Identifiable {
     /// The images attached, in order: their data comes by id (`draft.image`).
     public let images: [DraftImage]
     public let target: DraftTarget
+    /// A new session's project, in the session list.
+    public let project: ProjectRef?
     /// Unix milliseconds of when its text was typed: the newer save wins.
     public let updatedAt: UInt64
 
     public var id: String { key }
 
     enum CodingKeys: String, CodingKey {
-        case key, text, target, images
+        case key, text, target, images, project
         case updatedAt = "updated_at"
     }
 
@@ -222,6 +224,7 @@ public struct Draft: Decodable, Sendable, Hashable, Identifiable {
         text = try c.decode(MessageText.self, forKey: .text)
         images = try c.decodeIfPresent([DraftImage].self, forKey: .images) ?? []
         target = try c.decode(DraftTarget.self, forKey: .target)
+        project = try c.decodeIfPresent(ProjectRef.self, forKey: .project)
         updatedAt = try c.decode(UInt64.self, forKey: .updatedAt)
     }
 }

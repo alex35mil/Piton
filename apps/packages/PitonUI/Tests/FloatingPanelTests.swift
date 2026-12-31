@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -11,7 +12,7 @@ import Testing
 /// The floating panel: what it shows over the window, and that the keys act on it while it's in front.
 @MainActor
 struct FloatingPanelTests {
-    private let project = ChatScope.project(source: "/p/app")
+    private let project = ChatScope.project(.at("/p/app"))
 
     /// A window on session 7, with session 8 and the project's chat to open over it.
     private func window() throws -> ActionHandler {
@@ -34,6 +35,7 @@ struct FloatingPanelTests {
     private func draft(_ key: String, _ text: String) throws -> Draft {
         try JSON.object([
             "key": .string(key), "text": MessageText(text).json, "updated_at": .integer(5),
+            "project": ProjectRef.at("/p/app").json,
             "target": NewSession(project: "/p/app", checkout: .source).target.json,
         ]).decode(Draft.self)
     }

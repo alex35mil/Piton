@@ -2733,7 +2733,7 @@ mod tests {
         let source = dir.path().to_path_buf();
         for (scope, name) in [
             (chat::ChatScope::App, "assistant"),
-            (chat::ChatScope::Project { source }, "project"),
+            (chat::ChatScope::Project { project: source }, "project"),
         ] {
             let chat::Settings::Rotating(runs) = scope.settings(&table) else {
                 panic!("{name} rotates")

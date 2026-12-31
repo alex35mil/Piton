@@ -1,3 +1,4 @@
+import PitonBenchFixture
 import SwiftUI
 
 @testable import PitonKit
@@ -42,7 +43,7 @@ private struct LonePast: View {
             PastConversationView(
                 store: store,
                 past: PastConversation(
-                    session: Fixtures.Session.past, title: "Name the row's colors", project: Fixtures.project,
+                    session: Fixtures.Session.past, title: "Name the row's colors", project: .at(Fixtures.project),
                     stopped: stopped))
         }
         .onAppear { store.watch(Fixtures.Session.past, as: .stopped) }
@@ -152,7 +153,8 @@ let sessionScreens: [Screen] = [
     list(
         "filtered-tags", "Tags of every kind, on several lines", data: Fixtures.projects,
         filter: SessionFilter([
-            .project(Fixtures.project), .project("/Users/me/Projects/billing"), .project("/Users/me/Projects/kiddo"),
+            .project(.init(.at(Fixtures.project))), .project(.init(.at("/Users/me/Projects/billing"))),
+            .project(.init(.at("/Users/me/Projects/kiddo"))),
             .stage(.ready), .stage(.blocked), .flag(.none), .draft(.absent), .lastActivity(.thisWeek),
             .lastActivity(.today),
         ]), selected: 44),
@@ -237,12 +239,14 @@ let sessionScreens: [Screen] = [
     past("archived", "A conversation whose worker was deleted", .archived),
     past(
         "file", "A pi file's conversation, which can be resumed",
-        .file("/s/old.jsonl", project: Fixtures.project, resumable: true)),
+        .file("/s/old.jsonl", project: ProjectRef.at(Fixtures.project).id, resumable: true)),
     past(
         "file-gone", "A pi file's conversation whose checkout is gone",
-        .file("/s/old.jsonl", project: Fixtures.project, resumable: false)),
+        .file("/s/old.jsonl", project: ProjectRef.at(Fixtures.project).id, resumable: false)),
     session("failed", "A first run that failed", Fixtures.Session.failed),
     session("creating", "A session starting", Fixtures.Session.creating),
+    session("assistant-creating", "The Assistant starting, in no project", 39, data: Fixtures.assistant(failed: false)),
+    session("assistant-failed", "The Assistant's launch failed", 39, data: Fixtures.assistant(failed: true)),
 ]
 
 /// A new session's prompt, sandboxed or on the host.
@@ -266,7 +270,8 @@ private func promptSettings(_ name: String, _ about: String, place: Bool, gates:
 
         var body: some View {
             let models = ModelSetting(
-                source: .draft(NewSession(project: Fixtures.project).target), project: Fixtures.project,
+                source: .draft(NewSession(project: Fixtures.project).target),
+                project: ProjectRef.at(Fixtures.project).id,
                 choice: choice, choose: { choice = $0.choice })
             ModelListReader(store: store, setting: models) { read in
                 PromptSettingsSheet(

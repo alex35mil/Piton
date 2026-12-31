@@ -2,7 +2,7 @@
 //! `<parent>/<repo>.workers/<name>`, where agents work in isolation, then brought to their base branch inside the clone
 //! (`update::reset_worker`); the source isn't touched. The base is the branch the worker's work starts from, found in
 //! the work relations (`State::work_base`, looked up by the caller), else the remote's default branch. The worker's
-//! item and base are kept in the daemon's `workers` relation, which the reads here take as [`Recorded`]. The
+//! item and base are kept in the state database with its folder (`state/projects.rs`), which the reads here take as [`Recorded`]. The
 //! `<repo>.workers` folder is created with the first worker and removed with the last. Everything is cloned except
 //! `.piton/.local`, which is linked to the source's, the `[workers.clone] skipped_paths` of the source's configuration, and
 //! Git's in-progress operation state. Deleting a worker leaves the source as it is. See "Workers" in docs/design.md.
@@ -100,7 +100,7 @@ pub enum Base {
     Work { branch: String, from: BaseRecord },
     /// The remote's default branch: no work item, none the relations know, or an existing worker they never recorded.
     Default { branch: String, why: NoRecord },
-    /// An existing worker's, as its creation recorded it (its `workers` row).
+    /// An existing worker's, as its creation recorded it.
     Recorded { branch: String },
 }
 
@@ -474,7 +474,7 @@ pub fn clone(
         skip.extend(GIT_OPERATION_STATE.iter().map(|s| segments(s)));
         clone_tree(&source, &path, &skip)?;
         link_shared(&source, &path)?;
-        // The layout claim and the shown name; the item and base are the daemon's `workers` row.
+        // The layout claim and the shown name; the item and base are in the state database.
         for (key, value) in [
             ("agent.source", source.to_string_lossy().into_owned()),
             ("agent.label", label.clone()),
@@ -799,7 +799,7 @@ fn workers_of(source: &Path, rows: &[WorkerRow]) -> Result<Vec<WorkerInfo>> {
     Ok(workers)
 }
 
-/// A work item a worker is for (its `workers` row): what's already active in Piton, and where.
+/// A work item a worker is for, as recorded: what's already active in Piton, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerItem {
     pub item_id: String,
@@ -836,7 +836,7 @@ pub fn containing(path: &Path, recorded: Recorded<'_>) -> Result<WorkerInfo> {
 }
 
 /// The worker at `path`: its layout claim and label from its Git config, its item and base from its source's recorded
-/// rows. A worker with no row has no item, and the default branch as its base (`unrecorded`).
+/// rows. A worker they don't have, or have without a base, has no item, and the default branch as its base (`unrecorded`).
 pub fn info(path: &Path, recorded: Recorded<'_>) -> Result<WorkerInfo> {
     info_with(path, recorded)
 }
@@ -850,8 +850,9 @@ fn info_with(path: &Path, recorded: impl Fn(&Path) -> Vec<WorkerRow>) -> Result<
     };
     let get = |key: &str| git_ok(&path, &["config", "--local", "--get", key]).ok();
     let row = recorded(&source).into_iter().find(|row| row.path == path);
-    let (item_id, base) = match row {
-        Some(row) => (row.item, Base::Recorded { branch: row.base }),
+    let recorded = row.and_then(|row| row.base.map(|branch| (row.item, Base::Recorded { branch })));
+    let (item_id, base) = match recorded {
+        Some(recorded) => recorded,
         None => (
             None,
             Base::Default {
@@ -954,10 +955,8 @@ mod tests {
     fn row(worker: &WorkerInfo) -> WorkerRow {
         WorkerRow {
             path: worker.path.clone(),
-            source: worker.source.clone(),
             item: worker.item_id.clone(),
-            base: worker.base.branch().to_string(),
-            created_at: 1,
+            base: Some(worker.base.branch().to_string()),
         }
     }
 
@@ -1233,7 +1232,7 @@ mod tests {
     }
 
     /// A worker for an umbrella Epic's Task starts from the umbrella branch the relations name, says so, and keeps no
-    /// item or base in its Git config (they're its `workers` row); read with its row, it has them, and without one it's
+    /// item or base in its Git config (they're in the state database); read with its row, it has them, and without one it's
     /// unrecorded. Deleting the worker brings its base, not the checked-out branch, up to the remote in the source.
     #[test]
     fn a_worker_follows_its_works_base_branch() {

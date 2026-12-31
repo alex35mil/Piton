@@ -74,7 +74,7 @@ struct SessionListView: View {
                         }
                         if let fold = project.fold {
                             StoppedToggle(count: fold.count, unread: fold.unread, unfolded: fold.unfolded) {
-                                actions.toggleStopped(in: project.group.path)
+                                actions.toggleStopped(in: project.id)
                             }
                             .listRowStyle()
                             .selectionDisabled()
@@ -113,7 +113,7 @@ struct SessionListView: View {
         .environment(\.outlinedRow, outlined)
         .environment(\.sessionList, content)
         .sheet(item: $history) { project in
-            ProjectHistoryView(store: store, project: project.path, name: project.name) { shown in
+            ProjectHistoryView(store: store, project: project.id, name: project.name) { shown in
                 history = nil
                 if let shown { selected = shown }
             }

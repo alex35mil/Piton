@@ -343,7 +343,7 @@ final class NewSessionPickerModel {
                 .loading
             } else { .ready }
         return PickerPage(
-            context: .trackerPicker, title: opened.name, placeholder: "Filter, search, #12, or paste a link",
+            context: .trackerPicker, title: opened.project.name, placeholder: "Filter, search, #12, or paste a link",
             sections: sections,
             search: .combined(found: PickerSection("From Tracker", items: more.map(trackerItem))) {
                 [weak self] query in self?.searchTracker(opened, query)
@@ -492,7 +492,7 @@ final class NewSessionPickerModel {
 
     private func fetch(_ opened: OpenedProject, _ which: TrackerList) async -> TrackerLoad {
         do {
-            return Self.loaded(try await store.trackerIssues(opened.path, list: which))
+            return Self.loaded(try await store.trackerIssues(opened.project.id, list: which))
         } catch {
             return .failed(String(describing: error))
         }
@@ -519,7 +519,7 @@ final class NewSessionPickerModel {
             guard let self, searches.isCurrent(ticket) else { return }
             let result: TrackerLoad
             do {
-                result = Self.loaded(try await store.searchTracker(opened.path, query: trimmed))
+                result = Self.loaded(try await store.searchTracker(opened.project.id, query: trimmed))
             } catch {
                 result = .failed(String(describing: error))
             }
@@ -535,7 +535,7 @@ final class NewSessionPickerModel {
 
     /// Redraws the tracker page while it's the one shown.
     private func refreshTracker(_ opened: OpenedProject) {
-        guard case .tracker(let current)? = steps.step, current.path == opened.path,
+        guard case .tracker(let current)? = steps.step, current.project.id == opened.project.id,
             model.pages.count == steps.steps.count
         else {
             return
@@ -560,7 +560,7 @@ final class NewSessionPickerModel {
                     nil,
                     items: workers.map { worker in
                         PickerItem(
-                            id: worker.path, title: worker.label.isEmpty ? worker.name : worker.label,
+                            id: String(worker.id), title: worker.label.isEmpty ? worker.name : worker.label,
                             subtitle: worker.name, systemImage: "arrow.triangle.branch", keywords: [worker.name],
                             actions: [
                                 PickerAction(.openPromptInWorker) { [weak self] in self?.steps.chose(worker: worker) }

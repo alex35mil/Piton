@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -27,7 +28,9 @@ private struct Fixture: Decodable {
     #expect(fixture.references.map(\.reference) == [login, offline])
     #expect(
         fixture.found
-            == FoundSession(session: 87, place: .archived, title: "Fix login", project: "/p/kiddo"))
+            == FoundSession(
+                session: 87, place: .archived, title: "Fix login",
+                project: ProjectRef(id: 5, name: "kiddo", path: "/p/kiddo")))
     // Sent back as it came.
     let wire = try JSONDecoder().decode(JSON.self, from: data)["composed"]
     #expect(fixture.composed.json == wire)

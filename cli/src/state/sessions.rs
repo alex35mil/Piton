@@ -1,8 +1,8 @@
-//! Piton sessions in the state database: their records (`sessions`), their draft text (`drafts`), and the projects
-//! sessions were created in (`projects`). Rows decode into the session's types at this boundary; a value this binary
+//! Piton sessions in the state database: their records (`sessions`), and their draft text (`drafts`).
+//! Rows decode into the session's types at this boundary; a value this binary
 //! doesn't know is a typed encoding error.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use rusqlite::{OptionalExtension, params};
 
@@ -24,13 +24,6 @@ pub struct DraftTooLarge {
     pub limit: usize,
 }
 
-/// A project sessions were created in, and when last.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecentProject {
-    pub source: PathBuf,
-    pub last_used: u64,
-}
-
 const COLUMNS: &str = "key, project, runtime, title, item, placement, created_at, updated_at, message_at, reviewer, owner, gates, started_by, model";
 
 impl State {
@@ -45,16 +38,31 @@ impl State {
         serde_json::to_string(value).map_err(|e| self.encoding(e.to_string()))
     }
 
-    /// Saves `record`, replacing the one with its key.
+    /// Saves `record`, replacing the one with its key. The folder it runs in is kept from its first save there on, so a
+    /// session whose worker was deleted still names it.
     pub fn put_session(&self, record: &Record) -> Result<(), StateError> {
+        let kept: Option<Option<i64>> = self
+            .conn()
+            .query_row(
+                "SELECT folder FROM sessions WHERE key = ?1",
+                [record.key as i64],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|source| sqlite(self.path(), source))?;
+        let folder = match kept.flatten() {
+            Some(folder) => Some(folder),
+            None => self.folder_of(record)?.map(|folder| folder.0 as i64),
+        };
         let item = record.item.as_ref().map(|i| self.json(i)).transpose()?;
         self.conn()
             .execute(
                 &format!(
-                    "INSERT INTO sessions ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
+                    "INSERT INTO sessions ({COLUMNS}, folder) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
                      ON CONFLICT (key) DO UPDATE SET project = ?2, runtime = ?3, title = ?4, item = ?5, placement = ?6, \
                      created_at = ?7, updated_at = ?8, message_at = ?9, reviewer = ?10, owner = ?11, gates = ?12, \
-                     started_by = ?13, model = ?14"
+                     started_by = ?13, model = ?14, folder = ?15"
                 ),
                 params![
                     record.key as i64,
@@ -71,6 +79,7 @@ impl State {
                     self.json(&record.gates)?,
                     self.json(&record.started_by)?,
                     record.model.as_ref().map(|m| self.json(m)).transpose()?,
+                    folder,
                 ],
             )
             .map_err(|source| sqlite(self.path(), source))?;
@@ -193,49 +202,6 @@ impl State {
                 })
             })
             .collect()
-    }
-
-    /// Records that a session was created in `source` now.
-    pub fn use_project(&self, source: &Path, at: u64) -> Result<(), StateError> {
-        self.conn()
-            .execute(
-                "INSERT INTO projects (source, last_used) VALUES (?1, ?2) \
-                 ON CONFLICT (source) DO UPDATE SET last_used = ?2",
-                params![source.to_string_lossy(), at as i64],
-            )
-            .map_err(|source| sqlite(self.path(), source))?;
-        Ok(())
-    }
-
-    /// Whether a session was ever created in `source`.
-    pub fn project_used(&self, source: &Path) -> Result<bool, StateError> {
-        self.conn()
-            .query_row(
-                "SELECT 1 FROM projects WHERE source = ?1",
-                params![source.to_string_lossy()],
-                |_| Ok(()),
-            )
-            .optional()
-            .map(|found| found.is_some())
-            .map_err(|source| sqlite(self.path(), source))
-    }
-
-    /// The `limit` most recently used projects, newest first.
-    pub fn recent_projects(&self, limit: usize) -> Result<Vec<RecentProject>, StateError> {
-        let path = self.path();
-        let mut statement = self
-            .conn()
-            .prepare("SELECT source, last_used FROM projects ORDER BY last_used DESC, source LIMIT ?1")
-            .map_err(|source| sqlite(path, source))?;
-        statement
-            .query_map(params![limit as i64], |row| {
-                Ok(RecentProject {
-                    source: PathBuf::from(row.get::<_, String>(0)?),
-                    last_used: row.get::<_, i64>(1)? as u64,
-                })
-            })
-            .and_then(Iterator::collect)
-            .map_err(|source| sqlite(path, source))
     }
 
     fn decode(&self, row: Row) -> Result<Record, StateError> {
@@ -493,23 +459,87 @@ mod tests {
         assert!(matches!(state.sessions(), Err(StateError::Encoding { .. })));
     }
 
+    /// Each session names the very clone it ran in, whatever later had its name.
     #[test]
-    fn recent_projects_newest_first() {
+    fn a_session_keeps_the_folder_it_ran_in() {
         let dir = tempfile::tempdir().unwrap();
         let state = open(&dir);
-        assert!(!state.project_used(Path::new("/a")).unwrap());
-        state.use_project(Path::new("/a"), 1).unwrap();
-        state.use_project(Path::new("/b"), 2).unwrap();
-        state.use_project(Path::new("/a"), 3).unwrap();
-        assert!(state.project_used(Path::new("/a")).unwrap());
-        let recent: Vec<_> = state
-            .recent_projects(10)
-            .unwrap()
-            .into_iter()
-            .map(|p| p.source)
-            .collect();
-        assert_eq!(recent, [PathBuf::from("/a"), PathBuf::from("/b")]);
-        assert_eq!(state.recent_projects(1).unwrap().len(), 1);
+        let file = PathBuf::from("/s/a.jsonl");
+        let placed = |key, worker| record(key, Placement::Worker { worker });
+        let active = || WorkerPlacement::Active {
+            name: "fix".into(),
+            lifecycle: Lifecycle::Stopped { file: file.clone() },
+        };
+        let archived = || WorkerPlacement::Archived {
+            name: "fix".into(),
+            file: file.clone(),
+        };
+        let waiting = |status| WorkerPlacement::Pending {
+            status,
+            choice: Default::default(),
+        };
+        let folder = |state: &State, key: SessionKey| -> Option<i64> {
+            state
+                .conn()
+                .query_row("SELECT folder FROM sessions WHERE key = ?1", [key as i64], |r| r.get(0))
+                .unwrap()
+        };
+        let path = std::path::Path::new("/p/app.workers/fix");
+        let mut clones = Vec::new();
+        for (key, item) in [(1, "github:o/r#1"), (2, "github:o/r#2")] {
+            // It waits for its worker, whose creation fails, and is tried again.
+            for status in [
+                PendingWorkerStatus::Creating { step: Step::Worker },
+                PendingWorkerStatus::Failed {
+                    step: Step::Worker,
+                    error: StepError::Interrupted { step: Step::Worker },
+                },
+            ] {
+                state.put_session(&placed(key, waiting(status))).unwrap();
+                assert_eq!(folder(&state, key), None);
+            }
+            let worker = crate::project::WorkerInfo {
+                path: path.into(),
+                source: "/p/app".into(),
+                label: "fix".into(),
+                item_id: Some(item.into()),
+                base: crate::project::Base::Recorded { branch: "main".into() },
+            };
+            let clone = state.worker_made(&worker, key).unwrap().0 as i64;
+            state.put_session(&placed(key, active())).unwrap();
+            assert_eq!(folder(&state, key), Some(clone));
+            state.worker_deleted(path, key).unwrap();
+            state.put_session(&placed(key, archived())).unwrap();
+            clones.push(clone);
+        }
+        drop(state);
+        let state = open(&dir);
+        for record in state.sessions().unwrap() {
+            state.put_session(&record).unwrap();
+        }
+        assert_eq!(
+            [folder(&state, 1), folder(&state, 2)],
+            [Some(clones[0]), Some(clones[1])]
+        );
+        assert_ne!(clones[0], clones[1]);
+        // A session at the source names the source; the Assistant's, its folder, which makes no project.
+        let source = Placement::Source {
+            lifecycle: Lifecycle::Stopped { file },
+        };
+        state.put_session(&record(3, source.clone())).unwrap();
+        state.use_assistant_folder(std::path::Path::new("/data/chat")).unwrap();
+        let assistant = Record {
+            project: "/data/chat".into(),
+            ..record(4, source)
+        };
+        state.put_session(&assistant).unwrap();
+        let kind = |key| -> (String, Option<i64>) {
+            let of = "SELECT kind, project FROM project_folders WHERE id = ?1";
+            let row = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?));
+            state.conn().query_row(of, [folder(&state, key)], row).unwrap()
+        };
+        assert_eq!(kind(3), ("source".into(), Some(1)));
+        assert_eq!(kind(4), ("assistant".into(), None));
     }
 
     #[test]

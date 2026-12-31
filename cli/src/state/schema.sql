@@ -9,6 +9,60 @@ PRAGMA application_id = 0x5049544F;
 -- The host's identity.
 CREATE TABLE host (id INTEGER PRIMARY KEY CHECK (id = 1), host_id TEXT NOT NULL);
 
+-- Where things are (`projects.rs`). Their numbers are the host's, never reused; a path is a fact about a row.
+--
+-- The machines work can be on: the host.
+CREATE TABLE machines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role TEXT NOT NULL CHECK (role IN ('host', 'runner')),
+    name TEXT NOT NULL,
+    system TEXT NOT NULL CHECK (system IN ('macos', 'linux')),
+    added_at INTEGER NOT NULL,
+    removed_at INTEGER
+) STRICT;
+CREATE UNIQUE INDEX one_host ON machines (role) WHERE role = 'host';
+
+-- The scopes: the default one, which the user never sees.
+CREATE TABLE scopes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL UNIQUE,
+    removed_at INTEGER
+) STRICT;
+
+CREATE TABLE projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope INTEGER NOT NULL REFERENCES scopes (id),
+    name TEXT NOT NULL,
+    next_item INTEGER NOT NULL DEFAULT 1,                    -- the next P- number
+    last_used_at INTEGER                                     -- when the user last started a session in it; NULL: only known
+) STRICT;
+
+-- A project's source, a worker's clone, or the Assistant's folder, on one machine. The row outlives the folder.
+CREATE TABLE project_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project INTEGER REFERENCES projects (id),                -- NULL: the Assistant's own folder
+    machine INTEGER NOT NULL REFERENCES machines (id),
+    kind TEXT NOT NULL CHECK (kind IN ('source', 'clone', 'assistant')),
+    name TEXT NOT NULL,
+    path TEXT,                                               -- NULL until it's created
+    base TEXT,                                               -- a clone's base branch; NULL: Piton has no record of making it
+    item TEXT,                                               -- what a clone is for: a tracker item's stable ID, until items are rows
+    state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    UNIQUE (id, project),
+    CHECK ((project IS NULL) = (kind = 'assistant')),
+    CHECK (kind = 'clone' OR (item IS NULL AND base IS NULL)),
+    CHECK (state <> 'planned' OR path IS NULL),
+    CHECK (state NOT IN ('present', 'deleting') OR path IS NOT NULL),
+    CHECK ((state = 'deleted') = (deleted_at IS NOT NULL))
+) STRICT;
+CREATE UNIQUE INDEX folder_paths ON project_folders (machine, path) WHERE state IN ('present', 'deleting');
+CREATE UNIQUE INDEX one_source ON project_folders (project, machine) WHERE kind = 'source' AND state = 'present';
+CREATE TRIGGER folder_kind_fixed BEFORE UPDATE OF kind, project, machine ON project_folders
+WHEN NEW.kind <> OLD.kind OR NEW.project IS NOT OLD.project OR NEW.machine <> OLD.machine
+BEGIN SELECT RAISE (ABORT, 'a folder keeps its kind, project, and machine'); END;
+
 -- The user's trust decisions, per source checkout: the answer, the grants it was given for (JSON), and when (RFC 3339).
 CREATE TABLE trust (
     source TEXT PRIMARY KEY,
@@ -32,7 +86,8 @@ CREATE TABLE sessions (
     owner TEXT NOT NULL DEFAULT '{"kind":"standalone"}',     -- who it's for: JSON `Owner`, standalone or a chat's
     gates TEXT NOT NULL DEFAULT '{"plan":false,"submit":true,"ship":true}', -- JSON `session::gates::Gates`
     started_by TEXT NOT NULL DEFAULT '{"kind":"user"}',      -- JSON `session::StartedBy`
-    model TEXT                                               -- JSON `pi::models::SessionModel`, as its pi last reported it; NULL until it did
+    model TEXT,                                              -- JSON `pi::models::SessionModel`, as its pi last reported it; NULL until it did
+    folder INTEGER REFERENCES project_folders (id)           -- where it runs or, archived, ran; NULL while it waits for a new worker
 );
 
 -- A prompt box's unsent text and what it's for; at most one per session.
@@ -44,9 +99,6 @@ CREATE TABLE drafts (
     updated_at INTEGER NOT NULL,
     images TEXT NOT NULL DEFAULT '[]'                        -- their listing (JSON, in order); the files are in the state folder's `attachments/`
 );
-
--- The projects sessions were created in.
-CREATE TABLE projects (source TEXT PRIMARY KEY, last_used INTEGER NOT NULL);
 
 -- Work relations (`relations.rs`, `crate::relations`): tracker items with their last-known Status (JSON `Kept`).
 CREATE TABLE tracker_items (id TEXT PRIMARY KEY, reference TEXT, title TEXT NOT NULL, url TEXT, status TEXT);
@@ -109,15 +161,6 @@ CREATE TABLE session_tracker_items (
     tracker_item TEXT NOT NULL,
     taken_at INTEGER NOT NULL,
     PRIMARY KEY (session, position)
-);
-
--- The workers the daemon made.
-CREATE TABLE workers (
-    path TEXT PRIMARY KEY,
-    source TEXT NOT NULL,
-    item TEXT,
-    base TEXT NOT NULL,
-    created_at INTEGER NOT NULL
 );
 
 -- Chats (`chats.rs`, `crate::chat`), each by its scope.
