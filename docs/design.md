@@ -87,6 +87,7 @@ The binary's crate (`cli/`) is one module per concept. Each module's `mod.rs` is
   of the user (`write`), bash calls the daemon runs (`run`) and the per-command grants it matches (`command`), the
   questions about a command (`command_question`), a blocked process, and a connection (`block`), and `open` (`open`).
 - `project/`: a workspace's source or worker relation, and worker clones.
+- `work/`: the user's items as Piton keeps them, and their rules ("Items" under "State database").
 - `integrations/`: the external programs piton runs (mise, fnox, tailscale) and whether each is used.
 - `tracker/`: a workspace's tracker read for the creation route ("Tracker issues").
 - `setup/`: `piton setup` and the launchd agent. `logging/`: Piton's own logs, the logging policy, the collector.
@@ -3911,7 +3912,8 @@ where something happened the user hasn't seen, with when), `session_flags` (the 
 with its kind's key and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, the
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
 on them, their pictures beside the pages), and `app_runs` and `app_run_host_answers` (the live app runs, and the
-ones the user always allows on the host; "App runs"). Rows
+ones the user always allows on the host; "App runs"), and `items`, `comments`, `labels`, `item_labels`, and `stage_changes`
+(the user's work; "Items" below). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 **Projects and folders** (`state/projects.rs`, `project/identity.rs`):
@@ -3976,6 +3978,29 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 - No number decides what a sandbox opens, what's trusted, or which files are deleted: that goes by the folder's path and Git
   configuration, read when it's needed. Trust, host answers for app runs, chats, drafts, relations, and deletions still
   refer to a project by its path.
+
+**Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. Nothing calls it yet:
+agents, workflows, and the apps still use the tracker and the relations.
+
+- An item is a Task (with what it is, such as a feature, once that's said), an Epic, or a review of someone else's pull
+  request. Its number is permanent in its project, written `P-12`, and found as `p12` too. A refused creation uses none.
+- **One way in:** `State::add_item` and `change_item` check the rules and write in one transaction. They take
+  `ItemRules`, which are only made from a resolved configuration and keep which source it was read from. Rules from
+  another project's are refused. So the items of a project whose folder moved can't change until its row has the new path.
+- **States** are Backlog, Todo, In Progress, Done, and Canceled, and any can follow any other. `stage_changes` has each one an
+  item had, with who moved it: the user, an agent, the tracker, or Piton.
+- **Nesting:** an Epic has Tasks, a Task has subtasks, and a subtask has none, all in one project.
+- **Priorities** are places among the configured names, 1 the most urgent. Without a tracker they're Urgent, High, Medium, and
+  Low. One the configuration no longer has stays, without a name.
+- **Labels** are names, whatever their case, and each item shows one as its own group spells it. The group is the configured one for the item's type. A second label of a group that
+  allows one replaces the first, and a `kind` label is refused, since the item says its kind. An item without a label its groups
+  ask for is kept, and `ItemRules::missing_labels` names those groups for the caller to ask about.
+- **The order** is one for the project, across states. A place is a text that sorts (`work/rank.rs`), so a move writes one row.
+- **An edit** of a title, a text, or a comment names the words it was written from, and is refused, with both versions, when
+  another replaced them.
+- **Whose words a text is** is kept beside it: the harness and model of an agent's, nothing for the user's own. The user's edit
+  of an agent's text leaves the mark, and writing it anew removes it, also when an agent passes the user's words on. An agent
+  can't edit the user's comment, whosever words it brings, and nobody edits a tracker person's here.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
   `VACUUM INTO` backup of the previous version. A database newer than the binary refuses to start.
