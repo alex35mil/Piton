@@ -23,6 +23,8 @@ use nix::{
     unistd::Pid,
 };
 
+#[cfg(target_os = "macos")]
+pub use self::table::pid_version;
 pub use self::{
     registry::{AfterExit, Registry, Report, Running, Survivor, shown_command},
     table::{Process, Table, descends_from, executable},

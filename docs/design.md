@@ -4319,14 +4319,16 @@ state folder, with a typed answer (#395). The sandbox can connect to this one so
 
 **Callers** (`agent/channel.rs`, `Caller`). Every request names its caller with a token, and the daemon also checks
 the process on the other end of the connection: on macOS its audit token (`LOCAL_PEERTOKEN`, whose pid is the
-process's), elsewhere its credentials. A token presented by the wrong process is refused.
+process's), elsewhere its credentials. A token presented by the wrong process is refused, and so is every token once the
+process that connected ended or its pid is another's (the audit token names the pid's version): a connection can outlive
+its process in a child's hands.
 
 | Caller | Token | Accepted from |
 | --- | --- | --- |
 | pi's process | the session token, issued at launch, forgotten when the session ends | pi's process |
 | a process pi started | pi's session token | a descendant of pi's process, by its chain of parent processes |
 | a bash call | a call token, issued when the daemon starts a sandboxed call, forgotten when it ends | the call's process group |
-| the launch helper | the one-time launch token, behind fnox only | any process (spent once) |
+| the launch helper | the one-time launch token, behind fnox only | the process the daemon started for the launch, or a descendant (spent once) |
 
 - `PITON_AGENT_TOKEN` carries the process's own token: pi gets the session token, a sandboxed call its call token.
   The daemon puts the call token in place of pi's in every call's environment, and the extension leaves pi's token out
@@ -4334,7 +4336,9 @@ process's), elsewhere its credentials. A token presented by the wrong process is
 - pi's process is the one the daemon started (the sandbox helper and pi's launcher `exec`, keeping the pid). Behind
   fnox, pi is fnox's child: the helper (`sandbox-exec` or `launch-exec`) sends `launched` with the launch token
   (`PITON_LAUNCH_TOKEN`, its own variable) just before it becomes pi, and the daemon records that connection's
-  process as pi's. Until then, the session token is refused.
+  process as pi's. Until then, the session token is refused. Another process's try is refused and leaves the token to
+  its launch, and a helper whose report isn't recorded ends instead of starting pi. What descends from fnox by then is the
+  helper, and the user's own secret providers and fnox daemon, which hold the real secrets anyway.
 - A process pi starts (a `piton config` call, an MCP server, the reviewer pi, and in a host session the agent's bash)
   inherits pi's token and is a caller of its own: the daemon follows the peer's parent processes (`proc_pidinfo` on
   macOS, `/proc` elsewhere) and finds pi's. It may read facts and ask for `config_set` (configuration keys, never a
@@ -4787,7 +4791,7 @@ approved.
 
 **Every bash call runs through the daemon.** A sandboxed process can't apply a new sandbox (pi-findings: "Sandboxes
 don't nest"), and a refusal can't be traced to the command that caused it afterwards: macOS reports the refused
-process's pid, which is usually gone, and hides another process's environment from a non-root reader. So in a
+process's pid, which is usually gone. So in a
 sandboxed session the daemon, outside any sandbox, starts every bash call and `!` command itself, through
 `piton sandbox-exec` (`agent/run.rs`), each in its own sandbox: the session's policy, unless a grant or an approval
 widens it, tagged with the call. pi, its extensions, and MCP servers stay in pi's sandbox, which carries the session's
