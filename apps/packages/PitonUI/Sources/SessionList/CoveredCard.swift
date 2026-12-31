@@ -6,6 +6,8 @@ import SwiftUI
 struct CoveredCard: View {
     let session: SessionEntry
     let selected: Bool
+    /// Where the list is: what a click does depends on it (`ActionHandler.press(covered:in:)`).
+    let place: SessionListPlace
     @Environment(\.theme) private var theme
     @Environment(\.statusLabels) private var labels
 
@@ -22,7 +24,14 @@ struct CoveredCard: View {
         .pitonCoveredTile(selected: selected)
         .unreadBell(session.unread)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Expands the shipped sessions")
+        .accessibilityHint(hint)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var hint: String {
+        switch place {
+        case .beside: "Opens the session and expands the shipped ones around it"
+        case .alone: "Expands the shipped sessions"
+        }
     }
 }

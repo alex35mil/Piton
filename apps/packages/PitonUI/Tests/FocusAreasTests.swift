@@ -183,6 +183,16 @@ struct FocusAreasTests {
             actions.perform(.selectNextSession, on: KeymapContext.app.path)
             #expect(actions.selection == next && covered() == [8, 9], "through the covered ones, as they're drawn")
         }
+        // A click opens it too, but where that takes the list away.
+        let pile = try #require(actions.sessionList.pile(holding: 8))
+        actions.listPlace = .alone
+        actions.press(covered: 8, in: pile)
+        #expect(covered().isEmpty && actions.selection == 7)
+        actions.collapse(pile)
+        actions.listPlace = .beside
+        actions.press(covered: 8, in: pile)
+        #expect(covered().isEmpty && actions.selection == 8)
+        actions.collapse(pile)
         // Compact cards are one line already.
         actions.store.daemon = try state(cards: .compact)
         #expect(covered().isEmpty)

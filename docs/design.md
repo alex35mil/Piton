@@ -1920,8 +1920,9 @@ the order drawn.
 its first line shows: its worker and its status. The order stays the group's: each run of shipped cards between others is a pile of its own,
 and the card after it covers its last one. With no card there (the group's end, or a nested group with only a header), that one stays whole. A flagged
 card isn't covered, nor is any while a filter is on (it lists what it matches) or with compact cards (one line already).
-A click or a tap on a covered card expands its pile, and a row over the expanded pile ("Stack 3 shipped") collapses it;
-in the focused sidebar → and ← do, from any of its cards. Expanded piles are the window's, unsaved, kept by their sessions
+A click or a tap on a covered card expands its pile and opens its session; in a window with one column, where opening it would
+take the list away, it only expands (`ActionHandler.press(covered:in:)`). A row over the expanded pile ("Stack 3 shipped") collapses it.
+In the focused sidebar → and ← expand and collapse, from any of its cards, and open nothing. Expanded piles are the window's, unsaved, kept by their sessions
 (`ActionHandler.expandedShipped`): one that ships into an expanded pile leaves it expanded. A covered session is opened as any
 other by the keys and the pickers, and its line is then drawn as selected. A covered card never reaches out of its row, since the
 native list clips and orders its rows itself: the next row draws its end behind its own card's corners (`coveredTileEnd`).

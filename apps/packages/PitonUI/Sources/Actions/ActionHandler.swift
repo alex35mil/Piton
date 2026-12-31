@@ -170,6 +170,8 @@ public final class ActionHandler {
     let sidebar = KeyScroller()
     /// Projects whose stopped sessions the session list shows: the rows ⌥↓ and ⌥↑ move through follow it.
     private(set) var unfoldedProjects: Set<String> = []
+    /// Whether the session list is on screen beside what's open; the window says.
+    var listPlace = SessionListPlace.current
     /// The shipped sessions whose piles the session list shows expanded.
     private var expandedShipped: Set<SessionKey> = []
     /// What narrows the session list, and the field over it.
@@ -2277,6 +2279,16 @@ public final class ActionHandler {
         }
     }
 
+    /// A click or a tap on a covered card expands its pile, and opens its session as on any other card. Where opening it takes
+    /// the list away, it only expands: the user sees the pile first, and the next tap opens one.
+    func press(covered session: SessionKey, in pile: ShippedPile) {
+        expand(pile)
+        switch listPlace {
+        case .beside: select(session)
+        case .alone: break
+        }
+    }
+
     /// Shows each of a pile's cards whole.
     func expand(_ pile: ShippedPile) { expandedShipped.formUnion(pile.sessions) }
 
@@ -2292,6 +2304,20 @@ public final class ActionHandler {
         // The open draft keeps its unsaved state.
         guard !next.isSame(as: selected) else { return }
         selected = next
+    }
+}
+
+/// Where the window has the session list: beside what's open, or alone in its one column (an iPhone, a narrow iPad window),
+/// where opening something takes its place.
+enum SessionListPlace {
+    case beside, alone
+
+    /// The device's, until the window says.
+    @MainActor static var current: SessionListPlace {
+        switch ClientDevice.current {
+        case .mac, .ipad: .beside
+        case .iphone: .alone
+        }
     }
 }
 

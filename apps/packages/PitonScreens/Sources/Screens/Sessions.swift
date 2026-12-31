@@ -62,16 +62,21 @@ private func list(
     struct List: View {
         let store: Store
         let filter: SessionFilter
-        @State var selected: SessionScreen?
+        let session: SessionKey
         @Environment(ActionHandler.self) private var actions
 
         var body: some View {
-            SessionListView(store: store, selected: $selected)
-                .onAppear { actions.sessionFilter.change { $0 = filter } }
+            SessionListView(
+                store: store, selected: Binding(get: { actions.selected }, set: { actions.selected = $0 })
+            )
+            .onAppear {
+                actions.select(session)
+                actions.sessionFilter.change { $0 = filter }
+            }
         }
     }
     return Screen("sessions/\(name)", about, .both(320, 800), data: data, steps: steps) {
-        List(store: $0.store, filter: filter, selected: .session(selected)).inAppWindow($0)
+        List(store: $0.store, filter: filter, session: selected).inAppWindow($0)
     }
 }
 

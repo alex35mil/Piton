@@ -290,7 +290,7 @@ struct SessionListView: View {
     /// depth with the groups' hairlines beside it (`GroupRails`). Each is a list row of its own: a card's menu, swipe
     /// actions, and selection are the card's.
     @ViewBuilder private func groupLine(_ line: GroupLine) -> some View {
-        let coveredEnd = CoveredEnd(session: line.covers, selection: selection)
+        let coveredEnd = CoveredEnd(line: line, selection: selected?.listRow)
         switch line.item {
         case .chat(let chat, _):
             chatRow(chat)
@@ -338,12 +338,12 @@ struct SessionListView: View {
         }
     }
 
-    /// A shipped session's card under the next one: a click or a tap expands its pile, and opens nothing.
+    /// A shipped session's card under the next one (`ActionHandler.press(covered:in:)`).
     private func coveredCard(_ session: SessionEntry, in pile: ShippedPile) -> some View {
         Button {
-            actions.expand(pile)
+            actions.press(covered: session.key, in: pile)
         } label: {
-            CoveredCard(session: session, selected: selection == session.key)
+            CoveredCard(session: session, selected: selection == session.key, place: actions.listPlace)
         }
         .buttonStyle(.plain)
         .modifier(RowOutline(row: .session(session.key)))
@@ -497,17 +497,18 @@ private struct RowOutline: ViewModifier {
     }
 }
 
-/// Draws the end of the covered card above behind a row's own, as that card looks: `session` is whose it is.
+/// Draws the end of the covered card above behind a row's own, as that card looks (`GroupLine.covers`).
 private struct CoveredEnd: ViewModifier {
-    let session: SessionKey?
-    let selection: SessionKey?
+    let line: GroupLine
+    let selection: SessionListRow?
     @Environment(\.outlinedRow) private var outlined
 
     func body(content: Content) -> some View {
-        if let session {
+        if let session = line.covers {
             content.coveredTileEnd(
-                selected: selection == session,
-                focused: outlined.map { $0.isSame(as: .session(session)) } ?? false, gap: ListRowSpacing.gap)
+                selected: selection == .session(session),
+                focused: outlined.map { $0.isSame(as: .session(session)) } ?? false,
+                underSelected: selection != nil && selection == line.row, gap: ListRowSpacing.gap)
         } else {
             content
         }
