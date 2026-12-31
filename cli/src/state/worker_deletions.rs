@@ -57,7 +57,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::deletion::{DeletionState, WorkerSessions};
+    use crate::project::deletion::{DeletionState, FolderId, WorkerSessions};
 
     #[test]
     fn a_deletion_is_kept_until_its_over() {
@@ -66,6 +66,7 @@ mod tests {
         let state = State::open(&path).unwrap();
         let mut deletion = WorkerDeletion {
             worker: "/p/app.workers/fix".into(),
+            folder: Some(FolderId::made_up(1, 7)),
             source: "/p/app".into(),
             name: "fix".into(),
             item: Some("github:o/r#1".into()),
@@ -73,7 +74,8 @@ mod tests {
             asked: "/p/app.workers/fix".into(),
             position: 0,
             force: true,
-            sessions: WorkerSessions::Archive,
+            sessions: WorkerSessions::Delete,
+            listed: vec![4, 7],
             state: DeletionState::Clearing,
         };
         state.put_worker_deletion(&deletion).unwrap();
@@ -90,6 +92,17 @@ mod tests {
         deletion.force = false;
         state.put_worker_deletion(&deletion).unwrap();
         state.drop_worker_deletion(&again.aside).unwrap();
+        assert_eq!(state.worker_deletions().unwrap(), [deletion.clone()]);
+
+        // One saved without its folder and its sessions: it has neither.
+        state
+            .conn()
+            .execute(
+                "UPDATE worker_deletions SET deletion = json_remove(deletion, '$.folder', '$.listed')",
+                [],
+            )
+            .unwrap();
+        (deletion.folder, deletion.listed) = (None, Vec::new());
         assert_eq!(state.worker_deletions().unwrap(), [deletion]);
     }
 }

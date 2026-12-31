@@ -17,6 +17,7 @@
 
 use std::{
     io,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -24,6 +25,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{SHARED_PATH, worker::Mise};
+use crate::session::SessionKey;
 
 /// The folder in `<repo>.workers` that clones are moved to before their files are removed.
 const ASIDE: &str = ".deleted";
@@ -38,8 +40,32 @@ static ASIDE_FOLDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub enum WorkerSessions {
     /// Conversations are archived, the rest removed.
     Archive,
-    /// Every session is deleted, with its pi file.
+    /// The sessions the confirmation listed (`WorkerDeletion::listed`) are deleted, with their pi files. Any other is
+    /// archived.
     Delete,
+}
+
+/// Which folder is at a path: a move keeps it, and another folder put there, a copy, or a link has its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderId {
+    device: u64,
+    inode: u64,
+}
+
+impl FolderId {
+    /// The one at `path` itself: a link isn't followed.
+    pub fn of(path: &Path) -> io::Result<Self> {
+        let meta = path.symlink_metadata()?;
+        Ok(FolderId {
+            device: meta.dev(),
+            inode: meta.ino(),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn made_up(device: u64, inode: u64) -> Self {
+        FolderId { device, inode }
+    }
 }
 
 /// One worker's deletion: the one the user asked for, or a child's that goes with its parent's.
@@ -47,6 +73,9 @@ pub enum WorkerSessions {
 pub struct WorkerDeletion {
     /// Its folder.
     pub worker: PathBuf,
+    /// Which folder that was when the deletion was agreed to: only that one is moved. `None` when it wasn't recorded.
+    #[serde(default)]
+    pub folder: Option<FolderId>,
     pub source: PathBuf,
     /// Its folder's name: its name in its sessions.
     pub name: String,
@@ -61,6 +90,9 @@ pub struct WorkerDeletion {
     /// Delete it despite uncommitted changes and unpushed commits.
     pub force: bool,
     pub sessions: WorkerSessions,
+    /// The sessions its confirmation listed: the only ones it deletes.
+    #[serde(default)]
+    pub listed: Vec<SessionKey>,
     pub state: DeletionState,
 }
 
@@ -140,13 +172,13 @@ pub fn aside_of(path: &Path, at: u64) -> Option<PathBuf> {
     Some(path.parent()?.join(ASIDE).join(format!("{name}-{at}")))
 }
 
-/// Moves a worker's folder to `aside`, in one step: on a failure it's whole, where it was. With `mise`, mise's trust in
-/// the folder is dropped, so a later one at its path starts untrusted. One that's already gone from its place is done.
-pub fn move_aside(worker: &Path, aside: &Path, mise: Option<&Mise>) -> Result<(), String> {
-    match worker.symlink_metadata() {
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("can't read {}: {e}", worker.display())),
+/// Moves a worker's folder to `aside`, in one step: on a failure it's whole, where it was. Only `folder`, the one the
+/// deletion is for, is moved. With `mise`, mise's trust in the folder is dropped, so a later one at its path starts
+/// untrusted. One that's already gone from its place is done.
+pub fn move_aside(worker: &Path, folder: Option<FolderId>, aside: &Path, mise: Option<&Mise>) -> Result<(), String> {
+    match find_folder(worker, folder)? {
+        FolderState::There => {}
+        FolderState::Gone => return Ok(()),
     }
     // Before the move: mise resolves the path, so it must still exist. Trust that stays behind is harmless, so failing to
     // read or drop it is only logged.
@@ -161,8 +193,10 @@ pub fn move_aside(worker: &Path, aside: &Path, mise: Option<&Mise>) -> Result<()
     {
         crate::log!("warning: can't drop mise's trust in {}: {e}", worker.display());
     }
-    let moved = rename_into(worker, aside);
+    let moved = rename_into(worker, folder, aside);
+    // mise trusts a path, so only the folder that had the trust gets it back.
     if moved.is_err()
+        && let Ok(FolderState::There) = find_folder(worker, folder)
         && let Some(mise) = trusted
         && let Err(e) = mise.trust(worker)
     {
@@ -171,12 +205,38 @@ pub fn move_aside(worker: &Path, aside: &Path, mise: Option<&Mise>) -> Result<()
     moved
 }
 
-fn rename_into(worker: &Path, aside: &Path) -> Result<(), String> {
-    let folder = aside
+/// Where a deletion's folder is, as far as its worker's path tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderState {
+    There,
+    /// Nothing is at the path: it was moved already.
+    Gone,
+}
+
+/// Looks for `folder` at `worker`. Another one there is an error, and so is one that can't be told.
+pub fn find_folder(worker: &Path, folder: Option<FolderId>) -> Result<FolderState, String> {
+    let path = worker.display();
+    let there = match FolderId::of(worker) {
+        Ok(there) => there,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(FolderState::Gone),
+        Err(e) => return Err(format!("can't read {path}: {e}")),
+    };
+    match folder {
+        Some(folder) if folder == there => Ok(FolderState::There),
+        Some(_) => Err(format!("{path} is another folder now, not the worker to delete")),
+        None => Err(format!(
+            "can't tell whether {path} is still the worker to delete; delete it again"
+        )),
+    }
+}
+
+fn rename_into(worker: &Path, folder: Option<FolderId>, aside: &Path) -> Result<(), String> {
+    let container = aside
         .parent()
         .ok_or_else(|| format!("{} has no parent", aside.display()))?;
     let _held = crate::session::lock(&ASIDE_FOLDER);
-    make_aside_folder(folder)?;
+    make_aside_folder(container)?;
+    find_folder(worker, folder)?;
     std::fs::rename(worker, aside).map_err(|e| format!("can't move {} aside: {e}", worker.display()))
 }
 
@@ -194,8 +254,17 @@ fn make_aside_folder(folder: &Path) -> Result<(), String> {
 }
 
 /// Removes the files of a clone moved to `aside`. What it shares with its source is unlinked first, as a link; no
-/// symlink is followed. One that's gone already is done.
-pub fn clear(aside: &Path) -> io::Result<()> {
+/// symlink is followed. One that's gone already is done. Another folder there than `folder` stays: the inode tells, since
+/// the move was within one volume, and a volume's device number may be another after the Mac restarted.
+pub fn clear(aside: &Path, folder: Option<FolderId>) -> io::Result<()> {
+    let there = match FolderId::of(aside) {
+        Ok(there) => there,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if folder.is_some_and(|folder| folder.inode != there.inode) {
+        return Err(io::Error::other("another folder is there now"));
+    }
     let link = aside.join(SHARED_PATH);
     if link.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
         std::fs::remove_file(&link)?;
@@ -321,12 +390,16 @@ mod tests {
         let container = worker.parent().unwrap().to_path_buf();
         let aside = aside_of(&worker, 7).unwrap();
         assert_eq!(aside, container.join(".deleted/fix-7"));
-        move_aside(&worker, &aside, None).unwrap();
+        let folder = FolderId::of(&worker).ok();
+        move_aside(&worker, folder, &aside, None).unwrap();
         assert!(!worker.exists() && aside.join("README").is_file());
         // After a restart: moved already.
-        move_aside(&worker, &aside, None).unwrap();
-        clear(&aside).unwrap();
-        clear(&aside).unwrap();
+        move_aside(&worker, folder, &aside, None).unwrap();
+        // Another folder in its place stays.
+        assert!(clear(&aside, Some(FolderId::made_up(1, 1))).is_err());
+        assert!(aside.join("README").is_file());
+        clear(&aside, folder).unwrap();
+        clear(&aside, folder).unwrap();
         tidy(&aside);
         assert!(!container.exists(), "no worker is left");
         assert!(shared.join("plan.md").is_file(), "what it shared stays");
@@ -341,7 +414,8 @@ mod tests {
         let aside = aside_of(&worker, 7).unwrap();
         std::fs::create_dir(aside.parent().unwrap()).unwrap();
         mode(0o555);
-        let failed = move_aside(&worker, &aside, None);
+        let folder = FolderId::of(&worker).ok();
+        let failed = move_aside(&worker, folder, &aside, None);
         mode(0o755);
         assert!(failed.unwrap_err().contains("fix"));
         assert!(worker.join("README").is_file());
@@ -350,8 +424,34 @@ mod tests {
         // A link where the folder belongs is never followed.
         std::fs::remove_dir(aside.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&shared, aside.parent().unwrap()).unwrap();
-        assert!(move_aside(&worker, &aside, None).is_err());
+        assert!(move_aside(&worker, folder, &aside, None).is_err());
         assert!(worker.join("README").is_file());
+    }
+
+    #[test]
+    fn only_the_folder_agreed_to_is_moved() {
+        let (dir, worker, _shared) = worker();
+        let aside = aside_of(&worker, 7).unwrap();
+        let folder = FolderId::of(&worker).unwrap();
+        let stays = |folder| {
+            assert!(move_aside(&worker, folder, &aside, None).is_err());
+            assert!(worker.symlink_metadata().is_ok() && !aside.exists());
+        };
+        stays(None);
+        stays(Some(FolderId::made_up(folder.device + 1, folder.inode)));
+        // Another folder at its path, then a link: even one to the worker itself.
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::rename(&worker, &elsewhere).unwrap();
+        std::fs::create_dir(&worker).unwrap();
+        stays(Some(folder));
+        std::fs::remove_dir(&worker).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &worker).unwrap();
+        stays(Some(folder));
+        // Back at its place, it's the one.
+        std::fs::remove_file(&worker).unwrap();
+        std::fs::rename(&elsewhere, &worker).unwrap();
+        move_aside(&worker, Some(folder), &aside, None).unwrap();
+        assert!(aside.join("README").is_file());
     }
 
     /// Another clone still being removed keeps the folders.
@@ -359,9 +459,10 @@ mod tests {
     fn folders_in_use_stay() {
         let (_dir, worker, _shared) = worker();
         let aside = aside_of(&worker, 7).unwrap();
-        move_aside(&worker, &aside, None).unwrap();
+        let folder = FolderId::of(&worker).ok();
+        move_aside(&worker, folder, &aside, None).unwrap();
         std::fs::create_dir(aside.with_file_name("other-8")).unwrap();
-        clear(&aside).unwrap();
+        clear(&aside, folder).unwrap();
         tidy(&aside);
         assert!(aside.with_file_name("other-8").is_dir());
     }
