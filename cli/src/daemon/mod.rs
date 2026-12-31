@@ -105,7 +105,9 @@ pub use self::{
     route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
-    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted, NotCleared},
+    worker_deletions::{
+        Accepted as DeletionAccepted, AskedFolder, DeleteConsent, DeleteSeen, Deleted, NotCleared, folder_at,
+    },
 };
 use crate::{
     config::DaemonConfig,

@@ -26,7 +26,7 @@ use crate::{
     notifications::Trigger,
     project::{
         Leftovers, WorkerInfo, WorkerRefusal,
-        deletion::{self, DeletionEvent, DeletionState, WorkerDeletion, WorkerSessions},
+        deletion::{self, DeletionEvent, DeletionState, FolderId, WorkerDeletion, WorkerSessions},
     },
     session::{
         self, ListedState, Placement, SessionKey, SessionStatus, StopReason, WorkerPlacement, flag::ShownFlag, lock,
@@ -121,10 +121,36 @@ impl Deletions {
 pub enum DeleteConsent {
     /// The control socket and an agent's `delete_worker`: leftovers and flagged sessions refuse together unless `force`,
     /// and a parent's worker with children's workers refuses unless `with_children` (the caller asked about them).
-    Leftovers { force: bool, with_children: bool },
+    /// `folder` is the one it's agreed to for.
+    Leftovers {
+        folder: AskedFolder,
+        force: bool,
+        with_children: bool,
+    },
     /// The apps: the user saw `seen` (from [`Daemon::worker_delete_check`]) and confirmed it, with whether to delete the
     /// worker's sessions too.
     Confirmed { seen: DeleteSeen, sessions: WorkerSessions },
+}
+
+/// The folder a deletion that names only a path is agreed to for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskedFolder {
+    /// Whichever is there now: the user names the worker themself (`piton worker delete`).
+    Any,
+    /// The one the user was asked about.
+    Only(FolderId),
+    /// None: the worker was gone already. Its deletion is joined or tried again, and no other one starts.
+    Gone,
+}
+
+impl AskedFolder {
+    fn covers(self, there: FolderId) -> bool {
+        match self {
+            AskedFolder::Any => true,
+            AskedFolder::Only(folder) => folder == there,
+            AskedFolder::Gone => false,
+        }
+    }
 }
 
 /// What a deletion's confirmation showed: the worker's contents, then each child worker's. A deletion whose workers
@@ -148,6 +174,8 @@ pub struct SeenWorker {
 /// What a confirmation showed in one worker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeenContents {
+    /// The worker's folder: another one at its path is a change.
+    pub folder: FolderId,
     pub sessions: Vec<SessionKey>,
     /// The sessions shown doing something, a parent's chat's included: one that began since is a change.
     pub busy: Vec<SessionKey>,
@@ -275,6 +303,7 @@ pub enum SessionFate {
 
 /// What a deletion finds in one worker: what its confirmation shows, and what's checked again when it's confirmed.
 struct WorkerContents {
+    folder: FolderId,
     sessions: Vec<DeleteCheckSession>,
     chat: Option<DeleteCheckChat>,
     leftovers: Leftovers,
@@ -284,6 +313,7 @@ impl WorkerContents {
     fn seen(&self) -> SeenContents {
         let chat = self.chat.iter().filter_map(|chat| Some((chat.session?, chat.now)));
         SeenContents {
+            folder: self.folder,
             sessions: self.sessions.iter().map(|s| s.key).collect(),
             busy: self
                 .sessions
@@ -299,17 +329,25 @@ impl WorkerContents {
 }
 
 impl SeenContents {
-    /// Whether the user saw everything `now` has: the same sessions and leftovers, and no session busy that wasn't. One
-    /// that finished since is no surprise.
+    /// Whether the user saw everything `now` has: the same folder, sessions, and leftovers, and no session busy that
+    /// wasn't. One that finished since is no surprise.
     fn covers(&self, now: &SeenContents) -> bool {
         let sorted = |keys: &[SessionKey]| keys.iter().copied().collect::<BTreeSet<_>>();
-        sorted(&self.sessions) == sorted(&now.sessions)
+        self.folder == now.folder
+            && sorted(&self.sessions) == sorted(&now.sessions)
             && now.busy.iter().all(|key| self.busy.contains(key))
             && self.leftovers == now.leftovers
     }
 }
 
 type Result<T> = std::result::Result<T, WorkerRefusal>;
+
+/// Which folder the worker at `path` is.
+pub fn folder_at(path: &Path) -> Result<FolderId> {
+    FolderId::of(path).map_err(|e| WorkerRefusal::Failed {
+        message: format!("can't read {}: {e}", path.display()),
+    })
+}
 
 /// [`crate::project::refuse_leftovers`] for `deletions`, those of `asked` and the workers that go with it.
 async fn refuse_leftovers(
@@ -438,7 +476,9 @@ impl Daemon {
         }
         let children = self.child_workers(&worker).await?;
         let (force, sessions) = match &consent {
-            DeleteConsent::Leftovers { force, with_children } => {
+            DeleteConsent::Leftovers {
+                force, with_children, ..
+            } => {
                 if !children.is_empty() && !with_children {
                     return Err(WorkerRefusal::HasChildren {
                         path: worker.path.clone(),
@@ -465,9 +505,22 @@ impl Daemon {
         let mut flagged = Vec::new();
         for (position, (target, role)) in targets.into_iter().enumerate() {
             let name = worker_name(&target)?;
-            if let DeleteConsent::Confirmed { seen, .. } = &consent {
-                self.check_seen(&target, &name, role, seen).await?;
-            }
+            let (folder, listed) = match &consent {
+                DeleteConsent::Confirmed { seen, .. } => {
+                    let now = self.check_seen(&target, &name, role, seen).await?;
+                    (now.folder, now.sessions)
+                }
+                DeleteConsent::Leftovers { folder: asked_for, .. } => {
+                    let path = target.path.clone();
+                    let there = blocking(move || folder_at(&path)).await?;
+                    match role {
+                        DeleteRole::Parent if !asked_for.covers(there) => {
+                            return Err(WorkerRefusal::Changed { path: target.path });
+                        }
+                        DeleteRole::Parent | DeleteRole::Child => (there, Vec::new()),
+                    }
+                }
+            };
             let target = blocking(move || crate::project::check_removable(&target).map(|()| target)).await?;
             if !force {
                 flagged.extend(self.flagged_in(&target, &name));
@@ -477,6 +530,7 @@ impl Daemon {
             })?;
             accepted.push(WorkerDeletion {
                 worker: target.path,
+                folder: Some(folder),
                 source: target.source,
                 name,
                 item: target.item_id,
@@ -485,6 +539,7 @@ impl Daemon {
                 position,
                 force,
                 sessions,
+                listed,
                 state: DeletionState::Deleting,
             });
         }
@@ -501,6 +556,17 @@ impl Daemon {
         }
         // A child being deleted on its own goes on so.
         accepted.retain(|d| deletions.running_for(&d.worker).is_none());
+        // Looked at once more, now that nothing new starts there: checking all the workers may have taken a while.
+        match &consent {
+            DeleteConsent::Confirmed { .. } => {
+                if let Some(changed) = accepted.iter().find(|d| !self.lists_all_sessions(d)) {
+                    return Err(WorkerRefusal::Changed {
+                        path: changed.worker.clone(),
+                    });
+                }
+            }
+            DeleteConsent::Leftovers { .. } => {}
+        }
         for deletion in &accepted {
             if let Err(e) = lock(&self.state).put_worker_deletion(deletion) {
                 for saved in &accepted {
@@ -531,15 +597,21 @@ impl Daemon {
     /// The user keeps a worker whose deletion failed: its sessions are as they were, stopped. Nothing to do for any
     /// other.
     pub fn keep_worker(&self, path: &Path) {
-        let path = &canonical(path);
         let mut deletions = lock(&self.deletions);
-        let Some(aside) = deletions.failed(path).map(|d| d.aside.clone()) else {
+        // The path as it was saved first: a link may be there by now.
+        let failed = deletions.failed(path).or_else(|| deletions.failed(&canonical(path)));
+        let Some(aside) = failed.map(|d| d.aside.clone()) else {
             return;
         };
         self.forget_deletion(&mut deletions, &aside);
         drop(deletions);
         crate::log!("worker {}: kept after its deletion failed", path.display());
         let _ = self.list_changed.send(());
+    }
+
+    /// The source of the worker that was at `path` when its deletion failed, whatever is there now.
+    pub fn failed_deletion_source(&self, path: &Path) -> Option<PathBuf> {
+        lock(&self.deletions).failed(path).map(|d| d.source.clone())
     }
 
     /// The user runs something in `project`'s worker `name`: refused while it's being deleted, until its files are gone.
@@ -677,6 +749,16 @@ impl Daemon {
             held.push(self.hold_worker_sessions(&target.source, &target.name).await);
         }
         stopped += self.stop_sessions_in(&targets).await;
+        // Every folder is still the one agreed to, before any of them is touched.
+        for target in &targets {
+            let (worker, folder) = (target.worker.clone(), target.folder);
+            let found = tokio::task::spawn_blocking(move || deletion::find_folder(&worker, folder))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            if let Err(message) = found {
+                return Err(self.target_failed(asked, target, message));
+            }
+        }
         // Work a session left behind while it stopped refuses, as before it was accepted: nothing is touched yet.
         // One moved already, before a restart, has nothing to check.
         let unforced = targets.iter().filter(|t| t.worker.is_dir() && !t.force);
@@ -691,17 +773,13 @@ impl Daemon {
         for (target, held) in targets.into_iter().zip(held) {
             let began = Instant::now();
             let moved = tokio::task::spawn_blocking({
-                let (worker, aside, mise) = (target.worker.clone(), target.aside.clone(), mise.clone());
-                move || deletion::move_aside(&worker, &aside, mise.as_deref())
+                let (target, mise) = (target.clone(), mise.clone());
+                move || deletion::move_aside(&target.worker, target.folder, &target.aside, mise.as_deref())
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
             if let Err(message) = moved {
-                let message = match target.worker == asked {
-                    true => message,
-                    false => format!("the child worker {} wasn't deleted: {message}", target.name),
-                };
-                return Err(self.deletion_failed(asked, message));
+                return Err(self.target_failed(asked, &target, message));
             }
             crate::log!(
                 "worker {}: moved aside ({}ms)",
@@ -739,10 +817,11 @@ impl Daemon {
         let daemon = self.clone();
         tokio::spawn(async move {
             let began = Instant::now();
-            let aside = deletion.aside.clone();
-            let outcome = tokio::task::spawn_blocking(move || deletion::clear(&aside).map_err(|e| e.to_string()))
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()));
+            let (aside, folder) = (deletion.aside.clone(), deletion.folder);
+            let outcome =
+                tokio::task::spawn_blocking(move || deletion::clear(&aside, folder).map_err(|e| e.to_string()))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
             let (worker, took) = (deletion.worker.display().to_string(), began.elapsed().as_millis());
             match outcome {
                 Ok(()) => {
@@ -786,7 +865,7 @@ impl Daemon {
             let retiring = self
                 .worker_parent_chat(&deletion.source, deletion.item.as_deref())
                 .filter(|chat| !chat.session.is_some_and(elsewhere));
-            self.archive_worker_sessions(&deletion.name, held, deletion.sessions);
+            self.archive_worker_sessions(deletion, held);
             if let Some(chat) = retiring {
                 self.retire_chat(chat);
             }
@@ -803,6 +882,15 @@ impl Daemon {
             Err(e) => crate::log!("worker {}: {e}", deletion.worker.display()),
         }
         self.save_deletion(deletions, deletion);
+    }
+
+    /// [`Daemon::deletion_failed`] for `asked`, because of `target`, itself or a child's worker.
+    fn target_failed(self: &Arc<Self>, asked: &Path, target: &WorkerDeletion, message: String) -> WorkerRefusal {
+        let message = match target.worker == asked {
+            true => message,
+            false => format!("the child worker {} wasn't deleted: {message}", target.name),
+        };
+        self.deletion_failed(asked, message)
     }
 
     /// The deletion of `asked` failed: its worker says so until the user keeps it or deletes it again, and they're told.
@@ -958,8 +1046,11 @@ impl Daemon {
 
     async fn worker_contents(&self, worker: &WorkerInfo, name: &str) -> Result<WorkerContents> {
         let path = worker.path.clone();
-        let leftovers = blocking(move || Ok(crate::project::worker_leftovers(&path))).await?;
+        // The folder first: what's found after it is that folder's, or the deletion finds another one there.
+        let (folder, leftovers) =
+            blocking(move || Ok((folder_at(&path)?, crate::project::worker_leftovers(&path)))).await?;
         Ok(WorkerContents {
+            folder,
             sessions: self.delete_check_sessions(worker, name),
             chat: self.delete_check_chat(worker),
             leftovers,
@@ -984,12 +1075,10 @@ impl Daemon {
             })
     }
 
-    /// The user's sessions in `worker`, with what its deletion does to each. A chat's own session is the chat's: it goes
-    /// to History with it, never deleted with the worker's.
-    fn delete_check_sessions(&self, worker: &WorkerInfo, name: &str) -> Vec<DeleteCheckSession> {
-        let mut flags = self.shown_flags();
+    /// The user's own sessions in `source`'s worker `name` as it is now: not a chat's, and none that's archived.
+    fn own_sessions(&self, source: &Path, name: &str) -> impl Iterator<Item = session::Record> {
         self.records
-            .in_worker(&worker.source, name)
+            .in_worker(source, name)
             .into_iter()
             .filter(standalone)
             .filter(|record| match record.placement {
@@ -998,6 +1087,19 @@ impl Daemon {
                 } => false,
                 Placement::Source { .. } | Placement::Worker { .. } => true,
             })
+    }
+
+    /// Whether `deletion` lists every session its worker has now.
+    fn lists_all_sessions(&self, deletion: &WorkerDeletion) -> bool {
+        self.own_sessions(&deletion.source, &deletion.name)
+            .all(|record| deletion.listed.contains(&record.key))
+    }
+
+    /// The user's sessions in `worker`, with what its deletion does to each. A chat's own session is the chat's: it goes
+    /// to History with it, never deleted with the worker's.
+    fn delete_check_sessions(&self, worker: &WorkerInfo, name: &str) -> Vec<DeleteCheckSession> {
+        let mut flags = self.shown_flags();
+        self.own_sessions(&worker.source, name)
             .map(|record| DeleteCheckSession {
                 now: self.session_now(record.key),
                 fate: match record.placement.file() {
@@ -1072,8 +1174,15 @@ impl Daemon {
     }
 
     /// Refuses a confirmed deletion when a worker changed since the user saw it: the parent's (`role`) against `seen`
-    /// itself, a child's against its entry. A child's worker the confirmation didn't show is a change.
-    async fn check_seen(&self, worker: &WorkerInfo, name: &str, role: DeleteRole, seen: &DeleteSeen) -> Result<()> {
+    /// itself, a child's against its entry. A child's worker the confirmation didn't show is a change. Returns what's in
+    /// the worker, all of it seen.
+    async fn check_seen(
+        &self,
+        worker: &WorkerInfo,
+        name: &str,
+        role: DeleteRole,
+        seen: &DeleteSeen,
+    ) -> Result<SeenContents> {
         let shown = match role {
             DeleteRole::Parent => Some(&seen.contents),
             DeleteRole::Child => seen
@@ -1084,7 +1193,7 @@ impl Daemon {
         };
         let now = self.worker_contents(worker, name).await?.seen();
         match shown {
-            Some(shown) if shown.covers(&now) => Ok(()),
+            Some(shown) if shown.covers(&now) => Ok(now),
             Some(_) | None => Err(WorkerRefusal::Changed {
                 path: worker.path.clone(),
             }),
@@ -1183,7 +1292,9 @@ mod tests {
     /// that finished isn't.
     #[test]
     fn a_confirmation_covers_what_it_showed() {
+        let folder = FolderId::made_up(1, 7);
         let contents = |sessions: &[SessionKey], busy: &[SessionKey], leftovers: &str| SeenContents {
+            folder,
             sessions: sessions.to_vec(),
             busy: busy.to_vec(),
             leftovers: leftovers.into(),
@@ -1195,6 +1306,20 @@ mod tests {
         assert!(!shown.covers(&contents(&[1, 2, 3], &[2], "a")), "a new session");
         assert!(!shown.covers(&contents(&[1], &[], "a")), "one left");
         assert!(!shown.covers(&contents(&[1, 2], &[2], "b")), "other work");
+        let elsewhere = SeenContents {
+            folder: FolderId::made_up(1, 8),
+            ..shown.clone()
+        };
+        assert!(!shown.covers(&elsewhere), "another folder");
+    }
+
+    #[test]
+    fn an_answer_covers_the_folder_it_was_about() {
+        let (asked, other) = (FolderId::made_up(1, 7), FolderId::made_up(1, 8));
+        assert!(AskedFolder::Only(asked).covers(asked));
+        assert!(!AskedFolder::Only(asked).covers(other));
+        assert!(!AskedFolder::Gone.covers(asked));
+        assert!(AskedFolder::Any.covers(asked));
     }
 
     /// A parent's children, a nested parent Task's before the nested parent, and none for an item that isn't a parent.
