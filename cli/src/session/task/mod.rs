@@ -81,10 +81,16 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
             serde_json::to_string(policy).map_err(encoding)?,
         );
     }
-    let launch::Process { program, args, env } = launch::process(
+    let launch::Process {
+        program,
+        args,
+        env,
+        folder,
+    } = launch::process(
         spec.runtime,
         argv,
         &spec.env,
+        &spec.workspace.path,
         spec.proxy.as_ref().map(|proxy| (proxy, spec.reading)),
         extra,
         &helper,
@@ -100,7 +106,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
     let mut command = Command::from(crate::processes::command(program));
     command
         .args(&args)
-        .current_dir(&spec.workspace.path)
+        .current_dir(&folder)
         .env_clear()
         .envs(&env)
         .stdin(Stdio::piped())

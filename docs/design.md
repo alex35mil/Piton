@@ -187,8 +187,7 @@ as is. `Integration` is one enum matched exhaustively, so a new one (direnv, Nix
 served on the tailnet exactly while Tailscale is used: `[integrations.tailscale]` holds the tailnet settings, with no
 second switch.
 
-**Credential proxy (fnox, experimental).** When fnox is used and `fnox proxy rules` in the workspace finds a
-`[proxy]` table, the launch's command line (either runtime) is wrapped as `fnox --non-interactive proxy run
+**Credential proxy (fnox, experimental).** When fnox is used and `fnox proxy rules` finds a `[proxy]` table, the launch's command line (either runtime) is wrapped as `fnox --non-interactive proxy run
 --no-sandbox -- ...` (`launch/fnox.rs`): pi's environment holds placeholders and fnox, outside the sandbox, injects
 the real secrets into the requests its rules allow. Before that:
 
@@ -197,10 +196,26 @@ the real secrets into the requests its rules allow. Before that:
   JSON in `PITON_LAUNCH_ENV` (`launch/handoff.rs`); `piton sandbox-exec` (or `piton launch-exec` for a host launch)
   unpacks it and starts pi with it plus every change fnox made to the base (placeholders, proxy and certificate
   variables, removed credentials). `FNOX_*` in pi's environment come only from the base.
+- fnox loads the files of the folder it runs in and of every one above, runs on the host, and starts what they name, so
+  files in a Git repository count only with the user's yes (`launch/fnox_files.rs`). `fnox config-files` lists them. A
+  file is the user's own when `fnox config-files` run in `/` lists it too (the global config and its imports), or when
+  neither its place nor its real path is in a repository (`config/read/ownership.rs`) and no repository's file imports it
+  alone. The others are one question
+  (`TrustSubject::Fnox`): their rules, their definitions without values, and a SHA-256 over them and the files they name
+  by path, in a repository or, for a command or plugin, anywhere but in macOS's own folders (a command's by its shell words; what else a program uses can't be told, and the question
+  says so for each). The answer's key is that hash with the source checkout, so workers share it and a change is
+  a new question, whatever `reconfirm` says. It reaches a launch as `KeptGrants::fnox`, and the launch hashes again.
+- With that yes fnox runs in the workspace. Else, also in a repository without fnox files, it runs in the folder above the
+  outermost repository: every folder below that one is in it, so what's left above is the user's, all of it. `--config`
+  would take one file and skip local and profile files, and running in the workspace would pick up a file that comes while
+  the session runs, since fnox reads its config again when a secret had no value. A user's file that leads into a
+  repository can't be left out alone: the launch is refused (`FnoxError::NotAlone`). All of a launch's fnox commands
+  run in the same folder, and the handoff tells the launch helper where pi starts.
 - `fnox proxy rules` validates the config without resolving secrets; any failure other than "no `[proxy]`" refuses
   the launch with fnox's message.
 - For a sandboxed launch (`prepare_sandbox`), the proxy is prepared first, and `fnox config-files` lists what fnox
-  loads. The policy write-denies each listed file and each folder entry on its path, both as listed and at the real
+  loads. The policy write-denies each file listed for the workspace, each one a repository's
+  file names by path (there or not, approved or not, with a proxy or without: another session's fnox may use it), and each folder entry on their paths, both as listed and at the real
   path (`Source::FnoxConfig`, floor), so an agent can neither edit one nor swap a folder above it, even when the global
   config links into the workspace. The launch is refused only by a policy that can read
   `~/Library/Keychains` or reopens the keychain services: fnox runs inside the sandbox too, and could read its
@@ -1810,7 +1825,7 @@ arrive out of request order.
 | `worker.keep {path}` | `{}`; a worker whose deletion failed stays, its sessions stopped |
 | `worker.clear {path}` | `{}`; tries again to remove what's left of a deleted worker's files. The session list shows how it goes on |
 | `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's folder, sessions, or leftovers differ from `seen`, a session is busy that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
-| `trust.decide {workspace, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` (one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
+| `trust.decide {workspace, about, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` as `about` says (`repository`, `folder`, or `fnox`; one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
 | `session.stop {session}` | `{forced}` |
 | `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
 | `session.compact {session}` | `{}` once pi has its `compact`; the state's `compaction`, then the summary or a notice, say how it goes. Refused while the session works or asks something: pi would abort the run |
@@ -3844,7 +3859,7 @@ file or placement rules involved.
     every preset, `profile`, `[[sandbox.commands]]`; tool-permission `allow`, `default_mode = "allow"`,
     `skill_grants = true`, in each of the three permission tables.
   - The decision is the user's, in the state database's `trust` table, keyed on the canonical source checkout (workers
-    share it) or on the folder above: `trusted` or `declined`, with the grants shown when it was given. `crate::trust` decides a repository's
+    share it), on the folder above, or, for fnox's files, on the checkout and their contents ("Credential proxy"): `trusted` or `declined`, with the grants shown when it was given. `crate::trust` decides a repository's
     state from its grants, what pi would load (the checkout's `.pi/` resources pi's trust gates, `.agents/skills`, the
     repository's `.piton/mcp.json` servers), the record, and `[trust] reconfirm`, a sum type matched where it's used:
     `NothingToTrust` (no grants, no pi resources, no record: no question; grants committed later stay out),

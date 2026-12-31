@@ -15,21 +15,33 @@ use crate::{
 
 pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
     let here = |workspace: Option<PathBuf>| workspace.or_else(|| std::env::current_dir().ok()).unwrap_or_default();
-    let about = |folder: bool| match folder {
-        true => TrustSubject::Folder,
-        false => TrustSubject::Repository,
+    let (folder, fnox, local_files) = match &action {
+        TrustAction::Status { folder, fnox, .. }
+        | TrustAction::Allow { folder, fnox, .. }
+        | TrustAction::Deny { folder, fnox, .. } => (*folder, *fnox, false),
+        TrustAction::Reset {
+            folder,
+            fnox,
+            local_files,
+            ..
+        } => (*folder, *fnox, *local_files),
+    };
+    let about = match (folder, fnox, local_files) {
+        (false, false, _) => TrustSubject::Repository,
+        (true, false, false) => TrustSubject::Folder,
+        (false, true, false) => TrustSubject::Fnox,
+        (true, _, _) | (_, true, _) => {
+            eprintln!("piton: --folder, --fnox, and --local-files don't go together");
+            return ExitCode::from(2);
+        }
     };
     match action {
-        TrustAction::Status {
-            workspace,
-            folder,
-            json,
-        } => {
+        TrustAction::Status { workspace, json, .. } => {
             let response = control(
                 &config.socket,
                 ControlRequest::TrustStatus {
                     workspace: here(workspace),
-                    about: about(folder),
+                    about,
                 },
             )
             .await;
@@ -48,46 +60,16 @@ pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
                 other => report(other),
             }
         }
-        TrustAction::Allow {
-            workspace,
-            folder,
-            grants,
-        } => {
-            decide(
-                config,
-                here(workspace),
-                about(folder),
-                TrustDecisionWire::Trusted,
-                grants,
-            )
-            .await
+        TrustAction::Allow { workspace, grants, .. } => {
+            decide(config, here(workspace), about, TrustDecisionWire::Trusted, grants).await
         }
-        TrustAction::Deny {
-            workspace,
-            folder,
-            grants,
-        } => {
-            decide(
-                config,
-                here(workspace),
-                about(folder),
-                TrustDecisionWire::Declined,
-                grants,
-            )
-            .await
+        TrustAction::Deny { workspace, grants, .. } => {
+            decide(config, here(workspace), about, TrustDecisionWire::Declined, grants).await
         }
         TrustAction::Reset {
-            folder: true,
+            workspace,
             local_files: true,
             ..
-        } => {
-            eprintln!("piton: --folder and --local-files don't go together");
-            ExitCode::from(2)
-        }
-        TrustAction::Reset {
-            workspace,
-            folder: false,
-            local_files: true,
         } => {
             let workspace = here(workspace);
             match control(&config.socket, ControlRequest::TrustLocalFiles { workspace }).await {
@@ -100,14 +82,14 @@ pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
         }
         TrustAction::Reset {
             workspace,
-            folder,
             local_files: false,
+            ..
         } => {
             match control(
                 &config.socket,
                 ControlRequest::TrustReset {
                     workspace: here(workspace),
-                    about: about(folder),
+                    about,
                 },
             )
             .await
@@ -215,7 +197,7 @@ fn print_state(source: &std::path::Path, trust: &TrustState) {
     }
 }
 
-/// What trusting the repository lets in, as lines: its grants (new ones marked), pi's project files, MCP servers.
+/// What trusting it lets in, as lines: its grants (new ones marked), pi's project files, MCP servers.
 fn contents(
     grants: &crate::config::Grants,
     resources: &crate::trust::Resources,
@@ -260,6 +242,10 @@ pub fn ask(needed: &TrustNeeded) -> Option<Answer> {
             "The settings of {source} are in a Git repository, so Piton can't tell whether they're yours. Trusting them \
              applies, in every project below:"
         ),
+        TrustSubject::Fnox => eprintln!(
+            "fnox files for {source} are in a Git repository. fnox uses your secrets, and runs outside the sandbox. \
+             Trusting them applies, until they change:"
+        ),
     }
     let added = match needed.added.len() == needed.grants.len() {
         true => None,
@@ -268,7 +254,11 @@ pub fn ask(needed: &TrustNeeded) -> Option<Answer> {
     for line in contents(&needed.grants, &needed.resources, added) {
         eprintln!("{line}");
     }
-    eprint!("Trust it? [y]es, [n]o (its restrictions only), [c]ancel: ");
+    let no = match needed.about {
+        TrustSubject::Repository | TrustSubject::Folder => "its restrictions only",
+        TrustSubject::Fnox => "your own fnox files only",
+    };
+    eprint!("Trust it? [y]es, [n]o ({no}), [c]ancel: ");
     let mut line = String::new();
     std::io::stdin().read_line(&mut line).ok()?;
     Some(match line.trim().to_lowercase().as_str() {

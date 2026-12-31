@@ -240,6 +240,7 @@ fn workspace_protected(
         levels: levels.clone(),
         mcp_hosts: Default::default(),
         untrusted: Vec::new(),
+        fnox: crate::config::Approval::Own,
     };
     let mut excluded = crate::launch::sandbox::never_configuration(&no_lists, &paths.home, &Default::default());
     excluded.extend(
@@ -281,9 +282,10 @@ fn print_trust(paths: &Paths, resolved: &Resolved) {
     };
     for decided in trust.decisions() {
         let source = decided.inputs.source.display();
-        let allow = match decided.inputs.about {
+        let allow = match decided.inputs.about.subject() {
             crate::config::TrustSubject::Repository => format!("piton trust allow {source}"),
             crate::config::TrustSubject::Folder => format!("piton trust allow --folder {source}"),
+            crate::config::TrustSubject::Fnox => format!("piton trust allow --fnox {source}"),
         };
         let line = match &decided.state {
             crate::trust::TrustState::NothingToTrust => "nothing to trust".to_string(),

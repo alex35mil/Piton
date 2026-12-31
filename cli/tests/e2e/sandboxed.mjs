@@ -105,10 +105,10 @@ export function decline(rec, c) {
     return true;
 }
 
-/// A new sandboxed session in the workspace (`piton start`), joined with `piton attach`. `onRecord` sees every record as
+/// A new session in the workspace (`piton start`), sandboxed unless `host`, joined with `piton attach`. `onRecord` sees every record as
 /// it arrives (to answer questions as they come).
-export async function attach(ctx, { onRecord, worker = false } = {}) {
-    const key = await startSession(piton, ctx, ctx.ws, { host: false, worker });
+export async function attach(ctx, { onRecord, worker = false, host = false } = {}) {
+    const key = await startSession(piton, ctx, ctx.ws, { host, worker });
     const child = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.ws, env: ctx.env, stdio: ["pipe", "pipe", "pipe"] });
     const c = { key, child, records: [], waiters: [], stderr: "", n: 0 };
     let buf = "";

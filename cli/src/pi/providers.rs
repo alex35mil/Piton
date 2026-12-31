@@ -248,6 +248,7 @@ mod tests {
                 env,
                 origins: Default::default(),
                 proxy: None,
+                fnox_files: Vec::new(),
             },
             &Default::default(),
         );

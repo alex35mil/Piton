@@ -233,10 +233,6 @@ async fn policy(
         .unwrap_or_else(|| PathBuf::from("."));
     launch::check_workspace_links(&dir).map_err(|e| e.to_string())?;
     let workspace = launch::resolve_workspace(&dir).map_err(|e| e.to_string())?;
-    // What a launch keeps: the session's filter inside one, the user's decision outside.
-    let filter = crate::trust::current_filter(view, &config.state_db(), &workspace, &config.paths);
-    let resolved = launch::resolve_config(config, &workspace, &filter).map_err(|e| e.to_string())?;
-    let untrusted = resolved.untrusted.clone();
     let base: launch::Env = match config.env.login_shell {
         true => launch::login_shell_env()
             .await
@@ -244,6 +240,24 @@ async fn policy(
         false => std::env::vars().collect(),
     };
     let tools = crate::integrations::Integrations::resolve(config, &base);
+    // What a launch keeps: the session's filter inside one, the user's decision outside.
+    let db = config.state_db();
+    let mut filter = crate::trust::current_filter(view, &db, &workspace, &config.paths);
+    match view {
+        crate::agent::facts::View::Session(_) => {}
+        crate::agent::facts::View::NoSession => {
+            // Without the user's answers, only their own fnox files.
+            if let Ok(trust) = crate::trust::read_state(&db, &workspace, &config.paths) {
+                let recorded = |key: crate::state::TrustKey<'_>| crate::state::read_trust(&db, key);
+                filter.fnox = launch::with_fnox_question(trust, &tools, &base, &workspace, &config.paths, &recorded)
+                    .map_err(|e| e.to_string())?
+                    .filter()
+                    .fnox;
+            }
+        }
+    }
+    let resolved = launch::resolve_config(config, &workspace, &filter).map_err(|e| e.to_string())?;
+    let untrusted = resolved.untrusted.clone();
     // `show` and `why` describe a session's policy without starting one: no socket folder of its own, so a user's
     // `XDG_RUNTIME_DIR` or `CLAUDE_CODE_TMPDIR` is shown as it is, and Piton's own folder isn't.
     launch::prepare_sandbox(

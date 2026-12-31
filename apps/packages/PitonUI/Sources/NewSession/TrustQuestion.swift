@@ -2,10 +2,10 @@ import PitonKit
 import SwiftUI
 
 extension TrustNeeded: Identifiable {
-    public var id: String { source + grants.joined(separator: "\n") }
+    public var id: String { about.rawValue + source + grants.joined(separator: "\n") }
 }
 
-/// Asks whether to trust a repository, or a folder's settings above it, before the first session there, as a dialog over
+/// Asks whether to trust a repository, a folder's settings above it, or the fnox files in one, before the first session there, as a dialog over
 /// everything: the grants (new ones marked) and what pi would load. Trust is the primary action. `answer` gets the decision, or nil to
 /// cancel.
 struct TrustQuestion: View {
@@ -30,6 +30,7 @@ struct TrustQuestion: View {
         return switch needed.about {
         case .repository: "Trust \(name)?"
         case .folder: "Trust Settings in \(name)?"
+        case .fnox: "Trust fnox Files for \(name)?"
         }
     }
 
@@ -42,6 +43,12 @@ struct TrustQuestion: View {
             The settings in \(needed.source) are in a Git repository, so Piton can't tell whether they're yours. If you \
             trust them, they count as yours in every project below that folder. Their restrictions apply either way.
             """
+        case .fnox:
+            """
+            fnox sends your secrets where these files say, and runs what they name outside the sandbox. They're in a Git \
+            repository, so check them first. Piton asks again when they change. If you don't trust them, sessions start \
+            with your own fnox files only.
+            """
         }
     }
 
@@ -49,14 +56,15 @@ struct TrustQuestion: View {
         switch needed.about {
         case .repository: "Committed grants"
         case .folder: "Grants"
+        case .fnox: "What they do"
         }
     }
 
     private var filesNote: String? {
         switch needed.about {
         case .repository: "Extensions run code in pi's process."
-        // Only skills.
-        case .folder: nil
+        // Only skills, and none.
+        case .folder, .fnox: nil
         }
     }
 
