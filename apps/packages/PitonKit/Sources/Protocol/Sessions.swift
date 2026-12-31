@@ -50,6 +50,12 @@ public struct Gates: Codable, Sendable, Hashable {
         }
     }
 
+    /// The gates that differ from `shown`, as they are here.
+    public func changes(from shown: Gates) -> [Gate: Bool] {
+        let changed = Gate.allCases.filter { self[$0] != shown[$0] }
+        return Dictionary(uniqueKeysWithValues: changed.map { ($0, self[$0]) })
+    }
+
     var json: JSON {
         .object(["plan": .bool(plan), "submit": .bool(submit), "ship": .bool(ship)])
     }

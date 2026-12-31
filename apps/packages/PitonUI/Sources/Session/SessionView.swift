@@ -546,7 +546,9 @@ private struct LiveBox: View {
     /// session's choice isn't kept, so the project's default could name another model). A chat's session's are its chat's: its
     /// own, or the followed default.
     private var models: ModelSetting {
-        ModelSetting(
+        // As shown with `choice`, which a pick changes a part of.
+        let followed = store.chat(running: session)?.models.followed
+        return ModelSetting(
             source: .live(session), project: nil, choice: choice,
             current: model?.state.map { ($0.model, $0.thinkingLevel) },
             chat: store.chat(running: session).map { chat in
@@ -557,7 +559,7 @@ private struct LiveBox: View {
             let chat = store.chat(running: session)?.chat
             change {
                 if let chat {
-                    try await store.chooseChatModels(chat, .own(choice))
+                    try await store.chooseChatModels(chat, .own(choice), over: followed)
                 } else {
                     try await store.choose(session, choice)
                 }
@@ -571,7 +573,9 @@ private struct LiveBox: View {
         if let chat = store.chat(running: session) {
             return chat.gates.map { chatGates in
                 GatesSetting(gates: chatGates) { gates in
-                    actions.run("Gates didn't change") { try await store.setChatGates(chat.chat, gates) }
+                    actions.run("Gates didn't change") {
+                        try await store.setChatGates(chat.chat, gates, shown: chatGates)
+                    }
                 }
             }
         }

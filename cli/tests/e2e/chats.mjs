@@ -837,6 +837,10 @@ const tests = {
         assert.deepEqual((await c.req("chat.set_gates", { chat, gates })).gates, gates);
         assert.deepEqual(await gatesNow(), gates);
         assert.deepEqual((await c.req("chat.open", { scope })).gates, gates, "kept until changed");
+        // One changed alone leaves the others as they are, not as an app's list showed them.
+        const one = { ...gates, plan: false };
+        assert.deepEqual((await c.req("chat.set_gates", { chat, gates: { plan: false } })).gates, one);
+        assert.deepEqual(await gatesNow(), one);
         await assert.rejects(c.req("session.set_gates", { session: live.session.key, gates }), /follows its chat's gates/);
         // A parent's chat doesn't clear.
         const clear = await c.reqRaw("chat.clear", { chat });

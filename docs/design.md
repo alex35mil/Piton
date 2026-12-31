@@ -1006,11 +1006,13 @@ The `view` protocol's requests:
   session), and send with `mode` as in `session.send` (`{session, sent}`, `sent` that send's reply, with its point, and what became of the box's draft, as `draft.save`). The apps send every message of a chat's
   session this way (their outbox records the route), so the gap rotation applies whichever device sends.
 - `chat.stop {chat}`; `chat.clear {chat}` → `{cleared}`.
-- `chat.set_gates {chat, gates}` → the chat's view: a parent's chat's gates from now on ("Gates"), kept until the user
+- `chat.set_gates {chat, gates}` → the chat's view: `gates` has the ones the user changed (`{plan?, submit?, ship?}`), put over
+  the parent's chat's gates as they are now, not as an app's list showed them ("Gates"); kept until the user
   changes them; its sessions read them. A parent's chat's entry and `chat.open` carry its gates (its own, else the
   configured defaults with `ship` waiting). The Assistant's and a project's chat drive no work of their own, so they have none: no `gates` in
   their entry, `chat.set_gates` refused (`no_gates`), and their session follows the configured defaults.
-- `chat.choose {chat, models}` → the chat's view. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
+- `chat.choose {chat, models, over?}` → the chat's view. `over` is the default the app showed when the user changed a part of
+  it: refused (`default_changed`) when the default is another now, so no other part is kept as the user's own unseen. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
   its chain) is `{kind: "own", choice}`, a whole choice as `session.choose`'s, kept until the user changes it, or
   `{kind: "default"}`: the chat follows `[sessions.defaults] models` of its scope's configuration (the global file for
   the Assistant), which every chat does until the user chooses. A chat's entry and `chat.open` carry `models: {chosen,
@@ -1782,7 +1784,13 @@ question it was told of closed; see "Notifications").
 **The session list** (`apps/pushed.rs`): a connection gets the newest list and daemon state, never a queue of old ones.
 They're built off the connection's loop, one at a time, and sent when they differ from the last; whatever changes
 meanwhile makes one more after it. A list can so be older than a reply sent before it; for drafts, `draft_revision` says so
-("Drafts"). Built for every change inside the loop, as they once were, a deletion of 8 workers
+("Drafts"). Building one starts no program, since every session's every change builds one for each connected app: a debug build
+fails where one is started (`open_files::without_programs`), a release build logs it. What takes Git or fnox is worked out
+in the background and kept for showing: the default models and gates of each chat's scope (`chats/shown_defaults.rs`) and
+which projects the favorites are (`chats/list.rs`). A list shows the last ones, checks by the file system alone whether
+the settings' and fnox's files, Git's index, `HEAD`, or last fetch, or a trust record changed since, and if so has them
+worked out again; the list is sent again when they're others. They're at most five minutes old, and one that couldn't be read
+is tried again after 30 seconds. A trust answer sends the list. Nothing that starts or allows something uses them. Built for every change inside the loop, as they once were, a deletion of 8 workers
 held every line back for 18 s. A notification goes after a list built since it happened. A build over 250 ms is logged,
 and the apps log each list they receive and apply, with how many sessions are deleting.
 

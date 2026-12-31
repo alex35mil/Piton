@@ -4,11 +4,13 @@
 //! and parent Task the relations record (saved when one is recorded, so an Epic in progress is listed before its chat's
 //! first message). Each entry carries
 //! the name the apps show, decided here ("Assistant", "kiddo's agent", a parent's title), its session's entry while it has
-//! one, and when its conversation last moved. Sent with the session list on every change.
+//! one, and when its conversation last moved. Sent with the session list on every change, so building it starts no program:
+//! what Git and fnox have a say in is worked out in the background and kept ([`super::shown_defaults`], [`Favorites`]).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use serde::Serialize;
@@ -59,6 +61,14 @@ pub struct ChatEntry {
     pub models: crate::chat::models::ChatModelsView,
 }
 
+/// The favorite projects, as the list marks them: which checkout a favorite is takes Git.
+#[derive(Default)]
+pub(in crate::daemon) struct Favorites {
+    /// The favorites the configuration named when they were looked at, and whether each was a checkout.
+    looked: Vec<(PathBuf, bool)>,
+    sources: BTreeSet<PathBuf>,
+}
+
 /// The name the apps show for a chat of `scope`: "Assistant" for the app's; "‹project›'s agent" for a project's (a bare
 /// apostrophe after a name ending in "s"; "agent" lowercase, so it reads with a lowercase project name); a parent's own
 /// title.
@@ -90,8 +100,8 @@ fn message_at(chat: &Chat) -> Option<u64> {
 
 impl Daemon {
     /// Every chat the apps list, the app's first, then by name. A chat in History isn't listed. Built with every change of
-    /// the list, so what several chats share (a project's parents and configuration) is read once.
-    pub fn chat_entries(&self) -> Vec<ChatEntry> {
+    /// the list, so what several chats share (a project's parents and defaults) is read once, and no program is started.
+    pub fn chat_entries(self: &Arc<Self>) -> Vec<ChatEntry> {
         let chats: Vec<Chat> = match lock(&self.state).chats() {
             Ok(chats) => chats
                 .into_iter()
@@ -105,7 +115,7 @@ impl Daemon {
                 return Vec::new();
             }
         };
-        let favorites = self.favorite_sources();
+        let favorites = self.shown_favorites();
         let mut sessions: BTreeMap<session::SessionKey, SessionEntry> = self
             .entries_of(
                 chats
@@ -123,7 +133,7 @@ impl Daemon {
             .map(|chat| {
                 let defaults = defaults
                     .entry(chat.scope.source().map(Path::to_path_buf))
-                    .or_insert_with(|| self.chat_defaults(&chat.scope));
+                    .or_insert_with(|| self.shown_defaults(&chat.scope));
                 ChatEntry {
                     name: chat_name(&chat.scope),
                     parent: match &chat.scope {
@@ -174,16 +184,54 @@ impl Daemon {
             .collect()
     }
 
-    /// The favorites' source checkouts, as the configuration names them; a favorite that isn't a checkout under the
-    /// roots is left out.
-    fn favorite_sources(&self) -> Vec<PathBuf> {
+    /// The favorites the configuration names, and whether each is a checkout now, by the file system alone.
+    fn favorite_places(&self) -> Vec<(PathBuf, bool)> {
         let config = self.config();
         config
             .favorites
             .iter()
             .map(|f| crate::config::expand_home(f, &config.paths.home))
-            .filter_map(|path| self.project_of(&path, Caller::Apps).ok().map(|(source, _)| source))
+            .map(|path| {
+                let there = path.join(".git").exists();
+                (path, there)
+            })
             .collect()
+    }
+
+    /// The favorites' source checkouts, for the list: as they were looked at last. When one came or went since (a volume
+    /// that wasn't mounted), they're looked at again in the background, and the list is sent again.
+    fn shown_favorites(self: &Arc<Self>) -> BTreeSet<PathBuf> {
+        let places = self.favorite_places();
+        let mut favorites = lock(&self.favorites);
+        if favorites.looked != places {
+            favorites.looked = places;
+            let daemon = self.clone();
+            tokio::task::spawn_blocking(move || {
+                daemon.ensure_listed_chats();
+                let _ = daemon.list_changed.send(());
+            });
+        }
+        favorites
+            .sources
+            .iter()
+            .filter(|source| source.join(".git").exists())
+            .cloned()
+            .collect()
+    }
+
+    /// Looks at the favorites, with Git: their source checkouts, kept for the list. One that isn't a checkout under the
+    /// roots is left out.
+    fn favorite_sources(&self) -> BTreeSet<PathBuf> {
+        let looked = self.favorite_places();
+        let sources: BTreeSet<PathBuf> = looked
+            .iter()
+            .filter_map(|(path, _)| self.project_of(path, Caller::Apps).ok().map(|(source, _)| source))
+            .collect();
+        *lock(&self.favorites) = Favorites {
+            looked,
+            sources: sources.clone(),
+        };
+        sources
     }
 
     /// Saves the Assistant, a chat for every favorite project and every project with a session of the user's that isn't
@@ -195,7 +243,7 @@ impl Daemon {
             .favorite_sources()
             .into_iter()
             .map(|source| ChatScope::Project { source });
-        let worked_in: std::collections::BTreeSet<PathBuf> = self
+        let worked_in: BTreeSet<PathBuf> = self
             .records
             .standalone()
             .into_iter()

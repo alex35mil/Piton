@@ -1127,7 +1127,7 @@ fn handle(
             chats::clear(daemon, chat)
         }
         ViewRequest::ChatSetGates { chat, gates } => chats::set_gates(daemon, chat, gates),
-        ViewRequest::ChatChoose { chat, models } => chats::choose(daemon, chat, models),
+        ViewRequest::ChatChoose { chat, models, over } => chats::choose(daemon, chat, models, over),
         ViewRequest::ChatMemory { chat } => chats::memory(daemon, chat),
         ViewRequest::ChatMemoryChange { chat, change } => chats::memory_change(daemon, chat, change),
         ViewRequest::ChatMemorySource { chat, entry } => chats::memory_source(daemon, chat, entry),
@@ -1270,18 +1270,22 @@ fn ask(
     Handled::Later(async move { rx.await.map_err(|_| "session ended".to_string())? }.boxed())
 }
 
-fn sessions_value(daemon: &Daemon) -> Value {
-    // Before any draft is read: the list has every change up to it, and may have later ones.
-    let draft_revision = daemon.draft_revision();
-    let sessions = daemon.session_entries();
-    let chats = daemon.chat_entries();
-    let groups = daemon.session_groups(&sessions, &chats);
-    json!({
-        "sessions": sessions,
-        "drafts": daemon.new_session_drafts(),
-        "draft_revision": draft_revision,
-        "groups": groups,
-        "chats": chats,
+/// The session list. Built for every change of any session and every request, so it starts no program: what takes one is
+/// worked out in the background and kept (`daemon/chats/shown_defaults.rs`).
+fn sessions_value(daemon: &Arc<Daemon>) -> Value {
+    crate::processes::open_files::without_programs("the session list", || {
+        // Before any draft is read: the list has every change up to it, and may have later ones.
+        let draft_revision = daemon.draft_revision();
+        let sessions = daemon.session_entries();
+        let chats = daemon.chat_entries();
+        let groups = daemon.session_groups(&sessions, &chats);
+        json!({
+            "sessions": sessions,
+            "drafts": daemon.new_session_drafts(),
+            "draft_revision": draft_revision,
+            "groups": groups,
+            "chats": chats,
+        })
     })
 }
 
@@ -1289,15 +1293,16 @@ fn sessions_value(daemon: &Daemon) -> Value {
 const SLOW_LIST: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The session list and the daemon's state, as an app on `device` is sent them.
-fn pushed_lines(daemon: &Daemon, device: crate::config::Device) -> pushed::Built {
+fn pushed_lines(daemon: &Arc<Daemon>, device: crate::config::Device) -> pushed::Built {
     let began = std::time::Instant::now();
     let mut list = sessions_value(daemon);
     if let Value::Object(map) = &mut list {
         map.insert("type".into(), json!("sessions"));
     }
+    let state = crate::processes::open_files::without_programs("the daemon's state", || daemon.state(device));
     let built = pushed::Built {
         list: list.to_string(),
-        state: json!({"type": "daemon", "state": daemon.state(device)}).to_string(),
+        state: json!({"type": "daemon", "state": state}).to_string(),
     };
     let took = began.elapsed();
     if took >= SLOW_LIST {

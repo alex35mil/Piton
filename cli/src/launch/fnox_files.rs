@@ -237,6 +237,22 @@ impl FnoxFiles {
     }
 }
 
+/// The names fnox looks for in a folder and each one above it, whatever its profile.
+const NAMES: [&str; 4] = ["fnox.toml", ".fnox.toml", "fnox.local.toml", ".fnox.local.toml"];
+
+/// Every file whose change can change what fnox loads for `place`: the ones it loads now, and the ones it looks for from
+/// there up, there or not. Without the files it loads when it can't say them.
+pub fn watched(fnox: Fnox<'_>, place: Place<'_>) -> Vec<PathBuf> {
+    let looked_for = place
+        .workspace
+        .ancestors()
+        .take_while(|folder| *folder != place.home)
+        .flat_map(|folder| NAMES.map(|name| folder.join(name)));
+    let mut files = fnox.files(place.workspace).unwrap_or_default();
+    files.extend(looked_for);
+    files
+}
+
 /// The folder above the outermost repository, or the workspace when it's in none.
 fn above(place: Place<'_>) -> PathBuf {
     match outermost_repository(place.workspace, place.home) {
@@ -250,7 +266,7 @@ fn found_in(file: &Path, workspace: &Path) -> bool {
     let named = file
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| ["fnox.toml", ".fnox.toml", "fnox.local.toml", ".fnox.local.toml"].contains(&name));
+        .is_some_and(|name| NAMES.contains(&name));
     let folder = file.parent().map(|folder| match folder.ends_with(".config") {
         true => folder.parent().unwrap_or(folder),
         false => folder,

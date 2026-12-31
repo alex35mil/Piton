@@ -119,6 +119,15 @@ public struct ChatModelsView: Codable, Sendable, Hashable {
         }
     }
 
+    /// The default an edit starts from, while the chat follows it: sent with the edit, so a default that changed since isn't
+    /// kept as the user's own choice.
+    public var followed: ModelChoice? {
+        switch chosen {
+        case .default: self.default
+        case .own: nil
+        }
+    }
+
     /// The choice an edit in its running session starts from: whole, so changing one part keeps the others as they're
     /// shown, with the model and level pi runs with now (the default may have changed since).
     public func choice(running model: ModelOption?, thinking: ThinkingLevel?) -> ModelChoice {

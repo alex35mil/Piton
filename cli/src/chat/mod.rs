@@ -411,6 +411,9 @@ pub enum ChatError {
     /// Gates are a parent's chat's: the Assistant's and a project's chat drive no work of their own.
     #[error("only an Epic's or a parent Task's chat has gates")]
     NoGates,
+    /// A part of the default models was changed over a default that isn't the one now.
+    #[error("the default models changed since they were shown: choose again")]
+    DefaultChanged,
     /// The chat's session is running: it rotates only between runs.
     #[error("the chat is working: clear it once it's done")]
     Busy,

@@ -1491,15 +1491,16 @@ public final class Store {
         _ = try await require().clearChat(chat)
     }
 
-    /// Sets which workflow gates wait for the user in a chat; the list brings the change. Throws when it failed.
-    public func setChatGates(_ chat: ChatID, _ gates: Gates) async throws {
-        try await require().setChatGates(chat, gates)
+    /// Changes which workflow gates wait for the user in a chat to `gates` where they differ from `shown`; the others stay
+    /// as the host has them. The list brings the change. Throws when it failed.
+    public func setChatGates(_ chat: ChatID, _ gates: Gates, shown: Gates) async throws {
+        try await require().setChatGates(chat, gates.changes(from: shown))
     }
 
-    /// Sets a chat's models: its own, kept across its sessions until changed, or the followed default. The list brings
-    /// the change. Throws when it failed.
-    public func chooseChatModels(_ chat: ChatID, _ models: ChatModels) async throws {
-        try await require().chooseChatModels(chat, models)
+    /// Sets a chat's models: its own, kept across its sessions until changed, or the followed default. `over` is the
+    /// default the user changed a part of (`ChatModelsView.followed`). The list brings the change. Throws when it failed.
+    public func chooseChatModels(_ chat: ChatID, _ models: ChatModels, over: ModelChoice? = nil) async throws {
+        try await require().chooseChatModels(chat, models, over: over)
     }
 
     /// Sets which workflow gates wait for the user in a session; the list brings the change. Throws when it failed.

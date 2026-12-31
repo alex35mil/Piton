@@ -334,14 +334,14 @@ public actor Connection {
         try await send(.chatStop(chat))
     }
 
-    /// Sets which workflow gates wait for the user in a chat; kept until changed.
-    public func setChatGates(_ chat: ChatID, _ gates: Gates) async throws {
-        try await send(.chatSetGates(chat, gates))
+    /// Changes which workflow gates wait for the user in a chat; kept until changed.
+    public func setChatGates(_ chat: ChatID, _ changes: [Gates.Gate: Bool]) async throws {
+        try await send(.chatSetGates(chat, changes))
     }
 
     /// Sets a chat's models: its own, kept across its sessions until changed, or the followed default.
-    public func chooseChatModels(_ chat: ChatID, _ models: ChatModels) async throws {
-        try await send(.chatChoose(chat, models))
+    public func chooseChatModels(_ chat: ChatID, _ models: ChatModels, over: ModelChoice? = nil) async throws {
+        try await send(.chatChoose(chat, models, over: over))
     }
 
     /// Clear Context: whether the chat started a new session (false when it had nothing to clear).

@@ -3,7 +3,7 @@
 // checks (writable fnox files, the keychain) are unit tests.
 // Usage (in cli/): cargo build && node tests/e2e/fnox.mjs [test-name...], or `mise run cli:test`.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
@@ -676,8 +676,134 @@ const enabledButMissing = {
     },
 };
 
+const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.org", ...args], { stdio: "pipe" });
+
+/// The project's chat as the lists show it, for a daemon that must start no program for one: a debug build fails the list
+/// that does (`without_programs`), and `fake-fnox-commands` says when fnox ran.
+async function listed(ctx) {
+    const settings = (name, text) => {
+        mkdirSync(join(ctx.ws, ".piton"), { recursive: true });
+        writeFileSync(join(ctx.ws, ".piton", name), text);
+    };
+    const c = viewClient(ctx, "mac");
+    await c.req("sessions.subscribe");
+    const { chat } = await c.req("chat.open", { scope: { kind: "project", source: ctx.ws } });
+    const shown = () => c.lines.findLast((m) => m.type === "sessions")?.chats.find((entry) => entry.chat === chat);
+    /// A list whose chat has `main` as its default model, without a request that would bring one.
+    const comes = (main) => {
+        const has = () => shown()?.models.default.model === main;
+        return has() ? Promise.resolve() : c.wait(() => has());
+    };
+    let saves = 0;
+    /// What anything in the apps does: the list is built again.
+    const touch = () =>
+        c.req("draft.save", { draft: "touch", target: newSession(ctx.ws), text: `${++saves}`, at: Date.now() });
+    const commands = () => {
+        const log = join(ctx.dir, "fake-fnox-commands");
+        return existsSync(log) ? readFileSync(log, "utf8").split("\n").length : 0;
+    };
+    return { c, chat, shown, comes, touch, commands, settings };
+}
+
+const lists = {
+    async "the session list starts no program, and shows changed settings, fnox files, and favorites"(ctx) {
+        // The global folder in a repository, with a `.piton/` of its own: reading it asks Git.
+        const global = join(ctx.dir, "config");
+        mkdirSync(join(global, ".piton"));
+        writeFileSync(join(global, ".piton/config.local.toml"), "");
+        git(global, "init", "-q");
+        const { c, comes, shown, touch, commands, settings } = await listed(ctx);
+        writeFileSync(join(ctx.ws, "fnox.toml"), "[proxy]\n");
+        settings("config.local.toml", '[sessions.defaults.models]\nmain = "faux/faux-1"\n');
+        await touch();
+        await comes("faux/faux-1");
+        await c.req("project.favorite", { project: ctx.ws, favorite: true });
+        await c.wait(() => shown().favorite);
+        // Lists built now run nothing. The first save resolved its target, so what counts is after it.
+        await sleep(1000);
+        const before = commands();
+        const from = c.lines.length;
+        for (let i = 0; i < 5; i++) await touch();
+        await c.req("sessions.list");
+        await sleep(1000);
+        assert.ok(c.lines.slice(from).some((m) => m.type === "sessions"), "lists came");
+        assert.equal(commands(), before, "fnox ran for a list");
+        // A changed setting: the next list starts the look, and one with it comes by itself.
+        settings("config.local.toml", '[sessions.defaults.models]\nmain = "faux/faux-2"\n');
+        await touch();
+        await comes("faux/faux-2");
+        // A file fnox can't use, then can: as when the chat is opened.
+        writeFileSync(join(ctx.ws, "fnox.toml"), "broken\n");
+        await touch();
+        await comes(undefined);
+        writeFileSync(join(ctx.ws, "fnox.toml"), "[proxy]\n# repaired\n");
+        await touch();
+        await comes("faux/faux-2");
+        // Its checkout is gone: no favorite any more, and one again once it's back.
+        renameSync(join(ctx.ws, ".git"), join(ctx.ws, "git"));
+        await touch();
+        await c.wait(() => !shown().favorite);
+        renameSync(join(ctx.ws, "git"), join(ctx.ws, ".git"));
+        await touch();
+        await c.wait(() => shown().favorite);
+        c.close();
+    },
+
+    async "the session list hears a trust answer from the command line, and what a fetch brings"(ctx) {
+        const { c, comes, shown, touch, settings } = await listed(ctx);
+        settings("config.toml", '[sessions.defaults.models]\nmain = "faux/faux-1"\n');
+        git(ctx.ws, "add", ".piton");
+        git(ctx.ws, "commit", "-qm", "settings");
+        await touch();
+        await sleep(1000);
+        assert.equal(shown().models.default.model, undefined, "nobody trusted the repository's");
+        // From here on the app asks for nothing.
+        const piTrust = (word) => execFileSync(piton, pitonArgs(ctx.dir, ["trust", word, ctx.ws]), { env: ctx.env, stdio: "pipe" });
+        piTrust("allow");
+        await comes("faux/faux-1");
+        piTrust("reset");
+        await comes(undefined);
+        // The user's own local file, until a fetch says the repository has it too: neither the index nor HEAD changes.
+        settings("config.local.toml", '[sessions.defaults.models]\nmain = "faux/faux-2"\n');
+        await touch();
+        await comes("faux/faux-2");
+        const other = join(ctx.dir, "other");
+        git(ctx.dir, "clone", "-q", ctx.ws, other);
+        mkdirSync(join(other, ".piton"), { recursive: true });
+        writeFileSync(join(other, ".piton/config.local.toml"), "");
+        git(other, "add", "-f", ".piton");
+        git(other, "commit", "-qm", "local");
+        git(ctx.ws, "fetch", "-q", other, "HEAD:refs/heads/theirs");
+        await touch();
+        await comes(undefined);
+        c.close();
+    },
+
+    async "a model changed over a default that's another now is refused"(ctx) {
+        const { c, chat, comes, shown, touch, settings } = await listed(ctx);
+        settings("config.local.toml", '[sessions.defaults.models]\nmain = "faux/faux-1"\nreviewer = "@main:high"\n');
+        await touch();
+        await comes("faux/faux-1");
+        const over = shown().models.default;
+        assert.equal(over.reviewer.thinking, "high");
+        settings("config.local.toml", '[sessions.defaults.models]\nmain = "faux/faux-1"\n');
+        // The user changes the level; the reviewer comes along from the list that's behind.
+        const pick = (from) => ({ chat, models: { kind: "own", choice: { ...from, thinking: "low" } }, over: from });
+        const stale = await c.reqRaw("chat.choose", pick(over));
+        assert.match(stale.error, /the default models changed since they were shown/);
+        assert.deepEqual((await c.req("chat.open", { scope: shown().scope })).models.chosen, { kind: "default" });
+        await c.wait(() => shown().models.default.reviewer.thinking === undefined);
+        const chosen = await c.req("chat.choose", pick(shown().models.default));
+        assert.equal(chosen.models.chosen.choice.thinking, "low");
+        assert.equal(chosen.models.chosen.choice.reviewer.thinking, undefined);
+        c.close();
+    },
+};
+
 const suites = [
     [tests, {}],
+    [lists, {}],
     [titled, { project: { sessions: { defaults: { models: { titles: "faux/faux-1" } } } } }],
     [keychainExposed, { project: { sandbox: { filesystem: { "~/Library/Keychains": "read" } } } }],
     [

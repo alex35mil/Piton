@@ -19,7 +19,7 @@ every new file.
   starts with, in `cli/seeds/`), `processes` (what a command or a pi started: its tree of processes, their memory, stopping
   them, and the ones that wouldn't end; `daemon/processes.rs` follows them and tells the user, `agent/processes.rs` is the
   agent's stop, `state/processes.rs` the table; `open_files.rs` is the daemon's own limit of open files, and `processes::command`,
-  which every program the daemon starts begins with: a test fails for another `Command::new`), `project_apps` (a project's app running from one checkout: its state machine, the
+  which every program the daemon starts begins with: a test fails for another `Command::new`; `without_programs` around work that must start none, as the session list), `project_apps` (a project's app running from one checkout: its state machine, the
   task that drives it, its output, and who holds a place; the definition is `config/model/tables/project_apps.rs`,
   `daemon/project_apps.rs` the operations, `agent/project_apps.rs` the agent's requests and the question, `session/task/project_apps.rs`
   where a run's commands run, `state/project_apps.rs` the tables), `xcode_app` (an app built from its Xcode project and kept running
@@ -57,7 +57,7 @@ every new file.
   `project/update.rs` (the rules, which new workers share), `daemon/source_updates.rs`, `agent/source_updates.rs`
   (the request and its question). Chats follow the same split: `chat/`,
   `daemon/chats/` (`mod.rs` the operations, `list.rs` the apps' list, `history.rs` one conversation across sessions,
-  `parents.rs` parents starting in their chat), `apps/chats.rs`, `agent/chats.rs`. A thread (a session at the source)
+  `parents.rs` parents starting in their chat, `shown_defaults.rs` what the list shows of the settings, kept for showing only), `apps/chats.rs`, `agent/chats.rs`. A thread (a session at the source)
   is a `session::SessionKind` derived from the record; its chat-side operations (memory, state) are the chats'.
   Where one session's conversation is read from, its running pi or its file, is `daemon/conversation.rs`; `chats/history.rs`
   goes on from it into a chat's earlier files. Searching: `search/`, `daemon/search.rs` (the files there are and whose, the

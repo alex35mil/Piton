@@ -506,19 +506,22 @@ pub enum ViewRequest {
     /// Clear Context: the Assistant's or a project's chat starts a new session now (refused for a parent's chat, and while it works).
     #[serde(rename = "chat.clear")]
     ChatClear { chat: crate::chat::ChatId },
-    /// Which workflow gates wait for the user in the chat, kept until changed: answers the chat's view.
+    /// Which workflow gates wait for the user in the chat, kept until changed: `gates` has the changed ones, and the others
+    /// stay as they are. Answers the chat's view.
     #[serde(rename = "chat.set_gates")]
     ChatSetGates {
         chat: crate::chat::ChatId,
-        gates: crate::session::gates::Gates,
+        gates: crate::session::gates::GateChanges,
     },
     /// The chat's models: its own, kept until changed, or the configured default, followed as it changes. Every session it
-    /// starts, resumes, or rotates to runs with them, and a live one takes them from its next turn. Answers the chat's
-    /// view.
+    /// starts, resumes, or rotates to runs with them, and a live one takes them from its next turn. `over` is the default
+    /// shown when the user changed a part of it: refused when the default is another now. Answers the chat's view.
     #[serde(rename = "chat.choose")]
     ChatChoose {
         chat: crate::chat::ChatId,
         models: crate::chat::models::ChatModels,
+        #[serde(default)]
+        over: Option<crate::pi::models::ModelChoice>,
     },
     /// The chat's essential memory: its entries, size, budget, and write mode.
     #[serde(rename = "chat.memory")]
@@ -782,11 +785,13 @@ mod tests {
         );
         let request = parse(serde_json::json!({
             "id": "r3d", "type": "chat.choose", "chat": 4,
-            "models": {"kind": "own", "choice": {"thinking": "high", "reviewer": {"kind": "follow"}}}
+            "models": {"kind": "own", "choice": {"thinking": "high", "reviewer": {"kind": "follow"}}},
+            "over": {"thinking": "low", "reviewer": {"kind": "follow"}}
         }));
         assert!(
-            matches!(&request, ViewRequest::ChatChoose { chat: 4, models: ChatModels::Own { choice } }
-                if choice.thinking == Some(crate::pi::models::ThinkingLevel::High)),
+            matches!(&request, ViewRequest::ChatChoose { chat: 4, models: ChatModels::Own { choice }, over: Some(over) }
+                if choice.thinking == Some(crate::pi::models::ThinkingLevel::High)
+                    && over.thinking == Some(crate::pi::models::ThinkingLevel::Low)),
             "{request:?}"
         );
         let request = parse(serde_json::json!({
@@ -797,7 +802,8 @@ mod tests {
                 request,
                 ViewRequest::ChatChoose {
                     chat: 4,
-                    models: ChatModels::Default
+                    models: ChatModels::Default,
+                    over: None,
                 }
             ),
             "{request:?}"

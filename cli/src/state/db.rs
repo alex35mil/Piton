@@ -220,6 +220,8 @@ const IDENTITY_TABLES: &[&str] = &["host"];
 pub struct State {
     path: PathBuf,
     conn: Connection,
+    /// [`State::trust_changes`].
+    trust_changes: std::cell::Cell<u64>,
 }
 
 impl std::fmt::Debug for State {
@@ -241,6 +243,7 @@ impl State {
         let mut state = Self {
             path: path.to_path_buf(),
             conn,
+            trust_changes: Default::default(),
         };
         state
             .conn
@@ -323,12 +326,19 @@ impl State {
         read_trust(&self.conn, &self.path, key)
     }
 
+    /// How often what's recorded about trust was written since the database was opened: what the session list shows of the
+    /// settings is worked out again after a change.
+    pub fn trust_changes(&self) -> u64 {
+        self.trust_changes.get()
+    }
+
     /// Records what's known for `key`, replacing anything earlier.
     pub fn set_trust(&self, key: TrustKey<'_>, record: &TrustRecord) -> Result<(), StateError> {
         let grants = serde_json::to_string(&record.grants).map_err(|e| StateError::Encoding {
             path: self.path.clone(),
             reason: e.to_string(),
         })?;
+        self.trust_changes.set(self.trust_changes.get() + 1);
         self.conn
             .execute(
                 "INSERT INTO trust (source, decision, grants, decided_at) VALUES (?1, ?2, ?3, ?4) \
@@ -341,6 +351,7 @@ impl State {
 
     /// Forgets what's recorded for `key`: the next launch there looks, or asks, again. Whether there was something.
     pub fn reset_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
+        self.trust_changes.set(self.trust_changes.get() + 1);
         self.conn
             .execute("DELETE FROM trust WHERE source = ?1", params![key.source()])
             .map(|n| n > 0)

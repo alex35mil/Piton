@@ -21,7 +21,8 @@
 # `proxy run` sets FAKE_FNOX=1 and a placeholder in GITHUB_TOKEN, records its arguments in `fake-fnox-args`, and
 # whether it saw PITON_WORKSPACE_MARKER in `fake-fnox-env`; each start appends a line to `fake-fnox-starts`: how it reads
 # its secrets, `daemon` or `direct`; and its pid to `fake-fnox-pids`.
-# `daemon clear` appends its arguments to `fake-fnox-cleared`.
+# `daemon clear` appends its arguments to `fake-fnox-cleared`. Every call appends its command to `fake-fnox-commands`.
+# `config-files` fails in a folder whose `fnox.toml` says `broken`.
 reading=daemon
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -39,6 +40,7 @@ hang_while() {
     while [ -e "$FAKE_FNOX_DIR/$1" ]; do sleep 0.1; done
 }
 
+echo "$1 $2" >> "$FAKE_FNOX_DIR/fake-fnox-commands"
 case "$1 $2" in
 "proxy rules")
     if [ -e "$FAKE_FNOX_DIR/fake-fnox-no-proxy" ]; then
@@ -76,6 +78,10 @@ case "$1 $2" in
     hang_while fake-fnox-starts-daemon
     ;;
 "config-files "*)
+    if grep -q broken "$PWD/fnox.toml" 2>/dev/null; then
+        echo 'Error: fnox::config::invalid_toml' >&2
+        exit 1
+    fi
     echo "$FAKE_FNOX_DIR/fake-fnox-config/config.toml"
     [ -e "$PWD/fnox.toml" ] && echo "$PWD/fnox.toml"
     true
