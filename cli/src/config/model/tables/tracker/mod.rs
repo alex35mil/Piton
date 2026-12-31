@@ -8,7 +8,7 @@ pub mod labels;
 use serde::{Deserialize, Serialize};
 use toml::{Spanned, de::DeValue};
 
-use self::labels::{GitHubLabels, LinearLabels};
+use self::labels::{AppliedGroup, GitHubLabels, ItemType, LinearLabels};
 use super::{
     ReadError, Table,
     integration::{GitHubProvider, Line, McpServerName, Number, Providers, Repository, RoleTable, Text, read_provider},
@@ -24,6 +24,16 @@ pub type TrackerTable = RoleTable<TrackerProvider>;
 pub enum TrackerProvider {
     GitHub(Box<GitHubTracker>),
     Linear(Box<LinearTracker>),
+}
+
+impl TrackerProvider {
+    /// The label groups that have labels for an item of `item`.
+    pub fn label_groups(&self, item: ItemType) -> Vec<AppliedGroup<'_>> {
+        match self {
+            TrackerProvider::GitHub(github) => labels::applied(github.labels.as_ref(), item),
+            TrackerProvider::Linear(linear) => labels::applied(linear.labels.as_ref(), item),
+        }
+    }
 }
 
 impl Providers for TrackerProvider {

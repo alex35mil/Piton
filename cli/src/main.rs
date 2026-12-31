@@ -27,6 +27,11 @@ mod state;
 mod target;
 mod tracker;
 mod trust;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "its callers come with the next Tasks of #1070")
+)]
+mod work;
 mod xcode_app;
 
 use std::process::ExitCode;

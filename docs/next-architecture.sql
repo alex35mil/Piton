@@ -86,17 +86,17 @@ CREATE TABLE items (
   priority INTEGER CHECK (priority >= 1),                -- its place in the configured Priorities; 1 is the most urgent
   rank TEXT NOT NULL,                                    -- the order the user drags it into; synced only where the project mirrors its tracker
   parent INTEGER,
-  plan_position INTEGER,                                 -- its place in the parent's agreed Task list; none: added outside of it
-  parent_untold TEXT,                                    -- the state its parent's agent hasn't been told of yet
-  parent_remote INTEGER REFERENCES remote_items (id),    -- its parent is an issue Piton only knows about
-  sharing TEXT NOT NULL CHECK (sharing IN ('private', 'shared')),
+  plan_position INTEGER,                                 -- its place in the parent's agreed Task list; none: added outside of it; with #1132
+  parent_untold TEXT,                                    -- the state its parent's agent hasn't been told of yet; with #1133
+  parent_remote INTEGER REFERENCES remote_items (id),    -- its parent is an issue Piton only knows about; with #1150
+  sharing TEXT NOT NULL CHECK (sharing IN ('private', 'shared')),   -- with #1149
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   closed_at INTEGER,
-  held_at INTEGER,                                       -- on hold since; its state and stage stay
+  held_at INTEGER,                                       -- on hold since; its state and stage stay; all three with #1182
   hold_note TEXT,
   held_by TEXT CHECK (held_by IN ('user', 'agent')),
-  deleted_at INTEGER,                                    -- emptied; only its number, state, and history are left
+  deleted_at INTEGER,                                    -- emptied; only its number, state, and history are left; with #1169
   UNIQUE (project, number),
   UNIQUE (id, project),
   FOREIGN KEY (parent, project) REFERENCES items (id, project),
@@ -342,10 +342,10 @@ CREATE TABLE comments (
   person TEXT,                                           -- a person's name on the tracker
   written_with TEXT,                                     -- an agent's harness and model, for the signature when it's shared, however much later
   text TEXT NOT NULL,
-  sharing TEXT NOT NULL CHECK (sharing IN ('private', 'shared')),
+  sharing TEXT NOT NULL CHECK (sharing IN ('private', 'shared')),   -- with #1131
   created_at INTEGER NOT NULL,
   edited_at INTEGER,
-  deleted_at INTEGER,
+  deleted_at INTEGER,                                    -- with #1169
   UNIQUE (id, item),
   CHECK ((author = 'person') = (person IS NOT NULL)),
   CHECK ((author = 'agent') = (written_with IS NOT NULL))
@@ -356,7 +356,7 @@ CREATE TABLE labels (              -- which group a label is in, and whether an 
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  color TEXT,
+  color TEXT,                                            -- of one the configuration doesn't name; with #1153
   UNIQUE (project, name),
   UNIQUE (id, project)
 ) STRICT;
@@ -666,7 +666,7 @@ CREATE INDEX runs_item ON runs (item);
 CREATE TABLE stage_changes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL REFERENCES items (id),
-  attempt INTEGER,
+  attempt INTEGER,                                       -- with #1121
   was TEXT, became TEXT NOT NULL,
   by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'tracker', 'piton')),
   at INTEGER NOT NULL,
