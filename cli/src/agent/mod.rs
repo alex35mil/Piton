@@ -82,9 +82,10 @@ pub use self::run::{Ran, RanBy, RanRuntime};
 pub use self::{
     channel::{LAUNCH_TOKEN_ENV, SOCKET_ENV, TOKEN_ENV, Tokens},
     command::{Matched, analyze, grant_for},
-    git::{GitControl, GitControlEntry},
+    git::{GitControl, GitControlEntry, UnknownGitDir},
     protected::{
-        Controls, Protected, ProtectedFacts, ProtectedRoots, canonical_target, fixed_entries, lexical, link_entries,
+        Controls, Protected, ProtectedFacts, ProtectedRoots, canonical_target, fixed_entries, fnox_folder, lexical,
+        link_entries,
     },
     run::{Approved, Failed, PiShell, Rerun, RunDecision, RunRequest, Runtime, Why, host_env},
     socket::{FILE, bind, random_hex, serve},
