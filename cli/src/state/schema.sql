@@ -222,13 +222,14 @@ CREATE TABLE unread_sessions (session INTEGER PRIMARY KEY, at INTEGER NOT NULL);
 
 -- The processes a session's command started that wouldn't end (`processes.rs`).
 CREATE TABLE surviving_processes (
+    machine INTEGER NOT NULL REFERENCES machines (id),       -- whose process it is: a pid means nothing on another one
     pid INTEGER NOT NULL,
     started INTEGER NOT NULL,                                -- Unix microseconds
-    session INTEGER NOT NULL,
+    session INTEGER NOT NULL,                                -- no reference: the process outlives a deleted session
     name TEXT NOT NULL,
     command TEXT,                                            -- NULL: the session's pi started it
-    PRIMARY KEY (pid, started)
-);
+    PRIMARY KEY (machine, pid, started)
+) STRICT;
 
 -- The sessions whose start failed and that don't run yet (`failed_starts.rs`): JSON `session::failed_start::FailedStart`.
 CREATE TABLE failed_starts (session INTEGER PRIMARY KEY, start TEXT NOT NULL);
