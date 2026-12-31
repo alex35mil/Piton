@@ -1528,7 +1528,10 @@ impl Daemon {
         if !self.is_project_session_file(project, &file).await {
             return Err(not_one());
         }
+        // Before it's gone: pi may have named it another way.
+        let left = lock(&self.state).conversations_in(&file)?;
         remove_pi_file(&file)?;
+        lock(&self.state).forget_left(&left)?;
         crate::log!("pi session file deleted from {}", project.display());
         Ok(())
     }
@@ -2063,6 +2066,7 @@ impl Daemon {
             }
         }
         self.mark_project(record, &place);
+        self.keep_folder(record, &place);
         let handle = self
             .integrations
             .fnox_daemon

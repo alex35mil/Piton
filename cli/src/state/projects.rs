@@ -67,8 +67,30 @@ enum Occupant {
     },
 }
 
+/// What a session's folder is to it.
+pub(super) enum SessionFolder {
+    /// Its project's source, or the Assistant's folder.
+    Source,
+    /// A worker's clone, there or not any more.
+    Clone { name: String },
+    /// A worker's clone that isn't made yet.
+    Planned,
+}
+
+impl SessionFolder {
+    /// From a row's kind, state, and name. None for a kind or state this version doesn't know, or that don't go together.
+    pub(super) fn read(kind: &str, state: &str, name: &str) -> Option<SessionFolder> {
+        match (kind, state) {
+            ("source" | "assistant", "present" | "deleting" | "deleted") => Some(SessionFolder::Source),
+            ("clone", "present" | "deleting" | "deleted") => Some(SessionFolder::Clone { name: name.into() }),
+            ("clone", "planned") => Some(SessionFolder::Planned),
+            _ => None,
+        }
+    }
+}
+
 impl State {
-    fn sql<T>(&self, result: rusqlite::Result<T>) -> Result<T, StateError> {
+    pub(super) fn sql<T>(&self, result: rusqlite::Result<T>) -> Result<T, StateError> {
         result.map_err(|source| sqlite(self.path(), source))
     }
 
@@ -201,7 +223,7 @@ impl State {
         }
     }
 
-    fn corrupt(&self, reason: String) -> StateError {
+    pub(super) fn corrupt(&self, reason: String) -> StateError {
         StateError::Encoding {
             path: self.path().to_path_buf(),
             reason,
@@ -238,15 +260,18 @@ impl State {
 
     /// Runs `work` whole or not at all, also inside a transaction someone else began.
     fn together<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, StateError> {
+        self.whole(|| self.sql(work(self.conn())))
+    }
+
+    /// [`State::together`] for work made of the state's own operations.
+    pub(super) fn whole<T>(&self, work: impl FnOnce() -> Result<T, StateError>) -> Result<T, StateError> {
         let conn = self.conn();
-        let result = conn.execute_batch("SAVEPOINT places").and_then(|()| match work(conn) {
-            Ok(value) => conn.execute_batch("RELEASE places").map(|()| value),
-            Err(e) => {
-                conn.execute_batch("ROLLBACK TO places; RELEASE places")?;
-                Err(e)
-            }
-        });
-        self.sql(result)
+        self.sql(conn.execute_batch("SAVEPOINT whole"))?;
+        let done = work().and_then(|value| self.sql(conn.execute_batch("RELEASE whole")).map(|()| value));
+        if done.is_err() {
+            self.sql(conn.execute_batch("ROLLBACK TO whole; RELEASE whole"))?;
+        }
+        done
     }
 
     /// Makes `path` the Assistant's folder, unless it is one.
@@ -399,23 +424,70 @@ impl State {
             }) if its == project => Ok(folder),
             None => self.clone_folder(source, path),
             Some(Occupant::Clone { .. } | Occupant::Source | Occupant::Assistant { .. }) => {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                let added = self.conn().execute(
-                    &format!(
-                        "INSERT INTO project_folders (project, machine, kind, name, path, state, created_at, deleted_at) \
-                         VALUES (?1, {HOST}, 'clone', ?2, ?3, 'deleted', ?4, ?4)"
-                    ),
-                    params![
-                        project.0 as i64,
-                        name.unwrap_or_default(),
-                        path.to_string_lossy(),
-                        now()
-                    ],
-                );
-                self.sql(added)?;
-                Ok(FolderId(self.conn().last_insert_rowid() as u64))
+                self.gone_clone(project, path)
             }
         }
+    }
+
+    /// A row for a clone of `project` that was at `path` and that no row names.
+    fn gone_clone(&self, project: ProjectId, path: &Path) -> Result<FolderId, StateError> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let added = self.conn().execute(
+            &format!(
+                "INSERT INTO project_folders (project, machine, kind, name, path, state, created_at, deleted_at) \
+                 VALUES (?1, {HOST}, 'clone', ?2, ?3, 'deleted', ?4, ?4)"
+            ),
+            params![
+                project.0 as i64,
+                name.unwrap_or_default(),
+                path.to_string_lossy(),
+                now()
+            ],
+        );
+        self.sql(added)?;
+        Ok(FolderId(self.conn().last_insert_rowid() as u64))
+    }
+
+    /// The folder of a session that waits for a new worker of `source`: planned until the session has its clone, whose own
+    /// row it takes then.
+    fn plan_clone(&self, source: &Path) -> Result<FolderId, StateError> {
+        let project = self.clones_project(source)?;
+        let added = self.conn().execute(
+            &format!(
+                "INSERT INTO project_folders (project, machine, kind, name, state, created_at) \
+                 VALUES (?1, {HOST}, 'clone', 'new worker', 'planned', ?2)"
+            ),
+            params![project.0 as i64, now()],
+        );
+        self.sql(added)?;
+        Ok(FolderId(self.conn().last_insert_rowid() as u64))
+    }
+
+    /// What `folder` is to the session that's in it.
+    fn session_folder_at(&self, folder: FolderId) -> Result<SessionFolder, StateError> {
+        let row = self.conn().query_row(
+            "SELECT kind, state, name FROM project_folders WHERE id = ?1",
+            params![folder.0 as i64],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        );
+        let (kind, state, name) = self.sql(row)?;
+        SessionFolder::read(&kind, &state, &name)
+            .ok_or_else(|| self.corrupt(format!("a session in a {state} {kind} folder")))
+    }
+
+    /// Removes `folder` when it's only planned: its session has its clone, or is gone.
+    pub(super) fn drop_planned(&self, folder: FolderId) -> Result<(), StateError> {
+        let dropped = self.conn().execute(
+            "DELETE FROM project_folders WHERE id = ?1 AND state = 'planned'",
+            params![folder.0 as i64],
+        );
+        self.sql(dropped).map(drop)
     }
 
     /// Makes the worker at `path` the one for `item`, whatever it was for. Whether Piton has a record of it.
@@ -447,26 +519,39 @@ impl State {
         workers(self.conn(), self.path(), source)
     }
 
-    /// The folder `record`'s session runs in. None while it waits for a new worker, and for one whose worker was deleted:
-    /// what it ran in was kept before.
-    pub(super) fn folder_of(&self, record: &Record) -> Result<Option<FolderId>, StateError> {
-        match &record.placement {
-            Placement::Source { .. } => match self.occupant(&record.project)? {
-                Some(Occupant::Assistant { folder }) => Ok(Some(folder)),
+    /// The folder `record`'s session runs in or, archived, ran in: the `kept` one it was saved with, unless it only waited
+    /// there for its worker, which it has now. One that waits for its worker gets a planned one.
+    pub(super) fn folder_of(&self, record: &Record, kept: Option<FolderId>) -> Result<FolderId, StateError> {
+        let clone_path = |name: &str| {
+            crate::project::workers_dir(&record.project)
+                .map(|dir| dir.join(name))
+                .ok_or_else(|| self.corrupt(format!("{} can't have workers", record.project.display())))
+        };
+        match (&record.placement, kept) {
+            (Placement::Source { .. }, Some(kept)) => Ok(kept),
+            (Placement::Source { .. }, None) => match self.occupant(&record.project)? {
+                Some(Occupant::Assistant { folder }) => Ok(folder),
                 Some(Occupant::Source | Occupant::Clone { .. }) | None => match self.source_at(&record.project)? {
-                    Some((folder, _)) => Ok(Some(folder)),
-                    None => self.add_project(&record.project).map(|(folder, _)| Some(folder)),
+                    Some((folder, _)) => Ok(folder),
+                    None => self.add_project(&record.project).map(|(folder, _)| folder),
                 },
             },
-            Placement::Worker {
-                worker: WorkerPlacement::Active { .. },
-            } => match record.workspace() {
-                Some(path) => self.kept_clone(&record.project, &path).map(Some),
-                None => Ok(None),
+            (Placement::Worker { worker }, kept) => match (worker, kept) {
+                (WorkerPlacement::Pending { .. } | WorkerPlacement::Archived { .. }, Some(kept)) => Ok(kept),
+                (WorkerPlacement::Pending { .. }, None) => self.plan_clone(&record.project),
+                (WorkerPlacement::Archived { name, .. }, None) => {
+                    self.gone_clone(self.clones_project(&record.project)?, &clone_path(name)?)
+                }
+                (WorkerPlacement::Active { name, .. }, Some(kept)) => match self.session_folder_at(kept)? {
+                    SessionFolder::Clone { .. } => Ok(kept),
+                    SessionFolder::Planned => self.kept_clone(&record.project, &clone_path(name)?),
+                    SessionFolder::Source => Err(self.corrupt(format!(
+                        "session {} is in a worker, but its folder is a source",
+                        record.key
+                    ))),
+                },
+                (WorkerPlacement::Active { name, .. }, None) => self.kept_clone(&record.project, &clone_path(name)?),
             },
-            Placement::Worker {
-                worker: WorkerPlacement::Pending { .. } | WorkerPlacement::Archived { .. },
-            } => Ok(None),
         }
     }
 }
@@ -567,9 +652,12 @@ mod tests {
         let state = open(&dir);
         assert_eq!(state.project_at(Path::new("/p/app")).unwrap(), Some(app.clone()));
         assert_eq!(state.project(ProjectId(99)).unwrap(), None);
-        let session = "INSERT INTO sessions (key, project, runtime, placement, created_at, updated_at, folder) \
-                       VALUES (1, '/p/app', 'host', '{}', 1, 1, ?1)";
-        state.conn().execute(session, [clone.0 as i64]).unwrap();
+        let session = "INSERT INTO sessions (project, folder, runtime, state, started_by, gates, reviewer, created_at, updated_at) \
+                       VALUES (?1, ?2, 'host', 'stopped', 'user', '{}', '{}', 1, 1)";
+        state
+            .conn()
+            .execute(session, [app.id.0 as i64, clone.0 as i64])
+            .unwrap();
         // A path is a fact about a folder: it can change, and the folder, its project, and its sessions stay who they are.
         for (from, to) in [("/p/app", "/new/app"), ("/p/app.workers/fix", "/new/app.workers/fix")] {
             state

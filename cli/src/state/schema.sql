@@ -72,31 +72,56 @@ CREATE TABLE trust (
     decided_at TEXT NOT NULL
 );
 
--- Piton sessions (`sessions.rs`).
+-- Piton sessions (`sessions.rs`). Their numbers are never reused: apps keep unsent messages by them.
 CREATE TABLE sessions (
-    key INTEGER PRIMARY KEY,
-    project TEXT NOT NULL,
-    runtime TEXT NOT NULL,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project INTEGER REFERENCES projects (id),                -- NULL: the Assistant's
+    folder INTEGER NOT NULL REFERENCES project_folders (id), -- where it runs or, archived, ran, and through it the machine; planned while it waits for a new worker
+    chat INTEGER REFERENCES chats (id),                      -- the chat it runs; NULL: the user's own
+    conversation INTEGER REFERENCES conversations (id),      -- the one it's on, also when that's another session's; NULL until pi named a file
+    item TEXT,                                               -- the tracker item it was created for: JSON `relations::TrackerItem`, until items are rows
     title TEXT,
-    item TEXT,
-    placement TEXT NOT NULL,                                 -- where it runs and its state, one JSON sum type
+    runtime TEXT NOT NULL CHECK (runtime IN ('sandbox', 'host')),
+    state TEXT NOT NULL CHECK (state IN ('creating', 'live', 'failed', 'stopped')),
+    state_detail TEXT NOT NULL DEFAULT '{}',                 -- the state's own facts, JSON: the run, the step, the error, whether it's archived
+    started_by TEXT NOT NULL CHECK (started_by IN ('user', 'chat', 'session')),
+    started_by_chat INTEGER,                                 -- a number only: the sessions a deleted chat or session started keep it
+    started_by_session INTEGER,
+    model TEXT,                                              -- JSON `pi::models::SessionModel`, as its pi last reported it; NULL until it did
+    gates TEXT NOT NULL,                                     -- JSON `session::gates::Gates`
+    reviewer TEXT NOT NULL,                                  -- JSON `pi::models::Reviewer`
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     message_at INTEGER,                                      -- its newest message's time, as its pi reported it
-    reviewer TEXT NOT NULL DEFAULT '{"kind":"follow"}',
-    owner TEXT NOT NULL DEFAULT '{"kind":"standalone"}',     -- who it's for: JSON `Owner`, standalone or a chat's
-    gates TEXT NOT NULL DEFAULT '{"plan":false,"submit":true,"ship":true}', -- JSON `session::gates::Gates`
-    started_by TEXT NOT NULL DEFAULT '{"kind":"user"}',      -- JSON `session::StartedBy`
-    model TEXT,                                              -- JSON `pi::models::SessionModel`, as its pi last reported it; NULL until it did
-    folder INTEGER REFERENCES project_folders (id)           -- where it runs or, archived, ran; NULL while it waits for a new worker
-);
+    UNIQUE (id, project),
+    FOREIGN KEY (folder, project) REFERENCES project_folders (id, project),
+    CHECK ((started_by = 'chat') = (started_by_chat IS NOT NULL)),
+    CHECK ((started_by = 'session') = (started_by_session IS NOT NULL))
+) STRICT;
+CREATE INDEX sessions_folder ON sessions (folder);
+CREATE TRIGGER session_with_no_project BEFORE INSERT ON sessions
+WHEN NEW.project IS NULL AND (SELECT project FROM project_folders WHERE id = NEW.folder) IS NOT NULL
+BEGIN SELECT RAISE (ABORT, 'a session with no project in a project''s folder'); END;
+
+-- The pi files sessions work on or left (`conversations.rs`), each once: it's the session's that has or last had it.
+CREATE TABLE conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session INTEGER NOT NULL REFERENCES sessions (id),
+    position INTEGER NOT NULL,                               -- in the session
+    machine INTEGER NOT NULL REFERENCES machines (id),       -- where pi writes it
+    path TEXT NOT NULL,                                      -- there
+    started_at INTEGER NOT NULL,                             -- when Piton first had it
+    ended_at INTEGER,                                        -- when the session left it for another
+    UNIQUE (machine, path)
+) STRICT;
+CREATE INDEX conversations_session ON conversations (session);
 
 -- A prompt box's unsent text and what it's for; at most one per session.
 CREATE TABLE drafts (
     key TEXT PRIMARY KEY,
     text TEXT NOT NULL,                                      -- its parts: JSON `session::message_text::MessageText`
     target TEXT NOT NULL,                                    -- a JSON sum type
-    session INTEGER UNIQUE REFERENCES sessions (key),
+    session INTEGER UNIQUE REFERENCES sessions (id),
     updated_at INTEGER NOT NULL,
     images TEXT NOT NULL DEFAULT '[]'                        -- their listing (JSON, in order); the files are in the state folder's `attachments/`
 );
