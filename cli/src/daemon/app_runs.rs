@@ -10,7 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{Daemon, places::kept_checkout};
+use super::Daemon;
 use crate::{
     agent::{PiShell, Runtime, Why, host_env},
     app_runs::{self, AppRun, Driven, Job, Logs, Opens, Phase, Place, Refused, ShownAppRun, Spec},
