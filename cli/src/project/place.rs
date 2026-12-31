@@ -51,7 +51,8 @@ impl From<ProjectError> for PlaceRefusal {
 }
 
 /// One entry of a repository's `HEAD` log, hashed: who, when, and from which commit to which. It goes with the repository
-/// wherever it's moved, and no other repository has it but a copy of this one.
+/// wherever it's moved. Another has it only when it's a copy of this one, or a worktree of it made from the same commit in
+/// the same second and not used since.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mark(pub String);
 

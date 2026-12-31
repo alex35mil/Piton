@@ -3938,8 +3938,8 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 - **A project the user moved, leaving a link** in its place or above it, keeps its sessions and chats: they're followed when
   it's the same repository. Each launch keeps the newest entry of the source's `HEAD` log, hashed (`project_folders.mark`),
   and only a repository whose log has that entry is the same one, so not another clone of it. Trust is still a path's, so
-  the new place is asked about. Without a mark (never launched there, or no commit yet), or with the log expired, it's
-  refused. What's new there is the new place's: a session started from an old draft or chat, and the project itself once it's
+  the new place is asked about. Without a mark (never launched there, no commit yet, or a repository that keeps no `logs/HEAD` file:
+  reftable storage, or `core.logAllRefUpdates` off), or with the log expired, it's refused. What's new there is the new place's: a session started from an old draft or chat, and the project itself once it's
   opened there, which makes it a new one. A session whose worker couldn't be made yet is retried only when the folder of workers moved along.
 - **The apps** send back paths Piton gave them: one a project has is a kept path, any other comes from outside.
 - **Every launch** goes by the session's own record: resuming, retrying, starting again with the daemon, a chat's
