@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    project::shipped::{Comparison, ShippedContent},
+    project::shipped::{Compared, ReadyContent, ShippedContent, StillReady},
     relations::Lifecycle,
     session::{SessionStatus, context::PullState},
 };
@@ -24,17 +24,6 @@ pub enum Stage {
     Shipped,
     /// Given up: later runs change nothing.
     Canceled,
-}
-
-/// What the branch would ship when the work was reported as ready, to tell a later change from a question.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ReadyContent {
-    Recorded {
-        shipped: ShippedContent,
-    },
-    /// Not known: a checkout that couldn't be read, or one with the work's branch not checked out. Read when the session next launches or its next run settles.
-    Unread,
 }
 
 /// What moves a stage.
@@ -69,6 +58,10 @@ pub struct Finished;
 impl Stage {
     /// The stage after `event`.
     pub fn next(self, event: StageEvent) -> Result<Stage, Finished> {
+        let compared = |content: ReadyContent, when, shipped| match content.compared(when, shipped) {
+            StillReady::Yes(content) => Stage::Ready { content },
+            StillReady::Changed => Stage::Implementing,
+        };
         match (self, event) {
             (_, StageEvent::Planning) => Ok(Stage::Planning),
             (_, StageEvent::Implementing) => Ok(Stage::Implementing),
@@ -78,42 +71,15 @@ impl Stage {
                 Ok(Stage::Ready { content })
             }
             (Stage::Shipped | Stage::Canceled, StageEvent::Reported { .. }) => Err(Finished),
+            (Stage::Ready { content }, StageEvent::Launched { shipped }) => {
+                Ok(compared(content, Compared::Launched, shipped))
+            }
+            (Stage::Ready { content }, StageEvent::Settled { shipped }) => {
+                Ok(compared(content, Compared::Settled, shipped))
+            }
             (
-                Stage::Ready {
-                    content: ReadyContent::Unread,
-                },
-                StageEvent::Launched { shipped } | StageEvent::Settled { shipped },
-            ) => Ok(Stage::Ready {
-                content: ReadyContent::Recorded { shipped },
-            }),
-            (
-                Stage::Ready {
-                    content: ReadyContent::Recorded { shipped: recorded },
-                },
-                StageEvent::Settled { shipped },
-            ) => Ok(match recorded.compared_to(&shipped) {
-                // Taken as it is now: a clean merge of the target moved the merge base.
-                Comparison::Same => Stage::Ready {
-                    content: ReadyContent::Recorded { shipped },
-                },
-                Comparison::Changed => Stage::Implementing,
-                Comparison::OtherBranch => Stage::Ready {
-                    content: ReadyContent::Recorded { shipped: recorded },
-                },
-            }),
-            (
-                stage @ (Stage::Planning
-                | Stage::Implementing
-                | Stage::Shipped
-                | Stage::Canceled
-                | Stage::Ready {
-                    content: ReadyContent::Recorded { .. },
-                }),
-                StageEvent::Launched { .. },
-            )
-            | (
                 stage @ (Stage::Planning | Stage::Implementing | Stage::Shipped | Stage::Canceled),
-                StageEvent::Settled { .. },
+                StageEvent::Launched { .. } | StageEvent::Settled { .. },
             ) => Ok(stage),
         }
     }

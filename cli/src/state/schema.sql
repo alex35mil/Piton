@@ -127,14 +127,119 @@ CREATE TABLE item_labels (
 CREATE TRIGGER item_labels_fixed BEFORE UPDATE ON item_labels
 BEGIN SELECT RAISE (ABORT, 'a label is added or removed, never changed into another'); END;
 
--- Every state an item had, only ever added to.
+-- Lines of work on an item (`attempts.rs`, `work::Attempt`). A live one is planning, implementing, or ready.
+CREATE TABLE attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item INTEGER NOT NULL,
+    project INTEGER NOT NULL,
+    number INTEGER NOT NULL,                                 -- in the item, from 1
+    stage TEXT NOT NULL CHECK (stage IN ('planning', 'implementing', 'ready', 'kept', 'dropped')),
+    branch TEXT,                                             -- its own, or its subtasks' umbrella branch
+    start TEXT,                                              -- the branch its own one starts from
+    target TEXT,                                             -- the branch it ships into
+    subtasks_into TEXT CHECK (subtasks_into IN ('target', 'branch')), -- where its subtasks ship: its target, or its umbrella branch; NULL: not for subtasks
+    in_parts INTEGER NOT NULL DEFAULT 0 CHECK (in_parts IN (0, 1)), -- several deliveries one after another; only the user says it's done
+    ready_content TEXT,                                      -- what the branch held when it was reported ready: JSON `project::shipped::ReadyContent`
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    UNIQUE (item, number),
+    UNIQUE (id, item),
+    UNIQUE (id, project),
+    FOREIGN KEY (item, project) REFERENCES items (id, project),
+    CHECK ((stage IN ('kept', 'dropped')) = (ended_at IS NOT NULL)),
+    CHECK ((stage = 'ready') = (ready_content IS NOT NULL)),
+    -- Its own branch has a start and a target; an umbrella branch may not be made yet, and starts from the target.
+    CHECK (CASE
+        WHEN subtasks_into IS NULL THEN (branch IS NULL) = (start IS NULL) AND (branch IS NULL) = (target IS NULL)
+        WHEN subtasks_into = 'target' THEN branch IS NULL AND start IS NULL AND target IS NOT NULL
+        ELSE start IS NULL AND target IS NOT NULL
+    END)
+) STRICT;
+CREATE UNIQUE INDEX one_kept ON attempts (item) WHERE stage = 'kept';
+CREATE UNIQUE INDEX one_live_branch ON attempts (project, branch) WHERE ended_at IS NULL AND branch IS NOT NULL;
+-- An item with subtasks is worked on in one attempt at a time, so its subtasks never belong to only one of several.
+CREATE TRIGGER attempts_one_with_subtasks BEFORE INSERT ON attempts
+WHEN EXISTS (SELECT 1 FROM attempts WHERE item = NEW.item AND ended_at IS NULL) AND EXISTS (SELECT 1 FROM items WHERE parent = NEW.item)
+BEGIN SELECT RAISE (ABORT, 'several attempts at an item with subtasks'); END;
+CREATE TRIGGER attempts_one_with_subtasks_reopened BEFORE UPDATE ON attempts
+WHEN NEW.ended_at IS NULL AND EXISTS (SELECT 1 FROM attempts WHERE item = NEW.item AND ended_at IS NULL AND id <> NEW.id) AND EXISTS (SELECT 1 FROM items WHERE parent = NEW.item)
+BEGIN SELECT RAISE (ABORT, 'several attempts at an item with subtasks'); END;
+CREATE TRIGGER subtasks_one_attempt_added BEFORE INSERT ON items
+WHEN (SELECT count(*) FROM attempts WHERE item = NEW.parent AND ended_at IS NULL) > 1
+BEGIN SELECT RAISE (ABORT, 'several attempts at an item with subtasks'); END;
+CREATE TRIGGER subtasks_one_attempt_moved BEFORE UPDATE OF parent ON items
+WHEN (SELECT count(*) FROM attempts WHERE item = NEW.parent AND ended_at IS NULL) > 1
+BEGIN SELECT RAISE (ABORT, 'several attempts at an item with subtasks'); END;
+
+-- What landed in a branch, and when (`work::Merge`).
+CREATE TABLE merges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project INTEGER NOT NULL REFERENCES projects (id),
+    target TEXT NOT NULL,
+    commit_id TEXT,                                          -- NULL only for merges from before Piton kept it
+    how TEXT NOT NULL CHECK (how IN ('pull_request', 'local', 'direct', 'outside')), -- direct: commits made on the target; outside: merged elsewhere, found there
+    at INTEGER NOT NULL,
+    UNIQUE (id, project)
+) STRICT;
+
+-- One branch on its way into another: an attempt's whole work, or one part of it (`work::Delivery`).
+CREATE TABLE deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    attempt INTEGER NOT NULL,
+    project INTEGER NOT NULL,
+    position INTEGER NOT NULL,                               -- in the attempt, from 1
+    title TEXT,                                              -- a part's; NULL for one dropped before the attempt shipped in parts
+    branch TEXT NOT NULL,
+    target TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'submitted', 'merged', 'dropped')),
+    submitted_at INTEGER,                                    -- when it was first submitted, whatever became of it since
+    merge INTEGER,
+    dropped_because TEXT CHECK (dropped_because IN ('given_up', 'replaced', 'attempt_dropped', 'landed_unseen')), -- landed_unseen: the user says it's done, and no merge was found; a merged one keeps it when it was dropped by itself before
+    UNIQUE (attempt, position),
+    UNIQUE (id, attempt),
+    UNIQUE (id, project),
+    FOREIGN KEY (attempt, project) REFERENCES attempts (id, project),
+    FOREIGN KEY (merge, project) REFERENCES merges (id, project),
+    CHECK (state <> 'submitted' OR submitted_at IS NOT NULL),
+    CHECK ((state = 'merged') = (merge IS NOT NULL)),
+    CHECK (state <> 'dropped' OR dropped_because IS NOT NULL),
+    CHECK (dropped_because IS NULL OR state = 'dropped' OR (state = 'merged' AND dropped_because IN ('given_up', 'replaced')))
+) STRICT;
+-- Dropping an attempt stops whatever of it could still ship.
+CREATE TRIGGER dropped_attempt_ships_nothing AFTER UPDATE OF stage ON attempts WHEN NEW.stage = 'dropped'
+BEGIN
+    UPDATE deliveries SET state = 'dropped', dropped_because = 'attempt_dropped' WHERE attempt = NEW.id AND state IN ('open', 'submitted');
+END;
+
+-- The forge's copy of a delivery, as last read (`work::PullRequest`).
+CREATE TABLE pull_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project INTEGER NOT NULL REFERENCES projects (id),
+    repository TEXT NOT NULL,                                -- github:github.com/owner/name: `work::ForgeRepository`
+    number INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    delivery INTEGER NOT NULL,
+    state TEXT CHECK (state IN ('draft', 'open', 'merged', 'closed')), -- NULL until it's read
+    checks TEXT CHECK (checks IN ('passing', 'failing', 'pending')), -- NULL: none, or not read yet
+    read_at INTEGER,
+    UNIQUE (repository, number),
+    FOREIGN KEY (delivery, project) REFERENCES deliveries (id, project),
+    CHECK ((state IS NULL) = (read_at IS NULL)),
+    CHECK (checks IS NULL OR read_at IS NOT NULL)
+) STRICT;
+CREATE INDEX pull_requests_delivery ON pull_requests (delivery);
+
+-- Every state an item had, and every stage its attempts had, only ever added to.
 CREATE TABLE stage_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     item INTEGER NOT NULL REFERENCES items (id),
+    attempt INTEGER,                                         -- whose stage changed; NULL: the item's state did
     was TEXT,                                                -- NULL: it was created
     became TEXT NOT NULL,
     by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'tracker', 'piton')),
-    at INTEGER NOT NULL
+    at INTEGER NOT NULL,
+    FOREIGN KEY (attempt, item) REFERENCES attempts (id, item)
 ) STRICT;
 CREATE INDEX stage_changes_item ON stage_changes (item, at);
 
@@ -153,7 +258,7 @@ CREATE TABLE sessions (
     folder INTEGER NOT NULL REFERENCES project_folders (id), -- where it runs or, archived, ran, and through it the machine; planned while it waits for a new worker
     chat INTEGER REFERENCES chats (id),                      -- the chat it runs; NULL: the user's own
     conversation INTEGER REFERENCES conversations (id),      -- the one it's on, also when that's another session's; NULL until pi named a file
-    item TEXT,                                               -- the tracker item it was created for: JSON `relations::TrackerItem`, until items are rows
+    item TEXT,                                               -- the tracker item it was created for: JSON `relations::TrackerItem`, until sessions start from items
     title TEXT,
     runtime TEXT NOT NULL CHECK (runtime IN ('sandbox', 'host')),
     state TEXT NOT NULL CHECK (state IN ('creating', 'live', 'failed', 'stopped')),
@@ -227,7 +332,7 @@ CREATE TABLE workflow_entities (
 CREATE INDEX workflow_entities_parent ON workflow_entities (parent);
 
 -- Workflow entities' pull requests, with their last-known state and checks.
-CREATE TABLE pull_requests (
+CREATE TABLE workflow_entity_pull_requests (
     repository TEXT NOT NULL,
     number INTEGER NOT NULL,
     workflow_entity INTEGER NOT NULL,
@@ -242,7 +347,7 @@ CREATE TABLE pull_requests (
     PRIMARY KEY (repository, number),
     CHECK ((part IS NULL) = (part_title IS NULL))
 );
-CREATE INDEX pull_requests_workflow_entity ON pull_requests (workflow_entity);
+CREATE INDEX workflow_entity_pull_requests_entity ON workflow_entity_pull_requests (workflow_entity);
 
 -- The log of kept state changes.
 CREATE TABLE state_changes (

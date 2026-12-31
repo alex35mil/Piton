@@ -1,4 +1,4 @@
-//! Work relations in the state database (`crate::relations`): `tracker_items`, `workflow_entities`, `pull_requests`,
+//! Work relations in the state database (`crate::relations`): `tracker_items`, `workflow_entities`, `workflow_entity_pull_requests`,
 //! `state_changes`, `session_tracker_items`, and `session_workflow_entities`. Each operation runs in one transaction and answers with what's stored; rows decode into the
 //! relations' types here, and a value this binary doesn't know is a typed encoding error.
 //!
@@ -240,7 +240,7 @@ impl Tx<'_> {
         let last: Option<i64> = self
             .tx
             .query_row(
-                "SELECT MAX(part) FROM pull_requests WHERE workflow_entity = ?1",
+                "SELECT MAX(part) FROM workflow_entity_pull_requests WHERE workflow_entity = ?1",
                 params![row.id],
                 |r| r.get(0),
             )
@@ -331,7 +331,7 @@ impl Tx<'_> {
         let row: Option<(i64, Option<String>)> = self
             .tx
             .query_row(
-                &format!("SELECT workflow_entity, {column} FROM pull_requests WHERE repository = ?1 AND number = ?2"),
+                &format!("SELECT workflow_entity, {column} FROM workflow_entity_pull_requests WHERE repository = ?1 AND number = ?2"),
                 params![repository.as_str(), number as i64],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -348,7 +348,9 @@ impl Tx<'_> {
         let write = |value: &Kept<T>| -> Result<()> {
             self.tx
                 .execute(
-                    &format!("UPDATE pull_requests SET {column} = ?3 WHERE repository = ?1 AND number = ?2"),
+                    &format!(
+                        "UPDATE workflow_entity_pull_requests SET {column} = ?3 WHERE repository = ?1 AND number = ?2"
+                    ),
                     params![repository.as_str(), number as i64, self.json(value)?],
                 )
                 .map_err(|e| self.sql(e))?;
@@ -813,7 +815,7 @@ impl Tx<'_> {
         let mut statement = self
             .tx
             .prepare(
-                "SELECT repository, number, url, head, target, part, part_title, state, checks FROM pull_requests \
+                "SELECT repository, number, url, head, target, part, part_title, state, checks FROM workflow_entity_pull_requests \
                  WHERE workflow_entity = ?1 ORDER BY recorded_at, rowid",
             )
             .map_err(|e| self.sql(e))?;
@@ -1172,7 +1174,7 @@ impl State {
         let removed = tx
             .tx
             .execute(
-                "DELETE FROM pull_requests WHERE repository = ?1 AND number = ?2 AND workflow_entity = ?3",
+                "DELETE FROM workflow_entity_pull_requests WHERE repository = ?1 AND number = ?2 AND workflow_entity = ?3",
                 params![repository.as_str(), number as i64, row.id],
             )
             .map_err(|e| tx.sql(e))?;
@@ -1319,7 +1321,7 @@ impl State {
         let owner: Option<i64> = tx
             .tx
             .query_row(
-                "SELECT workflow_entity FROM pull_requests WHERE repository = ?1 AND number = ?2",
+                "SELECT workflow_entity FROM workflow_entity_pull_requests WHERE repository = ?1 AND number = ?2",
                 params![pull.repository.as_str(), pull.number as i64],
                 |r| r.get(0),
             )
@@ -1330,7 +1332,7 @@ impl State {
                 let existing: Option<i64> = tx
                     .tx
                     .query_row(
-                        "SELECT part FROM pull_requests WHERE repository = ?1 AND number = ?2",
+                        "SELECT part FROM workflow_entity_pull_requests WHERE repository = ?1 AND number = ?2",
                         params![pull.repository.as_str(), pull.number as i64],
                         |r| r.get(0),
                     )
@@ -1339,7 +1341,7 @@ impl State {
                     let order = tx.next_part(&row)?;
                     tx.tx
                         .execute(
-                            "UPDATE pull_requests SET part = ?3, part_title = ?4 WHERE repository = ?1 AND number = ?2",
+                            "UPDATE workflow_entity_pull_requests SET part = ?3, part_title = ?4 WHERE repository = ?1 AND number = ?2",
                             params![pull.repository.as_str(), pull.number as i64, order, title],
                         )
                         .map_err(|e| tx.sql(e))?;
@@ -1359,7 +1361,7 @@ impl State {
                 };
                 tx.tx
                     .execute(
-                        "INSERT INTO pull_requests (repository, number, workflow_entity, url, head, target, part, part_title, recorded_at) \
+                        "INSERT INTO workflow_entity_pull_requests (repository, number, workflow_entity, url, head, target, part, part_title, recorded_at) \
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         params![
                             pull.repository.as_str(),
@@ -1558,7 +1560,7 @@ impl State {
             let owner: Option<i64> = tx
                 .tx
                 .query_row(
-                    "SELECT workflow_entity FROM pull_requests WHERE repository = ?1 AND number = ?2",
+                    "SELECT workflow_entity FROM workflow_entity_pull_requests WHERE repository = ?1 AND number = ?2",
                     params![part.repository.as_str(), part.number as i64],
                     |r| r.get(0),
                 )
@@ -1575,14 +1577,14 @@ impl State {
                     let last: Option<i64> = tx
                         .tx
                         .query_row(
-                            "SELECT MAX(part) FROM pull_requests WHERE workflow_entity = ?1",
+                            "SELECT MAX(part) FROM workflow_entity_pull_requests WHERE workflow_entity = ?1",
                             params![row.id],
                             |r| r.get(0),
                         )
                         .map_err(|e| tx.sql(e))?;
                     tx.tx
                         .execute(
-                            "INSERT INTO pull_requests (repository, number, workflow_entity, url, head, target, part, part_title, \
+                            "INSERT INTO workflow_entity_pull_requests (repository, number, workflow_entity, url, head, target, part, part_title, \
                              recorded_at, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                             params![
                                 part.repository.as_str(),
@@ -3254,7 +3256,7 @@ pub(super) mod tests {
             .move_session_stage(
                 2,
                 StageEvent::Reported {
-                    content: crate::relations::stage::ReadyContent::Unread,
+                    content: crate::project::shipped::ReadyContent::Unread,
                 },
             )
             .unwrap();
@@ -3343,7 +3345,7 @@ pub(super) mod tests {
         state.move_stage(source, directory, StageEvent::Implementing).unwrap();
         assert!(moved(&state).is_empty(), "still In Progress");
         let ready = StageEvent::Reported {
-            content: crate::relations::stage::ReadyContent::Unread,
+            content: crate::project::shipped::ReadyContent::Unread,
         };
         state.move_stage(source, directory, ready.clone()).unwrap();
         state
@@ -3404,7 +3406,7 @@ pub(super) mod tests {
             let number = n as u64 + 70;
             state.start_workflow_entity(source, &facts, session, 1).unwrap();
             let ready = StageEvent::Reported {
-                content: crate::relations::stage::ReadyContent::Unread,
+                content: crate::project::shipped::ReadyContent::Unread,
             };
             state.move_stage(source, &facts.directory, ready.clone()).unwrap();
             state
