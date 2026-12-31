@@ -29,7 +29,7 @@ impl SessionTask {
         match self.calls.owner(&user.0) {
             commands::TagOwner::Call(id) => Connecting::Command(self.calls.command_of(&id).map(str::to_string)),
             commands::TagOwner::PiRun => Connecting::PiRun,
-            commands::TagOwner::AppRun => Connecting::AppRun,
+            commands::TagOwner::ProjectApp => Connecting::ProjectApp,
             commands::TagOwner::Browser => Connecting::Page,
             commands::TagOwner::GoneCall | commands::TagOwner::Typed => Connecting::Command(None),
             commands::TagOwner::Session | commands::TagOwner::Other => Connecting::Pi,
@@ -112,7 +112,7 @@ impl SessionTask {
         let mut other = None;
         for user in &refused.users {
             match self.calls.owner(&user.0) {
-                commands::TagOwner::AppRun => self.note_app_run(&user.0, &refused.reason),
+                commands::TagOwner::ProjectApp => self.note_project_app(&user.0, &refused.reason),
                 commands::TagOwner::Call(id) if self.calls.tell(&id, &refused.reason) => {}
                 // The user sees their own command fail, and the agent the page's failed request.
                 commands::TagOwner::Typed | commands::TagOwner::Browser | commands::TagOwner::Other => {}
@@ -150,8 +150,8 @@ impl SessionTask {
                     },
                 );
             }
-            commands::TagOwner::AppRun => {
-                self.note_app_run(
+            commands::TagOwner::ProjectApp => {
+                self.note_project_app(
                     &refused.user.0,
                     &format!("the sandbox blocked a connection to {}", refused.to),
                 );
@@ -213,8 +213,8 @@ impl SessionTask {
                 return;
             }
             // The agent reads it in the run's output, where it explains why the app failed.
-            commands::TagOwner::AppRun => {
-                self.note_app_run(
+            commands::TagOwner::ProjectApp => {
+                self.note_project_app(
                     &refusal.tag,
                     &format!("the sandbox blocked {}: {summary}", refusal.process),
                 );

@@ -916,7 +916,7 @@
               "extends": true
             },
             {
-              "name": "app_runs",
+              "name": "apps",
               "description": "The project's apps the session runs",
               "extends": false
             },

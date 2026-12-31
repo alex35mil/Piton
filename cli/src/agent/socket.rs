@@ -319,10 +319,10 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 .unwrap_or_else(|e| super::previews::PreviewShowResponse::PreviewRefused { message: e.to_string() });
             send(&mut write, &answer).await;
         }
-        Authorized::AppRun { session, op } => {
-            // Closing the connection withdraws a question; a run that began goes on (`app_runs.rs`).
+        Authorized::ProjectApp { session, op } => {
+            // Closing the connection withdraws a question; a run that began goes on (`project_apps.rs`).
             tokio::select! {
-                response = super::app_runs::serve(daemon.clone(), session, op) => {
+                response = super::project_apps::serve(daemon.clone(), session, op) => {
                     send(&mut write, &response).await;
                 }
                 _ = closed(&mut lines) => {}

@@ -7,7 +7,6 @@
 //! - [`awake`], [`watch`]: keep-awake, and reloading on file changes.
 
 mod agent_conversations;
-mod app_runs;
 mod awake;
 mod blockers;
 mod browser;
@@ -18,6 +17,7 @@ mod control;
 mod conversation;
 mod credentials;
 mod defaults;
+mod project_apps;
 pub(crate) use defaults::SessionDefaults;
 mod drafts;
 mod failed_starts;
@@ -66,27 +66,7 @@ use tokio::{
     sync::Notify,
 };
 
-#[cfg(test)]
 pub use self::{
-    app_runs::Holder,
-    conversation::Match,
-    credentials::{
-        Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
-        Listing as CredentialListing, Outcome as CredentialOutcome, Reply as CredentialReply,
-    },
-    projects::{
-        OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
-        Projects, TrackerState, WorkflowsState,
-    },
-    restart::Restarted,
-    search::{FoundSession, ResultPlace, SearchResult, SearchResults},
-    worker_deletions::{
-        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
-        SeenContents, SeenWorker, SessionFate, SessionNow,
-    },
-};
-pub use self::{
-    app_runs::{AppRunAction, AppRunPlan, AppRunRefusal, AppRunStart, Asks},
     browser::Getting,
     chats::{ChatEntry, ChatRequestError, ChatState},
     conversation::Conversation,
@@ -96,6 +76,7 @@ pub use self::{
     merge_queue::MergeTurn,
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
+    project_apps::{Asks, ProjectAppAction, ProjectAppPlan, ProjectAppRefusal, ProjectAppStart},
     projects::PROJECT_HISTORY_PAGE,
     protocol::{
         AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,
@@ -107,6 +88,25 @@ pub use self::{
     source_updates::{SourceUpdateError, SourceUpdated},
     worker_deletions::{
         Accepted as DeletionAccepted, AskedFolder, DeleteConsent, DeleteSeen, Deleted, NotCleared, folder_at,
+    },
+};
+#[cfg(test)]
+pub use self::{
+    conversation::Match,
+    credentials::{
+        Affected as CredentialSession, Failed as CredentialFailed, InUse as CredentialInUse,
+        Listing as CredentialListing, Outcome as CredentialOutcome, Reply as CredentialReply,
+    },
+    project_apps::Holder,
+    projects::{
+        OpenedProject, ProjectEntry, ProjectHistory, ProjectHistoryEntry, ProjectOpen, ProjectState, ProjectWorker,
+        Projects, TrackerState, WorkflowsState,
+    },
+    restart::Restarted,
+    search::{FoundSession, ResultPlace, SearchResult, SearchResults},
+    worker_deletions::{
+        DeleteCheck, DeleteCheckChat, DeleteCheckChild, DeleteCheckReply, DeleteCheckSession, DeleteCheckWorker,
+        SeenContents, SeenWorker, SessionFate, SessionNow,
     },
 };
 use crate::{
@@ -198,8 +198,8 @@ pub struct Daemon {
     relay: reqwest::Client,
     /// What every session's pi and commands started (`processes`).
     processes: Arc<crate::processes::Registry>,
-    /// The projects' apps the sessions run (`app_runs`).
-    app_runs: crate::app_runs::AppRuns,
+    /// The projects' apps the sessions run (`project_apps`).
+    project_apps: crate::project_apps::ProjectApps,
     /// The browser web pages open in (`browser`).
     browser: browser::Browser,
     /// Searching every session (`search`): the files there are, and the thread that indexes them.
@@ -373,7 +373,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         notifier: Mutex::new(notifications::Notifier::default()),
         relay: crate::notifications::relay::client(),
         processes: Arc::default(),
-        app_runs: crate::app_runs::AppRuns::default(),
+        project_apps: crate::project_apps::ProjectApps::default(),
         browser: browser::Browser::new(versions, crate::browser::release::Source::default()),
         search: search::Search::default(),
         earlier_messages: chats::EarlierMessages::default(),
@@ -382,7 +382,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     daemon.load_deletions()?;
     let interrupted = daemon.load_sessions()?;
     daemon.sweep_previews();
-    daemon.end_left_app_runs().await;
+    daemon.end_left_project_apps().await;
     daemon.resume_restored();
     daemon.archive_missed();
     daemon.messages_at_start();
@@ -867,7 +867,7 @@ impl Daemon {
                     let daemon = daemon.clone();
                     Box::pin(async move {
                         if let Some(daemon) = daemon.upgrade() {
-                            daemon.end_app_runs(key).await;
+                            daemon.end_project_apps(key).await;
                         }
                     })
                 })
@@ -1430,8 +1430,11 @@ impl Daemon {
             let forgotten = match inputs.about {
                 crate::config::TrustSubject::Folder => state.reset_trust(TrustKey::Folder(source)).map_err(failed)?,
                 crate::config::TrustSubject::Repository => {
-                    if state.forget_app_run_host(source).map_err(failed)? {
-                        crate::log!("app runs: {} is allowed nothing on the host any more", source.display());
+                    if state.forget_project_app_host(source).map_err(failed)? {
+                        crate::log!(
+                            "project apps: {} is allowed nothing on the host any more",
+                            source.display()
+                        );
                     }
                     state.reset_trust(TrustKey::Repository(source)).map_err(failed)?
                 }

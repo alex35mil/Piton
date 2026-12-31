@@ -18,7 +18,7 @@
 //! - [`flags`]: the sessions the user flagged.
 //! - [`previews`]: what sessions' agents showed the user.
 //! - [`preview_comments`]: the user's comments on it.
-//! - [`app_runs`]: the app runs that run, and the ones the user always allows on the host.
+//! - [`project_apps`]: the project apps that run, and the ones the user always allows on the host.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
@@ -28,9 +28,8 @@
 //! `workflow_entity_blockers`, and `workers` (`crate::relations`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `app_runs` and
-//! `app_run_host_answers` (`crate::app_runs`), and `merge_queues` (`crate::merge_queue`).
+//! `app_run_host_answers` (`crate::project_apps`), and `merge_queues` (`crate::merge_queue`).
 
-mod app_runs;
 mod blockers;
 mod chats;
 mod db;
@@ -42,6 +41,7 @@ mod messages;
 mod preview_comments;
 mod previews;
 mod processes;
+mod project_apps;
 mod relations;
 mod sessions;
 mod transfer;
@@ -52,12 +52,12 @@ mod workers;
 use std::path::PathBuf;
 
 pub use self::{
-    app_runs::KeptAppRun,
     blockers::WaitedFor,
     chats::Hit,
     db::{Decision, FILE, State, TrustKey, TrustRecord},
     devices::NotifiedDevice,
     preview_comments::Added,
+    project_apps::KeptProjectApp,
     relations::StatusPublication,
     sessions::check_draft,
     transfer::{check, export, import, read_trust, read_workers},
