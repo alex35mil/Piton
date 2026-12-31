@@ -1802,7 +1802,7 @@ arrive out of request order.
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
 | `session.mcp_server {session, server, action}` | `{}` once pi took it; `action` is `reconnect`, `sign_in`, `turn_off`, or `turn_on` (for the session only). The `context` line says how it ended. Refused for a session that isn't live and a server it didn't report |
-| `session.app_run {session, name, action}` | `{}`; `action` is `open` (on the daemon's Mac, whichever device asks; refused while the run isn't ready), `reset` (replies as it begins; the `context` line says how it goes on), or `stop` (once nothing of it runs). See "App runs" |
+| `session.project_app {session, name, action}` | `{}`; `action` is `open` (on the daemon's Mac, whichever device asks; refused while the run isn't ready), `reset` (replies as it begins; the `context` line says how it goes on), or `stop` (once nothing of it runs). See "Project apps" |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
@@ -2452,7 +2452,7 @@ widget with nothing to show is left out.
     included, also says when it finished, from the change log (its latest PR's state change, else its Status's). A click on a pull
     request opens it. The default shows one row, `History  3 tasks / 4 PRs` (each item and pull request counted once; the core
     counts them). History shows kept values; listing earlier items doesn't extend the live read.
-- **App Runs** (`AppRunsWidget`): the session's app runs, each with its state, a shield when it's on the host, its address,
+- **Apps** (`ProjectAppsWidget`): the session's project apps, each with its state, a shield when it's on the host, its address,
   what last became of changed code when Piton reloads it (hot reloaded, opened again and why, or not built, with the
   errors), and what can be done to it now (Open only in an app on the daemon's own Mac). A failed one says at which step, why, and
   the last lines it printed. One form only.
@@ -2619,7 +2619,7 @@ its worker. In order, each while it applies:
   failed resume. A session's stop asks first; a chat's (`chat.stop`) doesn't, since its next message resumes it;
 - a stopped or failed session's Delete Session…. A chat has no rename or delete: the daemon names it, and it's always
   there;
-- under an "App Runs" title, what can be done to each of a watched session's runs, named (Open web, Reset web to Seed, Stop
+- under an "Apps" title, what can be done to each of a watched session's runs, named (Open web, Reset web to Seed, Stop
   web);
 - in a worker, under a "Worker ‹name›" title, New Session Here (the floating panel closes, which would cover the new
   prompt) and Delete Worker…, a chat's too.
@@ -2628,7 +2628,7 @@ The row's context menu is the system's (the session list, above), and so is iOS'
 bar; the Mac's "…" opens Piton's menu (`PitonMenuList`) with every entry in view (`MenuHeight.whole`: it scrolls only when
 the window has no room), has no tooltip, and closes it on a second click: a click anywhere outside a window's menu closes
 it, the top row included. **Session Actions** (⌘K, `app.show_session_actions`, also in the
-File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the app runs' and the worker's sections titled, for what the floating panel shows while it's
+File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the project apps' and the worker's sections titled, for what the floating panel shows while it's
 open, else the selected session or chat: ↩ closes it and runs the entry. Its rows are taken as it opens.
 
 A chat has the same heading on the Mac, with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
@@ -3166,6 +3166,9 @@ open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and 
 **App control** (the pi package's `app-control` extension). An agent opens an app, sees it, and acts in it, in any session and with no
 Piton window open. The Simulator runs in the session's sandbox, from pi's process; the browser is the daemon's (below).
 
+- **A screen, not an app, in the tools' names** (`view_screen`, `close_screen`): "app" in a tool's name is the project's
+  (`start_app`, `stop_app`, "Project apps"). `stop_app` ends what the user is trying; `close_screen` closes only what the
+  agent opened.
 - **One set of tools for every kind of app.** Seeing, pressing, typing, scrolling, dragging, and reading the output are the same for an
   iOS app and a web page; each kind only adds the tools that open it and what only it has. A kind of app is a `ControlledApp`. An
   action's targets are `target.rs`'s, in its result's details.
@@ -3962,8 +3965,8 @@ the user's devices that take notifications, each by its app's own id, with its p
 where something happened the user hasn't seen, with when), `session_flags` (migration 26: the sessions the user flagged, each
 with its kind's key and its note), `previews` and `preview_revisions` (migration 27: what sessions' agents showed the user, the
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (migration 28: the user's comments
-on them, their pictures beside the pages), and `app_runs` and `app_run_host_answers` (migration 29: the live app runs, and the
-ones the user always allows on the host; "App runs"). Rows
+on them, their pictures beside the pages), and `app_runs` and `app_run_host_answers` (migration 29: the live project apps, and the
+ones the user always allows on the host; "Project apps"). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
@@ -4261,7 +4264,7 @@ writable from the sandbox, which runs the real `ssh` with `ProxyCommand=piton ga
 
 Known limits: in `standard` and `yolo` the network is open, so anything readable can leave, and localhost TCP services are reachable; a trusted provider host is reachable by anything in pi's process; an app
 an agent starts in an iOS Simulator with `simctl` runs outside its sandbox, with the user's access to files (`standard` opens
-CoreSimulator's service; only the app tools contain what they open, "App control"); pi's own credentials are readable in pi's process
+CoreSimulator's service; only `open_ios_app` contains what it opens, "App control"); pi's own credentials are readable in pi's process
 (its read tool, its MCP servers; commands can't read `auth.json` or `mcp-auth.json`, step 4), and provider keys in its
 environment reach commands too, except keys behind the credential proxy ("Launching pi"); a web page that breaks out of
 Chromium in a sandboxed session gets what a command there has ("App control"); macOS only.
@@ -4426,7 +4429,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `process_stop` | pi | no | — |
 | `preview_show` | pi | no (the user opens it, or doesn't) | — |
 | `preview_pick` | pi | yes, and it approves nothing | — |
-| `app_run` | pi | a start on the host, unless always allowed, or in another session's place | once |
+| `project_app` | pi | a start on the host, unless always allowed, or in another session's place | once |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
 | `mcp_servers` | pi | no | — |
@@ -4907,8 +4910,8 @@ with no helper and no policy, and only a saved `runtime = "host"` entry or the u
   - **pi has a tree too**, so what it started itself ends with it: MCP servers, and in a host session the agent's
     commands, which pi runs. There each session its commands start has the memory limit; pi itself never does. pi
     stops a host session's timed-out command by its process group, so what leaves the group stays until the session ends.
-  - Limit: when the daemon itself is killed, what its commands had running stays (an app run's ends at the next start:
-    "App runs").
+  - Limit: when the daemon itself is killed, what its commands had running stays (a project app's ends at the next start:
+    "Project apps").
 - Limit: commands the daemon runs don't go through fnox's proxy. And pi reports a call running before its permission
   gate decides, so another command could ask the daemon to run a call that's still waiting for an `ask` answer; only a
   command the user granted runs widened that way, and any other rerun asks the user.
@@ -5052,13 +5055,13 @@ only a process's first refusal and folds repeats; refusals inside commands that 
 
 Every request and its outcome is logged in the daemon log, never a command's output.
 
-### App runs
+### Project apps
 
-A project's app, running from one checkout with a seed (#994; use in [daemon.md](daemon.md#app-runs)). The project's
-configuration describes it (`[app_runs.<name>]`, `config/model/tables/app_runs.rs`), an agent starts it by name, and the
-daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows nothing about how the app is shown.
+A project's app, running from one checkout with a seed (#994; use in [daemon.md](daemon.md#your-projects-apps)). The project's
+configuration describes it (`[apps.<name>]`, `config/model/tables/project_apps.rs`), an agent starts it by name, and the
+daemon owns it (`cli/src/project_apps/`, `daemon/project_apps.rs`). A project app knows nothing about how the app is shown.
 
-- **The agent names a run, never a command.** The definition is read from the source checkout's `.piton/`, a protected
+- **The agent names an app, never a command.** The definition is read from the source checkout's `.piton/`, a protected
   file, for a worker too. The agent gives a name and a seed file, whose real path must be in the checkout or the
   project's `.piton/.local/`. A definition grants nothing by itself, so it isn't part of the trust question.
 - **One task per run** (`driver.rs`) runs the definition's commands and is the only one that changes its state. The state
@@ -5078,7 +5081,7 @@ daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows not
 - **A Mac app Piton builds** (`Launch::Xcode`, #999): the run's one process is the reloader, `piton xcode-app`
   (`cli/src/xcode_app/`), where the run's commands run. So the daemon never builds, parses, or writes anything in an
   agent's checkout. Its spec is in its environment; it takes asks (`reload`, `open`) as lines of JSON on its input and says
-  `ready`, `building`, `updated`, `quit`, and `failed` the same way on its output (`app_runs/xcode.rs`). When its input
+  `ready`, `building`, `updated`, `quit`, and `failed` the same way on its output (`project_apps/xcode.rs`). When its input
   closes it quits the app and ends, so a killed daemon leaves no app; and the library in the app quits it when the reloader
   is gone.
   - *Build:* `xcodebuild` with every function replaceable, opaque types erased, and no hardened runtime, all on its command
@@ -5095,7 +5098,7 @@ daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows not
   - *Focus:* `open -g`, and in front only when the app was the front one as it was quit.
   - *Platform:* only `mac.rs` opens and quits a Mac app, and `build.rs` names the Mac as its destination; the plan, the
     patches, and the library are written for the Simulator too (#998).
-- **One holder at a time** (`AppRuns::claim`): a name once per checkout of a project, or once per Mac with `once_per =
+- **One holder at a time** (`ProjectApps::claim`): a name once per checkout of a project, or once per Mac with `once_per =
   "mac"`. A start that finds its place taken is refused with the holder; `replace` asks the user when the holder is another
   session's, and stops exactly the run they were told of.
 - **It ends with its session:** the session's task waits for its runs to end before it says the session ended
@@ -5105,16 +5108,16 @@ daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows not
   environment and sandbox resolved again, before any session resumes. A sandboxed run's `stop` never runs on the host: when
   its sandbox can't be resolved, it doesn't run.
 - **Its output** is the last 256 KB, in memory, for its own session's agent: every sandbox can read the daemon's `logs/`.
-- **Shown** in the session's `context` line (`app_runs`), so in the App Runs widget and, for the keyboard, in the session
-  menu. Open is the user's alone (`session.app_run`): the daemon opens the address, or the Mac app of a run on the host.
+- **Shown** in the session's `context` line (`project_apps`), so in the Apps widget and, for the keyboard, in the session
+  menu. Open is the user's alone (`session.project_app`): the daemon opens the address, or the Mac app of a run on the host.
   An app the agent built runs outside every sandbox once it's opened, so a sandboxed run's is never opened.
 
-The agent's side is `app_run` on `agent.sock` (`agent/app_runs.rs`) and the pi package's `app-runs` extension, whose tools
+The agent's side is `project_app` on `agent.sock` (`agent/project_apps.rs`) and the pi package's `project-apps` extension, whose tools
 are there only when the project describes a run.
 
 ### Launching on the host
 
-One set of rules for what an agent has the daemon launch outside every sandbox: app runs now, and deploying (below) once
+One set of rules for what an agent has the daemon launch outside every sandbox: project apps now, and deploying (below) once
 it's built.
 
 1. **The user allowed it,** for one project and exactly what they were shown. No repository, configuration file, or agent
