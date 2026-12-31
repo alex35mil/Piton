@@ -182,7 +182,7 @@ impl State {
     }
 
     /// The source at `path`, also one whose place something else took, and its project.
-    fn source_at(&self, path: &Path) -> Result<Option<(FolderId, ProjectId)>, StateError> {
+    pub(super) fn source_at(&self, path: &Path) -> Result<Option<(FolderId, ProjectId)>, StateError> {
         let found = self.conn().query_row(
             &format!(
                 "SELECT id, project FROM project_folders WHERE machine = {HOST} AND path = ?1 AND kind = 'source' \

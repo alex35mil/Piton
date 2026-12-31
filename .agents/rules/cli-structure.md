@@ -10,7 +10,8 @@ every new file.
 
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
-  requests, kept state), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
+  requests, kept state), `work` (the user's work as Piton keeps it: items, their numbers, states, comments, and order, and the
+  rules a project's configuration gives them, `ItemRules`; `state/items.rs` the tables and their only writer), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
   and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `merge_queue` (agents that ship into the same branch take turns: who's in line and

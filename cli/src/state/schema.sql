@@ -64,6 +64,80 @@ CREATE TRIGGER folder_kind_fixed BEFORE UPDATE OF kind, project, machine ON proj
 WHEN NEW.kind <> OLD.kind OR NEW.project IS NOT OLD.project OR NEW.machine <> OLD.machine
 BEGIN SELECT RAISE (ABORT, 'a folder keeps its kind, project, and machine'); END;
 
+-- The user's work (`items.rs`, `crate::work`): Tasks, Epics, and reviews of others' pull requests, with or without a
+-- tracker. A row is never removed, so no number is used again. References include the project, so work can't cross projects
+-- by mistake.
+CREATE TABLE items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project INTEGER NOT NULL REFERENCES projects (id),
+    number INTEGER NOT NULL,                                 -- P-12, permanent
+    kind TEXT NOT NULL CHECK (kind IN ('task', 'epic', 'review')),
+    work TEXT CHECK (work IN ('feature', 'bugfix', 'refactor', 'chore', 'research', 'audit')), -- what a Task is; NULL: not said yet
+    title TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',                           -- the request; a tracker's description
+    text_written_with TEXT,                                  -- the harness and model that wrote it, for its signature: JSON `work::WrittenWith`; NULL: the user's own words
+    state TEXT NOT NULL CHECK (state IN ('backlog', 'todo', 'in_progress', 'done', 'canceled')),
+    priority INTEGER CHECK (priority >= 1),                  -- its place in the configured Priorities; 1 is the most urgent
+    rank TEXT NOT NULL,                                      -- the order the user drags it into: `work::Rank`
+    parent INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    closed_at INTEGER,
+    UNIQUE (project, number),
+    UNIQUE (id, project),
+    FOREIGN KEY (parent, project) REFERENCES items (id, project),
+    CHECK (parent IS NULL OR parent <> id),
+    CHECK (kind = 'task' OR work IS NULL),
+    CHECK ((state IN ('done', 'canceled')) = (closed_at IS NOT NULL))
+) STRICT;
+CREATE INDEX items_board ON items (project, state, rank);
+CREATE INDEX items_parent ON items (parent);
+
+CREATE TABLE comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item INTEGER NOT NULL REFERENCES items (id),
+    author TEXT NOT NULL CHECK (author IN ('user', 'agent', 'person')),
+    person TEXT,                                             -- a person's name on the tracker
+    written_with TEXT,                                       -- an agent's harness and model: JSON `work::WrittenWith`
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    edited_at INTEGER,
+    UNIQUE (id, item),
+    CHECK ((author = 'person') = (person IS NOT NULL)),
+    CHECK ((author = 'agent') = (written_with IS NOT NULL))
+) STRICT;
+CREATE INDEX comments_item ON comments (item, created_at);
+
+-- Which group a label is in, and how many of it an item takes, is configured (`work::ItemRules`).
+CREATE TABLE labels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    UNIQUE (project, name),
+    UNIQUE (id, project)
+) STRICT;
+CREATE TABLE item_labels (
+    item INTEGER NOT NULL,
+    label INTEGER NOT NULL,
+    project INTEGER NOT NULL,
+    PRIMARY KEY (item, label),
+    FOREIGN KEY (item, project) REFERENCES items (id, project),
+    FOREIGN KEY (label, project) REFERENCES labels (id, project) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER item_labels_fixed BEFORE UPDATE ON item_labels
+BEGIN SELECT RAISE (ABORT, 'a label is added or removed, never changed into another'); END;
+
+-- Every state an item had, only ever added to.
+CREATE TABLE stage_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item INTEGER NOT NULL REFERENCES items (id),
+    was TEXT,                                                -- NULL: it was created
+    became TEXT NOT NULL,
+    by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'tracker', 'piton')),
+    at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX stage_changes_item ON stage_changes (item, at);
+
 -- The user's trust decisions, per source checkout: the answer, the grants it was given for (JSON), and when (RFC 3339).
 CREATE TABLE trust (
     source TEXT PRIMARY KEY,

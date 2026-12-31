@@ -224,7 +224,7 @@ pub type GitHubLabels = Labels<GitHubLabelGroup, GitHubLabelEntry>;
 pub type LinearLabels = Labels<LinearLabelGroup, LinearLabelEntry>;
 
 /// The reserved group whose value comes from the item's workflow Kind.
-const KIND: &str = "kind";
+pub const KIND: &str = "kind";
 /// The reserved group whose values mark the points where a Task waits for the user's approval.
 const GATE: &str = "gate";
 /// The gates workflows know how to honor.
@@ -264,7 +264,7 @@ fn kinds_for(item: ItemType) -> &'static [&'static str] {
 }
 
 /// A group's shared fields, for the rules both trackers apply.
-struct Group<'a> {
+pub(super) struct Group<'a> {
     applies_to: &'a [ItemType],
     cardinality: Cardinality,
     values: &'a IndexMap<LabelKey, LabelDefinition>,
@@ -386,6 +386,35 @@ impl<'a> Group<'a> {
             None => Ok(()),
         }
     }
+}
+
+/// A group as it applies to one type of item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedGroup<'a> {
+    pub key: &'a LabelKey,
+    pub cardinality: Cardinality,
+    /// The labels such an item can take from it.
+    pub names: Vec<&'a str>,
+}
+
+/// The groups that have labels for an item of `item`.
+pub(super) fn applied<G, E>(labels: Option<&Labels<G, E>>, item: ItemType) -> Vec<AppliedGroup<'_>>
+where
+    for<'a> Group<'a>: From<&'a G>,
+{
+    let groups = labels.into_iter().flat_map(|labels| labels.groups.iter().flatten());
+    groups
+        .map(|(key, group)| {
+            let group = Group::from(group);
+            let values = group.values_for(key, item).into_iter();
+            AppliedGroup {
+                key,
+                cardinality: group.cardinality,
+                names: values.map(|(_, definition)| definition.name.as_str()).collect(),
+            }
+        })
+        .filter(|group| !group.names.is_empty())
+        .collect()
 }
 
 fn item_name(item: &ItemType) -> &'static str {

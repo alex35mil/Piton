@@ -10,6 +10,7 @@
 //!   tracker items.
 //! - [`blockers`]: what blocks started workflow entities.
 //! - [`projects`]: projects and their folders (sources, workers' clones), with the machine and scope they're in.
+//! - [`items`]: the user's work: items, their comments, labels, order, and the states they had.
 //! - [`chats`]: chats, their chains of pi files, and the archive's full-text index.
 //! - [`messages`]: messages between agents, kept until pi takes them.
 //! - [`merge_queue`]: who's in line to merge into each target.
@@ -27,7 +28,7 @@
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
 //! each repository's grants, `crate::trust`), `sessions`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `pull_requests`, `state_changes`, `session_tracker_items`,
-//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
+//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, and `stage_changes` (`crate::work`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `app_runs` and
 //! `app_run_host_answers` (`crate::app_runs`), and `merge_queues` (`crate::merge_queue`).
@@ -41,6 +42,11 @@ mod devices;
 mod failed_starts;
 mod file;
 mod flags;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "its callers come with the next Tasks of #1070")
+)]
+mod items;
 mod merge_queue;
 mod messages;
 mod preview_comments;
