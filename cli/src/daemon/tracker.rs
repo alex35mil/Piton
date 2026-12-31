@@ -21,7 +21,9 @@ impl Daemon {
     pub(super) fn tracker_reads(
         &self,
     ) -> TrackerReads<
-        impl Fn(&crate::project::Workspace) -> Result<crate::trust::TrustState, crate::launch::LaunchError> + Send + Sync,
+        impl Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
+        + Send
+        + Sync,
         impl Fn(&Path) -> Vec<crate::relations::WorkerRow> + Send + Sync,
     > {
         TrackerReads {
@@ -37,7 +39,9 @@ impl Daemon {
         reads: &'a TrackerReads<T, W>,
     ) -> tracker::Context<'a>
     where
-        T: Fn(&crate::project::Workspace) -> Result<crate::trust::TrustState, crate::launch::LaunchError> + Send + Sync,
+        T: Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
+            + Send
+            + Sync,
         W: Fn(&Path) -> Vec<crate::relations::WorkerRow> + Send + Sync,
     {
         tracker::Context {

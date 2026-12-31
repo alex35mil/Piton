@@ -46,18 +46,18 @@ pub struct Setting {
     pub sharing: Sharing,
     /// The value as this file writes it.
     pub value: serde_json::Value,
-    /// Whether it applies, or the repository's trust left some of it out.
+    /// Whether it applies, or trust left some of it out.
     pub trust: SettingTrust,
 }
 
-/// Whether a file's value applies. Only a repository's committed `config.toml` is gated: its grants apply once the user
-/// trusts the repository (`crate::trust`), its restrictions always.
+/// Whether a file's value applies. The grants of a file that isn't the user's own apply once they trust what it came with
+/// (`crate::trust`), its restrictions always.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SettingTrust {
     /// It applies as written.
     Applies,
-    /// These grants under the key are left out until the user trusts the repository (`piton trust`).
+    /// These grants under the key are left out until the user trusts the repository or the folder (`piton trust`).
     LeftOut { grants: Vec<String> },
 }
 
@@ -115,17 +115,15 @@ pub fn explain(
                 let pair = FilePair::project(&level.dir);
                 set_in.extend(settings(&pair, level.kind, key)?);
             }
-            // The repository's committed file is the only gated one: what the resolution left out of it under `key`.
+            // What the resolution left out of each file under `key`.
             for setting in &mut set_in {
-                match (setting.level, setting.sharing) {
-                    (LevelKind::Repository, Sharing::Shared) => {
-                        let grants = left_out(&resolved.untrusted, key);
-                        if !grants.is_empty() {
-                            setting.trust = SettingTrust::LeftOut { grants };
-                        }
-                    }
-                    (LevelKind::Global | LevelKind::Parent, Sharing::Shared | Sharing::Local)
-                    | (LevelKind::Repository, Sharing::Local) => {}
+                let grants = resolved
+                    .left_out
+                    .get(&setting.path)
+                    .map(|grants| left_out(grants, key))
+                    .unwrap_or_default();
+                if !grants.is_empty() {
+                    setting.trust = SettingTrust::LeftOut { grants };
                 }
             }
             let effective = match part_json(resolved, table) {
@@ -209,7 +207,7 @@ fn settings(pair: &FilePair, level: LevelKind, key: &KeyPath) -> Result<Vec<Sett
 
 /// The left-out grants at or under `key`: each grant's line starts with its key (`sandbox.filesystem."~/x" = "write"`,
 /// `sandbox.presets "rust"`).
-fn left_out(untrusted: &[crate::config::GrantEntry], key: &KeyPath) -> Vec<String> {
+fn left_out(untrusted: &crate::config::Grants, key: &KeyPath) -> Vec<String> {
     let key = key.to_string();
     untrusted
         .iter()
@@ -358,7 +356,13 @@ mod tests {
     }
 
     fn run(tree: &Tree, key: &str, filter: &GrantFilter) -> Explained {
-        let resolved = crate::config::resolve(&tree.workspace, &tree.paths, SessionRuntime::Sandbox, filter).unwrap();
+        let resolved = crate::config::resolve(
+            &tree.workspace,
+            &tree.paths,
+            SessionRuntime::Sandbox,
+            &filter.clone().into(),
+        )
+        .unwrap();
         let chain = chain(&tree.workspace, &tree.paths);
         explain(
             Family::Project,
@@ -432,8 +436,13 @@ mod tests {
     #[test]
     fn unknown_keys() {
         let tree = tree();
-        let resolved =
-            crate::config::resolve(&tree.workspace, &tree.paths, SessionRuntime::Sandbox, &GrantFilter::All).unwrap();
+        let resolved = crate::config::resolve(
+            &tree.workspace,
+            &tree.paths,
+            SessionRuntime::Sandbox,
+            &GrantFilter::All.into(),
+        )
+        .unwrap();
         let chain = chain(&tree.workspace, &tree.paths);
         for (family, key) in [
             (Family::Project, "nope.x"),

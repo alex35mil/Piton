@@ -263,6 +263,8 @@ pub enum ViewRequest {
     #[serde(rename = "trust.decide")]
     TrustDecide {
         workspace: PathBuf,
+        /// What the question was about (`TrustNeeded::source`): one of the workspace's own.
+        source: PathBuf,
         decision: TrustDecisionWire,
         grants: crate::config::Grants,
     },

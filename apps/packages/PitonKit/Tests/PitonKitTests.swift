@@ -727,7 +727,7 @@ private let decoder = JSONDecoder()
     // The list's rows, one per item: the Epic's chat, its sessions a level in, the parent Task's header, and its
     // sessions two levels in. The Epic's rail runs past its children and turns into its last (the Task's header), and
     // stops there: nothing of it beside the Task's sessions; the Task's own rail turns into its last session.
-    let lines = drawn.lines
+    let lines = drawn.lines(shipped: .whole)
     #expect(
         lines.map(\.id) == [
             "group:github:me/app#10", "session:1", "session:2", "group:github:me/app#20", "session:3", "session:4",
@@ -743,7 +743,10 @@ private let decoder = JSONDecoder()
     // A nested group that isn't the last: the outer rail runs on beside its rows.
     let middle = GroupedSessions(
         parent: drawn.parent, chat: nil, children: [.group(nested), drawn.children[0]])
-    #expect(middle.lines.map(\.rails) == [[], [.through], [.beside, .through], [.beside, .turn], [.turn]])
+    #expect(
+        middle.lines(shipped: .whole).map(\.rails) == [
+            [], [.through], [.beside, .through], [.beside, .turn], [.turn],
+        ])
     // Only session 4 shown (the rest filtered out): the nested group stays, as a header over it.
     let onlySubtask = drawn.filtered { $0.key == 4 }
     #expect(onlySubtask?.sessions.map(\.key) == [4])
@@ -1325,8 +1328,10 @@ private let decoder = JSONDecoder()
     let compact = Request.sessionCompact(3).json(id: "c")
     #expect(compact["type"]?.string == "session.compact" && compact["session"]?.uint64 == 3)
     #expect(Request.projectSessions(project: 4, before: 20, limit: nil).json(id: "r")["before"] == .integer(20))
-    let trust = Request.trustDecide(workspace: "/r", decision: .declined, grants: ["a", "b"]).json(id: "t")
+    let trust = Request.trustDecide(workspace: "/r/app", source: "/r", decision: .declined, grants: ["a", "b"])
+        .json(id: "t")
     #expect(trust["type"]?.string == "trust.decide")
+    #expect(trust["workspace"]?.string == "/r/app" && trust["source"]?.string == "/r")
     #expect(trust["decision"]?.string == "declined")
     #expect(trust["grants"] == .array([.string("a"), .string("b")]))
 }
@@ -1334,16 +1339,17 @@ private let decoder = JSONDecoder()
 /// A start the daemon refused for trust: the question's contents, with the grants not trusted yet marked new.
 @Test func decodesTrustNeeded() throws {
     let json = #"""
-        {"source":"/r","grants":["sandbox.presets \"rust\"","sandbox.presets \"swift\""],
+        {"about":"folder","source":"/r","grants":["sandbox.presets \"rust\"","sandbox.presets \"swift\""],
          "added":["sandbox.presets \"swift\""],"resources":{"pi":[".pi/extensions"],"mcp_servers":["docs"]}}
         """#
     let needed = try JSONDecoder().decode(TrustNeeded.self, from: Data(json.utf8))
-    #expect(needed.source == "/r")
+    #expect(needed.about == .folder && needed.source == "/r")
     #expect(needed.resources.pi == [".pi/extensions"])
     #expect(needed.resources.mcpServers == ["docs"])
     #expect(needed.isNew(#"sandbox.presets "swift""#))
     #expect(!needed.isNew(#"sandbox.presets "rust""#))
-    let firstTime = TrustNeeded(source: "/r", grants: ["a"], added: ["a"], resources: .init(pi: [], mcpServers: []))
+    let firstTime = TrustNeeded(
+        about: .repository, source: "/r", grants: ["a"], added: ["a"], resources: .init(pi: [], mcpServers: []))
     #expect(!firstTime.isNew("a"), "nothing is new when nothing was trusted")
     #expect(CreateOutcome.trustNeeded(needed).created == nil)
     #expect(throws: Connection.RequestError.self) { try CreateOutcome.trustNeeded(needed).session() }

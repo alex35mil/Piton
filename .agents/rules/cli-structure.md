@@ -19,7 +19,8 @@ every new file.
   `state/merge_queue.rs` the table), `dev` (the dev instance: its folder, starting and stopping it, and the seeds it
   starts with, in `cli/seeds/`), `processes` (what a command or a pi started: its tree of processes, their memory, stopping
   them, and the ones that wouldn't end; `daemon/processes.rs` follows them and tells the user, `agent/processes.rs` is the
-  agent's stop, `state/processes.rs` the table), `app_runs` (a project's app running from one checkout: its state machine, the
+  agent's stop, `state/processes.rs` the table; `open_files.rs` is the daemon's own limit of open files, and `processes::command`,
+  which every program the daemon starts begins with: a test fails for another `Command::new`), `app_runs` (a project's app running from one checkout: its state machine, the
   task that drives it, its output, and who holds a place; the definition is `config/model/tables/app_runs.rs`,
   `daemon/app_runs.rs` the operations, `agent/app_runs.rs` the agent's requests and the question, `session/task/app_runs.rs`
   where a run's commands run, `state/app_runs.rs` the tables), `xcode_app` (an app built from its Xcode project and kept running
@@ -40,9 +41,15 @@ every new file.
   daemon, its registry, and its local socket), `apps` (the native apps' `view` protocol; `apps/pushed.rs` the list and
   state a connection is sent as they change), `agent` (a sandboxed
   session's channel), `commands` (the CLI), `mcp` (`piton mcp`: configuration and docs over MCP for any client).
+- **Whose a settings file is** has one owner per step: `config/read/ownership.rs` reads where a file came from (the file system and
+  Git), `trust` joins that with what's recorded and the user's answers (`WorkspaceTrust`), and every resolution takes the result
+  (`config::KeptGrants`). Nothing else asks Git about a settings file; a session is told by the daemon (`facts`).
 - **Configuration's meaning** is its types' doc comments: every key of `config/model` says what it means in user
   terms, generated into the JSON Schema `piton mcp` serves (`config/model/schema.rs`); a key without one fails a test.
   A type read by a custom deserializer writes its schema next to it (`described!`).
+- **Git on the host** is started only by `project/git.rs`, whoever needs it: its rules decide what runs and what's read (a
+  test fails for another file that starts it). Git that may run a checkout's code goes through the sandbox (`launch/git.rs`).
+  Uncommitted work inside submodules is `project/submodules.rs`.
 - **A concept reached by several callers** keeps its model in its domain module, with one thin file per entry point
   named for the concept. Workers, for example: `project/worker.rs` (the model), `daemon/workers.rs` (the operations
   every caller shares), `agent/workers.rs` (what a session's agent may ask). Their deletion: `project/leftovers.rs` (the

@@ -36,7 +36,7 @@ pub enum LaunchError {
         workspace: PathBuf,
         stderr: String,
     },
-    #[error("can't run {program}: {source}")]
+    #[error("can't run {program}: {}", crate::processes::open_files::explain(.source))]
     Spawn { program: String, source: std::io::Error },
     #[error("can't find this piton binary to start the sandbox: {0}")]
     Helper(std::io::Error),
@@ -90,7 +90,7 @@ pub async fn login_shell_env() -> Option<Env> {
     const MARKER: &str = "__PITON_ENV__";
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let script = format!("printf '{MARKER}'; env -0");
-    let child = Command::new(&shell)
+    let child = Command::from(crate::processes::command(&shell))
         .args(["-l", "-c", &script])
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
@@ -474,7 +474,7 @@ fn with_piton_vars(mut env: Env) -> Env {
 pub fn resolve_config(
     config: &DaemonConfig,
     workspace: &Workspace,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
 ) -> Result<LaunchConfig, LaunchError> {
     Ok(crate::config::resolve_launch(workspace, &config.paths, filter)?)
 }
@@ -879,7 +879,7 @@ mod tests {
         .into();
         let tools = crate::integrations::Integrations::resolve(&config, &base);
         let workspace = resolve_workspace(&repo).unwrap();
-        let resolved = resolve_config(&config, &workspace, &crate::config::GrantFilter::All).unwrap();
+        let resolved = resolve_config(&config, &workspace, &crate::config::GrantFilter::All.into()).unwrap();
         let prepared = async || {
             prepare(&config, &tools, &resolved, &base, &repo, SessionRuntime::Sandbox)
                 .await

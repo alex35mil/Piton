@@ -100,6 +100,35 @@ await runCases({
         c.close();
     },
 
+    // An app's answer is for the project that was asked about: with another one's checkout at its source, or one nobody can
+    // read, nothing is recorded.
+    async "a trust question isn't answered for what took the project's place"(ctx) {
+        const { path, swap } = await contested(ctx);
+        rmSync(path, { recursive: true });
+        execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), path]);
+        const worker = await create(ctx, "w", undefined, path);
+        const status = async (cwd) => (await cli(ctx, ["trust", "status", "--json"], cwd)).json;
+        const asked = await status(worker.path);
+        assert.deepEqual([asked.source, asked.trust.state], [path, "needed"]);
+        const c = viewClient(socket(ctx));
+        const answer = { workspace: worker.path, source: path, decision: "trusted", grants: asked.trust.grants };
+        const config = join(path, ".git/config");
+        const text = readFileSync(config, "utf8");
+        writeFileSync(config, "[broken\n");
+        const unread = await c.reqRaw("trust.decide", answer);
+        assert.equal(unread.ok, false, JSON.stringify(unread));
+        writeFileSync(config, text);
+        assert.equal((await status(worker.path)).trust.state, "needed", "nothing was recorded");
+        swap();
+        await refused(c, "trust.decide", answer);
+        renameSync(path, join(ctx.dir, "theirs"));
+        renameSync(join(ctx.dir, "away"), path);
+        assert.equal((await status(worker.path)).trust.state, "needed", "nor for the other checkout");
+        assert.ok((await c.reqRaw("trust.decide", answer)).ok, "its own project back, it's answered");
+        assert.equal((await status(path)).trust.state, "trusted");
+        c.close();
+    },
+
     // The clone stays; the project it reads its trust and settings from is another one's worker by now.
     async "a worker's session isn't resumed once another checkout is at its project's source"(ctx) {
         const { path, swap } = await contested(ctx);

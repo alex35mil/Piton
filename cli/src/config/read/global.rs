@@ -15,6 +15,7 @@ use crate::config::{
     model::{
         client::ClientFile,
         daemon::DaemonConfig,
+        grants::Owner,
         host::{DevelopmentTable, HostFile},
         level::LevelKind,
         paths::{Paths, Scope},
@@ -138,7 +139,7 @@ pub fn global_sessions(paths: &Paths) -> Vec<SessionsTable> {
         .global_files(Scope::Project)
         .paths()
         .filter_map(|(sharing, path)| {
-            let doc = read_config(path, LevelKind::Global, sharing).ok()??;
+            let doc = read_config(path, LevelKind::Global, sharing, Owner::User).ok()??;
             doc.part(Table::Sessions).ok()?
         })
         .collect()

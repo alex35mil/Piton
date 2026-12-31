@@ -49,7 +49,7 @@ pub use self::{
             default_socket, dev_root, dev_state_dir, instance_state_dirs,
         },
         duration::{ConfigDuration, Timeout},
-        grants::{GrantEntry, GrantFilter, Grants},
+        grants::{GrantEntry, GrantFilter, Grants, KeptGrants, Owner},
         host::IntegrationTable,
         key::Location,
         keyboard::{Binding, BlockDevice, ContextName, KeySequence, KeymapBlock},
@@ -73,10 +73,12 @@ pub use self::{
             GlobalConfig, GlobalResolved, client, daemon, daemon_lenient, global, global_candidates, global_sessions,
             host, resolve_global, themes, themes_dir,
         },
+        ownership::{GitNotRun, LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach, git_state, local_file, new_local_file},
         parse::validate_table,
         resolve::{
-            LaunchConfig, Resolved, ResolvedMcp, Role, RoleOff, SessionRuntime, TrustInputs, launch_levels, resolve,
-            resolve_global_project, resolve_launch, resolve_workflows, trust_inputs,
+            Known, LaunchConfig, McpHosts, Resolved, ResolvedMcp, Role, RoleOff, SessionRuntime, TrustInputs,
+            TrustSubject, WorkspaceInputs, launch_levels, resolve, resolve_global_project, resolve_launch,
+            resolve_workflows, trust_inputs,
         },
     },
     write::{
@@ -90,7 +92,7 @@ pub use self::{
 /// Why configuration can't be used.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("can't read {path}: {source}")]
+    #[error("can't read {path}: {}", crate::processes::open_files::explain(.source))]
     Read { path: PathBuf, source: std::io::Error },
     /// A value the file's schema refuses, with where it is when that's known (a whole-file syntax error carries toml's
     /// own message with its line instead).
@@ -118,6 +120,15 @@ pub enum ConfigError {
          folder's config.local.toml or the global config.toml"
     )]
     NotInProjectConfig { path: PathBuf, key: String },
+    /// Such a key in a local file that came with the project's repository.
+    #[error(
+        "{path}: `{key}` can't be set there, since Git has this file and it travels with the repository; set it in the \
+         global config.toml, or take the file out of Git and run `piton trust reset --local-files`"
+    )]
+    NotTheUsersOwn { path: PathBuf, key: String },
+    /// Whose a project's local file is can't be told, so nothing starts with it.
+    #[error(transparent)]
+    GitNotRun(#[from] GitNotRun),
     #[error("{path}: `{key}` {reason}")]
     Conflict { path: PathBuf, key: String, reason: String },
 }

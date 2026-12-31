@@ -250,7 +250,7 @@ mod tests {
                 origins: Default::default(),
                 proxy: None,
             },
-            &[],
+            &Default::default(),
         );
         let tokens = std::sync::Arc::new(crate::agent::Tokens::default());
         let look = |pattern: Option<&str>| Key {

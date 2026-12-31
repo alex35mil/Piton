@@ -67,7 +67,7 @@ impl Launch {
         place: &CheckoutPlace,
         config: &DaemonConfig,
         prepared: &Prepared,
-        levels: &[std::path::PathBuf],
+        mcp: &crate::config::McpHosts,
     ) -> Self {
         let state_dir = config.state_dir();
         let place = place.clone();
@@ -98,7 +98,11 @@ impl Launch {
                                 crate::pi::catalog::Builtin::default()
                             });
                         let agent_dir = resolution.agent_dirs[1].clone();
-                        let files = crate::pi::catalog::Files::new(agent_dir, &config.paths.global, levels);
+                        let files = crate::pi::catalog::Files {
+                            agent_dir,
+                            mcp: mcp.clone(),
+                            local: crate::pi::catalog::LocalFile::as_git_says(mcp, &config.paths.home),
+                        };
                         Some(crate::pi::catalog::Catalog::new(builtin, files))
                     }
                     sandbox::Network::Open { .. } | sandbox::Network::Direct { .. } => None,
@@ -186,7 +190,7 @@ impl Launch {
         }
         let behind = self.proxy.as_ref().map(|proxy| (proxy, reading));
         let process = super::process(self.runtime, argv, &env, behind, extra, &helper)?;
-        let mut command = Command::new(&process.program);
+        let mut command = Command::from(crate::processes::command(&process.program));
         command
             .args(&process.args)
             .current_dir(cwd)
@@ -204,6 +208,9 @@ impl Launch {
                 program: process.program.clone(),
                 source,
             })?;
+        if let (Some(token), Some(pid)) = (&token, child.id()) {
+            token.started(pid as i32);
+        }
         // Everything it started goes with the run, however it ends: on its timeout, or when the caller stops waiting (fnox
         // and pi under it, which `kill_on_drop` alone wouldn't reach).
         let leader = match &self.proxy {
@@ -347,7 +354,7 @@ mod tests {
             origins: Default::default(),
             proxy: None,
         };
-        let launch = Launch::new(&place, &DaemonConfig::for_tests(), &prepared, &[]);
+        let launch = Launch::new(&place, &DaemonConfig::for_tests(), &prepared, &Default::default());
         let tokens = Arc::new(Tokens::default());
         let run = async || {
             let argv = vec!["/usr/bin/touch".to_string(), "ran".to_string()];

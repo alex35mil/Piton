@@ -424,12 +424,12 @@ impl Daemon {
                 }
             }
         };
-        let opened = tokio::process::Command::new("/usr/bin/open")
+        let opened = tokio::process::Command::from(crate::processes::command("/usr/bin/open"))
             .arg("--")
             .arg(target)
             .output()
             .await
-            .map_err(failed)?;
+            .map_err(|e| failed(crate::processes::open_files::explain(&e)))?;
         match opened.status.success() {
             true => Ok(()),
             false => Err(failed(String::from_utf8_lossy(&opened.stderr).trim())),

@@ -44,7 +44,7 @@ pub async fn for_workspace(
 
 /// Reads the user's trust decision for a workspace's repository.
 pub type Trust<'a> =
-    dyn Fn(&crate::project::Workspace) -> Result<crate::trust::TrustState, launch::LaunchError> + Send + Sync + 'a;
+    dyn Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, launch::LaunchError> + Send + Sync + 'a;
 
 async fn within(
     context: &Context<'_>,
@@ -74,7 +74,7 @@ async fn within(
         runtime,
     )
     .await?;
-    let run = oneoff::Launch::new(place, config, &prepared, &launch_config.levels);
+    let run = oneoff::Launch::new(place, config, &prepared, &launch_config.mcp_hosts);
     let pi = &config.pi.command;
     let pi_program = pi.first().map(String::as_str).unwrap_or("pi");
     let project_trusted = state.pi_trusts();
@@ -277,7 +277,7 @@ mod tests {
                 origins: Default::default(),
                 proxy: None,
             },
-            &[],
+            &Default::default(),
         );
         (dir, launch)
     }
@@ -365,7 +365,7 @@ mod tests {
             tokens: &tokens,
             providers: &cache,
         };
-        let trust = |_: &crate::project::Workspace| Ok(crate::trust::TrustState::NothingToTrust);
+        let trust = |_: &crate::project::Workspace| Ok(crate::trust::WorkspaceTrust::nothing());
         let runtimes = match std::env::var_os("PITON_TEST_HELPER") {
             Some(_) => vec![SessionRuntime::Host, SessionRuntime::Sandbox],
             None => vec![SessionRuntime::Host],

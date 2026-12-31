@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{GrantFilter, Paths, SessionRuntime};
+use crate::config::{KeptGrants, Paths, SessionRuntime};
 
 /// A session's view, as the daemon decided it at launch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,15 +23,18 @@ pub struct Facts {
     /// the next gate decision; no request on the channel changes them.
     #[serde(default)]
     pub gates: crate::session::gates::Gates,
-    /// Which of the repository's committed grants the session keeps: the launch's, so a later trust decision or commit
-    /// doesn't widen a running session.
-    pub grants: GrantFilter,
+    /// Which grants the session keeps, and whose its settings files are: the launch's, so a later trust decision or commit
+    /// doesn't widen a running session. Each answer looks at the project's local files again and only takes from it.
+    pub grants: KeptGrants,
     /// The session's protected files: the definition the daemon checks a protected write against.
     pub protected: super::Protected,
     /// The global tier.
     pub global: PathBuf,
     /// The session's workspace and what its checkout is.
     pub workspace: FactWorkspace,
+    /// Where the project's `config.local.toml` came from, or will have once it's written: only when asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_config: Option<crate::config::LocalOrigin>,
     /// Whose session it is: the user's own session, a thread, or a chat's internal one (the chat extension runs in a
     /// chat's and a thread's).
     pub owner: FactOwner,
@@ -102,6 +105,14 @@ pub enum FactRelation {
 }
 
 impl FactWorkspace {
+    /// The checkout whose settings the session follows.
+    pub fn source(&self) -> &Path {
+        match &self.relation {
+            FactRelation::Source => &self.checkout,
+            FactRelation::Worker { source, .. } => source,
+        }
+    }
+
     pub fn of(workspace: &crate::project::Workspace) -> Self {
         Self {
             path: workspace.path.clone(),
@@ -128,7 +139,24 @@ pub enum FactsAnswer {
 /// The `facts` request, as the Rust client sends it.
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename = "facts")]
-pub struct FactsRequest {}
+pub struct FactsRequest {
+    /// Also where the project's `config.local.toml` came from, which may search Git's history.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub local_config: bool,
+}
+
+/// Where the project's `config.local.toml` came from, as the session's daemon says; `None` when it can't be asked.
+pub fn local_origin(context: &Context) -> Option<crate::config::LocalOrigin> {
+    match context {
+        Context::NoSession => None,
+        Context::Session { socket, token } => {
+            match super::client::request::<FactsAnswer>(socket, token, &FactsRequest { local_config: true }).ok()? {
+                FactsAnswer::Facts(facts) => facts.local_config,
+                FactsAnswer::Ended => None,
+            }
+        }
+    }
+}
 
 /// Where this process runs: in a session the daemon launched (its socket and this process's token), or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,7 +205,7 @@ impl View {
         match context {
             Context::NoSession => Ok(View::NoSession),
             Context::Session { socket, token } => {
-                match super::client::request::<FactsAnswer>(socket, token, &FactsRequest {})? {
+                match super::client::request::<FactsAnswer>(socket, token, &FactsRequest { local_config: false })? {
                     FactsAnswer::Facts(facts) => Ok(View::Session(facts)),
                     FactsAnswer::Ended => Err(FactsError::Ended),
                 }
@@ -205,8 +233,8 @@ impl View {
         }
     }
 
-    /// The session's grant filter, or `None` outside a session (the caller reads the state database).
-    pub fn grants(&self) -> Option<&GrantFilter> {
+    /// What the session keeps, or `None` outside a session (the caller reads the state database).
+    pub fn grants(&self) -> Option<&KeptGrants> {
         match self {
             View::Session(facts) => Some(&facts.grants),
             View::NoSession => None,
@@ -231,7 +259,7 @@ mod tests {
             runtime: SessionRuntime::Sandbox,
             reviewer: Default::default(),
             gates: Default::default(),
-            grants: GrantFilter::All,
+            grants: crate::config::GrantFilter::All.into(),
             protected: super::super::Protected::new(&super::super::ProtectedFacts {
                 source: Path::new("/r"),
                 checkout: Path::new("/r"),
@@ -243,6 +271,7 @@ mod tests {
                 excluded: &[],
             }),
             global: global.to_path_buf(),
+            local_config: None,
             workspace: FactWorkspace {
                 path: "/r.workers/w".into(),
                 checkout: "/r.workers/w".into(),
@@ -264,7 +293,7 @@ mod tests {
         let json = serde_json::to_value(FactsAnswer::Facts(Box::new(facts(Path::new("/g"))))).unwrap();
         assert_eq!(json["type"], "facts");
         assert_eq!(json["runtime"], "sandbox");
-        assert_eq!(json["grants"], serde_json::json!({"kind": "all"}));
+        assert_eq!(json["grants"]["repository"], serde_json::json!({"kind": "all"}));
         assert_eq!(json["global"], "/g");
         assert_eq!(
             json["gates"],
@@ -320,7 +349,7 @@ mod tests {
         assert_eq!(session.paths(None).global, Path::new("/session-global"));
         assert_eq!(session.paths(Some(Path::new("/flag"))).global, Path::new("/flag"));
         assert_eq!(session.runtime(), SessionRuntime::Sandbox);
-        assert_eq!(session.grants(), Some(&GrantFilter::All));
+        assert_eq!(session.grants(), Some(&crate::config::GrantFilter::All.into()));
         assert!(session.protected().is_some());
         assert_eq!(View::NoSession.paths(None).global, Paths::current().global);
         assert_eq!(View::NoSession.runtime(), SessionRuntime::Host);
@@ -338,22 +367,44 @@ mod tests {
             .unwrap()
             .execute_batch("CREATE TABLE host (id); PRAGMA user_version = 36;")
             .unwrap();
-        let inputs = crate::config::TrustInputs {
-            source: "/r".into(),
-            checkout: "/r".into(),
-            grants: [crate::config::GrantEntry::item("sandbox.presets", "rust")].into(),
-            trust: Default::default(),
-            mcp_servers: Vec::new(),
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        let paths = Paths {
+            global: home.join(".config/piton"),
+            home: home.clone(),
         };
+        let repo = home.join("r");
+        let piton = repo.join(crate::config::PITON_DIR);
+        std::fs::create_dir_all(&piton).unwrap();
+        std::fs::write(piton.join("config.toml"), "[sandbox]\npresets = [\"rust\"]\n").unwrap();
+        let workspace = crate::project::Workspace {
+            path: repo.clone(),
+            checkout: repo,
+            relation: crate::project::Relation::Source,
+        };
+        // Neither are the local files taken for the user's own then.
+        let none = crate::config::KeptGrants::checked(
+            crate::config::GrantFilter::None,
+            ["config.local.toml", crate::config::LOCAL_MCP]
+                .map(|name| {
+                    let gone = crate::config::Owner::Repository(crate::config::GrantFilter::None);
+                    (piton.join(name), gone)
+                })
+                .into(),
+        );
         let session = View::Session(Box::new(facts(Path::new("/g"))));
-        assert_eq!(crate::trust::current_filter(&session, &old, &inputs), GrantFilter::All);
         assert_eq!(
-            crate::trust::current_filter(&View::NoSession, &old, &inputs),
-            GrantFilter::None
+            crate::trust::current_filter(&session, &old, &workspace, &paths),
+            crate::config::GrantFilter::All.into()
+        );
+        assert_eq!(
+            crate::trust::current_filter(&View::NoSession, &old, &workspace, &paths),
+            none
         );
         assert!(matches!(
-            crate::trust::read_state(&old, &inputs),
-            Err(crate::state::StateError::BeforeConversion { .. })
+            crate::trust::read_state(&old, &workspace, &paths),
+            Err(crate::trust::ReadError::State(
+                crate::state::StateError::BeforeConversion { .. }
+            ))
         ));
     }
 }

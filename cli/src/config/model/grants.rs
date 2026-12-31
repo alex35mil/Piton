@@ -4,9 +4,17 @@
 //! repository, `crate::trust`). A grant is named by one canonical line of text, the same each time the file is read:
 //! what the trust question shows, what the state database stores, and what `reconfirm = "on-change"` compares.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
+
+use super::{
+    level::{Level, LevelKind},
+    paths::Sharing,
+};
 
 /// One granting entry, as one line: `sandbox.filesystem."~/.cargo" = "write"`, `tools.permissions.allow "read"`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -27,6 +35,16 @@ impl GrantEntry {
     /// `<table>.<quoted key> = <value>`: one entry of a map, its key always quoted.
     pub fn entry(table: &str, key: &str, value: &str) -> Self {
         Self::set(&format!("{table}.{}", toml::Value::String(key.into())), value)
+    }
+
+    /// Sessions start outside the sandbox: only the user's own files may say so.
+    pub fn host_runtime() -> Self {
+        Self::set("sessions.defaults.runtime", "host")
+    }
+
+    /// A local file of the project that came with its repository: shown among its grants, so an answer covers it.
+    pub fn local_file(name: &str) -> Self {
+        Self(format!(".piton/{name} comes with the repository"))
     }
 
     #[cfg(test)]
@@ -115,6 +133,132 @@ impl GrantFilter {
     }
 }
 
+/// Whose a settings file is, and with that, which of its grants apply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "kept", rename_all = "snake_case")]
+pub enum Owner {
+    /// The user's own: everything applies.
+    User,
+    /// A project's local file that can't be told to be the user's: followed, but not for what only the user may set.
+    Unverified,
+    /// A folder above the project whose settings are in a Git repository: the user's own as far as they trusted it.
+    Folder(GrantFilter),
+    /// Part of the project's repository: its committed file, or a local file that came with it.
+    Repository(GrantFilter),
+}
+
+impl Owner {
+    /// By the file's place alone, everything kept: for a file checked on its own.
+    pub fn by_place(level: LevelKind, sharing: Sharing) -> Self {
+        match (level, sharing) {
+            (LevelKind::Repository, Sharing::Shared) => Owner::Repository(GrantFilter::All),
+            (LevelKind::Global | LevelKind::Parent, Sharing::Shared | Sharing::Local)
+            | (LevelKind::Repository, Sharing::Local) => Owner::User,
+        }
+    }
+
+    /// What the file's grants are filtered with; `None` when they all apply.
+    pub fn filter(&self) -> Option<&GrantFilter> {
+        match self {
+            Owner::User | Owner::Unverified => None,
+            Owner::Folder(filter) | Owner::Repository(filter) => Some(filter),
+        }
+    }
+
+    /// Whether what the file adds as a whole (its MCP servers, a folder's skills) is used.
+    pub fn adds(&self) -> bool {
+        match self.filter() {
+            None | Some(GrantFilter::All | GrantFilter::Only(_)) => true,
+            Some(GrantFilter::None) => false,
+        }
+    }
+}
+
+/// What a resolution keeps of a workspace's settings: the user's trust in the repository, and the files and folders that
+/// aren't known to be the user's own. Made by `crate::trust`; a session keeps its launch's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptGrants {
+    /// Of the repository's committed file.
+    pub repository: GrantFilter,
+    others: Others,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "owners", rename_all = "snake_case")]
+enum Others {
+    /// Nobody looked: no folder above and no local file grants anything.
+    Unchecked,
+    /// The project's local files and the folders above that aren't the user's own, by path; every other one is.
+    Checked(BTreeMap<PathBuf, Owner>),
+}
+
+impl KeptGrants {
+    /// Nothing: whose the files are, or what the user decided, can't be read.
+    pub fn none() -> Self {
+        Self {
+            repository: GrantFilter::None,
+            others: Others::Unchecked,
+        }
+    }
+
+    pub fn checked(repository: GrantFilter, others: BTreeMap<PathBuf, Owner>) -> Self {
+        Self {
+            repository,
+            others: Others::Checked(others),
+        }
+    }
+
+    /// Whose the folder `folder` above the project is.
+    pub fn folder(&self, folder: &Path) -> Owner {
+        match &self.others {
+            Others::Unchecked => Owner::Folder(GrantFilter::None),
+            Others::Checked(owners) => owners.get(folder).cloned().unwrap_or(Owner::User),
+        }
+    }
+
+    /// Whose the project's local file at `file` is.
+    pub fn local(&self, file: &Path) -> Owner {
+        match &self.others {
+            Others::Unchecked => Owner::Repository(GrantFilter::None),
+            Others::Checked(owners) => owners.get(file).cloned().unwrap_or(Owner::User),
+        }
+    }
+
+    /// Whose `file`, of `level`'s `sharing`, is.
+    pub fn owner(&self, level: &Level, file: &Path, sharing: Sharing) -> Owner {
+        match (level.kind, sharing) {
+            (LevelKind::Global, _) => Owner::User,
+            (LevelKind::Parent, _) => self.folder(level.dir.parent().unwrap_or(&level.dir)),
+            (LevelKind::Repository, Sharing::Shared) => Owner::Repository(self.repository.clone()),
+            (LevelKind::Repository, Sharing::Local) => self.local(file),
+        }
+    }
+
+    /// Takes the local file at `file` from the user's own: a session only ever keeps less.
+    pub fn narrow(&mut self, file: PathBuf, owner: Owner) {
+        match &mut self.others {
+            Others::Unchecked => {}
+            Others::Checked(owners) => match (owners.get(&file), &owner) {
+                (None, Owner::Unverified | Owner::Folder(_) | Owner::Repository(_))
+                | (Some(Owner::Unverified), Owner::Repository(_)) => {
+                    owners.insert(file, owner);
+                }
+                (_, Owner::User)
+                | (Some(Owner::User | Owner::Folder(_) | Owner::Repository(_)), _)
+                | (Some(Owner::Unverified), Owner::Unverified | Owner::Folder(_)) => {}
+            },
+        }
+    }
+}
+
+/// For tests of files whose owner isn't the point: everything but the committed file is the user's own.
+#[cfg(test)]
+impl From<GrantFilter> for KeptGrants {
+    fn from(repository: GrantFilter) -> Self {
+        Self::checked(repository, BTreeMap::new())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +294,32 @@ mod tests {
         only.retain(&mut items, |p| GrantEntry::item("sandbox.presets", *p), &mut left_out);
         assert_eq!(items, ["rust"]);
         assert_eq!(left_out, [b]);
+    }
+
+    #[test]
+    fn a_session_only_ever_keeps_less() {
+        let file = PathBuf::from("/r/.piton/config.local.toml");
+        let gone = Owner::Repository(GrantFilter::None);
+        let mut kept = KeptGrants::from(GrantFilter::All);
+        kept.narrow(file.clone(), Owner::User);
+        assert_eq!(kept.local(&file), Owner::User);
+        kept.narrow(file.clone(), Owner::Unverified);
+        kept.narrow(file.clone(), gone.clone());
+        kept.narrow(file.clone(), Owner::User);
+        kept.narrow(file.clone(), Owner::Repository(GrantFilter::All));
+        assert_eq!(kept.local(&file), gone);
+        assert_eq!(kept.folder(Path::new("/above")), Owner::User);
+        assert_eq!(
+            serde_json::from_str::<KeptGrants>(&serde_json::to_string(&kept).unwrap()).unwrap(),
+            kept
+        );
+        let none = KeptGrants::none();
+        assert_eq!(none.local(&file), gone);
+        assert_eq!(none.folder(Path::new("/above")), Owner::Folder(GrantFilter::None));
+        assert_eq!(
+            serde_json::from_str::<KeptGrants>(&serde_json::to_string(&none).unwrap()).unwrap(),
+            none
+        );
     }
 
     #[test]

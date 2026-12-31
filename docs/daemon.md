@@ -35,12 +35,18 @@ never recorded.
 
 Deleting a worker, from any client, archives its sessions: they leave the list, and their conversations stay in the
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
-file, and can delete a worker with all its sessions.
+file, and can delete a worker with the sessions its confirmation lists.
 
 The apps don't wait for a worker's deletion: its sessions show "Deleting" until the clone's files are gone, and a restart
 of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens
 the session, which shows why, with Keep Worker and Retry. When only some files couldn't be removed, the sessions show
 "Files not removed": the worker can't be kept any more, and Retry removes what's left. See "Sessions" in [design.md](design.md).
+
+Every live session, idle ones included, keeps a few files open in the daemon, so it raises its own limit of open files when it
+starts, whether launchd, a terminal, or the dev instance started it; there's nothing to set. Its log says how many it has room
+for (`open files: room for 10240; what the daemon starts keeps 256`). Sessions, commands, and app runs keep the limit the daemon
+was started with. When it still runs out, a message says that Piton has too many files open: try again in a moment, or stop
+some sessions.
 
 ## Workers
 
@@ -134,6 +140,11 @@ the apps ask, and `piton worker create` refuses (`protected_files_update`) and p
 (`--approve-protected-files <sha>`). To answer once for all of them, set
 `update_protected_files` in `[workers.permissions]`: `"allow"` writes the files without asking; `"deny"` refuses
 creating a worker and leaves your checkout as it is after shipping.
+
+Outside the sandbox, Piton's own Git runs the filters your settings name, such as Git LFS, and no filter only the
+repository's `.git/config` names (except Git LFS's own). A touched file under one, such as git-crypt's, can show as
+changed until you run `git status` there. In a partial clone, Piton's reads download nothing by themselves: when a diff
+is missing, run `git diff origin/<base>` in the checkout.
 
 Creating workers and updating your checkout run one at a time for each repository, whoever asks: a second one there waits
 for the first. A deletion waits for neither. A deleted worker's folder is moved to `<repo>.workers/.deleted/` first and its
@@ -489,6 +500,7 @@ which ⇧⌘← and ⇧⌘→ still do.
 What has the focus is outlined; the prompt box shows its caret.
 
 - **Sidebar:** the outline starts on the open session. ↑ and ↓ move it, and open nothing; ↩ opens the outlined session.
+  → expands the pile of shipped sessions it's in, and ← collapses it.
 - **Widgets:** the outline starts on the first. ↑ and ↓ move it; Space or ↩ expands or collapses the outlined one. With the Review Panel
   open they're hidden, and the key for right goes to the mockup. On an iPad the key slides them in, and going back puts them away.
 - **Comments:** ↑ and ↓ go through them, and ↩ opens an unsent one.
@@ -990,9 +1002,9 @@ Drafts keep their choices; changing defaults doesn't retarget them or change an 
 If title generation fails, the overview has a Titles row: change the saved title model there before retrying.
 
 A repository's committed `config.toml` can set checkout or sandbox, never host. Its model selections and profiles
-are grants subject to repository trust. Only your global, parent-folder or local files may default to host.
-A repository's `config.local.toml` must be untracked and not linked (including its `.piton` directory) to set
-host, models, profiles or trust reconfirmation.
+are grants subject to repository trust. Only your own files may default to host: the global ones, a folder's above the
+project, or a `config.local.toml` that Git doesn't have ([whose a file is](#repository-trust)). In a `config.local.toml`
+that's a link, or in a project without Git, Piton refuses host, models, profiles and trust reconfirmation.
 
 A title run loads only the extension that provides its model, so an extension provider (`claude-code` from
 pi-claude-code) works and nothing else of yours loads. It runs where the project's sessions run: the same runtime,
@@ -2027,8 +2039,22 @@ A repository's committed `.piton/config.toml` is written by whoever commits to i
 `"deny"` entries, `false` switches, `silence`, and tool-permission `ask`, `deny`, and `default_mode = "ask"`/`"deny"`.
 Its **grants apply only once you trust the repository**: `"read"`, `"write"`, and `"allow"` entries, `true` switches,
 presets, `profile`, `[[sandbox.commands]]`, model selections and profiles, and tool-permission `allow`, `default_mode = "allow"`, and
-`skill_grants = true`. Parent folders' files, the global files, and every `config.local.toml` are your own and never
-gated.
+`skill_grants = true`. Your own files are never gated.
+
+**Whose a file is.** The global files are your own. For the others Piton looks at where they came from:
+
+- **A folder above the project** (its `.piton/` and `.agents/skills`) is your own when it's in no Git repository. When it is
+  in one, such as a dotfiles repository, a repository around a submodule, or one its settings link to, Piton can't tell, and
+  asks you once per folder. If you trust the folder, its settings count as your own in every project below it. Until then,
+  or if you don't, only its restrictions, rules, policies, and role files apply. A Git repository in your home folder itself
+  doesn't count.
+- **A project's `config.local.toml` and `mcp.local.json`** are your own unless Git has them, or had them in any commit it
+  still knows, or they link into a repository. Then they count as the repository's committed files: the project's trust
+  question names them, and they can't set the host, `trust.reconfirm`, or your branch username. Piton remembers that it saw
+  one in Git, so removing it from Git later changes nothing. If the file is yours after all, take it out of Git and run
+  `piton trust reset --local-files`. Piton doesn't write settings or saved approvals to such a file, and says so.
+
+A running session keeps what its launch decided. When a pull brings a local file, the session stops following its grants.
 
 The same decision tells pi whether to load the repository's own files: its `.pi/` extensions, settings, skills,
 prompts, themes, and MCP servers, `.agents/skills`, and the servers in `.piton/mcp.json`. Piton passes pi
@@ -2039,11 +2065,11 @@ Piton's sessions.
 question when you start a session, and `piton start` in the terminal
 (or, with no terminal, it fails and names `piton trust allow`). pi.nvim can't ask: a resume it asks for (`:PiResume`)
 fails with the same message. The question lists every grant and what pi would load; the answer is kept for the grants it
-showed, per source checkout, so workers share it. Until you answer, nothing launches; if you don't trust it, sessions
+showed, per source checkout, so workers share it. Folders above the project that need an answer are asked about first. Until you answer, nothing launches; if you don't trust it, sessions
 start with its restrictions only.
 
 ```toml
-[trust]                  # your own files only: the global config.toml, a config.local.toml, a parent folder
+[trust]                  # your own files only
 reconfirm = "never"      # or "on-change"
 ```
 
@@ -2059,9 +2085,13 @@ piton trust deny [<path>]              # restrictions only, and pi loads nothing
                                        # --grants '<json list>': for the grants you were shown (status --json);
                                        # refused, exit 4, when they changed since
 piton trust reset [<path>]             # forget it, and the app runs you always allow on the host: the next launch asks
+piton trust reset --local-files [<path>]   # the project's config.local.toml and mcp.local.json are your own, though
+                                       # Git had them once; refused while it has them
+piton trust status|allow|deny|reset --folder [<folder>]   # the settings of that folder, for the projects below it
 ```
 
-`piton config check` says whether the repository is trusted and lists the grants left out; `piton sandbox show` lists
+`piton config check` says whether the repository, and each folder above that needs it, is trusted, and lists the grants
+left out with their file; `piton sandbox show` lists
 them as `untrusted`.
 
 **What trust lets in, and what it doesn't check:**

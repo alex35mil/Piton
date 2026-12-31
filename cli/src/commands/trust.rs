@@ -8,19 +8,28 @@ use super::{
 };
 use crate::{
     apps::TrustDecisionWire,
-    config::DaemonConfig,
+    config::{DaemonConfig, TrustSubject},
     daemon::{ControlRequest, ControlResponse},
     trust::{TrustNeeded, TrustState},
 };
 
 pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
     let here = |workspace: Option<PathBuf>| workspace.or_else(|| std::env::current_dir().ok()).unwrap_or_default();
+    let about = |folder: bool| match folder {
+        true => TrustSubject::Folder,
+        false => TrustSubject::Repository,
+    };
     match action {
-        TrustAction::Status { workspace, json } => {
+        TrustAction::Status {
+            workspace,
+            folder,
+            json,
+        } => {
             let response = control(
                 &config.socket,
                 ControlRequest::TrustStatus {
                     workspace: here(workspace),
+                    about: about(folder),
                 },
             )
             .await;
@@ -39,17 +48,66 @@ pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
                 other => report(other),
             }
         }
-        TrustAction::Allow { workspace, grants } => {
-            decide(config, here(workspace), TrustDecisionWire::Trusted, grants).await
+        TrustAction::Allow {
+            workspace,
+            folder,
+            grants,
+        } => {
+            decide(
+                config,
+                here(workspace),
+                about(folder),
+                TrustDecisionWire::Trusted,
+                grants,
+            )
+            .await
         }
-        TrustAction::Deny { workspace, grants } => {
-            decide(config, here(workspace), TrustDecisionWire::Declined, grants).await
+        TrustAction::Deny {
+            workspace,
+            folder,
+            grants,
+        } => {
+            decide(
+                config,
+                here(workspace),
+                about(folder),
+                TrustDecisionWire::Declined,
+                grants,
+            )
+            .await
         }
-        TrustAction::Reset { workspace } => {
+        TrustAction::Reset {
+            folder: true,
+            local_files: true,
+            ..
+        } => {
+            eprintln!("piton: --folder and --local-files don't go together");
+            ExitCode::from(2)
+        }
+        TrustAction::Reset {
+            workspace,
+            folder: false,
+            local_files: true,
+        } => {
+            let workspace = here(workspace);
+            match control(&config.socket, ControlRequest::TrustLocalFiles { workspace }).await {
+                Ok(ControlResponse::Trust { source, .. }) => {
+                    println!("{}: its local files are your own", source.display());
+                    ExitCode::SUCCESS
+                }
+                other => report(other),
+            }
+        }
+        TrustAction::Reset {
+            workspace,
+            folder,
+            local_files: false,
+        } => {
             match control(
                 &config.socket,
                 ControlRequest::TrustReset {
                     workspace: here(workspace),
+                    about: about(folder),
                 },
             )
             .await
@@ -69,6 +127,7 @@ pub async fn run(action: TrustAction, config: &DaemonConfig) -> ExitCode {
 async fn decide(
     config: &DaemonConfig,
     workspace: PathBuf,
+    about: TrustSubject,
     decision: TrustDecisionWire,
     shown: Option<String>,
 ) -> ExitCode {
@@ -84,6 +143,7 @@ async fn decide(
             &config.socket,
             ControlRequest::TrustStatus {
                 workspace: workspace.clone(),
+                about,
             },
         )
         .await
@@ -96,6 +156,7 @@ async fn decide(
         &config.socket,
         ControlRequest::TrustDecide {
             workspace,
+            about,
             decision,
             grants,
         },
@@ -162,7 +223,7 @@ fn contents(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if !grants.is_empty() {
-        lines.push("committed grants:".to_string());
+        lines.push("grants:".to_string());
         lines.extend(
             crate::trust::lines(grants, added.unwrap_or(grants))
                 .into_iter()
@@ -174,7 +235,7 @@ fn contents(
         lines.extend(resources.pi.iter().map(|path| format!("  {path}")));
     }
     if !resources.mcp_servers.is_empty() {
-        lines.push("MCP servers in .piton/mcp.json:".to_string());
+        lines.push("MCP servers in .piton/:".to_string());
         lines.extend(resources.mcp_servers.iter().map(|name| format!("  {name}")));
     }
     lines
@@ -192,7 +253,14 @@ pub fn ask(needed: &TrustNeeded) -> Option<Answer> {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return None;
     }
-    eprintln!("{} isn't trusted yet. Trusting it applies:", needed.source.display());
+    let source = needed.source.display();
+    match needed.about {
+        TrustSubject::Repository => eprintln!("{source} isn't trusted yet. Trusting it applies:"),
+        TrustSubject::Folder => eprintln!(
+            "The settings of {source} are in a Git repository, so Piton can't tell whether they're yours. Trusting them \
+             applies, in every project below:"
+        ),
+    }
     let added = match needed.added.len() == needed.grants.len() {
         true => None,
         false => Some(&needed.added),
@@ -221,6 +289,7 @@ pub async fn answer(config: &DaemonConfig, needed: &TrustNeeded, answer: &Answer
         &config.socket,
         ControlRequest::TrustDecide {
             workspace: needed.source.clone(),
+            about: needed.about,
             decision,
             grants: needed.grants.clone(),
         },

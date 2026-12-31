@@ -931,7 +931,8 @@ pub(super) mod tests {
                 }),
             },
             StepError::TrustNeeded {
-                needed: TrustNeeded {
+                needed: Box::new(TrustNeeded {
+                    about: crate::config::TrustSubject::Repository,
                     source: "/p/app".into(),
                     grants: Default::default(),
                     resources: Resources {
@@ -939,7 +940,7 @@ pub(super) mod tests {
                         mcp_servers: vec!["docs".into()],
                     },
                     added: Default::default(),
-                },
+                }),
             },
             StepError::Prompt { message: "x".into() },
             StepError::TimedOut {

@@ -11,7 +11,7 @@ use tokio::sync::oneshot;
 use super::answer::denied;
 use crate::{
     daemon::{Daemon, SourceUpdateError, SourceUpdated},
-    project::update::{Blocked, ProtectedFilesAnswer},
+    project::update::{Blocked, SourceAnswer},
     session::{
         SessionCmd, SessionKey,
         question::{
@@ -141,7 +141,7 @@ pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, branch: String) -> 
         Some(Err(refusal)) => return not_updated(refusal.to_string()),
         None => return SourceUpdateResponse::Ended,
     };
-    let mut approval = ProtectedFilesAnswer::Ask;
+    let mut approval = SourceAnswer::Ask;
     loop {
         // Its own task: the update finishes even when the workflow's connection closes.
         let update = {
@@ -151,11 +151,11 @@ pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, branch: String) -> 
         let blocked = match update.await {
             Ok(Ok(outcome)) => return SourceUpdateResponse::SourceUpdate { outcome },
             Ok(Err(SourceUpdateError::Failed { message })) => return not_updated(message),
-            // Asked again when the remote moved past the commit the user approved.
+            // Asked again when the remote moved past the commit the user approved, or it changes other files now.
             Ok(Err(SourceUpdateError::Blocked(blocked))) => *blocked,
             Err(e) => return not_updated(format!("the update failed: {e}")),
         };
-        let target = blocked.target.clone();
+        let (target, files) = (blocked.target.clone(), blocked.files.clone());
         let (reply, answer) = oneshot::channel();
         let asked = Asked { blocked, reply };
         if handle.tx.send(SessionCmd::SourceUpdateQuestion { asked }).is_err() {
@@ -164,7 +164,7 @@ pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, branch: String) -> 
         // Wakes the session when the asker stops waiting, so it drops the question or closes its dialog at once.
         let _wake = super::socket::WakeOnDrop(handle.tx.clone());
         match answer.await {
-            Ok(SourceUpdateAnswer::Write) => approval = ProtectedFilesAnswer::Approve { target },
+            Ok(SourceUpdateAnswer::Write) => approval = SourceAnswer::Approve { target, files },
             Ok(SourceUpdateAnswer::Leave) => return left(None),
             Ok(SourceUpdateAnswer::Denied(reason)) => return left(reason.as_deref()),
             Err(_) => return not_updated("the user didn't answer about its protected files".into()),

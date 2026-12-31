@@ -26,6 +26,8 @@ pub enum HandoffError {
     Missing,
     #[error("invalid launch environment: {0}")]
     Invalid(String),
+    #[error(transparent)]
+    Unreported(#[from] super::sandbox::Unreported),
     #[error("no command to run")]
     NoCommand,
     #[error("can't run {program}: {source}")]
@@ -84,7 +86,7 @@ pub fn exec(command: &[std::ffi::OsString]) -> HandoffError {
         let (program, args) = command.split_first().ok_or(HandoffError::NoCommand)?;
         // pi is fnox's child, not the process the daemon started: this process becomes pi, so it says so. A host
         // launch has no gate.
-        super::sandbox::report_launched("launch-exec", Some(&env), false);
+        super::sandbox::report_launched("launch-exec", Some(&env), false)?;
         env.remove(crate::agent::LAUNCH_TOKEN_ENV);
         use std::os::unix::process::CommandExt;
         // With the environment replaced, the program is found through pi's PATH.

@@ -89,7 +89,7 @@ public enum Request: Sendable, Hashable {
     /// Try again to remove what's left of a deleted worker's files.
     case workerClear(path: String)
     /// The user's answer to a create that came back `trustNeeded`, for the grants they were shown.
-    case trustDecide(workspace: String, decision: TrustDecision, grants: [String])
+    case trustDecide(workspace: String, source: String, decision: TrustDecision, grants: [String])
     case sessionStop(SessionKey)
     /// Restarts a live session on its conversation; without `interrupt`, one that would lose something isn't touched.
     case sessionRestart(SessionKey, interrupt: Bool)
@@ -443,9 +443,10 @@ public enum Request: Sendable, Hashable {
         case .workerClear(let path):
             fields["type"] = .string("worker.clear")
             fields["path"] = .string(path)
-        case .trustDecide(let workspace, let decision, let grants):
+        case .trustDecide(let workspace, let source, let decision, let grants):
             fields["type"] = .string("trust.decide")
             fields["workspace"] = .string(workspace)
+            fields["source"] = .string(source)
             fields["decision"] = .string(decision.rawValue)
             fields["grants"] = .array(grants.map { .string($0) })
         case .sessionStop(let key):

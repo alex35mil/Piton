@@ -17,14 +17,12 @@ pub mod place;
 mod pr_review;
 pub mod remote;
 pub mod shipped;
+mod submodules;
 pub mod tools;
 pub mod update;
 mod worker;
 
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 pub use self::leftovers::{ChangedFile, FileChange, Found, UnpublishedReview, UnpushedCommit};
@@ -155,35 +153,48 @@ pub fn is_worker_layout(worker: &Path, source: &Path) -> bool {
 /// `key` in the local config of the repository rooted at `path` (callers check that `path` has a `.git`). None when it isn't
 /// set; an error when that can't be told.
 fn git_config_local(path: &Path, key: &str) -> Result<Option<String>, ProjectError> {
+    local_value(path, |from| {
+        let args = [&["config"], from, &["--get", key]].concat();
+        let out = git::command(path, &args)?
+            .output()
+            .map_err(|e| crate::processes::open_files::explain(&e))?;
+        Ok(match out.status.code() {
+            Some(0) => {
+                Asked::Told(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|v| !v.is_empty()))
+            }
+            Some(1) => Asked::Told(None),
+            Some(_) | None => Asked::Failed(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        })
+    })
+}
+
+/// What a Git that ran came to.
+enum Asked {
+    /// The value, or none: the key isn't set.
+    Told(Option<String>),
+    /// It couldn't read the settings, and why.
+    Failed(String),
+}
+
+/// The value `get` finds with the arguments that say where to look. Its error is a Git that didn't run at all: that says
+/// nothing about the repository, so nothing else is tried.
+fn local_value(path: &Path, get: impl Fn(&[&str]) -> Result<Asked, String>) -> Result<Option<String>, ProjectError> {
     let unknown = |message: String| ProjectError::Unknown {
         path: path.to_path_buf(),
         message,
     };
-    // The value, or none when Git says the key isn't set (its exit code 1); else what Git says.
-    let get = |from: &[&str]| {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(path)
-            .arg("config")
-            .args(from)
-            .args(["--get", key])
-            .output()
-            .map_err(|e| e.to_string())?;
-        match out.status.code() {
-            Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|v| !v.is_empty())),
-            Some(1) => Ok(None),
-            Some(_) | None => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-        }
-    };
-    match get(&["--local"]) {
-        Ok(value) => Ok(value),
+    match get(&["--local"]).map_err(unknown)? {
+        Asked::Told(value) => Ok(value),
         // Git doesn't work with some folders (another user's, a `.git` that's no repository) whose file still says it.
-        Err(message) if path.join(".git").is_dir() => match std::fs::File::open(path.join(".git/config")) {
-            Ok(_) => get(&["--file", ".git/config"]).map_err(|_| unknown(message)),
+        Asked::Failed(message) if path.join(".git").is_dir() => match std::fs::File::open(path.join(".git/config")) {
+            Ok(_) => match get(&["--file", ".git/config"]).map_err(unknown)? {
+                Asked::Told(value) => Ok(value),
+                Asked::Failed(_) => Err(unknown(message)),
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(unknown(message)),
         },
-        Err(message) => Err(unknown(message)),
+        Asked::Failed(message) => Err(unknown(message)),
     }
 }
 
@@ -235,6 +246,34 @@ mod tests {
         assert!(validate_relative("a/../b").is_err());
         assert!(validate_relative("a//b").is_err());
         assert!(validate_relative("").is_err());
+    }
+
+    /// A Git that didn't start says nothing about a repository, also one whose settings file is missing. One that ran and
+    /// can't work with a folder leaves its file to be asked.
+    #[test]
+    fn a_git_that_did_not_run_is_never_a_setting_that_is_not_set() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let full = |_: &[&str]| Err("too many files".to_string());
+        assert!(matches!(
+            local_value(dir.path(), full),
+            Err(ProjectError::Unknown { message, .. }) if message == "too many files"
+        ));
+        let failed = |_: &[&str]| Ok(Asked::Failed("not a repository".into()));
+        assert_eq!(local_value(dir.path(), failed).unwrap(), None, "no file says it");
+        std::fs::write(dir.path().join(".git/config"), "").unwrap();
+        assert!(matches!(
+            local_value(dir.path(), failed),
+            Err(ProjectError::Unknown { .. })
+        ));
+        let second = |from: &[&str]| match from {
+            ["--local"] => Ok(Asked::Failed("not a repository".into())),
+            _ => Err("too many files".to_string()),
+        };
+        assert!(matches!(
+            local_value(dir.path(), second),
+            Err(ProjectError::Unknown { message, .. }) if message == "too many files"
+        ));
     }
 
     /// pi started in a folder inside a checkout belongs to that checkout.

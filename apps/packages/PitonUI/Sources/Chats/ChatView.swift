@@ -195,7 +195,7 @@ private struct ChatStart: View {
             actions.dialog = nil
             guard let decision else { return }
             request {
-                try await store.decideTrust(workspace: project, decision, grants: needed.grants)
+                try await store.decideTrust(workspace: project, needed, decision)
                 send(text)
             }
         }

@@ -13,11 +13,15 @@ use crate::config::{
     ConfigError,
     model::{
         client::ClientFile,
+        grants::Owner,
         host::HostFile,
         level::LevelKind,
         paths::{FilePair, PITON_DIR, Paths, Scope, Sharing},
     },
-    read::parse::{ConfigDoc, parse_global},
+    read::{
+        ownership::LocalOrigin,
+        parse::{ConfigDoc, parse_global},
+    },
 };
 
 /// The files a write goes to: a project's (the global tier's `config.toml`, or a repository's source checkout's
@@ -26,9 +30,8 @@ use crate::config::{
 pub enum WriteLevel {
     /// The global `config.toml`: the defaults every project inherits.
     Global,
-    Repository {
-        source: PathBuf,
-    },
+    /// Made by `crate::trust::repository_level`, which knows where the local file came from.
+    Repository { source: PathBuf, local: LocalOrigin },
     /// `config.host[.local].toml`.
     Host,
     /// `config.client.toml`.
@@ -48,7 +51,7 @@ impl WriteLevel {
     fn files(&self, paths: &Paths) -> FilePair {
         match self {
             WriteLevel::Global => paths.global_files(Scope::Project),
-            WriteLevel::Repository { source } => FilePair::project(&source.join(PITON_DIR)),
+            WriteLevel::Repository { source, .. } => FilePair::project(&source.join(PITON_DIR)),
             WriteLevel::Host => paths.global_files(Scope::Host),
             WriteLevel::Client => paths.global_files(Scope::Client),
         }
@@ -73,10 +76,33 @@ impl WriteLevel {
     fn validate(&self, text: &str, path: &Path, sharing: Sharing) -> Result<(), ConfigError> {
         match self {
             WriteLevel::Global => ConfigDoc::parse(text, path, LevelKind::Global, sharing)?.validate(),
-            WriteLevel::Repository { .. } => ConfigDoc::parse(text, path, LevelKind::Repository, sharing)?.validate(),
+            WriteLevel::Repository { local, .. } => {
+                let owner = match sharing {
+                    Sharing::Shared => Owner::by_place(LevelKind::Repository, sharing),
+                    Sharing::Local => local_owner(path, *local)?,
+                };
+                ConfigDoc::parse(text, path, LevelKind::Repository, sharing)?
+                    .owned_by(owner)?
+                    .validate()
+            }
             WriteLevel::Host => parse_global::<HostFile>(text, path).map(drop),
             WriteLevel::Client => parse_global::<ClientFile>(text, path).map(drop),
         }
+    }
+}
+
+/// Whose the local file at `path` will be once it's written; an error for one that came with the repository, whose
+/// readers wouldn't take what's written as the user's.
+fn local_owner(path: &Path, origin: LocalOrigin) -> Result<Owner, ConfigError> {
+    let refused = |reason: &str| Err(ConfigError::invalid(path, reason));
+    match origin {
+        LocalOrigin::User => Ok(Owner::User),
+        LocalOrigin::Unverified => Ok(Owner::Unverified),
+        LocalOrigin::Repository => refused(
+            "it's in Git, was once, or links into a repository, so what's set there may not count as yours: take it out \
+             of Git, then run `piton trust reset --local-files`",
+        ),
+        LocalOrigin::Unknown => refused("Piton can't tell whether it comes with the repository"),
     }
 }
 
@@ -433,7 +459,10 @@ mod tests {
 
         let source = dir.path().join("repo");
         let project = |sharing| ConfigFile {
-            level: WriteLevel::Repository { source: source.clone() },
+            level: WriteLevel::Repository {
+                source: source.clone(),
+                local: LocalOrigin::User,
+            },
             sharing,
         };
         project(Sharing::Shared)
@@ -484,7 +513,10 @@ mod tests {
             sharing: Sharing::Shared,
         };
         let project = ConfigFile {
-            level: WriteLevel::Repository { source },
+            level: WriteLevel::Repository {
+                source,
+                local: LocalOrigin::User,
+            },
             sharing: Sharing::Local,
         };
         let path = global.path(&paths).unwrap();

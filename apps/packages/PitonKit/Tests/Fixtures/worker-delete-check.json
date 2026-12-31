@@ -100,6 +100,10 @@
     }
   ],
   "seen": {
+    "folder": {
+      "device": 16777232,
+      "inode": 171981172
+    },
     "sessions": [
       7,
       11,
@@ -112,6 +116,10 @@
     "children": [
       {
         "path": "/Users/me/Projects/app.workers/oauth",
+        "folder": {
+          "device": 16777232,
+          "inode": 171981173
+        },
         "sessions": [
           21
         ],

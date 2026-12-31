@@ -120,7 +120,7 @@ struct Screen {
         var screens =
             windowScreens + previewScreens + sessionScreens + promptSettingsScreens + questionScreens + searchScreens
             + settingsScreens
-            + settingRowScreens
+            + settingRowScreens + trustScreens
         #if os(macOS)
             screens += setupScreens
         #endif

@@ -4976,6 +4976,7 @@ mod tests {
                     }],
                     seen: crate::daemon::DeleteSeen {
                         contents: crate::daemon::SeenContents {
+                            folder: crate::project::deletion::FolderId::made_up(16777232, 171981172),
                             sessions: vec![7, 11, 15],
                             busy: vec![7],
                             leftovers: "0123456789abcdef".into(),
@@ -4983,6 +4984,7 @@ mod tests {
                         children: vec![crate::daemon::SeenWorker {
                             path: "/Users/me/Projects/app.workers/oauth".into(),
                             contents: crate::daemon::SeenContents {
+                                folder: crate::project::deletion::FolderId::made_up(16777232, 171981173),
                                 sessions: vec![21],
                                 busy: vec![21],
                                 leftovers: "fedcba9876543210".into(),

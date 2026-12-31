@@ -126,6 +126,81 @@ struct FocusAreasTests {
         #expect(actions.outlinedRow == .session(8))
     }
 
+    /// The daemon's state from the protocol fixture, with `cards` chosen.
+    private func state(cards: SessionCards) throws -> DaemonState {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../PitonKit/Tests/Fixtures/daemon.json")
+        let line = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: fixture))
+        guard case .object(var state)? = line["state"], let settings = state["settings"]?.array else {
+            throw CancellationError()
+        }
+        state["settings"] = .array(
+            settings.map { setting in
+                guard setting["key"]?.string == LayoutPreferences.sessionCardsKey, case .object(var fields) = setting
+                else { return setting }
+                fields["value"] = .string(cards.rawValue)
+                return .object(fields)
+            })
+        return try JSON.object(state).decode(DaemonState.self)
+    }
+
+    /// → and ← expand and collapse the pile the outline is in, from any of its cards; ↩ opens a covered one as any other.
+    @Test func aPileOfShippedSessionsIsExpandedAndCollapsed() throws {
+        let actions = try window()
+        let shipped: [String: JSON] = ["stage": .string("shipped")]
+        actions.store.sessions = [
+            try liveSession(.idle),
+            try liveSession(.idle, shipped.merging(["key": .integer(8)]) { $1 }),
+            try liveSession(.idle, shipped.merging(["key": .integer(9)]) { $1 }),
+        ]
+        let epic = SessionGroup.Parent(id: "github:me/app#10", reference: "#10", title: "Epic", kind: .epic)
+        actions.store.sessionGroups = [
+            SessionGroup(
+                parent: epic, chat: nil, createdAt: 1, children: [.session(8), .session(9), .session(7)])
+        ]
+        @MainActor func covered() -> [SessionKey] {
+            actions.sessionList.projects.flatMap(\.rows).flatMap { row -> [SessionKey] in
+                switch row {
+                case .session: []
+                case .group(_, let lines): lines.compactMap(\.covers)
+                }
+            }
+        }
+        show([.sidebar, .prompt], on: actions)
+        _ = actions.press(key(.left))
+        #expect(actions.outlinedRow == .session(7) && covered() == [8, 9])
+        #expect(actions.activeOverlayKeys?.press(KeyChord(.right)) == true)
+        #expect(covered() == [8, 9], "the open one is in no pile")
+        #expect(actions.activeOverlayKeys?.press(KeyChord(.up)) == true)
+        #expect(actions.outlinedRow == .session(9), "a covered one")
+        #expect(actions.activeOverlayKeys?.press(KeyChord(.right)) == true)
+        #expect(covered().isEmpty && actions.outlinedRow == .session(9) && actions.selection == 7)
+        #expect(actions.activeOverlayKeys?.press(KeyChord(.up)) == true)
+        #expect(actions.activeOverlayKeys?.press(KeyChord(.left)) == true)
+        #expect(covered() == [8, 9] && actions.outlinedRow == .session(8))
+        #expect(actions.activeOverlayKeys?.press(KeyChord(.return)) == true)
+        #expect(actions.selection == 8 && covered() == [8, 9], "opened, it stays covered")
+        for next: SessionKey in [9, 7] {
+            actions.perform(.selectNextSession, on: KeymapContext.app.path)
+            #expect(actions.selection == next && covered() == [8, 9], "through the covered ones, as they're drawn")
+        }
+        // A click opens it too, but where that takes the list away.
+        let pile = try #require(actions.sessionList.pile(holding: 8))
+        actions.listPlace = .alone
+        actions.press(covered: 8, in: pile)
+        #expect(covered().isEmpty && actions.selection == 7)
+        actions.collapse(pile)
+        actions.listPlace = .beside
+        actions.press(covered: 8, in: pile)
+        #expect(covered().isEmpty && actions.selection == 8)
+        actions.collapse(pile)
+        // Compact cards are one line already.
+        actions.store.daemon = try state(cards: .compact)
+        #expect(covered().isEmpty)
+        actions.store.daemon = try state(cards: .normal)
+        #expect(covered() == [8, 9])
+    }
+
     @Test func aWidgetIsChosenAndExpanded() throws {
         let actions = try window()
         let views = show([.sidebar, .prompt, .widgets], on: actions)

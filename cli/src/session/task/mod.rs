@@ -97,7 +97,7 @@ pub fn spawn(config: Arc<DaemonConfig>, mut spec: LaunchSpec, hooks: Hooks) -> R
         args.len() + 1
     );
     let program = &program;
-    let mut command = Command::new(program);
+    let mut command = Command::from(crate::processes::command(program));
     command
         .args(&args)
         .current_dir(&spec.workspace.path)
@@ -766,6 +766,7 @@ impl SessionTask {
             }
             SessionCmd::BrowserEnded { tag } => self.browser_ended(&tag),
             SessionCmd::AppRuns(runs) => self.app_runs_changed(runs),
+            SessionCmd::Notice(text) => self.show_notice(text),
             SessionCmd::Approve { request, reply } => self.approval(request, reply),
             SessionCmd::Save { request, reply } => self.save(request, reply),
             SessionCmd::Told { call, reply } => {

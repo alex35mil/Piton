@@ -39,15 +39,15 @@ pub fn check(path: &Path) -> Result<(), StateError> {
     open_existing(path).map(drop)
 }
 
-/// The decision recorded for `source`, read-only, for `piton config` and `piton sandbox` outside the daemon: `None`
+/// What's recorded for `key`, read-only, for `piton config` and `piton sandbox` outside the daemon: `None`
 /// when there's none, or no database yet.
-pub fn read_trust(path: &Path, source: &Path) -> Result<Option<super::TrustRecord>, StateError> {
+pub fn read_trust(path: &Path, key: super::TrustKey<'_>) -> Result<Option<super::TrustRecord>, StateError> {
     let conn = match open_existing(path) {
         Ok(conn) => conn,
         Err(StateError::Missing { .. }) => return Ok(None),
         Err(e) => return Err(e),
     };
-    super::db::read_trust(&conn, path, source)
+    super::db::read_trust(&conn, path, key)
 }
 
 /// `source`'s worker rows, read-only, for `piton worker info` outside the daemon: none when there's no database yet.
@@ -164,7 +164,7 @@ fn remove_database(path: &Path) -> Result<(), StateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::FILE;
+    use crate::state::{FILE, TrustKey};
 
     #[test]
     fn export_and_import_keep_the_host() {
@@ -249,9 +249,10 @@ mod tests {
 
         let refused =
             |result: Result<(), StateError>| assert!(matches!(result, Err(StateError::BeforeConversion { .. })));
+        let project = TrustKey::Repository(Path::new("/p"));
         refused(check(&old));
         refused(export(&old, &dir.path().join("copy.db")));
-        refused(read_trust(&old, Path::new("/p")).map(drop));
+        refused(read_trust(&old, project).map(drop));
         refused(read_workers(&old, Path::new("/p")).map(drop));
         for force in [false, true] {
             refused(import(&old, &current, force));
@@ -273,7 +274,7 @@ mod tests {
         assert!(matches!(export(&current, &old), Err(StateError::Remains { .. })));
         assert!(matches!(import(&old, &current, true), Err(StateError::Remains { .. })));
         assert!(matches!(check(&old), Err(StateError::Missing { .. })));
-        assert_eq!(read_trust(&old, Path::new("/p")).unwrap(), None);
+        assert_eq!(read_trust(&old, project).unwrap(), None);
         assert_eq!(std::fs::read(&wal).unwrap(), changes);
         assert!(!old.exists());
 
@@ -282,7 +283,7 @@ mod tests {
         let refused = |result: Result<(), StateError>| assert!(matches!(result, Err(StateError::Remains { .. })));
         refused(check(&old));
         refused(State::open(&old).map(drop));
-        refused(read_trust(&old, Path::new("/p")).map(drop));
+        refused(read_trust(&old, project).map(drop));
         refused(read_workers(&old, Path::new("/p")).map(drop));
         for force in [false, true] {
             refused(import(&exported, &old, force));
@@ -303,7 +304,7 @@ mod tests {
         std::fs::write(&empty, "").unwrap();
         assert!(matches!(check(&empty), Err(StateError::NotAState { .. })));
         assert!(matches!(
-            read_trust(&empty, Path::new("/p")),
+            read_trust(&empty, TrustKey::Repository(Path::new("/p"))),
             Err(StateError::NotAState { .. })
         ));
         for force in [false, true] {

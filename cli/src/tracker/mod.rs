@@ -286,7 +286,7 @@ pub struct Context<'a> {
     pub base_env: &'a crate::launch::Env,
     /// The user's trust decision for the workspace's repository.
     pub trust: &'a (
-            dyn Fn(&crate::project::Workspace) -> Result<crate::trust::TrustState, crate::launch::LaunchError>
+            dyn Fn(&crate::project::Workspace) -> Result<crate::trust::WorkspaceTrust, crate::launch::LaunchError>
                 + Send
                 + Sync
         ),

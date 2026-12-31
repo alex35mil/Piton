@@ -23,7 +23,7 @@ use self::{
 };
 pub use self::{instance::Instance, seed::Seed};
 use crate::{
-    config::{ConfigError, GrantFilter, Paths, home},
+    config::{ConfigError, KeptGrants, Paths, home},
     daemon::{ControlRequest, ControlResponse, DraftTargetRequest, SessionCreate},
     launch::Env,
     pi::models::{ModelChoice, ModelRef, SessionModel, ThinkingLevel},
@@ -289,9 +289,10 @@ fn plant(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                         update: project::update::ProtectedFilesAnswer::Ask,
                     };
                     if workers.insert(name) {
-                        let worker = project::clone_worker(&request, None, None, &instance.paths(), &GrantFilter::None)
-                            .and_then(|cloned| cloned.reset(&ScratchGit, &|_| {}))
-                            .map_err(|e| failed(format!("worker {name}: {e}")))?;
+                        let worker =
+                            project::clone_worker(&request, None, None, &instance.paths(), &KeptGrants::none())
+                                .and_then(|cloned| cloned.reset(&ScratchGit, &|_| {}))
+                                .map_err(|e| failed(format!("worker {name}: {e}")))?;
                         state.worker_made(&worker, now)?;
                     }
                     project::workers_dir(&source)
@@ -356,7 +357,10 @@ fn numbered(title: &str, copy: usize, of: usize) -> String {
     }
 }
 
-/// Makes a scratch project: a repository with one commit of its files, and a bare `origin` that has it, which workers
+/// What a scratch project's repository ignores: the user's own settings.
+const LOCAL_SETTINGS: &str = "/.piton/*.local.*";
+
+/// Makes a scratch project: a repository with one commit of its files (its local settings ignored), and a bare `origin` that has it, which workers
 /// are created from. Returns its folder.
 fn plant_project(instance: &Instance, project: &Project) -> Result<PathBuf, String> {
     let source = instance.projects().join(&project.name);
@@ -371,6 +375,9 @@ fn plant_project(instance: &Instance, project: &Project) -> Result<PathBuf, Stri
     // Before the files: Git never reads a seed's as its own configuration (`--template=` keeps the user's hooks out).
     git::read(&source, &["init", "-q", "--template=", "-b", BRANCH])?;
     git::read(&remote, &["init", "-q", "--bare", "--template=", "-b", BRANCH])?;
+    let exclude = source.join(".git/info/exclude");
+    std::fs::create_dir_all(source.join(".git/info")).map_err(at(&exclude))?;
+    std::fs::write(&exclude, format!("{LOCAL_SETTINGS}\n")).map_err(at(&exclude))?;
     for (path, text) in &project.files {
         let file = source.join(path);
         if let Some(folder) = file.parent() {
@@ -381,7 +388,9 @@ fn plant_project(instance: &Instance, project: &Project) -> Result<PathBuf, Stri
     git::read(&source, &["config", "user.name", "Piton Dev"])?;
     git::read(&source, &["config", "user.email", "dev@piton.invalid"])?;
     git::read(&source, &["config", "commit.gpgsign", "false"])?;
-    git::read(&source, &["add", "--all", "--force"])?;
+    // `--force` for what the user's global ignores name; it would add the local settings too.
+    let but_local = format!(":(exclude,top,glob){}", LOCAL_SETTINGS.trim_start_matches('/'));
+    git::read(&source, &["add", "--all", "--force", "--", ".", &but_local])?;
     git::read(&source, &["commit", "-q", "--allow-empty", "-m", "Seed"])?;
     git::read(&source, &["remote", "add", "origin", &remote.to_string_lossy()])?;
     git::read(&source, &["push", "-q", "-u", "origin", BRANCH])?;
@@ -565,7 +574,9 @@ mod tests {
             checkout: project,
             relation: project::Relation::Source,
         };
-        let launch = crate::config::resolve_launch(&workspace, &instance.paths(), &GrantFilter::All).unwrap();
+        let launch =
+            crate::config::resolve_launch(&workspace, &instance.paths(), &crate::config::GrantFilter::All.into())
+                .unwrap();
         let kept: Vec<Preset> = launch.sandbox.presets.iter().map(|entry| entry.value).collect();
         assert_eq!(kept, presets);
         assert!(

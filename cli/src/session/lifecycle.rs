@@ -143,7 +143,7 @@ pub enum StepError {
     Worker { refusal: crate::project::WorkerRefusal },
     /// The repository needs the user's trust first: decide (`trust.decide`), then retry.
     #[error("{needed}")]
-    TrustNeeded { needed: crate::trust::TrustNeeded },
+    TrustNeeded { needed: Box<crate::trust::TrustNeeded> },
     #[error("{message}")]
     Launch {
         message: String,
@@ -200,7 +200,7 @@ impl From<LaunchError> for StepError {
         let message = e.to_string();
         // The one a client answers before a retry; `LaunchCause::of` covers every other.
         if let LaunchError::TrustNeeded(needed) = e {
-            return StepError::TrustNeeded { needed: *needed };
+            return StepError::TrustNeeded { needed };
         }
         StepError::Launch { message, cause }
     }

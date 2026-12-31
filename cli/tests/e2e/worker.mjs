@@ -4,14 +4,32 @@
 // The sandboxed launch is checked here through `piton sandbox show|why`, the daemon's own resolver. Launching it, and
 // what runs in the source's sandbox, need the host: worker-host.mjs.
 import { execFileSync } from "node:child_process";
-import { chmodSync, writeFileSync, readFileSync, readdirSync, renameSync, existsSync, lstatSync, mkdirSync } from "node:fs";
+import {
+    chmodSync,
+    writeFileSync,
+    readFileSync,
+    readdirSync,
+    renameSync,
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    symlinkSync,
+    unlinkSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
 import { projectID } from "./config.mjs";
+import { newSession } from "./config.mjs";
 import { said } from "./questions.mjs";
 import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
+
+/// A folder as a saved deletion names it.
+const folderId = (path) => {
+    const { dev, ino } = lstatSync(path);
+    return { device: dev, inode: ino };
+};
 
 await runCases({
     async "create, resolve its sandbox from the source's settings, delete"(ctx) {
@@ -370,6 +388,7 @@ await runCases({
         // The daemon stopped after accepting one: the next start finishes it, and doesn't resume its session.
         const left = {
             worker: three.path,
+            folder: folderId(three.path),
             source: ctx.source,
             name: "three",
             item: null,
@@ -545,6 +564,164 @@ await runCases({
         await until(async () => (await entry(four.key)) === undefined, "the start didn't remove them");
         assert.ok(await archived(four.key));
         assert.ok(!existsSync(aside));
+        c.close();
+    },
+
+    // What a confirmation lists is what goes: conversations of other workers stay, also one of the same name.
+    async "a deletion takes the sessions its confirmation lists"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const socket = join(ctx.dir, "state/piton.sock");
+        let c = viewClient(socket);
+        const until = async (check, what) => {
+            for (let i = 0; i < 200; i++) {
+                if (await check()) return;
+                await sleep(50);
+            }
+            assert.fail(what);
+        };
+        const db = (sql) => execFileSync("sqlite3", [join(ctx.dir, "state/piton.db"), sql]).toString().trim();
+        const fileOf = (key) => db(`SELECT c.path FROM sessions s JOIN conversations c ON c.id = s.conversation WHERE s.id = ${key}`);
+        const path = join(ctx.dir, "repo.workers/fix");
+        // The worker `fix`, new each time, with a session.
+        const worker = async () => {
+            const made = await cli(ctx, ["worker", "create", "fix", "--json"]);
+            assert.equal(made.code, 0, made.err);
+            const { key } = await piSession(c, ctx.source, { worker: "fix" });
+            return { key, file: fileOf(key) };
+        };
+        const remove = async (session, delete_sessions) => {
+            const check = await c.req("worker.delete_check", { path });
+            assert.deepEqual(check.sessions.map((s) => s.key), [session.key], "the confirmation lists its session");
+            assert.deepEqual(await c.req("worker.delete", { path, seen: check.seen, delete_sessions }), { state: "deleting" });
+            await until(async () => !(await c.req("sessions.list")).sessions.some((s) => s.key === session.key), "it's still listed");
+            await until(() => !existsSync(join(ctx.dir, "repo.workers")), "its files are still there");
+        };
+        const history = async () =>
+            (await c.req("project.sessions", { project: await projectID(c, ctx.source) })).sessions.filter((s) => s.kind === "archived").map((s) => s.key).sort();
+
+        const first = await worker();
+        const target = newSession(ctx.source, { worker: "fix" });
+        const draft = (await c.req("draft.save", { draft: "kept", target, text: "not sent yet", at: 1 })).draft;
+        await remove(first, false);
+        // A prompt for a worker that's gone isn't sent, and stays a draft.
+        const sent = await c.reqRaw("session.create", { draft: "kept", expected: draft.target });
+        assert.equal(sent.ok, false, JSON.stringify(sent));
+        assert.match(sent.error, /repo\.workers\/fix is not a directory/);
+        assert.ok((await c.req("sessions.list")).drafts.some((d) => d.key === "kept"));
+        const second = await worker();
+        await remove(second, false);
+        assert.deepEqual(await history(), [first.key, second.key]);
+        const third = await worker();
+        await remove(third, true);
+        assert.ok(!existsSync(third.file), "the listed one is deleted");
+        assert.deepEqual(await history(), [first.key, second.key]);
+        assert.ok(existsSync(first.file) && existsSync(second.file));
+
+        // A conversation another session has too stays with that one.
+        const fourth = await worker();
+        c.close();
+        await ctx.restart(() => db(`UPDATE sessions SET conversation = (SELECT conversation FROM sessions WHERE id = ${first.key}) WHERE id = ${fourth.key}`));
+        c = viewClient(socket);
+        assert.equal(fileOf(fourth.key), first.file);
+        await remove(fourth, true);
+        assert.deepEqual(await history(), [first.key, second.key]);
+        assert.ok(existsSync(first.file));
+        c.close();
+    },
+
+    // A deletion is for the folder the user was asked about, not for whatever is at its path later.
+    async "a deletion is for the folder it was confirmed for"(ctx) {
+        const trusted = await cli(ctx, ["trust", "status", "--json"]);
+        await cli(ctx, ["trust", "allow", "--grants", JSON.stringify(trusted.json.trust.grants)]);
+        const socket = join(ctx.dir, "state/piton.sock");
+        let c = viewClient(socket);
+        const path = join(ctx.dir, "repo.workers/fix");
+        const create = async () => {
+            const made = await cli(ctx, ["worker", "create", "fix", "--json"]);
+            assert.equal(made.code, 0, made.err);
+        };
+        const until = async (check, what) => {
+            for (let i = 0; i < 200; i++) {
+                if (await check()) return;
+                await sleep(50);
+            }
+            assert.fail(what);
+        };
+        const again = async () => {
+            assert.equal((await cli(ctx, ["worker", "delete", path])).code, 0);
+            await until(() => !existsSync(join(ctx.dir, "repo.workers")), "its files are still there");
+            await create();
+        };
+
+        // Made again while the user is asked: the app asks again, and an agent hears that it changed.
+        await create();
+        const check = await c.req("worker.delete_check", { path });
+        await again();
+        assert.equal((await c.req("worker.delete", { path, seen: check.seen })).refused?.kind, "changed");
+        const agent = await piSession(c, ctx.source);
+        const deleting = agentRequest(agent.relay, agent.token, { type: "worker_delete", path });
+        const question = await c.question();
+        await again();
+        await c.answer(agent.key, question, "once");
+        const answer = await deleting;
+        assert.equal(answer.refusal?.kind, "changed", JSON.stringify(answer));
+        assert.ok(existsSync(join(path, ".git")));
+
+        // One that goes on after a restart, not forced: what's at the path by then stays, whatever is in it, and the
+        // session says why until the user keeps the worker.
+        const { key } = await piSession(c, ctx.source, { worker: "fix" });
+        const entry = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key);
+        const aside = join(ctx.dir, "repo.workers/.deleted/fix-1");
+        const left = {
+            worker: path,
+            folder: folderId(path),
+            source: ctx.source,
+            name: "fix",
+            item: null,
+            aside,
+            asked: path,
+            position: 0,
+            force: false,
+            sessions: "delete",
+            listed: [key],
+            state: { state: "deleting" },
+        };
+        const save = (deletion) =>
+            execFileSync("sqlite3", [
+                join(ctx.dir, "state/piton.db"),
+                `INSERT INTO worker_deletions VALUES ('${deletion.aside}', '${JSON.stringify(deletion)}')`,
+            ]);
+        const elsewhere = join(ctx.dir, "elsewhere");
+        const mine = join(ctx.dir, "mine");
+        c.close();
+        await ctx.restart(() => {
+            renameSync(path, elsewhere);
+            mkdirSync(mine);
+            git(mine, "init", "-q");
+            writeFileSync(join(mine, "file"), "x");
+            symlinkSync(mine, path);
+            save(left);
+        });
+        c = viewClient(socket);
+        await until(async () => (await entry())?.state === "delete_failed", "no failure");
+        assert.match((await entry()).message, /another folder/);
+        assert.ok(existsSync(join(path, "file")) && existsSync(join(elsewhere, ".git")));
+        await c.req("worker.keep", { path });
+        assert.equal((await entry()).state, "stopped");
+
+        // The same for the place its files are removed from.
+        c.close();
+        await ctx.restart(() => {
+            unlinkSync(path);
+            mkdirSync(aside, { recursive: true });
+            writeFileSync(join(aside, "file"), "x");
+            save({ ...left, state: { state: "clearing" } });
+        });
+        c = viewClient(socket);
+        await until(async () => (await entry())?.state === "clear_failed", "no failure");
+        assert.match((await entry()).message, /another folder/);
+        assert.ok(existsSync(join(aside, "file")));
         c.close();
     },
 

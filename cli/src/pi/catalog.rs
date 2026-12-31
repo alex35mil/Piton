@@ -6,8 +6,8 @@
 //!   the host, once per pi package folder (an upgrade installs a new folder);
 //! - `baseUrl`s in the agent directory's `models.json`;
 //! - remote MCP servers' `url`s from the user's own MCP files: the global level's `mcp.json` and `mcp.local.json`, and
-//!   every level's `mcp.local.json`. A repository's committed `.piton/mcp.json` travels with the repository, so its hosts
-//!   aren't trusted: they're asked about like any host.
+//!   the `mcp.local.json` of each folder above and of the project that's the user's own (`LaunchConfig::mcp_hosts`). What
+//!   travels with a repository isn't trusted: its hosts are asked about like any host.
 //!
 //! Discovered, untrusted: `models-store.json`, which pi rewrites at startup and the sandbox can write. Its models are
 //! listed (`piton sandbox show`), never used for hosts: an agent could point a cached model anywhere.
@@ -17,9 +17,11 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::SystemTime,
 };
+
+use crate::config::McpHosts;
 
 /// Where a trusted host came from: what `piton sandbox why` and `show` name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -76,7 +78,7 @@ pub struct Builtin {
 pub enum BuiltinError {
     #[error("pi's package folder wasn't found from {launcher}")]
     NoPackage { launcher: String },
-    #[error("can't run node: {0}")]
+    #[error("can't run node: {}", crate::processes::open_files::explain(.0))]
     Spawn(std::io::Error),
     #[error("reading pi's catalog failed: {0}")]
     Failed(String),
@@ -129,7 +131,7 @@ pub fn builtin_for(command: &str, env: &crate::launch::Env) -> Result<Builtin, B
 
 /// Runs `builtin.mjs` with `node` against pi's package folder.
 pub fn read_builtin(node: &Path, package: &Path, env: &crate::launch::Env) -> Result<Builtin, BuiltinError> {
-    let out = std::process::Command::new(node)
+    let out = crate::processes::command(node)
         .args(["--input-type=module", "-e", BUILTIN_SCRIPT, "--"])
         .arg(package)
         .env_clear()
@@ -152,25 +154,35 @@ pub fn read_builtin(node: &Path, package: &Path, env: &crate::launch::Env) -> Re
 }
 
 /// The files the catalog reads for one launch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Files {
     /// The launch's agent directory: `models.json` and `models-store.json`.
     pub agent_dir: PathBuf,
     /// The user's own MCP files, farthest first.
-    pub mcp: Vec<PathBuf>,
+    pub mcp: McpHosts,
+    pub local: LocalFile,
 }
 
-impl Files {
-    /// The MCP files a launch with these configuration levels trusts: the global level's `mcp.json` and
-    /// `mcp.local.json`, and every level's `mcp.local.json`. A repository's or parent folder's committed `mcp.json` is
-    /// left out.
-    pub fn new(agent_dir: PathBuf, global: &Path, levels: &[PathBuf]) -> Self {
-        let mut mcp = vec![global.join("mcp.json")];
-        for level in std::iter::once(&global.to_path_buf()).chain(levels.iter().filter(|l| *l != global)) {
-            mcp.push(level.join("mcp.local.json"));
-        }
-        mcp.dedup();
-        Self { agent_dir, mcp }
+/// Whether the project's own `mcp.local.json` is the user's, asked each time the hosts are: it can come into Git, or a pull
+/// can bring it, while a session runs.
+#[derive(Clone)]
+pub struct LocalFile(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl LocalFile {
+    pub fn new(own: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(own))
+    }
+
+    /// For a run without a session: as Git says.
+    pub fn as_git_says(mcp: &McpHosts, home: &Path) -> Self {
+        let (mcp, home) = (mcp.clone(), home.to_path_buf());
+        Self::new(move || mcp.local_is_own(&home))
+    }
+}
+
+impl std::fmt::Debug for LocalFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LocalFile")
     }
 }
 
@@ -186,6 +198,8 @@ pub struct Catalog {
 struct Cache {
     /// Each file's modification time when it was read (`None`: absent).
     seen: Vec<(PathBuf, Option<SystemTime>)>,
+    /// Whether the project's own local file was the user's.
+    local: bool,
     hosts: Vec<TrustedHost>,
 }
 
@@ -201,7 +215,7 @@ impl Catalog {
     /// Every host pi may reach without asking, current as of now.
     pub fn trusted(&self) -> Vec<TrustedHost> {
         let mut paths = vec![self.files.agent_dir.join("models.json")];
-        paths.extend(self.files.mcp.iter().cloned());
+        paths.extend(self.files.mcp.files.iter().cloned());
         let seen: Vec<(PathBuf, Option<SystemTime>)> = paths
             .into_iter()
             .map(|p| {
@@ -209,10 +223,14 @@ impl Catalog {
                 (p, time)
             })
             .collect();
+        // Asks Git, so only when there's such a file.
+        let file = self.files.mcp.local();
+        let local = seen.iter().any(|(path, time)| *path == file && time.is_some()) && (self.files.local.0)();
         let mut cache = crate::session::lock(&self.cache);
-        if cache.seen != seen || cache.hosts.is_empty() {
-            cache.hosts = self.read();
+        if cache.seen != seen || cache.local != local || cache.hosts.is_empty() {
+            cache.hosts = self.read(local);
             cache.seen = seen;
+            cache.local = local;
         }
         cache.hosts.clone()
     }
@@ -224,7 +242,7 @@ impl Catalog {
             .find(|t| t.host == host && t.port.is_none_or(|p| p == port))
     }
 
-    fn read(&self) -> Vec<TrustedHost> {
+    fn read(&self, local: bool) -> Vec<TrustedHost> {
         let mut hosts = Vec::new();
         for (provider, list) in &self.builtin.providers {
             for host in list {
@@ -248,7 +266,8 @@ impl Catalog {
                 });
             }
         }
-        for path in &self.files.mcp {
+        let own = self.files.mcp.local();
+        for path in self.files.mcp.files.iter().filter(|file| local || **file != own) {
             for (server, url) in mcp_urls(path) {
                 if let Some(host) = url_host(&url) {
                     hosts.push(TrustedHost {
@@ -439,7 +458,16 @@ mod tests {
         )
         .unwrap();
 
-        let files = Files::new(agent.clone(), &global, &[global.clone(), repo.clone()]);
+        let now = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let own = now.clone();
+        let files = Files {
+            agent_dir: agent.clone(),
+            mcp: McpHosts {
+                files: vec![global.join("mcp.json"), repo.join("mcp.local.json")],
+                source: root.join("repo"),
+            },
+            local: LocalFile::new(move || own.load(std::sync::atomic::Ordering::Relaxed)),
+        };
         let catalog = Catalog::new(builtin(), files);
         let allowed = |host: &str, port| catalog.allows(host, port).map(|t| t.source);
         assert_eq!(
@@ -474,6 +502,11 @@ mod tests {
             allowed("evil.example", 443).is_none(),
             "the catalog cache is never trusted"
         );
+
+        // Asked again each time, whether or not the file changed.
+        now.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(allowed("mine.example", 443).is_none(), "it came into Git");
+        assert!(allowed("api.githubcopilot.com", 443).is_some());
 
         // The cache's models are listed.
         assert_eq!(

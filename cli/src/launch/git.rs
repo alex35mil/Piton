@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     config::DaemonConfig,
-    processes::quiet::{self, RunError},
+    processes::{
+        open_files::explain,
+        quiet::{self, RunError},
+    },
     project::{Workspace, remote::CommandFailure, update::GitRunner},
 };
 
@@ -32,7 +35,7 @@ impl CheckoutGit {
         tools: &crate::integrations::Integrations,
         base: &Env,
         workspace: &Workspace,
-        filter: &crate::config::GrantFilter,
+        filter: &crate::config::KeptGrants,
     ) -> Result<Self, LaunchError> {
         let checkout = workspace.checkout.as_path();
         let resolved = resolve_config(config, workspace, filter)?;
@@ -121,7 +124,7 @@ impl CheckoutGit {
             git_args,
             &self.env,
         )?;
-        let mut command = Command::new(&call.program);
+        let mut command = crate::processes::command(&call.program);
         command
             .args(&call.args)
             .env_clear()
@@ -138,7 +141,7 @@ impl GitRunner for CheckoutGit {
         let out = self
             .command(checkout, args)?
             .output()
-            .map_err(|e| format!("can't run git: {e}"))?;
+            .map_err(|e| format!("can't run git: {}", explain(&e)))?;
         result(out.status, &out.stdout, &out.stderr)
     }
 
@@ -159,7 +162,7 @@ pub(crate) fn run_remote(command: &mut tokio::process::Command, silence: Duratio
         Ok(out) => result(out.status, &out.stdout, &out.stderr).map_err(|stderr| CommandFailure::Failed { stderr }),
         Err(RunError::Silent { after }) => Err(CommandFailure::Silent { after }),
         Err(RunError::Io(e)) => Err(CommandFailure::Failed {
-            stderr: format!("can't run git: {e}"),
+            stderr: format!("can't run git: {}", explain(&e)),
         }),
     }
 }

@@ -8,7 +8,9 @@
 //! - [`table`]: the process table and each process's memory.
 //! - [`registry`]: the trees the daemon watches, by session, and the processes it couldn't stop.
 //! - [`quiet`]: running a command that's ended when it goes silent.
+//! - [`open_files`]: how many files the daemon may have open, and [`command`], which every program it starts begins with.
 
+pub mod open_files;
 pub mod quiet;
 pub mod registry;
 pub mod table;
@@ -23,7 +25,10 @@ use nix::{
     unistd::Pid,
 };
 
+#[cfg(target_os = "macos")]
+pub use self::table::pid_version;
 pub use self::{
+    open_files::command,
     registry::{AfterExit, Registry, Report, Running, Survivor, shown_command},
     table::{Process, Table, descends_from, executable},
 };

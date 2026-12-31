@@ -22,6 +22,9 @@ let windowScreens: [Screen] = [
         "focus-sidebar", "The focus moved to the sidebar, and on to a session that isn't open",
         session: Fixtures.Session.idle, steps: ["key control+shift+left", "key up up"]),
     window(
+        "focus-shipped", "The focus on a covered card in the sidebar, whose pile \u{2192} expands", session: 63,
+        data: Fixtures.shippedTasks, steps: ["key control+shift+left", "key up up"]),
+    window(
         "focus-widgets", "The focus moved to the widgets, and one collapsed", session: Fixtures.Session.idle,
         steps: ["key control+shift+right", "key down", "key space"]),
     window("assistant", "The Assistant's button, unread and waiting for the user", data: Fixtures.projects),

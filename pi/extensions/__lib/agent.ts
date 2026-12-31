@@ -121,8 +121,8 @@ export type SessionRuntime = "host" | "sandbox"
 export type FactRelation = { kind: "source" } | { kind: "worker"; source: string; name: string }
 
 /**
- * The session's view, as the daemon decided it at launch: its runtime, the repository grants it keeps (the launch's, by
- * design), its protected files, the global configuration folder, and its workspace.
+ * The session's view, as the daemon decided it at launch: its runtime, the grants it keeps (never more than the
+ * launch's), its protected files, the global configuration folder, and its workspace.
  */
 export type Reviewer =
     | { kind: "follow"; thinking?: string }
@@ -143,7 +143,8 @@ export interface Facts {
     /** The session's gates (its chat's, for a chat's session), read live: the user may change them at any time. */
     gates: Gates
     runtime: SessionRuntime
-    grants: { kind: "all" } | { kind: "none" } | { kind: "only"; grants: string[] }
+    /** Which grants of the settings files it keeps (`KeptGrants` in the CLI): only `piton` reads it. */
+    grants: unknown
     protected: unknown
     global: string
     workspace: { path: string; checkout: string; relation: FactRelation }

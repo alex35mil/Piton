@@ -10,7 +10,7 @@
 //! that's missing: the daemon can't send a placeholder.
 
 use crate::{
-    config::{GrantFilter, ResolvedMcp},
+    config::{KeptGrants, ResolvedMcp},
     launch::{
         self, Prepared, SessionRuntime,
         fnox::{FnoxError, ProxyRule, RuleSource},
@@ -126,7 +126,7 @@ fn source<'a>(rules: &'a [ProxyRule], variable: &str, host: &str) -> Source<'a> 
 pub async fn resolve(
     context: &super::Context<'_>,
     workspace: &crate::project::Workspace,
-    filter: &GrantFilter,
+    filter: &KeptGrants,
     servers: &ResolvedMcp,
     server: &str,
     host: &str,

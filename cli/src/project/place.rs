@@ -252,11 +252,7 @@ pub mod tests {
         }
 
         fn git(path: &Path, args: &[&str]) {
-            let done = std::process::Command::new("git")
-                .arg("-C")
-                .arg(path)
-                .args(args)
-                .status();
+            let done = crate::project::git::command(path, args).unwrap().status();
             assert!(done.unwrap().success());
         }
 

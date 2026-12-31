@@ -11,7 +11,6 @@ use std::{
     ffi::CString,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use serde::{Deserialize, Serialize};
@@ -41,13 +40,13 @@ pub struct Mise {
 
 impl Mise {
     fn run(&self, args: &[&std::ffi::OsStr]) -> std::result::Result<String, String> {
-        let out = Command::new(&self.program)
+        let out = crate::processes::command(&self.program)
             .args(&self.args)
             .args(args)
             .env_clear()
             .envs(&self.env)
             .output()
-            .map_err(|e| format!("can't run mise: {e}"))?;
+            .map_err(|e| format!("can't run mise: {}", crate::processes::open_files::explain(&e)))?;
         match out.status.success() {
             true => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
             false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
@@ -396,7 +395,7 @@ type Result<T> = std::result::Result<T, WorkerRefusal>;
 fn permissions(
     source: &Path,
     paths: &crate::config::Paths,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
 ) -> Result<crate::config::WorkerPermissions> {
     let workspace = project::Workspace {
         path: source.to_path_buf(),
@@ -415,7 +414,7 @@ fn permissions(
 pub fn protected_files_rule(
     source: &Path,
     paths: &crate::config::Paths,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
 ) -> Result<crate::config::PermissionMode> {
     Ok(permissions(source, paths, filter)?.update_protected_files())
 }
@@ -448,7 +447,7 @@ pub fn clone(
     found: Option<WorkBase>,
     mise: Option<&Mise>,
     paths: &crate::config::Paths,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
 ) -> Result<Cloned> {
     let source = checked_source(&request.source)?;
     let slug = project::name::slug(&request.name).ok_or_else(|| WorkerRefusal::InvalidName {
@@ -617,7 +616,7 @@ pub fn create(
     found: Option<WorkBase>,
     mise: Option<&Mise>,
     paths: &crate::config::Paths,
-    filter: &crate::config::GrantFilter,
+    filter: &crate::config::KeptGrants,
     git: &dyn GitRunner,
 ) -> Result<WorkerInfo> {
     clone(request, found, mise, paths, filter)?.reset(git, &|_| {})
@@ -930,6 +929,8 @@ use super::git::read as git_ok;
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
     use crate::project::{
         pr_review::{PrReview, pr_review},
@@ -961,7 +962,7 @@ mod tests {
             found,
             mise,
             paths,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &Recorder::default(),
         )
     }
@@ -988,8 +989,9 @@ mod tests {
             refuse_leftovers(&worker.path, &[("w".into(), worker.path.clone())], Vec::new())?;
         }
         let aside = deletion::aside_of(&worker.path, 1).unwrap();
-        deletion::move_aside(&worker.path, &aside, mise).unwrap();
-        deletion::clear(&aside).unwrap();
+        let folder = deletion::FolderId::of(&worker.path).ok();
+        deletion::move_aside(&worker.path, folder, &aside, mise).unwrap();
+        deletion::clear(&aside, folder).unwrap();
         deletion::tidy(&aside);
         Ok(())
     }
@@ -1383,7 +1385,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &git,
         )
         .unwrap();
@@ -1398,7 +1400,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &git,
         ) {
             Err(WorkerRefusal::ProtectedFilesUpdate(blocked)) => blocked,
@@ -1426,7 +1428,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &git,
         )
         .unwrap();
@@ -1458,7 +1460,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &Recorder::default(),
         ) {
             Err(WorkerRefusal::UpdateDenied {
@@ -1483,7 +1485,7 @@ mod tests {
             None,
             None,
             &p,
-            &crate::config::GrantFilter::All,
+            &crate::config::GrantFilter::All.into(),
             &Recorder::default(),
         )
         .unwrap();
@@ -1498,7 +1500,7 @@ mod tests {
                 None,
                 None,
                 &p,
-                &crate::config::GrantFilter::All,
+                &crate::config::GrantFilter::All.into(),
                 &Recorder::default()
             ),
             Err(WorkerRefusal::ProtectedFilesUpdate(_))
@@ -1517,14 +1519,14 @@ mod tests {
         )
         .unwrap();
         let mode = |filter| permissions(&source, &p, &filter).unwrap().update_protected_files();
-        assert_eq!(mode(GrantFilter::All), PermissionMode::Allow);
-        assert_eq!(mode(GrantFilter::None), PermissionMode::Ask);
+        assert_eq!(mode(GrantFilter::All.into()), PermissionMode::Allow);
+        assert_eq!(mode(GrantFilter::None.into()), PermissionMode::Ask);
         std::fs::write(
             source.join(".piton/config.toml"),
             "[workers.permissions]\nupdate_protected_files = \"deny\"\n",
         )
         .unwrap();
-        assert_eq!(mode(GrantFilter::None), PermissionMode::Deny);
+        assert_eq!(mode(GrantFilter::None.into()), PermissionMode::Deny);
     }
 
     /// Deletion never touches the network or the source: an unreachable remote that has commits the source lacks.
@@ -1650,7 +1652,8 @@ mod tests {
         let blocked = trusted.path.parent().unwrap().join(".deleted");
         std::fs::write(&blocked, "not a folder").unwrap();
         let aside = crate::project::deletion::aside_of(&trusted.path, 1).unwrap();
-        assert!(crate::project::deletion::move_aside(&trusted.path, &aside, Some(&mise)).is_err());
+        let folder = crate::project::deletion::FolderId::of(&trusted.path).ok();
+        assert!(crate::project::deletion::move_aside(&trusted.path, folder, &aside, Some(&mise)).is_err());
         assert!(trusted.path.is_dir() && mise.trusts(&trusted.path).unwrap());
         std::fs::remove_file(&blocked).unwrap();
 
@@ -1778,6 +1781,15 @@ mod tests {
         )
         .unwrap();
         let w = &info.path;
+        let library = source.parent().unwrap().join("library");
+        git(source.parent().unwrap(), &["init", "-q", library.to_str().unwrap()]);
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        git(
+            &library,
+            &[&identity[..], &["commit", "-q", "--allow-empty", "-m", "one"]].concat(),
+        );
+        let add = ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add"];
+        git(w, &[&add[..], &[library.to_str().unwrap(), "library"]].concat());
         std::fs::write(w.join("mise.toml"), "base\n").unwrap();
         git(w, &["add", "mise.toml"]);
         git(w, &["commit", "-q", "-m", "base"]);
@@ -1816,6 +1828,11 @@ mod tests {
         std::fs::write(&file, record("contributorReview", w).to_string()).unwrap();
         assert_eq!(pr_review(w), pristine);
         assert!(!uncommitted(&leftovers(w)) && !unpublished(&leftovers(w)));
+        // Work inside a submodule isn't the review's.
+        std::fs::write(w.join("library/new"), "work").unwrap();
+        assert_eq!(pr_review(w), pristine);
+        assert!(uncommitted(&leftovers(w)));
+        std::fs::remove_file(w.join("library/new")).unwrap();
 
         // A record for another checkout or a finished review doesn't apply.
         std::fs::write(&file, record("contributorReview", &source).to_string()).unwrap();

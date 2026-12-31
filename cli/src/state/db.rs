@@ -129,13 +129,13 @@ impl State {
             .map_err(|source| sqlite(&self.path, source))
     }
 
-    /// The decision recorded for a source checkout; `None` when there's none.
-    pub fn trust(&self, source: &Path) -> Result<Option<TrustRecord>, StateError> {
-        read_trust(&self.conn, &self.path, source)
+    /// What's recorded for `key`; `None` when there's nothing.
+    pub fn trust(&self, key: TrustKey<'_>) -> Result<Option<TrustRecord>, StateError> {
+        read_trust(&self.conn, &self.path, key)
     }
 
-    /// Records the decision for a source checkout, replacing any earlier one.
-    pub fn set_trust(&self, source: &Path, record: &TrustRecord) -> Result<(), StateError> {
+    /// Records what's known for `key`, replacing anything earlier.
+    pub fn set_trust(&self, key: TrustKey<'_>, record: &TrustRecord) -> Result<(), StateError> {
         let grants = serde_json::to_string(&record.grants).map_err(|e| StateError::Encoding {
             path: self.path.clone(),
             reason: e.to_string(),
@@ -144,23 +144,32 @@ impl State {
             .execute(
                 "INSERT INTO trust (source, decision, grants, decided_at) VALUES (?1, ?2, ?3, ?4) \
                  ON CONFLICT (source) DO UPDATE SET decision = ?2, grants = ?3, decided_at = ?4",
-                params![
-                    source.to_string_lossy(),
-                    record.decision.name(),
-                    grants,
-                    record.decided_at
-                ],
+                params![key.source(), record.decision.name(), grants, record.decided_at],
             )
             .map_err(|source| sqlite(&self.path, source))?;
         Ok(())
     }
 
-    /// Forgets the decision for a source checkout: the next launch there asks again. Whether there was one.
-    pub fn reset_trust(&self, source: &Path) -> Result<bool, StateError> {
+    /// Forgets what's recorded for `key`: the next launch there looks, or asks, again. Whether there was something.
+    pub fn reset_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
         self.conn
-            .execute("DELETE FROM trust WHERE source = ?1", params![source.to_string_lossy()])
+            .execute("DELETE FROM trust WHERE source = ?1", params![key.source()])
             .map(|n| n > 0)
             .map_err(|source| sqlite(&self.path, source))
+    }
+
+    /// Records each of `records`, or forgets the key of one that's `None`: all of them, or none when one fails.
+    pub fn replace_trust(&self, records: &[(TrustKey<'_>, Option<TrustRecord>)]) -> Result<(), StateError> {
+        let failed = |source| sqlite(&self.path, source);
+        // Dropped without a commit, it's rolled back.
+        let tx = self.conn.unchecked_transaction().map_err(failed)?;
+        for (key, record) in records {
+            match record {
+                Some(record) => self.set_trust(*key, record)?,
+                None => self.reset_trust(*key).map(drop)?,
+            }
+        }
+        tx.commit().map_err(failed)
     }
 
     /// The tables with rows besides this host's identity: state an import over this database would lose.
@@ -203,6 +212,28 @@ impl State {
     }
 }
 
+/// What a row of `trust` is about. Each kind has its own form of `source`, so no two share a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustKey<'a> {
+    /// The user's answer for a source checkout: its path.
+    Repository(&'a Path),
+    /// The user's answer for the settings of a folder above projects.
+    Folder(&'a Path),
+    /// No answer: a project's local file was seen in its repository. Kept as declined, with no grants.
+    CameWithGit(&'a Path),
+}
+
+impl TrustKey<'_> {
+    /// A path is absolute, so a prefixed one is never a repository's.
+    fn source(self) -> String {
+        match self {
+            TrustKey::Repository(source) => source.to_string_lossy().into_owned(),
+            TrustKey::Folder(folder) => format!("folder:{}", folder.display()),
+            TrustKey::CameWithGit(file) => format!("git:{}", file.display()),
+        }
+    }
+}
+
 /// What the user decided about a repository's grants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
@@ -227,13 +258,13 @@ pub struct TrustRecord {
     pub decided_at: String,
 }
 
-/// The decision for `source` in an open database (also used read-only, outside the daemon).
-pub(super) fn read_trust(conn: &Connection, path: &Path, source: &Path) -> Result<Option<TrustRecord>, StateError> {
+/// What's recorded for `key` in an open database (also used read-only, outside the daemon).
+pub(super) fn read_trust(conn: &Connection, path: &Path, key: TrustKey<'_>) -> Result<Option<TrustRecord>, StateError> {
     use rusqlite::OptionalExtension;
     let row: Option<(String, String, String)> = conn
         .query_row(
             "SELECT decision, grants, decided_at FROM trust WHERE source = ?1",
-            params![source.to_string_lossy()],
+            params![key.source()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
@@ -310,7 +341,8 @@ mod tests {
     fn keeps_trust_per_source() {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(&db(&dir)).unwrap();
-        let source = Path::new("/Users/a/repo");
+        let path = Path::new("/Users/a/repo");
+        let source = TrustKey::Repository(path);
         assert_eq!(state.trust(source).unwrap(), None);
         let record = TrustRecord {
             decision: Decision::Trusted,
@@ -319,18 +351,56 @@ mod tests {
         };
         state.set_trust(source, &record).unwrap();
         assert_eq!(state.trust(source).unwrap(), Some(record.clone()));
-        assert_eq!(state.trust(Path::new("/Users/a/other")).unwrap(), None);
+        assert_eq!(
+            state.trust(TrustKey::Repository(Path::new("/Users/a/other"))).unwrap(),
+            None
+        );
+        assert_eq!(state.trust(TrustKey::Folder(path)).unwrap(), None);
+        assert_eq!(state.trust(TrustKey::CameWithGit(path)).unwrap(), None);
         let declined = TrustRecord {
             decision: Decision::Declined,
             grants: Default::default(),
             decided_at: "2026-11-25T00:00:00Z".into(),
         };
+        state.set_trust(TrustKey::Folder(path), &record).unwrap();
         state.set_trust(source, &declined).unwrap();
         assert_eq!(state.trust(source).unwrap(), Some(declined));
         assert_eq!(state.tables_with_state().unwrap(), ["trust"]);
         assert!(state.reset_trust(source).unwrap());
         assert!(!state.reset_trust(source).unwrap());
         assert_eq!(state.trust(source).unwrap(), None);
+        assert_eq!(state.trust(TrustKey::Folder(path)).unwrap(), Some(record));
+    }
+
+    /// The second record can't be written: the first one's change goes too.
+    #[test]
+    fn trust_is_replaced_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&db(&dir)).unwrap();
+        let [first, second] = ["/r/a", "/r/b"].map(|file| TrustKey::CameWithGit(Path::new(file)));
+        let record = |decision| TrustRecord {
+            decision,
+            grants: Default::default(),
+            decided_at: "2026-12-31T00:00:00Z".into(),
+        };
+        let (before, after) = (record(Decision::Declined), record(Decision::Trusted));
+        state.set_trust(first, &before).unwrap();
+        state
+            .conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER full BEFORE INSERT ON trust WHEN NEW.source = 'git:/r/b' \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )
+            .unwrap();
+        let claims = [(first, Some(after.clone())), (second, Some(after.clone()))];
+        assert!(state.replace_trust(&claims).is_err());
+        assert_eq!(state.trust(first).unwrap(), Some(before));
+        assert_eq!(state.trust(second).unwrap(), None);
+        state.conn.execute_batch("DROP TRIGGER full").unwrap();
+        state.replace_trust(&claims).unwrap();
+        assert_eq!(state.trust(second).unwrap(), Some(after.clone()));
+        state.replace_trust(&[(first, None), (second, Some(after))]).unwrap();
+        assert_eq!(state.trust(first).unwrap(), None);
     }
 
     /// What this binary can't use is refused, and stays exactly as it is.

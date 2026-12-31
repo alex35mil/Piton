@@ -160,7 +160,7 @@ mod tests {
             stream,
             "s",
             "tok",
-            &super::super::facts::FactsRequest {},
+            &super::super::facts::FactsRequest { local_config: false },
             ANSWER_TIMEOUT,
         )
         .unwrap();

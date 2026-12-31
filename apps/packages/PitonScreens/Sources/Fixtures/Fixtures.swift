@@ -328,9 +328,12 @@ enum Fixtures {
         return (labeled(stages), labeled(epics))
     }()
 
-    /// `epics` with compact session cards.
-    static let compactEpics: FixtureData = {
-        var data = epics
+    /// `epics` and `shippedTasks` with compact session cards.
+    static let compactEpics = compact(epics)
+    static let compactShippedTasks = compact(shippedTasks)
+
+    private static func compact(_ data: FixtureData) -> FixtureData {
+        var data = data
         guard case .object(var line) = data.daemon, case .object(var state)? = line["state"],
             let settings = state["settings"]?.array, case .object(var cards)? = settings.first
         else { preconditionFailure("the fixture's daemon has no settings") }
@@ -342,7 +345,7 @@ enum Fixtures {
         line["state"] = .object(state)
         data.daemon = .object(line)
         return data
-    }()
+    }
 
     /// Epics' chats heading their groups: running, stopped, flagged, shipped, and one that never ran.
     static let epics: FixtureData = {
@@ -401,6 +404,74 @@ enum Fixtures {
             "sessions": .array(
                 epics.indices.map { n in
                     session(SessionKey(60 + n), "A Task of it", minutes: 9, Self.live(.idle, ["stage": "ready"]))
+                }),
+        ]
+        return data
+    }()
+
+    /// An Epic whose Tasks shipped in piles between its other ones: one of three with an unread session, a flagged one that
+    /// stays whole, one over a parent Task's chat, and one at the end, whose last card nothing covers.
+    static let shippedTasks: FixtureData = {
+        var data = nothing
+        let epic: JSON = ["id": "github:me/app#1070", "reference": "#1070", "title": "Local-first work"]
+        let parentTask: JSON = ["id": "github:me/app#1207", "reference": "#1207", "title": "Trackers offline"]
+        let flag: JSON = [
+            "key": "needs_review", "note": "Try it on the iPad",
+            "kind": ["name": "Needs Review", "color": "purple", "priority": "normal"], "at": 1,
+        ]
+        let tasks: [(key: SessionKey, worker: String, title: String, stage: WorkStage, fields: [String: JSON])] = [
+            (60, "1094-local-first-architecture", "Architecture for local-first work", .shipped, [:]),
+            (61, "1103-steady-kit-tests", "Tests hold up on a busy machine", .shipped, ["unread": true]),
+            (62, "1196-launch-reports", "Take a report only from its launch", .shipped, [:]),
+            (63, "1201-state-database", "Move sessions to the database", .implementing, [:]),
+            (64, "1202-scopes", "Scopes between projects", .shipped, [:]),
+            (65, "1203-accounts", "Accounts on a host", .shipped, ["flag": flag]),
+            (66, "1204-runners", "Runners beside the daemon", .shipped, [:]),
+            (67, "1208-queue", "Queue what the tracker missed", .shipped, [:]),
+            (68, "1209-replay", "Replay it once back online", .ready, [:]),
+            (69, "1205-hooks", "Hooks for a worker's start", .shipped, [:]),
+            (70, "1206-cleanup", "Remove the old state files", .shipped, [:]),
+        ]
+        func chat(_ id: Int64, _ item: JSON, _ kind: JSON, _ title: String) -> JSON {
+            [
+                "chat": .integer(id), "name": .string(title), "parent": kind, "favorite": false,
+                "scope": ["kind": "parent", "source": .string(project), "item": item],
+                "gates": ["plan": false, "submit": false, "ship": true],
+                "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
+                "message_at": ago(minutes: 2),
+                "session": session(
+                    SessionKey(80 + id), title, minutes: 2, live(.working, ["stage": "implementing"])),
+            ]
+        }
+        func child(_ key: Int64) -> JSON { ["kind": "session", "session": .integer(key)] }
+        func parent(_ item: JSON, _ kind: JSON) -> JSON {
+            guard case .object(let fields) = item else { return item }
+            return .object(fields.merging(["kind": kind]) { $1 })
+        }
+        let nested: JSON = [
+            "parent": parent(parentTask, "task"), "chat": 11, "created_at": ago(minutes: 90),
+            "children": [child(67), child(68)],
+        ]
+        data.sessions = [
+            "type": "sessions", "drafts": [],
+            "groups": [
+                [
+                    "parent": parent(epic, "epic"), "chat": 10, "created_at": ago(minutes: 100),
+                    "children": .array(
+                        (60...66).map(child) + [["kind": "group", "group": nested]] + (69...70).map(child)),
+                ]
+            ],
+            "chats": [chat(10, epic, "epic", "Local-first work"), chat(11, parentTask, "task", "Trackers offline")],
+            "sessions": .array(
+                tasks.map { task in
+                    let place: [String: JSON] = [
+                        "stage": .string(task.stage.rawValue),
+                        "checkout": ["kind": "worker", "name": .string(task.worker)],
+                    ]
+                    return session(
+                        task.key, task.title, minutes: 9,
+                        live(task.stage == .implementing ? .working : .idle, clients: 0, place)
+                            .merging(task.fields) { $1 })
                 }),
         ]
         return data

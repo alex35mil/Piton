@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     config::{PermissionMode, SessionPermission},
-    daemon::{Daemon, Deleted, WorkerEntry},
+    daemon::{AskedFolder, Daemon, Deleted, WorkerEntry},
     project::{WorkerInfo, WorkerRefusal},
     session::{
         SessionCmd, SessionKey,
@@ -333,16 +333,21 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
         },
         // Deleted already: nothing to ask. What couldn't be removed of it is tried again.
         WorkerRequest::Delete { path } if crate::daemon::deleted_workers_source(&path).as_ref() == Some(&source) => {
-            detached(delete(daemon.clone(), session, source, path)).await
+            detached(delete(daemon.clone(), session, source, path, AskedFolder::Gone)).await
         }
         WorkerRequest::Delete { path } => {
-            let worker = match tokio::task::spawn_blocking({
+            // The folder too: the user's answer is about this one, whatever is at its path by then.
+            let (worker, folder) = match tokio::task::spawn_blocking({
                 let daemon = daemon.clone();
-                move || daemon.found_worker(&path)
+                move || {
+                    let worker = daemon.found_worker(&path)?;
+                    let folder = crate::daemon::folder_at(&worker.path)?;
+                    Ok((worker, folder))
+                }
             })
             .await
             {
-                Ok(Ok(worker)) => worker,
+                Ok(Ok(found)) => found,
                 Ok(Err(refusal)) => return WorkerResponse::WorkerRefused { refusal },
                 Err(e) => return not_done(e.to_string()),
             };
@@ -359,7 +364,8 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
             if let Some(response) = approve(&daemon, session, &source, named, lines).await {
                 return response;
             }
-            detached(delete(daemon.clone(), session, source, worker.path)).await
+            let asked = AskedFolder::Only(folder);
+            detached(delete(daemon.clone(), session, source, worker.path, asked)).await
         }
     }
 }
@@ -466,15 +472,25 @@ async fn ask<T>(
 }
 
 /// Deletes the worker, asking about a parent's children's workers, then about leftovers and flagged sessions ("Delete
-/// anyway", once).
-async fn delete(daemon: std::sync::Arc<Daemon>, session: SessionKey, source: PathBuf, path: PathBuf) -> WorkerResponse {
+/// anyway", once). Only `folder`, the one the user was asked about, is deleted.
+async fn delete(
+    daemon: std::sync::Arc<Daemon>,
+    session: SessionKey,
+    source: PathBuf,
+    path: PathBuf,
+    folder: AskedFolder,
+) -> WorkerResponse {
     let mut force = false;
     let mut with_children = false;
     loop {
         match daemon
             .delete_worker(
                 path.clone(),
-                crate::daemon::DeleteConsent::Leftovers { force, with_children },
+                crate::daemon::DeleteConsent::Leftovers {
+                    folder,
+                    force,
+                    with_children,
+                },
             )
             .await
         {

@@ -26,7 +26,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
     `Explorer/` (a session's checkout as trees, and its state, and finding files by name or path, `FileSearch`): each feature's models.
     A question as the user answers it (its rows, steps, and highlighted row) is `Sessions/OpenQuestion`,
     over what's filled in, `Sessions/QuestionForm`; what the session list shows, and the order the keys go through it, is
-    `Sessions/SessionListContent`, what narrows it `Sessions/SessionFilter` (its values, matching, and counts), and its field's states and keys
+    `Sessions/SessionListContent`, which shipped sessions of a group are covered `Sessions/ShippedPile`, what narrows it `Sessions/SessionFilter` (its values, matching, and counts), and its field's states and keys
     `Sessions/SessionFilterInput`, drawn by PitonUI's `SessionList/SessionFilterField` (with `SessionFilterModel`) and `SessionFilterMenu`; PitonUI's `Session/QuestionCard` draws every question, with
     `QuestionCardModel` (its keys, timing, and sending), `QuestionContent`, and `QuestionRows`.
   - `Keyboard/` also has the areas the focus moves between by direction, and which is nearest (`FocusArea`).

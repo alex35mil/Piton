@@ -110,14 +110,15 @@
             return rep
         }
 
-        /// Whether two pictures show the same. A redrawn corner's pixels may be a shade or two off; a selected card's
-        /// surface is about 11 from another's.
+        /// Whether two pictures show the same. A redrawn corner's pixels may be a shade or two off, and a few of them more
+        /// where a covered card's accent bar is behind them; a selected card's surface is about 11 from another's, and that
+        /// bar alone hundreds of pixels.
         private func same(_ one: NSBitmapImageRep, _ other: NSBitmapImageRep) throws -> Bool {
             let count = one.bytesPerRow * one.pixelsHigh
             guard count == other.bytesPerRow * other.pixelsHigh else { return false }
             let a = UnsafeBufferPointer(start: try #require(one.bitmapData), count: count)
             let b = UnsafeBufferPointer(start: try #require(other.bitmapData), count: count)
-            return zip(a, b).allSatisfy { abs(Int($0) - Int($1)) <= 4 }
+            return zip(a, b).count { abs(Int($0) - Int($1)) > 4 } <= 40
         }
 
         /// Shows each of `steps` in one list: after each it's drawn as a list made anew draws it, so no row is left from
@@ -184,6 +185,22 @@
                 shown([epic], chats, .chat(2)),
                 shown([epic], chats, .session(9)),
                 shown([task], [chat(2, 20)], .session(9)),
+            ])
+        }
+
+        /// A session ships and is covered, is selected there, then works again.
+        @Test func aSessionIsCoveredThenWholeAgain() async throws {
+            func shown(_ stage: WorkStage, _ selected: SessionKey) throws -> Shown {
+                let shipping = try liveSession(
+                    .idle,
+                    ["key": .integer(8), "created_at": .integer(8), "stage": .string(stage.rawValue)])
+                return Shown(
+                    sessions: [try session(9), shipping, try session(7)],
+                    groups: [group(10, chat: 1, createdAt: 8, [.session(8), .session(7)])], chats: [chat(1, 10)],
+                    selected: .session(selected))
+            }
+            try await drawsEachAsNew([
+                shown(.ready, 7), shown(.shipped, 7), shown(.shipped, 8), shown(.shipped, 9), shown(.implementing, 9),
             ])
         }
 

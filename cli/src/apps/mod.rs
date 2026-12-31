@@ -324,20 +324,27 @@ fn handle(
         }
         ViewRequest::TrustDecide {
             workspace,
+            source,
             decision,
             grants,
         } => {
-            crate::log!("view client {watcher}: trust decision for {}", workspace.display());
+            crate::log!("view client {watcher}: trust decision for {}", source.display());
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
                     let roots = crate::apps::workspaces::roots(&daemon.config().roots);
-                    let workspace =
-                        crate::apps::workspaces::check_start(&roots, &workspace).map_err(|e| e.to_string())?;
+                    // The project under the roots is what allows it: its workers' clones are beside it, maybe outside them.
+                    let place = crate::project::place::CheckoutPlace::at(&workspace).map_err(|e| e.to_string())?;
+                    crate::apps::workspaces::check_start(&roots, place.source()).map_err(|e| e.to_string())?;
+                    let workspace = place.checkout().to_path_buf();
                     tokio::task::spawn_blocking(move || {
                         daemon
-                            .decide_trust(&workspace, decision.into(), &grants)
-                            .map(|state| json!({"trust": state}))
+                            .decide_trust(
+                                &crate::daemon::TrustTarget::Question { workspace, source },
+                                decision.into(),
+                                &grants,
+                            )
+                            .map(|decided| json!({"trust": decided.state}))
                             .map_err(|e| e.to_string())
                     })
                     .await
@@ -697,10 +704,14 @@ fn handle(
                 .boxed(),
             )
         }
-        ViewRequest::WorkerKeep { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
-            daemon.keep_worker(&path);
-            json!({})
-        })),
+        ViewRequest::WorkerKeep { path } => {
+            // Known by its source, as one that's gone: another folder may be at its path.
+            let known = daemon.failed_deletion_source(&path).unwrap_or_else(|| path.clone());
+            Handled::Now(checked_worker(daemon, &known).map(|_| {
+                daemon.keep_worker(&path);
+                json!({})
+            }))
+        }
         // The session list shows how it goes on.
         ViewRequest::WorkerClear { path } => Handled::Now(checked_worker(daemon, &path).map(|path| {
             crate::log!("view client {watcher}: remove what's left of worker {}", path.display());

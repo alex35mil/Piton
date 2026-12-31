@@ -33,8 +33,8 @@ use crate::{daemon::Daemon, session::SessionCmd};
 /// The socket file, in the daemon's state folder.
 pub const FILE: &str = "agent.sock";
 
-/// How long a token whose process isn't known yet (pi before the daemon recorded its start, a call before it started)
-/// is asked about again before it's refused.
+/// How long a token whose process isn't known yet (pi before the daemon recorded its start, a call or a launch before it
+/// started) is asked about again before it's refused.
 const NOT_YET_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 const NOT_YET_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
@@ -96,10 +96,20 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         }
     };
     match authorized {
-        Authorized::Facts { session } => {
+        Authorized::Facts { session, local_config } => {
             let answer = match daemon.session(session) {
                 Some(handle) => {
                     let mut facts = (*handle.facts).clone();
+                    let source = facts.workspace.source().to_path_buf();
+                    let looking = daemon.clone();
+                    // Asks Git: off the connection's loop. A look that fails keeps nothing.
+                    let looked = tokio::task::spawn_blocking(move || {
+                        let origin = local_config.then(|| looking.local_config(&source));
+                        (looking.kept_grants(session, &source), origin)
+                    });
+                    (facts.grants, facts.local_config) = looked
+                        .await
+                        .unwrap_or_else(|_| (crate::config::KeptGrants::none(), None));
                     if let Some(reviewer) = daemon.reviewer(handle.key) {
                         facts.reviewer = reviewer;
                     }
@@ -472,6 +482,10 @@ async fn identify(daemon: &Daemon, peer: &Peer, line: &str) -> Result<Authorized
     );
     let started = tokio::time::Instant::now();
     let caller = loop {
+        // Asked again each time: a request can come, or wait, long after its process connected.
+        if !peer.current() {
+            return Err(Refused::Token(Unaccepted::WrongProcess));
+        }
         match daemon.agent_tokens().accept(&envelope.token, peer) {
             Ok(caller) => break caller,
             Err(Unaccepted::NotYet) if started.elapsed() < NOT_YET_WAIT => tokio::time::sleep(NOT_YET_POLL).await,

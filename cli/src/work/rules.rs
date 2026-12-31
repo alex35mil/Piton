@@ -276,7 +276,13 @@ pub(crate) mod tests {
         let home = place.source().parent().unwrap().to_path_buf();
         let global = home.join("no-global-tier");
         let paths = Paths { home, global };
-        resolve(&place.workspace(), &paths, SessionRuntime::Host, &GrantFilter::All).unwrap()
+        resolve(
+            &place.workspace(),
+            &paths,
+            SessionRuntime::Host,
+            &GrantFilter::All.into(),
+        )
+        .unwrap()
     }
 
     fn with_tracker(source: &Path, tracker: Value) -> ItemRules {

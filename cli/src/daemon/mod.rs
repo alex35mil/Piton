@@ -108,7 +108,9 @@ pub use self::{
     route::{Caller, CreateRequest as SessionCreate, Created, RetryAnswers, RouteError},
     session_starts::{PlannedStart, StartRefusal, StartRequest, Started},
     source_updates::{SourceUpdateError, SourceUpdated},
-    worker_deletions::{Accepted as DeletionAccepted, DeleteConsent, DeleteSeen, Deleted, NotCleared},
+    worker_deletions::{
+        Accepted as DeletionAccepted, AskedFolder, DeleteConsent, DeleteSeen, Deleted, NotCleared, folder_at,
+    },
 };
 use crate::{
     config::DaemonConfig,
@@ -126,7 +128,7 @@ struct SessionLaunch {
     prepared: launch::Prepared,
     launch_config: crate::config::LaunchConfig,
     package: launch::package::PackageLoad,
-    trust: crate::trust::TrustState,
+    trust: crate::trust::WorkspaceTrust,
 }
 
 pub struct Daemon {
@@ -180,6 +182,9 @@ pub struct Daemon {
     refresh: Mutex<credentials::Refresh>,
     /// The newest rate limits per account, and each live session's accounts (`limits`).
     limits: Mutex<limits::Store>,
+    /// What each running session keeps of its project's settings ([`Daemon::kept_grants`]).
+    kept: Mutex<std::collections::HashMap<SessionKey, crate::config::KeptGrants>>,
+    searched: crate::trust::Searched,
     /// Each live session's context reads: scheduled, watched, and its last tracker and forge read (`context`).
     context_reads: Mutex<context::Reads>,
     /// The sessions in their first run (`stages`): one for a tracker item is starting until its workflow starts.
@@ -227,6 +232,30 @@ pub enum TrustError {
     Decide(crate::trust::DecideError),
 }
 
+/// What a trust request names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrustTarget {
+    /// The repository of a workspace.
+    Repository(std::path::PathBuf),
+    /// The settings of a folder above projects.
+    Folder(std::path::PathBuf),
+    /// One of a workspace's own questions, by the source it was asked about: never another folder.
+    Question {
+        workspace: std::path::PathBuf,
+        source: std::path::PathBuf,
+    },
+}
+
+impl TrustTarget {
+    /// As the command line names it: a path, and what it stands for.
+    pub fn of(about: crate::config::TrustSubject, path: std::path::PathBuf) -> Self {
+        match about {
+            crate::config::TrustSubject::Repository => TrustTarget::Repository(path),
+            crate::config::TrustSubject::Folder => TrustTarget::Folder(path),
+        }
+    }
+}
+
 pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     let socket = config.socket.clone();
     crate::logging::set_policy(crate::logging::State {
@@ -240,6 +269,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     }
     // First line of every start, so the log shows which build was running when.
     crate::log!("piton {} starting (pid {})", crate::VERSION, std::process::id());
+    crate::log!("open files: {}", crate::processes::open_files::raise());
     if let Some(note) = config.ignored_socket_note() {
         crate::log!("warning: {note}");
     }
@@ -338,6 +368,8 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
         comment_sends: tokio::sync::Mutex::default(),
         refresh: Mutex::new(credentials::Refresh::default()),
         limits: Mutex::new(limits::Store::default()),
+        kept: Mutex::default(),
+        searched: Default::default(),
         context_reads: Mutex::new(context::Reads::default()),
         publishing: Mutex::default(),
         first_runs: Mutex::default(),
@@ -819,6 +851,7 @@ impl Daemon {
             home: &config.paths.home,
             excluded: &excluded,
         });
+        lock(&self.kept).insert(key, trust.filter());
         // The session's view, which `piton` inside it asks for (`facts`). The grants it keeps are the launch's: a commit
         // or trust decision made during the session doesn't widen them.
         let facts = crate::agent::facts::Facts {
@@ -829,6 +862,7 @@ impl Daemon {
             grants: trust.filter(),
             protected,
             global: config.paths.global.clone(),
+            local_config: None,
             workspace: crate::agent::facts::FactWorkspace::of(&workspace),
             owner: self.fact_owner(key),
         };
@@ -853,6 +887,7 @@ impl Daemon {
                     daemon.agent_tokens.forget(key);
                     lock(&daemon.limits).ended(key);
                     daemon.context_ended(key);
+                    lock(&daemon.kept).remove(&key);
                     lock(&daemon.sessions).remove(&key);
                     daemon.messages_pi_ended(key);
                     daemon.pi_ended(key, reason);
@@ -964,8 +999,11 @@ impl Daemon {
                         crate::log!("session {key}: pi's built-in hosts aren't trusted (asked about instead): {e}");
                         crate::pi::catalog::Builtin::default()
                     });
-                let files =
-                    crate::pi::catalog::Files::new(agent_dirs[1].clone(), &config.paths.global, &launch_config.levels);
+                let files = crate::pi::catalog::Files {
+                    agent_dir: agent_dirs[1].clone(),
+                    mcp: launch_config.mcp_hosts.clone(),
+                    local: self.local_mcp(key, &launch_config.source),
+                };
                 let ssh = crate::launch::sandbox::network::ssh::ensure(&config.state_dir());
                 if ssh.is_none() {
                     crate::log!("session {key}: can't make the ssh wrapper: SSH won't go through the gate");
@@ -1031,7 +1069,7 @@ impl Daemon {
             SessionArg::Resume(file, _) => format!("resume {}", file.display()),
         };
         let workspace_text = format!("{}{relation}", spec.workspace.path.display());
-        let reported = spec.launch_token.is_some();
+        let launch_token = spec.launch_token.clone();
         // Preparing it took a while: secrets, tools, a model's name.
         let still = place.confirm().map_err(LaunchError::from);
         let handle = match still.and_then(|()| session::spawn(config, spec, hooks)) {
@@ -1042,9 +1080,13 @@ impl Daemon {
                 return Err(e);
             }
         };
-        // pi's process is the one started, unless the helper reports it (behind fnox, pi is fnox's child).
-        if let (false, Some(pid)) = (reported, handle.snapshot().pid) {
-            self.agent_tokens.pi_started(key, pid as i32);
+        // pi's process is the one started, unless the helper reports it (behind fnox, pi is fnox's child): then the
+        // report is taken only from the process started, or what descends from it.
+        if let Some(pid) = handle.snapshot().pid {
+            match &launch_token {
+                Some(token) => self.agent_tokens.launch_started(token, pid as i32),
+                None => self.agent_tokens.pi_started(key, pid as i32),
+            }
         }
         crate::log!(
             "session {key}: launched pid {} in {workspace_text} ({runtime:?}, {resume})",
@@ -1153,25 +1195,9 @@ impl Daemon {
         let state = self
             .trust_state(&workspace)
             .inspect_err(|e| crate::log!("launch refused: {e}"))?;
-        match &state {
-            crate::trust::TrustState::Needed {
-                grants,
-                resources,
-                added,
-                ..
-            } => {
-                let needed = crate::trust::TrustNeeded {
-                    source: workspace.source().to_path_buf(),
-                    grants: grants.clone(),
-                    resources: resources.clone(),
-                    added: added.clone(),
-                };
-                crate::log!("launch refused: {needed}");
-                return Err(LaunchError::TrustNeeded(Box::new(needed)));
-            }
-            crate::trust::TrustState::NothingToTrust
-            | crate::trust::TrustState::Trusted { .. }
-            | crate::trust::TrustState::Declined { .. } => {}
+        if let Some(needed) = state.needed() {
+            crate::log!("launch refused: {needed}");
+            return Err(LaunchError::TrustNeeded(Box::new(needed)));
         }
         let launch_config = launch::resolve_config(&config, &workspace, &state.filter())
             .inspect_err(|e| crate::log!("launch refused: {e}"))?;
@@ -1197,53 +1223,230 @@ impl Daemon {
         })
     }
 
-    /// A workspace's trust, from its configuration and the user's recorded decision.
-    pub fn trust_state(&self, workspace: &Workspace) -> Result<crate::trust::TrustState, LaunchError> {
-        let inputs = crate::config::trust_inputs(workspace, &self.config().paths)?;
-        let record = lock(&self.state).trust(&inputs.source).map_err(LaunchError::State)?;
-        Ok(crate::trust::TrustState::decide(&inputs, record.as_ref()))
+    /// A workspace's trust, from its configuration and what's recorded. A local file seen in the repository for the first
+    /// time is recorded, so it stays the repository's.
+    pub fn trust_state(&self, workspace: &Workspace) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+        let trust =
+            crate::trust::WorkspaceTrust::read(workspace, &self.config().paths, &|key| lock(&self.state).trust(key))
+                .map_err(|e| match e {
+                    crate::trust::ReadError::Config(e) => LaunchError::from(e),
+                    crate::trust::ReadError::State(e) => LaunchError::State(e),
+                })?;
+        self.keep_sighted(&trust.sighted).map_err(LaunchError::State)?;
+        Ok(trust)
     }
 
-    /// Records the user's decision for the repository of `workspace`, checked against the grants they were shown.
+    fn keep_sighted(&self, files: &[std::path::PathBuf]) -> Result<(), crate::state::StateError> {
+        for file in files {
+            lock(&self.state).set_trust(crate::state::TrustKey::CameWithGit(file), &crate::trust::sighting())?;
+            crate::log!("trust: {} comes with its repository", file.display());
+        }
+        Ok(())
+    }
+
+    /// What running session `key` keeps: its launch's, less any local file of its project that Git has, or had since. What it
+    /// lost once it doesn't get back before it launches again, whatever the user says about the file meanwhile.
+    pub(crate) fn kept_grants(&self, key: SessionKey, source: &Path) -> crate::config::KeptGrants {
+        let Some(mut kept) = lock(&self.kept).get(&key).cloned() else {
+            return crate::config::KeptGrants::none();
+        };
+        let sighted = |file: &Path| self.known(file) == crate::config::Known::CameWithGit;
+        let searches = std::cell::RefCell::new(Vec::new());
+        let reach = |file: &Path| {
+            if self.known(file) == crate::config::Known::Claimed {
+                return crate::config::Reach::Now;
+            }
+            match self.searched.search(file) {
+                Some(search) => {
+                    searches.borrow_mut().push(search);
+                    crate::config::Reach::History
+                }
+                None => crate::config::Reach::Now,
+            }
+        };
+        let looked = crate::trust::look_again(&mut kept, source, &self.config().paths.home, &sighted, &reach);
+        for search in searches.take() {
+            if !looked.unsure.contains(&search.file) {
+                self.searched.done(search);
+            }
+        }
+        let new: Vec<_> = looked.sighted.iter().filter(|file| !sighted(file)).cloned().collect();
+        if let Err(e) = self.keep_sighted(&new) {
+            crate::log!("trust: can't record what comes with {}: {e}", source.display());
+        }
+        // What was seen stays taken; what Git couldn't say about is asked again next time.
+        match lock(&self.kept).get_mut(&key) {
+            Some(own) => {
+                for file in looked.sighted {
+                    own.narrow(file, crate::config::Owner::Repository(crate::config::GrantFilter::None));
+                }
+                kept
+            }
+            None => crate::config::KeptGrants::none(),
+        }
+    }
+
+    /// What's recorded about a local file; one whose record can't be read came with its repository.
+    fn known(&self, file: &Path) -> crate::config::Known {
+        lock(&self.state)
+            .trust(crate::state::TrustKey::CameWithGit(file))
+            .map_or(crate::config::Known::CameWithGit, |record| {
+                crate::trust::known(record.as_ref())
+            })
+    }
+
+    /// Where `source`'s `config.local.toml` came from, or will have once it's written.
+    pub(crate) fn local_config(&self, source: &Path) -> crate::config::LocalOrigin {
+        let name = crate::trust::LOCAL_CONFIG;
+        let known = self.known(&source.join(crate::config::PITON_DIR).join(name));
+        crate::trust::local_origin(known, source, name, &self.config().paths.home)
+    }
+
+    /// Whether `source`'s `mcp.local.json` is still the user's for session `key`.
+    fn local_mcp(self: &Arc<Self>, key: SessionKey, source: &Path) -> crate::pi::catalog::LocalFile {
+        let (daemon, source) = (Arc::downgrade(self), source.to_path_buf());
+        let file = source.join(crate::config::PITON_DIR).join(crate::config::LOCAL_MCP);
+        // What the answer depends on, and each one's time when it was last yes: a burst of connections asks Git once.
+        let watched = std::sync::OnceLock::new();
+        let yes: Mutex<Option<Vec<Option<std::time::SystemTime>>>> = Mutex::new(None);
+        crate::pi::catalog::LocalFile::new(move || {
+            let Some(daemon) = daemon.upgrade() else { return false };
+            let watched = watched.get_or_init(|| crate::config::git_state(&source, &daemon.config().paths.home));
+            let times = || -> Vec<_> {
+                std::iter::once(&file)
+                    .chain(watched)
+                    .map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
+                    .collect()
+            };
+            let now = times();
+            if !watched.is_empty() && lock(&yes).as_ref() == Some(&now) {
+                return true;
+            }
+            let own = match daemon.kept_grants(key, &source).local(&file) {
+                crate::config::Owner::User | crate::config::Owner::Unverified => true,
+                crate::config::Owner::Folder(_) | crate::config::Owner::Repository(_) => false,
+            };
+            *lock(&yes) = own.then_some(now);
+            own
+        })
+    }
+
+    /// What one of the user's decisions is about, as it stands now.
+    fn trust_decision(&self, target: &TrustTarget) -> Result<crate::trust::Decided, TrustError> {
+        let its_project = |place: Result<CheckoutPlace, crate::project::place::PlaceRefusal>| {
+            place
+                .and_then(CheckoutPlace::of_its_project)
+                .map(|place| place.workspace())
+                .map_err(|e| TrustError::Workspace(e.to_string()))
+        };
+        let read = |workspace: &Workspace| {
+            self.trust_state(workspace)
+                .map_err(|e| TrustError::Workspace(e.to_string()))
+        };
+        match target {
+            TrustTarget::Repository(path) => Ok(read(&its_project(CheckoutPlace::containing(path))?)?.repository),
+            TrustTarget::Folder(path) => {
+                let folder = std::fs::canonicalize(path)
+                    .map_err(|e| TrustError::Workspace(format!("{}: {e}", path.display())))?;
+                let trust = read(&crate::trust::below(&folder))?;
+                trust
+                    .folders
+                    .into_iter()
+                    .find(|decided| decided.inputs.source == folder)
+                    .ok_or_else(|| {
+                        TrustError::Workspace(format!(
+                            "{}: its settings are in no Git repository below your home folder: nothing to decide",
+                            folder.display()
+                        ))
+                    })
+            }
+            TrustTarget::Question { workspace, source } => {
+                // It may be asked before any session exists, so it goes by the checkout it was asked for.
+                let trust = read(&its_project(CheckoutPlace::at(workspace))?)?;
+                let decided = trust
+                    .decisions()
+                    .find(|decided| decided.inputs.source == *source)
+                    .cloned();
+                decided.ok_or_else(|| {
+                    TrustError::Workspace(format!(
+                        "{} isn't what {} asks about",
+                        source.display(),
+                        workspace.display()
+                    ))
+                })
+            }
+        }
+    }
+
+    /// The user's decision for `target` as it stands.
+    pub fn trust_status(&self, target: &TrustTarget) -> Result<crate::trust::Decided, TrustError> {
+        self.trust_decision(target)
+    }
+
+    /// Records the user's decision for `target`, checked against the grants they were shown.
     pub fn decide_trust(
         &self,
-        workspace: &Path,
+        target: &TrustTarget,
         decision: crate::state::Decision,
         shown: &crate::config::Grants,
-    ) -> Result<crate::trust::TrustState, TrustError> {
-        let place = CheckoutPlace::containing(workspace)
-            .and_then(CheckoutPlace::of_its_project)
-            .map_err(|e| TrustError::Workspace(e.to_string()))?;
-        let inputs = crate::config::trust_inputs(&place.workspace(), &self.config().paths)
-            .map_err(|e| TrustError::Workspace(e.to_string()))?;
-        crate::trust::record(&lock(&self.state), &inputs, decision, shown).map_err(TrustError::Decide)
+    ) -> Result<crate::trust::Decided, TrustError> {
+        let decided = self.trust_decision(target)?;
+        match (target, &decided.state) {
+            // An app's answer where nobody was asked would trust what comes later. An answered question takes another
+            // answer, from a session that kept it: for the grants it showed, as every answer is.
+            (TrustTarget::Question { .. }, crate::trust::TrustState::NothingToTrust) => return Ok(decided),
+            (TrustTarget::Question { .. } | TrustTarget::Repository(_) | TrustTarget::Folder(_), _) => {}
+        }
+        let inputs = decided.inputs;
+        let state = crate::trust::record(&lock(&self.state), &inputs, decision, shown).map_err(TrustError::Decide)?;
+        Ok(crate::trust::Decided { inputs, state })
     }
 
-    /// Forgets the decision for the repository of `workspace`.
-    pub fn reset_trust(&self, workspace: &Path) -> Result<crate::trust::TrustState, TrustError> {
+    /// The user says the local files of `workspace`'s project are theirs, whatever Git had before; refused while Git has one.
+    /// Refused, nothing changes.
+    pub fn claim_local_files(&self, workspace: &Path) -> Result<crate::trust::Decided, TrustError> {
         let place = CheckoutPlace::containing(workspace)
             .and_then(CheckoutPlace::of_its_project)
             .map_err(|e| TrustError::Workspace(e.to_string()))?;
-        let inputs = crate::config::trust_inputs(&place.workspace(), &self.config().paths)
-            .map_err(|e| TrustError::Workspace(e.to_string()))?;
-        let state = lock(&self.state);
-        if state
-            .reset_trust(&inputs.source)
-            .map_err(|e| TrustError::Decide(e.into()))?
+        let claim = crate::trust::LocalClaim::read(&place.workspace(), &self.config().paths, &|key| {
+            lock(&self.state).trust(key)
+        })
+        .map_err(|e| TrustError::Workspace(e.to_string()))?;
+        let records: Vec<_> = claim
+            .records
+            .iter()
+            .map(|(file, record)| (crate::state::TrustKey::CameWithGit(file), record.clone()))
+            .collect();
+        lock(&self.state)
+            .replace_trust(&records)
+            .map_err(|e| TrustError::Decide(e.into()))?;
+        crate::log!("trust: the local files of {} are the user's", place.source().display());
+        Ok(claim.trust.repository)
+    }
+
+    /// Forgets the decision for `target`, a repository's with what the user always allows its agents on the host. What was
+    /// seen in it stays.
+    pub fn reset_trust(&self, target: &TrustTarget) -> Result<crate::trust::Decided, TrustError> {
+        use crate::state::TrustKey;
+        let failed = |e: crate::state::StateError| TrustError::Decide(e.into());
+        let inputs = self.trust_decision(target)?.inputs;
+        let source = &inputs.source;
         {
-            crate::log!("trust: {} reset", inputs.source.display());
+            let state = lock(&self.state);
+            let forgotten = match inputs.about {
+                crate::config::TrustSubject::Folder => state.reset_trust(TrustKey::Folder(source)).map_err(failed)?,
+                crate::config::TrustSubject::Repository => {
+                    if state.forget_app_run_host(source).map_err(failed)? {
+                        crate::log!("app runs: {} is allowed nothing on the host any more", source.display());
+                    }
+                    state.reset_trust(TrustKey::Repository(source)).map_err(failed)?
+                }
+            };
+            if forgotten {
+                crate::log!("trust: {} reset", source.display());
+            }
         }
-        // What the user always allows this project's agents on the host goes with it.
-        if state
-            .forget_app_run_host(&inputs.source)
-            .map_err(|e| TrustError::Decide(e.into()))?
-        {
-            crate::log!(
-                "app runs: {} is allowed nothing on the host any more",
-                inputs.source.display()
-            );
-        }
-        Ok(crate::trust::TrustState::decide(&inputs, None))
+        self.trust_decision(target)
     }
 
     /// The live session that has `file` open, other than `except`.
