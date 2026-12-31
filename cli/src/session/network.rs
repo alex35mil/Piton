@@ -345,7 +345,11 @@ mod tests {
             providers: [("anthropic".to_string(), vec!["api.anthropic.com".to_string()])].into(),
             sign_in: Vec::new(),
         };
-        let files = crate::pi::catalog::Files::new(dir.path().join("agent"), dir.path(), &[]);
+        let files = crate::pi::catalog::Files {
+            agent_dir: dir.path().join("agent"),
+            mcp: Default::default(),
+            local: crate::pi::catalog::LocalFile::new(|| true),
+        };
         let mut net = Network::new(gate, crate::pi::catalog::Catalog::new(builtin, files), None);
         let mut pi = policy(&[("github.com:22", Allow), ("bad.example", Deny)]);
         net.issue(PI_USER, &mut pi);

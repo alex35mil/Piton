@@ -328,20 +328,27 @@ fn handle(
         }
         ViewRequest::TrustDecide {
             workspace,
+            source,
             decision,
             grants,
         } => {
-            crate::log!("view client {watcher}: trust decision for {}", workspace.display());
+            crate::log!("view client {watcher}: trust decision for {}", source.display());
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
                     let roots = crate::apps::workspaces::roots(&daemon.config().roots);
-                    let workspace =
-                        crate::apps::workspaces::check_start(&roots, &workspace).map_err(|e| e.to_string())?;
+                    // The project under the roots is what allows it: its workers' clones are beside it, maybe outside them.
+                    let resolved = crate::launch::resolve_workspace(&workspace).map_err(|e| e.to_string())?;
+                    crate::apps::workspaces::check_start(&roots, resolved.source()).map_err(|e| e.to_string())?;
+                    let workspace = resolved.path;
                     tokio::task::spawn_blocking(move || {
                         daemon
-                            .decide_trust(&workspace, decision.into(), &grants)
-                            .map(|state| json!({"trust": state}))
+                            .decide_trust(
+                                &crate::daemon::TrustTarget::Question { workspace, source },
+                                decision.into(),
+                                &grants,
+                            )
+                            .map(|decided| json!({"trust": decided.state}))
                             .map_err(|e| e.to_string())
                     })
                     .await

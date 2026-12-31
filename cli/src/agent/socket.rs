@@ -96,10 +96,20 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         }
     };
     match authorized {
-        Authorized::Facts { session } => {
+        Authorized::Facts { session, local_config } => {
             let answer = match daemon.session(session) {
                 Some(handle) => {
                     let mut facts = (*handle.facts).clone();
+                    let source = facts.workspace.source().to_path_buf();
+                    let looking = daemon.clone();
+                    // Asks Git: off the connection's loop. A look that fails keeps nothing.
+                    let looked = tokio::task::spawn_blocking(move || {
+                        let origin = local_config.then(|| looking.local_config(&source));
+                        (looking.kept_grants(session, &source), origin)
+                    });
+                    (facts.grants, facts.local_config) = looked
+                        .await
+                        .unwrap_or_else(|_| (crate::config::KeptGrants::none(), None));
                     if let Some(reviewer) = daemon.reviewer(handle.key) {
                         facts.reviewer = reviewer;
                     }

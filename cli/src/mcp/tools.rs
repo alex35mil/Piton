@@ -288,20 +288,33 @@ fn check(server: &Server, arguments: &Value) -> Result<Answer, BadArguments> {
 
 /// The repository's trust state, as `piton config check` says it.
 fn trust(paths: &Paths, workspace: &crate::project::Workspace, resolved: &crate::config::Resolved) -> Value {
-    let Ok(inputs) = crate::config::trust_inputs(workspace, paths) else {
-        return Value::Null;
+    let state = |state: &crate::trust::TrustState| match state {
+        crate::trust::TrustState::NothingToTrust => "nothing_to_trust",
+        crate::trust::TrustState::Trusted { .. } => "trusted",
+        crate::trust::TrustState::Declined { .. } => "declined",
+        crate::trust::TrustState::Needed { .. } => "not_decided",
     };
-    let state = match crate::trust::read_state(&crate::trust::state_db(paths), &inputs) {
-        Ok(crate::trust::TrustState::NothingToTrust) => "nothing_to_trust".to_string(),
-        Ok(crate::trust::TrustState::Trusted { .. }) => "trusted".to_string(),
-        Ok(crate::trust::TrustState::Declined { .. }) => "declined".to_string(),
-        Ok(crate::trust::TrustState::Needed { .. }) => "not_decided".to_string(),
-        Err(e) => format!("unknown: {e}"),
+    let (repository, folders) = match crate::trust::read_state(&crate::trust::state_db(paths), workspace, paths) {
+        Ok(trust) => (
+            state(&trust.repository.state).to_string(),
+            trust
+                .folders
+                .iter()
+                .map(|folder| json!({"folder": folder.inputs.source, "state": state(&folder.state)}))
+                .collect(),
+        ),
+        Err(e) => (format!("unknown: {e}"), Vec::new()),
     };
+    let left_out: Vec<Value> = resolved
+        .left_out
+        .iter()
+        .map(|(file, grants)| json!({"file": file, "grants": grants}))
+        .collect();
     json!({
-        "source": inputs.source,
-        "state": state,
-        "untrusted": resolved.untrusted.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "source": workspace.source(),
+        "state": repository,
+        "folders": folders,
+        "untrusted": left_out,
     })
 }
 

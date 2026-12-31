@@ -188,9 +188,7 @@ fn outside(server: &Server, call: SetCall) -> Answer {
                 Ok(workspace) => workspace,
                 Err(answer) => return answer,
             };
-            WriteLevel::Repository {
-                source: workspace.source().to_path_buf(),
-            }
+            crate::trust::repository_level(&server.view, workspace.source(), &server.paths)
         }
     };
     let changes = match KeyChange::from_changes(call.changes) {

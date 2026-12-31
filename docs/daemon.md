@@ -996,9 +996,9 @@ Drafts keep their choices; changing defaults doesn't retarget them or change an 
 If title generation fails, the overview has a Titles row: change the saved title model there before retrying.
 
 A repository's committed `config.toml` can set checkout or sandbox, never host. Its model selections and profiles
-are grants subject to repository trust. Only your global, parent-folder or local files may default to host.
-A repository's `config.local.toml` must be untracked and not linked (including its `.piton` directory) to set
-host, models, profiles or trust reconfirmation.
+are grants subject to repository trust. Only your own files may default to host: the global ones, a folder's above the
+project, or a `config.local.toml` that Git doesn't have ([whose a file is](#repository-trust)). In a `config.local.toml`
+that's a link, or in a project without Git, Piton refuses host, models, profiles and trust reconfirmation.
 
 A title run loads only the extension that provides its model, so an extension provider (`claude-code` from
 pi-claude-code) works and nothing else of yours loads. It runs where the project's sessions run: the same runtime,
@@ -2033,8 +2033,22 @@ A repository's committed `.piton/config.toml` is written by whoever commits to i
 `"deny"` entries, `false` switches, `silence`, and tool-permission `ask`, `deny`, and `default_mode = "ask"`/`"deny"`.
 Its **grants apply only once you trust the repository**: `"read"`, `"write"`, and `"allow"` entries, `true` switches,
 presets, `profile`, `[[sandbox.commands]]`, model selections and profiles, and tool-permission `allow`, `default_mode = "allow"`, and
-`skill_grants = true`. Parent folders' files, the global files, and every `config.local.toml` are your own and never
-gated.
+`skill_grants = true`. Your own files are never gated.
+
+**Whose a file is.** The global files are your own. For the others Piton looks at where they came from:
+
+- **A folder above the project** (its `.piton/` and `.agents/skills`) is your own when it's in no Git repository. When it is
+  in one, such as a dotfiles repository, a repository around a submodule, or one its settings link to, Piton can't tell, and
+  asks you once per folder. If you trust the folder, its settings count as your own in every project below it. Until then,
+  or if you don't, only its restrictions, rules, policies, and role files apply. A Git repository in your home folder itself
+  doesn't count.
+- **A project's `config.local.toml` and `mcp.local.json`** are your own unless Git has them, or had them in any commit it
+  still knows, or they link into a repository. Then they count as the repository's committed files: the project's trust
+  question names them, and they can't set the host, `trust.reconfirm`, or your branch username. Piton remembers that it saw
+  one in Git, so removing it from Git later changes nothing. If the file is yours after all, take it out of Git and run
+  `piton trust reset --local-files`. Piton doesn't write settings or saved approvals to such a file, and says so.
+
+A running session keeps what its launch decided. When a pull brings a local file, the session stops following its grants.
 
 The same decision tells pi whether to load the repository's own files: its `.pi/` extensions, settings, skills,
 prompts, themes, and MCP servers, `.agents/skills`, and the servers in `.piton/mcp.json`. Piton passes pi
@@ -2045,11 +2059,11 @@ Piton's sessions.
 question when you start a session, and `piton start` in the terminal
 (or, with no terminal, it fails and names `piton trust allow`). pi.nvim can't ask: a resume it asks for (`:PiResume`)
 fails with the same message. The question lists every grant and what pi would load; the answer is kept for the grants it
-showed, per source checkout, so workers share it. Until you answer, nothing launches; if you don't trust it, sessions
+showed, per source checkout, so workers share it. Folders above the project that need an answer are asked about first. Until you answer, nothing launches; if you don't trust it, sessions
 start with its restrictions only.
 
 ```toml
-[trust]                  # your own files only: the global config.toml, a config.local.toml, a parent folder
+[trust]                  # your own files only
 reconfirm = "never"      # or "on-change"
 ```
 
@@ -2065,9 +2079,13 @@ piton trust deny [<path>]              # restrictions only, and pi loads nothing
                                        # --grants '<json list>': for the grants you were shown (status --json);
                                        # refused, exit 4, when they changed since
 piton trust reset [<path>]             # forget it, and the app runs you always allow on the host: the next launch asks
+piton trust reset --local-files [<path>]   # the project's config.local.toml and mcp.local.json are your own, though
+                                       # Git had them once; refused while it has them
+piton trust status|allow|deny|reset --folder [<folder>]   # the settings of that folder, for the projects below it
 ```
 
-`piton config check` says whether the repository is trusted and lists the grants left out; `piton sandbox show` lists
+`piton config check` says whether the repository, and each folder above that needs it, is trusted, and lists the grants
+left out with their file; `piton sandbox show` lists
 them as `untrusted`.
 
 **What trust lets in, and what it doesn't check:**

@@ -9,14 +9,14 @@ use crate::{
     launch::{self, LaunchError, Prepared, SessionRuntime, oneoff},
     pi::lookup::{self, Key, ScriptError},
     project::Workspace,
-    trust::TrustState,
+    trust::WorkspaceTrust,
 };
 
 pub(super) struct Lookup {
     pub config: Arc<DaemonConfig>,
     pub workspace: Workspace,
     pub launch_config: LaunchConfig,
-    pub trust: TrustState,
+    pub trust: WorkspaceTrust,
     pub run: oneoff::Launch,
     prepared: Prepared,
     runtime: SessionRuntime,
@@ -42,7 +42,7 @@ impl Daemon {
         )
         .await?;
         Ok(Lookup {
-            run: oneoff::Launch::new(&config, &prepared, &launch_config.levels),
+            run: oneoff::Launch::new(&config, &prepared, &launch_config.mcp_hosts),
             config,
             workspace,
             launch_config,

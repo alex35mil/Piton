@@ -524,7 +524,10 @@ impl SessionTask {
             }
             approval::Answer::Always(approval::SavedRules { scope, rules }) => {
                 self.approved.extend(covered);
-                match scope.file(&self.source).allow_rules(&self.config.paths, &rules) {
+                match scope
+                    .file(&self.config.paths, &self.source)
+                    .allow_rules(&self.config.paths, &rules)
+                {
                     Ok(()) => crate::log!(
                         "session {key}: approved, and saved {} allow rule(s): {title}",
                         rules.len()

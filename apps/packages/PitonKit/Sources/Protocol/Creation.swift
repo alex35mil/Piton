@@ -10,11 +10,19 @@ public enum SendMode: String, Sendable, Codable {
     case followUp = "follow_up"
 }
 
-/// What a repository's trust lets in: the question the apps ask before its first session.
+/// What the user's trust lets in: the question the apps ask before a project's first session.
 public struct TrustNeeded: Sendable, Hashable, Decodable {
-    /// The source checkout the decision is kept for (workers share it).
+    public enum Subject: String, Sendable, Decodable {
+        /// A project's repository.
+        case repository
+        /// The settings of a folder above the project that are in a Git repository: whether they're the user's own.
+        case folder
+    }
+
+    public let about: Subject
+    /// The source checkout the decision is kept for (workers share it), or the folder.
     public let source: String
-    /// Every granting entry of its committed `config.toml`, one line each.
+    /// Every granting entry of its settings, one line each.
     public let grants: [String]
     /// The grants the user hasn't trusted yet (all of them when never asked).
     public let added: [String]
@@ -23,7 +31,7 @@ public struct TrustNeeded: Sendable, Hashable, Decodable {
     public struct Resources: Sendable, Hashable, Decodable {
         /// pi's project files present in the checkout (`.pi/extensions`, …).
         public let pi: [String]
-        /// The servers of the repository's `.piton/mcp.json`.
+        /// The servers its `.piton/` adds.
         public let mcpServers: [String]
 
         private enum Keys: String, CodingKey {
@@ -48,7 +56,10 @@ public struct TrustNeeded: Sendable, Hashable, Decodable {
         added.count < grants.count && added.contains(grant)
     }
 
-    public init(source: String, grants: [String], added: [String], resources: Resources) {
+    public init(
+        about: Subject, source: String, grants: [String], added: [String], resources: Resources
+    ) {
+        self.about = about
         self.source = source
         self.grants = grants
         self.added = added

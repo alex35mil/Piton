@@ -19,11 +19,12 @@ private func opened(_ path: String, firstOpen: Bool = false) throws -> ProjectOp
     ]).decode(ProjectOpen.self)
 }
 
-private func trustNeeded(_ path: String) throws -> ProjectOpen {
+private func trustNeeded(_ path: String, about: String) throws -> ProjectOpen {
     try JSON.object([
         "state": .string("trust_needed"),
         "needed": .object([
-            "source": .string(path), "grants": .array([.string("sandbox.presets \"rust\"")]), "added": .array([]),
+            "about": .string(about), "source": .string(path),
+            "grants": .array([.string("sandbox.presets \"rust\"")]), "added": .array([]),
             "resources": .object(["pi": .array([]), "mcp_servers": .array([])]),
         ]),
     ]).decode(ProjectOpen.self)
@@ -44,6 +45,8 @@ private final class Opened {
     /// Each prompt as its session and text, the way most checks read it.
     var prompts: [(NewSession, String)] { chosen.map { ($0.session, $0.text) } }
     var decided: [TrustDecision] = []
+    /// What each answer was about.
+    var sources: [String] = []
 }
 
 /// A value a fake host's answer reads that the test sets after making the host.
@@ -60,9 +63,40 @@ private func steps(
     NewSessionFlow(
         host: .init(
             open: { try answer($0) },
-            decideTrust: { _, decision, _ in log.decided.append(decision) },
+            decideTrust: { _, needed, decision in
+                log.decided.append(decision)
+                log.sources.append(needed.source)
+            },
             workers: { _ in [] }),
         selected: "/p/app", startsOnProjects: startsOnProjects, open: { log.outcomes.append($0) })
+}
+
+/// A folder above the project asks first, then the project; each answer is for its own question, and cancelling the second
+/// opens nothing.
+@Test @MainActor func aFolderAboveAsksBeforeTheProject() async throws {
+    let log = Opened()
+    let questions = Later([("/p", "folder"), ("/p/app", "repository")])
+    let flow = steps(
+        { project in
+            guard let next = questions.value.first else { return try opened(project) }
+            return try trustNeeded(next.0, about: next.1)
+        }, log)
+    func asked() -> TrustNeeded? {
+        guard case .trust(_, let needed)? = flow.step else { return nil }
+        return needed
+    }
+    await flow.go(.defaults)
+    #expect(asked()?.about == .folder && asked()?.source == "/p")
+    questions.value.removeFirst()
+    await flow.answered(.declined)
+    #expect(asked()?.about == .repository && asked()?.source == "/p/app")
+    await flow.answered(nil)
+    #expect(asked() == nil && log.outcomes.isEmpty)
+    await flow.go(.defaults)
+    questions.value.removeFirst()
+    await flow.answered(.trusted)
+    #expect(asked() == nil && log.outcomes.count == 1)
+    #expect(log.decided == [.declined, .trusted] && log.sources == ["/p", "/p/app"])
 }
 
 /// A project Piton has never worked in, chosen for a new session, opens its chat; the tracker and an explicit prompt
@@ -114,7 +148,7 @@ private func steps(
 @Test @MainActor func trustIsAskedBeforeAnythingElse() async throws {
     let log = Opened()
     let trusted = Later(false)
-    let flow = steps({ trusted.value ? try opened($0) : try trustNeeded($0) }, log)
+    let flow = steps({ trusted.value ? try opened($0) : try trustNeeded($0, about: "repository") }, log)
     await flow.go(.tracker)
     guard case .trust(let project, _)? = flow.step else {
         Issue.record("not the trust question: \(flow.step)")
@@ -166,7 +200,7 @@ private func steps(
 /// projects never appear.
 @Test @MainActor func cancellingTrustOnASkippedToProjectClosesTheFlow() async throws {
     let log = Opened()
-    let flow = steps({ try trustNeeded($0) }, log, startsOnProjects: false)
+    let flow = steps({ try trustNeeded($0, about: "repository") }, log, startsOnProjects: false)
     await flow.go(.tracker)
     guard case .trust? = flow.step else {
         Issue.record("not the trust question: \(String(describing: flow.step))")
@@ -266,7 +300,7 @@ private func steps(
         host: .init(
             open: { path in
                 opening.value?.close()
-                return try trustNeeded(path)
+                return try trustNeeded(path, about: "repository")
             },
             decideTrust: { _, _, _ in }, workers: { _ in [] }),
         selected: "/p/app", open: { log.outcomes.append($0) })

@@ -32,7 +32,7 @@ impl CheckoutGit {
         tools: &crate::integrations::Integrations,
         base: &Env,
         workspace: &Workspace,
-        filter: &crate::config::GrantFilter,
+        filter: &crate::config::KeptGrants,
     ) -> Result<Self, LaunchError> {
         let checkout = workspace.checkout.as_path();
         let resolved = resolve_config(config, workspace, filter)?;

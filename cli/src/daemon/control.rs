@@ -29,23 +29,19 @@ impl Daemon {
                 Ok(draft) => ControlResponse::Drafted { draft },
                 Err(e) => ControlResponse::Error { message: e.to_string() },
             },
-            ControlRequest::TrustStatus { workspace } => {
-                let resolved = crate::launch::resolve_workspace(&workspace).map_err(|e| e.to_string());
-                match resolved.and_then(|ws| {
-                    self.trust_state(&ws)
-                        .map(|trust| (ws.source().to_path_buf(), trust))
-                        .map_err(|e| e.to_string())
-                }) {
-                    Ok((source, trust)) => ControlResponse::Trust { source, trust },
-                    Err(message) => ControlResponse::Error { message },
-                }
+            ControlRequest::TrustStatus { workspace, about } => {
+                trust_response(self.trust_status(&super::TrustTarget::of(about, workspace)))
             }
             ControlRequest::TrustDecide {
                 workspace,
+                about,
                 decision,
                 grants,
-            } => self.trust_response(&workspace, self.decide_trust(&workspace, decision.into(), &grants)),
-            ControlRequest::TrustReset { workspace } => self.trust_response(&workspace, self.reset_trust(&workspace)),
+            } => trust_response(self.decide_trust(&super::TrustTarget::of(about, workspace), decision.into(), &grants)),
+            ControlRequest::TrustReset { workspace, about } => {
+                trust_response(self.reset_trust(&super::TrustTarget::of(about, workspace)))
+            }
+            ControlRequest::TrustLocalFiles { workspace } => trust_response(self.claim_local_files(&workspace)),
             ControlRequest::Stop { session } => {
                 let Some(handle) = self.find(&session) else {
                     return ControlResponse::Error {
@@ -102,29 +98,22 @@ impl Daemon {
             }
         }
     }
+}
 
-    fn trust_response(
-        &self,
-        workspace: &std::path::Path,
-        result: Result<crate::trust::TrustState, super::TrustError>,
-    ) -> ControlResponse {
-        let source = crate::launch::resolve_workspace(workspace).map(|ws| ws.source().to_path_buf());
-        match (result, source) {
-            (Ok(trust), Ok(source)) => ControlResponse::Trust { source, trust },
-            (Err(super::TrustError::Decide(crate::trust::DecideError::Changed { checkout, state })), _) => {
-                ControlResponse::TrustChanged {
-                    source: checkout,
-                    trust: *state,
-                }
+fn trust_response(result: Result<crate::trust::Decided, super::TrustError>) -> ControlResponse {
+    match result {
+        Ok(decided) => ControlResponse::Trust {
+            source: decided.inputs.source,
+            trust: decided.state,
+        },
+        Err(super::TrustError::Decide(crate::trust::DecideError::Changed { checkout, state })) => {
+            ControlResponse::TrustChanged {
+                source: checkout,
+                trust: *state,
             }
-            (
-                Err(
-                    e @ (super::TrustError::Workspace(_)
-                    | super::TrustError::Decide(crate::trust::DecideError::State(_))),
-                ),
-                _,
-            ) => ControlResponse::Error { message: e.to_string() },
-            (Ok(_), Err(e)) => ControlResponse::Error { message: e.to_string() },
+        }
+        Err(e @ (super::TrustError::Workspace(_) | super::TrustError::Decide(crate::trust::DecideError::State(_)))) => {
+            ControlResponse::Error { message: e.to_string() }
         }
     }
 }

@@ -16,6 +16,7 @@ use crate::config::{
     ConfigError,
     model::{
         client::ClientFile,
+        grants::Owner,
         host::HostFile,
         key::{Issue, Key, KeyPart, Location},
         level::LevelKind,
@@ -55,6 +56,8 @@ type PartValue<'a> = Spanned<DeValue<'a>>;
 pub struct ConfigDoc {
     pub origin: FileOrigin,
     pub sharing: Sharing,
+    /// Whose it is: decides which keys it may set, and which of its grants apply.
+    pub owner: Owner,
     text: String,
     /// Whether errors give the line: a file's do; a value checked on its own was written by Piton (`validate`).
     lines: bool,
@@ -69,6 +72,7 @@ impl ConfigDoc {
                 level,
             },
             sharing,
+            owner: Owner::by_place(level, sharing),
             text: text.to_string(),
             lines: true,
         };
@@ -79,6 +83,30 @@ impl ConfigDoc {
             return Err(doc.error(key.span(), format!("unknown key `{}`", key.get_ref())));
         }
         Ok(doc)
+    }
+
+    /// The file as `owner`'s. An unverified one that sets what only the user's own files may (host, models, trust) is
+    /// refused whole.
+    pub fn owned_by(mut self, owner: Owner) -> Result<Self, ConfigError> {
+        self.owner = owner;
+        match self.owner {
+            Owner::Unverified if self.sets_the_users_own() => Err(ConfigError::invalid(
+                &self.origin.path,
+                "host, models and trust require a verified untracked, non-linked local configuration",
+            )),
+            Owner::User | Owner::Unverified | Owner::Folder(_) | Owner::Repository(_) => Ok(self),
+        }
+    }
+
+    fn sets_the_users_own(&self) -> bool {
+        self.part::<SessionsTable>(Table::Sessions)
+            .ok()
+            .flatten()
+            .is_some_and(|table| {
+                table.defaults.runtime == Some(crate::launch::SessionRuntime::Host) || table.defaults.models.is_some()
+            })
+            || self.part::<ModelsTable>(Table::Models).ok().flatten().is_some()
+            || self.part::<TrustTable>(Table::Trust).ok().flatten().is_some()
     }
 
     /// One table's value on its own (`piton config validate`): read and checked as in a file, without the file's
@@ -212,18 +240,24 @@ impl ConfigDoc {
             }
             (Levels::Any, Global | Parent | Repository) | (Levels::Project, Parent | Repository) => {}
         }
-        match (rule.files, self.origin.level, self.sharing) {
-            (Files::Local, Global | Parent | Repository, Sharing::Shared) => Err(ConfigError::LocalOnly {
+        match (rule.files, self.sharing, &self.owner) {
+            (Files::Local, Sharing::Shared, _) => Err(ConfigError::LocalOnly {
                 path,
                 key: key.to_string(),
             }),
-            (Files::UsersOwn, Repository, Sharing::Shared) => Err(ConfigError::NotInProjectConfig {
+            (Files::UsersOwn, Sharing::Shared, Owner::Repository(_)) => Err(ConfigError::NotInProjectConfig {
                 path,
                 key: key.to_string(),
             }),
-            (Files::Either, Global | Parent | Repository, Sharing::Shared | Sharing::Local)
-            | (Files::Local | Files::UsersOwn, Global | Parent | Repository, Sharing::Local)
-            | (Files::UsersOwn, Global | Parent, Sharing::Shared) => Ok(()),
+            (Files::UsersOwn, Sharing::Local, Owner::Repository(_)) => Err(ConfigError::NotTheUsersOwn {
+                path,
+                key: key.to_string(),
+            }),
+            (Files::Either, Sharing::Shared | Sharing::Local, _)
+            | (Files::Local, Sharing::Local, _)
+            | (Files::UsersOwn, Sharing::Shared | Sharing::Local, Owner::User | Owner::Unverified | Owner::Folder(_)) => {
+                Ok(())
+            }
         }
     }
 
@@ -418,51 +452,17 @@ pub fn read_global<T: GlobalFile>(path: &Path) -> Result<Option<T>, ConfigError>
     read_text(path)?.map(|text| parse_global(&text, path)).transpose()
 }
 
-/// Reads one level's file; `None` when it doesn't exist.
-pub fn read_config(path: &Path, level: LevelKind, sharing: Sharing) -> Result<Option<ConfigDoc>, ConfigError> {
+/// Reads one level's file as `owner`'s; `None` when it doesn't exist.
+pub fn read_config(
+    path: &Path,
+    level: LevelKind,
+    sharing: Sharing,
+    owner: Owner,
+) -> Result<Option<ConfigDoc>, ConfigError> {
     let Some(text) = read_text(path)? else {
         return Ok(None);
     };
-    let doc = ConfigDoc::parse(&text, path, level, sharing)?;
-    if let (LevelKind::Repository, Sharing::Local) = (level, sharing) {
-        let sensitive = doc
-            .part::<SessionsTable>(Table::Sessions)
-            .ok()
-            .flatten()
-            .is_some_and(|table| {
-                table.defaults.runtime == Some(crate::launch::SessionRuntime::Host) || table.defaults.models.is_some()
-            })
-            || doc.part::<ModelsTable>(Table::Models).ok().flatten().is_some()
-            || doc.part::<TrustTable>(Table::Trust).ok().flatten().is_some();
-        if sensitive {
-            verify_personal(path)?;
-        }
-    }
-    Ok(Some(doc))
-}
-
-/// A repository may ship a file named config.local.toml. Neither that file nor a link
-/// under the checkout can authorize host execution, redirect prompts or weaken reconfirmation.
-fn verify_personal(path: &Path) -> Result<(), ConfigError> {
-    let refused = || {
-        ConfigError::invalid(
-            path,
-            "host, models and trust require a verified untracked, non-linked local configuration",
-        )
-    };
-    let dir = path.parent().ok_or_else(refused)?;
-    let checkout = dir.parent().ok_or_else(refused)?;
-    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Err(refused());
-    }
-    let tracked = crate::project::git::bytes(
-        checkout,
-        &["ls-files", "-z", "--", ":(icase,literal).piton/config.local.toml"],
-    );
-    match tracked {
-        Ok(names) if names.is_empty() => Ok(()),
-        Ok(_) | Err(_) => Err(refused()),
-    }
+    ConfigDoc::parse(&text, path, level, sharing)?.owned_by(owner).map(Some)
 }
 
 /// A file's text, or `None` when it doesn't exist. A folder or an unreadable file is an error.
@@ -813,12 +813,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         assert!(
-            read_config(&path, LevelKind::Global, Sharing::Shared)
+            read_config(&path, LevelKind::Global, Sharing::Shared, Owner::User)
                 .unwrap()
                 .is_none()
         );
         std::fs::create_dir(&path).unwrap();
-        assert!(read_config(&path, LevelKind::Global, Sharing::Shared).is_err());
+        assert!(read_config(&path, LevelKind::Global, Sharing::Shared, Owner::User).is_err());
         assert!(
             read_global::<HostFile>(&dir.path().join("config.host.toml"))
                 .unwrap()

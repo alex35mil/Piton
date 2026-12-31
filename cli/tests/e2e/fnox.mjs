@@ -23,7 +23,8 @@ function setup(dir, { fnox = { enabled: true, command: [fakeFnox] }, files = {},
     const projects = join(dir, "Projects");
     const ws = join(projects, "ws");
     const agent = join(dir, "agent");
-    mkdirSync(join(ws, ".git"), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    execFileSync("git", ["-C", ws, "init", "-q"]);
     mkdirSync(agent);
     // A title run loads only the extension its model's provider comes from, found through pi's settings.
     writeFileSync(join(agent, "settings.json"), JSON.stringify({ extensions: [ext] }));

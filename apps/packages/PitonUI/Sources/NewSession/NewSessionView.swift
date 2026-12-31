@@ -211,7 +211,7 @@ struct NewSessionView: View {
                 busy = true
                 defer { busy = false }
                 do {
-                    try await store.decideTrust(workspace: project, decision, grants: needed.grants)
+                    try await store.decideTrust(workspace: project, needed, decision)
                 } catch {
                     self.error = String(describing: error)
                     return

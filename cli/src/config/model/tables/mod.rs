@@ -227,8 +227,8 @@ pub enum Levels {
 }
 
 /// Which file of a level's pair (`config.toml`, `config.local.toml`) may hold a key. A repository's `config.toml` is
-/// committed, so it's written by whoever commits to the repository; its `config.local.toml`, parent folders' files, and
-/// both files of the global tier are the user's own. (What a committed file grants is gated by trust, not by these
+/// committed, so it's written by whoever commits to the repository, and so is a local file that came with it; which other
+/// files are the user's own is [`crate::config::Owner`]'s to say. (What a committed file grants is gated by trust, not by these
 /// rules: `crate::trust`.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Files {

@@ -232,6 +232,15 @@ fn models(value: &Selection) -> GrantEntry {
     grant("sessions.defaults.models", value)
 }
 
+/// The key that starts sessions outside the sandbox: a repository's file may never set it, a folder above only once the
+/// user trusts it.
+fn host(runtime: SessionRuntime) -> Option<GrantEntry> {
+    match runtime {
+        SessionRuntime::Host => Some(GrantEntry::host_runtime()),
+        SessionRuntime::Sandbox => None,
+    }
+}
+
 impl TableValue for SessionsTable {
     fn check(&self) -> Result<(), Issue> {
         let keys = &["sessions", "defaults", "models"];
@@ -259,6 +268,7 @@ impl TableValue for SessionsTable {
             .models
             .iter()
             .map(models)
+            .chain(self.defaults.runtime.and_then(host))
             .chain(
                 gates
                     .keys()
@@ -275,6 +285,7 @@ impl TableValue for SessionsTable {
     fn gated(mut self, filter: &GrantFilter) -> (Self, Vec<GrantEntry>) {
         let mut out = vec![];
         filter.retain_option(&mut self.defaults.models, |v| Some(models(v)), &mut out);
+        filter.retain_option(&mut self.defaults.runtime, |runtime| host(*runtime), &mut out);
         for (key, mode) in self.defaults.gates.keys() {
             filter.retain_option(mode, |mode| gate(key, mode), &mut out);
         }

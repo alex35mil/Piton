@@ -34,7 +34,7 @@ pub struct Seed {
     pub projects: Vec<Project>,
 }
 
-/// A scratch project: a Git repository with one commit of `files`.
+/// A scratch project: a Git repository with one commit of `files`, but for `.piton/*.local.*`, which are the user's own.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Project {
     pub name: String,

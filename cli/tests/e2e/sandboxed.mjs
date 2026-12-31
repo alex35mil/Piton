@@ -2,7 +2,7 @@
 // configuration with the faux model and Piton's pi package, the debug daemon, an attached client, and the loop that runs
 // each test against a daemon of its own. Sandboxes don't nest, so they're the `cli:test:host` group: inside a sandbox
 // (`piton sandbox inside`) a suite fails at once, naming the group.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -44,7 +44,8 @@ export function setup(prefix, { settings = {}, files = {}, integrations = {}, en
     const dir = realpathSync(mkdtempSync(join(tmpdir(), `piton-${prefix}-`)));
     const ws = join(dir, "ws");
     const agent = join(dir, "agent");
-    mkdirSync(join(ws, ".git"), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    execFileSync("git", ["-C", ws, "init", "-q"]);
     mkdirSync(agent);
     writeFileSync(join(agent, "settings.json"), JSON.stringify({ packages: [pkg], ...settings }));
     for (const [path, contents] of Object.entries(files)) {
@@ -106,8 +107,8 @@ export function decline(rec, c) {
 
 /// A new sandboxed session in the workspace (`piton start`), joined with `piton attach`. `onRecord` sees every record as
 /// it arrives (to answer questions as they come).
-export async function attach(ctx, { onRecord } = {}) {
-    const key = await startSession(piton, ctx, ctx.ws, { host: false });
+export async function attach(ctx, { onRecord, worker = false } = {}) {
+    const key = await startSession(piton, ctx, ctx.ws, { host: false, worker });
     const child = spawn(piton, pitonArgs(ctx.dir, ["attach"]), { cwd: ctx.ws, env: ctx.env, stdio: ["pipe", "pipe", "pipe"] });
     const c = { key, child, records: [], waiters: [], stderr: "", n: 0 };
     let buf = "";

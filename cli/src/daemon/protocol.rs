@@ -100,16 +100,24 @@ pub enum ControlRequest {
     /// A workspace's trust state (`piton trust status`).
     TrustStatus {
         workspace: PathBuf,
+        /// What the path stands for: its repository, or the settings of that folder for the projects below it.
+        about: crate::config::TrustSubject,
     },
-    /// Records the user's decision for a workspace's repository, for the grants they were shown (`piton trust
+    /// Records the user's decision for a workspace's repository or a folder's settings, for the grants they were shown (`piton trust
     /// allow|deny`).
     TrustDecide {
         workspace: PathBuf,
+        about: crate::config::TrustSubject,
         decision: crate::apps::TrustDecisionWire,
         grants: crate::config::Grants,
     },
     /// Forgets the decision (`piton trust reset`): the next launch asks again.
     TrustReset {
+        workspace: PathBuf,
+        about: crate::config::TrustSubject,
+    },
+    /// The user says the project's local files are theirs (`piton trust reset --local-files`).
+    TrustLocalFiles {
         workspace: PathBuf,
     },
     /// The host logging policy in effect (`piton logging status`, the collector).

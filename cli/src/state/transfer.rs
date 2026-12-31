@@ -29,9 +29,9 @@ pub fn check(path: &Path) -> Result<(), StateError> {
     open_existing(path).map(drop)
 }
 
-/// The decision recorded for `source`, read-only, for `piton config` and `piton sandbox` outside the daemon: `None`
+/// What's recorded for `key`, read-only, for `piton config` and `piton sandbox` outside the daemon: `None`
 /// when there's none, or no database yet.
-pub fn read_trust(path: &Path, source: &Path) -> Result<Option<super::TrustRecord>, StateError> {
+pub fn read_trust(path: &Path, key: super::TrustKey<'_>) -> Result<Option<super::TrustRecord>, StateError> {
     let conn = match open_existing(path) {
         Ok(conn) => conn,
         Err(StateError::Missing { .. }) => return Ok(None),
@@ -46,7 +46,7 @@ pub fn read_trust(path: &Path, source: &Path) -> Result<Option<super::TrustRecor
         )
         .map_err(|source| sqlite(path, source))?;
     match has_table {
-        true => super::db::read_trust(&conn, path, source),
+        true => super::db::read_trust(&conn, path, key),
         false => Ok(None),
     }
 }

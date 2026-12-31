@@ -1691,8 +1691,8 @@ public final class Store {
 
     /// Records the user's answer to the trust question, for the grants it showed. Throws when it failed (for example,
     /// the grants changed since, so the question must be asked again).
-    public func decideTrust(workspace: String, _ decision: TrustDecision, grants: [String]) async throws {
-        try await require().decideTrust(workspace: workspace, decision, grants: grants)
+    public func decideTrust(workspace: String, _ needed: TrustNeeded, _ decision: TrustDecision) async throws {
+        try await require().decideTrust(workspace: workspace, needed, decision)
     }
 
     /// Every project under the daemon's workspace roots, in their folders. Throws when the daemon refuses (for example,

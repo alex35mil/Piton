@@ -64,12 +64,12 @@ public final class NewSessionFlow {
     /// What the host answers, injected so the steps run without a connection in tests.
     public struct Host {
         public var open: @MainActor (String) async throws -> ProjectOpen
-        public var decideTrust: @MainActor (String, TrustDecision, [String]) async throws -> Void
+        public var decideTrust: @MainActor (String, TrustNeeded, TrustDecision) async throws -> Void
         public var workers: @MainActor (String) async throws -> [ProjectWorker]
 
         public init(
             open: @escaping @MainActor (String) async throws -> ProjectOpen,
-            decideTrust: @escaping @MainActor (String, TrustDecision, [String]) async throws -> Void,
+            decideTrust: @escaping @MainActor (String, TrustNeeded, TrustDecision) async throws -> Void,
             workers: @escaping @MainActor (String) async throws -> [ProjectWorker]
         ) {
             self.open = open
@@ -80,8 +80,8 @@ public final class NewSessionFlow {
         public static func of(_ store: Store) -> Host {
             Host(
                 open: { project in try await store.openProject(project) },
-                decideTrust: { project, decision, grants in
-                    try await store.decideTrust(workspace: project, decision, grants: grants)
+                decideTrust: { project, needed, decision in
+                    try await store.decideTrust(workspace: project, needed, decision)
                 },
                 workers: { project in try await store.projectWorkers(project) })
         }
@@ -162,7 +162,7 @@ public final class NewSessionFlow {
         steps.removeLast()
         guard let decision else { return }
         do {
-            try await host.decideTrust(project, decision, needed.grants)
+            try await host.decideTrust(project, needed, decision)
         } catch {
             self.error = String(describing: error)
             if steps.isEmpty { steps = [.project] }

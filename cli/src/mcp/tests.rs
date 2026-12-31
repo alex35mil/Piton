@@ -408,7 +408,7 @@ async fn a_session_changes_only_its_project() {
         runtime: crate::config::SessionRuntime::Sandbox,
         reviewer: Default::default(),
         gates: Default::default(),
-        grants: crate::config::GrantFilter::All,
+        grants: crate::config::GrantFilter::All.into(),
         protected: crate::agent::Protected::new(&crate::agent::ProtectedFacts {
             source: &f.repo,
             checkout: &f.repo,
@@ -420,6 +420,7 @@ async fn a_session_changes_only_its_project() {
             excluded: &[],
         }),
         global: f.home.join(".config/piton"),
+        local_config: None,
         workspace: crate::agent::facts::FactWorkspace {
             path: f.repo.clone(),
             checkout: f.repo.clone(),

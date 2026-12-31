@@ -28,7 +28,8 @@ function setup() {
     const root = join(dir, "Projects");
     const ws = join(root, "ws");
     const agent = join(dir, "agent");
-    mkdirSync(join(ws, ".git"), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    execFileSync("git", ["-C", ws, "init", "-q"]);
     mkdirSync(agent);
     const whoisFile = join(dir, "whois.json");
     writeFileSync(whoisFile, OWN_PHONE);

@@ -1,7 +1,7 @@
 // End-to-end tests of `piton mcp` as an MCP client starts it: the real binary over stdio, against a scratch global tier
 // and repository, outside any session (no daemon). The in-session write is covered by view.mjs (`config_set`).
 // Usage (in cli/): cargo build && node tests/e2e/mcp.mjs, or `mise run cli:test`.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,8 @@ import { configHome, piton, pitonArgs, testEnv } from "./config.mjs";
 function setup() {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "piton-mcp-")));
     const repo = join(dir, "repo");
-    mkdirSync(join(repo, ".git"), { recursive: true });
+    mkdirSync(repo, { recursive: true });
+    execFileSync("git", ["-C", repo, "init", "-q"]);
     mkdirSync(join(repo, ".piton"), { recursive: true });
     mkdirSync(configHome(dir), { recursive: true });
     writeFileSync(join(repo, ".piton/config.toml"), "# mine\n[chats.project]\nidle_gap = \"1h\"\n");
