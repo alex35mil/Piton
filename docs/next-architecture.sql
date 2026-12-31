@@ -44,8 +44,8 @@ CREATE TABLE project_folders (     -- the source, a worker's clone, or the Assis
   name TEXT NOT NULL,
   path TEXT,                                             -- none until it's created
   base TEXT,                                             -- a clone's base branch
-  item INTEGER,                                          -- the work a clone is for, also before it starts
-  attempt INTEGER,
+  item INTEGER,                                          -- the work a clone is for, also before it starts; until #1133 a tracker item's ID
+  attempt INTEGER,                                       -- with #1133, since it's named together with its item
   state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
   created_at INTEGER NOT NULL,
   deleted_at INTEGER,
@@ -122,18 +122,24 @@ CREATE TABLE attempts (            -- one line of work on an item: its branch, p
   start TEXT,                                            -- the branch it starts from
   target TEXT,                                           -- the branch it ships into
   in_parts INTEGER NOT NULL DEFAULT 0 CHECK (in_parts IN (0, 1)),   -- several deliveries one after another; set before the first is submitted, or when a Task that shipped whole is reopened; only the user says it's done
-  accepted_list TEXT,                                    -- the subtasks as the user accepted them: titles, kinds, blockers, order, and branch relation
+  accepted_list TEXT,                                    -- the subtasks as the user accepted them: titles, kinds, blockers, order, and branch relation; with #1132
   subtasks_into TEXT CHECK (subtasks_into IN ('target', 'branch')),   -- where its subtasks ship: its target, or its own umbrella branch
-  workflow TEXT NOT NULL DEFAULT '{}',                   -- the workflow's own notes; the daemon doesn't read them
+  workflow TEXT NOT NULL DEFAULT '{}',                   -- the workflow's own notes; the daemon doesn't read them; with #1135, and so is revision
   revision INTEGER NOT NULL DEFAULT 0,                   -- compared and raised by every write of `workflow`
-  ready_content TEXT,                                    -- what the branch held when it was reported ready, to tell a later change
+  ready_content TEXT,                                    -- what the branch held when it was reported ready, to tell a later change; JSON, also when it couldn't be read
   started_at INTEGER NOT NULL,
   ended_at INTEGER,
   UNIQUE (item, number),
   UNIQUE (id, item),
   UNIQUE (id, project),
   FOREIGN KEY (item, project) REFERENCES items (id, project),
-  CHECK ((stage IN ('kept', 'dropped')) = (ended_at IS NOT NULL))
+  CHECK ((stage IN ('kept', 'dropped')) = (ended_at IS NOT NULL)),
+  CHECK ((stage = 'ready') = (ready_content IS NOT NULL)),
+  CHECK (CASE                                            -- its own branch has a start and a target; an umbrella branch may not be made yet, and starts from the target
+    WHEN subtasks_into IS NULL THEN (branch IS NULL) = (start IS NULL) AND (branch IS NULL) = (target IS NULL)
+    WHEN subtasks_into = 'target' THEN branch IS NULL AND start IS NULL AND target IS NOT NULL
+    ELSE start IS NULL AND target IS NOT NULL
+  END)
 ) STRICT;
 CREATE UNIQUE INDEX one_kept ON attempts (item) WHERE stage = 'kept';
 CREATE UNIQUE INDEX one_live_branch ON attempts (project, branch) WHERE ended_at IS NULL AND branch IS NOT NULL;
@@ -166,30 +172,33 @@ CREATE TABLE deliveries (          -- one branch on its way into another: a whol
   attempt INTEGER NOT NULL,
   project INTEGER NOT NULL,
   position INTEGER NOT NULL,
-  title TEXT,                                            -- a part's title
+  title TEXT,                                            -- a part's title; none for one dropped before the attempt shipped in parts
   branch TEXT NOT NULL,
   target TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('open', 'submitted', 'merged', 'dropped')),
-  approved_commit TEXT,                                  -- "ship it" was said about this commit; it merges once the forge allows it
-  merge_message TEXT,                                    -- the merge's title and text, from the agent that asked to ship
+  submitted_at INTEGER,                                  -- when it was first submitted, whatever became of it since
+  approved_commit TEXT,                                  -- "ship it" was said about this commit; it merges once the forge allows it; this and the other approvals with #1174
+  merge_message TEXT,                                    -- the merge's title and text, from the agent that asked to ship; with #1172, and so is merge_method
   merge_method TEXT CHECK (merge_method IN ('squash', 'merge', 'rebase', 'direct')),   -- the one that was approved, with the target above
   covered_commit TEXT,                                   -- the commit the approval covers now: the approved one, a fix for the checks, or an update from the target; only this one merges
-  approved_target_commit TEXT,                           -- someone else's PR: the target's commit it was reviewed with; another one needs a new approval
+  approved_target_commit TEXT,                           -- someone else's PR: the target's commit it was reviewed with; another one needs a new approval; with #1181, and so are its triggers
   approved_at INTEGER,
   approved_by TEXT CHECK (approved_by IN ('user', 'gate')),   -- gate: the session's gate doesn't wait for the user
   merge INTEGER,
-  dropped_because TEXT CHECK (dropped_because IN ('replaced', 'attempt_dropped', 'landed_unseen')),   -- landed_unseen: the user says it's done, and no merge was found
+  dropped_because TEXT CHECK (dropped_because IN ('given_up', 'replaced', 'attempt_dropped', 'landed_unseen')),   -- landed_unseen: the user says it's done, and no merge was found; a merged one keeps it when it was dropped by itself before
   UNIQUE (attempt, position),
   UNIQUE (id, attempt),
   UNIQUE (id, project),
   FOREIGN KEY (attempt, project) REFERENCES attempts (id, project),
   FOREIGN KEY (merge, project) REFERENCES merges (id, project),
+  CHECK (state <> 'submitted' OR submitted_at IS NOT NULL),
   CHECK ((state = 'merged') = (merge IS NOT NULL)),
   CHECK ((approved_commit IS NULL) = (approved_at IS NULL) AND (approved_at IS NULL) = (approved_by IS NULL) AND (approved_at IS NULL) = (covered_commit IS NULL)),
   CHECK (approved_at IS NULL OR state IN ('submitted', 'merged')),
   CHECK (approved_at IS NULL OR merge_method IS NOT NULL),
   CHECK (approved_target_commit IS NULL OR approved_at IS NOT NULL),
-  CHECK (dropped_because IS NULL OR state = 'dropped')
+  CHECK (state <> 'dropped' OR dropped_because IS NOT NULL),
+  CHECK (dropped_because IS NULL OR state = 'dropped' OR (state = 'merged' AND dropped_because IN ('given_up', 'replaced')))
 ) STRICT;
 
 CREATE TABLE pull_requests (       -- the forge's copy of a delivery, someone else's to review (with a delivery once it's to be merged), or one waiting in the inbox
@@ -198,23 +207,26 @@ CREATE TABLE pull_requests (       -- the forge's copy of a delivery, someone el
   repository TEXT NOT NULL,                              -- github:github.com/owner/name; the host too, for GitHub Enterprise
   number INTEGER NOT NULL,
   url TEXT NOT NULL,
-  title TEXT,
-  delivery INTEGER,
-  review INTEGER,
-  inbox TEXT CHECK (inbox IN ('waiting', 'declined')),
+  title TEXT NOT NULL,
+  delivery INTEGER,                                      -- never none until #1159 and #1181
+  review INTEGER,                                        -- with #1181
+  inbox TEXT CHECK (inbox IN ('waiting', 'declined')),   -- with #1159
   state TEXT CHECK (state IN ('draft', 'open', 'merged', 'closed')),
-  checks TEXT,                                           -- each check and required review, as last read, JSON
+  checks TEXT,                                           -- each check and required review, as last read, JSON; with #1174, until then passing, failing, or pending
   read_at INTEGER,
   UNIQUE (repository, number),
   FOREIGN KEY (delivery, project) REFERENCES deliveries (id, project),
   FOREIGN KEY (review, project) REFERENCES items (id, project),
+  CHECK ((state IS NULL) = (read_at IS NULL)),
+  CHECK (checks IS NULL OR read_at IS NOT NULL),
   CHECK ((inbox IS NOT NULL) = (delivery IS NULL AND review IS NULL))
 ) STRICT;
+CREATE INDEX pull_requests_delivery ON pull_requests (delivery);
 
 -- Dropping an attempt stops whatever of it could still ship.
 CREATE TRIGGER dropped_attempt_ships_nothing AFTER UPDATE OF stage ON attempts WHEN NEW.stage = 'dropped'
 BEGIN
-  DELETE FROM merge_queue WHERE delivery IN (SELECT id FROM deliveries WHERE attempt = NEW.id);
+  DELETE FROM merge_queue WHERE delivery IN (SELECT id FROM deliveries WHERE attempt = NEW.id);   -- with #1172
   UPDATE deliveries SET state = 'dropped', dropped_because = 'attempt_dropped', approved_commit = NULL, covered_commit = NULL, approved_target_commit = NULL, approved_at = NULL, approved_by = NULL
     WHERE attempt = NEW.id AND state IN ('open', 'submitted');
 END;
@@ -524,7 +536,7 @@ CREATE TABLE sessions (
   chat INTEGER REFERENCES chats (id),                    -- the chat it runs
   conversation INTEGER REFERENCES conversations (id),    -- the one it's on; two sessions can be on one file, which is one row and one session's
   item INTEGER,                                          -- the work it's on now; until #1120 and #1133 the tracker item it was created for, JSON
-  attempt INTEGER,                                       -- with #1121
+  attempt INTEGER,                                       -- with #1133, since it's named together with its item
   title TEXT,
   runtime TEXT NOT NULL CHECK (runtime IN ('sandbox', 'host')),
   state TEXT NOT NULL CHECK (state IN ('creating', 'live', 'failed', 'stopped')),
@@ -663,10 +675,10 @@ CREATE TABLE runs (                -- what a run used; one row for each model in
   FOREIGN KEY (attempt, item) REFERENCES attempts (id, item)
 ) STRICT;
 CREATE INDEX runs_item ON runs (item);
-CREATE TABLE stage_changes (
+CREATE TABLE stage_changes (       -- each state of an item, and each stage of its attempts
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   item INTEGER NOT NULL REFERENCES items (id),
-  attempt INTEGER,                                       -- with #1121
+  attempt INTEGER,                                       -- none: the item's own state
   was TEXT, became TEXT NOT NULL,
   by TEXT NOT NULL CHECK (by IN ('user', 'agent', 'tracker', 'piton')),
   at INTEGER NOT NULL,

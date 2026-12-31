@@ -65,6 +65,61 @@ pub enum ItemRefusal {
     UsersComment,
     #[error("only {name} can edit this comment, on the tracker")]
     PersonsComment { name: String },
+
+    // Attempts and deliveries.
+    #[error("no such attempt")]
+    UnknownAttempt,
+    #[error("this attempt has no such delivery")]
+    UnknownDelivery,
+    /// Backlog or Todo, while an attempt is live.
+    #[error("it's being worked on: finish or drop that first")]
+    WorkedOn,
+    #[error("it's done or canceled: reopen it first")]
+    ItemClosed,
+    /// The item has a kept attempt, which goes on instead of a new one.
+    #[error("it has a finished attempt: reopen that one")]
+    HasKept,
+    #[error("only its last attempt can be reopened")]
+    NotLastAttempt,
+    #[error("an item with subtasks has one attempt at a time")]
+    OneAttemptWithSubtasks,
+    #[error("it has several attempts under way, so it can't have subtasks")]
+    SeveralAttempts,
+    #[error("work that ships in parts can't have subtasks")]
+    PartsAndSubtasks,
+    #[error("this attempt ended: reopen it first")]
+    AttemptEnded,
+    #[error("this attempt hasn't ended")]
+    AttemptLive,
+    #[error("a branch needs a name")]
+    EmptyBranch,
+    #[error("another attempt works on the branch {branch}")]
+    BranchTaken { branch: String },
+    #[error("its branches can't change once it has a delivery")]
+    BranchesFixed,
+    #[error("only a Task without subtasks ships in parts")]
+    OnlyTasksHaveParts,
+    #[error("it was submitted as a whole, so it can't ship in parts")]
+    AlreadySubmitted,
+    #[error("another delivery of it is under way")]
+    DeliveryUnderWay,
+    #[error("a part needs a title that says what it does")]
+    PartWithoutTitle,
+    #[error("only a part has a title of its own")]
+    WholeWithTitle,
+    #[error("this delivery has merged")]
+    DeliveryMerged,
+    #[error("this delivery was dropped")]
+    DeliveryDropped,
+    /// Finishing work whose delivery is under way.
+    #[error("its delivery hasn't merged")]
+    NotMerged,
+    #[error("nothing of it has merged")]
+    NothingMerged,
+    #[error("only the user can say that it's done")]
+    OnlyUserFinishes,
+    #[error("{repository}#{number} is another delivery's pull request")]
+    PullRequestTaken { repository: String, number: u64 },
 }
 
 #[derive(Debug, thiserror::Error)]

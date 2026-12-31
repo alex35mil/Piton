@@ -3994,7 +3994,7 @@ reference, title, and URL as last seen, and its last-known Status, with its sour
 `workflow_entities` (an Epic, Task, or parent Task per source checkout: planned, with no directory, or started, with
 its directory and branch contract as a JSON sum type; its tracker item, or a local Task's title; its parent; its plan's
 page; its workflow state as opaque JSON and that state's revision; its stage as a JSON
-sum type; and what its Status still owes the tracker, and the Status its parent wasn't told yet), `pull_requests` (a workflow
+sum type; and what its Status still owes the tracker, and the Status its parent wasn't told yet), `workflow_entity_pull_requests` (a workflow
 entity's pull requests, a part's order and title, last-known state and checks), `state_changes` (every kept change,
 with its source and time), `session_tracker_items` (the tracker items each session took up, in order; the last is its current one, which the Work
 widget and the session list follow), `session_workflow_entities` (the entity each session works on, the newest it started or
@@ -4004,7 +4004,8 @@ with its kind's key and its note), `previews` and `preview_revisions` (what sess
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
 on them, their pictures beside the pages), and `project_apps` and `project_app_host_answers` (the live project apps, each with its
 project folder's number, and the ones the user always allows on the host; "Project apps"), and `items`, `comments`,
-`labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below). Rows
+`labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below), and `attempts`, `deliveries`, `merges`, and
+`pull_requests` (the work done on it; "Attempts" below). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 **Projects and folders** (`state/projects.rs`, `project/identity.rs`):
@@ -4078,8 +4079,8 @@ agents, workflows, and the apps still use the tracker and the relations.
 - **One way in:** `State::add_item` and `change_item` check the rules and write in one transaction. They take
   `ItemRules`, which are only made from a resolved configuration and keep which source it was read from. Rules from
   another project's are refused. So the items of a project whose folder moved can't change until its row has the new path.
-- **States** are Backlog, Todo, In Progress, Done, and Canceled, and any can follow any other. `stage_changes` has each one an
-  item had, with who moved it: the user, an agent, the tracker, or Piton.
+- **States** are Backlog, Todo, In Progress, Done, and Canceled, and any can follow any other, as far as its attempts allow
+  (below). `stage_changes` has each one an item had, with who moved it: the user, an agent, the tracker, or Piton.
 - **Nesting:** an Epic has Tasks, a Task has subtasks, and a subtask has none, all in one project.
 - **Priorities** are places among the configured names, 1 the most urgent. Without a tracker they're Urgent, High, Medium, and
   Low. One the configuration no longer has stays, without a name.
@@ -4092,6 +4093,34 @@ agents, workflows, and the apps still use the tracker and the relations.
 - **Whose words a text is** is kept beside it: the harness and model of an agent's, nothing for the user's own. The user's edit
   of an agent's text leaves the mark, and writing it anew removes it, also when an agent passes the user's words on. An agent
   can't edit the user's comment, whosever words it brings, and nobody edits a tracker person's here.
+
+**Attempts** (`work/attempt.rs`, `work/delivery.rs`, `state/attempts.rs`): the lines of work on an item, and what of them landed.
+Nothing calls them yet either. They replace the relations' entities, stages, and pull requests once the workflows have moved.
+
+- **One way in:** `State::start_attempt`, `change_attempt`, and `read_pull_request`, each one transaction with the item's own state.
+  Who makes a change is given with it, and that's the user also when an agent passes on their word.
+- **An item and its attempts change together.** One with a live attempt (Planning, Implementing, or Ready) is In Progress, and
+  can't go to Backlog or Todo. Finishing an attempt (Kept) makes the item Done and drops its other live ones. Done on the item
+  finishes the attempt it shows, the furthest and then the newest, and Canceled drops them all. Dropping an attempt leaves the
+  item In Progress.
+- **How many:** several, but at most one is kept, and an item with subtasks has one live one at a time. Two live ones never have
+  the same branch.
+- **Ready** goes back to Implementing by the same rule as an entity's ("Stage"), which `project/shipped.rs` has for both.
+- **A delivery** is one branch on its way into another: open, submitted, merged, or dropped, one under way at a time. A pull
+  request belongs to one, and recording it submits the delivery.
+- **A merge** keeps the target, the commit, how it landed (a pull request, by the daemon, by commits on the target, or
+  elsewhere), and when. It finishes a whole attempt, whoever merged. A part's changes no stage. A dropped delivery's is only
+  recorded: work that was given up doesn't become done. One that was given up or replaced by itself keeps that beside its merge.
+- **Finishing without a merge:** nothing may be under way, and a Task without subtasks needs something merged and the user's word. An
+  Epic, a Task with subtasks, and a review can be complete with nothing of their own merged, by an agent too. When Piton found no
+  merge, only the user or the tracker can say that work is done, and what was under way is dropped as landed unseen. That goes
+  for a Task whose attempts were all dropped too. One that was never started here can be moved to Done by anyone.
+- **Reopening** is a change of its own: the kept attempt, or without one the last. The delivery that its end dropped is back. A
+  Task that shipped whole goes on in parts, with what shipped as its first part.
+- **In parts:** set on a Task without subtasks before anything of it was submitted (`deliveries.submitted_at` keeps that,
+  whatever became of the delivery). A delivery given up before that is no part, also when it merges anyway. While such an attempt is live or kept, the item
+  gets no subtasks, and a dropped one can't be reopened once it has some.
+- **History:** `stage_changes` has each stage of each attempt too, read apart from the item's states.
 
 - `PRAGMA user_version` is the schema version; ordered migrations run at start in one transaction, after a
   `VACUUM INTO` backup of the previous version. A database newer than the binary refuses to start.

@@ -11,20 +11,13 @@ use std::{
 use super::{Daemon, lock};
 use crate::{
     agent::relations::StageRequest,
-    project::shipped::ShippedContent,
+    project::shipped::{Compared, ReadyContent, ShippedContent},
     relations::{
         RelationError, SessionWork, WorkflowEntityRef, WorkflowEntityShape, WorkflowEntityState, WorkflowEntityView,
-        stage::{ReadyContent, Stage, StageEvent},
+        stage::{Stage, StageEvent},
     },
     session::{ListedState, Record, SessionKey, SessionStatus},
 };
-
-/// When a session's checkout is compared with what was reported as ready.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Compared {
-    Launched,
-    Settled,
-}
 
 impl Daemon {
     /// A workflow tool's step moved the entity at `directory`, worked on in `checkout`.

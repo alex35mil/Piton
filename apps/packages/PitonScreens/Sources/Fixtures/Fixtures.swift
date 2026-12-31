@@ -435,7 +435,7 @@ enum Fixtures {
         func chat(_ id: Int64, _ item: JSON, _ kind: JSON, _ title: String) -> JSON {
             [
                 "chat": .integer(id), "name": .string(title), "parent": kind, "favorite": false,
-                "scope": ["kind": "parent", "source": .string(project), "item": item],
+                "scope": ["kind": "parent", "project": ProjectRef.at(project).json, "item": item],
                 "gates": ["plan": false, "submit": false, "ship": true],
                 "models": ["chosen": ["kind": "default"], "default": ["reviewer": ["kind": "follow"]]],
                 "message_at": ago(minutes: 2),
