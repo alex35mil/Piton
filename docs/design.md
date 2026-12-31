@@ -4893,7 +4893,8 @@ with no helper and no policy, and only a saved `runtime = "host"` entry or the u
   - **The agent stops one sooner** with `stop_process {pid}` (`process_stop` on `agent.sock`), only its own session's
     commands'. `kill` can't: each call has its own sandbox, and a sandboxed process signals only its own.
   - **A process that wouldn't end** (another user's, as under `sudo`, or stuck in the kernel) is kept in the state
-    database by session, with its command. The session warns about it with the `kill` line, through rebuilds, a resume,
+    database (`surviving_processes`) by its machine, pid, and start time, with its session and command, also once the
+    session is deleted. The daemon ends and forgets only its own machine's. The session warns about it with the `kill` line, through rebuilds, a resume,
     and a daemon restart; the session is marked unread and the devices are told; the agent's result says so. The daemon
     tries again every second, and the warning goes when the process does.
   - **pi has a tree too**, so what it started itself ends with it: MCP servers, and in a host session the agent's

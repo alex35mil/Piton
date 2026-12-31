@@ -403,12 +403,24 @@ const tests = {
         await daemon.exited;
         await c.exited;
         // launchd runs as root, so the daemon's kill is refused, as a hung `sudo` command's would be. Beside it, a process
-        // that's gone.
+        // that's gone, one that ends now, one that only got the pid of a kept one, and one with exactly the pid and start
+        // of a process on another machine.
         const started = startOf(1);
+        const sleeper = () => {
+            const child = spawn("sleep", ["60"], { stdio: "ignore" });
+            child.ended = new Promise((r) => child.once("exit", (_, signal) => r(signal)));
+            return child;
+        };
+        const [ours, reused, elsewhere] = [sleeper(), sleeper(), sleeper()];
         const db = new DatabaseSync(join(ctx.dir, "piton.db"));
-        const add = db.prepare("INSERT INTO surviving_processes (pid, started, session, name, command) VALUES (?, ?, ?, ?, ?)");
-        add.run(1, started, key, "launchd", "sudo swift test");
-        add.run(1, started - 1n, key, "gone", null);
+        const host = db.prepare("SELECT id FROM machines WHERE role = 'host'").get().id;
+        const runner = db.prepare("INSERT INTO machines (role, name, system, added_at) VALUES ('runner', 'mini', 'macos', 1)").run().lastInsertRowid;
+        const add = db.prepare("INSERT INTO surviving_processes (machine, pid, started, session, name, command) VALUES (?, ?, ?, ?, ?, ?)");
+        add.run(host, 1, started, key, "launchd", "sudo swift test");
+        add.run(host, 1, started - 1n, key, "gone", null);
+        add.run(host, ours.pid, startOf(ours.pid), key, "ours", null);
+        add.run(host, reused.pid, startOf(reused.pid) - 1n, key, "reused", null);
+        add.run(runner, elsewhere.pid, startOf(elsewhere.pid), key, "elsewhere", null);
         db.close();
         ctx.daemon = await startDaemon(ctx);
         const b = attach(ctx, "b");
@@ -416,9 +428,14 @@ const tests = {
         assert.match(warning.message, /launchd \(pid 1\)[\s\S]*sudo swift test[\s\S]*sudo kill -9 1/);
         await sleep(1500);
         const left = new DatabaseSync(join(ctx.dir, "piton.db"), { readOnly: true });
-        const names = left.prepare("SELECT name FROM surviving_processes").all().map((r) => r.name);
+        const names = left.prepare("SELECT name FROM surviving_processes ORDER BY name").all().map((r) => r.name);
         left.close();
-        assert.deepEqual(names, ["launchd"], "one that's gone is forgotten");
+        assert.deepEqual(names, ["elsewhere", "launchd"], "one that's gone is forgotten, never another machine's");
+        assert.equal(await ours.ended, "SIGKILL", "the same process is ended");
+        assert.ok(alive(reused.pid) && reused.signalCode === null, "another process with its pid isn't");
+        assert.ok(alive(elsewhere.pid) && elsewhere.signalCode === null, "nor the one a row of another machine names");
+        reused.kill("SIGKILL");
+        elsewhere.kill("SIGKILL");
         await b.close();
     },
 

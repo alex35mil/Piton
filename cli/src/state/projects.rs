@@ -38,7 +38,7 @@ pub(super) fn ensure_places(conn: &Connection, now: u64) -> rusqlite::Result<()>
 }
 
 /// The host's machine and the default scope, in a statement.
-const HOST: &str = "(SELECT id FROM machines WHERE role = 'host')";
+pub(super) const HOST: &str = "(SELECT id FROM machines WHERE role = 'host')";
 const DEFAULT_SCOPE: &str = "(SELECT id FROM scopes WHERE key = 'default')";
 
 fn project_ref(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectRef> {
