@@ -48,7 +48,7 @@ struct NewSessionView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: theme.space.m) {
                 SessionHeader(
-                    project: project, checkout: checkoutLabel, runtime: prompt.session.runtime,
+                    project: store.projectName(at: project), checkout: checkoutLabel, runtime: prompt.session.runtime,
                     item: prompt.session.item
                 )
                 if busy {
@@ -84,7 +84,10 @@ struct NewSessionView: View {
             .padding(.vertical, theme.space.s)
         }
         .promptArea()
-        .task { workers = (try? await store.projectWorkers(project)) ?? [] }
+        .task {
+            guard let project = store.project(at: project) else { return }
+            workers = (try? await store.projectWorkers(project.id)) ?? []
+        }
         // Sent as it opens (a tracker item's Start): the same submit the user would make, so a failure leaves the text
         // in the box with the error, to send again. Once only: `prompt` keeps its id across retargets.
         .task(id: prompt.id) {
@@ -149,7 +152,7 @@ struct NewSessionView: View {
     private var settings: PromptSettings {
         PromptSettings(
             model: ModelSetting(
-                source: .draft(listTarget), project: project, choice: prompt.session.choice,
+                source: .draft(listTarget), project: store.project(at: project)?.id, choice: prompt.session.choice,
                 choose: { change(\.choice, to: $0.choice) }),
             place: SessionPlaceSetting(
                 checkout: Binding(get: { prompt.session.checkout }, set: { change(\.checkout, to: $0) }),

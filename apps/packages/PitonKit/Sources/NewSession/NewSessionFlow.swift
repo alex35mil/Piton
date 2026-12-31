@@ -30,7 +30,7 @@ public struct ChosenPrompt: Equatable, Sendable {
 /// for a new session: its chat is its first stop).
 public enum FlowOutcome: Equatable, Sendable {
     case prompt(ChosenPrompt)
-    case projectChat(project: String)
+    case projectChat(project: ProjectRef)
 }
 
 /// The new-session flow's steps, without any view: choosing a project (its trust question asked when it's chosen),
@@ -65,12 +65,12 @@ public final class NewSessionFlow {
     public struct Host {
         public var open: @MainActor (String) async throws -> ProjectOpen
         public var decideTrust: @MainActor (String, TrustDecision, [String]) async throws -> Void
-        public var workers: @MainActor (String) async throws -> [ProjectWorker]
+        public var workers: @MainActor (ProjectID) async throws -> [ProjectWorker]
 
         public init(
             open: @escaping @MainActor (String) async throws -> ProjectOpen,
             decideTrust: @escaping @MainActor (String, TrustDecision, [String]) async throws -> Void,
-            workers: @escaping @MainActor (String) async throws -> [ProjectWorker]
+            workers: @escaping @MainActor (ProjectID) async throws -> [ProjectWorker]
         ) {
             self.open = open
             self.decideTrust = decideTrust
@@ -179,13 +179,13 @@ public final class NewSessionFlow {
             // A project Piton has never worked in starts at its chat; the daemon says which.
             if opened.firstOpen {
                 guard !closed else { return }
-                opener(.projectChat(project: opened.path))
+                opener(.projectChat(project: opened.project))
             } else {
                 open(.empty(opened.prompt(in: opened.defaults.checkout)))
             }
         case .prompt(let checkout): open(.empty(opened.prompt(in: checkout)))
         case .existingWorker:
-            let workers = try await host.workers(opened.path)
+            let workers = try await host.workers(opened.project.id)
             guard !closed else { return }
             steps.append(.workers(opened, workers))
         }

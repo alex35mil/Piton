@@ -42,7 +42,7 @@
                         .needsInput, ["key": .integer(8), "title": .string("Publish the preview build")]),
                 ]
                 actions.store.chats = [
-                    ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app"),
+                    ChatEntry(chat: 2, scope: .project(.at("/p/app")), name: "app"),
                     ChatEntry(chat: 3, scope: .app, name: "Assistant"),
                 ]
                 actions.store.models[7] = try model(7, question: .null)

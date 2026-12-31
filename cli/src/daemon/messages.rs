@@ -215,7 +215,7 @@ impl Daemon {
             ParentFound::StartedBy { chat } => Ok(Recipient::Chat { chat }),
             ParentFound::Item { item } => {
                 let scope = ChatScope::Parent {
-                    source: record.project.clone(),
+                    project: record.project.clone(),
                     item,
                 };
                 let chat = lock(&self.state).chat_for(&scope, session::now_ms()).map_err(failed)?;
@@ -231,7 +231,7 @@ impl Daemon {
             return Err(MessageRefusal::NotAParent);
         };
         let (source, parent) = match self.chat(chat).map_err(|e| failed(e.to_string()))?.scope {
-            ChatScope::Parent { source, item } => (source, item),
+            ChatScope::Parent { project: source, item } => (source, item),
             ChatScope::App | ChatScope::Project { .. } => return Err(MessageRefusal::NotAParent),
         };
         let items: Vec<ChildItem> = lock(&self.state)
@@ -269,7 +269,7 @@ impl Daemon {
             ChildFound::Session { key } => Ok(Recipient::Session { session: key }),
             ChildFound::ParentItem { item } => {
                 let chat = lock(&self.state)
-                    .chat_for(&ChatScope::Parent { source, item }, session::now_ms())
+                    .chat_for(&ChatScope::Parent { project: source, item }, session::now_ms())
                     .map_err(failed)?;
                 Ok(Recipient::Chat { chat: chat.id })
             }
@@ -304,7 +304,7 @@ impl Daemon {
         let no_such = || AddressRefusal::NoSuchAgent { agent: agent.text() };
         let recipient = match agent {
             AgentAddress::Project => {
-                let scope = ChatScope::Project { source: project };
+                let scope = ChatScope::Project { project };
                 let chat = lock(&self.state)
                     .chat_for(&scope, session::now_ms())
                     .map_err(|e| failed(e.to_string()))?;
@@ -387,7 +387,7 @@ impl Daemon {
         let mut agents: Vec<AgentEntry> = self
             .chat_entries()
             .into_iter()
-            .filter(|entry| entry.scope.source() == Some(project))
+            .filter(|entry| entry.scope.project().is_some_and(|its| its.path == project))
             .filter(|entry| except != Some(Recipient::Chat { chat: entry.chat }))
             .map(|entry| AgentEntry {
                 address: Recipient::Chat { chat: entry.chat },

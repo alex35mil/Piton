@@ -2,7 +2,7 @@
 //! `<parent>/<repo>.workers/<name>`, where agents work in isolation, then brought to their base branch inside the clone
 //! (`update::reset_worker`); the source isn't touched. The base is the branch the worker's work starts from, found in
 //! the work relations (`State::work_base`, looked up by the caller), else the remote's default branch. The worker's
-//! item and base are kept in the daemon's `workers` relation, which the reads here take as [`Recorded`]. The
+//! item and base are kept in the state database with its folder (`state/projects.rs`), which the reads here take as [`Recorded`]. The
 //! `<repo>.workers` folder is created with the first worker and removed with the last. Everything is cloned except
 //! `.piton/.local`, which is linked to the source's, the `[workers.clone] skipped_paths` of the source's configuration, and
 //! Git's in-progress operation state. Deleting a worker leaves the source as it is. See "Workers" in docs/design.md.
@@ -100,7 +100,7 @@ pub enum Base {
     Work { branch: String, from: BaseRecord },
     /// The remote's default branch: no work item, none the relations know, or an existing worker they never recorded.
     Default { branch: String, why: NoRecord },
-    /// An existing worker's, as its creation recorded it (its `workers` row).
+    /// An existing worker's, as its creation recorded it.
     Recorded { branch: String },
 }
 
@@ -351,6 +351,24 @@ impl From<ProjectError> for WorkerRefusal {
     }
 }
 
+impl From<project::place::PlaceRefusal> for WorkerRefusal {
+    fn from(refusal: project::place::PlaceRefusal) -> Self {
+        use project::place::PlaceRefusal;
+        match refusal {
+            PlaceRefusal::Gone { path } => Self::NotARepository { path },
+            PlaceRefusal::Unreadable { .. }
+            | PlaceRefusal::Inside { .. }
+            | PlaceRefusal::Another { .. }
+            | PlaceRefusal::NotItsWorker { .. }
+            | PlaceRefusal::SourceGone { .. }
+            | PlaceRefusal::NoWorkers { .. }
+            | PlaceRefusal::Misplaced { .. } => Self::Failed {
+                message: refusal.to_string(),
+            },
+        }
+    }
+}
+
 impl From<UpdateError> for WorkerRefusal {
     fn from(e: UpdateError) -> Self {
         match e {
@@ -408,15 +426,15 @@ fn failed(message: impl Into<String>) -> WorkerRefusal {
     }
 }
 
-/// The source checkout for `from`: itself, or the source of the worker it is.
-pub fn source_of(from: &Path) -> Result<PathBuf> {
-    let path = std::fs::canonicalize(from).map_err(|_| WorkerRefusal::NotARepository { path: from.into() })?;
-    let root = git_ok(&path, &["rev-parse", "--show-toplevel"])
-        .map_err(|_| WorkerRefusal::NotARepository { path: path.clone() })?;
-    let root = PathBuf::from(root);
-    match project::resolve(&root)?.relation {
-        Relation::Source => Ok(root),
-        Relation::Worker { source, .. } => Ok(source),
+/// `source` when it's still the source checkout the caller found, and a repository Git works with: never another one looked
+/// up from it.
+fn checked_source(source: &Path) -> Result<PathBuf> {
+    let not_one = || WorkerRefusal::NotARepository { path: source.into() };
+    let place = project::place::CheckoutPlace::kept_source(source)?;
+    let root = git_ok(place.checkout(), &["rev-parse", "--show-toplevel"]).map_err(|_| not_one())?;
+    match Path::new(&root) == place.checkout() {
+        true => Ok(place.checkout().to_path_buf()),
+        false => Err(not_one()),
     }
 }
 
@@ -432,7 +450,7 @@ pub fn clone(
     paths: &crate::config::Paths,
     filter: &crate::config::GrantFilter,
 ) -> Result<Cloned> {
-    let source = source_of(&request.source)?;
+    let source = checked_source(&request.source)?;
     let slug = project::name::slug(&request.name).ok_or_else(|| WorkerRefusal::InvalidName {
         name: request.name.clone(),
     })?;
@@ -474,7 +492,7 @@ pub fn clone(
         skip.extend(GIT_OPERATION_STATE.iter().map(|s| segments(s)));
         clone_tree(&source, &path, &skip)?;
         link_shared(&source, &path)?;
-        // The layout claim and the shown name; the item and base are the daemon's `workers` row.
+        // The layout claim and the shown name; the item and base are in the state database.
         for (key, value) in [
             ("agent.source", source.to_string_lossy().into_owned()),
             ("agent.label", label.clone()),
@@ -765,9 +783,10 @@ fn link_shared(source: &Path, worker: &Path) -> Result<()> {
     std::os::unix::fs::symlink(&shared, &target).map_err(|e| failed(format!("can't link {SHARED_PATH}: {e}")))
 }
 
-/// The workers of `from`'s source: the folders in its `<repo>.workers` that resolve to it. No such folder, no workers.
-pub fn list(from: &Path, recorded: Recorded<'_>) -> Result<Vec<WorkerInfo>> {
-    let source = source_of(from)?;
+/// The workers of the source checkout `source`: the folders in its `<repo>.workers` that resolve to it. No such folder, no
+/// workers.
+pub fn list(source: &Path, recorded: Recorded<'_>) -> Result<Vec<WorkerInfo>> {
+    let source = checked_source(source)?;
     workers_of(&source, &recorded(&source))
 }
 
@@ -799,7 +818,7 @@ fn workers_of(source: &Path, rows: &[WorkerRow]) -> Result<Vec<WorkerInfo>> {
     Ok(workers)
 }
 
-/// A work item a worker is for (its `workers` row): what's already active in Piton, and where.
+/// A work item a worker is for, as recorded: what's already active in Piton, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerItem {
     pub item_id: String,
@@ -832,11 +851,12 @@ pub fn containing(path: &Path, recorded: Recorded<'_>) -> Result<WorkerInfo> {
             Relation::Source => Err(WorkerRefusal::NotAWorker { path: canonical }),
         },
         Err(ProjectError::BadWorker { path, .. }) => Err(WorkerRefusal::NotAWorker { path }),
+        Err(e @ ProjectError::Unknown { .. }) => Err(e.into()),
     }
 }
 
 /// The worker at `path`: its layout claim and label from its Git config, its item and base from its source's recorded
-/// rows. A worker with no row has no item, and the default branch as its base (`unrecorded`).
+/// rows. A worker they don't have, or have without a base, has no item, and the default branch as its base (`unrecorded`).
 pub fn info(path: &Path, recorded: Recorded<'_>) -> Result<WorkerInfo> {
     info_with(path, recorded)
 }
@@ -850,8 +870,9 @@ fn info_with(path: &Path, recorded: impl Fn(&Path) -> Vec<WorkerRow>) -> Result<
     };
     let get = |key: &str| git_ok(&path, &["config", "--local", "--get", key]).ok();
     let row = recorded(&source).into_iter().find(|row| row.path == path);
-    let (item_id, base) = match row {
-        Some(row) => (row.item, Base::Recorded { branch: row.base }),
+    let recorded = row.and_then(|row| row.base.map(|branch| (row.item, Base::Recorded { branch })));
+    let (item_id, base) = match recorded {
+        Some(recorded) => recorded,
         None => (
             None,
             Base::Default {
@@ -954,10 +975,8 @@ mod tests {
     fn row(worker: &WorkerInfo) -> WorkerRow {
         WorkerRow {
             path: worker.path.clone(),
-            source: worker.source.clone(),
             item: worker.item_id.clone(),
-            base: worker.base.branch().to_string(),
-            created_at: 1,
+            base: Some(worker.base.branch().to_string()),
         }
     }
 
@@ -1061,10 +1080,18 @@ mod tests {
                 name: "fix-x".into(),
             }
         );
-        // Creating from a worker clones its source.
+        // A worker is no source: whoever asks from one names its source (`CheckoutPlace::source`).
+        let from = |source: &Path| CreateRequest {
+            source: source.to_path_buf(),
+            name: "two".into(),
+            label: Some("Second".into()),
+            item_id: None,
+            update: ProtectedFilesAnswer::Ask,
+        };
+        assert!(create_with_host(&from(&worker), None, &paths(source.parent().unwrap())).is_err());
         let second = create_with_host(
             &CreateRequest {
-                source: worker.clone(),
+                source: source.clone(),
                 name: "two".into(),
                 label: Some("Second".into()),
                 item_id: None,
@@ -1233,7 +1260,7 @@ mod tests {
     }
 
     /// A worker for an umbrella Epic's Task starts from the umbrella branch the relations name, says so, and keeps no
-    /// item or base in its Git config (they're its `workers` row); read with its row, it has them, and without one it's
+    /// item or base in its Git config (they're in the state database); read with its row, it has them, and without one it's
     /// unrecorded. Deleting the worker brings its base, not the checked-out branch, up to the remote in the source.
     #[test]
     fn a_worker_follows_its_works_base_branch() {

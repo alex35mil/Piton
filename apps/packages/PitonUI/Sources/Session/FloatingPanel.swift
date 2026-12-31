@@ -143,7 +143,7 @@ struct FloatingPanel: View {
         case .session(let key):
             let session = store.entry(key)
             return Title(
-                project: session.map { SessionHeading.projectName($0.project) },
+                project: session?.project?.name,
                 text: session?.displayTitle ?? "Session", target: .session(key))
         case .chat(let id):
             let chat = store.chat(id)
@@ -151,10 +151,10 @@ struct FloatingPanel: View {
                 project: chat.flatMap(SessionHeading.project(of:)), text: chat?.name ?? "Chat", scope: chat?.scope,
                 target: .chat(id))
         case .newSession(let prompt):
-            return Title(project: SessionHeading.projectName(prompt.session.project), text: "New Session")
+            return Title(project: store.projectName(at: prompt.session.project), text: "New Session")
         case .past(let past):
             return Title(
-                project: past.project.map(SessionHeading.projectName), text: past.title,
+                project: past.project?.name, text: past.title,
                 target: .past(past))
         }
     }

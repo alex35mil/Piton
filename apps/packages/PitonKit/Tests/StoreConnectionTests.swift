@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -16,7 +17,7 @@ private func liveSessions(_ keys: Int64...) -> JSON {
         "sessions": .array(
             keys.map { key in
                 .object([
-                    "key": .integer(key), "kind": .string("session"), "project": .string("/p/app"),
+                    "key": .integer(key), "kind": .string("session"), "project": ProjectRef.at("/p/app").json,
                     "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
                     "gates": Gates.defaults.json, "created_at": .integer(key), "updated_at": .integer(key),
                     "checkout": .object(["kind": .string("worker"), "name": .string("w\(key)")]),

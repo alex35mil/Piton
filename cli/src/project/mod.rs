@@ -10,8 +10,10 @@ pub mod deletion;
 pub mod diff;
 pub mod files;
 pub mod git;
+pub mod identity;
 mod leftovers;
 pub mod name;
+pub mod place;
 mod pr_review;
 pub mod remote;
 pub mod shipped;
@@ -31,7 +33,7 @@ pub use self::{
     worker::{
         Base, CreateRequest, Mise, WorkerInfo, WorkerItem, WorkerPhase, WorkerRefusal, check_removable,
         clone as clone_worker, containing as worker_containing, default_branch, info as worker_info,
-        items as worker_items, list as list_workers, protected_files_rule, refuse_leftovers, source_of,
+        items as worker_items, list as list_workers, protected_files_rule, refuse_leftovers,
     },
 };
 
@@ -78,6 +80,9 @@ pub enum ProjectError {
         "{path} says it's a worker of {claimed}, but it isn't laid out as one (expected <parent>/<repo>{WORKERS_SUFFIX}/<name> next to <parent>/<repo>)"
     )]
     BadWorker { path: PathBuf, claimed: PathBuf },
+    /// Its Git configuration can't be read, so nobody can say whether it's a worker, and whose.
+    #[error("can't tell whose checkout {} is: {message}", path.display())]
+    Unknown { path: PathBuf, message: String },
 }
 
 /// Resolves `path` (canonical) to a workspace: the checkout it's in and what that checkout is. A checkout with
@@ -88,7 +93,7 @@ pub fn resolve(path: &Path) -> Result<Workspace, ProjectError> {
     let mut nearest: Option<&Path> = None;
     for checkout in path.ancestors().filter(|dir| dir.join(".git").exists()) {
         nearest = nearest.or(Some(checkout));
-        let Some(source) = git_config_local(checkout, "agent.source") else {
+        let Some(source) = git_config_local(checkout, "agent.source")? else {
             continue;
         };
         let source = std::fs::canonicalize(&source).unwrap_or_else(|_| PathBuf::from(&source));
@@ -147,19 +152,39 @@ pub fn is_worker_layout(worker: &Path, source: &Path) -> bool {
     worker_name(worker, source).is_some()
 }
 
-/// `key` in the local config of the repository rooted at `path` (callers check that `path` has a `.git`).
-fn git_config_local(path: &Path, key: &str) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(["config", "--local", "--get", key])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+/// `key` in the local config of the repository rooted at `path` (callers check that `path` has a `.git`). None when it isn't
+/// set; an error when that can't be told.
+fn git_config_local(path: &Path, key: &str) -> Result<Option<String>, ProjectError> {
+    let unknown = |message: String| ProjectError::Unknown {
+        path: path.to_path_buf(),
+        message,
+    };
+    // The value, or none when Git says the key isn't set (its exit code 1); else what Git says.
+    let get = |from: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .arg("config")
+            .args(from)
+            .args(["--get", key])
+            .output()
+            .map_err(|e| e.to_string())?;
+        match out.status.code() {
+            Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|v| !v.is_empty())),
+            Some(1) => Ok(None),
+            Some(_) | None => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        }
+    };
+    match get(&["--local"]) {
+        Ok(value) => Ok(value),
+        // Git doesn't work with some folders (another user's, a `.git` that's no repository) whose file still says it.
+        Err(message) if path.join(".git").is_dir() => match std::fs::File::open(path.join(".git/config")) {
+            Ok(_) => get(&["--file", ".git/config"]).map_err(|_| unknown(message)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(unknown(message)),
+        },
+        Err(message) => Err(unknown(message)),
     }
-    let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!value.is_empty()).then_some(value)
 }
 
 /// A plain relative path inside the checkout: no absolute paths, `..`, or empty segments.

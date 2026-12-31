@@ -13,7 +13,7 @@ import pitonContext, {
     PITON_NOTES_BUDGET,
     renderPitonContext,
 } from "../extensions/piton-context/index.ts"
-import { type ChatScope } from "../extensions/__lib/agent.ts"
+import { type FactScope } from "../extensions/__lib/agent.ts"
 import { roleContribution } from "../extensions/chat/role.ts"
 import { messagesNote } from "../extensions/messages/index.ts"
 import { subscriptionsLine } from "../extensions/messages/subscriptions.ts"
@@ -102,7 +102,7 @@ describe("Piton context section", () => {
     })
 
     it("keeps every note this package contributes within the budget, in every chat's scope", () => {
-        const scopes: ChatScope[] = [
+        const scopes: FactScope[] = [
             { kind: "app" },
             { kind: "project", source: "/repo" },
             { kind: "parent", source: "/repo", item: { id: "github:o/r#1", title: "E" } },

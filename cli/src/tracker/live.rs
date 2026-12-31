@@ -91,7 +91,7 @@ fn status_of(values: &StatusValues, name: String) -> TrackerItemStatus {
 /// in the forge's repository), as `workspace`'s tracker and forge say now, with what `blocker` blocks.
 pub async fn read(
     context: &Context<'_>,
-    workspace: &std::path::Path,
+    workspace: &crate::project::place::CheckoutPlace,
     items: &[TrackerItemId],
     pulls: &[u64],
     blocker: Option<&TrackerItemId>,

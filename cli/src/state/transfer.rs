@@ -57,7 +57,7 @@ pub fn read_workers(path: &Path, source: &Path) -> Result<Vec<crate::relations::
         Err(StateError::Missing { .. }) => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    super::workers::workers(&conn, path, source)
+    super::projects::workers(&conn, path, source)
 }
 
 /// Opens an existing database read-only after checking what it is and its version.
@@ -195,7 +195,7 @@ mod tests {
         // Over a database that holds state, only with force.
         Connection::open(&other)
             .unwrap()
-            .execute_batch("INSERT INTO projects (source, last_used) VALUES ('/p', 1);")
+            .execute_batch("INSERT INTO projects (scope, name) VALUES (1, 'p');")
             .unwrap();
         assert!(matches!(
             import(&exported, &other, false),

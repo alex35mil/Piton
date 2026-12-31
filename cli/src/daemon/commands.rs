@@ -1,13 +1,14 @@
 //! The commands a prompt box offers after a `/` (`commands.list`, `pi::commands`): a live session's from its pi, otherwise
 //! those a session there would have, from a one-off lookup in the workspace's launch.
 
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 use super::{Caller, Daemon, DraftTargetRequest, RouteError};
 use crate::{
     chat::{ChatId, ChatScope},
     launch::{self, LaunchError, SessionRuntime, package::PackageLoad},
     pi::commands::{self, CommandList, ListError},
+    project::place::CheckoutPlace,
     session::{SessionCmd, SessionKey, ViewCommand},
 };
 
@@ -45,9 +46,11 @@ impl Daemon {
             return Ok(CommandList::from_pi(&data).map_err(failed)?);
         }
         let list = self
-            .list_commands(&record.lookup_workspace(), record.runtime, |package| {
-                self.package_for(key, package)
-            })
+            .list_commands(
+                &self.record_place(&record).map_err(RouteError::from)?,
+                record.runtime,
+                |package| self.package_for(key, package),
+            )
             .await?;
         Ok(list)
     }
@@ -83,7 +86,7 @@ impl Daemon {
     /// loads.
     async fn list_commands(
         &self,
-        workspace: &Path,
+        workspace: &CheckoutPlace,
         runtime: SessionRuntime,
         package: impl FnOnce(PackageLoad) -> PackageLoad,
     ) -> Result<CommandList, ListError> {

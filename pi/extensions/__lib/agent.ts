@@ -151,11 +151,11 @@ export interface Facts {
     owner: FactOwner
 }
 
-/** What a chat is for (`ChatScope` in `cli/src/chat/mod.rs`). */
+/** What a chat is for (`ChatScope` in `cli/src/chat/mod.rs`), its project by its source checkout. */
 export type ChatScope =
     | { kind: "app" }
-    | { kind: "project"; source: string }
-    | { kind: "parent"; source: string; item: TrackerItem }
+    | { kind: "project"; project: string }
+    | { kind: "parent"; project: string; item: TrackerItem }
 
 /** An Epic or a parent Task (`relations::ParentKind`). */
 export type ParentKind = "epic" | "task"

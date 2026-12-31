@@ -2,14 +2,27 @@ import Foundation
 
 /// One value of one of the session list's filters: what a row has, and what the user chose.
 public enum SessionCriterion: Codable, Sendable, Hashable {
-    /// By its source checkout's path.
-    case project(String)
+    case project(Project)
     case agent(AgentActivity)
     case stage(WorkStage)
     case flag(FlagChoice)
     case unread(ReadState)
     case draft(DraftState)
     case lastActivity(ActivityAge)
+
+    /// A project by its number, with its name for when nothing in the list is its any more.
+    public struct Project: Codable, Sendable, Hashable {
+        public let id: ProjectID
+        public let name: String
+
+        public init(_ project: ProjectRef) {
+            id = project.id
+            name = project.name
+        }
+
+        public static func == (a: Self, b: Self) -> Bool { a.id == b.id }
+        public func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
 
     /// What a session's agent is doing, whatever word its card shows.
     public enum AgentActivity: String, Codable, Sendable, Hashable, CaseIterable {
@@ -151,6 +164,11 @@ public struct SessionFilter: Sendable, Hashable {
         toggle(last)
     }
 
+    /// Without the values that only the host they were chosen on has: its projects.
+    public mutating func leaveHost() {
+        criteria.removeAll { $0.kind == .project }
+    }
+
     /// Whether a row with these facts stays.
     func keeps(_ facts: SessionListFacts) -> Bool { misses(facts).isEmpty && facts.has(words) }
 
@@ -163,7 +181,7 @@ public struct SessionFilter: Sendable, Hashable {
 /// What the filters can know of one row of the session list.
 struct SessionListFacts: Sendable, Hashable {
     let row: SessionListRow
-    let project: String
+    let project: ProjectRef
     /// Every value it has. A row that can't have a filter's (a draft's agent) has none of them, so that filter hides it.
     let criteria: Set<SessionCriterion>
     /// What a text is looked for in.
@@ -178,21 +196,21 @@ struct SessionListFacts: Sendable, Hashable {
     }
 
     /// `parents`: the texts of the groups around it.
-    init(_ session: SessionEntry, in parents: [String], now: Date, calendar: Calendar) {
+    init(_ session: SessionEntry, project: ProjectRef, in parents: [String], now: Date, calendar: Calendar) {
         self.init(
-            .session(session.key), of: session, project: session.project,
+            .session(session.key), of: session, project: project,
             lastActivity: session.messageAt ?? session.createdAt, texts: [session.displayTitle] + parents, now: now,
             calendar: calendar)
     }
 
     /// A chat matches as its session does; one that never ran has only its project and its name.
-    init(_ chat: ChatEntry, project: String, in parents: [String], now: Date, calendar: Calendar) {
+    init(_ chat: ChatEntry, project: ProjectRef, in parents: [String], now: Date, calendar: Calendar) {
         let reference: String? = if case .parent(_, let item) = chat.scope { item.reference } else { nil }
         let texts = [chat.name, reference].compactMap { $0 } + parents
         guard let session = chat.session else {
             self.init(
-                row: .chat(chat.chat), project: project, criteria: [.project(project)],
-                texts: texts + [ProjectGroup.name(project)], unread: false, needsInput: false)
+                row: .chat(chat.chat), project: project, criteria: [.project(.init(project))],
+                texts: texts + [project.name], unread: false, needsInput: false)
             return
         }
         self.init(
@@ -200,25 +218,25 @@ struct SessionListFacts: Sendable, Hashable {
             lastActivity: chat.messageAt ?? session.createdAt, texts: texts, now: now, calendar: calendar)
     }
 
-    init(_ draft: Draft, project: String, now: Date, calendar: Calendar) {
+    init(_ draft: Draft, project: ProjectRef, now: Date, calendar: Calendar) {
         let item: SessionItem? = if case .newSession(let session) = draft.target { session.item } else { nil }
         self.init(
             row: .draft(draft.key), project: project,
             criteria: [
-                .project(project), .draft(.present),
+                .project(.init(project)), .draft(.present),
                 .lastActivity(.init(draft.updatedAt, now: now, calendar: calendar)),
             ],
-            texts: [draft.text.firstLine, item?.title, item?.reference, ProjectGroup.name(project)].compactMap { $0 },
+            texts: [draft.text.firstLine, item?.title, item?.reference, project.name].compactMap { $0 },
             unread: false, needsInput: false)
     }
 
     private init(
-        _ row: SessionListRow, of session: SessionEntry, project: String, lastActivity: UInt64, texts: [String],
+        _ row: SessionListRow, of session: SessionEntry, project: ProjectRef, lastActivity: UInt64, texts: [String],
         now: Date, calendar: Calendar
     ) {
         let agent = session.activity
         var criteria: Set<SessionCriterion> = [
-            .project(project), .agent(agent), .unread(session.unread ? .unread : .read),
+            .project(.init(project)), .agent(agent), .unread(session.unread ? .unread : .read),
             .draft(session.draft == nil ? .absent : .present),
             .lastActivity(.init(lastActivity, now: now, calendar: calendar)),
         ]
@@ -233,14 +251,14 @@ struct SessionListFacts: Sendable, Hashable {
             row: row, project: project, criteria: criteria,
             texts: texts
                 + [
-                    ProjectGroup.name(project), worker, session.item?.reference, session.flag?.name,
+                    project.name, worker, session.item?.reference, session.flag?.name,
                     session.flag?.kind?.short, session.flag?.note,
                 ].compactMap { $0 },
             unread: session.unread, needsInput: agent == .needsInput)
     }
 
     private init(
-        row: SessionListRow, project: String, criteria: Set<SessionCriterion>, texts: [String], unread: Bool,
+        row: SessionListRow, project: ProjectRef, criteria: Set<SessionCriterion>, texts: [String], unread: Bool,
         needsInput: Bool
     ) {
         self.row = row
@@ -283,21 +301,21 @@ public struct SessionFilterChoices: Sendable {
 
     private let filter: SessionFilter
     private let counts: [SessionCriterion: Int]
-    private let projects: Set<String>
+    private let projects: [ProjectID: ProjectRef]
     private let labels: StatusLabels
     private let flags: [SessionFlagKind]
-    private let current: String?
+    private let current: ProjectID?
 
     /// `current`: the project of what's open, listed first.
     init(
         _ facts: [SessionListFacts], filter: SessionFilter, labels: StatusLabels, flags: [SessionFlagKind],
-        current: String?
+        current: ProjectID?
     ) {
         self.filter = filter
         self.labels = labels
         self.flags = flags
         self.current = current
-        projects = Set(facts.map(\.project))
+        projects = Dictionary(facts.map { ($0.project.id, $0.project) }, uniquingKeysWith: { first, _ in first })
         let words = filter.words
         // Each row once: it counts for a value when it's kept by every filter but that value's own.
         counts = facts.reduce(into: [:]) { counts, row in
@@ -335,7 +353,7 @@ public struct SessionFilterChoices: Sendable {
 
     public func name(_ criterion: SessionCriterion) -> String {
         switch criterion {
-        case .project(let path): ProjectGroup.name(path)
+        case .project(let project): projects[project.id]?.name ?? project.name
         case .agent(.needsInput): labels.needsInput
         case .agent(.failed): "Failed"
         case .agent(.working): labels.working
@@ -355,15 +373,20 @@ public struct SessionFilterChoices: Sendable {
         }
     }
 
+    private func path(_ criterion: SessionCriterion) -> String {
+        criterion.project.flatMap { projects[$0]?.path } ?? ""
+    }
+
     private func values(_ kind: SessionCriterion.Kind) -> [SessionCriterion] {
         switch kind {
         case .project:
             let chosen = filter.chosen(.project)
-            let all = projects.map(SessionCriterion.project) + chosen.filter { !projects.contains($0.path ?? "") }
+            let listed = projects.values.map { SessionCriterion.project(.init($0)) }
+            let all = listed + chosen.filter { !listed.contains($0) }
             // The chosen ones, the open session's, those with a match, then by name.
             let rank = { (criterion: SessionCriterion) in
                 if chosen.contains(criterion) { return 0 }
-                if let current, criterion == .project(current) { return 1 }
+                if let current, criterion.project == current { return 1 }
                 return count(criterion) > 0 ? 2 : 3
             }
             return all.sorted { a, b in
@@ -372,7 +395,8 @@ public struct SessionFilterChoices: Sendable {
                 switch name(a).localizedStandardCompare(name(b)) {
                 case .orderedAscending: return true
                 case .orderedDescending: return false
-                case .orderedSame: return (a.path ?? "") < (b.path ?? "")
+                // Two of the same name: by path.
+                case .orderedSame: return path(a) < path(b)
                 }
             }
         case .agent: return SessionCriterion.AgentActivity.allCases.map(SessionCriterion.agent)
@@ -393,10 +417,9 @@ public struct SessionFilterChoices: Sendable {
 }
 
 extension SessionCriterion {
-    /// A project's path.
-    fileprivate var path: String? {
+    fileprivate var project: ProjectID? {
         switch self {
-        case .project(let path): path
+        case .project(let project): project.id
         case .agent, .stage, .flag, .unread, .draft, .lastActivity: nil
         }
     }

@@ -253,10 +253,11 @@ enum SessionMenu {
     private static func worker(_ session: SessionEntry, _ actions: ActionHandler) -> [MenuEntry] {
         switch session.checkout {
         case .worker(let name) where session.workspace != nil:
+            guard let project = session.project?.path else { return [] }
             let section = MenuSection.Key.titled("Worker \(name)")
             return [
                 MenuEntry(id: "new-session", title: "New Session Here", systemImage: "plus", section: section) {
-                    actions.newPrompt(in: name, project: session.project)
+                    actions.newPrompt(in: name, project: project)
                 },
                 MenuEntry(
                     id: "delete-worker", title: "Delete Worker\u{2026}", systemImage: "trash", role: .danger,

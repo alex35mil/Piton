@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 import class WebKit.WKWebView
@@ -420,7 +421,7 @@ struct PreviewPanelModelTests {
         }
         #expect(actions.press(KeyChord(.digit2, [.control, .command])) == .run(.reviewPanel(.showWideSize)))
         // The floating panel over it takes the keys, its box the focus.
-        actions.store.chats = [ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app")]
+        actions.store.chats = [ChatEntry(chat: 2, scope: .project(.at("/p/app")), name: "app")]
         actions.float(.chat(2))
         let modal = UUID()
         actions.modals.push(modal) {}

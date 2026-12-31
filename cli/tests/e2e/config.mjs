@@ -119,6 +119,13 @@ export async function startSession(piton, ctx, cwd, { host = true, prompt = "hi"
     throw new Error(`session ${key} didn't start`);
 }
 
+/// The number of the project at `path`, as the apps get it, over the view connection `c`.
+export async function projectID(c, path) {
+    const opened = await c.req("project.open", { project: path });
+    if (opened.state !== "ready") throw new Error(`${path}: ${opened.state}`);
+    return opened.project.id;
+}
+
 /// A new session's draft target: `checkout` is `"source"`, `"new_worker"`, or `{worker: name}`.
 export function newSession(project, checkout = "source", runtime = "host", item) {
     const kind = typeof checkout === "string" ? { kind: checkout } : { kind: "worker", name: checkout.worker };

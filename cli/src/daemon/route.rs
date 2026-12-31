@@ -14,24 +14,28 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::Daemon;
+use super::{
+    Daemon,
+    places::{self, kept_checkout},
+};
 use crate::{
     launch::{
         LaunchError, SessionRuntime,
         fnox_daemon::{Attempt, Reading},
     },
     project::{
-        WorkerPhase, WorkerRefusal,
+        Relation, WorkerPhase, WorkerRefusal,
         deletion::{DeletionState, WorkerSessions},
         name::Naming,
+        place::{CheckoutPlace, PlaceRefusal},
         remote::RemoteRetry,
         update::{ProtectedFilesAnswer, Sha},
     },
     relations::{SessionWork, ShownStage, TrackerItem},
     session::{
-        self, CheckoutOf, Draft, DraftKey, DraftTarget, Event, Identity, Lifecycle, NewCheckout, Next,
-        PendingWorkerStatus, Placement, Record, Run, SessionCmd, SessionEntry, SessionHandle, SessionKey, Step,
-        StepError, StopReason, ViewCommand, WorkerPlacement, lock,
+        self, Draft, DraftKey, DraftTarget, Event, Identity, Lifecycle, NewCheckout, Next, PendingWorkerStatus,
+        Placement, Record, Run, SessionCmd, SessionEntry, SessionHandle, SessionKey, Step, StepError, StopReason,
+        ViewCommand, WorkerPlacement, lock,
     },
 };
 
@@ -401,7 +405,9 @@ impl Daemon {
         let state = lock(&self.state);
         let mut records = lock(&self.records.records);
         for record in state.sessions()? {
-            let there = record.workspace().is_some_and(|w| w.is_dir());
+            // Gone only when nothing is there: what can't be looked at now, or is another project's, keeps its sessions,
+            // which don't launch meanwhile.
+            let there = record.workspace().is_some() && !places::place_gone(&record);
             let worker = match (self.session_deletion(&record), there) {
                 // Its folder may be moved aside already: its session goes when the deletion is over.
                 (
@@ -630,6 +636,7 @@ impl Daemon {
         let unread = self.unread_sessions();
         let mut flags = self.shown_flags();
         let previews = self.preview_marks();
+        let mut projects = BTreeMap::new();
         let drafts = self.drafts.all();
         let draft_of = |key: SessionKey| {
             drafts
@@ -652,6 +659,10 @@ impl Daemon {
                     session::Owner::Standalone => crate::messages::Recipient::Session { session: r.key },
                 };
                 let waiting = self.messages_waiting(recipient);
+                entry.project = projects
+                    .entry(r.project.clone())
+                    .or_insert_with(|| self.project_ref(&r.project))
+                    .clone();
                 entry.messages_waiting = waiting.total;
                 entry.unread = unread.contains(&r.key);
                 entry.flag = flags.remove(&r.key);
@@ -708,22 +719,22 @@ impl Daemon {
         sessions: &[SessionEntry],
         chats: &[super::ChatEntry],
     ) -> Vec<session::groups::SessionGroup> {
+        use crate::chat::ChatScope;
         let parent_chats = Self::parent_chats(chats);
         let projects: std::collections::BTreeSet<PathBuf> = sessions
             .iter()
             .filter(|s| s.item.is_some())
-            .map(|s| s.project.clone())
+            .filter_map(|s| s.project.as_ref().map(|project| project.path.clone()))
             .chain(parent_chats.keys().map(|(source, _)| source.clone()))
             .collect();
         let parents: BTreeMap<PathBuf, Vec<crate::relations::ParentRecord>> = projects
             .into_iter()
             .map(|project| {
                 let started = chats.iter().filter_map(|entry| match (&entry.scope, entry.parent) {
-                    (crate::chat::ChatScope::Parent { source, item }, Some(kind)) if *source == project => {
-                        Some((item, kind))
+                    (ChatScope::Parent { project: its, item }, Some(kind)) if its.path == project => Some((item, kind)),
+                    (ChatScope::Parent { .. }, Some(_) | None) | (ChatScope::App | ChatScope::Project { .. }, _) => {
+                        None
                     }
-                    (crate::chat::ChatScope::Parent { .. }, Some(_) | None)
-                    | (crate::chat::ChatScope::App | crate::chat::ChatScope::Project { .. }, _) => None,
                 });
                 let parents = session::groups::with_started(self.parents(&project), started);
                 (project, parents)
@@ -737,35 +748,6 @@ impl Daemon {
         self.entries_of(self.records.get(key).into_iter().collect())
             .into_iter()
             .next()
-    }
-
-    /// Checks `path` is a project `caller` may open sessions in, and returns its source checkout and the checkout
-    /// `path` is (a worker names its project and itself).
-    pub(super) fn project_of(&self, path: &Path, caller: Caller) -> Result<(PathBuf, CheckoutOf)> {
-        let project = |message: String| RouteError::Project { message };
-        let checked = match caller {
-            Caller::Apps => {
-                let roots = crate::apps::workspace_roots(&self.config().roots);
-                crate::apps::check_workspace(&roots, path).map_err(|e| project(e.to_string()))?
-            }
-            Caller::Cli | Caller::Chat { .. } | Caller::Agent { .. } => path.to_path_buf(),
-        };
-        let workspace = crate::launch::resolve_workspace(&checked).map_err(|e| project(e.to_string()))?;
-        if workspace.path != workspace.checkout {
-            return Err(project(format!(
-                "{} is a folder inside a checkout: open its checkout",
-                workspace.path.display()
-            )));
-        }
-        let source = workspace.source().to_path_buf();
-        let checkout = session::checkout_of(&source, &workspace.checkout).ok_or_else(|| {
-            project(format!(
-                "{} isn't a checkout of {}",
-                workspace.checkout.display(),
-                source.display()
-            ))
-        })?;
-        Ok((source, checkout))
     }
 
     /// Creates a session for the apps or the CLI, from a new-session draft or a target and its first prompt. An Epic's or a
@@ -882,11 +864,12 @@ impl Daemon {
                     }
                 };
                 self.check_new_session(&target, caller)?;
+                self.check_saved_target(&draft.target)?;
                 (FirstPrompt::Saved(draft), None)
             }
             CreateRequest::Direct { target, text, title } => {
                 self.check_new_session(&target, caller)?;
-                if let Some(needed) = self.trust_question(&target)? {
+                if let Some(needed) = self.trust_question(&target, caller)? {
                     return Ok(Checked::TrustNeeded(needed));
                 }
                 (FirstPrompt::Given(self.given_draft(*target, text, caller)?), title)
@@ -913,6 +896,8 @@ impl Daemon {
                 message: "this draft is a session's already".into(),
             });
         };
+        // A project that was moved since the draft was made: the session is its new place's from the start.
+        let project = self.project_source(&project)?.source().to_path_buf();
         let request = super::drafts::TargetRequest::NewSession {
             project: project.clone(),
             checkout: Some(checkout.clone()),
@@ -921,7 +906,7 @@ impl Daemon {
             choice: Some(choice.clone()),
             gates: Some(gates),
         };
-        if let Some(needed) = self.trust_question(&request)? {
+        if let Some(needed) = self.trust_question(&request, caller)? {
             return Ok(Checked::TrustNeeded(needed));
         }
         match &checkout {
@@ -1002,7 +987,7 @@ impl Daemon {
     /// Checks a new session's target as a draft's is checked.
     fn check_new_session(&self, target: &super::drafts::TargetRequest, caller: Caller) -> Result<()> {
         match target {
-            super::drafts::TargetRequest::NewSession { project, .. } => self.project_of(project, caller).map(drop),
+            super::drafts::TargetRequest::NewSession { project, .. } => self.chosen_source(project, caller).map(drop),
             super::drafts::TargetRequest::Session { .. } => Err(RouteError::WrongState {
                 state: "draft",
                 message: "a session is created from a new session's target".into(),
@@ -1011,13 +996,16 @@ impl Daemon {
     }
 
     /// The repository's trust question, when the user hasn't decided it yet: trust covers a project's workers.
-    fn trust_question(&self, target: &super::drafts::TargetRequest) -> Result<Option<crate::trust::TrustNeeded>> {
+    fn trust_question(
+        &self,
+        target: &super::drafts::TargetRequest,
+        caller: Caller,
+    ) -> Result<Option<crate::trust::TrustNeeded>> {
         let super::drafts::TargetRequest::NewSession { project, .. } = target else {
             return Ok(None);
         };
-        let workspace =
-            crate::launch::resolve_workspace(project).map_err(|e| RouteError::Project { message: e.to_string() })?;
-        let source = workspace.source().to_path_buf();
+        let place = self.chosen_source(project, caller)?;
+        let (source, workspace) = (place.source().to_path_buf(), place.workspace());
         let trust = self
             .trust_state(&workspace)
             .map_err(|e| RouteError::Project { message: e.to_string() })?;
@@ -1153,7 +1141,7 @@ impl Daemon {
             Some(model) => Some(
                 model
                     .resolve(async |pattern| {
-                        self.prepare_session(&record.lookup_workspace(), record.runtime)
+                        self.prepare_session(&self.record_place(record)?, record.runtime)
                             .await?
                             .main_model(&self.agent_tokens, pattern)
                             .await
@@ -1178,7 +1166,10 @@ impl Daemon {
         match (&main.model, main.thinking) {
             (Some(_), Some(_)) => Ok(main),
             (Some(_) | None, Some(_) | None) => {
-                let list = self.list_models(&record.lookup_workspace(), record.runtime).await?;
+                let place = self
+                    .record_place(record)
+                    .map_err(|e| crate::pi::models::ListError::Failed { message: e.to_string() })?;
+                let list = self.list_models(&place, record.runtime).await?;
                 Ok(list.complete(main))
             }
         }
@@ -1288,7 +1279,14 @@ impl Daemon {
         self.enter_session_worker(key)?;
         let held = self.records.lock_of(key).lock_owned().await;
         let record = self.record(key)?;
-        self.project_of(&record.project, caller)?;
+        match self.record_place(&record) {
+            Ok(place) => self.under_roots(place, caller)?,
+            // The launch finds a worker that's gone, and archives its session.
+            Err(PlaceRefusal::Gone { .. }) if record.placement.worker_name().is_some() => {
+                self.under_roots(self.project_source(&record.project)?, caller)?
+            }
+            Err(refusal) => return Err(refusal.into()),
+        };
         if let Some(file) = record.placement.file()
             && let Some(live) = self.live_with_file(&file.to_string_lossy(), key)
         {
@@ -1303,12 +1301,12 @@ impl Daemon {
     /// Resumes a pi session file no record has: a stopped record for it in `runtime` first, then the resume.
     pub async fn resume_file(
         self: &Arc<Self>,
-        project: &Path,
+        project: &CheckoutPlace,
         file: &Path,
         runtime: SessionRuntime,
         caller: Caller,
     ) -> Result<SessionKey> {
-        let (project, _) = self.project_of(project, caller)?;
+        let project = project.source().to_path_buf();
         self.refuse_chat_file(file)?;
         if let Some(record) = self.records.with_file(file) {
             self.resume_session(record.key, caller).await?;
@@ -1323,18 +1321,20 @@ impl Daemon {
         let stopped = Lifecycle::Stopped {
             file: file.to_path_buf(),
         };
-        let placement = match session::checkout_of(&project, &summary.cwd) {
-            Some(CheckoutOf::Source) => Placement::Source { lifecycle: stopped },
-            Some(CheckoutOf::Worker { name }) => Placement::Worker {
-                worker: WorkerPlacement::Active {
-                    name,
-                    lifecycle: stopped,
-                },
-            },
-            None => {
-                return Err(RouteError::NotASessionFile {
-                    path: file.to_path_buf(),
-                });
+        // The file only says where its pi ran: the worker may be gone, and something else in its place.
+        let placement = match kept_checkout(&project, &summary.cwd)?.relation() {
+            Relation::Source => {
+                lock(&self.state).project_here(&project)?;
+                Placement::Source { lifecycle: stopped }
+            }
+            Relation::Worker { name, .. } => {
+                self.existing_worker(&project, name)?;
+                Placement::Worker {
+                    worker: WorkerPlacement::Active {
+                        name: name.clone(),
+                        lifecycle: stopped,
+                    },
+                }
             }
         };
         let gates = self.session_defaults(&project)?.gates;
@@ -1411,7 +1411,10 @@ impl Daemon {
                 }
                 record.key
             }
-            None => self.resume_file(project, file, runtime, Caller::Cli).await?,
+            None => {
+                let project = CheckoutPlace::kept_source(project).map_err(RouteError::from)?;
+                self.resume_file(&project, file, runtime, Caller::Cli).await?
+            }
         };
         self.await_live(key).await
     }
@@ -1509,8 +1512,8 @@ impl Daemon {
     }
 
     /// Deletes a pi session file no record has, from a project's History.
-    pub async fn delete_file(&self, project: &Path, file: &Path, caller: Caller) -> Result<()> {
-        let (project, _) = self.project_of(project, caller)?;
+    pub async fn delete_file(&self, project: &CheckoutPlace, file: &Path) -> Result<()> {
+        let project = project.source();
         let not_one = || RouteError::NotASessionFile {
             path: file.to_path_buf(),
         };
@@ -1522,7 +1525,7 @@ impl Daemon {
         if let Some(live) = self.live_with_file(&file.to_string_lossy(), 0) {
             return Err(RouteError::FileInUse { session: live.key });
         }
-        if !self.is_project_session_file(&project, &file).await {
+        if !self.is_project_session_file(project, &file).await {
             return Err(not_one());
         }
         remove_pi_file(&file)?;
@@ -1939,7 +1942,9 @@ impl Daemon {
             true => crate::pi::title::Title::named("Images"),
             false => self
                 .title(
-                    &record.project,
+                    &self
+                        .project_source(&record.project)
+                        .map_err(|e| StepError::title(e.to_string()))?,
                     record.runtime,
                     &prompt,
                     record.placement.choice().and_then(|c| c.titles.as_deref()),
@@ -1969,6 +1974,10 @@ impl Daemon {
         let failed = |message: String| StepError::Worker {
             refusal: WorkerRefusal::Failed { message },
         };
+        // The session kept its source's path: a worker made where another project's checkout is would be that one's.
+        let source = self
+            .project_source_with_workers(&record.project)
+            .map_err(|e| failed(e.to_string()))?;
         let naming = match (&record.item, &record.title) {
             (
                 Some(TrackerItem {
@@ -2001,7 +2010,7 @@ impl Daemon {
             },
         };
         let worker = self
-            .create_worker(request, phase)
+            .create_worker(&source, request, phase)
             .await
             .map_err(|refusal| StepError::Worker { refusal })?;
         let name = worker
@@ -2026,14 +2035,38 @@ impl Daemon {
             }
             Some(DeletionState::Failed { .. }) | None => {}
         }
-        let workspace = match record.workspace() {
-            Some(workspace) if workspace.is_dir() => workspace,
-            Some(_) | None => return Ok(Done::CheckoutGone),
+        // Whose checkout is there now decides whose trust and settings it would run with: only its own project's.
+        let place = match (record.workspace(), self.record_place(record)) {
+            (Some(_), Ok(place)) => place,
+            (Some(_), Err(PlaceRefusal::Gone { .. })) | (None, _) => return Ok(Done::CheckoutGone),
+            (Some(_), Err(refusal)) => return Err(LaunchError::from(refusal).into()),
         };
+        // pi works in the folder its file names, wherever it's started.
+        if let Some(file) = run.file() {
+            use crate::pi::sessions::{NamedFolder, named_folder};
+            match named_folder(file) {
+                NamedFolder::Folder(folder) if place.is_at(&folder) => {}
+                NamedFolder::Unwritten | NamedFolder::Unnamed => {}
+                NamedFolder::Folder(folder) => {
+                    return Err(StepError::launch(format!(
+                        "this conversation's file belongs to {}, not to {}",
+                        folder.display(),
+                        place.checkout().display()
+                    )));
+                }
+                NamedFolder::Unreadable => {
+                    return Err(StepError::launch(format!(
+                        "can't read which folder this conversation belongs to: {}",
+                        file.display()
+                    )));
+                }
+            }
+        }
+        self.mark_project(record, &place);
         let handle = self
             .integrations
             .fnox_daemon
-            .read(|reading| self.start_pi(record, run, &workspace, reading))
+            .read(|reading| self.start_pi(record, run, &place, reading))
             .await?;
         // pi names its file in its first `get_state`, which the session task asks for at start.
         let deadline = tokio::time::Instant::now() + FILE_TIMEOUT;
@@ -2058,7 +2091,7 @@ impl Daemon {
         self: &Arc<Self>,
         record: &Record,
         run: &Run,
-        workspace: &Path,
+        place: &CheckoutPlace,
         reading: Reading,
     ) -> std::result::Result<Attempt<SessionHandle>, StepError> {
         let handle = match self.session(record.key) {
@@ -2072,7 +2105,7 @@ impl Daemon {
                 // pi's session is named with the session's title on every launch, so a rename made while it was
                 // stopped holds.
                 let name = record.title.clone();
-                self.launch_in(workspace, record.runtime, run, record.key, name, reading)
+                self.launch_in(place, record.runtime, run, record.key, name, reading)
                     .await?
             }
         };
@@ -2184,9 +2217,10 @@ impl Daemon {
     async fn is_project_session_file(&self, project: &Path, file: &Path) -> bool {
         let env = self.base_env.clone();
         let home = self.config().paths.home.clone();
-        let trusted = crate::launch::resolve_workspace(project)
+        let trusted = self
+            .project_source(project)
             .ok()
-            .and_then(|ws| self.trust_state(&ws).ok())
+            .and_then(|place| self.trust_state(&place.workspace()).ok())
             .is_some_and(|t| t.pi_trusts());
         let checkouts = self.checkouts_of(project);
         let file = file.to_path_buf();

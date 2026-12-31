@@ -682,7 +682,7 @@ struct IntegrationTests {
             return
         }
         #expect(opened.firstOpen)
-        let chat = try await store.openChat(.project(source: daemon.workspace.path))
+        let chat = try await store.openChat(.project(opened.project))
         try await eventually(state: describe) { store.chat(chat) != nil }
         // The workspace is `ws`: a name ending in "s" takes a bare apostrophe.
         #expect(store.chat(chat)?.name == "ws' agent")

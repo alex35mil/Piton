@@ -9,6 +9,7 @@ import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
+import { projectID } from "./config.mjs";
 import { said } from "./questions.mjs";
 import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
@@ -437,7 +438,7 @@ await runCases({
             assert.deepEqual(await c.req("worker.delete", { path, seen: check.seen }), { state: "deleting" });
         };
         const archived = async (key) =>
-            (await c.req("project.sessions", { project: ctx.source })).sessions.some((s) => s.key === key && s.kind === "archived");
+            (await c.req("project.sessions", { project: await projectID(c, ctx.source) })).sessions.some((s) => s.key === key && s.kind === "archived");
 
         // Every list an app is sent: live, then deleting, then gone, and it goes only once the files have.
         const one = await worker("one");
@@ -647,7 +648,7 @@ await runCases({
             shape: { kind: "epic", branches: { base: "main", relation: "none" } },
             workflow: { kind: "epic" },
         });
-        const scope = { kind: "parent", source: ctx.source, item: epic };
+        const scope = { kind: "parent", project: await projectID(c, ctx.source), item: epic };
         const { chat } = await c.req("chat.open", { scope });
         const settled = async (text) => {
             await c.req("chat.send", { chat, message_id: text, text });
@@ -664,7 +665,7 @@ await runCases({
         const check = await c.req("worker.delete_check", { path: first.workspace });
         assert.equal(check.chat.flag.note, "after the review", "named before it goes");
         await c.req("worker.delete", { path: first.workspace, seen: check.seen });
-        const retired = async () => (await c.req("project.sessions", { project: ctx.source })).sessions.find((e) => e.chat === chat);
+        const retired = async () => (await c.req("project.sessions", { project: await projectID(c, ctx.source) })).sessions.find((e) => e.chat === chat);
         for (let i = 0; i < 200 && !(await retired()); i++) await sleep(50);
         assert.equal((await retired()).flag.note, "after the review");
         const next = await settled("again");
@@ -766,7 +767,7 @@ await runCases({
         const created = await cli(ctx, ["worker", "create", "rel", "--item-id", "github:o/r#99", "--json"]);
         assert.equal(created.code, 0, created.err);
         const rows = () =>
-            execFileSync("sqlite3", [join(ctx.dir, "state/piton.db"), "SELECT path, item, base FROM workers"], { encoding: "utf8" }).trim();
+            execFileSync("sqlite3", [join(ctx.dir, "state/piton.db"), "SELECT path, item, base FROM project_folders WHERE kind = 'clone' AND state = 'present'"], { encoding: "utf8" }).trim();
         assert.equal(rows(), `${created.json.worker.path}|github:o/r#99|${created.json.worker.base.branch}`);
         const deleted = await cli(ctx, ["worker", "delete", created.json.worker.path, "--json"]);
         assert.equal(deleted.code, 0, deleted.err);
@@ -931,7 +932,7 @@ await runCases({
         task.key = (await piSession(c, ctx.source, { worker: "task" })).key;
         // The Epic's worker runs its chat.
         const parent = { path: await create("epic", epic) };
-        const { chat } = await c.req("chat.open", { scope: { kind: "parent", source: ctx.source, item: epic } });
+        const { chat } = await c.req("chat.open", { scope: { kind: "parent", project: await projectID(c, ctx.source), item: epic } });
         await c.req("chat.send", { chat, message_id: "m1", text: "hi" });
         const chatSession = async () => (await c.req("sessions.list")).chats.find((entry) => entry.chat === chat)?.session;
         for (let i = 0; i < 200 && (await chatSession())?.state !== "live"; i++) await sleep(50);
@@ -974,7 +975,7 @@ await runCases({
         await c.req("worker.clear", { path: parent.path });
         await settled([undefined, undefined]);
         const inHistory = async () =>
-            (await c.req("project.sessions", { project: ctx.source })).sessions.some((s) => s.kind === "chat" && s.chat === chat);
+            (await c.req("project.sessions", { project: await projectID(c, ctx.source) })).sessions.some((s) => s.kind === "chat" && s.chat === chat);
         assert.ok(await inHistory(), "the chat is in History");
 
         // Listed again, its session gone since (as a discarded first run's is): it still goes with its worker.

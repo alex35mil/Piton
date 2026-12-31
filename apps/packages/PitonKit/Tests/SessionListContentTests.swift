@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -15,7 +16,7 @@ enum ListedSessions {
     /// A session in a worker of `/p/app`, idle, with `fields` over the usual ones.
     static func session(_ key: Int64, _ fields: [String: JSON] = [:]) throws -> SessionEntry {
         let usual: [String: JSON] = [
-            "key": .integer(key), "kind": .string("session"), "project": .string("/p/app"),
+            "key": .integer(key), "kind": .string("session"), "project": ProjectRef.at("/p/app").json,
             "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
             "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
             "created_at": .integer(key), "updated_at": .integer(key), "title": .string("Session \(key)"),
@@ -35,7 +36,7 @@ enum ListedSessions {
     static func draft(_ key: String, _ text: String, project: String = "/p/app", at: UInt64 = 1) throws -> Draft {
         try JSON.object([
             "key": .string(key), "text": .array([.object(["kind": .string("text"), "text": .string(text)])]),
-            "updated_at": .integer(Int64(at)),
+            "updated_at": .integer(Int64(at)), "project": ProjectRef.at(project).json,
             "target": .object([
                 "kind": .string("new_session"), "project": .string(project),
                 "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
@@ -46,7 +47,7 @@ enum ListedSessions {
 
     static let flag: @Sendable (String) -> [String: JSON] = { ["flag": .object(["key": .string($0)])] }
 
-    static let projectChat = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app's agent")
+    static let projectChat = ChatEntry(chat: 2, scope: .project(.at("/p/app")), name: "app's agent")
 
     /// An Epic of `/p/app` with a chat, over `children`.
     static func epic(_ children: [SessionGroup.Child]) -> SessionGroup {
@@ -59,7 +60,7 @@ enum ListedSessions {
         ChatEntry(
             chat: 3,
             scope: .parent(
-                source: "/p/app", item: SessionItem(id: "github:me/app#10", reference: "#10", title: "Rollout")),
+                .at("/p/app"), item: SessionItem(id: "github:me/app#10", reference: "#10", title: "Rollout")),
             name: "Rollout", parentKind: .epic, session: session)
     }
 }
@@ -88,7 +89,7 @@ enum ListedSessions {
             .chat(2), .session(22), .session(20), .draft("d"), .session(60), .chat(3), .session(40), .session(39),
         ])
     #expect(folded.projects[0].fold == .init(count: 2, unread: 1, unfolded: false))
-    let unfolded = SessionListContent(groups, unfolded: ["/p/app"])
+    let unfolded = SessionListContent(groups, unfolded: [ProjectRef.at("/p/app").id])
     #expect(
         unfolded.order == [
             .chat(2), .session(22), .session(20), .draft("d"), .session(60), .chat(3), .session(40), .session(41),

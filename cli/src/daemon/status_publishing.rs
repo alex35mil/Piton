@@ -142,7 +142,10 @@ impl Daemon {
             let config = self.config();
             let reads = self.tracker_reads();
             let context = self.tracker_context(&config, &reads);
-            crate::tracker::publish::publish(&context, source, &item.id, lifecycle).await
+            match self.project_source(source) {
+                Ok(place) => crate::tracker::publish::publish(&context, &place, &item.id, lifecycle).await,
+                Err(refusal) => Err(crate::launch::LaunchError::from(refusal).into()),
+            }
         };
         let at = now_ms();
         let (next, done) = match result {
@@ -189,7 +192,10 @@ impl Daemon {
 
     /// Reads `item`'s Status on the tracker and keeps it, with what it means for the work.
     async fn read_status(self: &Arc<Self>, source: &Path, item: &TrackerItem) {
-        let read = self.read_live(source, std::slice::from_ref(&item.id), &[], None).await;
+        let Ok(place) = self.project_source(source) else {
+            return;
+        };
+        let read = self.read_live(&place, std::slice::from_ref(&item.id), &[], None).await;
         for (id, state) in read.live.items {
             if id == item.id {
                 let facts = TrackerItem {

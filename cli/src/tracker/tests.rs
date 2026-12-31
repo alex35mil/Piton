@@ -60,6 +60,11 @@ fn github_node(
     })
 }
 
+/// The checkout at `path`, found.
+fn at(path: &std::path::Path) -> crate::project::place::CheckoutPlace {
+    crate::project::place::CheckoutPlace::at(path).unwrap()
+}
+
 #[test]
 fn github_items_kinds_and_open_filter() {
     let epic = json!({"number": 208, "title": "Sessions", "labels": {"nodes": [{"name": "Kind: Epic"}]}});
@@ -649,11 +654,11 @@ async fn workspaces_without_a_tracker_read_nothing() {
         workers: &workers,
     };
 
-    let (absent, timings) = list(&context, &repo, List::Priority).await;
+    let (absent, timings) = list(&context, &at(&repo), List::Priority).await;
     assert_eq!(absent.unwrap(), Listing::NoTracker(crate::config::RoleOff::Absent));
     assert!(timings.config.is_some() && timings.credential.is_none() && timings.tracker.is_none());
     assert_eq!(
-        role_servers(&context, &repo).unwrap(),
+        role_servers(&context, &at(&repo)).unwrap(),
         Vec::<String>::new(),
         "no role, no server"
     );
@@ -664,7 +669,7 @@ async fn workspaces_without_a_tracker_read_nothing() {
         "[workflows.tracker]\nprovider = \"none\"\n[workflows.forge]\nprovider = \"github\"\nmcp_server = \"gh-work\"\nrepository = { owner = \"o\", repo = \"r\" }\n",
     )
     .unwrap();
-    assert_eq!(role_servers(&context, &repo).unwrap(), vec!["gh-work".to_string()]);
+    assert_eq!(role_servers(&context, &at(&repo)).unwrap(), vec!["gh-work".to_string()]);
 
     std::fs::write(
         repo.join(".piton/config.toml"),
@@ -672,7 +677,7 @@ async fn workspaces_without_a_tracker_read_nothing() {
     )
     .unwrap();
     assert_eq!(
-        search(&context, &repo, "x").await.0.unwrap(),
+        search(&context, &at(&repo), "x").await.0.unwrap(),
         Listing::NoTracker(crate::config::RoleOff::Disabled {
             path: repo.join(".piton/config.toml")
         })
@@ -681,13 +686,13 @@ async fn workspaces_without_a_tracker_read_nothing() {
     let global = config.paths.global.join("config.toml");
     std::fs::write(&global, "[workflows]\nenabled = false\n").unwrap();
     assert_eq!(
-        list(&context, &repo, List::Recent).await.0.unwrap(),
+        list(&context, &at(&repo), List::Recent).await.0.unwrap(),
         Listing::WorkflowsOff { path: global }
     );
 
     std::fs::write(repo.join(".piton/config.toml"), "[workflows]\nenabled = \"no\"\n").unwrap();
     assert!(matches!(
-        list(&context, &repo, List::Priority).await.0,
+        list(&context, &at(&repo), List::Priority).await.0,
         Err(TrackerError::Config(_))
     ));
 }
@@ -824,9 +829,13 @@ async fn real_tracker() {
     {
         eprintln!("{}", workspace.display());
         let started = std::time::Instant::now();
-        let priority = items("priority", started, list(&context, &workspace, List::Priority).await);
+        let priority = items(
+            "priority",
+            started,
+            list(&context, &at(&workspace), List::Priority).await,
+        );
         let started = std::time::Instant::now();
-        let recent = items("recent", started, list(&context, &workspace, List::Recent).await);
+        let recent = items("recent", started, list(&context, &at(&workspace), List::Recent).await);
         let Some(first) = priority.into_iter().chain(recent).next() else {
             continue;
         };
@@ -836,7 +845,7 @@ async fn real_tracker() {
             items(
                 &format!("search {query:?}"),
                 started,
-                search(&context, &workspace, &query).await,
+                search(&context, &at(&workspace), &query).await,
             );
         }
     }

@@ -118,7 +118,7 @@ same folder name in each package. Swift packages pick up subfolders, so `apps/Pa
   stays unmodified. Both keep their upstream style (format and lint skip them) and build in Swift 5 mode. Only PitonUI
   depends on Mermaid: it draws with UIKit/AppKit.
 - **PitonBench** (`apps/packages/PitonBench/`): development tools that are never part of an app. `Fixture/` (the
-  `PitonBenchFixture` target: the fixed long conversation, which PitonKit's tests also use) and `Bench/` (the
+  `PitonBenchFixture` target: the fixed long conversation and made-up projects, which PitonKit's tests also use) and `Bench/` (the
   `piton-bench` executable, `mise run apps:bench`). It uses PitonUI's public API only.
 - **PitonRender** (`apps/packages/PitonRender/`): the `piton-render` executable (`mise run apps:render`), a development tool
   that draws PitonScreens' screens and drives them; never part of an app. `Stage/` the process as AppKit sees it

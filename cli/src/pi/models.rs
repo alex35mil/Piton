@@ -682,6 +682,7 @@ mod tests {
             return;
         };
         let launch = oneoff::Launch::new(
+            &crate::project::place::CheckoutPlace::at(&repo).unwrap(),
             &crate::config::DaemonConfig::for_tests(),
             &crate::launch::Prepared::Host {
                 env: env.clone(),

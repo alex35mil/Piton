@@ -469,7 +469,7 @@ mod tests {
         let mut chat = state.chat_for(&ChatScope::App, 1).unwrap();
         let again = state.chat_for(&ChatScope::App, 2).unwrap();
         assert_eq!((again.id, again.created_at), (chat.id, 1), "created once");
-        let project = state.chat_for(&ChatScope::Project { source: "/p".into() }, 3).unwrap();
+        let project = state.chat_for(&ChatScope::Project { project: "/p".into() }, 3).unwrap();
         assert_ne!(project.id, chat.id);
         assert!(state.chat_known(&ChatScope::App).unwrap());
         assert!(!state.chat_used(&ChatScope::App).unwrap(), "saved, never messaged");
@@ -485,7 +485,7 @@ mod tests {
             "the reason is kept"
         );
         assert!(state.chat_used(&ChatScope::App).unwrap());
-        assert!(!state.chat_used(&ChatScope::Project { source: "/p".into() }).unwrap());
+        assert!(!state.chat_used(&ChatScope::Project { project: "/p".into() }).unwrap());
         let read = state.chat(chat.id).unwrap().unwrap();
         assert_eq!(read, chat);
         assert_eq!(state.chat_with_file(Path::new("/s/a.jsonl")).unwrap(), Some(chat.id));
@@ -536,7 +536,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(&dir.path().join("piton.db")).unwrap();
         let scope = ChatScope::Parent {
-            source: "/p".into(),
+            project: "/p".into(),
             item: crate::relations::TrackerItem {
                 id: "github:o/r#10".parse().unwrap(),
                 reference: Some("#10".into()),
@@ -579,7 +579,7 @@ mod tests {
         chat.file_changed(Path::new("/s/a.jsonl"), 1);
         chat.message_at(2);
         state.put_chat(&chat).unwrap();
-        let other = state.chat_for(&ChatScope::Project { source: "/p".into() }, 1).unwrap();
+        let other = state.chat_for(&ChatScope::Project { project: "/p".into() }, 1).unwrap();
         state
             .archive_turns(
                 chat.id,

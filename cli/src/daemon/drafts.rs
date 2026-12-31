@@ -6,11 +6,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Daemon, route::RouteError};
+use super::{Daemon, places::checkout_place, route::RouteError};
 use crate::{
     launch::SessionRuntime,
+    project::{Relation, place::CheckoutPlace},
     session::{
-        CheckoutOf, Draft, DraftKey, DraftTarget, NewCheckout, SessionKey,
+        Draft, DraftKey, DraftTarget, NewCheckout, SessionKey,
         attachments::{AttachError, ImageId, ImageType},
         lock,
         message_text::MessageText,
@@ -64,6 +65,14 @@ pub enum TargetRequest {
     Session {
         session: SessionKey,
     },
+}
+
+/// The draft of a session not created yet, as the session list has it: with its project.
+#[derive(Debug, Clone, Serialize)]
+pub struct NewSessionDraft {
+    #[serde(flatten)]
+    pub draft: Draft,
+    pub project: crate::project::identity::ProjectRef,
 }
 
 /// A save's outcome: the draft as kept (yours, or a newer one from another device), or none (empty text removed it).
@@ -120,24 +129,14 @@ impl Daemon {
         &self,
         request: TargetRequest,
         caller: super::Caller,
-    ) -> Result<(std::path::PathBuf, SessionRuntime)> {
+    ) -> Result<(CheckoutPlace, SessionRuntime)> {
         match self.draft_target(request, caller)? {
             DraftTarget::NewSession {
                 project,
                 checkout,
                 runtime,
                 ..
-            } => {
-                let workspace = match checkout {
-                    NewCheckout::Source | NewCheckout::NewWorker => project,
-                    NewCheckout::Worker { name } => crate::project::workers_dir(&project)
-                        .map(|dir| dir.join(name))
-                        .ok_or_else(|| RouteError::Project {
-                            message: format!("{} has no workers", project.display()),
-                        })?,
-                };
-                Ok((workspace, runtime))
-            }
+            } => Ok((checkout_place(&project, &checkout)?, runtime)),
             DraftTarget::Session { .. } => Err(RouteError::WrongState {
                 state: "draft",
                 message: "a session's models and commands are its own: list them by session".into(),
@@ -169,14 +168,15 @@ impl Daemon {
                 choice,
                 gates,
             } => {
-                let (project, picked) = self.project_of(&project, caller)?;
+                let place = self.chosen_source(&project, caller)?;
+                let project = place.source().to_path_buf();
                 let (checkout, runtime, choice, gates) = match (checkout, runtime, choice, gates) {
                     (Some(checkout), Some(runtime), Some(choice), Some(gates)) => (checkout, runtime, choice, gates),
                     (checkout, runtime, choice, gates) => {
                         let defaults = self.session_defaults(&project)?;
-                        let checkout = checkout.unwrap_or(match picked {
-                            CheckoutOf::Worker { name } => NewCheckout::Worker { name },
-                            CheckoutOf::Source => defaults.checkout,
+                        let checkout = checkout.unwrap_or(match place.relation() {
+                            Relation::Worker { name, .. } => NewCheckout::Worker { name: name.clone() },
+                            Relation::Source => defaults.checkout,
                         });
                         (
                             checkout,
@@ -191,23 +191,14 @@ impl Daemon {
                     NewCheckout::Source => NewCheckout::Source,
                     NewCheckout::NewWorker => NewCheckout::NewWorker,
                     NewCheckout::Worker { name } => {
-                        let path = crate::project::workers_dir(&project).map(|dir| dir.join(&name));
-                        match path.map(|p| self.worker_info(&p)) {
-                            Some(Ok(worker)) => {
-                                item = self.worker_item(&worker, item)?;
-                                NewCheckout::Worker { name }
-                            }
-                            Some(Err(refusal)) => {
-                                return Err(RouteError::Project {
-                                    message: refusal.to_string(),
-                                });
-                            }
-                            None => {
-                                return Err(RouteError::Project {
-                                    message: format!("{} has no workers", project.display()),
-                                });
-                            }
-                        }
+                        let place = self.existing_worker(&project, &name)?;
+                        let worker = self
+                            .worker_info(place.checkout())
+                            .map_err(|refusal| RouteError::Project {
+                                message: refusal.to_string(),
+                            })?;
+                        item = self.worker_item(&worker, item)?;
+                        NewCheckout::Worker { name }
                     }
                 };
                 Ok(DraftTarget::NewSession {
@@ -229,6 +220,63 @@ impl Daemon {
                     }),
                 }
             }
+        }
+    }
+
+    /// The target of a draft's first save. What the user typed before the app could save it is kept for the project and
+    /// the worker it was typed for, also when they're not at their place any more: it can be read, and isn't sent
+    /// (`check_saved_target`). A refusal would lose it, since the app keeps no text the host refused.
+    fn first_target(&self, request: TargetRequest, caller: super::Caller) -> Result<DraftTarget> {
+        match (caller, &request) {
+            (
+                super::Caller::Apps,
+                TargetRequest::NewSession {
+                    project,
+                    checkout: Some(checkout),
+                    runtime: Some(runtime),
+                    item,
+                    choice,
+                    gates: Some(gates),
+                },
+            ) => {
+                let asked = DraftTarget::NewSession {
+                    project: project.clone(),
+                    checkout: checkout.clone(),
+                    runtime: *runtime,
+                    item: item.clone(),
+                    // A target names no choice when it's empty (`DraftTarget`).
+                    choice: choice.clone().unwrap_or_default(),
+                    gates: *gates,
+                };
+                // Only for a project the apps may name: a kept one, whose path is under the roots.
+                let theirs = lock(&self.state).source_known(project)?
+                    && crate::apps::workspace_roots(&self.config().roots)
+                        .iter()
+                        .any(|root| project.starts_with(root));
+                match (self.draft_target(request, caller), theirs) {
+                    (Err(RouteError::Project { .. }), true) => Ok(asked),
+                    (checked, true | false) => checked,
+                }
+            }
+            (
+                super::Caller::Apps | super::Caller::Cli | super::Caller::Chat { .. } | super::Caller::Agent { .. },
+                _,
+            ) => self.draft_target(request, caller),
+        }
+    }
+
+    /// Checks that a kept new session's target still names what it did when it was checked: its paths may have become
+    /// another project's since, or its worker may be gone.
+    pub(super) fn check_saved_target(&self, target: &DraftTarget) -> Result<()> {
+        match target {
+            DraftTarget::NewSession { project, checkout, .. } => {
+                let place = self.project_source(project)?;
+                match checkout {
+                    NewCheckout::Source | NewCheckout::NewWorker => Ok(()),
+                    NewCheckout::Worker { name } => self.existing_worker(place.source(), name).map(drop),
+                }
+            }
+            DraftTarget::Session { .. } => Ok(()),
         }
     }
 
@@ -255,7 +303,7 @@ impl Daemon {
         // A draft's target is checked when it's made; later saves keep it (`draft.retarget` changes it).
         let (target, images) = match drafts.get(&key) {
             Some(kept) => (kept.target.clone(), kept.images.clone()),
-            None => (self.draft_target(target, caller)?, Vec::new()),
+            None => (self.first_target(target, caller)?, Vec::new()),
         };
         let draft = Draft {
             key: key.clone(),
@@ -335,14 +383,20 @@ impl Daemon {
     }
 
     /// The drafts of sessions not created yet, for the session list (newest first).
-    pub fn new_session_drafts(&self) -> Vec<Draft> {
-        let mut drafts: Vec<Draft> = self
+    pub fn new_session_drafts(&self) -> Vec<NewSessionDraft> {
+        let mut drafts: Vec<NewSessionDraft> = self
             .drafts
             .all()
             .into_iter()
-            .filter(|d| d.target.session().is_none())
+            .filter_map(|draft| {
+                let project = match &draft.target {
+                    DraftTarget::NewSession { project, .. } => self.project_ref(project)?,
+                    DraftTarget::Session { .. } => return None,
+                };
+                Some(NewSessionDraft { draft, project })
+            })
             .collect();
-        drafts.sort_by_key(|d| std::cmp::Reverse(d.updated_at));
+        drafts.sort_by_key(|d| std::cmp::Reverse(d.draft.updated_at));
         drafts
     }
 
@@ -380,7 +434,7 @@ impl Daemon {
                 key: key.clone(),
                 text: MessageText::default(),
                 images: Vec::new(),
-                target: self.draft_target(target, caller)?,
+                target: self.first_target(target, caller)?,
                 updated_at: at,
             },
         };

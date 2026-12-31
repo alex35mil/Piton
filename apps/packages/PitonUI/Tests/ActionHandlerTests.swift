@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -217,8 +218,8 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
 @Test func markAsUnreadActsOnWhatIsInFront() throws {
     let actions = handler()
     let session = try stoppedSession()
-    let ran = ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app", session: session)
-    actions.store.chats = [ran, ChatEntry(chat: 3, scope: .project(source: "/p/site"), name: "site")]
+    let ran = ChatEntry(chat: 2, scope: .project(.at("/p/app")), name: "app", session: session)
+    actions.store.chats = [ran, ChatEntry(chat: 3, scope: .project(.at("/p/site")), name: "site")]
     actions.selected = .chat(2)
     #expect(actions.sessionInFront?.key == session.key)
     actions.float(.chat(3))
@@ -232,7 +233,7 @@ private let diagram = SessionInspector.Subject.diagram(MarkdownDiagram(source: "
 
 private func result(_ place: SearchResult.Place) -> SearchResult {
     SearchResult(
-        session: 7, place: place, title: "Test builds", project: "/p/app",
+        session: 7, place: place, title: "Test builds", project: .at("/p/app"),
         message: MessageRef(role: .user, at: 5), text: "signing past the firewall")
 }
 
@@ -242,7 +243,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
 @Test func aReferencedSessionOpensOrSaysItsGone() throws {
     let actions = handler()
     actions.store.sessions = [try stoppedSession()]
-    actions.store.chats = [ChatEntry(chat: 3, scope: .project(source: "/p/app"), name: "app")]
+    actions.store.chats = [ChatEntry(chat: 3, scope: .project(.at("/p/app")), name: "app")]
     actions.show(.agent(.session(7), name: "Test builds"), of: nil)
     #expect(actions.selected == .session(7))
     actions.show(.agent(.chat(3), name: "app"), of: 7)
@@ -257,9 +258,9 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     #expect(actions.floating == nil && actions.inspector == nil, "not left under what the Inspector shows of it")
     actions.select(chat: 3)
     actions.float(.session(7))
-    let archived = FoundSession(session: 9, place: .archived, title: nil, project: "/p/app")
+    let archived = FoundSession(session: 9, place: .archived, title: nil, project: .at("/p/app"))
     actions.show(archived, named: "Fix login")
-    let past = PastConversation(session: 9, title: "Fix login", project: "/p/app", stopped: .archived)
+    let past = PastConversation(session: 9, title: "Fix login", project: .at("/p/app"), stopped: .archived)
     #expect(actions.floating == .past(past) && actions.selected == .chat(3), "in the panel, while it's open")
     #expect(actions.dialog == nil)
     actions.show(nil, named: "Fix login")
@@ -346,7 +347,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     #expect(!finder.isOpen, "left with its conversation")
     #expect(actions.finder(7) !== finder)
     actions.store.chats = [
-        ChatEntry(chat: 3, scope: .project(source: "/p/app"), name: "app", session: try stoppedSession())
+        ChatEntry(chat: 3, scope: .project(.at("/p/app")), name: "app", session: try stoppedSession())
     ]
     actions.float(.chat(3))
     #expect(actions.canRun(.findInSession, on: [.app]), "the floating panel's")
@@ -358,7 +359,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
 @Test func aSearchResultOpensInTheWindow() throws {
     let actions = handler()
     actions.store.sessions = [try stoppedSession()]
-    actions.store.chats = [ChatEntry(chat: 3, scope: .project(source: "/p/app"), name: "app")]
+    actions.store.chats = [ChatEntry(chat: 3, scope: .project(.at("/p/app")), name: "app")]
     actions.select(chat: 5)
     actions.float(.chat(3))
     actions.open(result(.session), words: ["sign"])
@@ -414,7 +415,7 @@ private func result(_ place: SearchResult.Place) -> SearchResult {
     let actions = handler()
     let session = try stoppedSession()
     actions.store.sessions = [session]
-    actions.store.chats = [ChatEntry(chat: 3, scope: .project(source: "/p/site"), name: "site")]
+    actions.store.chats = [ChatEntry(chat: 3, scope: .project(.at("/p/site")), name: "site")]
     #expect(!actions.canRun(.showSessionActions), "nothing selected")
     actions.selected = .newSession(NewPrompt(session: NewSession(project: "/p/app", checkout: .source)))
     #expect(!actions.canRun(.showSessionActions), "not created yet")

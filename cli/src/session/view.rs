@@ -4148,6 +4148,12 @@ mod tests {
             pid: Some(4242),
             title: Some("run it".into()),
         };
+        let project_ref = |id, path: &str| crate::project::identity::ProjectRef {
+            id: crate::project::identity::ProjectId(id),
+            name: path.rsplit('/').next().unwrap().into(),
+            path: path.into(),
+        };
+        let app_project = || project_ref(1, "/Users/me/Projects/app");
         // The session list in every state: a live session, a draft, one creating, a failed one with a new worker's
         // protected-files question, a stopped one, and a failed resume.
         let (entries, chat_session) = {
@@ -4309,7 +4315,14 @@ mod tests {
             chatting.owner = crate::session::Owner::Chat { chat: 2 };
             chatting.title = None;
             chatting.message_at = Some(1_793_350_000_000);
-            let chat_session = SessionEntry::of(&chatting, None, Some(info.clone()), None);
+            // The daemon says whose project each is.
+            let in_app = |entry: Option<SessionEntry>| {
+                entry.map(|entry| SessionEntry {
+                    project: Some(app_project()),
+                    ..entry
+                })
+            };
+            let chat_session = in_app(SessionEntry::of(&chatting, None, Some(info.clone()), None));
             (
                 [
                     live,
@@ -4323,7 +4336,7 @@ mod tests {
                     clear_failed,
                 ]
                 .into_iter()
-                .map(Option::unwrap)
+                .map(|entry| in_app(entry).unwrap())
                 .collect::<Vec<_>>(),
                 chat_session,
             )
@@ -4657,7 +4670,7 @@ mod tests {
             }),
             (
                 "sessions.json",
-                json!({"type":"sessions","sessions":entries,"drafts":[crate::session::Draft {
+                json!({"type":"sessions","sessions":entries,"drafts":[crate::daemon::NewSessionDraft { project: app_project(), draft: crate::session::Draft {
                     key: crate::session::DraftKey::parse("new-1").unwrap(),
                     text: MessageText::read("/task #12 Fix login in [file: src/auth/login.rs] "),
                     images: vec![crate::session::attachments::Attachment {
@@ -4679,7 +4692,7 @@ mod tests {
                         gates: Default::default(),
                     },
                     updated_at: 6,
-                }],
+                }}],
                 // Epic #10, headed by its chat 3, with its own earlier session 7, its Task #12's session 8, and parent
                 // Task #13 (no chat yet) with its own session 9 and its subtask's session 10, nested.
                 "groups": [crate::session::groups::SessionGroup {
@@ -4732,7 +4745,7 @@ mod tests {
                     },
                     crate::daemon::ChatEntry {
                         chat: 2,
-                        scope: crate::chat::ChatScope::Project { source: "/Users/me/Projects/app".into() },
+                        scope: crate::chat::ChatScope::Project { project: app_project() },
                         created_at: 1,
                         name: "app's agent".into(),
                         parent: None,
@@ -4757,7 +4770,7 @@ mod tests {
                     crate::daemon::ChatEntry {
                         chat: 3,
                         scope: crate::chat::ChatScope::Parent {
-                            source: "/Users/me/Projects/app".into(),
+                            project: app_project(),
                             item: crate::relations::TrackerItem {
                                 id: "github:me/app#10".parse().unwrap(),
                                 reference: Some("#10".into()),
@@ -4794,8 +4807,7 @@ mod tests {
                     crate::daemon::ProjectOpen::Ready {
                         project: crate::daemon::OpenedProject {
                             defaults: Default::default(),
-                            path: "/Users/me/Projects/app".into(),
-                            name: "app".into(),
+                            project: app_project(),
                             workflows: crate::daemon::WorkflowsState::Ready,
                             tracker: crate::daemon::TrackerState::Available,
                             first_open: false,
@@ -4804,8 +4816,7 @@ mod tests {
                     crate::daemon::ProjectOpen::Ready {
                         project: crate::daemon::OpenedProject {
                             defaults: Default::default(),
-                            path: "/Users/me/Projects/new".into(),
-                            name: "new".into(),
+                            project: project_ref(2, "/Users/me/Projects/new"),
                             workflows: crate::daemon::WorkflowsState::NotSetUp,
                             tracker: crate::daemon::TrackerState::None,
                             first_open: true,
@@ -4984,6 +4995,7 @@ mod tests {
             (
                 "project-workers.json",
                 json!({"workers": [crate::daemon::ProjectWorker {
+                    id: crate::project::identity::FolderId(4),
                     name: "fix-login".into(),
                     path: "/Users/me/Projects/app.workers/fix-login".into(),
                     label: "Fix login".into(),
@@ -5542,7 +5554,7 @@ mod tests {
                         session: 7,
                         place,
                         title: project.map(|_| "Test builds".into()),
-                        project: project.map(Into::into),
+                        project: project.map(|path| project_ref(3, path)),
                         message: search::MessageRef {
                             role,
                             at: 1_700_000_000_000,
@@ -5619,7 +5631,7 @@ mod tests {
                             session: 87,
                             place: ResultPlace::Archived,
                             title: Some("Fix login".into()),
-                            project: Some("/p/kiddo".into()),
+                            project: Some(project_ref(5, "/p/kiddo")),
                         },
                     })
                     .to_string()

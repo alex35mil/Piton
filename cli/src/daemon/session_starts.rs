@@ -339,16 +339,15 @@ fn working_in(
     entries
         .iter()
         .filter(|entry| counts_as_working(&entry.state))
-        .filter(|entry| {
-            let of = pools
-                .entry(entry.project.clone())
-                .or_insert_with(|| pool_of(&entry.project));
+        .filter_map(|entry| Some((entry, entry.project_folder()?)))
+        .filter(|(_, project)| {
+            let of = pools.entry(project.to_path_buf()).or_insert_with(|| pool_of(project));
             of == pool
         })
-        .map(|entry| WorkingSession {
+        .map(|(entry, project)| WorkingSession {
             session: entry.key,
             title: entry.title.clone(),
-            project: entry.project.clone(),
+            project: project.to_path_buf(),
             item: entry.item.as_ref().and_then(|item| item.reference.clone()),
         })
         .collect()
@@ -387,7 +386,7 @@ impl Daemon {
             session::SessionKind::Chat => {
                 let chat = self.chat_of_session(session).map_err(|_| StartRefusal::NotAStarter)?;
                 let project = match chat.scope {
-                    ChatScope::Project { source } | ChatScope::Parent { source, .. } => source,
+                    ChatScope::Project { project: source } | ChatScope::Parent { project: source, .. } => source,
                     ChatScope::App => return Err(StartRefusal::NotAStarter),
                 };
                 Ok(StartingAgent {
@@ -487,7 +486,7 @@ impl Daemon {
     /// The chat of the parent `item`, when it has one.
     fn parent_chat(&self, project: &Path, item: &TrackerItem) -> Result<Option<Chat>, crate::state::StateError> {
         let scope = ChatScope::Parent {
-            source: project.to_path_buf(),
+            project: project.to_path_buf(),
             item: item.clone(),
         };
         let state = lock(&self.state);
@@ -557,7 +556,8 @@ impl Daemon {
             Ok(Some((_, None)) | None) => {}
             Err(e) => crate::log!("relations: can't look {reference} up in {}: {e}", project.display()),
         }
-        match self.tracker_search(project, reference.trim()).await {
+        let place = self.project_source(project).map_err(|e| not_found(e.to_string()))?;
+        match self.tracker_search(&place, reference.trim()).await {
             Ok(Listing::Ready { items, .. }) => {
                 let wanted = reference.trim();
                 let found = items.into_iter().find(|item| {
@@ -730,7 +730,7 @@ impl Daemon {
 
     /// The project's configuration under the user's trust.
     pub(super) fn project_config(&self, project: &Path) -> Result<crate::config::Resolved, String> {
-        let workspace = crate::launch::resolve_workspace(project).map_err(|e| e.to_string())?;
+        let workspace = self.project_source(project).map_err(|e| e.to_string())?.workspace();
         let trust = self.trust_state(&workspace).map_err(|e| e.to_string())?;
         crate::config::resolve(
             &workspace,
@@ -874,7 +874,7 @@ mod tests {
         let chat = |own, session| Chat {
             id: 1,
             scope: ChatScope::Parent {
-                source: "/p".into(),
+                project: "/p".into(),
                 item: TrackerItem {
                     id: "github:o/r#10".parse().unwrap(),
                     reference: Some("#10".into()),

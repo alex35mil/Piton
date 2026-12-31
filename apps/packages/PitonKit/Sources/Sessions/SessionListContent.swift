@@ -24,7 +24,7 @@ public struct SessionListContent: Sendable, Hashable {
         /// How many of its rows the filter shows, and how many it has; nil with none on.
         public let filtered: Count?
 
-        public var id: String { group.id }
+        public var id: ProjectID { group.id }
 
         /// The rows that open something, top to bottom.
         var order: [SessionListRow] {
@@ -62,11 +62,11 @@ public struct SessionListContent: Sendable, Hashable {
 
     /// `unfolded`: the projects whose stopped sessions show. `keeping`: the open row, which stays when it stops matching.
     public init(
-        _ projects: [ProjectGroup], unfolded: Set<String>, filter: SessionFilter = SessionFilter(),
+        _ projects: [ProjectGroup], unfolded: Set<ProjectID>, filter: SessionFilter = SessionFilter(),
         keeping: SessionListRow? = nil, now: Date = .now, calendar: Calendar = .current
     ) {
         guard filter.isOn else {
-            self.projects = projects.map { Project($0, unfolded: unfolded.contains($0.path)) }
+            self.projects = projects.map { Project($0, unfolded: unfolded.contains($0.id)) }
             filtered = nil
             matches = []
             kept = nil
@@ -78,10 +78,10 @@ public struct SessionListContent: Sendable, Hashable {
             !matches.contains(open) && facts.contains { $0.row == open } ? open : nil
         }
         let shown = { (row: SessionListRow) in matches.contains(row) || row == kept }
-        let byProject = Dictionary(grouping: facts, by: \.project)
+        let byProject = Dictionary(grouping: facts, by: \.project.id)
         let hidden = facts.filter { !shown($0.row) }
         self.projects = projects.compactMap { project in
-            let own = byProject[project.path] ?? []
+            let own = byProject[project.id] ?? []
             let count = Count(shown: own.count { shown($0.row) }, total: own.count)
             return count.shown == 0 ? nil : Project(project, showing: shown, count: count)
         }
@@ -118,10 +118,10 @@ public struct SessionListContent: Sendable, Hashable {
     ) -> [SessionListFacts] {
         projects.flatMap { project -> [SessionListFacts] in
             let chat = { (chat: ChatEntry, parents: [String]) in
-                SessionListFacts(chat, project: project.path, in: parents, now: now, calendar: calendar)
+                SessionListFacts(chat, project: project.project, in: parents, now: now, calendar: calendar)
             }
             let session = { (session: SessionEntry, parents: [String]) in
-                SessionListFacts(session, in: parents, now: now, calendar: calendar)
+                SessionListFacts(session, project: project.project, in: parents, now: now, calendar: calendar)
             }
             func group(_ grouped: GroupedSessions, _ parents: [String]) -> [SessionListFacts] {
                 let inside = parents + [grouped.parent.title, grouped.parent.reference].compactMap { $0 }
@@ -136,7 +136,7 @@ public struct SessionListContent: Sendable, Hashable {
             let threads = project.chat == nil ? [] : project.threads.filter(\.showsUnderChat)
             return (project.chat.map { [chat($0, [])] } ?? []) + threads.map { session($0, []) }
                 + project.drafts.map {
-                    SessionListFacts($0, project: project.path, now: now, calendar: calendar)
+                    SessionListFacts($0, project: project.project, now: now, calendar: calendar)
                 }
                 + project.rows.flatMap { row in
                     switch row {
@@ -241,7 +241,7 @@ extension SessionFilterChoices {
     /// What can be chosen for `projects`, with `filter` as it is. `current`: the project of what's open, listed first.
     public init(
         _ projects: [ProjectGroup], filter: SessionFilter, labels: StatusLabels, flags: [SessionFlagKind],
-        current: String?, now: Date = .now
+        current: ProjectID?, now: Date = .now
     ) {
         self.init(
             SessionListContent.facts(projects, now: now), filter: filter, labels: labels, flags: flags,

@@ -9,7 +9,7 @@ use super::Daemon;
 use crate::{
     launch::git::CheckoutGit,
     project::{
-        Relation, Workspace,
+        place::CheckoutPlace,
         update::{self, Blocked, GitRunner, ProtectedFilesAnswer, Sha, SourcePlan, UpdateError},
     },
     session::lock,
@@ -90,13 +90,9 @@ impl Daemon {
         if !tracked {
             return Ok(SourceUpdated::NotTracked);
         }
-        let _held = self.worker_locks.hold(source).await;
-        let workspace = Workspace {
-            path: source.to_path_buf(),
-            checkout: source.to_path_buf(),
-            relation: Relation::Source,
-        };
-        let git: CheckoutGit = self.checkout_git(&workspace).await.map_err(failed)?;
+        let _held = self.source_lock(source).await.map_err(failed)?;
+        let place = CheckoutPlace::kept_source(source).map_err(failed)?;
+        let git: CheckoutGit = self.checkout_git(&place).await.map_err(failed)?;
         let filter = self.source_filter(source);
         let rule = crate::project::protected_files_rule(source, &self.config().paths, &filter).map_err(failed)?;
         let (source, branch) = (source.to_path_buf(), branch.to_string());

@@ -169,7 +169,7 @@ public final class ActionHandler {
     /// Scrolls the session list for the keys.
     let sidebar = KeyScroller()
     /// Projects whose stopped sessions the session list shows: the rows ⌥↓ and ⌥↑ move through follow it.
-    private(set) var unfoldedProjects: Set<String> = []
+    private(set) var unfoldedProjects: Set<ProjectID> = []
     /// What narrows the session list, and the field over it.
     @ObservationIgnored private(set) lazy var sessionFilter = SessionFilterModel(
         handler: self, preferences: filterPreferences)
@@ -797,7 +797,11 @@ public final class ActionHandler {
         case .chat(let chat): return .chat(chat)
         case .archived: return .past(past(.archived))
         case .file(let file, let resumable):
-            return .past(past(.file(file, project: result.project ?? "", resumable: resumable)))
+            // One whose project the host can't say has nowhere to resume.
+            let stopped = result.project.map { project in
+                StoppedConversation.file(file, project: project.id, resumable: resumable)
+            }
+            return .past(past(stopped ?? .archived))
         }
     }
 
@@ -854,12 +858,13 @@ public final class ActionHandler {
         }
     }
 
-    /// The project of what's on screen: a session's, a chat's, or a new session's. The picker starts on it.
+    /// The project of what's on screen, by its folder, as the picker that starts on it lists them: a session's, a chat's, or
+    /// a new session's.
     var shownProject: String? {
         switch selected {
-        case .session: selectedSession?.project
-        case .chat: selectedChat?.scope.project
-        case .past(let past): past.project
+        case .session: selectedSession?.project?.path
+        case .chat: selectedChat?.scope.project?.path
+        case .past(let past): past.project?.path
         case .newSession(let prompt): prompt.session.project
         case nil: nil
         }
@@ -905,7 +910,7 @@ public final class ActionHandler {
     }
 
     /// Resumes the pi file whose conversation is read as `past`: the agent starts on it, and its session is shown there.
-    func resume(file: String, of project: String, from past: SessionKey) async throws {
+    func resume(file: String, of project: ProjectID, from past: SessionKey) async throws {
         showResumed(try await store.resume(project: project, file: file), from: past)
     }
 
@@ -948,21 +953,21 @@ public final class ActionHandler {
         case .chat(let chat): .chat(chat)
         case .session(let key): .session(key)
         case .past(let past): past.project.map(Store.ChatFocus.project) ?? .nothing
-        case .newSession(let prompt): .project(prompt.session.project)
+        case .newSession(let prompt): store.project(at: prompt.session.project).map(Store.ChatFocus.project) ?? .nothing
         case nil: .nothing
         }
     }
 
     /// Opens the chat of the project on screen in the floating panel, saved first when it's the project's first.
     private func openProjectChat() {
-        guard let source = store.projectChatSource(for: chatFocus) else { return }
-        if let chat = store.chats.first(where: { $0.scope == .project(source: source) }) {
+        guard let project = store.projectOfChat(for: chatFocus) else { return }
+        if let chat = store.chat(of: project) {
             float(.chat(chat.chat))
             return
         }
         run("Chat didn't open") { [weak self] in
             guard let self else { return }
-            float(.chat(try await store.openChat(.project(source: source))))
+            float(.chat(try await store.openChat(.project(project))))
         }
     }
 
@@ -1019,9 +1024,9 @@ public final class ActionHandler {
         case .openAssistant: return canFloat(store.appChat?.chat)
         case .openFloatingChat: return canFloat(store.floatingChat(for: chatFocus))
         case .openProjectChat:
-            guard store.link == .connected, let source = store.projectChatSource(for: chatFocus) else { return false }
+            guard store.link == .connected, let project = store.projectOfChat(for: chatFocus) else { return false }
             // The project's first is saved as it opens.
-            return store.chats.first { $0.scope == .project(source: source) }.map { canFloat($0.chat) } ?? true
+            return store.chat(of: project).map { canFloat($0.chat) } ?? true
         case .openWorkstreamChat: return canFloat(store.parentChat(for: chatFocus))
         // The floating panel's, while it's in front.
         case .openFloatingInWindow: return floating != nil && screenUncovered
@@ -2252,7 +2257,7 @@ public final class ActionHandler {
     }
 
     /// Shows or hides a project's stopped sessions in the list.
-    func toggleStopped(in project: String) {
+    func toggleStopped(in project: ProjectID) {
         if unfoldedProjects.contains(project) {
             unfoldedProjects.remove(project)
         } else {

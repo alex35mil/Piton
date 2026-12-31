@@ -23,6 +23,7 @@ use crate::{
         ConfigDuration,
         tables::chats::{ChatsTable, WriteMode},
     },
+    project::identity::ProjectRef,
     relations::{ParentKind, TrackerItem},
     session::SessionKey,
 };
@@ -30,16 +31,45 @@ use crate::{
 /// A chat's identity in the state database.
 pub type ChatId = u64;
 
-/// What a chat is for.
+/// What a chat is for. `P` is how its project is named: by its source checkout in the daemon and the database, whole
+/// (`ProjectRef`) in what the apps get, and by number (`ProjectId`) in what they ask for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ChatScope {
+pub enum ChatScope<P = PathBuf> {
     /// Piton itself: help with the app and its configuration.
     App,
-    /// A project, by its source checkout.
-    Project { source: PathBuf },
+    Project {
+        project: P,
+    },
     /// An Epic or parent Task of a project.
-    Parent { source: PathBuf, item: TrackerItem },
+    Parent {
+        project: P,
+        item: TrackerItem,
+    },
+}
+
+impl<P> ChatScope<P> {
+    /// None for the Assistant.
+    pub fn project(&self) -> Option<&P> {
+        match self {
+            ChatScope::App => None,
+            ChatScope::Project { project } | ChatScope::Parent { project, .. } => Some(project),
+        }
+    }
+
+    /// The same scope with its project named another way, unless `name` can't.
+    pub fn try_named<Q, E>(self, name: impl FnOnce(P) -> Result<Q, E>) -> Result<ChatScope<Q>, E> {
+        Ok(match self {
+            ChatScope::App => ChatScope::App,
+            ChatScope::Project { project } => ChatScope::Project {
+                project: name(project)?,
+            },
+            ChatScope::Parent { project, item } => ChatScope::Parent {
+                project: name(project)?,
+                item,
+            },
+        })
+    }
 }
 
 impl ChatScope {
@@ -48,17 +78,19 @@ impl ChatScope {
     pub fn key(&self) -> String {
         match self {
             ChatScope::App => "app".into(),
-            ChatScope::Project { source } => format!("project:{}", source.display()),
-            ChatScope::Parent { source, item } => format!("parent:{}:{}", source.display(), item.id),
+            ChatScope::Project { project: source } => format!("project:{}", source.display()),
+            ChatScope::Parent { project: source, item } => format!("parent:{}:{}", source.display(), item.id),
         }
     }
 
     /// The project's source checkout; none for the Assistant.
     pub fn source(&self) -> Option<&Path> {
-        match self {
-            ChatScope::App => None,
-            ChatScope::Project { source } | ChatScope::Parent { source, .. } => Some(source),
-        }
+        self.project().map(PathBuf::as_path)
+    }
+
+    /// The scope as the apps get it, with `project_of` the project at a source; none when that finds none.
+    pub fn shown(&self, project_of: impl FnOnce(&Path) -> Option<ProjectRef>) -> Option<ChatScope<ProjectRef>> {
+        self.clone().try_named(|source| project_of(&source).ok_or(())).ok()
     }
 
     /// A thread's settings from its project's resolved `[chats]`.
@@ -535,18 +567,18 @@ mod tests {
             url: None,
         };
         let parent = |title| ChatScope::Parent {
-            source: "/p".into(),
+            project: "/p".into(),
             item: item(title),
         };
         assert_eq!(parent("Old").key(), parent("New").key());
         assert_ne!(
-            ChatScope::Project { source: "/p".into() }.key(),
-            ChatScope::Project { source: "/q".into() }.key()
+            ChatScope::Project { project: "/p".into() }.key(),
+            ChatScope::Project { project: "/q".into() }.key()
         );
         let table: ChatsTable =
             toml::from_str("[project]\ncontext_budget = 10\n[assistant]\nhistory_search = { enabled = false }")
                 .unwrap();
-        match (ChatScope::Project { source: "/p".into() }).settings(&table) {
+        match (ChatScope::Project { project: "/p".into() }).settings(&table) {
             Settings::Rotating(s) => {
                 assert_eq!(s.context_budget, Budget::Tokens { tokens: 10 });
                 assert_eq!(s.idle_gap, DEFAULT_IDLE_GAP.get());

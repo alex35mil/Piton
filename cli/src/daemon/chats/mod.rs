@@ -32,7 +32,9 @@ use crate::{
         models::{ChatModels, ChatModelsView},
         rotation::{self, Decision, Moment},
     },
+    daemon::places::checkout_place,
     pi::models::{MainModel, ModelChoice},
+    project::{identity::ProjectRef, place::CheckoutPlace},
     relations::ParentKind,
     session::{
         self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand,
@@ -44,7 +46,7 @@ use crate::{
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatView {
     pub chat: ChatId,
-    pub scope: ChatScope,
+    pub scope: ChatScope<ProjectRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionEntry>,
     pub settings: Settings,
@@ -170,11 +172,11 @@ impl Daemon {
     pub async fn open_chat(self: &Arc<Self>, scope: ChatScope, caller: Caller) -> Result<ChatView> {
         let (scope, parent_kind) = match scope {
             ChatScope::App => (ChatScope::App, None),
-            ChatScope::Project { source } => {
+            ChatScope::Project { project: source } => {
                 let source = self.chat_source(&source, caller)?;
-                (ChatScope::Project { source }, None)
+                (ChatScope::Project { project: source }, None)
             }
-            ChatScope::Parent { source, item } => {
+            ChatScope::Parent { project: source, item } => {
                 let source = self.chat_source(&source, caller)?;
                 let kind = match self.item_start(&source, &item).await? {
                     ItemStart::ParentChat { kind } => kind,
@@ -185,7 +187,7 @@ impl Daemon {
                         .into());
                     }
                 };
-                (ChatScope::Parent { source, item }, Some(kind))
+                (ChatScope::Parent { project: source, item }, Some(kind))
             }
         };
         let daemon = self.clone();
@@ -238,8 +240,7 @@ impl Daemon {
 
     /// A project's source checkout, as a chat names it: the checkout the path is in, held to the roots for the apps.
     fn chat_source(&self, path: &Path, caller: Caller) -> Result<PathBuf> {
-        let (source, _) = self.project_of(path, caller)?;
-        Ok(source)
+        Ok(self.chosen_source(path, caller)?.source().to_path_buf())
     }
 
     pub(super) fn chat(&self, id: ChatId) -> Result<Chat> {
@@ -253,9 +254,13 @@ impl Daemon {
         let models = self.chat_models_view(chat);
         let settings = self.chat_settings(&chat.scope);
         let memory = self.load_memory(chat.id)?.view(settings.memory());
+        let scope = chat
+            .scope
+            .shown(|source| self.project_ref(source))
+            .ok_or_else(|| self.chat_failed("its project can't be read"))?;
         Ok(ChatView {
             chat: chat.id,
-            scope: chat.scope.clone(),
+            scope,
             session: chat.session.and_then(|key| self.session_entry(key)),
             settings,
             memory: MemorySize {
@@ -454,18 +459,12 @@ impl Daemon {
     pub(super) async fn chat_lookup_workspace(
         self: &Arc<Self>,
         scope: &ChatScope,
-    ) -> std::result::Result<(PathBuf, crate::launch::SessionRuntime), RouteError> {
+    ) -> std::result::Result<(CheckoutPlace, crate::launch::SessionRuntime), RouteError> {
         let (project, checkout, runtime, _) = self.chat_placement(scope).await.map_err(|e| RouteError::WrongState {
             state: "chat",
             message: e.to_string(),
         })?;
-        let workspace = match checkout {
-            NewCheckout::Worker { name } => crate::project::workers_dir(&project)
-                .map(|dir| dir.join(name))
-                .unwrap_or_else(|| project.clone()),
-            NewCheckout::Source | NewCheckout::NewWorker => project,
-        };
-        Ok((workspace, runtime))
+        Ok((checkout_place(&project, &checkout)?, runtime))
     }
 
     /// The models for the defaults and the profiles Settings edits, which belong to no project: what the Assistant can
@@ -500,9 +499,11 @@ impl Daemon {
         let paths = self.config().paths.clone();
         match scope.source() {
             None => crate::config::resolve_global_project(&paths),
-            Some(source) => crate::launch::resolve_workspace(source)
+            Some(source) => self
+                .project_source(source)
                 .map_err(|e| e.to_string())
-                .and_then(|workspace| {
+                .and_then(|place| {
+                    let workspace = place.workspace();
                     let trust = self.trust_state(&workspace).map_err(|e| e.to_string())?;
                     crate::config::resolve(
                         &workspace,
@@ -721,15 +722,35 @@ impl Daemon {
                 let folder = self.config().app_chat_folder(&self.base_env);
                 let ready = {
                     let folder = folder.clone();
-                    tokio::task::spawn_blocking(move || ensure_app_folder(&folder)).await
+                    tokio::task::spawn_blocking(move || {
+                        ensure_app_folder(&folder)?;
+                        std::fs::canonicalize(&folder).map_err(|e| format!("{}: {e}", folder.display()))
+                    })
+                    .await
                 };
-                ready
+                let canonical = ready
                     .map_err(|e| self.chat_failed(&e.to_string()))?
                     .map_err(|message| ChatError::Failed { message })?;
-                Ok((folder, NewCheckout::Source, SessionRuntime::Sandbox, None))
+                // Before its session is saved there, which would make it a project's.
+                lock(&self.state)
+                    .use_assistant_folder(&canonical)
+                    .map_err(|e| self.chat_failed(&e.to_string()))?;
+                Ok((canonical, NewCheckout::Source, SessionRuntime::Sandbox, None))
             }
-            ChatScope::Project { source } => Ok((source.clone(), NewCheckout::Source, SessionRuntime::Sandbox, None)),
-            ChatScope::Parent { source, item } => {
+            ChatScope::Project { project: source } => {
+                let source = self
+                    .project_source(source)
+                    .map_err(RouteError::from)?
+                    .source()
+                    .to_path_buf();
+                Ok((source, NewCheckout::Source, SessionRuntime::Sandbox, None))
+            }
+            ChatScope::Parent { project: source, item } => {
+                let source = &self
+                    .project_source(source)
+                    .map_err(RouteError::from)?
+                    .source()
+                    .to_path_buf();
                 let runtime = self.session_defaults(source).map(|d| d.runtime)?;
                 let existing = {
                     let (source, id) = (source.clone(), item.id.clone());
@@ -1048,7 +1069,7 @@ impl Daemon {
         let named = |path: &Path| path.file_name().is_some_and(|n| n.to_string_lossy() == name);
         let threads = || -> Vec<PathBuf> {
             match chat.scope.clone() {
-                ChatScope::Project { source } => self
+                ChatScope::Project { project: source } => self
                     .records
                     .standalone()
                     .into_iter()
@@ -1097,7 +1118,12 @@ impl Daemon {
         match record.kind() {
             session::SessionKind::Chat => self.chat_of_session(key),
             session::SessionKind::Thread => lock(&self.state)
-                .chat_for(&ChatScope::Project { source: record.project }, session::now_ms())
+                .chat_for(
+                    &ChatScope::Project {
+                        project: record.project,
+                    },
+                    session::now_ms(),
+                )
                 .map_err(|e| ChatError::Failed { message: e.to_string() }),
             session::SessionKind::Session => Err(ChatError::NotAChat),
         }
@@ -1137,7 +1163,7 @@ impl Daemon {
             session::SessionKind::Chat => match self.chat_of_session(key) {
                 Ok(chat) => {
                     let parent = match &chat.scope {
-                        ChatScope::Parent { source, .. } => parents::parent_kind(&chat, &self.parents(source)),
+                        ChatScope::Parent { project: source, .. } => parents::parent_kind(&chat, &self.parents(source)),
                         ChatScope::App | ChatScope::Project { .. } => None,
                     };
                     FactOwner::Chat {

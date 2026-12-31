@@ -4,7 +4,7 @@
 //
 // Sandboxes don't nest: inside a sandbox (`piton sandbox inside`) nothing here can apply one, so this fails at once
 // there, naming the group.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -80,6 +80,30 @@ await runTests({
         const forgotten = start(session, { on_host: true });
         await c.answer(session.key, await c.question("piton:app_run:"), "deny", { reason: "reset" });
         assert.equal((await forgotten).type, "not_done");
+        c.close();
+    },
+
+    async "an always allowed run stays allowed at its place, and is asked about where the project moved"(ctx) {
+        let c = await prepare(ctx, runs());
+        const session = await piSession(c, ctx.source, "source", "sandbox");
+        const allowed = start(session, { on_host: true });
+        await c.answer(session.key, await c.question("piton:app_run:"), "always");
+        assert.equal((await allowed).run.host, true);
+        await stop(session);
+        c.close();
+        // The project is at a new place, and a repository with the same run is at the old one.
+        const moved = `${ctx.source}-moved`;
+        await ctx.restart(() => cpSync(ctx.source, moved, { recursive: true }));
+        assert.equal((await cli(ctx, ["trust", "allow"], moved)).code, 0);
+        c = viewClient(join(ctx.dir, "state/piton.sock"));
+        const there = await piSession(c, moved, "source", "sandbox");
+        const asked = start(there, { on_host: true });
+        await c.answer(there.key, await c.question("piton:app_run:"), "deny", { reason: "another place" });
+        assert.match((await asked).reason, /another place/);
+        const here = await piSession(c, ctx.source, "source", "sandbox");
+        const again = await start(here, { on_host: true });
+        assert.deepEqual([again.run?.state.kind, again.run?.host], ["ready", true], "not asked: " + JSON.stringify(again));
+        await stop(here);
         c.close();
     },
 

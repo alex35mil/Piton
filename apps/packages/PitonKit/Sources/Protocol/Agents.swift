@@ -85,10 +85,10 @@ public struct FoundSession: Decodable, Sendable, Hashable {
     public let session: SessionKey
     public let place: SearchResult.Place
     public let title: String?
-    /// The project's source checkout; nil for the Assistant.
-    public let project: String?
+    /// Nil for the Assistant.
+    public let project: ProjectRef?
 
-    public init(session: SessionKey, place: SearchResult.Place, title: String?, project: String?) {
+    public init(session: SessionKey, place: SearchResult.Place, title: String?, project: ProjectRef?) {
         self.session = session
         self.place = place
         self.title = title

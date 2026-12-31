@@ -21,19 +21,19 @@ public enum Request: Sendable, Hashable {
     case daemonLogging(LoggingPolicy)
     /// Every project under the daemon's roots, in their folders.
     case workspacesTree
-    /// One list of the workspace's tracker's open items that no worker is for yet, for a creation route tab.
-    case trackerIssues(workspace: String, list: TrackerList)
-    /// The open items of the workspace's tracker that `query` finds: the item a reference names, or a text search.
-    case trackerSearch(workspace: String, query: String)
+    /// One list of the project's tracker's open items that no worker is for yet, for a creation route tab.
+    case trackerIssues(project: ProjectID, list: TrackerList)
+    /// The open items of the project's tracker that `query` finds: the item a reference names, or a text search.
+    case trackerSearch(project: ProjectID, query: String)
     /// Favorites and recent projects.
     case projectsList
-    /// Adds a project to the host's favorites, or removes it: replies with the projects as they are now.
+    /// Adds a project to the host's favorites, or removes it, by its folder: replies with the projects as they are now.
     case projectFavorite(project: String, favorite: Bool)
     /// A project's workers.
-    case projectWorkers(project: String)
+    case projectWorkers(project: ProjectID)
     /// A page of a project's stopped sessions.
-    case projectSessions(project: String, before: UInt64?, limit: Int?)
-    /// A project chosen for a new session: its trust question first, else what the flow does next.
+    case projectSessions(project: ProjectID, before: UInt64?, limit: Int?)
+    /// A project chosen for a new session, by its folder: its trust question first, else what the flow does next.
     case projectOpen(project: String)
     /// Saves a prompt box's text under its draft id: creates, saves, or (empty) deletes the draft. `at` is when it was
     /// typed (Unix ms).
@@ -54,7 +54,7 @@ public enum Request: Sendable, Hashable {
     /// Resumes a stopped session.
     case sessionResume(SessionKey)
     /// Resumes a project's pi session file that no record has.
-    case sessionResumeFile(project: String, file: String)
+    case sessionResumeFile(project: ProjectID, file: String)
     /// Discards a draft or a failed first run; cancels a failed resume.
     case sessionDiscard(SessionKey)
     case sessionRename(SessionKey, title: String)
@@ -79,7 +79,7 @@ public enum Request: Sendable, Hashable {
     /// Deletes a session for good: its record and pi's file.
     case sessionDelete(SessionKey)
     /// Deletes a project's pi session file that no record has.
-    case sessionDeleteFile(project: String, file: String)
+    case sessionDeleteFile(project: ProjectID, file: String)
     /// What deleting a worker would do.
     case workerDeleteCheck(path: String)
     /// Deletes a worker the user confirmed, with the check's `seen`.
@@ -295,13 +295,13 @@ public enum Request: Sendable, Hashable {
             fields["type"] = .string("sessions.subscribe")
         case .workspacesTree:
             fields["type"] = .string("workspaces.tree")
-        case .trackerIssues(let workspace, let list):
+        case .trackerIssues(let project, let list):
             fields["type"] = .string("tracker.issues")
-            fields["workspace"] = .string(workspace)
+            fields["project"] = .integer(Int64(project))
             fields["list"] = .string(list.rawValue)
-        case .trackerSearch(let workspace, let query):
+        case .trackerSearch(let project, let query):
             fields["type"] = .string("tracker.search")
-            fields["workspace"] = .string(workspace)
+            fields["project"] = .integer(Int64(project))
             fields["query"] = .string(query)
         case .projectsList:
             fields["type"] = .string("projects.list")
@@ -311,10 +311,10 @@ public enum Request: Sendable, Hashable {
             fields["favorite"] = .bool(favorite)
         case .projectWorkers(let project):
             fields["type"] = .string("project.workers")
-            fields["project"] = .string(project)
+            fields["project"] = .integer(Int64(project))
         case .projectSessions(let project, let before, let limit):
             fields["type"] = .string("project.sessions")
-            fields["project"] = .string(project)
+            fields["project"] = .integer(Int64(project))
             if let before { fields["before"] = .integer(Int64(before)) }
             if let limit { fields["limit"] = .integer(Int64(limit)) }
         case .projectOpen(let project):
@@ -369,7 +369,7 @@ public enum Request: Sendable, Hashable {
             session(key)
         case .sessionResumeFile(let project, let file):
             fields["type"] = .string("session.resume")
-            fields["project"] = .string(project)
+            fields["project"] = .integer(Int64(project))
             fields["file"] = .string(file)
         case .sessionDiscard(let key):
             fields["type"] = .string("session.discard")
@@ -427,7 +427,7 @@ public enum Request: Sendable, Hashable {
             session(key)
         case .sessionDeleteFile(let project, let file):
             fields["type"] = .string("session.delete")
-            fields["project"] = .string(project)
+            fields["project"] = .integer(Int64(project))
             fields["file"] = .string(file)
         case .workerDeleteCheck(let path):
             fields["type"] = .string("worker.delete_check")

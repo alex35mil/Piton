@@ -11,6 +11,7 @@ use super::Handled;
 use crate::{
     chat::{ChatId, ChatScope, memory},
     daemon::{Caller, Daemon},
+    project::identity::ProjectId,
 };
 
 fn reply<T: serde::Serialize, E: std::fmt::Display>(result: Result<T, E>) -> Result<Value, String> {
@@ -19,7 +20,12 @@ fn reply<T: serde::Serialize, E: std::fmt::Display>(result: Result<T, E>) -> Res
         .and_then(|value| serde_json::to_value(value).map_err(|e| e.to_string()))
 }
 
-pub(super) fn open(daemon: &Arc<Daemon>, scope: ChatScope) -> Handled {
+pub(super) fn open(daemon: &Arc<Daemon>, scope: ChatScope<ProjectId>) -> Handled {
+    let scope = match scope.try_named(|project| daemon.project_place(project).map(|place| place.source().to_path_buf()))
+    {
+        Ok(scope) => scope,
+        Err(e) => return Handled::Now(Err(e.to_string())),
+    };
     let daemon = daemon.clone();
     // A parent's item may be read from the tracker: off the connection's loop.
     Handled::Later(async move { reply(daemon.open_chat(scope, Caller::Apps).await) }.boxed())

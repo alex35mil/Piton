@@ -1216,7 +1216,24 @@ public final class Store {
     /// A project chosen for a new session: the repository's trust question, or what the flow does next; throws when the
     /// request failed.
     public func openProject(_ project: String) async throws -> ProjectOpen {
-        try await require().openProject(project)
+        let open = try await require().openProject(project)
+        if case .ready(let opened) = open { openedProjects[opened.project.path] = opened.project }
+        return open
+    }
+
+    /// The projects opened for a new session, by path: a new prompt's may have nothing in the session list yet.
+    private var openedProjects: [String: ProjectRef] = [:]
+
+    /// The project whose source checkout is at `path`, as a new session names it: one of the session list's, or one opened
+    /// for the prompt.
+    public func project(at path: String) -> ProjectRef? {
+        let listed = sessions.compactMap(\.project) + chats.compactMap(\.scope.project) + drafts.compactMap(\.project)
+        return listed.first { $0.path == path } ?? openedProjects[path]
+    }
+
+    /// Its name; its folder's, for one the host hasn't named yet.
+    public func projectName(at path: String) -> String {
+        project(at: path)?.name ?? URL(fileURLWithPath: path).lastPathComponent
     }
 
     /// Saves a prompt box's text under `key` (empty deletes it). The draft as the host keeps it, or nil; throws when the
@@ -1368,6 +1385,11 @@ public final class Store {
         sessions.first { $0.key == key } ?? chats.lazy.compactMap(\.session).first { $0.key == key }
     }
 
+    /// A project's own chat, once it has one.
+    public func chat(of project: ProjectRef) -> ChatEntry? {
+        chats.first { if case .project(let its) = $0.scope { its.id == project.id } else { false } }
+    }
+
     /// The chat a session runs, when it's a chat's.
     public func chat(running key: SessionKey) -> ChatEntry? {
         chats.first { $0.session?.key == key }
@@ -1378,7 +1400,7 @@ public final class Store {
         case chat(ChatID)
         case session(SessionKey)
         /// A session not created yet: its project.
-        case project(String)
+        case project(ProjectRef)
         case nothing
     }
 
@@ -1391,15 +1413,15 @@ public final class Store {
     }
 
     nonisolated static func chatsAround(
-        _ focus: ChatFocus, chats: [ChatEntry], groups: [SessionGroup], project projectOf: (SessionKey) -> String?
+        _ focus: ChatFocus, chats: [ChatEntry], groups: [SessionGroup], project projectOf: (SessionKey) -> ProjectRef?
     ) -> [ChatEntry] {
         var around: [ChatEntry] = []
         func add(_ chat: ChatEntry?) {
             if let chat, !around.contains(where: { $0.chat == chat.chat }) { around.append(chat) }
         }
         let byID = { (id: ChatID) in chats.first { $0.chat == id } }
-        let projectChat = { (project: String) in
-            chats.first { if case .project(let source) = $0.scope { source == project } else { false } }
+        let projectChat = { (project: ProjectRef) in
+            chats.first { if case .project(let its) = $0.scope { its.id == project.id } else { false } }
         }
         switch focus {
         case .chat(let id):
@@ -1423,19 +1445,19 @@ public final class Store {
 
     /// The project whose chat Project's Chat opens for what's on screen: a session's, a chat's (an Epic's chat runs in its
     /// project), or a new session's. None over the Assistant or the project's own chat, or with nothing on screen.
-    public func projectChatSource(for focus: ChatFocus) -> String? {
-        Self.projectChatSource(for: focus, chats: chats, project: { self.entry($0)?.project })
+    public func projectOfChat(for focus: ChatFocus) -> ProjectRef? {
+        Self.projectOfChat(for: focus, chats: chats, project: { self.entry($0)?.project })
     }
 
-    nonisolated static func projectChatSource(
-        for focus: ChatFocus, chats: [ChatEntry], project projectOf: (SessionKey) -> String?
-    ) -> String? {
+    nonisolated static func projectOfChat(
+        for focus: ChatFocus, chats: [ChatEntry], project projectOf: (SessionKey) -> ProjectRef?
+    ) -> ProjectRef? {
         switch focus {
         case .chat(let id):
             guard let scope = chats.first(where: { $0.chat == id })?.scope else { return nil }
             switch scope {
             case .app, .project: return nil
-            case .parent(let source, _): return source
+            case .parent(let project, _): return project
             }
         case .session(let key): return projectOf(key)
         case .project(let project): return project
@@ -1550,7 +1572,7 @@ public final class Store {
     }
 
     /// Resumes a project's pi session file no record has: the key of the session it becomes; throws when it failed.
-    public func resume(project: String, file: String) async throws -> SessionKey {
+    public func resume(project: ProjectID, file: String) async throws -> SessionKey {
         try await require().resume(project: project, file: file).key
     }
 
@@ -1603,11 +1625,11 @@ public final class Store {
 
     /// The project a model list is for: a new session's, the session's, or the chat's (none for the app's, or for
     /// settings).
-    private func project(of target: ModelsFor) -> String? {
+    private func project(of target: ModelsFor) -> ProjectID? {
         switch target {
-        case .prompt(.target(.newSession(let session))): session.project
-        case .prompt(.target(.session(let key))), .prompt(.session(let key)): entry(key)?.project
-        case .prompt(.chat(let id)): chat(id)?.scope.project
+        case .prompt(.target(.newSession(let session))): project(at: session.project)?.id
+        case .prompt(.target(.session(let key))), .prompt(.session(let key)): entry(key)?.project?.id
+        case .prompt(.chat(let id)): chat(id)?.scope.project?.id
         case .settings: nil
         }
     }
@@ -1634,7 +1656,7 @@ public final class Store {
     }
 
     /// Deletes a project's pi session file no record has: confirm with the user first.
-    public func deleteSessionFile(project: String, file: String) async throws {
+    public func deleteSessionFile(project: ProjectID, file: String) async throws {
         try await require().delete(project: project, file: file)
     }
 
@@ -1670,23 +1692,23 @@ public final class Store {
     }
 
     /// A project's workers, for the new-session sheet.
-    public func projectWorkers(_ project: String) async throws -> [ProjectWorker] {
+    public func projectWorkers(_ project: ProjectID) async throws -> [ProjectWorker] {
         try await read { try await $0.projectWorkers(project) }
     }
 
     /// A page of a project's stopped sessions, older than `before` when given.
-    public func projectHistory(_ project: String, before: UInt64? = nil) async throws -> ProjectHistory {
+    public func projectHistory(_ project: ProjectID, before: UInt64? = nil) async throws -> ProjectHistory {
         try await read { try await $0.projectHistory(project, before: before) }
     }
 
     /// One list (a tab) of a project's tracker issues, or why it has none.
-    public func trackerIssues(_ project: String, list: TrackerList) async throws -> TrackerListing {
-        try await read { try await $0.trackerIssues(workspace: project, list: list) }
+    public func trackerIssues(_ project: ProjectID, list: TrackerList) async throws -> TrackerListing {
+        try await read { try await $0.trackerIssues(project: project, list: list) }
     }
 
     /// The project's tracker issues `query` finds.
-    public func searchTracker(_ project: String, query: String) async throws -> TrackerListing {
-        try await read { try await $0.searchTracker(workspace: project, query: query) }
+    public func searchTracker(_ project: ProjectID, query: String) async throws -> TrackerListing {
+        try await read { try await $0.searchTracker(project: project, query: query) }
     }
 
     /// Records the user's answer to the trust question, for the grants it showed. Throws when it failed (for example,
@@ -2102,10 +2124,7 @@ public final class Store {
             }
         }
         let drafted = drafts.compactMap { draft -> Switchable? in
-            switch draft.target {
-            case .newSession(let session): .draft(draft, project: session.project)
-            case .session: nil
-            }
+            draft.project.map { .draft(draft, project: $0) }
         }
         let chatted = chats.map(Switchable.chat)
         return (live + drafted + chatted).sorted { a, b in
@@ -2130,39 +2149,37 @@ public final class Store {
         _ sessions: [SessionEntry], drafts: [Draft] = [], groups sessionGroups: [SessionGroup] = [],
         chats: [ChatEntry] = []
     ) -> [ProjectGroup] {
-        let byProject = Dictionary(grouping: sessions, by: \.project)
-        var draftsByProject: [String: [Draft]] = [:]
-        for draft in drafts {
-            if case .newSession(let session) = draft.target {
-                draftsByProject[session.project, default: []].append(draft)
-            }
-        }
-        let projectChats: [String: ChatEntry] = chats.reduce(into: [:]) { index, chat in
-            if case .project(let source) = chat.scope { index[source] = chat }
+        let byProject = Dictionary(grouping: sessions, by: \.project?.id)
+        let draftsByProject = Dictionary(grouping: drafts, by: \.project?.id)
+        let projectChats: [ProjectID: ChatEntry] = chats.reduce(into: [:]) { index, chat in
+            if case .project(let project) = chat.scope { index[project.id] = chat }
         }
         let chatsByID = Dictionary(uniqueKeysWithValues: chats.map { ($0.chat, $0) })
-        let favorites = projectChats.filter { $0.value.favorite }.keys
+        let favorites = projectChats.values.filter(\.favorite).compactMap(\.scope.project)
         // An unread chat shows its project, so what the app's icon counts can be found; so does a flagged one.
         let marked = chats.filter { $0.unread || $0.flag != nil }.compactMap(\.scope.project)
         // A parent's chat's session isn't among `sessions`: an Epic started where nothing else runs lists its project.
-        let parents = chats.compactMap { chat -> String? in
+        let parents = chats.compactMap { chat -> ProjectRef? in
             switch chat.scope {
-            case .parent(let source, _): chat.session == nil ? nil : source
+            case .parent(let project, _): chat.session == nil ? nil : project
             case .app, .project: nil
             }
         }
-        let paths = Set(byProject.keys).union(draftsByProject.keys).union(favorites).union(marked).union(parents)
-        let groups = paths.map { path in
-            let all = (byProject[path] ?? []).sorted(by: order)
+        let listed =
+            sessions.compactMap(\.project) + drafts.compactMap(\.project) + favorites + marked + parents
+        let projects = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let groups = projects.values.map { project in
+            let all = (byProject[project.id] ?? []).sorted(by: order)
             let threads = all.filter { $0.kind == .thread }
             let sessions = all.filter { $0.kind != .thread }
             return ProjectGroup(
-                path: path, chat: projectChats[path], threads: threads, sessions: sessions,
-                drafts: draftsByProject[path] ?? [],
+                project: project, chat: projectChats[project.id], threads: threads, sessions: sessions,
+                drafts: draftsByProject[project.id] ?? [],
                 rows: ProjectRow.rows(
                     sessions,
                     // A group's sessions are one project's; one with only a chat is its chat's project's.
-                    groups: sessionGroups.filter { ($0.project(chatsByID) ?? path) == path }, chats: chatsByID))
+                    groups: sessionGroups.filter { ($0.project(chatsByID) ?? project).id == project.id },
+                    chats: chatsByID))
         }
         return groups.sorted { a, b in
             switch a.name.localizedStandardCompare(b.name) {
@@ -2207,7 +2224,7 @@ public enum Switchable: Sendable, Hashable, Identifiable {
     case session(SessionEntry, LiveSession)
     /// A flagged session that isn't running: the user meant to come back to it.
     case flagged(SessionEntry)
-    case draft(Draft, project: String)
+    case draft(Draft, project: ProjectRef)
     case chat(ChatEntry)
 
     public var id: String {
@@ -2218,8 +2235,8 @@ public enum Switchable: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// Its project's source checkout; nil for the Assistant.
-    public var project: String? {
+    /// Nil for the Assistant.
+    public var project: ProjectRef? {
         switch self {
         case .session(let session, _), .flagged(let session): session.project
         case .draft(_, let project): project
@@ -2291,8 +2308,7 @@ public enum Switchable: Sendable, Hashable, Identifiable {
 
 /// A project's sidebar section: its chat and threads, drafts, then its other sessions.
 public struct ProjectGroup: Sendable, Hashable, Identifiable {
-    /// The project's checkout path.
-    public let path: String
+    public let project: ProjectRef
     /// The project's chat, its first row; nil when the daemon hasn't listed one.
     public let chat: ChatEntry?
     /// Its threads (sessions at the source), newest first by creation: under the project's chat.
@@ -2305,9 +2321,10 @@ public struct ProjectGroup: Sendable, Hashable, Identifiable {
     /// as its children's sessions come and go.
     public let rows: [ProjectRow]
 
-    public var id: String { path }
-    public var name: String { Self.name(path) }
-    public static func name(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
+    public var id: ProjectID { project.id }
+    public var name: String { project.name }
+    /// Its source checkout.
+    public var path: String { project.path }
     public var sessionCount: Int { threads.count + sessions.count + drafts.count }
 
     /// The project's chat with the threads `shown` keeps under it, as the list's rows: the chat's row heads them with
@@ -2457,7 +2474,7 @@ public struct GroupLine: Sendable, Hashable, Identifiable {
 
 extension SessionGroup {
     /// Its project: its chat's (the daemon groups by project), when the list has the chat.
-    func project(_ chats: [ChatID: ChatEntry]) -> String? {
+    func project(_ chats: [ChatID: ChatEntry]) -> ProjectRef? {
         self.chats.lazy.compactMap { chats[$0]?.scope.project }.first
     }
 }

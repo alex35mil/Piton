@@ -108,7 +108,7 @@ pub struct Proposed {
 impl Proposed {
     /// Its diff ([`diff`]).
     pub fn diff(&self, workspace: &Path) -> FileDiff {
-        diff(&self.change, &self.before, workspace)
+        diff(&self.change, &self.before, Some(workspace))
     }
 }
 
@@ -137,8 +137,8 @@ pub struct Hunk {
 }
 
 /// `change`'s diff. `workspace` is the session's: the only place the file is read from, after resolving symlinks, so an
-/// agent's path can't make the daemon show a file outside it. Synchronous, for a blocking thread.
-pub fn diff(change: &FileChange, before: &Before, workspace: &Path) -> FileDiff {
+/// agent's path can't make the daemon show a file outside it. None: it isn't there any more, and nothing is read. Synchronous, for a blocking thread.
+pub fn diff(change: &FileChange, before: &Before, workspace: Option<&Path>) -> FileDiff {
     let path = change.path();
     let language = Language::from_path(path);
     let read = || current(workspace, path);
@@ -214,7 +214,10 @@ enum Current {
     Unavailable,
 }
 
-fn current(workspace: &Path, path: &Path) -> Current {
+fn current(workspace: Option<&Path>, path: &Path) -> Current {
+    let Some(workspace) = workspace else {
+        return Current::Unavailable;
+    };
     match read_inside(workspace, path).map(String::from_utf8) {
         Ok(Ok(text)) => Current::Text(text),
         Err(Unavailable::Missing) => Current::Missing,
@@ -324,10 +327,13 @@ mod tests {
     fn a_known_write_diffs_against_its_content() {
         let dir = tempfile::tempdir().unwrap();
         let change = write(Path::new("/elsewhere/config.toml"), "a = 2\n");
-        let diff = diff(&change, &Before::Known("a = 1\n".into()), dir.path());
+        let diff = diff(&change, &Before::Known("a = 1\n".into()), Some(dir.path()));
         assert_eq!(diff.language, Some(Language::Toml));
         assert_eq!(patch(diff), ["-a = 1", "+a = 2"]);
-        assert_eq!(patch(super::diff(&change, &Before::Absent, dir.path())), ["+a = 2"]);
+        assert_eq!(
+            patch(super::diff(&change, &Before::Absent, Some(dir.path()))),
+            ["+a = 2"]
+        );
     }
 
     #[test]
@@ -337,7 +343,7 @@ mod tests {
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::write(workspace.join("a.rs"), "fn a() {}\n").unwrap();
         // An existing file: its whole diff.
-        let diff_of = |change: &FileChange, before: &Before| diff(change, before, &workspace);
+        let diff_of = |change: &FileChange, before: &Before| diff(change, before, Some(&workspace));
         assert_eq!(
             kind(&diff_of(
                 &write(&workspace.join("a.rs"), "fn b() {}\n"),
@@ -368,7 +374,11 @@ mod tests {
         std::fs::write(dir.path().join("secret"), "the secret\n").unwrap();
         std::os::unix::fs::symlink(dir.path().join("secret"), workspace.join("link")).unwrap();
         for before in [Before::InFile, Before::Applied] {
-            let diff = diff(&edit(&workspace.join("link"), &[("the", "a")]), &before, &workspace);
+            let diff = diff(
+                &edit(&workspace.join("link"), &[("the", "a")]),
+                &before,
+                Some(&workspace),
+            );
             assert_eq!(kind(&diff), "hunks");
             let text = serde_json::to_string(&diff).unwrap();
             assert!(!text.contains("secret"), "{text}");
@@ -382,8 +392,12 @@ mod tests {
         let file = workspace.join("a.rs");
         std::fs::write(&file, "/*\n * one\n * two\n */\nfn a() { 1 }\nfn b() { 1 }\n").unwrap();
         // Applies: the whole file's diff, and the changed comment line is still a comment.
-        let FileDiffBody::Files(shown) =
-            diff(&edit(&file, &[(" * two", " * three")]), &Before::InFile, &workspace).diff
+        let FileDiffBody::Files(shown) = diff(
+            &edit(&file, &[(" * two", " * three")]),
+            &Before::InFile,
+            Some(&workspace),
+        )
+        .diff
         else {
             panic!("files")
         };
@@ -401,7 +415,8 @@ mod tests {
             vec![("fn a() { 1 }", "x"), ("{ 1 }\nfn b", "y")],
             vec![("fn c()", "fn d()")],
         ] {
-            let FileDiffBody::Hunks { hunks } = diff(&edit(&file, &edits), &Before::InFile, &workspace).diff else {
+            let FileDiffBody::Hunks { hunks } = diff(&edit(&file, &edits), &Before::InFile, Some(&workspace)).diff
+            else {
                 panic!("{edits:?}: hunks")
             };
             assert_eq!(hunks.len(), edits.len());
@@ -409,7 +424,7 @@ mod tests {
         }
         // Several edits, in any order, against the original.
         let both = edit(&file, &[("fn b", "fn bb"), ("fn a", "fn aa")]);
-        assert_eq!(kind(&diff(&both, &Before::InFile, &workspace)), "files");
+        assert_eq!(kind(&diff(&both, &Before::InFile, Some(&workspace))), "files");
     }
 
     /// An edit already made is taken back out of the file: the diff has the file's own line numbers. When its new text
@@ -421,7 +436,7 @@ mod tests {
         let file = workspace.join("a.rs");
         std::fs::write(&file, "fn a() {}\nfn b() {}\nfn c() {}\n").unwrap();
         let made = edit(&file, &[("fn x() {}", "fn b() {}")]);
-        let FileDiffBody::Files(shown) = diff(&made, &Before::Applied, &workspace).diff else {
+        let FileDiffBody::Files(shown) = diff(&made, &Before::Applied, Some(&workspace)).diff else {
             panic!("files")
         };
         let changed = code::Block::Changed {
@@ -432,7 +447,10 @@ mod tests {
         };
         assert!(shown.blocks.contains(&changed), "{:?}", shown.blocks);
         for edits in [vec![("fn x() {}", "fn z() {}")], vec![("fn b() {}\n", "")]] {
-            assert_eq!(kind(&diff(&edit(&file, &edits), &Before::Applied, &workspace)), "hunks");
+            assert_eq!(
+                kind(&diff(&edit(&file, &edits), &Before::Applied, Some(&workspace))),
+                "hunks"
+            );
         }
     }
 

@@ -6,7 +6,13 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::{Daemon, route::RouteError};
-use crate::session::{self, Lifecycle, Placement, SessionKey, WorkerPlacement, flag::ShownFlag, lock};
+use crate::{
+    project::{
+        identity::{FolderId, ProjectRef},
+        place::CheckoutPlace,
+    },
+    session::{self, Lifecycle, Placement, SessionKey, WorkerPlacement, flag::ShownFlag, lock},
+};
 
 /// How many recent projects the apps get.
 pub const RECENT_LIMIT: usize = 10;
@@ -110,8 +116,8 @@ pub enum ProjectOpen {
 #[derive(Debug, Clone, Serialize)]
 pub struct OpenedProject {
     pub defaults: super::defaults::SessionDefaults,
-    pub path: PathBuf,
-    pub name: String,
+    #[serde(flatten)]
+    pub project: ProjectRef,
     pub workflows: WorkflowsState,
     pub tracker: TrackerState,
     /// Piton has never worked in it: no session was ever created there and its chat never had a message (a favorite's
@@ -140,6 +146,7 @@ pub enum TrackerState {
 /// A project's worker, for the sheet's checkout choice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectWorker {
+    pub id: FolderId,
     pub name: String,
     pub path: PathBuf,
     pub label: String,
@@ -149,11 +156,20 @@ pub struct ProjectWorker {
 }
 
 impl Daemon {
+    /// The project whose source checkout is at `source`, as the apps get it. None for the Assistant's folder, and when it
+    /// can't be read, which is logged.
+    pub(super) fn project_ref(&self, source: &Path) -> Option<ProjectRef> {
+        lock(&self.state).project_at(source).unwrap_or_else(|e| {
+            crate::log!("projects: can't read the one at {}: {e}", source.display());
+            None
+        })
+    }
+
     /// A project chosen for a new session (under the roots): its trust question, or its workflows and tracker.
     pub async fn open_project(&self, project: &Path) -> Result<ProjectOpen, RouteError> {
-        let (source, _) = self.project_of(project, super::Caller::Apps)?;
-        let workspace =
-            crate::launch::resolve_workspace(&source).map_err(|e| RouteError::Project { message: e.to_string() })?;
+        let found = self.found_place(project, super::Caller::Apps)?;
+        let place = CheckoutPlace::kept_source(found.source())?;
+        let (source, workspace) = (place.source().to_path_buf(), place.workspace());
         let trust = self
             .trust_state(&workspace)
             .map_err(|e| RouteError::Project { message: e.to_string() })?;
@@ -199,20 +215,21 @@ impl Daemon {
                     || matches!(resolved.forge, Ok(crate::config::Role::On { .. })),
             ),
         };
-        let name = source
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| source.display().to_string());
-        let first_open = {
+        let (project, first_open) = {
             let state = lock(&self.state);
-            !state.project_used(&source)?
-                && !state.chat_used(&crate::chat::ChatScope::Project { source: source.clone() })?
+            let project = state.project_here(&source)?.ok_or_else(|| RouteError::Project {
+                message: format!("{} is the Assistant's folder, not a project", source.display()),
+            })?;
+            let first_open = !state.project_used(&source)?
+                && !state.chat_used(&crate::chat::ChatScope::Project {
+                    project: source.clone(),
+                })?;
+            (project, first_open)
         };
         Ok(ProjectOpen::Ready {
             project: OpenedProject {
                 defaults,
-                path: source,
-                name,
+                project,
                 workflows,
                 tracker,
                 first_open,
@@ -246,7 +263,7 @@ impl Daemon {
         let recent = lock(&self.state)
             .recent_projects(RECENT_LIMIT)?
             .into_iter()
-            .map(|p| entry(p.source))
+            .map(|p| entry(p.path))
             .collect();
         Ok(Projects { favorites, recent })
     }
@@ -303,33 +320,33 @@ impl Daemon {
     /// `project`'s workers.
     pub async fn project_workers(
         self: &std::sync::Arc<Self>,
-        project: &Path,
+        project: &CheckoutPlace,
     ) -> Result<Vec<ProjectWorker>, RouteError> {
-        let roots = crate::apps::workspace_roots(&self.config().roots);
-        let project = crate::apps::check_workspace(&roots, project)
-            .map_err(|e| RouteError::Project { message: e.to_string() })?;
-        let workers = self
+        let mut workers = self
             .list_workers(project)
             .await
             .map_err(|refusal| RouteError::Project {
                 message: refusal.to_string(),
             })?;
-        Ok(workers
+        // No new session goes where one is being deleted.
+        workers.retain(|entry| !self.deleting(&entry.worker.path));
+        let state = lock(&self.state);
+        workers
             .into_iter()
-            // No new session goes where one is being deleted.
-            .filter(|entry| !self.deleting(&entry.worker.path))
             .filter_map(|entry| {
                 let worker = entry.worker;
                 let name = worker.path.file_name()?.to_string_lossy().into_owned();
-                Some(ProjectWorker {
+                let id = state.clone_folder(&worker.source, &worker.path);
+                Some(id.map_err(RouteError::from).map(|id| ProjectWorker {
+                    id,
                     name,
                     path: worker.path,
                     label: worker.label,
                     item_id: worker.item_id,
                     base: worker.base,
-                })
+                }))
             })
-            .collect())
+            .collect()
     }
 
     /// `project`'s stopped sessions, newest first, older than `before` (Unix ms; the last page's oldest) when given: its
@@ -337,16 +354,11 @@ impl Daemon {
     /// a session that stops while pages load doesn't shift the next page.
     pub async fn project_history(
         &self,
-        project: &Path,
+        project: &CheckoutPlace,
         before: Option<u64>,
         limit: usize,
     ) -> Result<ProjectHistory, RouteError> {
-        let roots = crate::apps::workspace_roots(&self.config().roots);
-        let checked = crate::apps::check_workspace(&roots, project)
-            .map_err(|e| RouteError::Project { message: e.to_string() })?;
-        let workspace =
-            crate::launch::resolve_workspace(&checked).map_err(|e| RouteError::Project { message: e.to_string() })?;
-        let source = workspace.source().to_path_buf();
+        let (source, workspace) = (project.source().to_path_buf(), project.workspace());
         // A chat's sessions and every file of its chain are the chat's, never the project's History.
         let records: Vec<session::Record> = self
             .records

@@ -18,8 +18,9 @@
           "ship": true
         }
       },
-      "path": "/Users/me/Projects/app",
+      "id": 1,
       "name": "app",
+      "path": "/Users/me/Projects/app",
       "workflows": "ready",
       "tracker": "available",
       "first_open": false
@@ -44,8 +45,9 @@
           "ship": true
         }
       },
-      "path": "/Users/me/Projects/new",
+      "id": 2,
       "name": "new",
+      "path": "/Users/me/Projects/new",
       "workflows": "not_set_up",
       "tracker": "none",
       "first_open": true

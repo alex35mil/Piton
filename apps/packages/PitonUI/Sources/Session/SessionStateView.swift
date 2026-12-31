@@ -69,7 +69,7 @@ struct SessionStateView: View {
 
     private var models: ModelSetting {
         ModelSetting(
-            source: .firstRun(session.key, session.state), project: session.project, choice: session.choice,
+            source: .firstRun(session.key, session.state), project: session.project?.id, choice: session.choice,
             chat: store.chat(running: session.key).map { chat in
                 (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
             }
@@ -115,7 +115,7 @@ struct SessionStateView: View {
 
     private func askTrust(_ needed: TrustNeeded) {
         let key = session.key
-        let project = session.project
+        guard let project = session.project?.path else { return }
         actions.dialog = .trust(needed) { decision in
             actions.dialog = nil
             guard let decision else { return }
@@ -168,7 +168,8 @@ struct ProtectedFilesQuestion: View {
 /// outside the sandbox, on one line, centered: what a session screen shows above its status before its conversation (the
 /// window's title has the item's title). Sandbox, the default, isn't named.
 struct SessionHeader: View {
-    let project: String
+    /// Its name; nil for the Assistant's session, which is in none.
+    let project: String?
     let checkout: String
     let runtime: SessionRuntime
     let item: SessionItem?
@@ -182,7 +183,7 @@ struct SessionHeader: View {
     }
 
     private var parts: [String] {
-        var parts = [URL(fileURLWithPath: project).lastPathComponent, checkout]
+        var parts = [project, checkout].compactMap { $0 }
         if let reference = item?.reference { parts.append(reference) }
         switch runtime {
         case .host: parts.append("host")

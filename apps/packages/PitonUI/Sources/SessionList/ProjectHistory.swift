@@ -8,7 +8,7 @@ import SwiftUI
 struct ProjectHistoryView: View {
     @Environment(\.theme) private var theme
     let store: Store
-    let project: String
+    let project: ProjectID
     let name: String
     let done: (SessionScreen?) -> Void
     @State private var sessions: [ProjectHistoryEntry] = []

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::session::message_text::MessageText;
+use crate::{project::identity::ProjectId, session::message_text::MessageText};
 
 /// A request on a `view` connection. Replies echo `id`: `{"type":"reply","id":..,"ok":true,"data":..}` or
 /// `{"type":"reply","id":..,"ok":false,"error":..}`. Pushed lines have no id: `sessions` (the session list, after
@@ -65,16 +65,16 @@ pub enum ViewRequest {
     /// Favorites and recent projects, each with whether sessions can start there.
     #[serde(rename = "projects.list")]
     ProjectsList,
-    /// Adds a project to the host file's favorites, or removes it.
+    /// Adds a project to the host file's favorites, or removes it: by its folder, as the file has it.
     #[serde(rename = "project.favorite")]
     ProjectFavorite { project: PathBuf, favorite: bool },
     /// A project's workers, for the new-session sheet's checkout choice.
     #[serde(rename = "project.workers")]
-    ProjectWorkers { project: PathBuf },
+    ProjectWorkers { project: ProjectId },
     /// A page of a project's stopped sessions, newest first: recorded ones, and pi's files no record has.
     #[serde(rename = "project.sessions")]
     ProjectSessions {
-        project: PathBuf,
+        project: ProjectId,
         /// Unix ms: only sessions older than this (the previous page's oldest `updated_at`).
         #[serde(default)]
         before: Option<u64>,
@@ -124,7 +124,8 @@ pub enum ViewRequest {
         draft: crate::session::DraftKey,
         target: crate::daemon::DraftTargetRequest,
     },
-    /// A project chosen for a new session: its trust question first, else what the new-session flow does next.
+    /// A project chosen for a new session, by its folder (Piton may not know it yet): its trust question first, else what
+    /// the new-session flow does next.
     #[serde(rename = "project.open")]
     ProjectOpen { project: PathBuf },
     /// Runs a failed session's steps again from the failed one, with the answers it needs.
@@ -246,17 +247,17 @@ pub enum ViewRequest {
     /// Tries again to remove what's left of a deleted worker's files. `{}`: the session list shows how it goes on.
     #[serde(rename = "worker.clear")]
     WorkerClear { path: PathBuf },
-    /// One list of the workspace's tracker's open items that no worker is for yet, for the creation route's tabs:
+    /// One list of the project's tracker's open items that no worker is for yet, for the creation route's tabs:
     /// `priority` or `recent`. Replies `workflows_off`, `no_tracker`, or `ready` with the items.
     #[serde(rename = "tracker.issues")]
     TrackerIssues {
-        workspace: PathBuf,
+        project: ProjectId,
         list: crate::tracker::List,
     },
-    /// The open items of the workspace's tracker that `query` finds: the item a reference (`#12`, `ENG-12`) names, or
+    /// The open items of the project's tracker that `query` finds: the item a reference (`#12`, `ENG-12`) names, or
     /// a text search.
     #[serde(rename = "tracker.search")]
-    TrackerSearch { workspace: PathBuf, query: String },
+    TrackerSearch { project: ProjectId, query: String },
     /// The user's answer to a start refused with `trust_needed`: `trusted` or `declined`, for the grants they were shown
     /// (refused when the repository's grants changed since). Replies with the repository's trust state.
     #[serde(rename = "trust.decide")]
@@ -478,10 +479,10 @@ pub enum ViewRequest {
     /// Cancels the refresh that waits. What was cleared stays cleared.
     #[serde(rename = "credentials.cancel")]
     CredentialsCancel,
-    /// Opens the chat of `scope` (`{kind: "app"}`, `{kind: "project", source}`, `{kind: "parent", source, item}`): its
+    /// Opens the chat of `scope` (`{kind: "app"}`, `{kind: "project", project}`, `{kind: "parent", project, item}`): its
     /// state, with its session's entry once it has one. No pi starts. See "Chats" in docs/design.md.
     #[serde(rename = "chat.open")]
-    ChatOpen { scope: crate::chat::ChatScope },
+    ChatOpen { scope: crate::chat::ChatScope<ProjectId> },
     /// Sends a message to a chat: its session starts on the first one, resumes when stopped, and rotates first after the
     /// idle gap. `message_id` as in `session.send`; `draft` is the chat's prompt box (its images go with the message).
     #[serde(rename = "chat.send")]
@@ -590,7 +591,7 @@ pub enum ModelsSettings {
 #[serde(untagged)]
 pub enum ResumeTarget {
     Session { session: u64 },
-    File { project: PathBuf, file: PathBuf },
+    File { project: ProjectId, file: PathBuf },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

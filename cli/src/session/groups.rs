@@ -103,7 +103,7 @@ pub fn groups(
     for (project, records) in parents {
         let mut here: Vec<&SessionEntry> = sessions
             .iter()
-            .filter(|s| &s.project == project)
+            .filter(|s| s.project.as_ref().is_some_and(|p| &p.path == project))
             .filter(|s| match s.kind {
                 super::SessionKind::Session | super::SessionKind::Chat => true,
                 super::SessionKind::Thread => false,
@@ -276,7 +276,14 @@ mod tests {
             message_at: None,
             model: None,
         };
-        SessionEntry::of(&record, None, None, None).unwrap()
+        SessionEntry {
+            project: Some(crate::project::identity::ProjectRef {
+                id: crate::project::identity::ProjectId(1),
+                name: project.rsplit('/').next().unwrap().into(),
+                path: project.into(),
+            }),
+            ..SessionEntry::of(&record, None, None, None).unwrap()
+        }
     }
 
     fn parent(id: &str, kind: ParentKind, children: &[&str]) -> ParentRecord {

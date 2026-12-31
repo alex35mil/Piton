@@ -79,8 +79,8 @@ impl FactScope {
     pub fn of(scope: crate::chat::ChatScope, parent: Option<crate::relations::ParentKind>) -> Self {
         match scope {
             crate::chat::ChatScope::App => FactScope::App,
-            crate::chat::ChatScope::Project { source } => FactScope::Project { source },
-            crate::chat::ChatScope::Parent { source, item } => FactScope::Parent { source, item, parent },
+            crate::chat::ChatScope::Project { project: source } => FactScope::Project { source },
+            crate::chat::ChatScope::Parent { project: source, item } => FactScope::Parent { source, item, parent },
         }
     }
 }
@@ -300,7 +300,7 @@ mod tests {
         };
         let scope = FactScope::of(
             crate::chat::ChatScope::Parent {
-                source: "/r".into(),
+                project: "/r".into(),
                 item,
             },
             Some(crate::relations::ParentKind::Epic),

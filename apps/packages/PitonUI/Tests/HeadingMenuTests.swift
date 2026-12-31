@@ -103,7 +103,7 @@
         @Test func theLongestMenuShowsWhole() async throws {
             let actions = handler()
             let epic = ChatScope.parent(
-                source: "/p/app", item: SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic"))
+                .at("/p/app"), item: SessionItem(id: "github:o/r#12", reference: "#12", title: "Epic"))
             actions.store.chats = [
                 ChatEntry(chat: 2, scope: epic, name: "Epic", session: try liveSession(.idle))
             ]

@@ -115,6 +115,7 @@ impl LaunchCause {
             | LaunchError::Helper(_)
             | LaunchError::WorkspaceLink { .. }
             | LaunchError::Project(_)
+            | LaunchError::Place(_)
             | LaunchError::Sandbox(_)
             | LaunchError::Fnox(_)
             | LaunchError::TrustNeeded(_)

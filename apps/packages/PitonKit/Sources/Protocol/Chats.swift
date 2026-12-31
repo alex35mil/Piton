@@ -7,51 +7,46 @@ import Foundation
 public typealias ChatID = UInt64
 
 /// What a chat is for: Piton itself, a project, or an Epic or parent Task of a project.
-public enum ChatScope: Codable, Sendable, Hashable {
+public enum ChatScope: Decodable, Sendable, Hashable {
     case app
-    /// A project, by its source checkout.
-    case project(source: String)
-    /// An Epic or parent Task, by its project's source checkout and its item.
-    case parent(source: String, item: SessionItem)
+    case project(ProjectRef)
+    /// An Epic or parent Task, by its project and its item.
+    case parent(ProjectRef, item: SessionItem)
 
-    private enum Keys: String, CodingKey { case kind, source, item }
+    private enum Keys: String, CodingKey { case kind, project, item }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .kind) {
         case "app": self = .app
-        case "project": self = .project(source: try c.decode(String.self, forKey: .source))
+        case "project": self = .project(try c.decode(ProjectRef.self, forKey: .project))
         case "parent":
             self = .parent(
-                source: try c.decode(String.self, forKey: .source), item: try c.decode(SessionItem.self, forKey: .item))
+                try c.decode(ProjectRef.self, forKey: .project), item: try c.decode(SessionItem.self, forKey: .item))
         case let kind: throw UnknownVariant(kind: "chat scope", value: kind)
         }
     }
 
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: Keys.self)
+    /// As a request names it: its project by number.
+    var json: JSON {
         switch self {
-        case .app: try c.encode("app", forKey: .kind)
-        case .project(let source):
-            try c.encode("project", forKey: .kind)
-            try c.encode(source, forKey: .source)
-        case .parent(let source, let item):
-            try c.encode("parent", forKey: .kind)
-            try c.encode(source, forKey: .source)
-            try c.encode(item, forKey: .item)
+        case .app: .object(["kind": .string("app")])
+        case .project(let project):
+            .object(["kind": .string("project"), "project": .integer(Int64(project.id))])
+        case .parent(let project, let item):
+            .object([
+                "kind": .string("parent"), "project": .integer(Int64(project.id)),
+                // Encoding a plain value can't fail.
+                "item": (try? JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(item))) ?? .null,
+            ])
         }
     }
 
-    var json: JSON {
-        // Encoding a plain value can't fail.
-        (try? JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(self))) ?? .null
-    }
-
-    /// The project's source checkout; nil for the Assistant.
-    public var project: String? {
+    /// Nil for the Assistant.
+    public var project: ProjectRef? {
         switch self {
         case .app: nil
-        case .project(let source), .parent(let source, _): source
+        case .project(let project), .parent(let project, _): project
         }
     }
 

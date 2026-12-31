@@ -116,7 +116,7 @@ private struct ChatStart: View {
     /// The chat's models, its own or the followed default: every session it starts runs with them.
     private var models: ModelSetting {
         ModelSetting(
-            source: .chat(chat.chat), project: chat.scope.project, choice: chat.models.choice,
+            source: .chat(chat.chat), project: chat.scope.project?.id, choice: chat.models.choice,
             chat: (.init(chat), { request { try await store.chooseChatModels(chat.chat, .default) } })
         ) { pick in
             request { try await store.chooseChatModels(chat.chat, .own(pick.choice)) }
@@ -151,8 +151,8 @@ private struct ChatStart: View {
     /// A project's workflows, for Set up Piton: the daemon decides them when the project opens (asking its trust
     /// question first, which the first message would ask anyway).
     private func readWorkflows() async {
-        guard case .project(let source) = chat.scope else { return }
-        switch try? await store.openProject(source) {
+        guard case .project(let project) = chat.scope else { return }
+        switch try? await store.openProject(project.path) {
         case .ready(let project)?: workflows = project.workflows
         case .trustNeeded?, nil: workflows = nil
         }
@@ -190,7 +190,7 @@ private struct ChatStart: View {
     }
 
     private func askTrust(_ needed: TrustNeeded, then text: MessageText) {
-        guard let project = chat.scope.project else { return }
+        guard let project = chat.scope.project?.path else { return }
         actions.dialog = .trust(needed) { decision in
             actions.dialog = nil
             guard let decision else { return }

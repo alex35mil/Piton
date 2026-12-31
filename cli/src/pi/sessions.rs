@@ -102,12 +102,53 @@ pub fn checkout_files(
 
 /// The working folder in `file`'s header; `None` when it isn't a session file.
 fn working_folder(file: &Path) -> Option<PathBuf> {
-    let line = BufReader::new(std::fs::File::open(file).ok()?).lines().next()?.ok()?;
-    let header: Value = serde_json::from_str(&line).ok()?;
-    if header.get("type")?.as_str()? != "session" {
-        return None;
+    match named_folder(file) {
+        NamedFolder::Folder(folder) => Some(folder),
+        NamedFolder::Unwritten | NamedFolder::Unnamed | NamedFolder::Unreadable => None,
     }
-    Some(header.get("cwd")?.as_str()?.into())
+}
+
+/// The folder pi works in when it resumes a session file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NamedFolder {
+    Folder(PathBuf),
+    /// pi hasn't written the file yet: it works where it's started.
+    Unwritten,
+    /// An old file's header names none: it works where it's started.
+    Unnamed,
+    /// It can't be read, or has no header.
+    Unreadable,
+}
+
+/// What `file`'s header names. As pi reads it: the first line that's JSON is the header, blank and broken ones before it are
+/// skipped.
+pub fn named_folder(file: &Path) -> NamedFolder {
+    let opened = match std::fs::File::open(file) {
+        Ok(opened) => opened,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return NamedFolder::Unwritten,
+        Err(_) => return NamedFolder::Unreadable,
+    };
+    let mut empty = true;
+    for line in BufReader::new(opened).lines() {
+        let Ok(line) = line else {
+            return NamedFolder::Unreadable;
+        };
+        empty &= line.trim().is_empty();
+        let Ok(header) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        return match header.get("type").and_then(Value::as_str) {
+            Some("session") => match header.get("cwd").and_then(Value::as_str) {
+                Some(cwd) if !cwd.is_empty() => NamedFolder::Folder(cwd.into()),
+                Some(_) | None => NamedFolder::Unnamed,
+            },
+            Some(_) | None => NamedFolder::Unreadable,
+        };
+    }
+    match empty {
+        true => NamedFolder::Unwritten,
+        false => NamedFolder::Unreadable,
+    }
 }
 
 /// One session file, summarized.

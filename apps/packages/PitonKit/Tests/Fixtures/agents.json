@@ -106,6 +106,10 @@
       "kind": "archived"
     },
     "title": "Fix login",
-    "project": "/p/kiddo"
+    "project": {
+      "id": 5,
+      "name": "kiddo",
+      "path": "/p/kiddo"
+    }
   }
 }

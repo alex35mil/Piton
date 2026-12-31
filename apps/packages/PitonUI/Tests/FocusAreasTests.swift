@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -247,7 +248,7 @@ struct FocusAreasTests {
     @Test func theFloatingPanelHasItsOwnAndADialogNone() throws {
         let actions = try withPanel()
         actions.focus(.sidebar)
-        actions.store.chats = [ChatEntry(chat: 2, scope: .project(source: "/p/app"), name: "app")]
+        actions.store.chats = [ChatEntry(chat: 2, scope: .project(.at("/p/app")), name: "app")]
         actions.float(.chat(2))
         let modal = UUID()
         actions.modals.push(modal) {}

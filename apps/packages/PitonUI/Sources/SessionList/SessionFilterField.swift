@@ -33,13 +33,35 @@ final class SessionFilterModel: OverlayKeys {
         store = handler.store
         self.preferences = preferences
         filter = preferences.filter
+        host = preferences.host
+        following = Task { [weak self, weak store] in
+            for await host in Observations({ store?.daemon?.hostID }) {
+                guard !Task.isCancelled, let self else { return }
+                if let host { self.reached(host) }
+            }
+        }
+    }
+
+    deinit { following?.cancel() }
+
+    /// The host the filter's projects are of; nil until one says who it is.
+    @ObservationIgnored private var host: String?
+    @ObservationIgnored private var following: Task<Void, Never>?
+
+    /// The store reached `host`. Projects chosen on another go from the filter: their numbers are others' here.
+    func reached(_ host: String) {
+        guard host != self.host else { return }
+        let other = self.host != nil
+        self.host = host
+        if other { change { $0.leaveHost() } }
+        preferences.keep(filter, host: host)
     }
 
     /// What can be chosen in each filter, with `filter` on.
     func choices(_ filter: SessionFilter) -> SessionFilterChoices {
         SessionFilterChoices(
             store.projects, filter: filter, labels: store.statusLabels, flags: store.flagKinds,
-            current: handler?.shownProject)
+            current: handler?.shownProject.flatMap { store.project(at: $0) }?.id)
     }
 
     var flagKinds: [SessionFlagKind] { store.flagKinds }
@@ -54,7 +76,7 @@ final class SessionFilterModel: OverlayKeys {
         var changed = filter
         change(&changed)
         guard changed != filter else { return }
-        if changed.criteria != filter.criteria { preferences.keep(changed) }
+        if changed.criteria != filter.criteria { preferences.keep(changed, host: host) }
         filter = changed
         handler?.sessionFilterChanged()
     }

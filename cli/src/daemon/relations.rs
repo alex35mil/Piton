@@ -315,22 +315,15 @@ impl super::Daemon {
 
     /// A worker was created: its row. A failed write is logged; the worker exists either way.
     pub(super) fn worker_created(&self, worker: &crate::project::WorkerInfo) {
-        let row = WorkerRow {
-            path: worker.path.clone(),
-            source: worker.source.clone(),
-            item: worker.item_id.clone(),
-            base: worker.base.branch().to_string(),
-            created_at: now_ms(),
-        };
-        if let Err(e) = lock(&self.state).put_worker(&row) {
+        if let Err(e) = lock(&self.state).worker_made(worker, now_ms()) {
             crate::log!("worker {}: can't record it: {e}", worker.path.display());
         }
     }
 
-    /// A worker was deleted: its row goes. A failed write is logged; the worker is gone either way.
+    /// A worker was deleted: its row says so, and stays. A failed write is logged; the worker is gone either way.
     pub(super) fn worker_deleted(&self, path: &Path) {
-        if let Err(e) = lock(&self.state).delete_worker(path) {
-            crate::log!("worker {}: can't forget it: {e}", path.display());
+        if let Err(e) = lock(&self.state).worker_deleted(path, now_ms()) {
+            crate::log!("worker {}: can't record its deletion: {e}", path.display());
         }
     }
 }

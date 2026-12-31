@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -43,7 +44,7 @@ private struct Listed {
                             ])
                         ], at(3),
                     ]),
-                try make(70, [["project": .string("/p/site")], ListedSessions.stopped, at(0)]),
+                try make(70, [["project": ProjectRef.at("/p/site").json], ListedSessions.stopped, at(0)]),
             ],
             drafts: [try ListedSessions.draft("d", "Try it", at: Self.today)],
             groups: [ListedSessions.epic([.session(30), .session(31)])],
@@ -57,7 +58,7 @@ private struct Listed {
             groups, unfolded: [], filter: SessionFilter(criteria, text: text), keeping: keeping, now: Self.now)
     }
 
-    func choices(_ filter: SessionFilter = SessionFilter(), current: String? = nil) -> SessionFilterChoices {
+    func choices(_ filter: SessionFilter = SessionFilter(), current: ProjectID? = nil) -> SessionFilterChoices {
         SessionFilterChoices(
             groups, filter: filter, labels: .builtIn,
             flags: [SessionFlagKind(key: "on_hold", name: "On Hold", color: .gray)], current: current, now: Self.now)
@@ -69,7 +70,7 @@ private struct Listed {
     let listed = try Listed()
     #expect(listed.content([.agent(.needsInput)]).order == [.session(30)])
     #expect(listed.content([.agent(.needsInput), .agent(.working)]).order == [.session(60), .session(30)])
-    #expect(listed.content([.agent(.stopped), .project("/p/site")]).order == [.session(70)])
+    #expect(listed.content([.agent(.stopped), .project(.init(.at("/p/site")))]).order == [.session(70)])
     #expect(listed.content([.stage(.shipped)]).order == [.session(31)], "without the fold of stopped sessions")
     #expect(listed.content([.flag(.any)]).order == [.session(61)])
     #expect(listed.content([.flag(.kind("on_hold"))]).order == [.session(61)])
@@ -80,7 +81,7 @@ private struct Listed {
     #expect(listed.content([.lastActivity(.thisWeek)]).order == [.session(61)])
     #expect(listed.content([.lastActivity(.older)]).order == [.session(31)])
     #expect(listed.content([.stage(.ready), .agent(.working)]).order.isEmpty)
-    #expect(listed.content([.project("/p/site")]).projects.map(\.id) == ["/p/site"])
+    #expect(listed.content([.project(.init(.at("/p/site")))]).projects.map(\.id) == [ProjectRef.at("/p/site").id])
 }
 
 /// What an agent is doing, for every state a session can be in.
@@ -160,12 +161,12 @@ private struct Listed {
     let listed = try Listed()
     let all = listed.choices()
     #expect(all.count(.agent(.needsInput)) == 1 && all.count(.agent(.stopped)) == 2)
-    #expect(all.count(.project("/p/app")) == 8 && all.count(.project("/p/site")) == 1)
-    let site = listed.choices(SessionFilter([.project("/p/site")]))
-    #expect(site.count(.project("/p/app")) == 8, "choosing it too would add them")
+    #expect(all.count(.project(.init(.at("/p/app")))) == 8 && all.count(.project(.init(.at("/p/site")))) == 1)
+    let site = listed.choices(SessionFilter([.project(.init(.at("/p/site")))]))
+    #expect(site.count(.project(.init(.at("/p/app")))) == 8, "choosing it too would add them")
     #expect(site.count(.agent(.needsInput)) == 0 && site.count(.agent(.stopped)) == 1)
     #expect(listed.choices(SessionFilter(text: "resume")).count(.stage(.ready)) == 1)
-    let both = SessionFilter([.project("/p/site"), .agent(.working)])
+    let both = SessionFilter([.project(.init(.at("/p/site"))), .agent(.working)])
     #expect(listed.choices(both).count(.stage(.implementing)) == 0, "two filters miss it")
     // Every count is what choosing it alone in its filter leaves.
     for kind in SessionCriterion.Kind.allCases {
@@ -180,13 +181,16 @@ private struct Listed {
 /// chosen stays offered when nothing has it any more.
 @Test func valuesAreNamedAndOrdered() throws {
     let listed = try Listed()
-    let names = { (filter: SessionFilter, current: String?, kind: SessionCriterion.Kind) in
+    let names = { (filter: SessionFilter, current: ProjectID?, kind: SessionCriterion.Kind) in
         listed.choices(filter, current: current).choices(kind).map(\.name)
     }
     #expect(names(SessionFilter(), nil, .project) == ["app", "site"])
-    #expect(names(SessionFilter(), "/p/site", .project) == ["site", "app"])
+    #expect(names(SessionFilter(), ProjectRef.at("/p/site").id, .project) == ["site", "app"])
     #expect(names(SessionFilter([.agent(.needsInput)]), nil, .project) == ["app", "site"])
-    #expect(names(SessionFilter([.project("/p/gone")]), "/p/site", .project) == ["gone", "site", "app"])
+    #expect(
+        names(SessionFilter([.project(.init(.at("/p/gone")))]), ProjectRef.at("/p/site").id, .project) == [
+            "gone", "site", "app",
+        ])
     #expect(
         names(SessionFilter(), nil, .stage)
             == ["Planning", "Implementing", "Blocked", "Ready", "Shipped", "Canceled"])
@@ -218,8 +222,8 @@ private struct Listed {
     #expect(toggle(.flag(.none)) == [.flag(.kind("a")), .flag(.none)])
     #expect(toggle(.flag(.any)) == [.flag(.any)])
     #expect(toggle(.flag(.kind("b"))) == [.flag(.kind("b"))])
-    #expect(toggle(.project("/p/a")) == [.flag(.kind("b")), .project("/p/a")])
-    #expect(toggle(.project("/p/b")).count == 3 && filter.kinds == [.flag, .project])
+    #expect(toggle(.project(.init(.at("/p/a")))) == [.flag(.kind("b")), .project(.init(.at("/p/a")))])
+    #expect(toggle(.project(.init(.at("/p/b")))).count == 3 && filter.kinds == [.flag, .project])
 }
 
 /// The chosen values come back on the next launch, and the text doesn't; what can't be read is no filter.
@@ -228,13 +232,23 @@ private struct Listed {
     let preferences = SessionFilterPreferences(defaults: defaults)
     #expect(!preferences.filter.isOn)
     let chosen: [SessionCriterion] = [
-        .project("/p/app"), .agent(.needsInput), .stage(.blocked), .flag(.kind("on_hold")), .flag(.none),
+        .project(.init(.at("/p/app"))), .agent(.needsInput), .stage(.blocked), .flag(.kind("on_hold")), .flag(.none),
         .unread(.read), .draft(.absent), .lastActivity(.thisWeek),
     ]
-    preferences.keep(SessionFilter(chosen, text: "login"))
-    #expect(preferences.filter == SessionFilter(chosen))
-    preferences.keep(SessionFilter(text: "login"))
+    preferences.keep(SessionFilter(chosen, text: "login"), host: "a")
+    #expect(preferences.filter == SessionFilter(chosen) && preferences.host == "a")
+    preferences.keep(SessionFilter(text: "login"), host: "a")
     #expect(defaults.object(forKey: SessionFilterPreferences.key) == nil)
     defaults.set(Data("[{\"mood\":{}}]".utf8), forKey: SessionFilterPreferences.key)
     #expect(!preferences.filter.isOn)
+}
+
+/// A project is the same one wherever its folder is and whatever it's called now: a filter chosen before keeps it.
+@Test func aFilterFollowsItsProjectByNumber() throws {
+    let app = ProjectRef.at("/p/app")
+    let earlier = ProjectRef(id: app.id, name: "old-name", path: "/old/place")
+    let listed = try Listed()
+    let filter = SessionFilter([.project(.init(earlier))])
+    #expect(listed.content([.project(.init(earlier))]).projects.map(\.id) == [app.id])
+    #expect(listed.choices(filter).choices(.project).map(\.name) == ["app", "site"], "named as it is now")
 }

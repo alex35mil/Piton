@@ -296,19 +296,19 @@ public actor Connection {
         try decode(try await send(.workspacesTree), as: WorkspaceTree.self)
     }
 
-    /// One list (a creation route tab) of `workspace`'s tracker's open items that no worker is for yet, or why it offers
+    /// One list (a creation route tab) of `project`'s tracker's open items that no worker is for yet, or why it offers
     /// none.
-    public func trackerIssues(workspace: String, list: TrackerList) async throws -> TrackerListing {
-        try decode(try await send(.trackerIssues(workspace: workspace, list: list)), as: TrackerListing.self)
+    public func trackerIssues(project: ProjectID, list: TrackerList) async throws -> TrackerListing {
+        try decode(try await send(.trackerIssues(project: project, list: list)), as: TrackerListing.self)
     }
 
-    /// The open items of `workspace`'s tracker that `query` finds: the item a reference (`#12`, `ENG-12`) names, or a
+    /// The open items of `project`'s tracker that `query` finds: the item a reference (`#12`, `ENG-12`) names, or a
     /// text search.
-    public func searchTracker(workspace: String, query: String) async throws -> TrackerListing {
-        try decode(try await send(.trackerSearch(workspace: workspace, query: query)), as: TrackerListing.self)
+    public func searchTracker(project: ProjectID, query: String) async throws -> TrackerListing {
+        try decode(try await send(.trackerSearch(project: project, query: query)), as: TrackerListing.self)
     }
 
-    /// A project chosen for a new session: the repository's trust question first, or what the flow does next.
+    /// A project chosen for a new session, by its folder: the repository's trust question first, or what the flow does next.
     public func openProject(_ project: String) async throws -> ProjectOpen {
         try decode(try await send(.projectOpen(project: project)), as: ProjectOpen.self)
     }
@@ -460,7 +460,7 @@ public actor Connection {
     }
 
     /// Resumes a project's pi session file that no record has; returns the session it becomes.
-    public func resume(project: String, file: String) async throws -> SessionEntry {
+    public func resume(project: ProjectID, file: String) async throws -> SessionEntry {
         try decode(try await send(.sessionResumeFile(project: project, file: file))["session"], as: SessionEntry.self)
     }
 
@@ -523,7 +523,7 @@ public actor Connection {
         try await send(.sessionDelete(session))
     }
 
-    public func delete(project: String, file: String) async throws {
+    public func delete(project: ProjectID, file: String) async throws {
         try await send(.sessionDeleteFile(project: project, file: file))
     }
 
@@ -559,12 +559,12 @@ public actor Connection {
         try decode(try await send(.projectFavorite(project: project, favorite: favorite)), as: Projects.self)
     }
 
-    public func projectWorkers(_ project: String) async throws -> [ProjectWorker] {
+    public func projectWorkers(_ project: ProjectID) async throws -> [ProjectWorker] {
         try decode(try await send(.projectWorkers(project: project))["workers"], as: [ProjectWorker].self)
     }
 
     /// A page of `project`'s stopped sessions, older than `before` (the last page's oldest `updatedAt`) when given.
-    public func projectHistory(_ project: String, before: UInt64? = nil, limit: Int? = nil) async throws
+    public func projectHistory(_ project: ProjectID, before: UInt64? = nil, limit: Int? = nil) async throws
         -> ProjectHistory
     {
         try decode(

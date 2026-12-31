@@ -6,7 +6,7 @@ public struct SearchGroup: Sendable, Hashable, Identifiable {
     /// What the list names it by: every result of a session says the same.
     public var session: SessionKey { results[0].session }
     public var title: String { results[0].title ?? "Untitled" }
-    public var project: String? { results[0].project }
+    public var project: ProjectRef? { results[0].project }
     public var id: SessionKey { session }
 }
 

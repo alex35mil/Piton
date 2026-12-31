@@ -1,4 +1,5 @@
 import Foundation
+import PitonBenchFixture
 import Testing
 
 @testable import PitonKit
@@ -33,7 +34,7 @@ private func menu(
 }
 
 private func chatDefault(
-    _ chosen: ChatModels, default configured: ModelChoice, scope: ChatScope = .project(source: "/p")
+    _ chosen: ChatModels, default configured: ModelChoice, scope: ChatScope = .project(.at("/p"))
 ) -> ModelMenu.ChatDefault {
     .init(ChatEntry(chat: 1, scope: scope, name: "p's agent", models: .init(chosen: chosen, default: configured)))
 }
@@ -193,7 +194,7 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
             of: #""profiles":{"#,
             with: #""chat_default":{"model":{"provider":"p","id":"b"},"thinking":"medium"},"profiles":{"#))
     func live(
-        _ chosen: ChatModels, _ configured: ModelChoice, scope: ChatScope = .project(source: "/p"),
+        _ chosen: ChatModels, _ configured: ModelChoice, scope: ChatScope = .project(.at("/p")),
         in list: ModelList = list
     ) -> ModelMenu.Option? {
         ModelMenu(
@@ -202,7 +203,7 @@ private func option(_ menu: ModelMenu, _ agent: ModelMenu.Agent, _ setting: Mode
         ).followedDefault
     }
     let changed = ModelChoice(model: .pattern("p/b"), thinking: .medium)
-    let epic = ChatScope.parent(source: "/p", item: SessionItem(id: "github:o/r#1", reference: "#1", title: "Epic"))
+    let epic = ChatScope.parent(.at("/p"), item: SessionItem(id: "github:o/r#1", reference: "#1", title: "Epic"))
     #expect(live(.default, changed)?.subtitle == "B · Medium, from next conversation")
     #expect(live(.default, changed, scope: epic)?.subtitle == "B · Medium, from next restart")
     #expect(live(.own(.defaults), changed)?.subtitle == "B · Medium", "not followed: nothing's coming")

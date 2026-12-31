@@ -102,9 +102,9 @@ impl Daemon {
     /// The session a connection in `workspace` joins: its checkout's live session that changed last, or one starting or
     /// resuming there (as after a daemon restart). Otherwise the connection ends with `no_session`.
     async fn join(self: &Arc<Self>, workspace: &std::path::Path) -> Result<SessionHandle, AttachControl> {
-        let resolved =
-            crate::launch::resolve_workspace(workspace).map_err(|e| AttachControl::Error { message: e.to_string() })?;
-        match self.joinable_in(&resolved.checkout) {
+        let place = crate::project::place::CheckoutPlace::containing(workspace)
+            .map_err(|e| AttachControl::Error { message: e.to_string() })?;
+        match self.joinable_in(place.checkout()) {
             Joinable::Live(handle) => Ok(handle),
             Joinable::Starting(key) => self.await_live(key).await.map_err(|e| AttachControl::NoSession {
                 message: format!("session {key} didn't start: {e}"),
@@ -112,7 +112,7 @@ impl Daemon {
             Joinable::Nothing => Err(AttachControl::NoSession {
                 message: format!(
                     "no running session in {}: start one in the Piton app, or with `piton start`",
-                    resolved.checkout.display()
+                    place.checkout().display()
                 ),
             }),
         }

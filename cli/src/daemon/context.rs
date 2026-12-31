@@ -24,6 +24,7 @@ use std::{
 
 use super::{Daemon, linked_work::OpenSessions, lock};
 use crate::{
+    project::place::CheckoutPlace,
     relations::{
         Kept, Lifecycle, LinkedRecord, RecordedPullRequest, SessionTrackerItem, Source, TrackerItem, TrackerItemId,
         TrackerItemStatus, TrackerItemView, WorkRecord,
@@ -201,7 +202,8 @@ impl Daemon {
     /// the session to its other events.
     fn watch_context_files(self: &Arc<Self>, key: SessionKey) {
         let Some(record) = self.records.get(key) else { return };
-        let Some(workspace) = record.workspace() else { return };
+        let Ok(place) = self.record_place(&record) else { return };
+        let workspace = place.checkout().to_path_buf();
         let daemon = Arc::downgrade(self);
         // notify calls back on its own thread, outside the runtime: the read is scheduled through the runtime's handle.
         let runtime = tokio::runtime::Handle::current();
@@ -234,7 +236,9 @@ impl Daemon {
     /// A tracker that takes writes gets the Statuses it's owed too, watched or not.
     pub fn context_changed(self: &Arc<Self>, key: SessionKey, server: String) {
         let Some(record) = self.records.get(key) else { return };
-        let Some(workspace) = record.workspace() else { return };
+        let Ok(workspace) = self.record_place(&record) else {
+            return;
+        };
         let watched = lock(&self.context_reads).sessions.get(&key).is_some_and(|r| r.watched);
         if !watched && !self.owes_statuses(&record.project) {
             return;
@@ -248,7 +252,7 @@ impl Daemon {
                 let reads = daemon.tracker_reads();
                 let context = daemon.tracker_context(&config, &reads);
                 crate::tracker::role_servers(&context, &workspace)
-                    .map_err(|e| crate::debug!("context of {}: servers: {e}", workspace.display()))
+                    .map_err(|e| crate::debug!("context of {}: servers: {e}", workspace.checkout().display()))
                     .unwrap_or_default()
             };
             let schedule = {
@@ -440,7 +444,7 @@ impl Daemon {
         let read_now = match cached {
             Some(_) => false,
             None => {
-                let mut read = self.read_live(&local.workspace, &items, &pulls, blocker).await;
+                let mut read = self.read_live(&local.place, &items, &pulls, blocker).await;
                 let blocking = read.live.blocking.take();
                 if let Some(item) = local
                     .current
@@ -506,10 +510,12 @@ impl Daemon {
             (entry.built, entry.blocking.clone())
         };
         let record = self.records.get(key)?;
-        let workspace = record.workspace()?;
+        // Another project's checkout in the session's folder says nothing about the session.
+        let place = self.record_place(&record).ok()?;
         let daemon = self.clone();
         tokio::task::spawn_blocking(move || {
             let source = record.project.clone();
+            let workspace = place.checkout().to_path_buf();
             let taken = daemon.session_tracker_items(&source, key);
             let (local_title, local_work) = match daemon.session_local_work(&source, key) {
                 Some(local) => (Some(local.title), Some(local.work)),
@@ -554,7 +560,7 @@ impl Daemon {
             Local {
                 sequence,
                 source,
-                workspace,
+                place,
                 current,
                 local_title,
                 kept,
@@ -597,7 +603,7 @@ impl Daemon {
     /// Reads the tracker and forge for `items`, `pulls`, and what `blocker` blocks, as the session's workspace reaches them.
     pub(super) async fn read_live(
         &self,
-        workspace: &std::path::Path,
+        workspace: &CheckoutPlace,
         items: &[TrackerItemId],
         pulls: &[u64],
         blocker: Option<&TrackerItemId>,
@@ -621,7 +627,7 @@ impl Daemon {
         let context = self.tracker_context(&config, &reads);
         let read = crate::tracker::live::read(&context, workspace, items, pulls, blocker).await;
         for (role, message) in &read.problems {
-            crate::log!("context of {}: {role:?}: {message}", workspace.display());
+            crate::log!("context of {}: {role:?}: {message}", workspace.checkout().display());
         }
         LiveRead {
             last: LastRead {
@@ -723,7 +729,7 @@ struct Local {
     sequence: u64,
     /// The session's source checkout, whose relations these are.
     source: std::path::PathBuf,
-    workspace: std::path::PathBuf,
+    place: CheckoutPlace,
     current: Option<TrackerItem>,
     /// The title of the local Task it works on, in place of a current item; `work` is then that Task's.
     local_title: Option<String>,
@@ -1194,7 +1200,7 @@ mod tests {
         Local {
             sequence: 1,
             source: "/p/app".into(),
-            workspace: "/p/app".into(),
+            place: CheckoutPlace::at(std::path::Path::new("/")).unwrap(),
             current,
             local_title: None,
             kept: None,
