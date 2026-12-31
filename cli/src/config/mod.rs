@@ -73,7 +73,7 @@ pub use self::{
             GlobalConfig, GlobalResolved, client, daemon, daemon_lenient, global, global_candidates, global_sessions,
             host, resolve_global, themes, themes_dir,
         },
-        ownership::{LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach, git_state, local_file, new_local_file},
+        ownership::{GitNotRun, LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach, git_state, local_file, new_local_file},
         parse::validate_table,
         resolve::{
             Known, LaunchConfig, McpHosts, Resolved, ResolvedMcp, Role, RoleOff, SessionRuntime, TrustInputs,
@@ -92,7 +92,7 @@ pub use self::{
 /// Why configuration can't be used.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("can't read {path}: {source}")]
+    #[error("can't read {path}: {}", crate::processes::open_files::explain(.source))]
     Read { path: PathBuf, source: std::io::Error },
     /// A value the file's schema refuses, with where it is when that's known (a whole-file syntax error carries toml's
     /// own message with its line instead).
@@ -126,6 +126,9 @@ pub enum ConfigError {
          global config.toml, or take the file out of Git and run `piton trust reset --local-files`"
     )]
     NotTheUsersOwn { path: PathBuf, key: String },
+    /// Whose a project's local file is can't be told, so nothing starts with it.
+    #[error(transparent)]
+    GitNotRun(#[from] GitNotRun),
     #[error("{path}: `{key}` {reason}")]
     Conflict { path: PathBuf, key: String, reason: String },
 }

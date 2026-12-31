@@ -264,6 +264,7 @@ pub async fn run(config: DaemonConfig) -> Result<(), DaemonError> {
     }
     // First line of every start, so the log shows which build was running when.
     crate::log!("piton {} starting (pid {})", crate::VERSION, std::process::id());
+    crate::log!("open files: {}", crate::processes::open_files::raise());
     if let Some(note) = config.ignored_socket_note() {
         crate::log!("warning: {note}");
     }
@@ -1382,40 +1383,25 @@ impl Daemon {
     }
 
     /// The user says the local files of `workspace`'s project are theirs, whatever Git had before; refused while Git has one.
+    /// Refused, nothing changes.
     pub fn claim_local_files(&self, workspace: &Path) -> Result<crate::trust::Decided, TrustError> {
-        use crate::config::LocalOrigin;
-        let target = TrustTarget::Repository(workspace.to_path_buf());
-        // Before the project's trust is read: what the files set may be refused until they're the user's.
         let resolved = launch::resolve_workspace(workspace).map_err(|e| TrustError::Workspace(e.to_string()))?;
-        let source = resolved.source().to_path_buf();
-        let home = self.config().paths.home.clone();
-        for name in crate::config::LOCAL_FILES {
-            let file = source.join(crate::config::PITON_DIR).join(name);
-            match crate::config::local_file(&source, name, &home, crate::config::Reach::Now) {
-                Some(LocalOrigin::Repository | LocalOrigin::Unknown) => {
-                    return Err(TrustError::Workspace(format!(
-                        "{} is in Git, or leads into a repository: take it out first",
-                        file.display()
-                    )));
-                }
-                None | Some(LocalOrigin::User | LocalOrigin::Unverified) => {}
-            }
-        }
-        for name in crate::config::LOCAL_FILES {
-            let file = source.join(crate::config::PITON_DIR).join(name);
-            let key = crate::state::TrustKey::CameWithGit(&file);
-            // One that isn't there, and never was in Git, is looked at when it comes.
-            let nothing_known = !file.exists()
-                && crate::config::new_local_file(&source, name, &home, crate::config::Reach::History)
-                    != LocalOrigin::Repository;
-            let kept = match nothing_known {
-                true => lock(&self.state).reset_trust(key).map(drop),
-                false => lock(&self.state).set_trust(key, &crate::trust::claim()),
-            };
-            kept.map_err(|e| TrustError::Decide(e.into()))?;
-        }
-        crate::log!("trust: the local files of {} are the user's", source.display());
-        self.trust_decision(&target)
+        let claim =
+            crate::trust::LocalClaim::read(&resolved, &self.config().paths, &|key| lock(&self.state).trust(key))
+                .map_err(|e| TrustError::Workspace(e.to_string()))?;
+        let records: Vec<_> = claim
+            .records
+            .iter()
+            .map(|(file, record)| (crate::state::TrustKey::CameWithGit(file), record.clone()))
+            .collect();
+        lock(&self.state)
+            .replace_trust(&records)
+            .map_err(|e| TrustError::Decide(e.into()))?;
+        crate::log!(
+            "trust: the local files of {} are the user's",
+            resolved.source().display()
+        );
+        Ok(claim.trust.repository)
     }
 
     /// Forgets the decision for `target`, a repository's with what the user always allows its agents on the host. What was

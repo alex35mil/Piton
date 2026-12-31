@@ -10,9 +10,19 @@ import { caseJobs, runPool } from "../../../scripts/test-pool.mjs";
 
 import { piton, pitonArgs } from "./config.mjs";
 
+/// The daemon's command: with `ctx.openFiles` (`{ soft, hard }`), through a shell that sets its limits of open files. Node
+/// raises its own, and what it starts inherits that.
+function daemonCommand(ctx) {
+    const args = pitonArgs(ctx.dir, ["daemon"]);
+    if (!ctx.openFiles) return [piton, args];
+    const { soft, hard } = ctx.openFiles;
+    const limits = `ulimit -Sn ${soft}${hard ? ` && ulimit -Hn ${hard}` : ""}`;
+    return ["/bin/sh", ["-c", `${limits} && exec "$0" "$@"`, piton, ...args]];
+}
+
 /// Register the exit listener immediately: even a startup failure must be reaped.
 export async function startDaemon(ctx) {
-    const daemon = spawn(piton, pitonArgs(ctx.dir, ["daemon"]), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
+    const daemon = spawn(...daemonCommand(ctx), { env: ctx.env, stdio: ["ignore", "ignore", "pipe"] });
     let log = "";
     daemon.stderr.on("data", (chunk) => (log += chunk));
     daemon.err = () => log;

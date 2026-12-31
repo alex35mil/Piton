@@ -113,7 +113,7 @@ node ../scripts/tests.mjs need cli:test:sockets
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs"' EXIT
 export PITON_LOGS_DIR="$logs"
-for suite in attach worker trust project-apps browser seed project-setup view notifications merge-queue blockers websocket logging fnox; do
+for suite in attach worker trust open-files project-apps browser seed project-setup view notifications merge-queue blockers websocket logging fnox; do
   node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
 done
 '''
@@ -131,7 +131,7 @@ export PITON_TEST_BINARY
 logs=$(mktemp -d "${TMPDIR:-/tmp}/piton-test-logs.XXXXXX")
 trap 'rm -rf "$logs" "$(dirname "$PITON_TEST_BINARY")"' EXIT
 export PITON_LOGS_DIR="$logs"
-for suite in environment-host worker-host trust-host project-apps-host browser-host blocks network sandbox fnox-sandbox chats messages dev; do
+for suite in environment-host worker-host trust-host open-files-host project-apps-host browser-host blocks network sandbox fnox-sandbox chats messages dev; do
   node ../scripts/bounded.mjs 15 -- node "tests/e2e/$suite.mjs"
 done
 '''

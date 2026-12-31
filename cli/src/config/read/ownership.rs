@@ -2,7 +2,8 @@
 //! and whether the settings of a folder above a project are in a Git repository. Only this module asks; `crate::trust`
 //! joins its answer with what the user decided into [`crate::config::KeptGrants`], which every resolution follows.
 //!
-//! When it can't tell, the answer is never "the user's own".
+//! When it can't tell, the answer is never "the user's own". When Git couldn't even be started, there's no answer
+//! ([`GitNotRun`]): that passes, so nobody is asked to decide about the file because of it.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -12,7 +13,10 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::config::model::paths::{AGENTS_DIR, PITON_DIR};
+use crate::{
+    config::model::paths::{AGENTS_DIR, PITON_DIR},
+    processes::open_files::explain,
+};
 
 /// A project's local files that can grant something, by their names in `.piton/`.
 pub const LOCAL_FILES: [&str; 2] = ["config.local.toml", LOCAL_MCP];
@@ -33,6 +37,14 @@ pub enum LocalOrigin {
     Unknown,
 }
 
+/// Git couldn't be started, so nothing is known about the file.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("can't tell whether {} is your own, because Git couldn't run: {reason}", file.display())]
+pub struct GitNotRun {
+    pub file: PathBuf,
+    pub reason: String,
+}
+
 /// How far back Git is asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
@@ -44,17 +56,17 @@ pub enum Reach {
 }
 
 /// Where `checkout`'s local file `name` came from; `None` when there's no such file.
-pub fn local_file(checkout: &Path, name: &str, home: &Path, reach: Reach) -> Option<LocalOrigin> {
+pub fn local_file(checkout: &Path, name: &str, home: &Path, reach: Reach) -> Result<Option<LocalOrigin>, GitNotRun> {
     let file = checkout.join(PITON_DIR).join(name);
     match file.symlink_metadata() {
-        Ok(entry) => Some(origin(checkout, name, home, reach, Some(&entry))),
-        Err(e) if absent(&e) => None,
-        Err(_) => Some(LocalOrigin::Unknown),
+        Ok(entry) => origin(checkout, name, home, reach, Some(&entry)).map(Some),
+        Err(e) if absent(&e) => Ok(None),
+        Err(_) => Ok(Some(LocalOrigin::Unknown)),
     }
 }
 
 /// What the local file `name`, which isn't there yet, will be once it's written.
-pub fn new_local_file(checkout: &Path, name: &str, home: &Path, reach: Reach) -> LocalOrigin {
+pub fn new_local_file(checkout: &Path, name: &str, home: &Path, reach: Reach) -> Result<LocalOrigin, GitNotRun> {
     origin(checkout, name, home, reach, None)
 }
 
@@ -64,10 +76,16 @@ fn repositories<'a>(checkout: &'a Path, home: &'a Path) -> impl Iterator<Item = 
     std::iter::once(checkout).chain(around).filter(|dir| has_git(dir))
 }
 
-fn origin(checkout: &Path, name: &str, home: &Path, reach: Reach, entry: Option<&Metadata>) -> LocalOrigin {
+fn origin(
+    checkout: &Path,
+    name: &str,
+    home: &Path,
+    reach: Reach,
+    entry: Option<&Metadata>,
+) -> Result<LocalOrigin, GitNotRun> {
     let dir = checkout.join(PITON_DIR);
     if has_git(&dir) {
-        return LocalOrigin::Repository;
+        return Ok(LocalOrigin::Repository);
     }
     let linked_dir = dir.symlink_metadata().is_ok_and(|m| m.is_symlink());
     let linked = linked_dir || entry.is_some_and(Metadata::is_symlink);
@@ -77,25 +95,29 @@ fn origin(checkout: &Path, name: &str, home: &Path, reach: Reach, entry: Option<
             None => std::fs::canonicalize(&dir),
         };
         let (Ok(target), Ok(inside)) = (real, std::fs::canonicalize(checkout)) else {
-            return LocalOrigin::Unknown;
+            return Ok(LocalOrigin::Unknown);
         };
         if target.starts_with(&inside) || in_repository(&target, home) {
-            return LocalOrigin::Repository;
+            return Ok(LocalOrigin::Repository);
         }
     }
     let mut found = None;
     for repository in repositories(checkout, home) {
         let file = entry.map(|entry| (entry.dev(), entry.ino()));
-        match git_has(repository, checkout, name, file, reach) {
-            None => return LocalOrigin::Unknown,
-            Some(true) => return LocalOrigin::Repository,
+        let has = git_has(repository, checkout, name, file, reach).map_err(|reason| GitNotRun {
+            file: dir.join(name),
+            reason,
+        })?;
+        match has {
+            None => return Ok(LocalOrigin::Unknown),
+            Some(true) => return Ok(LocalOrigin::Repository),
             Some(false) => found = Some(()),
         }
     }
-    match found {
+    Ok(match found {
         Some(()) if !linked && has_git(checkout) => LocalOrigin::User,
         Some(()) | None => LocalOrigin::Unverified,
-    }
+    })
 }
 
 /// The files whose change can change where a local file of `checkout` came from: the index and `HEAD` of its repository and
@@ -104,7 +126,7 @@ pub fn git_state(checkout: &Path, home: &Path) -> Vec<PathBuf> {
     repositories(checkout, home)
         .flat_map(|repository| [(repository, "index"), (repository, "HEAD")])
         .filter_map(|(repository, name)| {
-            let out = git(repository, &["rev-parse", "--path-format=absolute", "--git-path", name])?;
+            let out = git(repository, &["rev-parse", "--path-format=absolute", "--git-path", name]).ok()?;
             let path = String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string();
             (out.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
         })
@@ -149,14 +171,14 @@ fn absent(e: &std::io::Error) -> bool {
     )
 }
 
-/// Git in `repository`: a broken one never answers for the one around it.
-fn git(repository: &Path, args: &[&str]) -> Option<Output> {
-    prepared(repository, args)?.output().ok()
+/// Git in `repository`: a broken one never answers for the one around it. Fails with why when it can't be started.
+fn git(repository: &Path, args: &[&str]) -> Result<Output, String> {
+    prepared(repository, args)?.output().map_err(|e| explain(&e))
 }
 
 /// The daemon's own Git (`project::git`), without any `GIT_*` variable this process inherited: none may change the answer.
-fn prepared(repository: &Path, args: &[&str]) -> Option<Command> {
-    let mut command = crate::project::git::command(repository, args).ok()?;
+fn prepared(repository: &Path, args: &[&str]) -> Result<Command, String> {
+    let mut command = crate::project::git::command(repository, args)?;
     let set: Vec<OsString> = command
         .get_envs()
         .filter(|(_, value)| value.is_some())
@@ -170,15 +192,23 @@ fn prepared(repository: &Path, args: &[&str]) -> Option<Command> {
     command
         .env("GIT_CEILING_DIRECTORIES", repository.parent().unwrap_or(repository))
         .stdin(std::process::Stdio::null());
-    Some(command)
+    Ok(command)
 }
 
 /// Whether `repository` has `.piton/<name>` of `checkout`, which is it or is inside it, as far back as `reach` says;
-/// `None` when Git can't say. `file` is the device and inode of the file on disk: a volume that ignores case finds it
-/// under other spellings too.
-fn git_has(repository: &Path, checkout: &Path, name: &str, file: Option<(u64, u64)>, reach: Reach) -> Option<bool> {
-    let dir = checkout.strip_prefix(repository).ok()?.join(PITON_DIR);
-    let dir = dir.to_str()?;
+/// `None` when Git can't say, and an error with why when it can't be started. `file` is the device and inode of the file on
+/// disk: a volume that ignores case finds it under other spellings too.
+fn git_has(
+    repository: &Path,
+    checkout: &Path,
+    name: &str,
+    file: Option<(u64, u64)>,
+    reach: Reach,
+) -> Result<Option<bool>, String> {
+    let Ok(dir) = checkout.strip_prefix(repository).map(|dir| dir.join(PITON_DIR)) else {
+        return Ok(None);
+    };
+    let Some(dir) = dir.to_str() else { return Ok(None) };
     let committed = git(repository, &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"])?
         .status
         .success();
@@ -190,7 +220,7 @@ fn git_has(repository: &Path, checkout: &Path, name: &str, file: Option<(u64, u6
     list.extend(["--", &inside]);
     let listed = git(repository, &list)?;
     if !listed.status.success() {
-        return None;
+        return Ok(None);
     }
     let own = format!("{dir}/{name}");
     let now = listed
@@ -208,7 +238,7 @@ fn git_has(repository: &Path, checkout: &Path, name: &str, file: Option<(u64, u6
                         .is_ok_and(|m| (m.dev(), m.ino()) == file)
                 })
         });
-    match (now, reach) {
+    Ok(match (now, reach) {
         (true, _) => Some(true),
         (false, Reach::Now) => Some(false),
         (false, Reach::History) => {
@@ -218,7 +248,7 @@ fn git_has(repository: &Path, checkout: &Path, name: &str, file: Option<(u64, u6
             let found = git(repository, &log)?;
             found.status.success().then_some(!found.stdout.is_empty())
         }
-    }
+    })
 }
 
 /// `path` as a glob that matches only it.
@@ -278,7 +308,7 @@ mod tests {
             self.checkout.join(".piton").join(CONFIG)
         }
         fn origin(&self) -> Option<LocalOrigin> {
-            local_file(&self.checkout, CONFIG, &self.home, Reach::Now)
+            local_file(&self.checkout, CONFIG, &self.home, Reach::Now).unwrap()
         }
     }
 
@@ -306,7 +336,7 @@ mod tests {
         git(&r.checkout, &["commit", "-qm", "x"]);
         git(&r.checkout, &["rm", "-q", "--cached", ".piton/config.local.toml"]);
         assert_eq!(r.origin(), Some(LocalOrigin::Repository), "the last commit alone");
-        assert_eq!(local_file(&r.checkout, LOCAL_MCP, &r.home, Reach::Now), None);
+        assert_eq!(local_file(&r.checkout, LOCAL_MCP, &r.home, Reach::Now), Ok(None));
         git(&r.checkout, &["commit", "-qm", "y"]);
         assert_eq!(r.origin(), Some(LocalOrigin::User));
     }
@@ -314,7 +344,7 @@ mod tests {
     /// First seen after it left the index and the last commit.
     #[test]
     fn the_history_remembers_a_local_file() {
-        let history = |r: &Repo| local_file(&r.checkout, CONFIG, &r.home, Reach::History);
+        let history = |r: &Repo| local_file(&r.checkout, CONFIG, &r.home, Reach::History).unwrap();
         let r = repo();
         std::fs::write(r.file(), "").unwrap();
         git(&r.checkout, &["init", "-q"]);
@@ -359,7 +389,7 @@ mod tests {
             let spelled = r.checkout.join(".piton").join(spelling);
             std::fs::write(&spelled, "{}").unwrap();
             git(&r.checkout, &["add", "-f", ".piton"]);
-            let found = local_file(&r.checkout, LOCAL_MCP, &r.home, Reach::Now);
+            let found = local_file(&r.checkout, LOCAL_MCP, &r.home, Reach::Now).unwrap();
             assert!(
                 matches!(found, None | Some(LocalOrigin::Repository)),
                 "{spelling}: {found:?}"
@@ -445,7 +475,7 @@ mod tests {
         assert_eq!(r.origin(), Some(LocalOrigin::User), "a submodule");
         assert_eq!(
             local_file(&r.checkout, CONFIG, &r.home, Reach::History),
-            Some(LocalOrigin::User)
+            Ok(Some(LocalOrigin::User))
         );
 
         let r = repo();
@@ -462,7 +492,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_there_yet_is_what_it_will_be() {
         let r = repo();
-        let new = |r: &Repo| new_local_file(&r.checkout, CONFIG, &r.home, Reach::History);
+        let new = |r: &Repo| new_local_file(&r.checkout, CONFIG, &r.home, Reach::History).unwrap();
         assert_eq!(new(&r), LocalOrigin::Unverified);
         git(&r.checkout, &["init", "-q"]);
         assert_eq!(new(&r), LocalOrigin::User);
@@ -504,6 +534,23 @@ mod tests {
             let name = name.to_string_lossy();
             assert!(set(&name).is_some(), "{name} is inherited");
         }
+    }
+
+    /// A name no program can be started with stands for any reason Git doesn't start.
+    #[test]
+    fn git_that_cannot_be_started_gives_no_answer() {
+        let r = repo();
+        git(&r.checkout, &["init", "-q"]);
+        let found = new_local_file(&r.checkout, "config\0.toml", &r.home, Reach::History);
+        let Err(GitNotRun { file, reason }) = &found else {
+            panic!("{found:?}");
+        };
+        assert_eq!(file, &r.checkout.join(".piton/config\0.toml"));
+        let said = found.as_ref().unwrap_err().to_string();
+        assert!(
+            said.contains("because Git couldn't run") && said.ends_with(reason),
+            "{said}"
+        );
     }
 
     #[test]

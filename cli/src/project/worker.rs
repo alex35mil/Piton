@@ -11,7 +11,6 @@ use std::{
     ffi::CString,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use serde::{Deserialize, Serialize};
@@ -41,13 +40,13 @@ pub struct Mise {
 
 impl Mise {
     fn run(&self, args: &[&std::ffi::OsStr]) -> std::result::Result<String, String> {
-        let out = Command::new(&self.program)
+        let out = crate::processes::command(&self.program)
             .args(&self.args)
             .args(args)
             .env_clear()
             .envs(&self.env)
             .output()
-            .map_err(|e| format!("can't run mise: {e}"))?;
+            .map_err(|e| format!("can't run mise: {}", crate::processes::open_files::explain(&e)))?;
         match out.status.success() {
             true => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
             false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
@@ -909,6 +908,8 @@ use super::git::read as git_ok;
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
     use crate::project::{
         pr_review::{PrReview, pr_review},

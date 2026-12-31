@@ -347,6 +347,20 @@ impl State {
             .map_err(|source| sqlite(&self.path, source))
     }
 
+    /// Records each of `records`, or forgets the key of one that's `None`: all of them, or none when one fails.
+    pub fn replace_trust(&self, records: &[(TrustKey<'_>, Option<TrustRecord>)]) -> Result<(), StateError> {
+        let failed = |source| sqlite(&self.path, source);
+        // Dropped without a commit, it's rolled back.
+        let tx = self.conn.unchecked_transaction().map_err(failed)?;
+        for (key, record) in records {
+            match record {
+                Some(record) => self.set_trust(*key, record)?,
+                None => self.reset_trust(*key).map(drop)?,
+            }
+        }
+        tx.commit().map_err(failed)
+    }
+
     /// The tables with rows besides this host's identity: state an import over this database would lose.
     pub(super) fn tables_with_state(&self) -> Result<Vec<String>, StateError> {
         let path = &self.path;
@@ -540,6 +554,37 @@ mod tests {
         assert!(!state.reset_trust(source).unwrap());
         assert_eq!(state.trust(source).unwrap(), None);
         assert_eq!(state.trust(TrustKey::Folder(path)).unwrap(), Some(record));
+    }
+
+    /// The second record can't be written: the first one's change goes too.
+    #[test]
+    fn trust_is_replaced_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&db(&dir)).unwrap();
+        let [first, second] = ["/r/a", "/r/b"].map(|file| TrustKey::CameWithGit(Path::new(file)));
+        let record = |decision| TrustRecord {
+            decision,
+            grants: Default::default(),
+            decided_at: "2026-12-31T00:00:00Z".into(),
+        };
+        let (before, after) = (record(Decision::Declined), record(Decision::Trusted));
+        state.set_trust(first, &before).unwrap();
+        state
+            .conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER full BEFORE INSERT ON trust WHEN NEW.source = 'git:/r/b' \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )
+            .unwrap();
+        let claims = [(first, Some(after.clone())), (second, Some(after.clone()))];
+        assert!(state.replace_trust(&claims).is_err());
+        assert_eq!(state.trust(first).unwrap(), Some(before));
+        assert_eq!(state.trust(second).unwrap(), None);
+        state.conn.execute_batch("DROP TRIGGER full").unwrap();
+        state.replace_trust(&claims).unwrap();
+        assert_eq!(state.trust(second).unwrap(), Some(after.clone()));
+        state.replace_trust(&[(first, None), (second, Some(after))]).unwrap();
+        assert_eq!(state.trust(first).unwrap(), None);
     }
 
     /// A database from before trust was kept gets the table, keeping its host.

@@ -179,7 +179,7 @@ impl Launch {
         }
         let behind = self.proxy.as_ref().map(|proxy| (proxy, reading));
         let process = super::process(self.runtime, argv, &env, behind, extra, &helper)?;
-        let mut command = Command::new(&process.program);
+        let mut command = Command::from(crate::processes::command(&process.program));
         command
             .args(&process.args)
             .current_dir(cwd)
