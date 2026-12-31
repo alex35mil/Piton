@@ -14,12 +14,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{ChatDefaults, configured_gates, configured_models};
+use super::{configured_gates, configured_models, gates_over};
 use crate::{
-    chat::ChatScope,
+    chat::{Chat, ChatScope, models::ChatModelsView},
     config::{ConfigError, KeptGrants, PITON_DIR},
     daemon::Daemon,
-    session::lock,
+    pi::models::ModelChoice,
+    session::{gates::Gates, lock},
 };
 
 /// When defaults that couldn't be read are read again though no file changed: Git that couldn't run leaves no trace in one.
@@ -27,6 +28,28 @@ const RETRY: Duration = Duration::from_secs(30);
 
 /// The oldest a list shows without a look: for what no watched file shows, such as a branch made in another worktree.
 const OLDEST: Duration = Duration::from_secs(300);
+
+/// What a project's chats, or the Assistant, follow until the user chooses otherwise, as the list shows it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct ChatDefaults {
+    gates: Gates,
+    models: ModelChoice,
+}
+
+impl ChatDefaults {
+    /// `Daemon::chat_gates`, over these defaults.
+    pub(super) fn gates(&self, chat: &Chat) -> Option<Gates> {
+        gates_over(chat, || self.gates)
+    }
+
+    /// `Daemon::chat_models_view`, over these defaults.
+    pub(super) fn models(&self, chat: &Chat) -> ChatModelsView {
+        ChatModelsView {
+            chosen: chat.models.clone(),
+            default: self.models.clone(),
+        }
+    }
+}
 
 /// Each scope's defaults as the list shows them, by project; the Assistant's under none.
 #[derive(Default)]

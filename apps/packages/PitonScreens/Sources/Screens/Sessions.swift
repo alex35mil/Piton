@@ -284,7 +284,7 @@ private func promptSettings(_ name: String, _ about: String, place: Bool, gates:
                         place: place
                             ? SessionPlaceSetting(checkout: $checkout, runtime: $runtime, workers: ["fix-login"])
                             : nil,
-                        gates: gates.map { GatesSetting(gates: $0) { gates = $0 } }), models: read, done: {})
+                        gates: gates.map { GatesSetting(gates: $0) { now, _ in gates = now } }), models: read, done: {})
             }
         }
     }

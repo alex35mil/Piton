@@ -1491,10 +1491,10 @@ public final class Store {
         _ = try await require().clearChat(chat)
     }
 
-    /// Changes which workflow gates wait for the user in a chat to `gates` where they differ from `shown`; the others stay
-    /// as the host has them. The list brings the change. Throws when it failed.
-    public func setChatGates(_ chat: ChatID, _ gates: Gates, shown: Gates) async throws {
-        try await require().setChatGates(chat, gates.changes(from: shown))
+    /// Sets whether `gate` waits for the user in a chat; the others stay as the host has them. The list brings the change.
+    /// Throws when it failed.
+    public func setChatGate(_ chat: ChatID, _ gate: Gates.Gate, asks: Bool) async throws {
+        try await require().setChatGates(chat, [gate: asks])
     }
 
     /// Sets a chat's models: its own, kept across its sessions until changed, or the followed default. `over` is the
@@ -1927,10 +1927,13 @@ public final class Store {
 
     /// What the host answered about a draft, over `connection`: every box and list shows it from now on, and no list from
     /// before it brings the older draft back.
-    private func take(_ answer: DraftAnswer, over connection: String) {
+    func take(_ answer: DraftAnswer, over connection: String) {
         guard draftAnswers.connection == connection, draftAnswers.take(answer) else { return }
         show(sessions, drafts: drafts, chats: chats)
     }
+
+    /// The connection whose answers about drafts are taken.
+    var draftConnection: String? { draftAnswers.connection }
 
     /// Shows a session list, with what the host answered about drafts since.
     private func show(_ sessions: [SessionEntry], drafts: [Draft], chats: [ChatEntry]) {

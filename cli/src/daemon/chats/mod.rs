@@ -71,28 +71,6 @@ pub(in crate::daemon) enum NextModels {
     Kept,
 }
 
-/// What a project's chats, or the Assistant, follow until the user chooses otherwise, for the list ([`shown_defaults`]).
-#[derive(Debug, Clone, Default, PartialEq)]
-struct ChatDefaults {
-    gates: Gates,
-    models: ModelChoice,
-}
-
-impl ChatDefaults {
-    /// `Daemon::chat_gates`, over these defaults.
-    fn gates(&self, chat: &Chat) -> Option<Gates> {
-        gates_over(chat, || self.gates)
-    }
-
-    /// `Daemon::chat_models_view`, over these defaults.
-    fn models(&self, chat: &Chat) -> ChatModelsView {
-        ChatModelsView {
-            chosen: chat.models.clone(),
-            default: self.models.clone(),
-        }
-    }
-}
-
 /// A parent's chat's gates: its own, else what a parent takes from the configured `default`. The other chats have none.
 pub(in crate::daemon) fn gates_over(chat: &Chat, default: impl FnOnce() -> Gates) -> Option<Gates> {
     match chat.scope {
@@ -305,11 +283,13 @@ impl Daemon {
     /// refused.
     pub fn chat_set_gates(&self, id: ChatId, changes: GateChanges) -> Result<ChatView> {
         let chat = self.chat(id)?;
-        let Some(gates) = self.chat_gates(&chat) else {
+        // Read before the state is locked: it takes Git.
+        let Some(default) = self.chat_gates(&chat) else {
             return Err(ChatError::NoGates.into());
         };
-        let gates = gates.with(changes);
-        lock(&self.state).set_chat_gates(id, gates)?;
+        let gates = lock(&self.state)
+            .change_chat_gates(id, changes, default)?
+            .ok_or(ChatError::Unknown { chat: id })?;
         crate::log!("chat {id}: gates changed");
         // The list carries each chat's gates.
         let _ = self.list_changed.send(());
@@ -387,15 +367,19 @@ impl Daemon {
     /// followed as it changes. A live session's pi takes it now (from its next turn); a session that doesn't run takes it
     /// when it resumes. Nothing is kept when pi refuses it.
     ///
-    /// `over` is the default the app showed when the user changed a part of it: a choice made over another than the
-    /// default is now is refused, since its other parts would be kept as the user's own.
+    /// `over` is the default the app showed when the user changed a part of it: refused when the chat follows another
+    /// default now, or none, since the choice's other parts would be kept as the user's own.
     pub async fn chat_choose(&self, id: ChatId, models: ChatModels, over: Option<ModelChoice>) -> Result<ChatView> {
         let chat = self.chat(id)?;
-        if let (ChatModels::Default, Some(over)) = (&chat.models, over)
-            && over != self.chat_models_view(&chat).default
-        {
-            let _ = self.list_changed.send(());
-            return Err(ChatError::DefaultChanged.into());
+        if let Some(over) = over {
+            let follows = match &chat.models {
+                ChatModels::Default => over == self.chat_models_view(&chat).default,
+                ChatModels::Own { .. } => false,
+            };
+            if !follows {
+                let _ = self.list_changed.send(());
+                return Err(ChatError::DefaultChanged.into());
+            }
         }
         match &models {
             ChatModels::Own { choice } => {

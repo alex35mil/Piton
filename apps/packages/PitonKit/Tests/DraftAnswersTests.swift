@@ -10,8 +10,10 @@ import Testing
 @MainActor
 private final class Host {
     let store: Store
-    let transport: FakeTransport
+    private let connector: FakeConnector
     private var pushed = 0
+    var connections: Int { connector.transports.count }
+    var transport: FakeTransport { connector.last! }
 
     /// Connected, with session 1's box holding `draft`, at the host's count `revision`.
     init(
@@ -34,7 +36,7 @@ private final class Host {
         store.start()
         try await until { store.entry(1)?.title == "first" }
         self.store = store
-        transport = try #require(connector.last)
+        self.connector = connector
     }
 
     /// The host's list comes, and the store shows it.
@@ -307,21 +309,25 @@ private final class Counter: @unchecked Sendable {
     #expect(host.store.drafts.isEmpty && host.store.entry(1)?.draft?.key == "new")
 }
 
-/// The host may have started again and count from the beginning: a new connection's list is the newest there is.
-@Test @MainActor func aNewConnectionStartsFromItsOwnList() throws {
-    var answers = DraftAnswers(connection: "one")
-    answers.list(at: 7)
-    let old = answers.take(DraftAnswer(.gone(draft: "a", session: nil), revision: 7))
-    #expect(!old, "the list has it")
-    let reply: Fields = ["draft": draft("mine"), "revision": 8]
-    let answer = try #require(try DraftAnswer(reply: reply.json))
-    let new = answers.take(answer)
-    #expect(new)
-    var sessions = [try list("s", nil, drafts: [], revision: 0).json["sessions"]!.array![0].decode(SessionEntry.self)]
-    var (drafts, chats): ([Draft], [ChatEntry]) = ([], [])
-    DraftAnswers(connection: "two").put(over: &sessions, drafts: &drafts, chats: &chats)
-    #expect(sessions[0].draft == nil)
-    answers.put(over: &sessions, drafts: &drafts, chats: &chats)
-    #expect(sessions[0].draft?.text == "mine")
+/// The host started again and counts from the beginning: the new connection's list is the newest there is, and what an
+/// earlier connection still says changes nothing.
+@Test @MainActor func aNewConnectionStartsFromItsOwnList() async throws {
+    let host = try await Host(draft("after the restart"), revision: 0, answer: keeping(from: 8))
+    let box = host.box().draft
+    box.edit("mine")
+    #expect(await box.commit() == .saved)
+    try await host.push(draft("older"), revision: 7)
+    #expect(host.store.entry(1)?.draft?.text == "mine")
+    let first = try #require(host.store.draftConnection)
+    await host.transport.reset()
+    // The same first list as before, at count 0.
+    try await until { host.connections == 2 && host.store.entry(1)?.title == "first" }
+    #expect(host.store.entry(1)?.draft?.text == "after the restart")
+    let late: Fields = ["draft": draft("mine"), "revision": 9]
+    let answer = try #require(try DraftAnswer(reply: late.json))
+    host.store.take(answer, over: first)
+    #expect(host.store.entry(1)?.draft?.text == "after the restart", "the earlier connection's")
+    host.store.take(answer, over: try #require(host.store.draftConnection))
+    #expect(host.store.entry(1)?.draft?.text == "mine")
     #expect(try DraftAnswer(reply: .object([:])) == nil)
 }

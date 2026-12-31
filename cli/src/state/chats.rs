@@ -187,6 +187,22 @@ impl State {
         Ok(())
     }
 
+    /// Puts the user's `changes` over the chat's gates as they're kept now, or over `default` while it has none of its own:
+    /// the gates from now on, or `None` without such a chat. Read and written in one call, so two changes at once both hold.
+    pub fn change_chat_gates(
+        &self,
+        chat: ChatId,
+        changes: crate::session::gates::GateChanges,
+        default: crate::session::gates::Gates,
+    ) -> Result<Option<crate::session::gates::Gates>, StateError> {
+        let Some(kept) = self.chat(chat)? else {
+            return Ok(None);
+        };
+        let gates = kept.gates.unwrap_or(default).with(changes);
+        self.set_chat_gates(chat, gates)?;
+        Ok(Some(gates))
+    }
+
     /// Records that chat `by`'s agent started chat `chat` (a parent's chat it started for the user), unless another
     /// chat did first: `chat`'s messages to its parent go to `by` when its item has no parent of its own.
     pub fn set_chat_started_by(&self, chat: ChatId, by: ChatId) -> Result<(), StateError> {

@@ -740,6 +740,14 @@ const lists = {
         writeFileSync(join(ctx.ws, "fnox.toml"), "[proxy]\n# repaired\n");
         await touch();
         await comes("faux/faux-2");
+        // One where fnox looks too, not there before: its profile's, in `.config`. The next list has it looked at again.
+        await sleep(1000);
+        const settled = commands();
+        mkdirSync(join(ctx.ws, ".config"));
+        writeFileSync(join(ctx.ws, ".config/fnox.agent.toml"), "");
+        await touch();
+        for (let i = 0; i < 100 && commands() === settled; i++) await sleep(50);
+        assert.ok(commands() > settled, "a new file of fnox's wasn't seen");
         // Its checkout is gone: no favorite any more, and one again once it's back.
         renameSync(join(ctx.ws, ".git"), join(ctx.ws, "git"));
         await touch();
@@ -791,12 +799,15 @@ const lists = {
         // The user changes the level; the reviewer comes along from the list that's behind.
         const pick = (from) => ({ chat, models: { kind: "own", choice: { ...from, thinking: "low" } }, over: from });
         const stale = await c.reqRaw("chat.choose", pick(over));
-        assert.match(stale.error, /the default models changed since they were shown/);
+        assert.match(stale.error, /the models changed since they were shown/);
         assert.deepEqual((await c.req("chat.open", { scope: shown().scope })).models.chosen, { kind: "default" });
         await c.wait(() => shown().models.default.reviewer.thinking === undefined);
         const chosen = await c.req("chat.choose", pick(shown().models.default));
         assert.equal(chosen.models.chosen.choice.thinking, "low");
         assert.equal(chosen.models.chosen.choice.reviewer.thinking, undefined);
+        // Another device still shows the default this one's choice replaced.
+        assert.ok(!(await c.reqRaw("chat.choose", pick(over))).ok);
+        assert.ok(!(await c.reqRaw("chat.choose", pick(chosen.models.default))).ok, "the chat follows none now");
         c.close();
     },
 };

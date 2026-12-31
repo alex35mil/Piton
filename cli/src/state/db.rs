@@ -326,7 +326,7 @@ impl State {
         read_trust(&self.conn, &self.path, key)
     }
 
-    /// How often what's recorded about trust was written since the database was opened: what the session list shows of the
+    /// How often what's recorded about trust was written since the database was opened, a write that failed left out: what the session list shows of the
     /// settings is worked out again after a change.
     pub fn trust_changes(&self) -> u64 {
         self.trust_changes.get()
@@ -338,7 +338,6 @@ impl State {
             path: self.path.clone(),
             reason: e.to_string(),
         })?;
-        self.trust_changes.set(self.trust_changes.get() + 1);
         self.conn
             .execute(
                 "INSERT INTO trust (source, decision, grants, decided_at) VALUES (?1, ?2, ?3, ?4) \
@@ -346,16 +345,18 @@ impl State {
                 params![key.source(), record.decision.name(), grants, record.decided_at],
             )
             .map_err(|source| sqlite(&self.path, source))?;
+        self.trust_changes.set(self.trust_changes.get() + 1);
         Ok(())
     }
 
     /// Forgets what's recorded for `key`: the next launch there looks, or asks, again. Whether there was something.
     pub fn reset_trust(&self, key: TrustKey<'_>) -> Result<bool, StateError> {
-        self.trust_changes.set(self.trust_changes.get() + 1);
-        self.conn
+        let removed = self
+            .conn
             .execute("DELETE FROM trust WHERE source = ?1", params![key.source()])
-            .map(|n| n > 0)
-            .map_err(|source| sqlite(&self.path, source))
+            .map_err(|source| sqlite(&self.path, source))?;
+        self.trust_changes.set(self.trust_changes.get() + 1);
+        Ok(removed > 0)
     }
 
     /// Records each of `records`, or forgets the key of one that's `None`: all of them, or none when one fails.
@@ -533,6 +534,25 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         // A new database has nothing to back up.
         assert!(!backup_path(&path, 0).exists());
+    }
+
+    /// A write that fails changes nothing, so nothing is worked out again for it.
+    #[test]
+    fn only_writes_of_trust_that_worked_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(&db(&dir)).unwrap();
+        let key = TrustKey::CameWithGit(Path::new("/Users/a/repo/.piton/config.local.toml"));
+        let record = crate::trust::sighting();
+        assert_eq!(state.trust_changes(), 0);
+        state.set_trust(key, &record).unwrap();
+        assert_eq!(state.trust_changes(), 1);
+        state.conn.execute_batch("PRAGMA query_only = 1").unwrap();
+        assert!(state.set_trust(key, &record).is_err());
+        assert!(state.reset_trust(key).is_err());
+        assert_eq!(state.trust_changes(), 1);
+        state.conn.execute_batch("PRAGMA query_only = 0").unwrap();
+        state.reset_trust(key).unwrap();
+        assert_eq!(state.trust_changes(), 2);
     }
 
     #[test]

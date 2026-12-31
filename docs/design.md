@@ -1012,7 +1012,7 @@ The `view` protocol's requests:
   configured defaults with `ship` waiting). The Assistant's and a project's chat drive no work of their own, so they have none: no `gates` in
   their entry, `chat.set_gates` refused (`no_gates`), and their session follows the configured defaults.
 - `chat.choose {chat, models, over?}` → the chat's view. `over` is the default the app showed when the user changed a part of
-  it: refused (`default_changed`) when the default is another now, so no other part is kept as the user's own unseen. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
+  it: refused (`default_changed`) when the default is another now, or the chat has its own models, so no other part is kept as the user's own unseen. `models` (`chat::models::ChatModels`, `Chat.models`, saved apart from
   its chain) is `{kind: "own", choice}`, a whole choice as `session.choose`'s, kept until the user changes it, or
   `{kind: "default"}`: the chat follows `[sessions.defaults] models` of its scope's configuration (the global file for
   the Assistant), which every chat does until the user chooses. A chat's entry and `chat.open` carry `models: {chosen,

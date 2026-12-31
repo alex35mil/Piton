@@ -93,6 +93,19 @@ impl Fnox<'_> {
             .map_err(FnoxError::Spawn)
     }
 
+    /// The profile it runs with, whose own files it loads too: the one its command names, else its environment's.
+    fn profile(&self) -> Option<&str> {
+        let args = &self.program.args;
+        let after = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|at| args.get(at + 1));
+        let joined = || args.iter().find_map(|arg| arg.strip_prefix("--profile="));
+        after("-P")
+            .or_else(|| after("--profile"))
+            .map(String::as_str)
+            .or_else(joined)
+            .or_else(|| self.env.get("FNOX_PROFILE").map(String::as_str))
+            .filter(|profile| !profile.is_empty())
+    }
+
     /// The files fnox loads in `folder`, imports included, nearest first.
     pub(super) fn files(&self, folder: &Path) -> Result<Vec<PathBuf>, FnoxError> {
         let out = self.run(folder, &["config-files"])?;
@@ -243,13 +256,17 @@ const NAMES: [&str; 4] = ["fnox.toml", ".fnox.toml", "fnox.local.toml", ".fnox.l
 /// Every file whose change can change what fnox loads for `place`: the ones it loads now, and the ones it looks for from
 /// there up, there or not. Without the files it loads when it can't say them.
 pub fn watched(fnox: Fnox<'_>, place: Place<'_>) -> Vec<PathBuf> {
-    let looked_for = place
-        .workspace
-        .ancestors()
-        .take_while(|folder| *folder != place.home)
-        .flat_map(|folder| NAMES.map(|name| folder.join(name)));
+    let mut names = NAMES.map(str::to_string).to_vec();
+    if let Some(profile) = fnox.profile() {
+        names.extend([format!("fnox.{profile}.toml"), format!(".fnox.{profile}.toml")]);
+    }
     let mut files = fnox.files(place.workspace).unwrap_or_default();
-    files.extend(looked_for);
+    for folder in place.workspace.ancestors().take_while(|folder| *folder != place.home) {
+        for name in &names {
+            files.push(folder.join(name));
+            files.push(folder.join(".config").join(name));
+        }
+    }
     files
 }
 
