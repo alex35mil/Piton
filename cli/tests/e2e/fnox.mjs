@@ -493,6 +493,42 @@ Object.assign(tests, {
         c.close();
     },
 
+    async "a launch token is its launch's alone, and another process's try doesn't spend it"(ctx) {
+        fnoxIs(ctx, "daemon", "stuck", "hands-token");
+        const c = viewClient(ctx, "mac");
+        const { session } = await c.req("session.create", { target: newSession(ctx.ws, "source", "host"), text: "env", title: "x" });
+        const file = join(ctx.dir, "fake-fnox-launch-token");
+        for (let i = 0; i < 200 && !existsSync(file); i++) await sleep(50);
+        const answer = await agentLine(join(ctx.dir, "state/agent.sock"), readFileSync(file, "utf8"), { type: "launched" });
+        assert.deepEqual([answer.type, answer.why, answer.reason], ["refused", "token", "wrong_process"]);
+        fnoxIsNot(ctx, "stuck");
+        await entryWhen(c, session.key, (s) => s.state === "live", START);
+        assert.deepEqual(readings(ctx), ["daemon"], "the same launch went on");
+        await c.req("session.watch", { session: session.key });
+        const env = await piEnv(c, session.key);
+        const write = await agentLine(env.relay, env.token, { type: "write", path: join(ctx.ws, "x"), content: "" });
+        assert.equal(write.type, "write", `pi's process is recorded: ${JSON.stringify(write)}`);
+        c.close();
+    },
+
+    async "a launch helper whose report the daemon refuses doesn't start its command"(ctx) {
+        const helper = (extra) => new Promise((resolve) => {
+            const handoff = JSON.stringify({ env: { PATH: "/usr/bin:/bin" }, base: {} });
+            const env = { ...ctx.env, PITON_LAUNCH_ENV: handoff, PITON_AGENT_SOCKET: join(ctx.dir, "state/agent.sock"), ...extra };
+            const child = spawn(piton, ["launch-exec", "--", "echo", "started"], { env, stdio: ["ignore", "pipe", "pipe"] });
+            let out = "", err = "";
+            child.stdout.on("data", (d) => (out += d));
+            child.stderr.on("data", (d) => (err += d));
+            child.on("close", (code) => resolve({ code, out, err }));
+        });
+        const refused = await helper({ PITON_LAUNCH_TOKEN: "no-launch-s" });
+        assert.notEqual(refused.code, 0);
+        assert.equal(refused.out, "");
+        assert.match(refused.err, /can't report pi's start to the daemon: .*refused/);
+        const unasked = await helper({});
+        assert.deepEqual([unasked.code, unasked.out], [0, "started\n"], "without a launch token there's nothing to report");
+    },
+
     async "fnox's daemon outlives the launch that started it, stalled or not, and Piton"(ctx) {
         fnoxIs(ctx, "daemon", "starts-daemon", "stuck");
         const c = viewClient(ctx, "mac");
@@ -536,6 +572,22 @@ const titled = {
         assert.equal(entry.state, "live", JSON.stringify(entry));
         assert.equal(readings(ctx)[0], "daemon");
         assert.ok(readings(ctx).length > 1 && readings(ctx).slice(1).every((reading) => reading === "direct"), "only the first waited");
+        c.close();
+    },
+
+    async "a title whose launch the daemon didn't record fails, and its launch token is forgotten"(ctx) {
+        fnoxIs(ctx, "daemon", "hands-token", "loses-token");
+        const c = viewClient(ctx, "mac");
+        const { session } = await c.req("session.create", { target: newSession(ctx.ws, "source", "host"), text: "hello" });
+        const failed = await entryWhen(c, session.key, (s) => s.state === "failed", DAEMON_WAIT + DIRECT_WAIT + START);
+        assert.equal(failed.step, "title", JSON.stringify(failed));
+        assert.deepEqual(readings(ctx), ["daemon"], "it failed at once");
+        const token = readFileSync(join(ctx.dir, "fake-fnox-launch-token"), "utf8");
+        const answer = await agentLine(join(ctx.dir, "state/agent.sock"), token, { type: "launched" });
+        assert.deepEqual([answer.type, answer.reason], ["refused", "unknown_token"]);
+        fnoxIsNot(ctx, "loses-token");
+        await c.req("session.retry", { session: session.key });
+        await entryWhen(c, session.key, (s) => s.state === "live", START);
         c.close();
     },
 

@@ -191,6 +191,9 @@ impl Launch {
                 program: process.program.clone(),
                 source,
             })?;
+        if let (Some(token), Some(pid)) = (&token, child.id()) {
+            token.started(pid as i32);
+        }
         // Everything it started goes with the run, however it ends: on its timeout, or when the caller stops waiting (fnox
         // and pi under it, which `kill_on_drop` alone wouldn't reach).
         let leader = match &self.proxy {

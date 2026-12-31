@@ -16,6 +16,8 @@
 # - `fake-fnox-silent`: the secret store never answers while the file is there: `proxy run --no-daemon` hangs too.
 # - `fake-fnox-starts-daemon`: `proxy run` without `--no-daemon` starts a daemon process, as fnox does when none runs:
 #   its child, in a session of its own. Its pid goes to `fake-fnox-daemon-pid`; it ends when the file is gone.
+# - `fake-fnox-hands-token`: `proxy run` puts its launch token in `fake-fnox-launch-token`, before it reads anything.
+# - `fake-fnox-loses-token`: `proxy run` starts the command with a launch token the daemon never made.
 # `proxy rules` lists one secret rule, GITHUB_TOKEN for api.github.com.
 # `proxy run` sets FAKE_FNOX=1 and a placeholder in GITHUB_TOKEN, records its arguments in `fake-fnox-args`, and
 # whether it saw PITON_WORKSPACE_MARKER in `fake-fnox-env`; each start appends a line to `fake-fnox-starts`: how it reads
@@ -84,6 +86,11 @@ case "$1 $2" in
     printf '%s\n' "FNOX_SEES_MARKER=${PITON_WORKSPACE_MARKER-unset}" > fake-fnox-env
     echo "$reading" >> fake-fnox-starts
     echo "$$" >> fake-fnox-pids
+    if [ -e "$FAKE_FNOX_DIR/fake-fnox-hands-token" ]; then
+        printf '%s' "$PITON_LAUNCH_TOKEN" > "$FAKE_FNOX_DIR/fake-fnox-launch-token.part"
+        mv "$FAKE_FNOX_DIR/fake-fnox-launch-token.part" "$FAKE_FNOX_DIR/fake-fnox-launch-token"
+    fi
+    [ -e "$FAKE_FNOX_DIR/fake-fnox-loses-token" ] && export PITON_LAUNCH_TOKEN=lost
     [ "$1" = --no-sandbox ] && shift
     [ "$1" = -- ] && shift
     if [ "$reading" = daemon ]; then
