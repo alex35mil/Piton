@@ -506,18 +506,18 @@ export function stopProcess(session: SessionChannel, pid: number, signal?: Abort
     )
 }
 
-/** A step of an app run (`cli/src/app_runs/state.rs`). */
-export type AppRunStep = "prepare" | "seed" | "start" | "reload" | "reset"
+/** A step of a project app (`cli/src/project_apps/state.rs`). */
+export type ProjectAppStep = "prepare" | "seed" | "start" | "reload" | "reset"
 
-/** Where an app run is. */
-export type AppRunState =
+/** Where a project app is. */
+export type ProjectAppState =
     | { kind: "preparing" | "seeding" | "starting" | "ready" | "reloading" | "resetting" | "stopping" | "stopped" }
-    | { kind: "failed"; step: AppRunStep; reason: string }
+    | { kind: "failed"; step: ProjectAppStep; reason: string }
 
-/** One of the session's app runs. */
-export interface AppRun {
+/** One of the session's project apps. */
+export interface ProjectApp {
     name: string
-    state: AppRunState
+    state: ProjectAppState
     host: boolean
     address?: string
     /** What last became of changed code, for an app Piton keeps up to date. */
@@ -540,8 +540,8 @@ export type AppLaunch =
     /** A Mac app Piton builds and keeps up to date. */
     | { kind: "xcode"; project: string; scheme: string; configuration: string }
 
-/** A run the project describes in `[app_runs.<name>]`. */
-export interface AppRunDescription {
+/** A run the project describes in `[apps.<name>]`. */
+export interface ProjectAppDescription {
     name: string
     prepare: string | null
     seed: string | null
@@ -552,49 +552,53 @@ export interface AppRunDescription {
     once_per: "checkout" | "mac"
 }
 
-/** What the agent asks of its session's app runs (`cli/src/agent/app_runs.rs`). */
-export type AppRunOp =
+/** What the agent asks of its session's project apps (`cli/src/agent/project_apps.rs`). */
+export type ProjectAppOp =
     | { kind: "list" }
     | { kind: "start"; name: string; seed?: string; on_host?: boolean; replace?: boolean }
     | { kind: "logs"; name: string; lines?: number }
     | { kind: "reload" | "reset" | "stop"; name: string }
 
-export type AppRunOutcome =
-    | { kind: "list"; described: AppRunDescription[]; runs: AppRun[] }
+export type ProjectAppOutcome =
+    | { kind: "list"; described: ProjectAppDescription[]; runs: ProjectApp[] }
     /**
      * The run after what was asked. `output`: the last lines of one that's over. `reloaded`: what became of the changed
      * code, when Piton reloaded it.
      */
-    | { kind: "run"; run: AppRun; output?: string; reloaded?: AppUpdate }
+    | { kind: "run"; run: ProjectApp; output?: string; reloaded?: AppUpdate }
     | { kind: "logs"; text: string }
     | { kind: "refused"; message: string }
     /** The user denied it, or nobody answered. */
     | { kind: "notDone"; reason: string }
 
 /**
- * Asks the daemon something about this session's app runs. A start, a reset, and a reload answer once the app is ready or
+ * Asks the daemon something about this session's project apps. A start, a reset, and a reload answer once the app is ready or
  * the run ended; aborting stops the wait, never a run that began.
  */
-export function appRun(session: SessionChannel, op: AppRunOp, signal?: AbortSignal): Promise<AppRunOutcome> {
+export function projectApp(
+    session: SessionChannel,
+    op: ProjectAppOp,
+    signal?: AbortSignal,
+): Promise<ProjectAppOutcome> {
     return send<
-        | { type: "app_runs"; described: AppRunDescription[]; runs: AppRun[] }
-        | { type: "app_run"; run: AppRun; output?: string; reloaded?: AppUpdate }
-        | { type: "app_run_logs"; text: string }
-        | { type: "app_run_refused"; message: string }
+        | { type: "project_apps"; described: ProjectAppDescription[]; runs: ProjectApp[] }
+        | { type: "project_app"; run: ProjectApp; output?: string; reloaded?: AppUpdate }
+        | { type: "project_app_logs"; text: string }
+        | { type: "project_app_refused"; message: string }
         | { type: "not_done"; reason: string },
-        AppRunOutcome
+        ProjectAppOutcome
     >(
         session,
-        { type: "app_run", op },
+        { type: "project_app", op },
         (line) => {
             switch (line.type) {
-                case "app_runs":
+                case "project_apps":
                     return { done: { kind: "list", described: line.described, runs: line.runs } }
-                case "app_run":
+                case "project_app":
                     return { done: { kind: "run", run: line.run, output: line.output, reloaded: line.reloaded } }
-                case "app_run_logs":
+                case "project_app_logs":
                     return { done: { kind: "logs", text: line.text } }
-                case "app_run_refused":
+                case "project_app_refused":
                     return { done: { kind: "refused", message: line.message } }
                 case "not_done":
                     return { done: { kind: "notDone", reason: line.reason } }

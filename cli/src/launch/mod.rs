@@ -4,6 +4,7 @@ pub mod claude_sockets;
 pub mod env;
 pub mod fnox;
 pub mod fnox_daemon;
+pub mod fnox_files;
 pub mod git;
 pub mod handoff;
 pub mod oneoff;
@@ -142,7 +143,9 @@ pub enum Prepared {
         env: Env,
         /// Where each variable of `env` was set.
         origins: env::Origins,
-        proxy: Option<fnox::Proxy>,
+        proxy: Option<Box<fnox::Proxy>>,
+        /// What fnox uses here: writes to it are asked about.
+        fnox_files: Vec<PathBuf>,
     },
     Sandbox(Box<Sandboxed>),
 }
@@ -171,6 +174,8 @@ pub struct Sandboxed {
     pub origins: env::Origins,
     pub resolution: sandbox::Resolution,
     pub proxy: Option<fnox::Proxy>,
+    /// What fnox uses here, closed by the policy: writes to it are asked about.
+    pub fnox_files: Vec<PathBuf>,
     /// What commands the user approves run with: `all` and each `[[sandbox.commands]]` entry's policy.
     pub commands: sandbox::grant::CommandPolicies,
     /// What the session starts with a warning about.
@@ -301,8 +306,13 @@ pub async fn prepare(
     Ok(match runtime {
         SessionRuntime::Host => {
             let (mut env, origins) = host_env(tools, base, workspace).await?;
-            let proxy = proxy_for(tools, base, workspace, &mut env).await?;
-            Prepared::Host { env, origins, proxy }
+            let fnox::Found { proxy, closed } = proxy_for(config, tools, resolved, base, workspace, &mut env).await?;
+            Prepared::Host {
+                env,
+                origins,
+                proxy: proxy.map(Box::new),
+                fnox_files: closed,
+            }
         }
         SessionRuntime::Sandbox => Prepared::Sandbox(Box::new(
             prepare_sandbox(config, tools, resolved, base, workspace, ClaudeSockets::Session).await?,
@@ -310,19 +320,56 @@ pub async fn prepare(
     })
 }
 
+/// `trust` with the question about the fnox files `workspace` loads from a repository, when fnox is used. Where fnox is
+/// turned on but not installed there's none: every launch is refused.
+pub fn with_fnox_question(
+    trust: crate::trust::WorkspaceTrust,
+    integrations: &crate::integrations::Integrations,
+    base: &Env,
+    workspace: &Workspace,
+    paths: &crate::config::Paths,
+    recorded: &dyn Fn(
+        crate::state::TrustKey<'_>,
+    ) -> Result<Option<crate::state::TrustRecord>, crate::state::StateError>,
+) -> Result<crate::trust::WorkspaceTrust, LaunchError> {
+    use crate::integrations::IntegrationState;
+    let program = match &integrations.fnox {
+        IntegrationState::Used(program) => program,
+        IntegrationState::Off(_) | IntegrationState::Unavailable(_) => return Ok(trust),
+    };
+    let place = fnox_files::Place {
+        workspace: &workspace.path,
+        checkout: &workspace.checkout,
+        home: &paths.home,
+    };
+    match fnox_files::question(fnox_files::Fnox { program, env: base }, place)? {
+        Some(question) => trust
+            .with_fnox(workspace, question, recorded)
+            .map_err(LaunchError::State),
+        None => Ok(trust),
+    }
+}
+
 /// The credential proxy for a launch in `workspace`, when fnox is used and a `[proxy]` applies there; pi's `FNOX_*`
 /// variables then come from the daemon's base environment only.
 async fn proxy_for(
+    config: &DaemonConfig,
     integrations: &crate::integrations::Integrations,
+    resolved: &LaunchConfig,
     base: &Env,
     workspace: &Path,
     env: &mut Env,
-) -> Result<Option<fnox::Proxy>, LaunchError> {
+) -> Result<fnox::Found, LaunchError> {
     let Some(program) = integrations.fnox.optional()? else {
-        return Ok(None);
+        return Ok(fnox::Found::default());
     };
     fnox::strip_workspace_variables(env, base);
-    Ok(fnox::prepare(program, &integrations.fnox_daemon, base, workspace).await?)
+    let place = fnox_files::Place {
+        workspace,
+        checkout: &resolved.checkout,
+        home: &config.paths.home,
+    };
+    Ok(fnox::prepare(program, &integrations.fnox_daemon, base, place, &resolved.fnox).await?)
 }
 
 /// pi's environment for a host launch in `workspace`: the base environment and the environment tools' for that folder,
@@ -356,11 +403,21 @@ pub async fn prepare_sandbox(
         ClaudeSockets::None => None,
     };
     // fnox's checks run with the base environment only, so the proxy is known before any policy.
-    let proxy = match all_tools.fnox.optional()? {
-        Some(program) => fnox::prepare(program, &all_tools.fnox_daemon, base, workspace).await?,
-        None => None,
+    let fnox::Found { proxy, closed } = match all_tools.fnox.optional()? {
+        Some(program) => {
+            let place = fnox_files::Place {
+                workspace,
+                checkout: &resolved.checkout,
+                home: &config.paths.home,
+            };
+            fnox::prepare(program, &all_tools.fnox_daemon, base, place, &resolved.fnox).await?
+        }
+        None => fnox::Found::default(),
     };
-    let fnox = FnoxClosed::of(proxy.as_ref());
+    let fnox = FnoxClosed {
+        files: closed,
+        daemon: proxy.as_ref().map(fnox::Proxy::daemon_socket),
+    };
     let own = own_sockets.as_deref();
     let sandbox_policy = |resolved: &LaunchConfig, env: &env::SandboxEnv| {
         sandbox_policy(config, resolved, base, env, workspace, &fnox, own)
@@ -430,6 +487,7 @@ pub async fn prepare_sandbox(
         origins,
         resolution,
         proxy,
+        fnox_files: fnox.files,
         commands,
         warnings,
         sockets,
@@ -541,10 +599,12 @@ pub struct Process {
     pub program: String,
     pub args: Vec<String>,
     pub env: Env,
+    /// The folder it starts in: the program's own, or fnox's.
+    pub folder: PathBuf,
 }
 
 /// `argv` (a program and its arguments, found through `env`'s `PATH`) started in a launch in `runtime` with the
-/// environment `env`: a sandboxed one through `helper sandbox-exec` (this binary), which applies the policy in
+/// environment `env` in the folder `cwd`: a sandboxed one through `helper sandbox-exec` (this binary), which applies the policy in
 /// [`sandbox::POLICY_ENV`] and runs the program; behind fnox's proxy when the launch has one (`behind`, with how it reads
 /// its secrets), with the environment travelling past fnox in the handoff (`launch-exec` for a host launch). `extra` is the helper's own variables (the
 /// policy, the launch token): they never reach the program.
@@ -552,6 +612,7 @@ pub fn process(
     runtime: SessionRuntime,
     argv: Vec<String>,
     env: &Env,
+    cwd: &Path,
     behind: Option<(&fnox::Proxy, fnox_daemon::Reading)>,
     extra: Env,
     helper: &Path,
@@ -577,11 +638,11 @@ pub fn process(
         // which this binary unpacks.
         (Some((proxy, reading)), SessionRuntime::Sandbox) => (
             proxy.wrap(through("sandbox-exec", argv), reading),
-            proxy.environment(env, &extra).map_err(encoding)?,
+            proxy.environment(env, &extra, cwd).map_err(encoding)?,
         ),
         (Some((proxy, reading)), SessionRuntime::Host) => (
             proxy.wrap(through("launch-exec", argv), reading),
-            proxy.environment(env, &extra).map_err(encoding)?,
+            proxy.environment(env, &extra, cwd).map_err(encoding)?,
         ),
     };
     let (program, args) = argv.split_first().expect("a command line is never empty");
@@ -590,6 +651,7 @@ pub fn process(
         program: resolve_program(program, env),
         args: args.to_vec(),
         env: launched_env,
+        folder: behind.map_or(cwd, |(proxy, _)| &proxy.folder).to_path_buf(),
     })
 }
 
@@ -605,24 +667,12 @@ pub fn helper() -> Result<PathBuf, LaunchError> {
         .map_err(LaunchError::Helper)
 }
 
-/// What a launch behind fnox's proxy closes for fnox: the files it loads, and where its daemon listens. Empty without
-/// the proxy.
-#[derive(Debug, Clone, Default)]
+/// What a launch closes for fnox: the files fnox uses, its own or another session's, and where its daemon listens when
+/// the launch is behind its proxy.
+#[derive(Debug, Clone)]
 struct FnoxClosed {
     files: Vec<PathBuf>,
     daemon: Option<fnox::DaemonSocket>,
-}
-
-impl FnoxClosed {
-    fn of(proxy: Option<&fnox::Proxy>) -> Self {
-        match proxy {
-            Some(proxy) => FnoxClosed {
-                files: proxy.files.clone(),
-                daemon: Some(proxy.daemon_socket()),
-            },
-            None => FnoxClosed::default(),
-        }
-    }
 }
 
 /// The sandbox policy of a launch in `workspace`, with pi's environment `env`, and the grants it doesn't follow
@@ -728,6 +778,7 @@ mod tests {
             SessionRuntime::Sandbox,
             argv,
             &env,
+            Path::new("/w"),
             None,
             Env::new(),
             Path::new("/app/piton"),
@@ -926,7 +977,7 @@ mod tests {
                 program: "fnox".into(),
                 args: vec![],
             },
-            files: vec![],
+            folder: PathBuf::new(),
             env: Env::new(),
             rules: variables
                 .into_iter()
@@ -1038,6 +1089,7 @@ mod tests {
             SessionRuntime::Host,
             argv,
             &env,
+            Path::new("/w"),
             None,
             Env::new(),
             Path::new("/app/piton"),

@@ -1457,7 +1457,7 @@ mod tests {
                     effect: Effect::Deny,
                     access: vec![Access::Write],
                     target: Target::GitControl {
-                        control: GitControl::of(&[Path::new("/w")]),
+                        control: GitControl::of(&[Path::new("/w")]).unwrap(),
                     },
                     source: piton(PitonArea::GitControl),
                 },
@@ -1680,6 +1680,7 @@ mod tests {
             levels: Vec::new(),
             mcp_hosts: Default::default(),
             untrusted: Vec::new(),
+            fnox: crate::config::Approval::Own,
         }
     }
 
@@ -2078,7 +2079,7 @@ mod tests {
             effect: Effect::Deny,
             access: vec![Access::Write],
             target: Target::GitControl {
-                control: GitControl::of(&[Path::new("/src")]),
+                control: GitControl::of(&[Path::new("/src")]).unwrap(),
             },
             source: piton(PitonArea::GitControl),
         };

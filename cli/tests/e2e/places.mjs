@@ -111,12 +111,13 @@ await runCases({
         const asked = await status(worker.path);
         assert.deepEqual([asked.source, asked.trust.state], [path, "needed"]);
         const c = viewClient(socket(ctx));
-        const answer = { workspace: worker.path, source: path, decision: "trusted", grants: asked.trust.grants };
+        const answer = { workspace: worker.path, about: "repository", source: path, decision: "trusted", grants: asked.trust.grants };
         const config = join(path, ".git/config");
         const text = readFileSync(config, "utf8");
         writeFileSync(config, "[broken\n");
         const unread = await c.reqRaw("trust.decide", answer);
         assert.equal(unread.ok, false, JSON.stringify(unread));
+        assert.match(unread.error, /git/i, "refused for what it can't read");
         writeFileSync(config, text);
         assert.equal((await status(worker.path)).trust.state, "needed", "nothing was recorded");
         swap();

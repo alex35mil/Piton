@@ -88,9 +88,9 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
     #expect(StatusLabels.builtIn.word(left.state) == "Files not removed")
 }
 
-/// A watched session's app runs are in its menu, and so in ⌘K: what can be done to each now, before the worker's.
+/// A watched session's project apps are in its menu, and so in ⌘K: what can be done to each now, before the worker's.
 @MainActor
-@Test func anAppRunIsActedOnFromTheMenu() throws {
+@Test func aProjectAppIsActedOnFromTheMenu() throws {
     let actions = handler()
     let session = try liveSession(.idle)
     actions.store.sessions = [session]
@@ -101,14 +101,14 @@ private func ids(_ scope: ChatScope, _ session: SessionEntry?) -> [String] {
         ])
     }
     actions.store.contexts[session.key] = try JSON.object([
-        "app_runs": .array([run("web", "ready"), run("api", "seeding"), run("old", "stopped")]),
+        "project_apps": .array([run("web", "ready"), run("api", "seeding"), run("old", "stopped")]),
         "environment": .object([
             "runtime": .object(["kind": .string("host")]), "clients": .array([]),
             "fnox": .object(["state": .string("off")]), "mcp": .array([]),
         ]),
     ]).decode(SessionContext.self)
     let entries = SessionMenu.entries(for: .session(session.key), actions: actions)
-    let runs = entries.filter { $0.id.hasPrefix("app-run-") }
+    let runs = entries.filter { $0.id.hasPrefix("project-app-") }
     #expect(runs.map(\.title) == ["Reset web to Seed", "Stop web", "Stop api"], "this app is on another device")
     #expect(entries.suffix(2).map(\.id) == ["new-session", "delete-worker"])
 }

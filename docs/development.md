@@ -57,7 +57,7 @@ load when they read the area's files.
 | `mise run dev [--seed <seed>] [--onboarding]` | This checkout's daemon and Piton Dev beside the installed Piton ([below](#testing-a-branch-beside-your-piton); host only) |
 | `mise run relay:dev`, `relay:local` | A notification relay on this Mac: Piton Dev's, or an installed Piton's, each with its own key from fnox (host only; `relay/README.md`) |
 | `mise run relay:install`, `relay:status`, `relay:uninstall` | The local relay as a launchd agent, running from login on (host only; ends no session) |
-| `mise run dev:daemon [--seed <seed>]` | Only this checkout's daemon as the dev instance, for an app run that builds the app itself (host only) |
+| `mise run dev:daemon [--seed <seed>]` | Only this checkout's daemon as the dev instance, for a project app that builds the app itself (host only) |
 | `mise run dev:stop` | Quit Piton Dev and stop its daemon (host only) |
 | `mise run dev:iphone` / `dev:ipad` | Install Piton Dev on the phone or the iPad, beside Piton (host only) |
 | `mise run apps:generate` | Generate `apps/Piton.xcodeproj` from `apps/project.yml` |
@@ -245,11 +245,11 @@ live = "ask"                                # instead of `turns`: running, with 
 - At most 1,000 sessions, 24 of them live, and 20,000 turns, repeats counted.
 - `cli/target/debug/piton dev check <seed>` checks a seed without starting anything, in a sandbox too.
 
-**For agents.** The dev instance is this project's app run `dev` (`[app_runs.dev]` in `.piton/config.toml`,
-[App runs](daemon.md#app-runs)). Asked to run the dev app, do all of it: write the seed for the change, check it in the
-sandbox, then call `start_app_run` with `dev` and the seed's path. Piton asks the user, says who holds the instance when
+**For agents.** The dev instance is this project's app `dev` (`[apps.dev]` in `.piton/config.toml`,
+[Your project's apps](daemon.md#your-projects-apps)). Asked to run the dev app, do all of it: write the seed for the change, check it in the
+sandbox, then call `start_app` with `dev` and the seed's path. Piton asks the user, says who holds the instance when
 another session does, and returns once Piton Dev is open or the build failed. Say what to look at in the app, and call
-`stop_app_run` when the user is done; it ends with the session anyway. Never run `mise run dev` with bash: the daemon
+`stop_app` when the user is done; it ends with the session anyway. Never run `mise run dev` with bash: the daemon
 wouldn't know about it. A session without these tools (an installed Piton older than this) asks for one host run of
 `mise run dev --seed <path>` instead.
 
@@ -309,7 +309,7 @@ writes to a pasteboard of its own, links are only printed, and it keeps no prefe
 
 ### In an iOS Simulator
 
-An agent looks at iOS itself with the app tools (`pi/extensions/app-control/`): `open_ios_app` opens an app in a Simulator of the
+An agent looks at iOS itself with the screen tools (`pi/extensions/app-control/`): `open_ios_app` opens an app in a Simulator of the
 session's own, in the sandbox too, and the others see it, press, type, scroll, drag, and read its output. Use them only for
 what a render on the Mac can't show, since a render is faster and draws light and dark at once. Never write `simctl` scripts or a
 throwaway app for it.
@@ -317,7 +317,7 @@ throwaway app for it.
 1. `mise run apps:screens` builds Piton Screens and prints its path.
 2. `open_ios_app` with that path and the screen's name as its argument (`["session/idle"]`). Without a name the app lists its
    screens: those with a phone's layout. `device` picks an iPad.
-3. A screen's own steps are written for the Mac's driver: the app prints them (`read_app_output`), and you do them.
+3. A screen's own steps are written for the Mac's driver: the app prints them (`read_screen_output`), and you do them.
 
 Piton's own iOS app is in `apps/.build/xcode/Build/Products/Debug-iphonesimulator/Piton.app` after `mise run apps:build`. It opens
 on its Connection page, with no daemon to reach.

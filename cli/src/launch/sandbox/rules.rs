@@ -54,6 +54,26 @@ pub enum Target {
 }
 
 impl Target {
+    /// Whether the target decides about what's in a folder it covers. One for exactly the folder doesn't.
+    fn reaches_inside(&self) -> bool {
+        match self {
+            Target::Literal { .. } => false,
+            Target::Subpath { .. }
+            | Target::Prefix { .. }
+            | Target::Protected { .. }
+            | Target::GitControl { .. }
+            | Target::FnoxDaemonSocket => true,
+        }
+    }
+
+    /// The one path the target names, when it does.
+    pub(super) fn path(&self) -> Option<&Path> {
+        match self {
+            Target::Subpath { path } | Target::Literal { path } | Target::Prefix { path } => Some(path),
+            Target::Protected { .. } | Target::GitControl { .. } | Target::FnoxDaemonSocket => None,
+        }
+    }
+
     /// Whether the rule applies to `path`, compared without case as Seatbelt compares on APFS (case-insensitive by
     /// default): a lowercase rule covers `~/.SSH/x` and `TRUST.JSON.LOCK` too, existing or not.
     pub(super) fn covers(&self, path: &Path) -> bool {
@@ -68,8 +88,7 @@ impl Target {
                 source: source.clone(),
                 checkout: checkout.clone(),
             }
-            .protected_root(path)
-            .is_some(),
+            .closes(path),
             Target::GitControl { control } => control.covers(path),
             Target::FnoxDaemonSocket => is_fnox_daemon_socket(path),
         }
@@ -438,6 +457,36 @@ pub struct Decision {
 }
 
 impl Policy {
+    /// Whether the folder `path` is open to `access` apart from rules for exactly that path, which keep a folder in place
+    /// and decide nothing about what's in it.
+    pub fn opens_folder(&self, path: &Path, access: Access) -> bool {
+        self.rules
+            .iter()
+            .rfind(|rule| rule.target.reaches_inside() && rule.access.contains(&access) && rule.target.covers(path))
+            .is_some_and(|rule| match rule.effect {
+                Effect::Allow => true,
+                Effect::Deny => false,
+            })
+    }
+
+    /// Whether anything in the folder `path` is open to `access`: the folder as a whole, or something in it that a rule of
+    /// its own opens.
+    pub fn opens_within(&self, path: &Path, access: Access) -> bool {
+        let folder = Target::Subpath { path: path.into() };
+        self.opens_folder(path, access)
+            || self.rules.iter().any(|rule| {
+                let allows = match rule.effect {
+                    Effect::Allow => rule.access.contains(&access),
+                    Effect::Deny => false,
+                };
+                allows
+                    && rule.target.path().is_some_and(|inside| {
+                        folder.covers(inside)
+                            && (self.decide(inside, access).allowed || self.opens_folder(inside, access))
+                    })
+            })
+    }
+
     /// The decision for `access` to `path` (canonical, absolute), as Seatbelt makes it.
     pub fn decide(&self, path: &Path, access: Access) -> Decision {
         let mut decision = match access {

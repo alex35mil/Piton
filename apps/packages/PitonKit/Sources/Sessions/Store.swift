@@ -1526,9 +1526,9 @@ public final class Store {
         try await require().mcpServer(session, server, action)
     }
 
-    /// Opens, resets, or stops one of a session's app runs. Throws when the daemon refused or couldn't.
-    public func appRun(_ session: SessionKey, _ name: String, _ action: AppRunAction) async throws {
-        try await require().appRun(session, name, action)
+    /// Opens, resets, or stops one of a session's project apps. Throws when the daemon refused or couldn't.
+    public func projectApp(_ session: SessionKey, _ name: String, _ action: ProjectAppAction) async throws {
+        try await require().projectApp(session, name, action)
     }
 
     /// Lists a chat in History again; throws when it failed.

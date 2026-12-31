@@ -47,6 +47,11 @@ impl GrantEntry {
         Self(format!(".piton/{name} comes with the repository"))
     }
 
+    /// What a repository's fnox file says or does, as `launch/fnox_files.rs` words it.
+    pub fn fnox(line: String) -> Self {
+        Self(line)
+    }
+
     #[cfg(test)]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -174,6 +179,16 @@ impl Owner {
     }
 }
 
+/// Which fnox files a launch follows beside the user's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Approval {
+    /// None: nobody was asked, or the user didn't say yes.
+    Own,
+    /// A repository's, while they hold these contents (`launch/fnox_files.rs`).
+    Approved { contents: String },
+}
+
 /// What a resolution keeps of a workspace's settings: the user's trust in the repository, and the files and folders that
 /// aren't known to be the user's own. Made by `crate::trust`; a session keeps its launch's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +196,8 @@ pub struct KeptGrants {
     /// Of the repository's committed file.
     pub repository: GrantFilter,
     others: Others,
+    /// The repository's fnox files.
+    pub fnox: Approval,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +215,7 @@ impl KeptGrants {
         Self {
             repository: GrantFilter::None,
             others: Others::Unchecked,
+            fnox: Approval::Own,
         }
     }
 
@@ -205,6 +223,7 @@ impl KeptGrants {
         Self {
             repository,
             others: Others::Checked(others),
+            fnox: Approval::Own,
         }
     }
 

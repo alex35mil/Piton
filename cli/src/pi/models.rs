@@ -688,6 +688,7 @@ mod tests {
                 env: env.clone(),
                 origins: Default::default(),
                 proxy: None,
+                fnox_files: Vec::new(),
             },
             &Default::default(),
         );

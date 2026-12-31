@@ -180,9 +180,10 @@ const tests = {
         assert.equal(asked.state, "trust_needed", JSON.stringify(asked));
         const { needed } = asked;
         assert.deepEqual([needed.about, needed.source], ["folder", ctx.above]);
-        const answer = { workspace: ctx.ws, source: needed.source, decision: "declined", grants: needed.grants };
+        const answer = { workspace: ctx.ws, about: needed.about, source: needed.source, decision: "declined", grants: needed.grants };
         const other = await c.reqRaw("trust.decide", { ...answer, source: ctx.home });
         assert.equal(other.ok, false, "not what it asked about");
+        assert.match(other.error, /isn't what .* asks about/);
         assert.equal((await open()).state, "trust_needed", "nothing was recorded");
         assert.equal((await c.req("trust.decide", answer)).trust.state, "declined");
         assert.equal((await open()).state, "ready");

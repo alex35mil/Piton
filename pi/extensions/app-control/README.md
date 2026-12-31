@@ -1,14 +1,14 @@
 # App Control Extension
 
-An agent opens an app, sees it, acts in it, and reads its output, in any session on a Mac, with no Piton window open. An app is an
+An agent opens an app, sees its screen, acts on it, and reads its output, in any session on a Mac, with no Piton window open. An app is an
 iOS app in a Simulator, or a web page in a browser.
 
 - **`open_ios_app {app, arguments?, environment?, url?, device?}`:** opens an `.app` built for the Simulator, or an installed bundle
   ID, in a Simulator of the session's own.
 - **`open_page {page, size?}`:** opens an address, or an HTML file, in the session's own browser. `navigate_page {go}` goes back, forward,
   or loads it again; `resize_page {size}` changes its window.
-- **For any open app:** `view_app` (its picture, and its elements with a reference each), `press_in_app`, `type_in_app`,
-  `scroll_app`, `drag_in_app`, `read_app_output`, and `close_app`.
+- **The screen tools, for any open app:** `view_screen` (its picture, and its elements with a reference each), `press_on_screen`, `type_on_screen`,
+  `scroll_screen`, `drag_on_screen`, `read_screen_output`, and `close_screen`.
 - **An action** finds its element again on the screen as it is, and says whether the screen changed: a touch can go nowhere
   without an error.
 - **The Simulator** is in a device set of its own, never the user's. It shuts down when the agent's run ends, keeps the app and its
@@ -21,7 +21,7 @@ iOS app in a Simulator, or a web page in a browser.
 - **The browser** is Chrome Headless Shell, which Piton's daemon downloads and starts in a command's sandbox, so pages need a session the
   daemon launched. Playwright drives it over the daemon's connection (`page/connection.ts`). It closes when the agent's run ends; what its
   pages store stays in memory for the session's next one.
-- **In a page,** `read_app_output` is its console, uncaught errors, failed requests, and answers of 400 and up. A popup is the page that's seen
+- **In a page,** `read_screen_output` is its console, uncaught errors, failed requests, and answers of 400 and up. A popup is the page that's seen
   until it closes. A dropdown's option is chosen by typing its name.
 
 A new kind of app is a `ControlledApp` (`app.ts`) and a tool that opens it. See "App control" in `docs/design.md`.

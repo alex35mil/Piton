@@ -191,7 +191,7 @@ const tests = {
         assert.equal(env.fnox, "1", "pi runs under fnox");
         assert.equal(env.githubToken, "fnox_proxy_0000", "pi holds the placeholder");
         assert.equal(env.fnoxProfile, "agent");
-        const args = readFileSync(join(ctx.ws, "fake-fnox-args"), "utf8").split("\n");
+        const args = readFileSync(join(ctx.dir, "fake-fnox-args"), "utf8").split("\n");
         assert.deepEqual(args.slice(0, 2), ["--no-sandbox", "--"]);
         // pi is fnox's child, not the process the daemon started: the helper reported pi's process before becoming pi,
         // so pi's token works from pi (a request reaches its handler) and the launch token is spent.
@@ -202,8 +202,30 @@ const tests = {
         c.close();
     },
 
+    async "the apps answer the question about a repository's fnox files, until they change"(ctx) {
+        const file = join(ctx.ws, "fnox.toml");
+        writeFileSync(file, "[proxy]\n");
+        const c = viewClient(ctx, "mac");
+        const asked = async () => (await liveSession(c, ctx.ws)).trust_needed;
+        const needed = await asked();
+        assert.deepEqual([needed.about, needed.source], ["fnox", ctx.ws]);
+        assert.ok(needed.grants.includes("GITHUB_TOKEN goes to api.github.com"), JSON.stringify(needed));
+        const answer = { workspace: ctx.ws, about: "fnox", source: ctx.ws, decision: "trusted", grants: needed.grants };
+        // The project's own question has the same source, and there's none.
+        const { trust } = await c.req("trust.decide", { ...answer, about: "repository", grants: [] });
+        assert.equal(trust.state, "nothing_to_trust");
+        assert.ok(await asked(), "that answered nothing about fnox");
+        assert.equal((await c.req("trust.decide", answer)).trust.state, "trusted");
+        const session = await liveSession(c, ctx.ws);
+        assert.equal(session.state, "live", JSON.stringify(session));
+        writeFileSync(file, "[proxy]\n# changed\n");
+        assert.ok(!(await c.reqRaw("trust.decide", answer)).ok, "an answer for what was shown before");
+        assert.ok(await asked());
+        c.close();
+    },
+
     async "no [proxy] for the workspace: pi starts without fnox"(ctx) {
-        writeFileSync(join(ctx.ws, "fake-fnox-no-proxy"), "");
+        writeFileSync(join(ctx.dir, "fake-fnox-no-proxy"), "");
         const c = viewClient(ctx, "mac");
         const env = await piEnv(c, await live(c, ctx));
         assert.equal(env.fnox, null);
@@ -211,7 +233,7 @@ const tests = {
     },
 
     async "a broken fnox config refuses the launch with fnox's error"(ctx) {
-        writeFileSync(join(ctx.ws, "fake-fnox-broken"), "");
+        writeFileSync(join(ctx.dir, "fake-fnox-broken"), "");
         const c = viewClient(ctx, "mac");
         const reply = await liveSession(c, ctx.ws);
         assert.equal(reply.entry.step, "launch");
@@ -220,7 +242,7 @@ const tests = {
     },
 
     async "unresolved secrets: the session starts with a warning after the history and in the status"(ctx) {
-        writeFileSync(join(ctx.ws, "fake-fnox-missing"), "GITHUB_TOKEN\nCLAUDE_CODE_OAUTH_TOKEN\n");
+        writeFileSync(join(ctx.dir, "fake-fnox-missing"), "GITHUB_TOKEN\nCLAUDE_CODE_OAUTH_TOKEN\n");
         // A conversation to resume, so the warning has history to follow.
         const first = viewClient(ctx, "first");
         const s1 = { key: await live(first, ctx, "hello") };
@@ -286,7 +308,7 @@ const tests = {
         await back.close();
         assert.equal(readFileSync(join(ctx.dir, "fake-fnox-cleared"), "utf8"), "clear GITHUB_TOKEN\n");
         // The same session is live again on its file, behind a new proxy.
-        const starts = () => readFileSync(join(ctx.ws, "fake-fnox-starts"), "utf8").split("\n").filter(Boolean).length;
+        const starts = () => readFileSync(join(ctx.dir, "fake-fnox-starts"), "utf8").split("\n").filter(Boolean).length;
         for (let i = 0; i < 200 && starts() < 2; i++) await sleep(50);
         assert.equal(starts(), 2, "fnox's proxy started again");
         const isLive = (m) => m.type === "sessions" && m.sessions.some((s) => s.key === key && s.state === "live");
@@ -327,7 +349,7 @@ const tests = {
         await c.req("sessions.subscribe");
         const key = await idleSession(c, ctx);
         // fnox's config breaks after the session started: its relaunch is refused.
-        writeFileSync(join(ctx.ws, "fake-fnox-broken"), "");
+        writeFileSync(join(ctx.dir, "fake-fnox-broken"), "");
         const reply = await c.req("credentials.refresh", { secrets: { kind: "all" } });
         assert.equal(reply.state, "done", JSON.stringify(reply));
         assert.deepEqual(reply.restarted, []);
@@ -346,7 +368,7 @@ const tests = {
         await c.wait((m) => m.type === "daemon" && m.state.credential_refresh.state === "canceled");
         await c.wait((m) => m.type === "sessions" && m.sessions.some((s) => s.key === key && s.status === "idle"), 60000);
         await sleep(500);
-        assert.equal(readFileSync(join(ctx.ws, "fake-fnox-starts"), "utf8").split("\n").filter(Boolean).length, 1, "not restarted");
+        assert.equal(readFileSync(join(ctx.dir, "fake-fnox-starts"), "utf8").split("\n").filter(Boolean).length, 1, "not restarted");
         c.close();
     },
 };
@@ -357,8 +379,8 @@ const DIRECT_WAIT = 25_000;
 const START = 15_000;
 
 /// How fnox read its secrets each time a pi started in the workspace.
-const readings = (ctx) => existsSync(join(ctx.ws, "fake-fnox-starts"))
-    ? readFileSync(join(ctx.ws, "fake-fnox-starts"), "utf8").split("\n").filter(Boolean) : [];
+const readings = (ctx) => existsSync(join(ctx.dir, "fake-fnox-starts"))
+    ? readFileSync(join(ctx.dir, "fake-fnox-starts"), "utf8").split("\n").filter(Boolean) : [];
 
 /// Session `key`'s list entry once `is` holds for it.
 async function entryWhen(c, key, is, ms) {
@@ -440,7 +462,7 @@ Object.assign(tests, {
         await c.req("session.resume", { session: key });
         const failed = await entryWhen(c, key, (s) => s.state === "failed", DAEMON_WAIT + DIRECT_WAIT + START);
         assert.match(failed.message, /fnox couldn't read the secrets in time \(GITHUB_TOKEN\)/);
-        const pids = readFileSync(join(ctx.ws, "fake-fnox-pids"), "utf8").split("\n").filter(Boolean).map(Number);
+        const pids = readFileSync(join(ctx.dir, "fake-fnox-pids"), "utf8").split("\n").filter(Boolean).map(Number);
         assert.equal(pids.length, 3);
         assert.deepEqual(pids.filter(alive), []);
         fnoxIsNot(ctx, "stuck", "silent");
@@ -640,7 +662,7 @@ const workspaceEnvironment = {
         assert.equal(env.workspaceMarker, "from-mise", "pi gets the workspace's environment");
         assert.equal(env.githubToken, "fnox_proxy_0000", "fnox's changes reach pi");
         assert.equal(env.fnoxProfile, "agent", "the daemon's FNOX_PROFILE reaches pi");
-        assert.equal(readFileSync(join(ctx.ws, "fake-fnox-env"), "utf8").trim(), "FNOX_SEES_MARKER=unset");
+        assert.equal(readFileSync(join(ctx.dir, "fake-fnox-env"), "utf8").trim(), "FNOX_SEES_MARKER=unset");
         c.close();
     },
 };

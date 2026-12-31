@@ -5,10 +5,14 @@ import { describe, it } from "node:test"
 
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent"
 
-import type { AppRunOp, AppRunOutcome, AppUpdate, SessionChannel } from "../extensions/__lib/agent.ts"
-import appRuns, { APP_RUN_TOOLS, describeOutcome, registerAppRunTools } from "../extensions/app-runs/index.ts"
+import type { ProjectAppOp, ProjectAppOutcome, AppUpdate, SessionChannel } from "../extensions/__lib/agent.ts"
+import projectApps, {
+    PROJECT_APP_TOOLS,
+    describeOutcome,
+    registerProjectAppTools,
+} from "../extensions/project-apps/index.ts"
 
-// The daemon's side: cli/src/agent/app_runs.rs, end to end in cli/tests/e2e/app-runs.mjs.
+// The daemon's side: cli/src/agent/project_apps.rs, end to end in cli/tests/e2e/project-apps.mjs.
 const session: SessionChannel = { kind: "session", socket: "/nowhere", token: "t" }
 
 function collector(): { pi: ExtensionAPI; tools: ToolDefinition[] } {
@@ -16,11 +20,11 @@ function collector(): { pi: ExtensionAPI; tools: ToolDefinition[] } {
     return { pi: { registerTool: (t: ToolDefinition) => void tools.push(t) } as unknown as ExtensionAPI, tools }
 }
 
-describe("app runs", () => {
+describe("project apps", () => {
     it("asks the daemon for a run by name, and returns its address", async () => {
         const { pi, tools } = collector()
-        const asked: AppRunOp[] = []
-        registerAppRunTools(pi, session, async (_session, op) => {
+        const asked: ProjectAppOp[] = []
+        registerProjectAppTools(pi, session, async (_session, op) => {
             asked.push(op)
             return {
                 kind: "run",
@@ -32,8 +36,8 @@ describe("app runs", () => {
             const result = await tool.execute("c", params as never, undefined, undefined, {} as never)
             return (result.content[0] as { text: string }).text
         }
-        assert.match(await call("start_app_run", { name: "web", seed: "seeds/a.json" }), /http:\/\/localhost:5173/)
-        await call("reset_app_run", { name: "web" })
+        assert.match(await call("start_app", { name: "web", seed: "seeds/a.json" }), /http:\/\/localhost:5173/)
+        await call("reset_app", { name: "web" })
         assert.deepEqual(asked, [
             { kind: "start", name: "web", seed: "seeds/a.json" },
             { kind: "reset", name: "web" },
@@ -41,7 +45,7 @@ describe("app runs", () => {
     })
 
     it("fails the call with why, and what the run printed", () => {
-        const failed: AppRunOutcome = {
+        const failed: ProjectAppOutcome = {
             kind: "run",
             run: { name: "web", state: { kind: "failed", step: "seed", reason: "exit code 7" }, host: false },
             output: "no such table",
@@ -98,14 +102,14 @@ describe("app runs", () => {
         assert.match(listed, /older code.*error: x/)
     })
 
-    it("is there only in a session of a project that describes a run", async () => {
+    it("is there only in a session of a project that describes an app", async () => {
         const env = { PITON_AGENT_SOCKET: "/nowhere", PITON_AGENT_TOKEN: "t" }
         const registered = async (env: NodeJS.ProcessEnv, describes: boolean) => {
             const { pi, tools } = collector()
-            await appRuns(pi, env, async () => describes)
+            await projectApps(pi, env, async () => describes)
             return tools.map((t) => t.name)
         }
-        assert.deepEqual(await registered(env, true), [...APP_RUN_TOOLS])
+        assert.deepEqual(await registered(env, true), [...PROJECT_APP_TOOLS])
         assert.deepEqual(await registered(env, false), [])
         assert.deepEqual(await registered({}, true), [])
     })

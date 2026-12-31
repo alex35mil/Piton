@@ -17,7 +17,7 @@ import type { RunningBrowser } from "../extensions/app-control/page/connection.t
 import { shownOf } from "../extensions/app-control/page/elements.ts"
 import { progressText, registerPageTools } from "../extensions/app-control/page/open.ts"
 import { difference } from "../extensions/app-control/page/picture.ts"
-import { registerAppTools } from "../extensions/app-control/tools.ts"
+import { registerScreenTools } from "../extensions/app-control/tools.ts"
 import { getMatchValue } from "../extensions/permissions/rules.ts"
 
 // No test starts a browser: what Chromium does is checked by hand (docs/development.md).
@@ -202,7 +202,7 @@ function session() {
     const tools = new Map<string, ToolDefinition>()
     const pi = { registerTool: (tool: ToolDefinition) => void tools.set(tool.name, tool) } as never
     registerPageTools(pi, apps, browser)
-    registerAppTools(pi, apps)
+    registerScreenTools(pi, apps)
     const said: string[] = []
     const call = async (name: string, params: object = {}, signal?: AbortSignal) => {
         const heard = (update: { content: unknown[] }) => said.push((update.content[0] as { text: string }).text)
@@ -238,7 +238,7 @@ describe("the session's browser", () => {
         assert.equal(contexts[0]!.options.storageState, undefined)
         apps.clear("your last run ended")
         await browser.close()
-        await assert.rejects(call("view_app"), /No app is open: your last run ended/)
+        await assert.rejects(call("view_screen"), /You have nothing open: your last run ended/)
         await call("open_page", { page: "http://localhost:1/" })
         assert.deepEqual(contexts[1]!.options.storageState, { cookies: [{ name: "seen" }], origins: [] })
         await browser.delete()
@@ -252,7 +252,7 @@ describe("the session's browser", () => {
         await call("open_page", { page: "http://localhost:1/" })
         ends[0]!("Permission denied (1100)")
         await new Promise((resolve) => setImmediate(resolve))
-        await assert.rejects(call("view_app"), /the browser ended \(Permission denied \(1100\)\)/)
+        await assert.rejects(call("view_screen"), /the browser ended \(Permission denied \(1100\)\)/)
         await call("open_page", { page: "http://localhost:1/" })
         assert.equal(contexts.length, 2)
         await browser.delete()
@@ -271,7 +271,7 @@ describe("the session's browser", () => {
         failing("own", "https://localhost:1/")
         failing("linked", "https://example.com/sign-in")
         assert.deepEqual(decided, { own: "continue", linked: "cancel" })
-        assert.match(await call("read_app_output"), /example\.com\/sign-in: its certificate/)
+        assert.match(await call("read_screen_output"), /example\.com\/sign-in: its certificate/)
         await browser.delete()
     })
 
@@ -281,14 +281,14 @@ describe("the session's browser", () => {
         const context = contexts[0]!
         const popup = await context.newPage()
         popup.address = "http://localhost:1/signin"
-        assert.match(await call("view_app"), /signin/)
+        assert.match(await call("view_screen"), /signin/)
         popup.emit("close")
-        assert.match(await call("view_app"), /shop/)
+        assert.match(await call("view_screen"), /shop/)
         context.open[0]!.emit("pageerror", new Error("boom"))
         context.open[0]!.emit("crash")
-        assert.match(await call("read_app_output"), /The app has ended[^]*boom[^]*crashed/)
+        assert.match(await call("read_screen_output"), /It has ended[^]*boom[^]*crashed/)
         await call("open_page", { page: "http://localhost:1/again" })
-        assert.match(await call("read_app_output"), /The app is running/)
+        assert.match(await call("read_screen_output"), /It's running/)
         await browser.delete()
     })
 })

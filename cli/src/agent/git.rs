@@ -7,13 +7,14 @@
 //! Inside any `.git` folder of a launch's checkouts, at any depth: `hooks/` and what's in it, `config`,
 //! `config.worktree`, and `commondir`. These name children of a folder called `.git`, so a linked worktree's `.git`
 //! file can still be created anywhere (`git worktree add`). The checkout's own top-level `.git` can't be removed,
-//! renamed, or replaced. When a checkout's `.git` is a file (a linked worktree or a submodule), that file can't be
-//! changed, and the git directory it shares is covered the same way.
+//! renamed, or replaced. When a checkout's `.git` is a file (a linked worktree or a submodule) or a link, it can't be
+//! changed, and the git directory it shares is covered the same way, as is a linked worktree's own folder in there; the
+//! launch keeps those directories in their place (`launch/sandbox/resolve.rs`).
 //!
 //! Not covered: a `.git` entry created below the checkout's top level, which makes Git run in that folder use whatever
 //! git directory it names. Denying it would also break `git worktree add` and checking out initialized submodules,
 //! which create such `.git` files; Claude Code leaves it open too. (`git clone` and `git init` into the checkout already
-//! fail: they write a new `.git/config`.) Nor the git directories Git keeps inside `.git` for linked worktrees (`worktrees/<id>/`, which
+//! fail: they write a new `.git/config`.) Nor the git directories Git keeps inside `.git` for other linked worktrees (`worktrees/<id>/`, which
 //! `git worktree add` writes) and submodules (`modules/<name>/`, which `git submodule update` writes): a planted file
 //! there runs only when Git runs in that worktree or submodule. See "Agent access" in docs/design.md.
 
@@ -31,37 +32,52 @@ const HOOKS: &str = "hooks";
 pub struct GitControl {
     /// The launch's checkout and its source (the same folder outside workers).
     pub checkouts: Vec<PathBuf>,
-    /// Git directories shared with a checkout whose `.git` is a file (`git rev-parse --git-common-dir`): a linked
-    /// worktree's main repository, a submodule's folder in its superproject.
-    pub common_dirs: Vec<PathBuf>,
+    /// The git directories of a checkout whose `.git` is a file or a link: the one it shares (`git rev-parse
+    /// --git-common-dir`: a linked worktree's main repository, a submodule's folder in its superproject) and its own
+    /// (`--git-dir`: a linked worktree's folder in there).
+    pub git_dirs: Vec<PathBuf>,
+}
+
+/// A checkout whose git directory can't be determined, so nothing could close it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownGitDir {
+    pub checkout: PathBuf,
+    pub reason: String,
 }
 
 impl GitControl {
-    /// The checkouts' Git control, with each checkout's shared git directory when its `.git` is a file. Read with
-    /// hooks and fsmonitor off: the daemon runs this on the host, in a checkout an agent may have written.
-    pub fn of(checkouts: &[&Path]) -> Self {
+    /// The checkouts' Git control, with each checkout's git directories when its `.git` is a file or a link. Read
+    /// with hooks and fsmonitor off: the daemon runs this on the host, in a checkout an agent may have written.
+    pub fn of(checkouts: &[&Path]) -> Result<Self, UnknownGitDir> {
         let mut unique: Vec<PathBuf> = Vec::new();
         for checkout in checkouts {
             if !unique.iter().any(|c| c == checkout) {
                 unique.push(checkout.to_path_buf());
             }
         }
-        let common_dirs = unique
-            .iter()
-            .filter(|checkout| checkout.join(DOT_GIT).symlink_metadata().is_ok_and(|m| m.is_file()))
-            .filter_map(|checkout| common_dir(checkout))
-            .filter(|dir| !unique.iter().any(|c| dir.starts_with(c.join(DOT_GIT))))
-            .collect();
-        Self {
-            checkouts: unique,
-            common_dirs,
+        let mut git_dirs: Vec<PathBuf> = Vec::new();
+        for checkout in &unique {
+            let dirs = dirs_elsewhere(checkout).map_err(|reason| UnknownGitDir {
+                checkout: checkout.clone(),
+                reason,
+            })?;
+            for dir in dirs {
+                // A checkout's own `.git` folder is covered already.
+                if !git_dirs.contains(&dir) && !unique.iter().any(|c| dir == c.join(DOT_GIT)) {
+                    git_dirs.push(dir);
+                }
+            }
         }
+        Ok(Self {
+            checkouts: unique,
+            git_dirs,
+        })
     }
 
     /// Whether writing `path` (canonical, absolute) is denied.
     pub fn covers(&self, path: &Path) -> bool {
         self.checkouts.iter().any(|checkout| covers_in_checkout(checkout, path))
-            || self.common_dirs.iter().any(|dir| covers_git_dir(dir, path))
+            || self.git_dirs.iter().any(|dir| covers_git_dir(dir, path))
     }
 
     /// The Seatbelt rules: write denies, every name in any case (APFS is case-insensitive by default, so `.GIT/HOOKS`
@@ -83,7 +99,7 @@ impl GitControl {
                 "(deny file-write* (regex #\"^{root}/(.+/)?{dot_git}/({files})$\"))"
             ));
         }
-        for dir in &self.common_dirs {
+        for dir in &self.git_dirs {
             let root = regex_escape(&dir.to_string_lossy());
             rules.push(format!("(deny file-write* (regex #\"^{root}/{hooks}(/|$)\"))"));
             rules.push(format!("(deny file-write* (regex #\"^{root}/({files})$\"))"));
@@ -169,10 +185,22 @@ fn covers_git_dir(dir: &Path, path: &Path) -> bool {
     }
 }
 
-/// The git directory `checkout` shares, from Git itself with nothing of the checkout's run.
-fn common_dir(checkout: &Path) -> Option<PathBuf> {
-    let dir = crate::project::git::read(checkout, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()?;
-    std::fs::canonicalize(dir).ok()
+/// The git directories `checkout` uses elsewhere, from Git itself with nothing of the checkout's run. Empty when its
+/// `.git` is a folder, or it has none.
+fn dirs_elsewhere(checkout: &Path) -> Result<Vec<PathBuf>, String> {
+    match checkout.join(DOT_GIT).symlink_metadata() {
+        Ok(entry) if entry.is_dir() => return Ok(Vec::new()),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("can't look at its .git: {e}")),
+    }
+    ["--git-common-dir", "--git-dir"]
+        .into_iter()
+        .map(|which| {
+            let dir = crate::project::git::read(checkout, &["rev-parse", "--path-format=absolute", which])?;
+            std::fs::canonicalize(&dir).map_err(|e| format!("can't find {dir}: {e}"))
+        })
+        .collect()
 }
 
 /// A name as a regex matching it in any case: `.git` becomes `\.[gG][iI][tT]`.
@@ -205,7 +233,7 @@ mod tests {
     fn control() -> GitControl {
         GitControl {
             checkouts: vec!["/u/p/repo".into()],
-            common_dirs: vec!["/u/p/main/.git".into()],
+            git_dirs: vec!["/u/p/main/.git".into()],
         }
     }
 
@@ -286,7 +314,7 @@ mod tests {
     fn seatbelt_rules() {
         let g = GitControl {
             checkouts: vec!["/u/re.po".into()],
-            common_dirs: vec!["/u/main/.git".into()],
+            git_dirs: vec!["/u/main/.git".into()],
         };
         assert_eq!(
             g.seatbelt_rules(),
@@ -339,12 +367,31 @@ mod tests {
         let linked = root.join("linked");
         git(&main, &["worktree", "add", "-q", "--detach", linked.to_str().unwrap()]);
 
-        let plain = GitControl::of(&[&main, &main]);
+        let plain = GitControl::of(&[&main, &main]).unwrap();
         assert_eq!(plain.checkouts, std::slice::from_ref(&main));
-        assert!(plain.common_dirs.is_empty());
+        assert!(plain.git_dirs.is_empty());
 
-        let g = GitControl::of(&[&linked]);
-        assert_eq!(g.common_dirs, [main.join(".git")]);
+        // A `.git` that's a link shares what it points to.
+        let by_link = root.join("by-link");
+        std::fs::create_dir_all(&by_link).unwrap();
+        std::os::unix::fs::symlink(main.join(".git"), by_link.join(".git")).unwrap();
+        assert_eq!(GitControl::of(&[&by_link]).unwrap().git_dirs, [main.join(".git")]);
+
+        // No repository has nothing to share; a `.git` file that leads nowhere is an error that names the checkout.
+        let bare = root.join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        assert!(GitControl::of(&[&bare]).unwrap().git_dirs.is_empty());
+        std::fs::write(bare.join(".git"), "gitdir: /nonexistent/worktrees/x\n").unwrap();
+        assert_eq!(GitControl::of(&[&main, &bare]).unwrap_err().checkout, bare);
+
+        let g = GitControl::of(&[&linked]).unwrap();
+        assert_eq!(g.git_dirs, [main.join(".git"), main.join(".git/worktrees/linked")]);
+        // Its own folder there is covered like the shared one; another worktree's isn't.
+        assert!(g.covers(&main.join(".git/worktrees/linked/commondir")));
+        assert!(!g.covers(&main.join(".git/worktrees/linked/HEAD")));
+        assert!(!g.covers(&main.join(".git/worktrees/other/commondir")));
+        let both = GitControl::of(&[&main, &linked]).unwrap();
+        assert_eq!(both.git_dirs, [main.join(".git/worktrees/linked")]);
         assert!(g.covers(&main.join(".git/hooks/post-checkout")));
         assert!(g.covers(&linked.join(".git")), "the worktree's pointer file");
         assert!(!g.covers(&main.join(".git/refs/heads/x")));

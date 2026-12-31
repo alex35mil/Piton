@@ -20,8 +20,8 @@ Nothing outside [`workflows/`](workflows/) imports from it (`tests/package-bound
 
 ## Extensions
 
-- [**app-control**](extensions/app-control/) — `open_ios_app`, `open_page` (with `navigate_page` and `resize_page`), and the tools that see and act in an open app (`view_app`, `press_in_app`, `type_in_app`, `scroll_app`, `drag_in_app`, `read_app_output`, `close_app`), in a Simulator or a browser of the session's own
-- [**app-runs**](extensions/app-runs/) — `start_app_run` and what's done to a run: the project's app from the session's checkout, with a seed, through piton's daemon; only in a project that describes one
+- [**app-control**](extensions/app-control/) — `open_ios_app`, `open_page` (with `navigate_page` and `resize_page`), and the tools that see and act in an open app (`view_screen`, `press_on_screen`, `type_on_screen`, `scroll_screen`, `drag_on_screen`, `read_screen_output`, `close_screen`), in a Simulator or a browser of the session's own
+- [**project-apps**](extensions/project-apps/) — `start_app` and what's done to a running one: the project's app from the session's checkout, with a seed, through piton's daemon; only in a project that describes one
 - [**ask**](extensions/ask/) — `ask`: the agent asks the user to choose or fill something in through piton's daemon, and gets the typed answer
 - [**chat**](extensions/chat/) — a chat's internal session only: message stamps, the previous session's carry-over, essential memory with `remember` and `forget`, `history_search` and `history_read`, and the long-run safety net
 - [**context**](extensions/context/) — `/context` command for session introspection

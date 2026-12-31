@@ -1121,8 +1121,9 @@ enum Fixtures {
             let tried = [
                 inWords("page-1", "open_page", about: #""Cards" at file:///mockups/cards.html (390×844)"#),
                 inWords(
-                    "page-2", "type_in_app", about: #""gate" into textbox "Search themes""#, outcome: "screen changed"),
-                inWords("page-3", "press_in_app", about: #"button "Edit""#, outcome: "nothing changed"),
+                    "page-2", "type_on_screen", about: #""gate" into textbox "Search themes""#,
+                    outcome: "screen changed"),
+                inWords("page-3", "press_on_screen", about: #"button "Edit""#, outcome: "nothing changed"),
             ]
             let show = tool("mockup-1", "show_mockup", ["title": "Settings page"], "The user can open it.")
             guard case .object(var item) = show.item(id: 9, message: 8, status: .finished) else { return finished }

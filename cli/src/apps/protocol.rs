@@ -179,12 +179,12 @@ pub enum ViewRequest {
         server: String,
         action: crate::session::mcp_servers::Action,
     },
-    /// What the user does to one of a live session's app runs. Open opens it on this Mac.
-    #[serde(rename = "session.app_run")]
-    SessionAppRun {
+    /// What the user does to one of a live session's project apps. Open opens it on this Mac.
+    #[serde(rename = "session.project_app")]
+    SessionProjectApp {
         session: u64,
         name: String,
-        action: crate::daemon::AppRunAction,
+        action: crate::daemon::ProjectAppAction,
     },
     #[serde(rename = "session.set_model")]
     SessionSetModel {
@@ -263,7 +263,8 @@ pub enum ViewRequest {
     #[serde(rename = "trust.decide")]
     TrustDecide {
         workspace: PathBuf,
-        /// What the question was about (`TrustNeeded::source`): one of the workspace's own.
+        /// What the question was about (`TrustNeeded::about` and `source`): one of the workspace's own.
+        about: crate::config::TrustSubject,
         source: PathBuf,
         decision: TrustDecisionWire,
         grants: crate::config::Grants,

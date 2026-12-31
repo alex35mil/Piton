@@ -5,7 +5,7 @@ presets = ["swift", "rust", "node"]
 skipped_paths = ["apps/.build/index-build"]
 
 # Piton Dev, this checkout's daemon and Mac app beside the installed Piton (docs/development.md).
-[app_runs.dev]
+[apps.dev]
 start = 'mise run dev ${PITON_SEED:+--seed "$PITON_SEED"}'
 ready = "exit"
 stop = "mise run dev:stop"

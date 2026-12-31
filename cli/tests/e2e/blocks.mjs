@@ -342,6 +342,36 @@ const tests = {
         await a.close();
     },
 
+    async "the project's folder stays in its place: for a call, an approved command, and a lift"(ctx) {
+        const a = await attach(ctx);
+        const inPlace = () => assert.ok(existsSync(join(ctx.ws, ".git")) && !existsSync(`${ctx.ws}-moved`), "it's where it was");
+        // What's in it is moved, made, and removed as ever.
+        const inside = await a.bash("bash mkdir d && echo x > d/f && mv d e && rm -r e && echo worked");
+        assert.match(inside, /worked/);
+        const move = `mv ${ctx.ws} ${ctx.ws}-moved || echo stayed`;
+        assert.match(await a.bash(`bash ${move}`), /stayed/);
+        inPlace();
+        const dialog = a.waitNew((r) => r.type === "extension_ui_request" && r.method === "select" && QUESTION.test(r.title ?? ""));
+        const done = a.bash(`rerun x|touch ${ctx.outside}-rerun; ${move}`);
+        a.send({ type: "extension_ui_response", id: (await dialog).id, value: "Allow once" });
+        assert.match(await done, /stayed/);
+        assert.ok(existsSync(`${ctx.outside}-rerun`), "the command ran with everything else open");
+        inPlace();
+        // Asked for by code in pi's process, for the folder and for the one above it: refused without a question.
+        for (const folder of [ctx.ws, ctx.dir]) {
+            const before = a.records.length;
+            const settled = a.waitNew((r) => r.type === "agent_settled", 45000);
+            a.send({ type: "prompt", message: `lift ${folder}` });
+            await settled;
+            const records = a.records.slice(before);
+            const tool = records.find((r) => r.type === "tool_execution_end" && r.toolName === "faux_lift");
+            assert.match(JSON.stringify(tool?.result ?? {}), /refused/);
+            assert.ok(!records.some((r) => /Widen pi's sandbox for one action/.test(r.title ?? "")), "never asked");
+        }
+        inPlace();
+        await a.close();
+    },
+
     async "the user's own deny is only logged"(ctx) {
         // A `"deny"` the user wrote: the block is only logged, never asked about or noticed.
         const target = `${ctx.outside}-silenced`;

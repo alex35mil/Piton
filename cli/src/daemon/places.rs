@@ -103,7 +103,7 @@ impl Daemon {
         self.followed(&record.project, &folder, |source| kept_place(record, source))
     }
 
-    /// Where an app run a killed daemon left ran, followed as [`Daemon::record_place`] is.
+    /// Where a project app a killed daemon left ran, followed as [`Daemon::record_place`] is.
     pub(super) fn left_run_place(&self, source: &Path, checkout: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
         let kept = crate::session::checkout_of(source, checkout);
         self.followed(source, checkout, |source| match &kept {
@@ -274,8 +274,12 @@ mod tests {
             ("agent/protected.rs", 4),
             // The roots themselves, whether a folder is under one, and what the picker's folder tree shows.
             ("apps/workspaces.rs", 3),
+            // The project folders in Settings, in the picker's order.
+            ("apps/settings/mod.rs", 1),
+            // A folder above projects, whose settings the user answers for: no checkout.
+            ("daemon/mod.rs", 1),
             // An app's bundle inside its checkout.
-            ("daemon/app_runs.rs", 2),
+            ("daemon/project_apps.rs", 2),
             // The Assistant's folder, made canonical where it enters.
             ("daemon/chats/mod.rs", 1),
             // Item and base of the worker at a place that was just checked.
@@ -316,7 +320,8 @@ mod tests {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();
-                let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+                // Not at the first `#[cfg(test)]`: a file can export something for tests far above its code.
+                let code = text.split("#[cfg(test)]\nmod tests").next().unwrap_or_default();
                 let count = code
                     .lines()
                     .filter(|line| !line.trim_start().starts_with("//"))

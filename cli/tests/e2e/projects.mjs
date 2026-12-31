@@ -434,7 +434,7 @@ await runCases({
     },
 
     // Following a folder that moved isn't built: these say what it does meanwhile. The user's approvals of runs on the host
-    // are app-runs-host.mjs's.
+    // are project-apps-host.mjs's.
     async "a moved project is a new one: its sessions stay with the old place, and so do its answers"(ctx) {
         await trust(ctx);
         let c = viewClient(socket(ctx));

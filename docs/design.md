@@ -188,8 +188,7 @@ as is. `Integration` is one enum matched exhaustively, so a new one (direnv, Nix
 served on the tailnet exactly while Tailscale is used: `[integrations.tailscale]` holds the tailnet settings, with no
 second switch.
 
-**Credential proxy (fnox, experimental).** When fnox is used and `fnox proxy rules` in the workspace finds a
-`[proxy]` table, the launch's command line (either runtime) is wrapped as `fnox --non-interactive proxy run
+**Credential proxy (fnox, experimental).** When fnox is used and `fnox proxy rules` finds a `[proxy]` table, the launch's command line (either runtime) is wrapped as `fnox --non-interactive proxy run
 --no-sandbox -- ...` (`launch/fnox.rs`): pi's environment holds placeholders and fnox, outside the sandbox, injects
 the real secrets into the requests its rules allow. Before that:
 
@@ -198,10 +197,26 @@ the real secrets into the requests its rules allow. Before that:
   JSON in `PITON_LAUNCH_ENV` (`launch/handoff.rs`); `piton sandbox-exec` (or `piton launch-exec` for a host launch)
   unpacks it and starts pi with it plus every change fnox made to the base (placeholders, proxy and certificate
   variables, removed credentials). `FNOX_*` in pi's environment come only from the base.
+- fnox loads the files of the folder it runs in and of every one above, runs on the host, and starts what they name, so
+  files in a Git repository count only with the user's yes (`launch/fnox_files.rs`). `fnox config-files` lists them. A
+  file is the user's own when `fnox config-files` run in `/` lists it too (the global config and its imports), or when
+  neither its place nor its real path is in a repository (`config/read/ownership.rs`) and no repository's file imports it
+  alone. The others are one question
+  (`TrustSubject::Fnox`): their rules, their definitions without values, and a SHA-256 over them and the files they name
+  by path, in a repository or, for a command or plugin, anywhere but in macOS's own folders (a command's by its shell words; what else a program uses can't be told, and the question
+  says so for each). The answer's key is that hash with the source checkout, so workers share it and a change is
+  a new question, whatever `reconfirm` says. It reaches a launch as `KeptGrants::fnox`, and the launch hashes again.
+- With that yes fnox runs in the workspace. Else, also in a repository without fnox files, it runs in the folder above the
+  outermost repository: every folder below that one is in it, so what's left above is the user's, all of it. `--config`
+  would take one file and skip local and profile files, and running in the workspace would pick up a file that comes while
+  the session runs, since fnox reads its config again when a secret had no value. A user's file that leads into a
+  repository can't be left out alone: the launch is refused (`FnoxError::NotAlone`). All of a launch's fnox commands
+  run in the same folder, and the handoff tells the launch helper where pi starts.
 - `fnox proxy rules` validates the config without resolving secrets; any failure other than "no `[proxy]`" refuses
   the launch with fnox's message.
 - For a sandboxed launch (`prepare_sandbox`), the proxy is prepared first, and `fnox config-files` lists what fnox
-  loads. The policy write-denies each listed file and each folder entry on its path, both as listed and at the real
+  loads. The policy write-denies each file listed for the workspace, each one a repository's
+  file names by path (there or not, approved or not, with a proxy or without: another session's fnox may use it), and each folder entry on their paths, both as listed and at the real
   path (`Source::FnoxConfig`, floor), so an agent can neither edit one nor swap a folder above it, even when the global
   config links into the workspace. The launch is refused only by a policy that can read
   `~/Library/Keychains` or reopens the keychain services: fnox runs inside the sandbox too, and could read its
@@ -1806,7 +1821,7 @@ arrive out of request order.
 | `session.set_reviewer {session, reviewer}` | `{}`; change the live session’s reviewer for subsequent reviews |
 | `session.set_gates {session, gates: {plan, submit, ship}}` | `{}`; a session's gates, live or stopped, each `true` (waits) or `false` ("Gates"). Refused for a chat's session: its gates are its chat's (`chat.set_gates`) |
 | `session.mcp_server {session, server, action}` | `{}` once pi took it; `action` is `reconnect`, `sign_in`, `turn_off`, or `turn_on` (for the session only). The `context` line says how it ended. Refused for a session that isn't live and a server it didn't report |
-| `session.app_run {session, name, action}` | `{}`; `action` is `open` (on the daemon's Mac, whichever device asks; refused while the run isn't ready), `reset` (replies as it begins; the `context` line says how it goes on), or `stop` (once nothing of it runs). See "App runs" |
+| `session.project_app {session, name, action}` | `{}`; `action` is `open` (on the daemon's Mac, whichever device asks; refused while the run isn't ready), `reset` (replies as it begins; the `context` line says how it goes on), or `stop` (once nothing of it runs). See "Project apps" |
 | `session.set_model {session, model: {provider, id}}` | `{}`; a live session's model from its next turn. Refused with pi's message for a model pi doesn't have. The model is an object of its own: its `id` would be the request's |
 | `session.set_thinking {session, level}` | `{}`; a live session's thinking level from its next turn, clamped to the model's |
 | `session.delete {session}` or `{project, file}` | `{}`; a session for good, with pi's file, or an unrecorded file of the project's History. See "Sessions" |
@@ -1814,7 +1829,7 @@ arrive out of request order.
 | `worker.keep {path}` | `{}`; a worker whose deletion failed stays, its sessions stopped |
 | `worker.clear {path}` | `{}`; tries again to remove what's left of a deleted worker's files. The session list shows how it goes on |
 | `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's folder, sessions, or leftovers differ from `seen`, a session is busy that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
-| `trust.decide {workspace, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` (one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
+| `trust.decide {workspace, about, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` as `about` says (`repository`, `folder`, or `fnox`; one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
 | `session.stop {session}` | `{forced}` |
 | `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
 | `session.compact {session}` | `{}` once pi has its `compact`; the state's `compaction`, then the summary or a notice, say how it goes. Refused while the session works or asks something: pi would abort the run |
@@ -2457,7 +2472,7 @@ widget with nothing to show is left out.
     included, also says when it finished, from the change log (its latest PR's state change, else its Status's). A click on a pull
     request opens it. The default shows one row, `History  3 tasks / 4 PRs` (each item and pull request counted once; the core
     counts them). History shows kept values; listing earlier items doesn't extend the live read.
-- **App Runs** (`AppRunsWidget`): the session's app runs, each with its state, a shield when it's on the host, its address,
+- **Apps** (`ProjectAppsWidget`): the session's project apps, each with its state, a shield when it's on the host, its address,
   what last became of changed code when Piton reloads it (hot reloaded, opened again and why, or not built, with the
   errors), and what can be done to it now (Open only in an app on the daemon's own Mac). A failed one says at which step, why, and
   the last lines it printed. One form only.
@@ -2624,7 +2639,7 @@ its worker. In order, each while it applies:
   failed resume. A session's stop asks first; a chat's (`chat.stop`) doesn't, since its next message resumes it;
 - a stopped or failed session's Delete Session…. A chat has no rename or delete: the daemon names it, and it's always
   there;
-- under an "App Runs" title, what can be done to each of a watched session's runs, named (Open web, Reset web to Seed, Stop
+- under an "Apps" title, what can be done to each of a watched session's runs, named (Open web, Reset web to Seed, Stop
   web);
 - in a worker, under a "Worker ‹name›" title, New Session Here (the floating panel closes, which would cover the new
   prompt) and Delete Worker…, a chat's too.
@@ -2633,7 +2648,7 @@ The row's context menu is the system's (the session list, above), and so is iOS'
 bar; the Mac's "…" opens Piton's menu (`PitonMenuList`) with every entry in view (`MenuHeight.whole`: it scrolls only when
 the window has no room), has no tooltip, and closes it on a second click: a click anywhere outside a window's menu closes
 it, the top row included. **Session Actions** (⌘K, `app.show_session_actions`, also in the
-File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the app runs' and the worker's sections titled, for what the floating panel shows while it's
+File menu and the palette) lists the same entries in a picker (`SessionActionPicker`), only the project apps' and the worker's sections titled, for what the floating panel shows while it's
 open, else the selected session or chat: ↩ closes it and runs the entry. Its rows are taken as it opens.
 
 A chat has the same heading on the Mac, with its project only for a parent's chat (a project's and the Assistant name theirs already). The Mac's window has no
@@ -3185,6 +3200,9 @@ open menu's are (`OverlayKeys`); the actions that open it are the keymap's, and 
 **App control** (the pi package's `app-control` extension). An agent opens an app, sees it, and acts in it, in any session and with no
 Piton window open. The Simulator runs in the session's sandbox, from pi's process; the browser is the daemon's (below).
 
+- **A screen, not an app, in the tools' names** (`view_screen`, `close_screen`): "app" in a tool's name is the project's
+  (`start_app`, `stop_app`, "Project apps"). `stop_app` ends what the user is trying; `close_screen` closes only what the
+  agent opened.
 - **One set of tools for every kind of app.** Seeing, pressing, typing, scrolling, dragging, and reading the output are the same for an
   iOS app and a web page; each kind only adds the tools that open it and what only it has. A kind of app is a `ControlledApp`. An
   action's targets are `target.rs`'s, in its result's details.
@@ -3849,7 +3867,7 @@ file or placement rules involved.
     every preset, `profile`, `[[sandbox.commands]]`; tool-permission `allow`, `default_mode = "allow"`,
     `skill_grants = true`, in each of the three permission tables.
   - The decision is the user's, in the state database's `trust` table, keyed on the canonical source checkout (workers
-    share it) or on the folder above: `trusted` or `declined`, with the grants shown when it was given. `crate::trust` decides a repository's
+    share it), on the folder above, or, for fnox's files, on the checkout and their contents ("Credential proxy"): `trusted` or `declined`, with the grants shown when it was given. `crate::trust` decides a repository's
     state from its grants, what pi would load (the checkout's `.pi/` resources pi's trust gates, `.agents/skills`, the
     repository's `.piton/mcp.json` servers), the record, and `[trust] reconfirm`, a sum type matched where it's used:
     `NothingToTrust` (no grants, no pi resources, no record: no question; grants committed later stay out),
@@ -3984,8 +4002,8 @@ resumed: a local Task has no item to find it by); and `devices` (the user's devi
 where something happened the user hasn't seen, with when), `session_flags` (the sessions the user flagged, each
 with its kind's key and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, the
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
-on them, their pictures beside the pages), and `app_runs` and `app_run_host_answers` (the live app runs, each with its
-project folder's number, and the ones the user always allows on the host; "App runs"), and `items`, `comments`,
+on them, their pictures beside the pages), and `project_apps` and `project_app_host_answers` (the live project apps, each with its
+project folder's number, and the ones the user always allows on the host; "Project apps"), and `items`, `comments`,
 `labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
@@ -4049,7 +4067,7 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 - A clone Piton has no record of making gets a row without a base when a session or a list has to name it. It stays
   unrecorded: no item, and no parent's work claims it.
 - No number decides what a sandbox opens, what's trusted, or which files are deleted: that goes by the folder's path and Git
-  configuration, read when it's needed. Trust, host answers for app runs, chats, drafts, relations, and deletions still
+  configuration, read when it's needed. Trust, host answers for project apps, chats, drafts, relations, and deletions still
   refer to a project by its path.
 
 **Items** (`work/`, `state/items.rs`): the user's work as Piton keeps it, with or without a tracker. Nothing calls it yet:
@@ -4267,12 +4285,17 @@ denies:
    (a dotfiles repository), is write-denied; protected files (below) too. Every folder on the way to a level, an agent
    directory, or a link target is fixed in place (a literal write deny on the folder, not what's in it, as for the
    files fnox loads): Seatbelt checks a rename only against the paths it names, so otherwise an agent in a dotfiles
-   workspace could move a linked folder aside and put its own in its place. These files change only through a write
+   workspace could move a linked folder aside and put its own in its place. The project's own folders are fixed the same
+   way, with the folders above them: the session's folder, its checkout, the checkout's source, and a `.config/` of theirs that
+   holds a fnox file. What's in them is
+   written as the other rules decide; `touch .` in the project's folder is refused. These files change only through a write
    the user approves ("Protected files"). The workspace's own `.agents/` stays writable. So are Git's hooks and
    configuration (`agent/git.rs`), which Git on the host runs: in any `.git` folder of the checkout and its source,
    `hooks/`, `config`, `config.worktree`, and `commondir` (which points Git at another git directory); the
    checkout's own `.git`, which can't be removed or replaced; and, for a checkout whose `.git` is a file (a linked
-   worktree, a submodule), that file and the shared git directory's same entries. The rest of `.git` stays writable:
+   worktree, a submodule) or a link, that entry and the same entries of the shared git directory and of the
+   worktree's own folder in it, with both and the folders above them fixed in place. When Git can't say which directory that is, the launch is refused
+   (`SandboxError::UnknownGitDir`). The rest of `.git` stays writable:
    commits, branches, fetches, pushes, rebases, `git worktree add`, and `git submodule update` of initialized
    submodules work. What writes a `config` or `hooks/` in a `.git` folder fails, and the user runs it on the host or
    outside the checkout: `git config --local`, `git remote add`, `husky install`, `git submodule init` (so
@@ -4280,7 +4303,7 @@ denies:
    record tracking. Not covered, as in Claude Code: a `.git` entry created below the checkout's top level (a `gitdir:`
    file or a symlink to a git directory the agent built elsewhere), which makes Git run in that folder use it; denying
    it would also break `git worktree add` and checking out initialized submodules, which create such `.git` files. Nor
-   the git directories Git keeps inside `.git` for linked worktrees (`worktrees/`) and submodules (`modules/`).
+   the git directories Git keeps inside `.git` for other linked worktrees (`worktrees/`) and submodules (`modules/`).
    Hook logic in tracked files (husky, lefthook) runs wherever Git runs; the daemon's Git that runs hooks runs in the
    sandbox ("Workers"). `allow_git_control_files = true` (in `yolo`, or the user's own) drops these Git rules, for users
    who'd rather let agents set up hooks; it's accepted only in the user's own files ("Where a key may be set"), so a repository can't turn the protection off for
@@ -4377,7 +4400,7 @@ writable from the sandbox, which runs the real `ssh` with `ProxyCommand=piton ga
 
 Known limits: in `standard` and `yolo` the network is open, so anything readable can leave, and localhost TCP services are reachable; a trusted provider host is reachable by anything in pi's process; an app
 an agent starts in an iOS Simulator with `simctl` runs outside its sandbox, with the user's access to files (`standard` opens
-CoreSimulator's service; only the app tools contain what they open, "App control"); pi's own credentials are readable in pi's process
+CoreSimulator's service; only `open_ios_app` contains what it opens, "App control"); pi's own credentials are readable in pi's process
 (its read tool, its MCP servers; commands can't read `auth.json` or `mcp-auth.json`, step 4), and provider keys in its
 environment reach commands too, except keys behind the credential proxy ("Launching pi"); a web page that breaks out of
 Chromium in a sandboxed session gets what a command there has ("App control"); macOS only.
@@ -4418,7 +4441,8 @@ Changes are gated where they're written:
 1. **OS sandbox.** Each sandboxed launch carries raw Seatbelt rules: `(deny file-write* ...)` with regexes
    for `<source>/.piton` (excluding `<source>/.piton/.local`), `.pi` at any depth in the checkout (excluding
    the `.pi/settings.json.lock` folder itself, which pi creates to read the project's settings), and fnox's config
-   file names at any depth. Every
+   file names at any depth. In a worker's session the source's `.pi/` and fnox config files are closed too, the lock included
+   (`ProtectedRoots::closes`); the worker's agent can't propose changes to them. Every
    protected name matches in any case (`.PI`, `.PITON`), since APFS is case-insensitive by
    default; the daemon's own path check compares the same way. So every write by any process in the sandbox fails:
    shell commands, scripts, `git checkout`, MCP servers, pi itself. The library's typed grants can't express a
@@ -4542,7 +4566,7 @@ adds `reason`: `unknown_token`, `wrong_process`, or `not_yet`; `not_allowed` add
 | `process_stop` | pi | no | — |
 | `preview_show` | pi | no (the user opens it, or doesn't) | — |
 | `preview_pick` | pi | yes, and it approves nothing | — |
-| `app_run` | pi | a start on the host, unless always allowed, or in another session's place | once |
+| `project_app` | pi | a start on the host, unless always allowed, or in another session's place | once |
 | `worker_list` | pi | no | — |
 | `changed` | pi | no | — |
 | `mcp_servers` | pi | no | — |
@@ -4852,7 +4876,7 @@ and by block reports; the daemon checks it again before granting anything.
 | --- | --- | --- |
 | The control socket | A sandbox that reached it could approve its own requests and start host sessions | None; the daemon's operations go through the channel |
 | The state folder, for writing | It holds trust decisions and the agent socket | None; reads go through fact requests |
-| Configuration levels, pi's agent directory, protected files, fnox's files, and the folders on their way | They decide what later sessions may do | An approved write (diff), delete, or rename through the channel |
+| Configuration levels, pi's agent directory, protected files, fnox's files, the project's folders, and the folders on their way | They decide what later sessions may do | An approved write (diff), delete, or rename through the channel |
 | A socket an entry allows, and the folders on its way | Moved aside, another socket could take its place | None |
 | The user's own `"deny"`, `"read"`, and `false` switches | The user's explicit choice | None; the user edits the entry |
 | Credentials while fnox is on | The sandbox could run `fnox get` | A host run the user approves |
@@ -5024,8 +5048,8 @@ with no helper and no policy, and only a saved `runtime = "host"` entry or the u
   - **pi has a tree too**, so what it started itself ends with it: MCP servers, and in a host session the agent's
     commands, which pi runs. There each session its commands start has the memory limit; pi itself never does. pi
     stops a host session's timed-out command by its process group, so what leaves the group stays until the session ends.
-  - Limit: when the daemon itself is killed, what its commands had running stays (an app run's ends at the next start:
-    "App runs").
+  - Limit: when the daemon itself is killed, what its commands had running stays (a project app's ends at the next start:
+    "Project apps").
 - Limit: commands the daemon runs don't go through fnox's proxy. And pi reports a call running before its permission
   gate decides, so another command could ask the daemon to run a call that's still waiting for an `ask` answer; only a
   command the user granted runs widened that way, and any other rerun asks the user.
@@ -5169,13 +5193,13 @@ only a process's first refusal and folds repeats; refusals inside commands that 
 
 Every request and its outcome is logged in the daemon log, never a command's output.
 
-### App runs
+### Project apps
 
-A project's app, running from one checkout with a seed (#994; use in [daemon.md](daemon.md#app-runs)). The project's
-configuration describes it (`[app_runs.<name>]`, `config/model/tables/app_runs.rs`), an agent starts it by name, and the
-daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows nothing about how the app is shown.
+A project's app, running from one checkout with a seed (#994; use in [daemon.md](daemon.md#your-projects-apps)). The project's
+configuration describes it (`[apps.<name>]`, `config/model/tables/project_apps.rs`), an agent starts it by name, and the
+daemon owns it (`cli/src/project_apps/`, `daemon/project_apps.rs`). A project app knows nothing about how the app is shown.
 
-- **The agent names a run, never a command.** The definition is read from the source checkout's `.piton/`, a protected
+- **The agent names an app, never a command.** The definition is read from the source checkout's `.piton/`, a protected
   file, for a worker too. The agent gives a name and a seed file, whose real path must be in the checkout or the
   project's `.piton/.local/`. A definition grants nothing by itself, so it isn't part of the trust question.
 - **One task per run** (`driver.rs`) runs the definition's commands and is the only one that changes its state. The state
@@ -5195,7 +5219,7 @@ daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows not
 - **A Mac app Piton builds** (`Launch::Xcode`, #999): the run's one process is the reloader, `piton xcode-app`
   (`cli/src/xcode_app/`), where the run's commands run. So the daemon never builds, parses, or writes anything in an
   agent's checkout. Its spec is in its environment; it takes asks (`reload`, `open`) as lines of JSON on its input and says
-  `ready`, `building`, `updated`, `quit`, and `failed` the same way on its output (`app_runs/xcode.rs`). When its input
+  `ready`, `building`, `updated`, `quit`, and `failed` the same way on its output (`project_apps/xcode.rs`). When its input
   closes it quits the app and ends, so a killed daemon leaves no app; and the library in the app quits it when the reloader
   is gone.
   - *Build:* `xcodebuild` with every function replaceable, opaque types erased, and no hardened runtime, all on its command
@@ -5212,31 +5236,31 @@ daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows not
   - *Focus:* `open -g`, and in front only when the app was the front one as it was quit.
   - *Platform:* only `mac.rs` opens and quits a Mac app, and `build.rs` names the Mac as its destination; the plan, the
     patches, and the library are written for the Simulator too (#998).
-- **One holder at a time** (`AppRuns::claim`): a name once per checkout of a project, or once per Mac with `once_per =
+- **One holder at a time** (`ProjectApps::claim`): a name once per checkout of a project, or once per Mac with `once_per =
   "mac"`. A start that finds its place taken is refused with the holder; `replace` asks the user when the holder is another
   session's, and stops exactly the run they were told of.
 - **It ends with its session:** the session's task waits for its runs to end before it says the session ended
   (`Hooks::ending`), so a worker's deletion and the daemon's shutdown wait too. `stop` has 20 s.
-- **After a crash:** `app_runs` in the state database has each live run's `Spec` and its processes (each by its pid and when
+- **After a crash:** `project_apps` in the state database has each live run's `Spec` and its processes (each by its pid and when
   it started), never its environment. Its folder is a number, that of the checkout the start looked at, and the paths are
   read from that folder's row; a start whose folder can't be recorded is refused. The next start ends them, then runs
   `stop` with the same folder and variables, its environment and sandbox resolved again, before any session resumes. A sandboxed run's `stop` never runs on the host: when
   its sandbox can't be resolved, it doesn't run.
 - **Its output** is the last 256 KB, in memory, for its own session's agent: every sandbox can read the daemon's `logs/`.
-- **Shown** in the session's `context` line (`app_runs`), so in the App Runs widget and, for the keyboard, in the session
-  menu. Open is the user's alone (`session.app_run`): the daemon opens the address, or the Mac app of a run on the host.
+- **Shown** in the session's `context` line (`project_apps`), so in the Apps widget and, for the keyboard, in the session
+  menu. Open is the user's alone (`session.project_app`): the daemon opens the address, or the Mac app of a run on the host.
   An app the agent built runs outside every sandbox once it's opened, so a sandboxed run's is never opened.
 
-The agent's side is `app_run` on `agent.sock` (`agent/app_runs.rs`) and the pi package's `app-runs` extension, whose tools
+The agent's side is `project_app` on `agent.sock` (`agent/project_apps.rs`) and the pi package's `project-apps` extension, whose tools
 are there only when the project describes a run.
 
 ### Launching on the host
 
-One set of rules for what an agent has the daemon launch outside every sandbox: app runs now, and deploying (below) once
+One set of rules for what an agent has the daemon launch outside every sandbox: project apps now, and deploying (below) once
 it's built.
 
 1. **The user allowed it,** for one project and exactly what they were shown. No repository, configuration file, or agent
-   can. A kept answer is in the state database (`app_run_host_answers`), beside the trust decisions, and `piton trust
+   can. A kept answer is in the state database (`project_app_host_answers`), beside the trust decisions, and `piton trust
    reset` forgets both.
 2. **It's trust in the project's agents.** What runs is code from a checkout the agent writes, whatever the command says.
    The question says so.

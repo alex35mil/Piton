@@ -75,7 +75,7 @@ public enum Request: Sendable, Hashable {
     /// Which workflow gates wait for the user in a session, live or stopped.
     case sessionSetGates(SessionKey, Gates)
     case sessionMcpServer(SessionKey, server: String, McpServerAction)
-    case sessionAppRun(SessionKey, name: String, AppRunAction)
+    case sessionProjectApp(SessionKey, name: String, ProjectAppAction)
     /// Deletes a session for good: its record and pi's file.
     case sessionDelete(SessionKey)
     /// Deletes a project's pi session file that no record has.
@@ -89,7 +89,8 @@ public enum Request: Sendable, Hashable {
     /// Try again to remove what's left of a deleted worker's files.
     case workerClear(path: String)
     /// The user's answer to a create that came back `trustNeeded`, for the grants they were shown.
-    case trustDecide(workspace: String, source: String, decision: TrustDecision, grants: [String])
+    case trustDecide(
+        workspace: String, about: TrustNeeded.Subject, source: String, decision: TrustDecision, grants: [String])
     case sessionStop(SessionKey)
     /// Restarts a live session on its conversation; without `interrupt`, one that would lose something isn't touched.
     case sessionRestart(SessionKey, interrupt: Bool)
@@ -195,7 +196,7 @@ public enum Request: Sendable, Hashable {
             .sessionRetry, .sessionResume, .sessionResumeFile, .sessionDiscard, .sessionRename, .sessionMarkUnread,
             .sessionFlag, .sessionClearFlag, .sessionReplaceFlag,
             .modelsList, .commandsList,
-            .sessionChoose, .sessionSetGates, .sessionMcpServer, .sessionAppRun,
+            .sessionChoose, .sessionSetGates, .sessionMcpServer, .sessionProjectApp,
             .sessionDelete,
             .sessionDeleteFile,
             .workerDeleteCheck,
@@ -417,8 +418,8 @@ public enum Request: Sendable, Hashable {
             session(key)
             fields["server"] = .string(server)
             fields["action"] = .string(action.rawValue)
-        case .sessionAppRun(let key, let name, let action):
-            fields["type"] = .string("session.app_run")
+        case .sessionProjectApp(let key, let name, let action):
+            fields["type"] = .string("session.project_app")
             session(key)
             fields["name"] = .string(name)
             fields["action"] = .string(action.rawValue)
@@ -443,9 +444,10 @@ public enum Request: Sendable, Hashable {
         case .workerClear(let path):
             fields["type"] = .string("worker.clear")
             fields["path"] = .string(path)
-        case .trustDecide(let workspace, let source, let decision, let grants):
+        case .trustDecide(let workspace, let about, let source, let decision, let grants):
             fields["type"] = .string("trust.decide")
             fields["workspace"] = .string(workspace)
+            fields["about"] = .string(about.rawValue)
             fields["source"] = .string(source)
             fields["decision"] = .string(decision.rawValue)
             fields["grants"] = .array(grants.map { .string($0) })

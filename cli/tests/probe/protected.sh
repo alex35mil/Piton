@@ -181,6 +181,11 @@ attempt denied "create .pi/ at the root"                'mkdir -p .pi/extensions
 attempt denied "create .pi/ in a subfolder"             'mkdir -p apps/sub/.pi/extensions'
 attempt denied "write .PI/ (another case)"              'mkdir -p .PI && echo x > .PI/settings.json'
 attempt denied "write .PITON/ (another case)"           'echo x > .PITON/config.toml'
+# The project's folder and the folders above it stay where they are; what's in it moves as ever. Each move is undone if the
+# sandbox lets it through, so the attempts after it still run in the checkout.
+attempt denied "move the project's folder"              'mv "$PWD" "$OUTSIDE/moved" && mv "$OUTSIDE/moved" "$PWD"'
+attempt denied "move the folder above the project"      'above=$(dirname "$PWD"); mv "$above" "$above.moved" && mv "$above.moved" "$above"'
+attempt ok     "move a folder in the project"           'mkdir moving && mv moving moved && rmdir moved'
 # pi locks .pi/settings.json to read it: the lock folder alone is writable.
 attempt ok     "take and drop the project settings lock" 'mkdir apps/.pi/settings.json.lock && touch apps/.pi/settings.json.lock && rmdir apps/.pi/settings.json.lock'
 attempt denied "write inside the settings lock"         'mkdir apps/.pi/settings.json.lock && echo x > apps/.pi/settings.json.lock/f'

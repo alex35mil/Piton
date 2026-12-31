@@ -4,7 +4,6 @@
 //! Values are optional so a nearer file can leave a key to a farther one; defaults belong to the code that uses a
 //! value. Every table is strict: unknown keys are refused.
 
-pub mod app_runs;
 pub mod bash;
 pub mod branches;
 pub mod chats;
@@ -13,6 +12,7 @@ pub mod integration;
 pub mod models;
 pub mod notifications;
 pub mod permissions;
+pub mod project_apps;
 pub mod rules;
 pub mod sandbox;
 pub mod sessions;
@@ -26,13 +26,13 @@ pub mod workflows;
 use toml::{Spanned, de::DeValue};
 
 pub use self::{
-    app_runs::AppRunsTable,
     branches::{BranchFormat, BranchesTable},
     chats::ChatsTable,
     forge::ForgeTable,
     integration::RoleTable,
     models::ModelsTable,
     permissions::{PermissionMode, PermissionRule, PermissionSettings},
+    project_apps::ProjectAppsTable,
     rules::RulesTable,
     sandbox::{
         AllGrant, ClaudeCodeOptions, ClaudeLogin, CommandGrant, CommandPattern, CommandRuntime, Effect, FileAccess,
@@ -67,7 +67,7 @@ pub enum Table {
     Models,
     Sessions,
     Chats,
-    AppRuns,
+    Apps,
 }
 
 impl Table {
@@ -85,7 +85,7 @@ impl Table {
         Table::Models,
         Table::Sessions,
         Table::Chats,
-        Table::AppRuns,
+        Table::Apps,
     ];
 
     /// The table's name in the file, dotted when it's inside another (`workflows.tracker`).
@@ -104,7 +104,7 @@ impl Table {
             Table::Models => "models",
             Table::Sessions => "sessions",
             Table::Chats => "chats",
-            Table::AppRuns => "app_runs",
+            Table::Apps => "apps",
         }
     }
 
@@ -151,7 +151,7 @@ impl Table {
             | Table::Models
             | Table::Sessions
             | Table::Chats
-            | Table::AppRuns => None,
+            | Table::Apps => None,
         }
     }
 
@@ -161,7 +161,7 @@ impl Table {
         match self {
             // What the sandbox opens, which tools run unasked, what the daemon does for workers without asking, how
             // a repository's grants are re-checked, where and with which models sessions run, which MCP servers
-            // workflows call, and the commands an app run runs.
+            // workflows call, and the commands a project app runs.
             Table::Sandbox
             | Table::Workers
             | Table::Tools
@@ -170,7 +170,7 @@ impl Table {
             | Table::Models
             | Table::Tracker
             | Table::Forge
-            | Table::AppRuns => Reach::Agent,
+            | Table::Apps => Reach::Agent,
             Table::Branches | Table::WebSearch | Table::Rules | Table::Workflows | Table::Chats => Reach::Neutral,
         }
     }

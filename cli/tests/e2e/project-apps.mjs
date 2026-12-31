@@ -1,9 +1,9 @@
-// End-to-end tests of app runs (`[app_runs.<name>]`, cli/src/app_runs/) through the daemon: an agent's requests on
+// End-to-end tests of project apps (`[apps.<name>]`, cli/src/project_apps/) through the daemon: an agent's requests on
 // agent.sock, the context line the apps show them from, the user's actions, and what a killed daemon leaves.
-// Usage (in cli/): cargo build && node tests/e2e/app-runs.mjs, or `mise run cli:test:sockets`.
+// Usage (in cli/): cargo build && node tests/e2e/project-apps.mjs, or `mise run cli:test:sockets`.
 //
 // The sessions run on the host here, as in worker.mjs. A sandboxed session's runs, and the question before one leaves the
-// sandbox, need the host: app-runs-host.mjs.
+// sandbox, need the host: project-apps-host.mjs.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -13,15 +13,15 @@ import { agentRequest, cli, git, piSession, runTests, sleep, viewClient } from "
 
 /// A server that answers on $PORT, and writes down what its commands got.
 const WEB = `
-[app_runs.web]
+[apps.web]
 prepare = 'echo prepare >> order'
 seed = 'echo "seed $(cat "$PITON_SEED")" >> order'
 start = 'exec node server.js'
 ports = ["PORT"]
 url = "http://localhost:$PORT/"
-stop = 'echo "stop $PITON_APP_RUN $PORT $(basename "$PITON_SEED") $PWD" >> order'
+stop = 'echo "stop $PITON_APP $PORT $(basename "$PITON_SEED") $PWD" >> order'
 
-[app_runs.dev]
+[apps.dev]
 start = 'touch launched'
 stop = 'rm -f launched'
 once_per = "mac"
@@ -68,7 +68,7 @@ async function worker(ctx, name) {
     writeFileSync(join(path, "seed"), "worker");
     return path;
 }
-const ask = (session, op) => agentRequest(session.relay, session.token, { type: "app_run", op });
+const ask = (session, op) => agentRequest(session.relay, session.token, { type: "project_app", op });
 const start = (session, name, more = {}) => ask(session, { kind: "start", name, ...more });
 const alive = (pid) => {
     try {
@@ -95,7 +95,7 @@ async function serve(session, dir, seed = "seeds/a") {
 const shows = (c, session, name, state) =>
     c.wait((l) => {
         if (l.type !== "context" || l.session !== session.key) return false;
-        return l.context.app_runs?.some((run) => run.name === name && run.state.kind === state);
+        return l.context.project_apps?.some((run) => run.name === name && run.state.kind === state);
     });
 
 await runTests({
@@ -107,7 +107,7 @@ await runTests({
         assert.deepEqual(listed.runs, []);
 
         const started = await start(session, "web", { seed: "seeds/a" });
-        assert.equal(started.type, "app_run", JSON.stringify(started));
+        assert.equal(started.type, "project_app", JSON.stringify(started));
         assert.equal(started.run.state.kind, "ready");
         assert.equal(await (await fetch(started.run.address)).text(), "hello");
         await shows(c, session, "web", "starting");
@@ -125,18 +125,18 @@ await runTests({
 
         const first = Number(readFileSync(join(ctx.source, "pid"), "utf8"));
         writeFileSync(join(ctx.source, "seeds/a"), "no users");
-        const resetting = c.waitNew((l) => l.context?.app_runs?.some((run) => run.state.kind === "seeding"));
-        await c.req("session.app_run", { session: session.key, name: "web", action: "reset" });
+        const resetting = c.waitNew((l) => l.context?.project_apps?.some((run) => run.state.kind === "seeding"));
+        await c.req("session.project_app", { session: session.key, name: "web", action: "reset" });
         await resetting;
-        await c.waitNew((l) => l.context?.app_runs?.some((run) => run.state.kind === "ready"));
+        await c.waitNew((l) => l.context?.project_apps?.some((run) => run.state.kind === "ready"));
         assert.ok(!alive(first), "the app was started again");
         assert.equal(order(ctx.source).at(-1), "seed no users");
         assert.equal(await (await fetch(started.run.address)).text(), "hello", "at the same address");
 
-        await c.req("session.app_run", { session: session.key, name: "web", action: "stop" });
+        await c.req("session.project_app", { session: session.key, name: "web", action: "stop" });
         await shows(c, session, "web", "stopped");
         assert.ok(!alive(Number(readFileSync(join(ctx.source, "pid"), "utf8"))));
-        const open = await c.reqRaw("session.app_run", { session: session.key, name: "web", action: "open" });
+        const open = await c.reqRaw("session.project_app", { session: session.key, name: "web", action: "open" });
         assert.match(open.error, /isn't ready/);
         c.close();
     },
@@ -169,7 +169,7 @@ await runTests({
         assert.equal(held.refusal.kind, "held");
         assert.equal(held.refusal.holder.session, one.key);
         const replacing = start(two, "dev", { replace: true });
-        const question = await c.question("piton:app_run:");
+        const question = await c.question("piton:project_app:");
         assert.match(question.title, /Replace/);
         assert.deepEqual(question.answers.map((a) => a.answer), ["once", "deny"], "never always");
         await c.answer(two.key, question, "once");

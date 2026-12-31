@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { configHome } from "./config.mjs";
 import { cli, sleep } from "./worker-fixture.mjs";
 
-const RUN = `[app_runs.limit]\nstart = 'ulimit -Sn > app-run-limit'\nstop = 'true'\nonce_per = "mac"\n`;
+const RUN = `[apps.limit]\nstart = 'ulimit -Sn > app-limit'\nstop = 'true'\nonce_per = "mac"\n`;
 
 /// Starts the test's daemon again with `openFiles` as its limits (`startDaemon`), and with a pi that first writes down the
 /// limit it was given: Node raises its own as it starts.

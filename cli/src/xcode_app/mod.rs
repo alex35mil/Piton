@@ -1,5 +1,5 @@
-//! An app built from an Xcode project and kept running with its sources' changes: the reloader, a process of an app run
-//! (`piton xcode-app`, `crate::app_runs::xcode`). It runs where the run's commands run, so the daemon never builds, parses,
+//! An app built from an Xcode project and kept running with its sources' changes: the reloader, a process of a project app
+//! (`piton xcode-app`, `crate::project_apps::xcode`). It runs where the run's commands run, so the daemon never builds, parses,
 //! or writes anything in the agent's checkout.
 //!
 //! - [`follow`]: the loop: saves, asks, hot reload or a build, and the app's end.
@@ -35,7 +35,7 @@ pub const SPEC_ENV: &str = "PITON_XCODE_APP";
 /// What the reloader builds and runs, in the checkout it's started in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spec {
-    /// The app run's name: its builds' folder.
+    /// The project app's name: its builds' folder.
     pub name: String,
     pub app: XcodeApp,
     /// What the app gets in its environment.

@@ -53,7 +53,7 @@ export function listed(open: OpenApp, shown: Shown): string {
     const everything = [...open.list(shown)]
     switch (listing.kind) {
         case "unavailable":
-            return `The screen is ${shown.screen.width}×${shown.screen.height}. No elements: ${listing.why}. Point at places in the picture (view_app).`
+            return `The screen is ${shown.screen.width}×${shown.screen.height}. No elements: ${listing.why}. Point at places in the picture (view_screen).`
         case "listed":
             break
     }
@@ -139,8 +139,8 @@ export function changeText(change: Change): string {
         case "elements":
             return "The screen changed."
         case "picture":
-            return "The picture changed, and no element that's listed: view_app shows it."
+            return "The picture changed, and no element that's listed: view_screen shows it."
         case "nothing":
-            return "Nothing changed on the screen: the app may not have got it, or shows nothing for it."
+            return "Nothing changed on the screen: it may not have got through, or shows nothing for it."
     }
 }

@@ -44,7 +44,7 @@ the session, which shows why, with Keep Worker and Retry. When only some files c
 
 Every live session, idle ones included, keeps a few files open in the daemon, so it raises its own limit of open files when it
 starts, whether launchd, a terminal, or the dev instance started it; there's nothing to set. Its log says how many it has room
-for (`open files: room for 10240; what the daemon starts keeps 256`). Sessions, commands, and app runs keep the limit the daemon
+for (`open files: room for 10240; what the daemon starts keeps 256`). Sessions, commands, and your project's apps keep the limit the daemon
 was started with. When it still runs out, a message says that Piton has too many files open: try again in a moment, or stop
 some sessions.
 
@@ -361,9 +361,10 @@ bindings = {
 }
 ```
 
-`[workspace.widgets] shown` lists the session's widgets (`work`, `app_runs`, `diff`, `context`, `limits`, `environment`) in display order.
+`[workspace.widgets] shown` lists the session's widgets (`work`, `apps`, `diff`, `context`, `limits`, `environment`) in display order.
+`apps` is [your project's apps](#your-projects-apps) the session runs, not Piton's own.
 Each entry is a widget's name, or a table with its `name` and options: `extended = true` starts it extended (every
-widget but `limits` and `app_runs`, which have one form). Per device only at the setting level: a device's list says which widgets it
+widget but `limits` and `apps`, which have one form). Per device only at the setting level: a device's list says which widgets it
 shows, in what order, and each one's options. An unknown or repeated name, or an option the widget doesn't take, fails
 the file. Settings > Workspace writes the whole list of the section in effect there, a widget with no option set as
 its name.
@@ -1141,26 +1142,28 @@ An agent can also read what was said in another agent's conversation, and search
 `search_conversation`): any agent of its project, running, stopped, or archived. It sees your messages and that agent's,
 with their times, but no tool calls or their output. The other agent isn't started or told.
 
-### App runs
+### Your project's apps
+
+These are the apps your project makes, not Piton's own on your Mac, iPhone, and iPad.
 
 An agent can run your project's app from its own checkout, with a seed it wrote for the change, so you can try the change
 without setting anything up. The project's configuration says how, once for each app:
 
 ```toml
 # .piton/config.toml
-[app_runs.web]
+[apps.web]
 prepare = "pnpm install"                    # once, before the first seed
 seed = 'pnpm db:seed "$PITON_SEED"'         # before every start
-start = 'pnpm dev --port "$PORT"'           # the only key a run can't go without
+start = 'pnpm dev --port "$PORT"'           # the only key an app can't go without
 ports = ["PORT"]                            # variables that each get a free port
 url = "http://localhost:$PORT"              # on this Mac: localhost, *.localhost, 127.0.0.1, [::1]
 reload = "touch src/main.ts"                # for an app that doesn't take changed code by itself
 stop = "pnpm db:drop"                       # what's left to do; Piton ends the processes itself
 
-[app_runs.desktop]
+[apps.desktop]
 start = "make run"                          # finishes once it launched the app
 stop = "make quit"                          # needed then: Piton can't end what macOS launched
-app = "build/Desktop.app"                   # what Open opens while the run is on the host
+app = "build/Desktop.app"                   # what Open opens while the app runs on the host
 needs_host = true                           # it can't work in the sandbox: a start asks you
 once_per = "mac"                            # one at a time on this Mac; unset: one per checkout
 timeout = "20m"                             # for each step; unset: 10m
@@ -1170,30 +1173,30 @@ A Mac app needs no commands: name its Xcode project and scheme, and Piton builds
 agent saves it.
 
 ```toml
-[app_runs.mac]
+[apps.mac]
 xcode = { project = "Desktop.xcodeproj", scheme = "Desktop" }   # or an .xcworkspace
 seed = 'scripts/seed.sh "$PITON_SEED"'                          # the other keys work as above
 ```
 
 - **`xcode`** stands in for `start`, `ready`, `reload`, `url`, and `app`. It also takes `configuration` (unset: `Debug`) and
   `arguments`, more arguments for `xcodebuild` (`["-allowProvisioningUpdates"]`). Your project's code and settings don't
-  change: what Piton needs is on the build's command line, and it builds into `.build/piton-app-runs/` in the checkout, which
+  change: what Piton needs is on the build's command line, and it builds into `.build/piton-apps/` in the checkout, which
   Git ignores by itself.
 - **A saved change shows in under a second** when it's in the body of a SwiftUI view that's on screen, or in what that view
   calls of its own. The app keeps its state.
 - **Any other change is built, and the app opened again,** once saving pauses: a new file or property, AppKit code, a view
-  that isn't on screen. Code that doesn't compile leaves the app as it was. The App Runs widget says which happened and why.
+  that isn't on screen. Code that doesn't compile leaves the app as it was. The Apps widget says which happened and why.
 - **It doesn't take your focus.** The app opens behind the one you're in, and opens again in front only when it was in front.
-- **It always runs on the host,** so a start asks you (below). Quitting the app stops the run.
-- **Images, other resources, and the project itself** aren't followed: the agent's `reload_app_run` builds them.
+- **It always runs on the host,** so a start asks you (below). Quitting the app does what Stop does.
+- **Images, other resources, and the project itself** aren't followed: the agent's `reload_app` builds them.
 - **An app with the App Sandbox** works, but each change is built: the App Sandbox keeps hot reload out. When such an app
-  ends, Piton can't tell whether you quit it or it crashed, so the run shows as failed and says so.
+  ends, Piton can't tell whether you quit it or it crashed, so it shows as failed and says so.
 - **For an app that supports only macOS 26 or later,** an API newer than its oldest macOS isn't reported here: your project's
   own builds do that.
 - It needs Xcode, not only its command line tools. Hot reload uses private parts of SwiftUI: when an update of macOS or Xcode
   changes them, every change is built instead.
 
-The keys that describe a run:
+The keys that describe an app:
 
 - **`ready`** says how Piton tells that the app is ready: `"url"` (its `url` answers; the default when there is one),
   `"exit"` (`start` finished, and what it launched keeps running; the default otherwise, and it needs `stop`), or
@@ -1202,33 +1205,36 @@ The keys that describe a run:
 - **Every command** runs at the checkout's top folder in the shell pi uses, with the session's environment and:
   - `PITON_SEED`: the seed file's path, when the agent gave one. It's a file of the checkout or of the project's
     `.piton/.local/`.
-  - `PITON_APP_RUN`: a name unique to the run, such as `web_3fa9c1d2`, for a database of its own.
+  - `PITON_APP`: a name unique to each run of the app, such as `web_3fa9c1d2`, for a database of its own.
   - the variables of `ports`.
-- **Levels** merge per key, so your `config.local.toml` can change one key of a committed run. It's read from the project's
+- **Levels** merge per key, so your `config.local.toml` can change one key of a committed app. It's read from the project's
   own checkout, never from a worker's copy: an agent changes it only with your approval, and a branch that changes it is
   tried once it's merged.
 
-**What you do.** Ask an agent to run the app. The session's App Runs widget shows each run with its state and address, and
+**What you do.** Ask an agent to run the app. The session's Apps widget shows each app it runs with its state and address, and
 Open, Reset to Seed, and Stop; the same actions are in the session's menu and ⌘K. Open is only on the Mac that runs Piton,
-where the app is. A run that failed shows why.
+where the app is. One that failed shows why.
 
-**The sandbox and the host.** A run is in its session's sandbox. A dev server listens on TCP, which the `standard` profile
-allows (`allow_tcp_listening`). A run that needs the host, or that the agent asks to run there, asks you first:
+**The sandbox and the host.** An app runs in its session's sandbox. A dev server listens on TCP, which the `standard` profile
+allows (`allow_tcp_listening`). One that needs the host, or that the agent asks to run there, asks you first:
 
-- **Allow once**, **Always allow**, or **Deny**. Always is kept for this project, this run, and exactly the settings you
+- **Allow once**, **Always allow**, or **Deny**. Always is kept for this project, this app, and exactly the settings you
   were shown: when one changes, you're asked again. `piton trust reset` forgets it. No configuration file can allow it.
-- **It's trust in the project's agents.** The run's commands are protected, but what they call (your scripts, the app
+- **It's trust in the project's agents.** The app's commands are protected, but what they call (your scripts, the app
   itself) is code in the agent's checkout, which it can change. Always allow lets it run that on the host without asking.
-- In a session on the host, its runs are on the host too, and `[tools.permissions]` rules decide whether the agent may
-  start one (`start_app_run`), as for any tool.
+- In a session on the host, its apps run on the host too, and `[tools.permissions]` rules decide whether the agent may
+  start one (`start_app`), as for any tool.
 
-**One at a time.** A checkout has one run of each name, and a `once_per = "mac"` run exists once for the whole project.
+**One at a time.** Each app runs once per checkout, and one with `once_per = "mac"` once for the whole project.
 An agent whose start finds it taken is told who holds it, and taking another session's place asks you.
 
 **When they end.** With their session, before its worker is deleted, and when Piton quits or restarts: `stop` gets up to
 20 seconds, then the processes end. After a crash, Piton ends what was left as it starts again.
 
-A run's output stays in memory, for its session's agent only.
+An app's output stays in memory, for its session's agent only.
+
+To look at something itself, an agent opens [an iOS app](#ios-apps-in-a-simulator) or [a page](#web-pages-in-a-browser) of its
+own. Closing that (`close_screen`) leaves the app you're trying running: only `stop_app` ends it.
 
 ### Credential proxy (fnox, experimental)
 
@@ -1237,9 +1243,9 @@ placeholders, and fnox, outside the sandbox, puts the real values (read from 1Pa
 into the requests its rules allow. An agent that reads `GITHUB_PERSONAL_ACCESS_TOKEN` gets `fnox_proxy_...`.
 
 When fnox is used (`[integrations.fnox]`) and a fnox config with a `[proxy]` table applies to the workspace, every session,
-sandboxed or on the host, starts as `fnox --non-interactive proxy run --no-sandbox -- <the usual command>`. fnox finds
-its config itself: the global `~/.config/fnox/config.toml`, and `fnox.toml` files in the workspace and its parents.
-Where no `[proxy]` applies, launches run without it. `--no-sandbox` turns fnox's own sandbox off: Piton's applies.
+sandboxed or on the host, starts as `fnox --non-interactive proxy run --no-sandbox -- <the usual command>`. fnox uses
+the global `~/.config/fnox/config.toml` and its files in folders outside Git above the workspace; its files in a Git
+repository only once you trust them ("fnox files in a repository", below). Where no `[proxy]` applies, launches run without it. `--no-sandbox` turns fnox's own sandbox off: Piton's applies.
 
 A global config for a Mac whose secrets live in 1Password:
 
@@ -1314,6 +1320,26 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
   `fnox-<uid>`, `/tmp/fnox-<uid>`, as Piton's environment sets them) and any file named like its socket
   (`<hex>-fnoxd.sock`) are closed, and no `[sandbox]` entry, approved command, or `grant = "all"` opens them. A
   `$TMPDIR` socket entry still reaches everything else there.
+- **fnox files in a repository need your trust.** They say where your secrets go, and name programs that fnox runs outside
+  the sandbox. So before a session starts with them, Piton asks, and shows:
+  - each rule as `NAME goes to host`;
+  - the providers, leases, and plugins the files define, and the secrets they use (never a value: `…` stands for one);
+  - each file, and each one they name by path, such as a plugin or a lease's script, with the start of its SHA-256.
+
+  This is a question of its own, whatever you said about the project ("Repository trust"). It covers every fnox file in the
+  checkout, an untracked `fnox.local.toml` too, those of repositories above it or that a file links to,
+  and what one of them imports from anywhere. The answer is
+  for the project and these contents: when one of the files changes, the next start asks again, and a worker with the same
+  files shares the answer. While you haven't said yes, fnox runs in the folder above the outermost repository, where it
+  finds your own files only; pi still starts in the workspace. When one of your own files links into a repository or
+  imports a file there, your files can't be used without it, and starts are refused until you trust it or take it out.
+  The files they name are read-only in the sandbox like fnox's own, whatever you answered, with the links that lead to them. Any
+  other file a program uses, such as one it starts in turn or finds after `cd tools`, isn't checked, and an agent can
+  change it: the question says so for each command and plugin. A file that a command itself writes counts too, so
+  such a command makes the next start ask again. Trust only what you've read. A trusted file that a pull changes while a session runs may be read by that
+  session's fnox; the next start asks. A folder that isn't in Git counts as yours, also one you downloaded. Where no
+  `[proxy]` applies, fnox isn't used and nothing is asked. `piton trust status|allow|deny|reset --fnox [<path>]` answers
+  ahead.
 - **Project fnox files are protected.** `fnox.toml`, `.fnox.toml`, `.config/fnox.toml`, their `.local` and profile
   forms (`fnox.<profile>.toml`), at any depth in the checkout: an agent proposes changes and you approve each, as for
   `.pi/`. Every other file fnox loads for a launch (`fnox config-files`: the global config, imports) is read-only in
@@ -1322,7 +1348,7 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
   start. An agent proposes changes to these files too (written at the real path once you approve), but no command
   approval opens them, and their folders are never writable.
 - **What happens when something's wrong.** fnox enabled but not installed: no session starts. A broken fnox config:
-  the launch is refused with fnox's error. A secret fnox can't read (1Password unreachable, a wrong token, a missing
+  the launch is refused with fnox's error; one in a repository is asked about first, with that error. A secret fnox can't read (1Password unreachable, a wrong token, a missing
   item): the session starts, and requests that need that secret are refused. The apps show a warning after the
   conversation ("fnox couldn't read these secrets when this session started: NAME (reason)"), and pi.nvim a
   notification and a status entry ("fnox: N secrets unavailable"). fnox retries a missing secret on the next request
@@ -1413,7 +1439,11 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
   directory (`sessionDir`, `PI_CODING_AGENT_SESSION_DIR`) needs a `"write"` entry.
 - **Always closed:** protected files (`.piton/`, `.pi/`, except the lock pi takes to read `.pi/settings.json`), every
   configuration level, pi's agent directory except its runtime state, the files fnox loads, what their symlinks point
-  to (a dotfiles repository), and the folders on the way to each, so none can be moved aside and replaced. Also the
+  to (a dotfiles repository), and the folders on the way to each, so none can be moved aside and replaced. The project's
+  folder, its source, and the folders above them stay in place the same way: files in the project are created, moved,
+  and removed freely, but the folder itself can't be moved, deleted, or touched. So `touch .` fails there, and unpacking
+  straight into it with a tool that also sets the folder's own time (`rsync -a x/ .`, `cp -Rp x/. .`, `tar` with a `./`
+  entry) writes the files and then reports an error; `rsync -r`, `cp -R`, or a subfolder avoid it. Also the
   daemon's state folder (except `logs/` for reading and `agent.sock`), the daemon's control socket, and the state
   folder of a development daemon running beside it.
 - **Closed to commands:** pi's credentials in its agent directory, `auth.json` (provider logins) and `mcp-auth.json`
@@ -1436,7 +1466,8 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
   branches, fetches, pushes, worktrees, and updating initialized submodules work. What writes a repository's
   configuration or hooks fails in the sandbox: run `husky install`, `git config --local`, `git remote add`,
   `git submodule update --init`, and `git clone` or `git init` into the checkout on the host (or clone outside the
-  checkout); `git push -u` pushes but can't record tracking. Known limit, as in Claude Code: an agent can create a
+  checkout); `git push -u` pushes but can't record tracking. A linked worktree whose repository can't be found doesn't
+  start in the sandbox until it's repaired (`git worktree repair`). Known limit, as in Claude Code: an agent can create a
   `.git` file or symlink in a subfolder pointing at a repository it built elsewhere, whose settings Git uses when run
   in that folder; check a folder an agent created before running Git there. Hooks still run in the sandbox; only
   writing these files is closed. `allow_git_control_files = true` (below) lifts it.
@@ -1578,7 +1609,7 @@ show` lists them all with their source. The apps' settings don't list `silence`:
 ### iOS apps in a Simulator
 
 An agent can open an iOS app in a Simulator, look at it, use it, and read its output, with tools of Piton's own (`open_ios_app`,
-`view_app`, and the others). Your tool permissions apply to them as to any tool.
+`view_screen`, and the others). Your tool permissions apply to them as to any tool.
 
 - **What it needs:** Xcode with an iOS Simulator. Without one, the agent is told what's missing.
 - **A Simulator of its own:** each session has one, apart from yours and from other sessions'. It shuts down when the agent's run
@@ -1596,7 +1627,7 @@ An agent can open an iOS app in a Simulator, look at it, use it, and read its ou
 ### Web pages in a browser
 
 An agent can open a web page, look at it, use it, and read its console and network errors, with tools of Piton's own (`open_page`,
-`view_app`, and the others), with no Piton window open. A rule for `open_page` matches the address or the file's path, as
+`view_screen`, and the others), with no Piton window open. A rule for `open_page` matches the address or the file's path, as
 `fetch`'s does: `ask = ["open_page(https://*)"]`. It covers what the agent opens, not where the page goes from there.
 
 - **The browser** is Chrome Headless Shell, which the daemon downloads when a page is first opened (about 106 MB, 206 MB on disk). The
@@ -2084,10 +2115,11 @@ piton trust allow [<path>]             # trust the grants as they are now
 piton trust deny [<path>]              # restrictions only, and pi loads nothing of the project's
                                        # --grants '<json list>': for the grants you were shown (status --json);
                                        # refused, exit 4, when they changed since
-piton trust reset [<path>]             # forget it, and the app runs you always allow on the host: the next launch asks
+piton trust reset [<path>]             # forget it, and the project's apps you always allow on the host: the next launch asks
 piton trust reset --local-files [<path>]   # the project's config.local.toml and mcp.local.json are your own, though
                                        # Git had them once; refused while it has them
 piton trust status|allow|deny|reset --folder [<folder>]   # the settings of that folder, for the projects below it
+piton trust status|allow|deny|reset --fnox [<path>]       # the fnox files in a repository (Credential proxy, above)
 ```
 
 `piton config check` says whether the repository, and each folder above that needs it, is trusted, and lists the grants
@@ -2187,7 +2219,7 @@ them on demand: nothing goes into a system prompt.
   waits as long as `approvals.timeout` allows. If the call ends first, the review closes and nothing is written.
 - **Outside a session** (an editor, your own tools): read-only unless `config.host.toml` sets
   `[mcp_server] allow_configuration_changes = true`. Even then, `set` changes only `[chats]`, `[workflows.branches]`, `[workflows]`, `[rules]`, `[tools.web_search]`, and the
-  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[tools.bash]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[app_runs]`,
+  client file. It refuses `[sandbox]`, `[tools.permissions]`, `[tools.bash]`, `[workers]`, `[trust]`, `[sessions]`, `[models]`, `[apps]`,
   `[workflows.tracker]`, `[workflows.forge]`, a whole `[tools]` or `[workflows]`, and the host file, which decide what an agent may do or how the daemon runs. Change those in a Piton
   session, where you approve the diff, or edit the file yourself. A tool outside a session never widens a sandbox.
 

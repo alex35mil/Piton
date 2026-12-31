@@ -1,5 +1,4 @@
 mod agent;
-mod app_runs;
 mod apps;
 mod browser;
 mod chat;
@@ -19,6 +18,7 @@ mod pi;
 mod previews;
 mod processes;
 mod project;
+mod project_apps;
 mod relations;
 mod search;
 mod session;

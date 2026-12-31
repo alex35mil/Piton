@@ -1,5 +1,5 @@
-//! App runs: a project's app running from one checkout, as `[app_runs.<name>]` describes it
-//! (`config/model/tables/app_runs.rs`). The daemon owns each run; it belongs to the session that started it and ends
+//! Project apps: a project's app running from one checkout, as `[apps.<name>]` describes it
+//! (`config/model/tables/project_apps.rs`). The daemon owns each run; it belongs to the session that started it and ends
 //! with it. It knows nothing about how an app is shown.
 //!
 //! - [`state`]: where a run is, and what can happen to it.
@@ -8,7 +8,7 @@
 //! - [`ready`]: whether its address answers.
 //! - [`xcode`]: the reloader of an app Piton builds and keeps up to date (`crate::xcode_app`).
 //!
-//! This file has the runs there are ([`AppRuns`]) and what makes one take another's place.
+//! This file has the runs there are ([`ProjectApps`]) and what makes one take another's place.
 
 mod driver;
 mod logs;
@@ -34,7 +34,7 @@ pub use self::{
     xcode::ShownUpdate,
 };
 use crate::{
-    config::tables::app_runs::{AppRunDefinition, Launch, OncePer},
+    config::tables::project_apps::{Launch, OncePer, ProjectAppDefinition},
     launch::Env,
     project::identity::FolderId,
     session::{SessionKey, lock},
@@ -44,10 +44,10 @@ use crate::{
 const SHOWN_LINES: usize = 12;
 
 /// Everything a run was started with but its environment, which may hold secrets: what the daemon keeps on disk to end
-/// it after a crash (`state/app_runs.rs`).
+/// it after a crash (`state/project_apps.rs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
-    /// Unique among all runs, in letters, digits, and `_`: `PITON_APP_RUN`.
+    /// Unique among all runs, in letters, digits, and `_`: `PITON_APP`.
     pub id: String,
     pub session: SessionKey,
     pub name: String,
@@ -58,7 +58,7 @@ pub struct Spec {
     pub checkout: PathBuf,
     /// Whether it runs on the host, with no sandbox.
     pub host: bool,
-    pub definition: AppRunDefinition,
+    pub definition: ProjectAppDefinition,
     pub ports: BTreeMap<String, u16>,
     pub seed: Option<PathBuf>,
 }
@@ -66,7 +66,7 @@ pub struct Spec {
 impl Spec {
     /// What its commands get beside the session's environment.
     pub fn variables(&self) -> Env {
-        let mut variables: Env = [("PITON_APP_RUN".to_string(), self.id.clone())].into();
+        let mut variables: Env = [("PITON_APP".to_string(), self.id.clone())].into();
         if let Some(seed) = &self.seed {
             variables.insert("PITON_SEED".into(), seed.to_string_lossy().into_owned());
         }
@@ -113,7 +113,7 @@ pub enum Opens {
 }
 
 /// One run, live or over.
-pub struct AppRun {
+pub struct ProjectApp {
     pub spec: Spec,
     pub logs: Arc<Logs>,
     now: watch::Receiver<Now>,
@@ -126,7 +126,7 @@ pub struct Driven {
     pub asked: mpsc::UnboundedReceiver<Ask>,
 }
 
-impl AppRun {
+impl ProjectApp {
     pub fn now(&self) -> Now {
         self.now.borrow().clone()
     }
@@ -191,7 +191,7 @@ impl AppRun {
     }
 
     /// The run as the apps show it.
-    pub fn shown(&self) -> ShownAppRun {
+    pub fn shown(&self) -> ShownProjectApp {
         let Now { state, since, update } = self.now();
         let failed = match &state {
             State::Failed { .. } => true,
@@ -204,7 +204,7 @@ impl AppRun {
             | State::Stopping
             | State::Stopped => false,
         };
-        ShownAppRun {
+        ShownProjectApp {
             name: self.spec.name.clone(),
             host: self.spec.host,
             address: self.spec.address(),
@@ -221,7 +221,7 @@ impl AppRun {
 
 /// A run in the session's context line.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ShownAppRun {
+pub struct ShownProjectApp {
     pub name: String,
     pub state: State,
     /// When it got to its state (Unix ms).
@@ -241,16 +241,16 @@ pub struct ShownAppRun {
 
 /// The runs there are, oldest first: every live one, and each session's last one of a name once it's over.
 #[derive(Default)]
-pub struct AppRuns(Mutex<Vec<Arc<AppRun>>>);
+pub struct ProjectApps(Mutex<Vec<Arc<ProjectApp>>>);
 
-impl AppRuns {
+impl ProjectApps {
     /// The live run that `spec` can't run beside.
-    pub fn holder(&self, spec: &Spec) -> Option<Arc<AppRun>> {
+    pub fn holder(&self, spec: &Spec) -> Option<Arc<ProjectApp>> {
         holder(&lock(&self.0), spec)
     }
 
     /// Takes `spec`'s place, unless a live run holds it. The run is preparing from now on.
-    pub fn claim(&self, spec: Spec) -> Result<(Arc<AppRun>, Driven), Arc<AppRun>> {
+    pub fn claim(&self, spec: Spec) -> Result<(Arc<ProjectApp>, Driven), Arc<ProjectApp>> {
         let mut runs = lock(&self.0);
         if let Some(holder) = holder(&runs, &spec) {
             return Err(holder);
@@ -258,7 +258,7 @@ impl AppRuns {
         runs.retain(|run| run.spec.session != spec.session || run.spec.name != spec.name);
         let (sender, now) = watch::channel(Now::new(State::Preparing));
         let (asks, asked) = mpsc::unbounded_channel();
-        let run = Arc::new(AppRun {
+        let run = Arc::new(ProjectApp {
             spec,
             logs: Arc::default(),
             now,
@@ -273,13 +273,13 @@ impl AppRuns {
         lock(&self.0).retain(|run| run.spec.id != id);
     }
 
-    pub fn of_session(&self, session: SessionKey) -> Vec<Arc<AppRun>> {
+    pub fn of_session(&self, session: SessionKey) -> Vec<Arc<ProjectApp>> {
         let runs = lock(&self.0);
         runs.iter().filter(|run| run.spec.session == session).cloned().collect()
     }
 
     /// `session`'s run `name`.
-    pub fn find(&self, session: SessionKey, name: &str) -> Option<Arc<AppRun>> {
+    pub fn find(&self, session: SessionKey, name: &str) -> Option<Arc<ProjectApp>> {
         self.of_session(session).into_iter().find(|run| run.spec.name == name)
     }
 
@@ -315,14 +315,14 @@ impl AppRuns {
     }
 }
 
-fn live(run: &AppRun) -> bool {
+fn live(run: &ProjectApp) -> bool {
     match run.phase() {
         Phase::Busy | Phase::Ready => true,
         Phase::Over => false,
     }
 }
 
-fn holder(runs: &[Arc<AppRun>], spec: &Spec) -> Option<Arc<AppRun>> {
+fn holder(runs: &[Arc<ProjectApp>], spec: &Spec) -> Option<Arc<ProjectApp>> {
     runs.iter().find(|run| live(run) && run.spec.excludes(spec)).cloned()
 }
 
@@ -361,7 +361,7 @@ pub fn seed_file(seed: &str, checkout: &Path, source: &Path) -> Result<PathBuf, 
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::config::tables::app_runs::tests::definition;
+    use crate::config::tables::project_apps::tests::definition;
 
     pub fn spec(session: SessionKey, checkout: &str, more: &str) -> Spec {
         Spec {
@@ -381,7 +381,7 @@ pub mod tests {
     /// One per checkout, or one per Mac when either says so; another project's run of the same name never counts.
     #[test]
     fn a_place_is_held_by_one_run() {
-        let runs = AppRuns::default();
+        let runs = ProjectApps::default();
         let (first, driven) = runs.claim(spec(1, "/w/a", "")).unwrap_or_else(|_| panic!("free"));
         assert!(runs.claim(spec(2, "/w/b", "")).is_ok(), "another checkout");
         let held = runs.claim(spec(3, "/w/a", "")).err().unwrap();
@@ -401,7 +401,7 @@ pub mod tests {
 
     #[test]
     fn ports_are_free_and_apart() {
-        let runs = AppRuns::default();
+        let runs = ProjectApps::default();
         let names = ["A".to_string(), "B".to_string()];
         let ports = runs.free_ports(&names).unwrap();
         assert_ne!(ports["A"], ports["B"]);

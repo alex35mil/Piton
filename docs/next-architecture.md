@@ -374,7 +374,7 @@ The items keep the plan's order, apart from the user's order on the board.
 
 | Answered on the runner | Passed to the host |
 | --- | --- |
-| commands, the sandbox, file writes, processes, the browser, app runs | items, documents and other work files, messages, chats, starts, shipping, previews |
+| commands, the sandbox, file writes, processes, the browser, project apps | items, documents and other work files, messages, chats, starts, shipping, previews |
 
 Questions for the user always go to the host.
 
@@ -535,7 +535,7 @@ Today, a plan is also a file and a comment on the tracker. With this design, a p
 
 ## What stays, changes, and goes
 
-**Stays:** the daemon that owns every pi, the sandbox and its questions, permissions, chats and their memory, messages, gates, reviews, notifications, previews, app runs, the merge queue's turns, and configuration files.
+**Stays:** the daemon that owns every pi, the sandbox and its questions, permissions, chats and their memory, messages, gates, reviews, notifications, previews, project apps, the merge queue's turns, and configuration files.
 
 **Changes:**
 
@@ -610,7 +610,7 @@ It ran on a copy of the real database, the real work folders, and this repositor
 - 35 finished Tasks were still open in Piton's old record. They follow GitHub.
 - Two sessions were about another repository, which wasn't read. They're kept, with no item. The real conversion reads every connected repository.
 - Pull request state changes aren't kept, only their current state. The chats' search index isn't either: it's rebuilt from the conversations.
-- Six of the old tables were empty: blockers, failed starts, host answers for app runs, the merge queue, worker deletions, and leftover processes. Host answers and failed starts are copied when there are any. The conversion stops if a merge, a deletion, or a leftover process is still going, and it lists waived blockers to set again by hand.
+- Six of the old tables were empty: blockers, failed starts, host answers for project apps, the merge queue, worker deletions, and leftover processes. Host answers and failed starts are copied when there are any. The conversion stops if a merge, a deletion, or a leftover process is still going, and it lists waived blockers to set again by hand.
 - **Not rehearsed:** the few work folders of two other projects, and starting a new Piton on the result, since it doesn't exist yet.
 
 ### The exception to the migration rule
@@ -671,7 +671,7 @@ None of these changes an identity or an owner:
 - **What waits for the user (#867):** adds a table of what's waiting, for a session and item.
 - **Parts that never finish (#948):** nothing to add. The item stays In Progress, and deleting its worker can say so.
 - **Agents' flags (#974):** nothing to add. A flag already says who set it.
-- **Review Panel (#981):** previews already belong to the item. App runs belong to a project folder.
+- **Review Panel (#981):** previews already belong to the item. Project apps belong to a project folder.
 - **Walkthroughs (#996):** adds steps under a preview.
 - **Merging branches together (#1054):** nothing to add. One merge can have several deliveries.
 - **Questions and answers in history (#1058):** adds a table under the session.

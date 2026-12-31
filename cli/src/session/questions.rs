@@ -53,8 +53,8 @@ pub enum Ask {
     SessionStart(agent::session_starts::Asked),
     /// Updating the source's branch after shipping changes protected files.
     SourceUpdate(agent::source_updates::Asked),
-    /// Starting an app run on the host, or in another one's place.
-    AppRun(Box<agent::app_runs::Asked>),
+    /// Starting a project app on the host, or in another one's place.
+    ProjectApp(Box<agent::project_apps::Asked>),
     /// An explicit lift from code in pi's process.
     Lift(PendingLift),
     /// Anything else code in pi's process asks to approve (`agent.sock` `approve`): a permission prompt, a file review.
@@ -198,7 +198,7 @@ impl Ask {
             Ask::Worker(_) => "worker",
             Ask::SessionStart(_) => "start",
             Ask::SourceUpdate(_) => "source_update",
-            Ask::AppRun(_) => "app_run",
+            Ask::ProjectApp(_) => "project_app",
             Ask::Lift(_) => "lift",
             Ask::Approval(_) => "approval",
             Ask::Save(_) => "save",
@@ -216,7 +216,7 @@ impl Ask {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
-            | Ask::AppRun(_)
+            | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_) => Class::Approval,
@@ -239,7 +239,7 @@ impl Ask {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::SourceUpdate(_)
-                | Ask::AppRun(_)
+                | Ask::ProjectApp(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
                 | Ask::Save(_)
@@ -260,7 +260,7 @@ impl Ask {
             Ask::Worker(asked) => asked.abandoned(),
             Ask::SessionStart(asked) => asked.abandoned(),
             Ask::SourceUpdate(asked) => asked.abandoned(),
-            Ask::AppRun(asked) => asked.abandoned(),
+            Ask::ProjectApp(asked) => asked.abandoned(),
             Ask::Lift(lift) => lift.reply.is_closed(),
             Ask::Approval(approval) => approval.reply.is_closed(),
             Ask::Save(save) => save.reply.is_closed(),
@@ -277,7 +277,7 @@ impl Ask {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
-            | Ask::AppRun(_)
+            | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
@@ -334,7 +334,7 @@ impl Ask {
                 Left::Nothing
             }
             // Dropping it closes its reply: the operation doesn't happen.
-            (Ask::Worker(_) | Ask::SessionStart(_) | Ask::SourceUpdate(_) | Ask::AppRun(_), _) => Left::Nothing,
+            (Ask::Worker(_) | Ask::SessionStart(_) | Ask::SourceUpdate(_) | Ask::ProjectApp(_), _) => Left::Nothing,
             (Ask::Lift(lift), _) => {
                 let _ = lift.reply.send(agent::lift::LiftDecision::Refused {
                     reason: ran_out("ask again if it's still needed"),
@@ -459,7 +459,7 @@ impl Shown {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::SourceUpdate(_)
-                | Ask::AppRun(_)
+                | Ask::ProjectApp(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
                 | Ask::Save(_)
@@ -612,7 +612,7 @@ impl Questions {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
-            | Ask::AppRun(_)
+            | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
@@ -642,7 +642,7 @@ impl Questions {
                 | Ask::Worker(_)
                 | Ask::SessionStart(_)
                 | Ask::SourceUpdate(_)
-                | Ask::AppRun(_)
+                | Ask::ProjectApp(_)
                 | Ask::Lift(_)
                 | Ask::Approval(_)
                 | Ask::Save(_)
@@ -697,7 +697,7 @@ impl Questions {
                         | Ask::Worker(_)
                         | Ask::SessionStart(_)
                         | Ask::SourceUpdate(_)
-                        | Ask::AppRun(_)
+                        | Ask::ProjectApp(_)
                         | Ask::Lift(_)
                         | Ask::Approval(_)
                         | Ask::Save(_)
@@ -789,7 +789,7 @@ impl Questions {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
-            | Ask::AppRun(_)
+            | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
@@ -985,7 +985,7 @@ impl Entry {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
-            | Ask::AppRun(_)
+            | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_)
@@ -1092,7 +1092,7 @@ mod tests {
             | Ask::Worker(_)
             | Ask::SessionStart(_)
             | Ask::SourceUpdate(_)
-            | Ask::AppRun(_)
+            | Ask::ProjectApp(_)
             | Ask::Lift(_)
             | Ask::Approval(_)
             | Ask::Save(_) => serde_json::from_value(json!({

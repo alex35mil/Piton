@@ -145,7 +145,7 @@
         "from_session": 9,
         "scope": "CLAUDE_CODE_OAUTH_TOKEN · ~/.config/fnox/config.toml"
       },
-      "app_runs": [
+      "project_apps": [
         {
           "name": "web",
           "state": {

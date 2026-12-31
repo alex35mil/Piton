@@ -31,7 +31,7 @@
 //! - [`messages`]: a message an agent sends to its parent or a child, or its answer to a question it got.
 //! - [`user_request`]: why the session's agent or workflow stops for the user.
 //! - [`user_news`]: what the session's agent or workflow has to tell the user, though nothing is needed from them.
-//! - [`app_runs`]: the session's app runs: starting one, its output, and reloading, resetting, or stopping it.
+//! - [`project_apps`]: the session's project apps: starting one, its output, and reloading, resetting, or stopping it.
 //! - [`browser`]: the session's browser for web pages, and DevTools' messages to and from it.
 //! - [`form`]: a form the agent or other code in pi's process asks the user to fill in, and its typed answer.
 //! - [`previews`]: what the agent shows the user, for them to open.
@@ -41,7 +41,6 @@
 
 mod agent_conversations;
 pub mod answer;
-pub mod app_runs;
 pub mod approval;
 pub mod block;
 mod browser;
@@ -63,6 +62,7 @@ pub mod open;
 pub mod preview_picks;
 mod previews;
 mod processes;
+pub mod project_apps;
 mod protected;
 pub mod queue;
 pub(crate) mod relations;
@@ -82,9 +82,10 @@ pub use self::run::{Ran, RanBy, RanRuntime};
 pub use self::{
     channel::{LAUNCH_TOKEN_ENV, SOCKET_ENV, TOKEN_ENV, Tokens},
     command::{Matched, analyze, grant_for},
-    git::{GitControl, GitControlEntry},
+    git::{GitControl, GitControlEntry, UnknownGitDir},
     protected::{
-        Controls, Protected, ProtectedFacts, ProtectedRoots, canonical_target, fixed_entries, lexical, link_entries,
+        Controls, Protected, ProtectedFacts, ProtectedRoots, canonical_target, fixed_entries, fnox_folder, lexical,
+        link_entries,
     },
     run::{Approved, Failed, PiShell, Rerun, RunDecision, RunRequest, Runtime, Why, host_env},
     socket::{FILE, bind, random_hex, serve},

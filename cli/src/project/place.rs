@@ -230,6 +230,21 @@ impl CheckoutPlace {
             relation: self.relation.clone(),
         }
     }
+
+    /// This checkout as seen from `folder`, however it's written, for what depends on the folder a program starts in. It has to
+    /// be in this checkout.
+    pub fn workspace_at(&self, folder: &Path) -> Result<Workspace> {
+        let path = canonical(folder)?;
+        let CheckoutPlace { checkout, relation } = CheckoutPlace::containing(&path)?;
+        match checkout == self.checkout {
+            true => Ok(Workspace {
+                path,
+                checkout,
+                relation,
+            }),
+            false => Err(PlaceRefusal::Another { path, found: checkout }),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -315,6 +330,18 @@ pub mod tests {
         assert_eq!(
             CheckoutPlace::at(&written.join("src")),
             Err(PlaceRefusal::Inside { path: app.join("src") })
+        );
+        // Seen from the folder, it's the same checkout; from another's, none of this one.
+        let place = CheckoutPlace::at(&written).unwrap();
+        let seen = place.workspace_at(&written.join("src")).unwrap();
+        assert_eq!((seen.path, seen.checkout), (app.join("src"), app.clone()));
+        let fix = disk.worker(&app, "fix");
+        assert_eq!(
+            place.workspace_at(&fix).map(|seen| seen.path),
+            Err(PlaceRefusal::Another {
+                path: fix.clone(),
+                found: fix
+            })
         );
         // Nothing keeps such a path: as a kept one it's refused.
         assert!(matches!(

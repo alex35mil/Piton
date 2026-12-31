@@ -25,9 +25,9 @@ await runTests({
         assert.ok(openFiles(ctx) > given, `${openFiles(ctx)} files`);
         assert.deepEqual(written(ctx, "pi-limit"), sessions.map(() => String(given)));
 
-        const run = await agentRequest(sessions[0].relay, sessions[0].token, { type: "app_run", op: { kind: "start", name: "limit" } });
+        const run = await agentRequest(sessions[0].relay, sessions[0].token, { type: "project_app", op: { kind: "start", name: "limit" } });
         assert.equal(run.run?.state.kind, "ready", JSON.stringify(run));
-        assert.deepEqual(written(ctx, "app-run-limit"), [String(given)]);
+        assert.deepEqual(written(ctx, "app-limit"), [String(given)]);
 
         for (const { key } of sessions) await c.req("session.stop", { session: key });
         assert.equal(await settledFiles(ctx), before, "ended sessions leave no file open");

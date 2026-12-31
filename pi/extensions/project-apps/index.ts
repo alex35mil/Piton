@@ -1,36 +1,29 @@
 /**
- * App Runs Extension
+ * Project Apps Extension
  *
- * The project's app, run from this session's checkout as `[app_runs.<name>]` in the project's configuration describes
- * it. The agent names a run and a seed, never a command; piton's daemon runs it, asks the user before one leaves the
- * sandbox or takes another session's place, and ends it with the session (`cli/src/app_runs/`). The tools are there only
- * in a session piton's daemon launched, in a project that describes a run.
+ * The project's app, run from this session's checkout as `[apps.<name>]` in the project's configuration describes
+ * it. The agent names an app and a seed, never a command; piton's daemon runs it, asks the user before one leaves the
+ * sandbox or takes another session's place, and ends it with the session (`cli/src/project_apps/`). The tools are there only
+ * in a session piton's daemon launched, in a project that describes an app.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox"
 
 import {
-    appRun,
+    projectApp,
     channel,
     type AppLaunch,
-    type AppRun,
-    type AppRunDescription,
-    type AppRunOp,
-    type AppRunOutcome,
+    type ProjectApp,
+    type ProjectAppDescription,
+    type ProjectAppOp,
+    type ProjectAppOutcome,
     type AppUpdate,
     type SessionChannel,
 } from "../__lib/agent.js"
 import { resolveSettingsAsync, section } from "../__lib/settings.js"
 
-export const APP_RUN_TOOLS = [
-    "list_app_runs",
-    "start_app_run",
-    "app_run_logs",
-    "reload_app_run",
-    "reset_app_run",
-    "stop_app_run",
-] as const
+export const PROJECT_APP_TOOLS = ["list_apps", "start_app", "app_logs", "reload_app", "reset_app", "stop_app"] as const
 
 function describeUpdate(update: AppUpdate): string {
     switch (update.kind) {
@@ -45,7 +38,7 @@ function describeUpdate(update: AppUpdate): string {
     }
 }
 
-function describeRun(run: AppRun): string {
+function describeRun(run: ProjectApp): string {
     const where = run.host ? "on the host" : "in the sandbox"
     const at = run.address ? ` at ${run.address}` : ""
     switch (run.state.kind) {
@@ -81,7 +74,7 @@ function describeLaunch(launch: AppLaunch): [string, string | null][] {
     }
 }
 
-function describeDefinition(run: AppRunDescription): string {
+function describeDefinition(run: ProjectAppDescription): string {
     const commands = [
         ["prepare", run.prepare],
         ["seed", run.seed],
@@ -97,14 +90,14 @@ function describeDefinition(run: AppRunDescription): string {
 }
 
 /** What the agent reads; a run that failed, a refusal, and a denial fail the call. */
-export function describeOutcome(outcome: AppRunOutcome): string {
+export function describeOutcome(outcome: ProjectAppOutcome): string {
     switch (outcome.kind) {
         case "list": {
             const runs = outcome.runs.map(describeRun)
             return [
-                "The project describes:",
+                "The apps the project describes:",
                 ...outcome.described.map(describeDefinition),
-                runs.length > 0 ? `This session's runs:\n${runs.join("\n")}` : "This session has no runs.",
+                runs.length > 0 ? `This session's apps:\n${runs.join("\n")}` : "This session runs none of them.",
             ].join("\n")
         }
         case "run": {
@@ -123,31 +116,31 @@ export function describeOutcome(outcome: AppRunOutcome): string {
     }
 }
 
-export function registerAppRunTools(
+export function registerProjectAppTools(
     pi: Pick<ExtensionAPI, "registerTool">,
     session: SessionChannel,
-    ask: typeof appRun = appRun,
+    ask: typeof projectApp = projectApp,
 ): void {
-    const answer = async (op: AppRunOp, signal: AbortSignal | undefined) => {
+    const answer = async (op: ProjectAppOp, signal: AbortSignal | undefined) => {
         const outcome = await ask(session, op, signal)
         return { content: [{ type: "text" as const, text: describeOutcome(outcome) }], details: outcome }
     }
-    const name = Type.String({ description: "The run's name, from list_app_runs" })
+    const name = Type.String({ description: "The app's name, from list_apps" })
 
     pi.registerTool({
-        name: "list_app_runs",
-        label: "list app runs",
+        name: "list_apps",
+        label: "list apps",
         description:
-            "List the ways this project's configuration describes to run its app, with their commands, and this session's runs.",
+            "List the project's apps you can run, as its configuration describes them with their commands, and the ones this session runs.",
         parameters: Type.Object({}),
         execute: (_id, _params, signal) => answer({ kind: "list" }, signal),
     })
 
     pi.registerTool({
-        name: "start_app_run",
-        label: "start app run",
+        name: "start_app",
+        label: "start app",
         description:
-            "Run the project's app from this session's checkout, with a seed you wrote for the change, so the user can try it. Waits until it's ready and returns its address, or fails with its last output. The user sees it in Piton's apps and opens it there; it ends with this session. A Mac app described by its Xcode project then shows your changes by itself as you save files, by hot reload or by a build and relaunch. Use this instead of starting the app with bash.",
+            "Run the project's app from this session's checkout, with a seed you wrote for the change, so the user can try it. Waits until it's ready and returns its address, or fails with its last output. The user sees it in Piton's apps and opens it there; it ends with this session. A Mac app described by its Xcode project then shows your changes by itself as you save files, by hot reload or by a build and relaunch. Use this instead of starting the app with bash. To see or use an app yourself, open it with open_page or open_ios_app.",
         parameters: Type.Object({
             name,
             seed: Type.Optional(
@@ -165,7 +158,7 @@ export function registerAppRunTools(
             replace: Type.Optional(
                 Type.Boolean({
                     description:
-                        "Stop the run that holds this one's place. Yours: starts over. Another session's: only when the user wants it; Piton asks them",
+                        "Stop the running app that holds this one's place. Yours: starts over. Another session's: only when the user wants it; Piton asks them",
                 }),
             ),
         }),
@@ -173,9 +166,10 @@ export function registerAppRunTools(
     })
 
     pi.registerTool({
-        name: "app_run_logs",
-        label: "app run logs",
-        description: "The last lines one of this session's app runs printed, also after it stopped or failed.",
+        name: "app_logs",
+        label: "app logs",
+        description:
+            "The last lines the project's app printed, started with start_app in this session, also after it stopped or failed. For what you opened to look at, use read_screen_output.",
         parameters: Type.Object({
             name,
             lines: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000, description: "Default 100" })),
@@ -184,47 +178,49 @@ export function registerAppRunTools(
     })
 
     pi.registerTool({
-        name: "reload_app_run",
-        label: "reload app run",
+        name: "reload_app",
+        label: "reload app",
         description:
-            "Make a running app take the code you changed, keeping its data. A run described by its Xcode project does that by itself as you save: call this only to have it now, to learn what became of a change, or after changing a resource or the project. It fails with the compiler's errors when the code doesn't build. Refused when the run has no reload command: the app reloads by itself, or needs start_app_run with replace.",
+            "Make the project's running app take the code you changed, keeping its data. An app described by its Xcode project does that by itself as you save: call this only to have it now, to learn what became of a change, or after changing a resource or the project. It fails with the compiler's errors when the code doesn't build. Refused when the app has no reload command: it reloads by itself, or needs start_app with replace.",
         parameters: Type.Object({ name }),
         execute: (_id, params, signal) => answer({ kind: "reload", ...params }, signal),
     })
 
     pi.registerTool({
-        name: "reset_app_run",
-        label: "reset app run",
-        description: "Put a running app back to its seed, read again from its file. Returns once it's ready.",
+        name: "reset_app",
+        label: "reset app",
+        description:
+            "Put the project's running app back to its seed, read again from its file. Returns once it's ready.",
         parameters: Type.Object({ name }),
         execute: (_id, params, signal) => answer({ kind: "reset", ...params }, signal),
     })
 
     pi.registerTool({
-        name: "stop_app_run",
-        label: "stop app run",
-        description: "Stop one of this session's app runs, with everything it started.",
+        name: "stop_app",
+        label: "stop app",
+        description:
+            "End the project's running app, started with start_app in this session, with everything it started: the user can't use it any more either. To close only what you opened to look at, use close_screen.",
         parameters: Type.Object({ name }),
         execute: (_id, params, signal) => answer({ kind: "stop", ...params }, signal),
     })
 }
 
-/** Whether the project at `cwd` describes a run. A broken table counts: the daemon's answer then says what's wrong. */
-async function describesRuns(cwd: string): Promise<boolean> {
-    const part = (await resolveSettingsAsync(cwd)).app_runs
+/** Whether the project at `cwd` describes an app. A broken table counts: the daemon's answer then says what's wrong. */
+async function describesApps(cwd: string): Promise<boolean> {
+    const part = (await resolveSettingsAsync(cwd)).apps
     return "error" in part || Object.keys(section(part)).length > 0
 }
 
-export default async function appRuns(
+export default async function projectApps(
     pi: ExtensionAPI,
     env: NodeJS.ProcessEnv = process.env,
-    describes: (cwd: string) => Promise<boolean> = describesRuns,
+    describes: (cwd: string) => Promise<boolean> = describesApps,
 ): Promise<void> {
     const session = channel(env)
     switch (session.kind) {
         case "noSession":
             return
         case "session":
-            if (await describes(process.cwd())) registerAppRunTools(pi, session)
+            if (await describes(process.cwd())) registerProjectAppTools(pi, session)
     }
 }

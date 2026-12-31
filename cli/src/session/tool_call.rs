@@ -549,18 +549,18 @@ mod tests {
     fn a_call_in_words() {
         let args = json!({"target": {"ref": "e12"}});
         let words = json!({"type": "words", "about": "button \"Save\"", "outcome": "nothing changed"});
-        let mut kind = ToolKind::of("press_in_app", &args);
+        let mut kind = ToolKind::of("press_on_screen", &args);
         let result = json!({"content": [], "details": {"view": words}});
         kind.with_result(&args, &result, ToolStatus::Done);
         let about = Some("button \"Save\"".to_string());
         assert_eq!(kind, ToolKind::Other { input: about });
         assert_eq!(
-            summary("press_in_app", &kind, &args, &result).as_deref(),
+            summary("press_on_screen", &kind, &args, &result).as_deref(),
             Some("nothing changed")
         );
         assert_eq!(ToolView::of(result.get("details")), None, "not a view of its own");
         let mut script = ToolKind::of("codemode", &json!({"code": "x"}));
-        let calls = ["c/1", "c/2"].map(|id| json!({"id": id, "name": "press_in_app", "args": "{}", "status": "ok"}));
+        let calls = ["c/1", "c/2"].map(|id| json!({"id": id, "name": "press_on_screen", "args": "{}", "status": "ok"}));
         script.with_result(
             &json!({}),
             &json!({"details": {"calls": calls, "views": {"c/1": words}}}),

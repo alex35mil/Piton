@@ -22,9 +22,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     config::{
-        ConfigError, GitNotRun, GrantEntry, GrantFilter, Grants, KeptGrants, Known, LocalOrigin, Owner, Paths, Reach,
-        Reconfirm, TrustInputs, TrustSubject, WorkspaceInputs,
+        Approval, ConfigError, GitNotRun, GrantEntry, GrantFilter, Grants, KeptGrants, Known, LocalOrigin, Owner,
+        Paths, Reach, Reconfirm, TrustAbout, TrustInputs, TrustSubject, WorkspaceInputs,
     },
+    launch::fnox_files::Question,
     project::Workspace,
     state::{Decision, StateError, TrustKey, TrustRecord},
 };
@@ -58,8 +59,9 @@ pub struct Resources {
 impl Resources {
     pub fn of(inputs: &TrustInputs) -> Self {
         let resources = match inputs.about {
-            TrustSubject::Repository => PI_RESOURCES,
-            TrustSubject::Folder => FOLDER_RESOURCES,
+            TrustAbout::Repository => PI_RESOURCES,
+            TrustAbout::Folder => FOLDER_RESOURCES,
+            TrustAbout::Fnox { .. } => &[],
         };
         Self {
             pi: resources
@@ -126,14 +128,14 @@ impl TrustState {
             Some(TrustRecord {
                 decision: Decision::Declined,
                 ..
-            }) => match (inputs.about, unseen.is_empty()) {
-                (TrustSubject::Repository, false) => TrustState::Needed {
+            }) => match (&inputs.about, unseen.is_empty()) {
+                (TrustAbout::Repository | TrustAbout::Fnox { .. }, false) => TrustState::Needed {
                     grants,
                     resources,
                     added: unseen,
                     until_answered: GrantFilter::None,
                 },
-                (TrustSubject::Repository, true) | (TrustSubject::Folder, _) => {
+                (TrustAbout::Repository | TrustAbout::Fnox { .. }, true) | (TrustAbout::Folder, _) => {
                     TrustState::Declined { grants, resources }
                 }
             },
@@ -226,7 +228,7 @@ impl Decided {
                 added,
                 ..
             } => Some(TrustNeeded {
-                about: self.inputs.about,
+                about: self.inputs.about.subject(),
                 source: self.inputs.source.clone(),
                 grants: grants.clone(),
                 resources: resources.clone(),
@@ -263,11 +265,14 @@ fn undecided(inputs: &WorkspaceInputs) -> BTreeMap<PathBuf, Owner> {
     folders.chain(locals).collect()
 }
 
-/// Every decision a workspace depends on: the folders above it that need one, farthest first, then its repository.
+/// Every decision a workspace depends on: the folders above it that need one, farthest first, then its repository, then
+/// the fnox files in one.
 #[derive(Debug, Clone)]
 pub struct WorkspaceTrust {
     pub folders: Vec<Decided>,
     pub repository: Decided,
+    /// Whether fnox may use a repository's files for the workspace; `None` when none need an answer.
+    pub fnox: Option<Decided>,
     kept: KeptGrants,
     /// Local files seen in the repository now and not before: the daemon keeps them ([`TrustKey::CameWithGit`]).
     pub sighted: Vec<PathBuf>,
@@ -339,8 +344,41 @@ impl WorkspaceTrust {
             kept: KeptGrants::checked(repository.state.filter(), owners),
             folders,
             repository,
+            fnox: None,
             sighted,
         })
+    }
+
+    /// With the `question` about the fnox files of `workspace`, and what `recorded` holds for it.
+    pub fn with_fnox(
+        mut self,
+        workspace: &Workspace,
+        question: Question,
+        recorded: &dyn Fn(TrustKey<'_>) -> Result<Option<TrustRecord>, StateError>,
+    ) -> Result<Self, StateError> {
+        let Question { contents, lines } = question;
+        let inputs = TrustInputs {
+            about: TrustAbout::Fnox {
+                project: workspace.source().to_path_buf(),
+                contents: contents.hash.clone(),
+            },
+            source: workspace.path.clone(),
+            checkout: workspace.checkout.clone(),
+            shown_first: lines.clone(),
+            grants: lines,
+            trust: Default::default(),
+            mcp_servers: Vec::new(),
+        };
+        let record = recorded(key(&inputs))?;
+        let decided = Decided::new(inputs, record.as_ref());
+        self.kept.fnox = match &decided.state {
+            TrustState::Trusted { .. } => Approval::Approved {
+                contents: contents.hash,
+            },
+            TrustState::NothingToTrust | TrustState::Declined { .. } | TrustState::Needed { .. } => Approval::Own,
+        };
+        self.fnox = Some(decided);
+        Ok(self)
     }
 
     /// Which grants apply now, of every file.
@@ -360,14 +398,14 @@ impl WorkspaceTrust {
 
     /// Every decision, in the order they're asked.
     pub fn decisions(&self) -> impl Iterator<Item = &Decided> {
-        self.folders.iter().chain([&self.repository])
+        self.folders.iter().chain([&self.repository]).chain(&self.fnox)
     }
 
     /// A workspace with nothing to decide.
     #[cfg(test)]
     pub fn nothing() -> Self {
         let inputs = TrustInputs {
-            about: TrustSubject::Repository,
+            about: TrustAbout::Repository,
             source: PathBuf::new(),
             checkout: PathBuf::new(),
             grants: Grants::new(),
@@ -382,6 +420,7 @@ impl WorkspaceTrust {
                 inputs,
                 state: TrustState::NothingToTrust,
             },
+            fnox: None,
             sighted: Vec::new(),
         }
     }
@@ -541,7 +580,7 @@ impl LocalClaim {
                 Some((_, record)) => Ok(record.clone()),
                 None => recorded(key),
             },
-            TrustKey::Repository(_) | TrustKey::Folder(_) => recorded(key),
+            TrustKey::Repository(_) | TrustKey::Folder(_) | TrustKey::Fnox { .. } => recorded(key),
         };
         let trust = WorkspaceTrust::read(workspace, paths, &claimed)?;
         // Git got it since the look above.
@@ -571,7 +610,7 @@ pub struct TrustNeeded {
     /// Failed starts are kept with their question, and ones from before folders were asked about don't say.
     #[serde(default = "repository")]
     pub about: TrustSubject,
-    /// The source checkout, or the folder above the project.
+    /// The source checkout, the folder above the project, or the workspace fnox's files are for.
     pub source: PathBuf,
     pub grants: Grants,
     pub resources: Resources,
@@ -593,6 +632,12 @@ impl std::fmt::Display for TrustNeeded {
                 "the settings of {source} are in a Git repository, so Piton can't tell whether they're yours: they need \
                  your trust before a launch: {what}; answer with `piton trust allow --folder {source}` or `piton trust \
                  deny --folder {source}`"
+            ),
+            TrustSubject::Fnox => write!(
+                f,
+                "fnox files for {source} are in a Git repository, and say where your secrets go and what fnox runs: they \
+                 need your trust before a launch. See them with `piton trust status --fnox {source}`; answer with `piton \
+                 trust allow --fnox {source}` or `piton trust deny --fnox {source}`"
             ),
         }
     }
@@ -626,10 +671,11 @@ pub enum DecideError {
 }
 
 /// Where the decision about `inputs` is kept.
-fn key(inputs: &TrustInputs) -> TrustKey<'_> {
-    match inputs.about {
-        TrustSubject::Repository => TrustKey::Repository(&inputs.source),
-        TrustSubject::Folder => TrustKey::Folder(&inputs.source),
+pub fn key(inputs: &TrustInputs) -> TrustKey<'_> {
+    match &inputs.about {
+        TrustAbout::Repository => TrustKey::Repository(&inputs.source),
+        TrustAbout::Folder => TrustKey::Folder(&inputs.source),
+        TrustAbout::Fnox { project, contents } => TrustKey::Fnox { project, contents },
     }
 }
 
@@ -790,7 +836,7 @@ mod tests {
 
     fn inputs(dir: &Path, grants: &[&str], reconfirm: Reconfirm) -> TrustInputs {
         TrustInputs {
-            about: TrustSubject::Repository,
+            about: TrustAbout::Repository,
             shown_first: Grants::new(),
             source: dir.to_path_buf(),
             checkout: dir.to_path_buf(),
@@ -1370,6 +1416,63 @@ mod tests {
         assert!(!launched.local_is_own(&p.paths.home), "looked at again when it's read");
         p.git(&p.work, &["init", "-q"]);
         assert_eq!(hosts(&p.workspace()).files, global);
+    }
+
+    fn about_fnox(p: &Place, contents: &str, lines: &[&str]) -> WorkspaceTrust {
+        let question = Question {
+            contents: crate::launch::fnox_files::Contents::for_tests(contents),
+            lines: lines.iter().map(|line| GrantEntry::fnox((*line).into())).collect(),
+        };
+        let recorded = |key: TrustKey<'_>| p.db.trust(key);
+        p.trust().with_fnox(&p.workspace(), question, &recorded).unwrap()
+    }
+
+    /// The answer is for the contents asked about, whatever `[trust] reconfirm` says and whatever was said about the
+    /// project.
+    #[test]
+    fn fnox_files_have_an_answer_for_their_contents() {
+        let p = Place::new();
+        p.write(p.app.join(".piton/config.toml"), "[sandbox]\npresets = [\"rust\"]\n");
+        p.answer(Decision::Trusted);
+        let approved = |contents: &str| Approval::Approved {
+            contents: contents.into(),
+        };
+        let asked = about_fnox(&p, "one", &["A goes to b"]);
+        let needed = asked.needed().unwrap();
+        assert_eq!((needed.about, &needed.source), (TrustSubject::Fnox, &p.app));
+        assert_eq!(asked.filter().fnox, Approval::Own);
+        let answer = |trust: &WorkspaceTrust, decision| {
+            let inputs = &trust.fnox.as_ref().unwrap().inputs;
+            record(&p.db, inputs, decision, &inputs.grants).unwrap();
+        };
+        answer(&asked, Decision::Trusted);
+        let trusted = about_fnox(&p, "one", &["A goes to b"]);
+        assert!(trusted.needed().is_none());
+        let kept = trusted.filter();
+        assert_eq!(kept.fnox, approved("one"));
+        let round = serde_json::from_str::<KeptGrants>(&serde_json::to_string(&kept).unwrap()).unwrap();
+        assert_eq!(round, kept, "as a session gets it");
+
+        let changed = about_fnox(&p, "two", &["A goes to b"]);
+        assert!(changed.needed().is_some());
+        assert_eq!(changed.filter().fnox, Approval::Own);
+        answer(&changed, Decision::Declined);
+        let declined = about_fnox(&p, "two", &["A goes to b"]);
+        assert!(declined.needed().is_none());
+        assert_eq!(declined.filter().fnox, Approval::Own);
+        assert_eq!(
+            about_fnox(&p, "one", &["A goes to b"]).filter().fnox,
+            approved("one"),
+            "kept beside it"
+        );
+
+        // The user's own rules changed what the same files do.
+        for contents in ["one", "two"] {
+            let trust = about_fnox(&p, contents, &["A goes to b", "C goes to b"]);
+            assert!(trust.needed().is_some(), "{contents}");
+            assert_eq!(trust.filter().fnox, Approval::Own);
+        }
+        assert_eq!(KeptGrants::none().fnox, Approval::Own);
     }
 
     #[test]

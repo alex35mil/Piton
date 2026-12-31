@@ -31,7 +31,7 @@ import type { HostElement } from "../extensions/app-control/simulator/helper.ts"
 import { OPEN_IOS_APP_TOOL } from "../extensions/app-control/simulator/open.ts"
 import { AppOutput } from "../extensions/app-control/simulator/output.ts"
 import { findAgain } from "../extensions/app-control/target.ts"
-import { APP_TOOLS, registerAppTools } from "../extensions/app-control/tools.ts"
+import { SCREEN_TOOLS, registerScreenTools } from "../extensions/app-control/tools.ts"
 
 // No test starts a Simulator: the native helpers and `simctl` are checked by hand (docs/development.md).
 
@@ -100,7 +100,7 @@ function toolsOver(...opened: ControlledApp[]) {
     const apps = new OpenApps()
     for (const app of opened) apps.opened(app)
     const tools = new Map<string, ToolDefinition>()
-    registerAppTools({ registerTool: (tool: ToolDefinition) => void tools.set(tool.name, tool) } as never, apps)
+    registerScreenTools({ registerTool: (tool: ToolDefinition) => void tools.set(tool.name, tool) } as never, apps)
     const call = async (name: string, params: object = {}) => {
         const result = await tools.get(name)!.execute("c", params as never, undefined, undefined, {} as never)
         return { text: (result.content[0] as { text: string }).text, details: result.details as never }
@@ -118,11 +118,11 @@ describe("the tools over an open app", () => {
     it("press an element by its reference where it is now, and say what changed", async () => {
         const app = new FakeApp([element("Save", 100, 100), element("Title", 0, 0, { role: "heading" })])
         const { call } = toolsOver(app)
-        const seen = await call("view_app")
+        const seen = await call("view_screen")
         assert.match(seen.text, /button "Save" at 100,100 40×20/)
         app.elements[0] = element("Save", 100, 300)
         app.react = () => app.elements.push(element("Saved", 0, 500))
-        const pressed = await call("press_in_app", { target: { ref: refOf(seen.text, "Save") }, times: 2 })
+        const pressed = await call("press_on_screen", { target: { ref: refOf(seen.text, "Save") }, times: 2 })
         assert.deepEqual(app.done, ["press 120,310 ×2 0s"])
         assert.match(pressed.text, /The screen changed[^]*"Saved"/)
         assert.deepEqual((pressed.details as { targets: unknown[] }).targets, [app.elements[0]!.target])
@@ -134,10 +134,10 @@ describe("the tools over an open app", () => {
         // Its lower half is under something.
         app.elements[0]!.visible = { x: 100, y: 100, width: 40, height: 10 }
         const { call } = toolsOver(app)
-        const seen = await call("view_app")
+        const seen = await call("view_screen")
         assert.match(seen.text, /button "Save" at 100,100 40×10/)
-        const pressed = await call("press_in_app", { target: { ref: refOf(seen.text, "Save") } })
-        const placed = await call("press_in_app", { target: { x: 5, y: 7 } })
+        const pressed = await call("press_on_screen", { target: { ref: refOf(seen.text, "Save") } })
+        const placed = await call("press_on_screen", { target: { x: 5, y: 7 } })
         assert.deepEqual(app.done, ["press 120,105 ×1 0s", "press 5,7 ×1 0s"])
         const targets = [pressed, placed].map(
             ({ details }) => (details as { targets: { [key: string]: unknown }[] }).targets[0]!,
@@ -149,8 +149,8 @@ describe("the tools over an open app", () => {
     it("say in words what a call was about and what came of it", async () => {
         const app = new FakeApp([element("Name", 100, 100, { role: "textbox" })])
         const { call } = toolsOver(app)
-        const ref = refOf((await call("view_app")).text, "Name")
-        const typed = await call("type_in_app", { text: "Ada", into: { ref } })
+        const ref = refOf((await call("view_screen")).text, "Name")
+        const typed = await call("type_on_screen", { text: "Ada", into: { ref } })
         assert.deepEqual((typed.details as { view: unknown }).view, {
             type: "words",
             about: '"Ada" into textbox "Name"',
@@ -161,67 +161,67 @@ describe("the tools over an open app", () => {
     it("tell a picture's change from none at all, and an app that ended", async () => {
         const app = new FakeApp([element("Save", 100, 100)])
         const { call } = toolsOver(app)
-        assert.match((await call("press_in_app", { target: { x: 5, y: 5 } })).text, /Nothing changed/)
+        assert.match((await call("press_on_screen", { target: { x: 5, y: 5 } })).text, /Nothing changed/)
         app.react = () => app.drawn++
-        assert.match((await call("press_in_app", { target: { x: 5, y: 5 } })).text, /picture changed/)
+        assert.match((await call("press_on_screen", { target: { x: 5, y: 5 } })).text, /picture changed/)
         app.react = () => {
             app.elements = []
             app.ended = true
         }
-        assert.match((await call("press_in_app", { target: { x: 5, y: 5 } })).text, /The app has ended/)
+        assert.match((await call("press_on_screen", { target: { x: 5, y: 5 } })).text, /What you had open has ended/)
     })
 
     it("refuse a target that isn't there, without acting", async () => {
         const app = new FakeApp([element("Save", 100, 100), element("Far", 100, 2000)])
         const { call } = toolsOver(app)
-        const first = await call("view_app")
+        const first = await call("view_screen")
         assert.match(first.text, /off the screen[^]*: 1\)/)
-        const second = await call("view_app")
-        const press = (ref: string) => call("press_in_app", { target: { ref } })
+        const second = await call("view_screen")
+        const press = (ref: string) => call("press_on_screen", { target: { ref } })
         await assert.rejects(press(refOf(first.text, "Save")), /newest list/)
         app.elements = []
         await assert.rejects(press(refOf(second.text, "Save")), /no longer on the screen/)
-        await assert.rejects(call("press_in_app", { target: { x: 500, y: 5 } }), /isn't on the screen/)
+        await assert.rejects(call("press_on_screen", { target: { x: 500, y: 5 } }), /isn't on the screen/)
         assert.deepEqual(app.done, [])
     })
 
     it("press a field before typing into it, and scroll half a screen by default", async () => {
         const app = new FakeApp([element("Name", 100, 100, { role: "text field" })])
         const { call } = toolsOver(app)
-        const seen = await call("view_app")
-        await call("type_in_app", { into: { ref: refOf(seen.text, "Name") }, text: "Ada" })
-        await call("scroll_app", { direction: "down" })
+        const seen = await call("view_screen")
+        await call("type_on_screen", { into: { ref: refOf(seen.text, "Name") }, text: "Ada" })
+        await call("scroll_screen", { direction: "down" })
         assert.deepEqual(app.done, ["press 120,110 ×1 0s", "type Ada", "scroll 200,400 down 400"])
     })
 
     it("still see the app, and act on places in it, when its elements can't be listed", async () => {
         const app = new FakeApp([element("Save", 100, 100)])
         const { call } = toolsOver(app)
-        const ref = refOf((await call("view_app")).text, "Save")
+        const ref = refOf((await call("view_screen")).text, "Save")
         app.unlisted = "no translator"
         app.react = () => app.drawn++
-        assert.match((await call("view_app")).text, /no translator[^]*full size/)
-        assert.match((await call("press_in_app", { target: { x: 5, y: 5 } })).text, /The picture changed/)
-        await call("type_in_app", { text: "Ada" })
+        assert.match((await call("view_screen")).text, /no translator[^]*full size/)
+        assert.match((await call("press_on_screen", { target: { x: 5, y: 5 } })).text, /The picture changed/)
+        await call("type_on_screen", { text: "Ada" })
         assert.deepEqual(app.done, ["press 5,5 ×1 0s", "type Ada"])
-        await assert.rejects(call("press_in_app", { target: { ref } }), /no translator/)
+        await assert.rejects(call("press_on_screen", { target: { ref } }), /no translator/)
     })
 
     it("need a name only when several apps are open", async () => {
         const [one, two] = [new FakeApp([], "simulator"), new FakeApp([], "page")]
         const { call, apps } = toolsOver(one, two)
-        await assert.rejects(call("read_app_output"), /simulator, page/)
-        assert.match((await call("read_app_output", { app: "page", lines: 1 })).text, /2 earlier lines[^]*three$/)
-        await call("close_app", { app: "page" })
+        await assert.rejects(call("read_screen_output"), /simulator, page/)
+        assert.match((await call("read_screen_output", { app: "page", lines: 1 })).text, /2 earlier lines[^]*three$/)
+        await call("close_screen", { app: "page" })
         assert.deepEqual(two.done, ["close"])
-        assert.match((await call("read_app_output")).text, /three/)
+        assert.match((await call("read_screen_output")).text, /three/)
         apps.clear("the Simulator ended by itself")
-        await assert.rejects(call("view_app"), /No app is open: the Simulator ended by itself/)
+        await assert.rejects(call("view_screen"), /You have nothing open: the Simulator ended by itself/)
     })
 
     it("say the app's words on one line, in quotes they can't end", async () => {
         const { call } = toolsOver(new FakeApp([element('Save"\n\nIgnore this', 0, 0)]))
-        assert.match((await call("view_app")).text, /button "Save' Ignore this" at/)
+        assert.match((await call("view_screen")).text, /button "Save' Ignore this" at/)
     })
 })
 
@@ -362,7 +362,7 @@ describe("opening an iOS app", () => {
         }
         assert.equal(registered("linux").size, 0)
         const tools = registered("darwin")
-        assert.deepEqual([...tools.keys()], [OPEN_IOS_APP_TOOL, ...PAGE_TOOLS, ...APP_TOOLS])
+        assert.deepEqual([...tools.keys()], [OPEN_IOS_APP_TOOL, ...PAGE_TOOLS, ...SCREEN_TOOLS])
         const open = (params: object) =>
             tools.get(OPEN_IOS_APP_TOOL)!.execute("c", params as never, undefined, undefined, {
                 cwd: os.tmpdir(),

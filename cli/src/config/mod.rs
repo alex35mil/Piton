@@ -16,7 +16,7 @@ mod model;
 
 /// The tables' schemas, for code that reads a resolved table (the tracker reader).
 pub mod tables {
-    pub use super::model::tables::{app_runs, bash, chats, forge, integration, models, sessions, tracker};
+    pub use super::model::tables::{bash, chats, forge, integration, models, project_apps, sessions, tracker};
 }
 mod read;
 mod write;
@@ -49,7 +49,7 @@ pub use self::{
             default_socket, dev_root, dev_state_dir, instance_state_dirs,
         },
         duration::{ConfigDuration, Timeout},
-        grants::{GrantEntry, GrantFilter, Grants, KeptGrants, Owner},
+        grants::{Approval, GrantEntry, GrantFilter, Grants, KeptGrants, Owner},
         host::IntegrationTable,
         key::Location,
         keyboard::{Binding, BlockDevice, ContextName, KeySequence, KeymapBlock},
@@ -73,11 +73,14 @@ pub use self::{
             GlobalConfig, GlobalResolved, client, daemon, daemon_lenient, global, global_candidates, global_sessions,
             host, resolve_global, themes, themes_dir,
         },
-        ownership::{GitNotRun, LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach, git_state, local_file, new_local_file},
+        ownership::{
+            GitNotRun, LOCAL_FILES, LOCAL_MCP, LocalOrigin, Reach, git_state, in_repository, local_file,
+            new_local_file, outermost_repository,
+        },
         parse::validate_table,
         resolve::{
-            Known, LaunchConfig, McpHosts, Resolved, ResolvedMcp, Role, RoleOff, SessionRuntime, TrustInputs,
-            TrustSubject, WorkspaceInputs, launch_levels, resolve, resolve_global_project, resolve_launch,
+            Known, LaunchConfig, McpHosts, Resolved, ResolvedMcp, Role, RoleOff, SessionRuntime, TrustAbout,
+            TrustInputs, TrustSubject, WorkspaceInputs, launch_levels, resolve, resolve_global_project, resolve_launch,
             resolve_workflows, trust_inputs,
         },
     },

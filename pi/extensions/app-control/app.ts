@@ -111,7 +111,7 @@ export class OpenApp {
         }
         const wanted = this.listed.get(pointed.ref)
         if (!wanted)
-            throw new Error(`${pointed.ref} isn't in the newest list of elements: use one from it, or view_app`)
+            throw new Error(`${pointed.ref} isn't in the newest list of elements: use one from it, or view_screen`)
         const found = findAgain(
             wanted.target,
             [...this.listed.values()].map((element) => element.target),
@@ -119,10 +119,10 @@ export class OpenApp {
         )
         switch (found.kind) {
             case "gone":
-                throw new Error(`${pointed.ref} is no longer on the screen: look again with view_app`)
+                throw new Error(`${pointed.ref} is no longer on the screen: look again with view_screen`)
             case "ambiguous":
                 throw new Error(
-                    `${pointed.ref} can't be told from others like it, since they moved: look again with view_app`,
+                    `${pointed.ref} can't be told from others like it, since they moved: look again with view_screen`,
                 )
             case "found": {
                 const shown = now.listing.elements.find((element) => element.target === found.element)
@@ -159,11 +159,12 @@ export class OpenApps {
     /** The app a tool means: the one named, or the only one. */
     get(name: string | undefined): OpenApp {
         const names = [...this.apps.keys()]
-        if (names.length === 0) throw new Error(`No app is open${this.none}`)
+        if (names.length === 0) throw new Error(`You have nothing open${this.none}`)
         if (name === undefined && names.length > 1)
-            throw new Error(`Several apps are open, say which: ${names.join(", ")}`)
+            throw new Error(`You have several open, say which: ${names.join(", ")}`)
         const open = this.apps.get(name ?? names[0]!)
-        if (!open) throw new Error(`No open app is called ${JSON.stringify(name)}: there's ${names.join(", ")}`)
+        if (!open)
+            throw new Error(`Nothing you have open is called ${JSON.stringify(name)}: there's ${names.join(", ")}`)
         return open
     }
 
