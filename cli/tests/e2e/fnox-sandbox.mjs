@@ -5,12 +5,12 @@
 // folder stands for a daemon started from a terminal with other variables.
 //
 // Usage (in cli/): cargo build && node tests/e2e/fnox-sandbox.mjs, or `mise run cli:test:host` (sandboxes don't nest).
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-import { attach, away, decline, runSuite, setup, trust } from "./sandboxed.mjs";
+import { attach, away, decline, runSuite, setup, sleep, trust } from "./sandboxed.mjs";
 
 const fakeFnox = resolve(import.meta.dirname, "../fixtures/fake-fnox.sh");
 const refusal = /Operation not permitted|PermissionError|EPERM|The sandbox blocked/;
@@ -54,7 +54,39 @@ async function run(a, command) {
     return a.bash(`bash ${command}`);
 }
 
+/// Sends the launch token in the file argv[1] to agent.sock as a launch helper does; prints how it was answered.
+const PRESENT = `import json, os, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.connect(os.environ["PITON_AGENT_SOCKET"])
+s.sendall((json.dumps({"token": open(sys.argv[1]).read(), "request": {"type": "launched"}}) + "\\n").encode())
+answer = json.loads(s.makefile().readline())
+print("answered", answer["type"], answer.get("reason"))
+`;
+
 const tests = {
+    async "a sandboxed command can't use another session's launch token, and that session starts"(ctx) {
+        await trust(ctx);
+        writeFileSync(join(ctx.ws, "present.py"), PRESENT);
+        const flag = (name) => join(ctx.dir, `fake-fnox-${name}`);
+        const a = await attach(ctx, { onRecord: decline });
+        let b;
+        try {
+            for (const name of ["daemon", "stuck", "hands-token"]) writeFileSync(flag(name), "");
+            const starting = attach(ctx, { onRecord: decline });
+            for (let i = 0; i < 200 && !existsSync(flag("launch-token")); i++) await sleep(50);
+            const answer = await run(a, `python3 -I present.py ${flag("launch-token")}`);
+            assert.match(answer, /answered refused wrong_process/, answer);
+            rmSync(flag("stuck"));
+            b = await starting;
+            const settled = b.waitNew((r) => r.type === "agent_settled", 30000);
+            b.send({ type: "prompt", message: "hello" });
+            await settled;
+        } finally {
+            rmSync(flag("stuck"), { force: true });
+            await Promise.all([a.close(), b?.close()]);
+        }
+    },
+
     async "behind fnox, its daemon's folder and socket name stay closed under a $TMPDIR socket entry"(ctx) {
         await trust(ctx);
         const a = await attach(ctx, { onRecord: decline });

@@ -35,7 +35,7 @@ never recorded.
 
 Deleting a worker, from any client, archives its sessions: they leave the list, and their conversations stay in the
 project's history (they can't resume without the worker). The apps can delete a session for good, with its pi session
-file, and can delete a worker with all its sessions.
+file, and can delete a worker with the sessions its confirmation lists.
 
 The apps don't wait for a worker's deletion: its sessions show "Deleting" until the clone's files are gone, and a restart
 of the daemon goes on with it. When it fails, the worker is as it was, with its sessions stopped: a notification opens
@@ -494,6 +494,7 @@ which ⇧⌘← and ⇧⌘→ still do.
 What has the focus is outlined; the prompt box shows its caret.
 
 - **Sidebar:** the outline starts on the open session. ↑ and ↓ move it, and open nothing; ↩ opens the outlined session.
+  → expands the pile of shipped sessions it's in, and ← collapses it.
 - **Widgets:** the outline starts on the first. ↑ and ↓ move it; Space or ↩ expands or collapses the outlined one. With the Review Panel
   open they're hidden, and the key for right goes to the mockup. On an iPad the key slides them in, and going back puts them away.
 - **Comments:** ↑ and ↓ go through them, and ↩ opens an unsent one.

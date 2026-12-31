@@ -167,6 +167,22 @@ pub fn process(pid: i32) -> Option<Process> {
         .find(|p| p.pid == pid)
 }
 
+/// The version of `pid`, for the user's own processes: the kernel's number for the process that has it now and the program
+/// it runs, new with each process and each `exec`, and the last word of its audit token. `None` when it ended.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn pid_version(pid: i32) -> Option<u32> {
+    // `struct proc_uniqidentifierinfo` (the kernel's `<sys/proc_info_private.h>`, not in `libc`): its flavor, its size,
+    // and where the version is.
+    const FLAVOR: libc::c_int = 17;
+    const SIZE: usize = 56;
+    const VERSION: std::ops::Range<usize> = 32..36;
+    let mut info = [0u8; SIZE];
+    // SAFETY: the buffer has the length passed; the kernel writes at most that many bytes and returns how many.
+    let written = unsafe { libc::proc_pidinfo(pid, FLAVOR, 0, info.as_mut_ptr().cast(), SIZE as libc::c_int) };
+    (usize::try_from(written).ok()? == SIZE).then(|| u32::from_ne_bytes(info[VERSION].try_into().expect("4 bytes")))
+}
+
 /// The program `pid` runs, by its real path, for the user's own processes. `None` when it ended or its file is gone.
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]

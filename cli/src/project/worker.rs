@@ -969,8 +969,9 @@ mod tests {
             refuse_leftovers(&worker.path, &[("w".into(), worker.path.clone())], Vec::new())?;
         }
         let aside = deletion::aside_of(&worker.path, 1).unwrap();
-        deletion::move_aside(&worker.path, &aside, mise).unwrap();
-        deletion::clear(&aside).unwrap();
+        let folder = deletion::FolderId::of(&worker.path).ok();
+        deletion::move_aside(&worker.path, folder, &aside, mise).unwrap();
+        deletion::clear(&aside, folder).unwrap();
         deletion::tidy(&aside);
         Ok(())
     }
@@ -1623,7 +1624,8 @@ mod tests {
         let blocked = trusted.path.parent().unwrap().join(".deleted");
         std::fs::write(&blocked, "not a folder").unwrap();
         let aside = crate::project::deletion::aside_of(&trusted.path, 1).unwrap();
-        assert!(crate::project::deletion::move_aside(&trusted.path, &aside, Some(&mise)).is_err());
+        let folder = crate::project::deletion::FolderId::of(&trusted.path).ok();
+        assert!(crate::project::deletion::move_aside(&trusted.path, folder, &aside, Some(&mise)).is_err());
         assert!(trusted.path.is_dir() && mise.trusts(&trusted.path).unwrap());
         std::fs::remove_file(&blocked).unwrap();
 

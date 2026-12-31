@@ -1,6 +1,24 @@
 import PitonKit
 import SwiftUI
 
+/// A card's first line: what it is, and its word with the dot and color saying whether the agent runs.
+struct CardHead<Place: View>: View {
+    let word: String
+    let state: SessionState
+    @ViewBuilder var place: () -> Place
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: theme.space.s) {
+            place().layoutPriority(1)
+            Spacer(minLength: theme.space.s)
+            StatusDot(state: state)
+            SectionLabel(word, color: theme.state(state))
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+}
+
 /// A card's three lines in the session list, a session's and an Epic's or a parent Task's alike: what it is and its word,
 /// with the dot and color saying whether the agent runs; its title; then its reference, marks, and flag, with when it last
 /// moved on the right. A flag's badge and note sit beside the reference, so the card isn't taller.
@@ -22,13 +40,7 @@ struct CardLines<Place: View, Marks: View, Trailing: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.space.xs + 2) {
-            HStack(spacing: theme.space.s) {
-                place().layoutPriority(1)
-                Spacer(minLength: theme.space.s)
-                StatusDot(state: state)
-                SectionLabel(word, color: theme.state(state))
-                    .fixedSize(horizontal: true, vertical: false)
-            }
+            CardHead(word: word, state: state, place: place)
             Text(title)
                 .font(typography.content(.sessionCardTitle))
                 .foregroundStyle(isStopped ? theme.secondary : theme.text)

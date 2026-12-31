@@ -29,7 +29,7 @@ pub use self::resolve::{ClaudeCode, ProfileChoice, SilenceSource, Silent};
 #[cfg(test)]
 pub use self::rules::{Apps, Listen, ServiceGrant, Services};
 pub use self::{
-    apply::{Contained, Containment, POLICY_ENV, contained, containment, exec, inside, report_launched},
+    apply::{Contained, Containment, POLICY_ENV, Unreported, contained, containment, exec, inside, report_launched},
     limits::Limits,
     policy::{
         PitonArea, Provenance, Source, Switch, SwitchBase, WRITE_ROOTS, agent_dir_runtime, nono_version, switch_base,

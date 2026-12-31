@@ -152,7 +152,7 @@ struct GroupRails: ViewModifier {
     private var inset: CGFloat { theme.space.s - 2 }
     /// The gap between two of a group's rows the slice reaches up into: a group row's top inset, its bottom one being 0
     /// (`listRowStyle(.inGroup)`).
-    private var gap: CGFloat { 4 }
+    private var gap: CGFloat { ListRowSpacing.gap }
     /// Where a turn meets its row: a chat row's or a card's first line, or a shorter row's middle.
     private var turnAt: CGFloat { 18 }
 
