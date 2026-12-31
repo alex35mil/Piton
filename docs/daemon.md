@@ -489,6 +489,7 @@ which ⇧⌘← and ⇧⌘→ still do.
 What has the focus is outlined; the prompt box shows its caret.
 
 - **Sidebar:** the outline starts on the open session. ↑ and ↓ move it, and open nothing; ↩ opens the outlined session.
+  → expands the pile of shipped sessions it's in, and ← collapses it.
 - **Widgets:** the outline starts on the first. ↑ and ↓ move it; Space or ↩ expands or collapses the outlined one. With the Review Panel
   open they're hidden, and the key for right goes to the mockup. On an iPad the key slides them in, and going back puts them away.
 - **Comments:** ↑ and ↓ go through them, and ↩ opens an unsent one.

@@ -188,6 +188,7 @@ public struct RootView: View {
         .onChange(of: actions.sidebarRequests) { showSidebar() }
         .onChange(of: columnsFit, initial: true) { _, fit in
             actions.sessionFilter.presentation = fit ? .floating : .sheet
+            actions.listPlace = fit ? .beside : .alone
         }
         // The floating panel on the iPhone: a half-height sheet (elsewhere it floats over the main area).
         .sheet(

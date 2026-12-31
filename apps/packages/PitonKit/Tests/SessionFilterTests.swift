@@ -54,7 +54,8 @@ private struct Listed {
         -> SessionListContent
     {
         SessionListContent(
-            groups, unfolded: [], filter: SessionFilter(criteria, text: text), keeping: keeping, now: Self.now)
+            groups, unfolded: [], shipped: .whole, filter: SessionFilter(criteria, text: text), keeping: keeping,
+            now: Self.now)
     }
 
     func choices(_ filter: SessionFilter = SessionFilter(), current: String? = nil) -> SessionFilterChoices {
@@ -129,7 +130,7 @@ private struct Listed {
     let content = try Listed().content([.agent(.needsInput)])
     let project = try #require(content.projects.first)
     #expect(content.projects.count == 1)
-    #expect(project.rows.flatMap(\.sessions).map(\.key) == [30])
+    #expect(project.order == [.chat(3), .session(30)])
     #expect(content.isContext(.chat(3)) && !content.isContext(.session(30)))
     #expect(project.chatLines.isEmpty, "the project's chat with nothing left under it")
     #expect(content.id(of: .chat(3)) != nil)

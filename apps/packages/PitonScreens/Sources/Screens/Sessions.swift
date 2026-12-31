@@ -62,16 +62,21 @@ private func list(
     struct List: View {
         let store: Store
         let filter: SessionFilter
-        @State var selected: SessionScreen?
+        let session: SessionKey
         @Environment(ActionHandler.self) private var actions
 
         var body: some View {
-            SessionListView(store: store, selected: $selected)
-                .onAppear { actions.sessionFilter.change { $0 = filter } }
+            SessionListView(
+                store: store, selected: Binding(get: { actions.selected }, set: { actions.selected = $0 })
+            )
+            .onAppear {
+                actions.select(session)
+                actions.sessionFilter.change { $0 = filter }
+            }
         }
     }
     return Screen("sessions/\(name)", about, .both(320, 800), data: data, steps: steps) {
-        List(store: $0.store, filter: filter, selected: .session(selected)).inAppWindow($0)
+        List(store: $0.store, filter: filter, session: selected).inAppWindow($0)
     }
 }
 
@@ -132,6 +137,10 @@ let sessionScreens: [Screen] = [
     list("stages", "Every stage, running and stopped, and what keeps its own word", data: Fixtures.stages),
     list("epics", "Epics' chats with their stage, over their groups", data: Fixtures.epics),
     list("epics-compact", "Epics' chats with compact cards", data: Fixtures.compactEpics),
+    list("shipped", "An Epic's shipped Tasks in piles", data: Fixtures.shippedTasks, selected: 63),
+    list("shipped-open", "A covered Task's session is open", data: Fixtures.shippedTasks, selected: 61),
+    list(
+        "shipped-compact", "Compact cards, none covered", data: Fixtures.compactShippedTasks, selected: 63),
     list("stages-long-labels", "The longest status label on every card", data: Fixtures.longLabels.stages),
     list("epics-long-labels", "The longest status label on Epics' chats", data: Fixtures.longLabels.epics),
     Screen("sessions/filter-sheet", "The filters, as their sheet has them", .phone(520), data: Fixtures.projects) {

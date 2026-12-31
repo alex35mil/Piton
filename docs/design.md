@@ -1916,6 +1916,17 @@ right-click and the menu's outline are the card's own and a group's hairlines ru
 stopped sessions fold inside groups too, and the next and previous session actions move through the chats and cards in
 the order drawn.
 
+**Piles of shipped sessions** (`ShippedPile`). In a group, each card that says Shipped is covered by the next one, so only
+its first line shows: its worker and its status. The order stays the group's: each run of shipped cards between others is a pile of its own,
+and the card after it covers its last one. With no card there (the group's end, or a nested group with only a header), that one stays whole. A flagged
+card isn't covered, nor is any while a filter is on (it lists what it matches) or with compact cards (one line already).
+A click or a tap on a covered card expands its pile and opens its session; in a window with one column, where opening it would
+take the list away, it only expands (`ActionHandler.press(covered:in:)`). A row over the expanded pile ("Stack 3 shipped") collapses it.
+In the focused sidebar → and ← expand and collapse, from any of its cards, and open nothing. Expanded piles are the window's, unsaved, kept by their sessions
+(`ActionHandler.expandedShipped`): one that ships into an expanded pile leaves it expanded. A covered session is opened as any
+other by the keys and the pickers, and its line is then drawn as selected. A covered card never reaches out of its row, since the
+native list clips and orders its rows itself: the next row draws its end behind its own card's corners (`coveredTileEnd`).
+
 Switch Session (⌘T, `app.switch_session`, also in the Go menu and the palette) opens one picker over the chats, the live
 sessions, and the drafts of sessions not created yet, where the order does follow state: the unread ones first
 ("Notifications"), then those with a flag of high priority, then the rest, then those with one of low priority ("Flags"), all ordered needing input first, then drafts, then
@@ -3469,7 +3480,7 @@ an action: the keymap binds them. The model follows Zed's (and Kiddo's planned k
   Focus Left, Right, Up, and Down (⌃⇧ with an arrow) go to the nearest area by where they are on screen (`FocusMap`): a view takes part by
   `.focusArea(_:)`, which measures it, so nothing lists which is beside which. The mockup's is all the panel's room for the page, whatever
   size that has. Only what's in front takes part. An area with the focus has its plain keys (`AreaKeys`): ↑ and ↓ go
-  through what it has, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar (but its filter's field) or the
+  through what it has, → and ← expand and collapse the sidebar's pile of shipped sessions, Esc goes back to the prompt box; a key the user bound there is the keymap's. Nothing in the sidebar (but its filter's field) or the
   widgets is the first responder then: the window's key handling has every key, and typing goes to the prompt box.
 - **The outlined card and widget** (`ActionHandler.outlinedRow`, `outlinedWidget`, drawn by `tileFocus`) are where the keys are in the sidebar
   and the widgets. The card is apart from the open session (`selected`): moving it opens nothing. Each starts anew as its area gets
