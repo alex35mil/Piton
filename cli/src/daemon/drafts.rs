@@ -177,7 +177,7 @@ impl Daemon {
                 choice,
                 gates,
             } => {
-                let (project, picked) = self.project_of(&project, caller)?;
+                let (project, picked) = self.chosen_project(&project, caller)?;
                 let (checkout, runtime, choice, gates) = match (checkout, runtime, choice, gates) {
                     (Some(checkout), Some(runtime), Some(choice), Some(gates)) => (checkout, runtime, choice, gates),
                     (checkout, runtime, choice, gates) => {
@@ -226,8 +226,62 @@ impl Daemon {
         }
     }
 
-    /// `source`'s worker `name`, when it's there and `source`'s: the folder itself, not a link to another worker.
-    fn existing_worker(&self, source: &std::path::Path, name: &str) -> Result<crate::project::WorkerInfo> {
+    /// The project a new session is asked for. The CLI may name a worker for its project. The apps name the source an
+    /// opened project gave them, so another project's checkout there by now isn't what the user chose: refused.
+    pub(super) fn chosen_project(
+        &self,
+        project: &std::path::Path,
+        caller: super::Caller,
+    ) -> Result<(std::path::PathBuf, CheckoutOf)> {
+        let found = self.project_of(project, caller)?;
+        match caller {
+            super::Caller::Apps => super::projects::still_source(project)?,
+            super::Caller::Cli | super::Caller::Chat { .. } | super::Caller::Agent { .. } => {}
+        }
+        Ok(found)
+    }
+
+    /// The target of a draft's first save. What the user typed before the app could save it is kept for the project it
+    /// was typed for, also when another project's checkout is there by now: it can be read, and isn't sent
+    /// (`check_saved_target`). A refusal would lose it, since the app keeps no text the host refused.
+    fn first_target(&self, request: TargetRequest, caller: super::Caller) -> Result<DraftTarget> {
+        match (caller, &request) {
+            (
+                super::Caller::Apps,
+                TargetRequest::NewSession {
+                    project,
+                    checkout: Some(checkout),
+                    runtime: Some(runtime),
+                    item,
+                    choice,
+                    gates: Some(gates),
+                },
+            ) => {
+                // Under the roots, whatever is there.
+                self.project_of(project, caller)?;
+                match super::projects::still_source(project) {
+                    Ok(()) => self.draft_target(request, caller),
+                    Err(_) => Ok(DraftTarget::NewSession {
+                        project: project.clone(),
+                        checkout: checkout.clone(),
+                        runtime: *runtime,
+                        item: item.clone(),
+                        // A target names no choice when it's empty (`DraftTarget`).
+                        choice: choice.clone().unwrap_or_default(),
+                        gates: *gates,
+                    }),
+                }
+            }
+            (
+                super::Caller::Apps | super::Caller::Cli | super::Caller::Chat { .. } | super::Caller::Agent { .. },
+                _,
+            ) => self.draft_target(request, caller),
+        }
+    }
+
+    /// `source`'s worker `name`, when it's there and `source`'s: the folder itself, not a link to another worker. Found
+    /// there, it has its number from now on.
+    pub(super) fn existing_worker(&self, source: &std::path::Path, name: &str) -> Result<crate::project::WorkerInfo> {
         let refused = |message: String| RouteError::Project { message };
         let path = crate::project::workers_dir(source)
             .map(|dir| dir.join(name))
@@ -248,7 +302,10 @@ impl Daemon {
             .and_then(|dir| std::fs::canonicalize(dir).ok())
             .map(|dir| dir.join(name));
         match own.as_ref() == Some(&worker.path) {
-            true => Ok(worker),
+            true => {
+                lock(&self.state).clone_folder(source, &worker.path)?;
+                Ok(worker)
+            }
             false => Err(refused(format!(
                 "{} is a link to {}",
                 path.display(),
@@ -295,7 +352,7 @@ impl Daemon {
         // A draft's target is checked when it's made; later saves keep it (`draft.retarget` changes it).
         let (target, images) = match drafts.get(&key) {
             Some(kept) => (kept.target.clone(), kept.images.clone()),
-            None => (self.draft_target(target, caller)?, Vec::new()),
+            None => (self.first_target(target, caller)?, Vec::new()),
         };
         let draft = Draft {
             key: key.clone(),
@@ -434,7 +491,7 @@ impl Daemon {
                 key: key.clone(),
                 text: MessageText::default(),
                 images: Vec::new(),
-                target: self.draft_target(target, caller)?,
+                target: self.first_target(target, caller)?,
                 updated_at: at,
             },
         };

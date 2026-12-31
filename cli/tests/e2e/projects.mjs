@@ -288,6 +288,99 @@ await runCases({
         c.close();
     },
 
+    // Typed while the app had no connection, and saved first once a worker has the repository's place.
+    async "a draft first saved after a worker took its repository's place is kept for the repository"(ctx) {
+        await trust(ctx);
+        const c = viewClient(socket(ctx));
+        const path = join(`${ctx.source}.workers`, "fix");
+        await create(ctx, "other");
+        mkdirSync(path);
+        git(path, "init", "-q", "-b", "main");
+        const old = await projectID(c, path);
+        // The whole target, as the app has it from the opened project.
+        const asked = { kind: "new_session", project: path, checkout: { kind: "source" }, runtime: "host" };
+        const { target } = (await c.req("draft.save", { draft: "whole", target: asked, text: "x", at: 1 })).draft;
+        await c.req("draft.save", { draft: "whole", target, text: "", at: 2 });
+        renameSync(path, join(ctx.dir, "moved-away"));
+        await create(ctx, "fix", "github:o/r#1");
+        const clones = () => rows(ctx, "SELECT id, name, item, base, state FROM project_folders WHERE kind = 'clone' ORDER BY id");
+        const before = clones();
+        const saved = await c.req("draft.save", { draft: "late", target, text: "typed offline", at: 3 });
+        assert.deepEqual(saved.draft.target, target, "it's for what it was typed for");
+        const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        const attached = await c.req("draft.attach", { draft: "image", image: "i1", target, mime_type: "image/png", data: png, at: 4 });
+        assert.deepEqual(attached.draft.target, target);
+        const { drafts } = await c.req("sessions.list");
+        assert.deepEqual(drafts.map((d) => d.project.id), [old, old]);
+        for (const [type, params] of [
+            ["session.create", { draft: "late", expected: target }],
+            ["session.create", { target, text: "at once" }],
+            ["draft.retarget", { draft: "late", target: { ...target, runtime: "sandbox" } }],
+        ]) {
+            const refused = await c.reqRaw(type, params);
+            assert.equal(refused.ok, false, `${type}: ${JSON.stringify(refused)}`);
+            assert.match(refused.error, /is a checkout of .* now/, type);
+        }
+        const listed = await c.req("sessions.list");
+        assert.deepEqual([listed.sessions, listed.drafts.length], [[], 2]);
+        assert.deepEqual(clones(), before);
+        c.close();
+    },
+
+    async "a pi file of a deleted worker isn't resumed in the repository that has its place"(ctx) {
+        await trust(ctx);
+        const c = viewClient(socket(ctx));
+        const worker = await create(ctx, "fix");
+        const folder = join(ctx.dir, "agent/sessions", `--${worker.path.slice(1).replaceAll("/", "-")}--`);
+        mkdirSync(folder, { recursive: true });
+        const file = join(folder, "former.jsonl");
+        const at = "2026-01-01T00:00:00.000Z";
+        const lines = [
+            { type: "session", version: 3, id: "former", timestamp: at, cwd: worker.path },
+            { type: "message", id: "1", parentId: null, timestamp: at, message: { role: "user", timestamp: 1767225600000, content: "The zeppelin decision" } },
+        ];
+        writeFileSync(file, lines.map((line) => JSON.stringify(line) + "\n").join(""));
+        assert.equal((await cli(ctx, ["worker", "delete", worker.path, "--json"])).code, 0);
+        mkdirSync(worker.path, { recursive: true });
+        git(worker.path, "init", "-q", "-b", "main");
+        const own = await projectID(c, worker.path);
+        const folders = () => rows(ctx, "SELECT id, kind, state FROM project_folders ORDER BY id");
+        const before = folders();
+        const project = await projectID(c, ctx.source);
+        const refused = await c.reqRaw("session.resume", { project, file });
+        assert.equal(refused.ok, false, JSON.stringify(refused));
+        assert.deepEqual((await c.req("sessions.list")).sessions, []);
+        assert.deepEqual(folders(), before);
+        assert.equal(await projectID(c, worker.path), own);
+        c.close();
+    },
+
+    async "a failed session isn't retried into the project whose worker has its repository's place"(ctx) {
+        await trust(ctx);
+        const c = viewClient(socket(ctx));
+        const path = join(`${ctx.source}.workers`, "fix");
+        await create(ctx, "other");
+        mkdirSync(path);
+        // Without a commit or a remote, no worker can be made of it.
+        git(path, "init", "-q", "-b", "main");
+        const target = { kind: "new_session", project: path, checkout: { kind: "new_worker" }, runtime: "host" };
+        const { key } = (await c.req("session.create", { target, text: "keep me", title: "Some work" })).session;
+        await until(async () => (await entry(c, key)).state === "failed", "it didn't fail");
+        renameSync(path, join(ctx.dir, "moved-away"));
+        await create(ctx, "fix", "github:o/r#1");
+        const folders = () => rows(ctx, "SELECT id, kind, name, item, state FROM project_folders ORDER BY id");
+        const before = folders();
+        await c.reqRaw("session.retry", { session: key });
+        await until(async () => /is a checkout of .* now/.test((await entry(c, key))?.message ?? ""), "it doesn't say why");
+        const failed = await entry(c, key);
+        assert.equal(failed.state, "failed");
+        assert.ok(failed.draft, "its prompt is kept");
+        assert.deepEqual(folders(), before);
+        const { workers } = await c.req("project.workers", { project: await projectID(c, ctx.source) });
+        assert.deepEqual(workers.map((w) => w.name).sort(), ["fix", "other"]);
+        c.close();
+    },
+
     async "a draft for a worker that's gone, or another repository by now, is refused and kept"(ctx) {
         await trust(ctx);
         const c = viewClient(socket(ctx));

@@ -3924,8 +3924,9 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
   names the clone it ran in after that was deleted. A clone listed while it's being made keeps that number.
 - A row answers only for its own kind and project: a repository put where a worker's clone was is a project of its own. Only
   a checkout just found at a path takes the place of what the rows have there, never a path that's only kept, such as an
-  old draft's. What's asked of a project by number, or sent from such a draft, is refused when another project's checkout
-  is at its path by then.
+  old draft's. What's asked of a project by number, sent from such a draft, retried by a session that still needs its
+  worker, or resumed from a pi file, is refused when another project's checkout is at that path by then. A draft the app
+  couldn't save before that is still kept for its own project, since the app keeps no text the host refused.
 - A clone Piton has no record of making gets a row without a base when a session or a list has to name it. It stays
   unrecorded: no item, and no parent's work claims it.
 - No number decides what a sandbox opens, what's trusted, or which files are deleted: that goes by the folder's path and Git

@@ -358,6 +358,35 @@ impl State {
         }
     }
 
+    /// The number of the clone a session of `source` keeps as its place, which nobody looked for now: where something else
+    /// is, it's one that was there, and what is there keeps its place.
+    fn kept_clone(&self, source: &Path, path: &Path) -> Result<FolderId, StateError> {
+        let project = self.clones_project(source)?;
+        match self.occupant(path)? {
+            Some(Occupant::Clone {
+                folder, project: its, ..
+            }) if its == project => Ok(folder),
+            None => self.clone_folder(source, path),
+            Some(Occupant::Clone { .. } | Occupant::Source | Occupant::Assistant { .. }) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                let added = self.conn().execute(
+                    &format!(
+                        "INSERT INTO project_folders (project, machine, kind, name, path, state, created_at, deleted_at) \
+                         VALUES (?1, {HOST}, 'clone', ?2, ?3, 'deleted', ?4, ?4)"
+                    ),
+                    params![
+                        project.0 as i64,
+                        name.unwrap_or_default(),
+                        path.to_string_lossy(),
+                        now()
+                    ],
+                );
+                self.sql(added)?;
+                Ok(FolderId(self.conn().last_insert_rowid() as u64))
+            }
+        }
+    }
+
     /// Makes the worker at `path` the one for `item`, whatever it was for. Whether Piton has a record of it.
     pub fn set_worker_item(&self, path: &Path, item: &TrackerItemId) -> Result<bool, StateError> {
         let set = self.conn().execute(
@@ -401,7 +430,7 @@ impl State {
             Placement::Worker {
                 worker: WorkerPlacement::Active { .. },
             } => match record.workspace() {
-                Some(path) => self.clone_folder(&record.project, &path).map(Some),
+                Some(path) => self.kept_clone(&record.project, &path).map(Some),
                 None => Ok(None),
             },
             Placement::Worker {
@@ -703,6 +732,10 @@ mod tests {
         state.use_project(path, 3).unwrap();
         assert_eq!(state.workers(app).unwrap(), []);
         assert_eq!(state.recent_projects(9).unwrap(), [own]);
+        // A session's kept clone takes nobody's place.
+        let kept = state.kept_clone(app, path).unwrap();
+        assert!(![clone, again].contains(&kept));
+        assert_eq!(state.recent_projects(9).unwrap().len(), 1, "the source is still there");
         // The same path under another source is another clone.
         let other = state.clone_folder(Path::new("/q/app"), path).unwrap();
         assert!(![clone, again].contains(&other));

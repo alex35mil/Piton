@@ -1008,7 +1008,7 @@ impl Daemon {
     /// Checks a new session's target as a draft's is checked.
     fn check_new_session(&self, target: &super::drafts::TargetRequest, caller: Caller) -> Result<()> {
         match target {
-            super::drafts::TargetRequest::NewSession { project, .. } => self.project_of(project, caller).map(drop),
+            super::drafts::TargetRequest::NewSession { project, .. } => self.chosen_project(project, caller).map(drop),
             super::drafts::TargetRequest::Session { .. } => Err(RouteError::WrongState {
                 state: "draft",
                 message: "a session is created from a new session's target".into(),
@@ -1330,13 +1330,20 @@ impl Daemon {
             file: file.to_path_buf(),
         };
         let placement = match session::checkout_of(&project, &summary.cwd) {
-            Some(CheckoutOf::Source) => Placement::Source { lifecycle: stopped },
-            Some(CheckoutOf::Worker { name }) => Placement::Worker {
-                worker: WorkerPlacement::Active {
-                    name,
-                    lifecycle: stopped,
-                },
-            },
+            Some(CheckoutOf::Source) => {
+                lock(&self.state).project_here(&project)?;
+                Placement::Source { lifecycle: stopped }
+            }
+            // The file only says where its pi ran: the worker may be gone, and something else in its place.
+            Some(CheckoutOf::Worker { name }) => {
+                self.existing_worker(&project, &name)?;
+                Placement::Worker {
+                    worker: WorkerPlacement::Active {
+                        name,
+                        lifecycle: stopped,
+                    },
+                }
+            }
             None => {
                 return Err(RouteError::NotASessionFile {
                     path: file.to_path_buf(),
@@ -1975,6 +1982,8 @@ impl Daemon {
         let failed = |message: String| StepError::Worker {
             refusal: WorkerRefusal::Failed { message },
         };
+        // The session kept its source's path: a worker made where another project's checkout is would be that one's.
+        super::projects::still_source(&record.project).map_err(|e| failed(e.to_string()))?;
         let naming = match (&record.item, &record.title) {
             (
                 Some(TrackerItem {
