@@ -30,7 +30,8 @@ every new file.
   is the daemon's side of it), `browser` (the browser agents' web pages open in: the versions there are, `release.rs` Google's listing,
   `install.rs` getting one, `process.rs` what a running one needs; `daemon/browser.rs` is the one download for all and the daily
   look, `agent/browser.rs` the request and DevTools' messages, `session/task/browser.rs` where it runs), `notifications` (what the user's devices are told: what happened and its text, who is
-  looking at which session, what's held until it's clear whether they saw it, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s).
+  looking at which session, what's held until it's clear whether they saw it, and the relay they're sent to: the daemon never knows Apple or a key, which are `relay/`'s), `work_files` (the files of an item's work folder, which agents
+  write: `read.rs` is the only way the daemon reads them; whether the user closed anything there is `launch/sandbox/closed.rs`).
 - **A setting whose file form isn't what the apps show** keeps the conversion in one file of `apps/settings/`: the
   default models and the profiles in `models.rs`, over the config type that owns the text
   (`config/model/tables/models.rs`); a command, one line for the apps and a list in the file, in `command_line.rs`; the

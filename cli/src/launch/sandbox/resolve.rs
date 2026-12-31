@@ -2942,6 +2942,39 @@ mod tests {
         assert!(!allowed(&p, &secret.join("k"), Access::Read));
     }
 
+    /// What the daemon asks before it reads work files (`closed`): when it says that all of the shared folder is open, a
+    /// launch can read all of it.
+    #[test]
+    fn a_shared_folder_the_daemon_takes_for_open_is_open_to_a_launch() {
+        let shared = "~/p/repo/.piton/.local";
+        let configurations = [
+            (false, format!("\"{shared}/work/P-1/private\" = \"deny\"")),
+            (false, format!("\"{shared}\" = \"deny\"")),
+            (false, format!("\"{shared}/..\" = \"deny\"")),
+            (true, "\"~/p/repo/.piton\" = \"deny\"".to_string()),
+            (true, "\"~/p\" = \"deny\"\n\"~/p/repo/src\" = \"deny\"".to_string()),
+            (true, "\"~/link\" = \"read\"".to_string()),
+        ];
+        for (open, entries) in configurations {
+            let f = fixture(&format!("[sandbox.filesystem]\n{entries}\n"), "");
+            let private = f.repo.join(".piton/.local/work/P-1/private");
+            mkdir(&private);
+            link(&private, &f.home.join("link"));
+            let paths = Paths {
+                home: f.home.clone(),
+                global: f.home.join(".config/piton"),
+            };
+            let place = crate::project::place::CheckoutPlace::kept_source(&f.repo).unwrap();
+            let asked = crate::launch::sandbox::shared_folder_is_open(&place, &paths, &Env::new());
+            assert_eq!(asked.is_ok(), open, "{entries}: {asked:?}");
+            let p = policy(&f);
+            let readable = [f.repo.join(".piton/.local/work/P-1/plan.md"), private.join("token")]
+                .iter()
+                .all(|path| allowed(&p, path, Access::Read));
+            assert_eq!(readable, open, "{entries}: a launch");
+        }
+    }
+
     /// Git's hooks and configuration are closed in the checkout, the rest of `.git` and a new worktree's `.git` file
     /// aren't, and `piton sandbox why` names the rule.
     #[test]
