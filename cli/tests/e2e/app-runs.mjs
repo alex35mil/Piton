@@ -4,11 +4,12 @@
 //
 // The sessions run on the host here, as in worker.mjs. A sandboxed session's runs, and the question before one leaves the
 // sandbox, need the host: app-runs-host.mjs.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import assert from "node:assert/strict";
 
-import { agentRequest, cli, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
+import { agentRequest, cli, git, piSession, runTests, sleep, viewClient } from "./worker-fixture.mjs";
 
 /// A server that answers on $PORT, and writes down what its commands got.
 const WEB = `
@@ -28,16 +29,45 @@ once_per = "mac"
 const SERVER = `require("node:http").createServer((_, res) => res.end("hello")).listen(process.env.PORT, "127.0.0.1");
 require("node:fs").writeFileSync("pid", String(process.pid));`;
 
-async function prepare(ctx) {
-    writeFileSync(join(ctx.source, ".piton/config.local.toml"), WEB);
-    writeFileSync(join(ctx.source, "server.js"), SERVER);
-    mkdirSync(join(ctx.source, "seeds"));
-    writeFileSync(join(ctx.source, "seeds/a"), "two users");
-    const trusted = await cli(ctx, ["trust", "allow"]);
-    assert.equal(trusted.code, 0, trusted.err);
-    return viewClient(join(ctx.dir, "state/piton.sock"));
+/// Gives the project at `path` its runs and what they need.
+function describe(path) {
+    writeFileSync(join(path, ".piton/config.local.toml"), WEB);
+    writeFileSync(join(path, "server.js"), SERVER);
+    mkdirSync(join(path, "seeds"));
+    writeFileSync(join(path, "seeds/a"), "two users");
 }
-
+async function trust(ctx, path) {
+    const trusted = await cli(ctx, ["trust", "allow"], path);
+    assert.equal(trusted.code, 0, trusted.err);
+}
+const client = (ctx) => viewClient(join(ctx.dir, "state/piton.sock"));
+async function prepare(ctx) {
+    describe(ctx.source);
+    await trust(ctx, ctx.source);
+    return client(ctx);
+}
+/// A second project, at `team/app`: the folder above it can be moved, with a link left in its place.
+async function movable(ctx) {
+    const [team, disk] = [join(ctx.dir, "team"), join(ctx.dir, "disk")];
+    const path = join(team, "app");
+    mkdirSync(team);
+    execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), path]);
+    describe(path);
+    await trust(ctx, path);
+    const move = () => {
+        renameSync(team, disk);
+        symlinkSync(disk, team);
+    };
+    return { team, path, moved: join(disk, "app"), move };
+}
+async function worker(ctx, name) {
+    const created = await cli(ctx, ["worker", "create", name, "--json"]);
+    assert.equal(created.code, 0, created.err);
+    const { path } = created.json.worker;
+    writeFileSync(join(path, "server.js"), SERVER);
+    writeFileSync(join(path, "seed"), "worker");
+    return path;
+}
 const ask = (session, op) => agentRequest(session.relay, session.token, { type: "app_run", op });
 const start = (session, name, more = {}) => ask(session, { kind: "start", name, ...more });
 const alive = (pid) => {
@@ -49,6 +79,18 @@ const alive = (pid) => {
     }
 };
 const order = (dir) => readFileSync(join(dir, "order"), "utf8").trim().split("\n");
+const stops = (dir) => order(dir).filter((line) => line.startsWith("stop"));
+const server = (dir) => Number(readFileSync(join(dir, "pid"), "utf8"));
+const ended = async (pid) => {
+    for (let i = 0; i < 100 && alive(pid); i++) await sleep(50);
+    assert.ok(!alive(pid), "what the daemon left still runs");
+};
+/// Starts `web` and returns its server's process and its port.
+async function serve(session, dir, seed = "seeds/a") {
+    const started = await start(session, "web", { seed });
+    assert.equal(started.run?.state.kind, "ready", JSON.stringify(started));
+    return { pid: server(dir), port: new URL(started.run.address).port };
+}
 /// The context line that shows `session`'s run `name` in `state`, from now on or already there.
 const shows = (c, session, name, state) =>
     c.wait((l) => {
@@ -114,12 +156,8 @@ await runTests({
 
     async "one holder at a time, each checkout its own, and a run ends with its session"(ctx) {
         const c = await prepare(ctx);
-        const created = await cli(ctx, ["worker", "create", "Fix X", "--json"]);
-        assert.equal(created.code, 0, created.err);
-        const worker = created.json.worker.path;
-        writeFileSync(join(worker, "server.js"), SERVER);
-        writeFileSync(join(worker, "seed"), "worker");
-        const [one, two] = [await piSession(c, ctx.source), await piSession(c, ctx.source, { worker: basename(worker) })];
+        const fix = await worker(ctx, "Fix X");
+        const [one, two] = [await piSession(c, ctx.source), await piSession(c, ctx.source, { worker: basename(fix) })];
 
         const webs = [await start(one, "web", { seed: "seeds/a" }), await start(two, "web", { seed: "seed" })];
         assert.deepEqual(webs.map((web) => web.run?.state.kind), ["ready", "ready"], JSON.stringify(webs));
@@ -137,14 +175,14 @@ await runTests({
         await c.answer(two.key, question, "once");
         assert.equal((await replacing).run.state.kind, "ready");
         await shows(c, one, "dev", "stopped");
-        assert.ok(existsSync(join(worker, "launched")) && !existsSync(join(ctx.source, "launched")));
+        assert.ok(existsSync(join(fix, "launched")) && !existsSync(join(ctx.source, "launched")));
 
-        const pid = Number(readFileSync(join(worker, "pid"), "utf8"));
+        const pid = server(fix);
         await c.req("session.stop", { session: two.key });
         assert.ok(!alive(pid), "its server ended before the stop returned");
-        assert.ok(!existsSync(join(worker, "launched")), "and `stop` ran");
-        assert.match(order(worker).at(-1), /^stop web_/);
-        assert.ok(alive(Number(readFileSync(join(ctx.source, "pid"), "utf8"))), "the other session's runs on");
+        assert.ok(!existsSync(join(fix, "launched")), "and `stop` ran");
+        assert.match(order(fix).at(-1), /^stop web_/);
+        assert.ok(alive(server(ctx.source)), "the other session's runs on");
         c.close();
     },
 
@@ -166,5 +204,111 @@ await runTests({
         appendFileSync(join(ctx.source, "order"), "restarted\n");
         await ctx.restart();
         assert.equal(order(ctx.source).at(-1), "restarted");
+    },
+
+    async "what's left of a worker's run is stopped in the worker, beside the source's own"(ctx) {
+        const c = await prepare(ctx);
+        const fix = await worker(ctx, "Fix X");
+        const sessions = [await piSession(c, ctx.source), await piSession(c, ctx.source, { worker: basename(fix) })];
+        const [source, clone] = [await serve(sessions[0], ctx.source), await serve(sessions[1], fix, "seed")];
+        c.close();
+        await ctx.restart(undefined, "SIGKILL");
+        for (const { pid } of [source, clone]) await ended(pid);
+        assert.equal(stops(ctx.source).length, 1);
+        assert.match(stops(ctx.source)[0], new RegExp(` ${source.port} a ${ctx.source}$`));
+        assert.equal(stops(fix).length, 1);
+        assert.match(stops(fix)[0], new RegExp(` ${clone.port} seed ${fix}$`));
+    },
+
+    async "what's left of a run is stopped where its project moved, when that place is trusted"(ctx) {
+        const { team, path, moved, move } = await movable(ctx);
+        // Trust is a path's until #1106: the new place is trusted before the project comes there to stay.
+        move();
+        await trust(ctx, moved);
+        rmSync(team);
+        renameSync(join(ctx.dir, "disk"), team);
+        const c = client(ctx);
+        const { pid, port } = await serve(await piSession(c, path), path);
+        c.close();
+        await ctx.restart(move, "SIGKILL");
+        await ended(pid);
+        assert.equal(stops(moved).length, 1);
+        assert.match(stops(moved)[0], new RegExp(` ${port} a `));
+    },
+
+    async "what's left of a run ends without its `stop` where its project moved and nobody trusted it"(ctx) {
+        const { path, moved, move } = await movable(ctx);
+        const c = client(ctx);
+        const { pid } = await serve(await piSession(c, path), path);
+        c.close();
+        await ctx.restart(move, "SIGKILL");
+        await ended(pid);
+        assert.deepEqual(stops(moved), []);
+        assert.match(ctx.daemon.err(), /its `stop` didn't run/);
+    },
+
+    // The link is gone by the restart: only the place the run was started in leads to it.
+    async "a run of a session that followed its moved project is left, and stopped, at the new place"(ctx) {
+        const { team, path, moved, move } = await movable(ctx);
+        const c = client(ctx);
+        const { key } = await piSession(c, path);
+        await c.req("session.stop", { session: key });
+        move();
+        await trust(ctx, moved);
+        const calls = () =>
+            c.lines
+                .flatMap((l) => (l.type === "snapshot" ? l.items : l.change?.item ? [l.change.item] : []))
+                .filter((item) => item?.type === "tool" && item.status === "done")
+                .map((item) => item.call_id);
+        const before = new Set(calls());
+        await c.req("session.resume", { session: key });
+        const live = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === key).state === "live";
+        for (let i = 0; i < 400 && !(await live()); i++) await sleep(50);
+        assert.ok(await live(), "it doesn't resume");
+        // The stop ended the watch.
+        await c.req("session.watch", { session: key });
+        await c.req("session.send", { session: key, message_id: "env", text: "env" });
+        const again = () => calls().find((id) => !before.has(id));
+        await c.wait(() => again() !== undefined);
+        const output = await c.req("session.tool_output", { session: key, call_id: again() });
+        const { pid, port } = await serve({ key, ...JSON.parse(output.content[0].text) }, moved);
+        const recent = (await c.req("projects.list")).recent;
+        assert.ok(!JSON.stringify(recent).includes(moved), "nobody opened the new place: " + JSON.stringify(recent));
+        c.close();
+        await ctx.restart(() => rmSync(team), "SIGKILL");
+        await ended(pid);
+        assert.equal(stops(moved).length, 1);
+        assert.match(stops(moved)[0], new RegExp(` ${port} a ${moved}$`));
+    },
+
+    async "what's left of a run isn't stopped in another repository that has its place"(ctx) {
+        const c = await prepare(ctx);
+        const fix = await worker(ctx, "Fix X");
+        const { team, path, moved, move } = await movable(ctx);
+        const sessions = [await piSession(c, ctx.source, { worker: basename(fix) }), await piSession(c, path)];
+        const left = [await serve(sessions[0], fix, "seed"), await serve(sessions[1], path)];
+        c.close();
+        const [away, others] = [join(ctx.dir, "away"), join(ctx.dir, "others")];
+        // Another clone of the source, trusted: only that it's another one can refuse it.
+        mkdirSync(others);
+        execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), join(others, "app")]);
+        await trust(ctx, join(others, "app"));
+        await ctx.restart(() => {
+            // Where the worker was, a repository of its own.
+            renameSync(fix, away);
+            mkdirSync(fix);
+            git(fix, "init", "-q", "-b", "main");
+            // Where the source was, a link to the other clone.
+            move();
+            rmSync(team);
+            symlinkSync(others, team);
+        }, "SIGKILL");
+        for (const { pid } of left) await ended(pid);
+        for (const place of [fix, join(others, "app")]) assert.ok(!existsSync(join(place, "order")), place);
+        assert.deepEqual([stops(away), stops(moved)], [[], []]);
+        const refused = ctx.daemon.err().match(/its `stop` didn't run: .*/g);
+        assert.equal(refused?.length, 2, ctx.daemon.err());
+        for (const why of [/isn't a worker of .* any more/, /is a checkout of .* now/])
+            assert.ok(refused.some((line) => why.test(line)), refused.join("\n"));
     },
 });

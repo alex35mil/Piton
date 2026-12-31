@@ -3984,9 +3984,9 @@ resumed: a local Task has no item to find it by); and `devices` (the user's devi
 where something happened the user hasn't seen, with when), `session_flags` (the sessions the user flagged, each
 with its kind's key and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, the
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
-on them, their pictures beside the pages), and `app_runs` and `app_run_host_answers` (the live app runs, and the
-ones the user always allows on the host; "App runs"), and `items`, `comments`, `labels`, `item_labels`, and `stage_changes`
-(the user's work; "Items" below). Rows
+on them, their pictures beside the pages), and `app_runs` and `app_run_host_answers` (the live app runs, each with its
+project folder's number, and the ones the user always allows on the host; "App runs"), and `items`, `comments`,
+`labels`, `item_labels`, and `stage_changes` (the user's work; "Items" below). Rows
 decode into Rust sum types at the boundary; a value this binary doesn't know is an encoding error.
 
 **Projects and folders** (`state/projects.rs`, `project/identity.rs`):
@@ -5218,8 +5218,9 @@ daemon owns it (`cli/src/app_runs/`, `daemon/app_runs.rs`). An app run knows not
 - **It ends with its session:** the session's task waits for its runs to end before it says the session ended
   (`Hooks::ending`), so a worker's deletion and the daemon's shutdown wait too. `stop` has 20 s.
 - **After a crash:** `app_runs` in the state database has each live run's `Spec` and its processes (each by its pid and when
-  it started), never its environment. The next start ends them, then runs `stop` with the same folder and variables, its
-  environment and sandbox resolved again, before any session resumes. A sandboxed run's `stop` never runs on the host: when
+  it started), never its environment. Its folder is a number, that of the checkout the start looked at, and the paths are
+  read from that folder's row; a start whose folder can't be recorded is refused. The next start ends them, then runs
+  `stop` with the same folder and variables, its environment and sandbox resolved again, before any session resumes. A sandboxed run's `stop` never runs on the host: when
   its sandbox can't be resolved, it doesn't run.
 - **Its output** is the last 256 KB, in memory, for its own session's agent: every sandbox can read the daemon's `logs/`.
 - **Shown** in the session's `context` line (`app_runs`), so in the App Runs widget and, for the keyboard, in the session

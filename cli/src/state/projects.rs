@@ -14,9 +14,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::{StateError, db::State, sqlite};
 use crate::{
     project::{
-        WorkerInfo,
+        Relation, WorkerInfo,
         identity::{FolderId, ProjectId, ProjectRef},
-        place::Mark,
+        place::{CheckoutPlace, Mark},
     },
     relations::{TrackerItemId, WorkerRow},
     session::{Placement, Record, WorkerPlacement},
@@ -65,6 +65,14 @@ enum Occupant {
     Assistant {
         folder: FolderId,
     },
+}
+
+/// Where a folder is, as its row says: nobody looked whether it's still there (`daemon/places.rs` does).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderCheckout {
+    /// Its project's source checkout: the folder itself, unless it's a clone.
+    pub source: PathBuf,
+    pub checkout: PathBuf,
 }
 
 /// What a session's folder is to it.
@@ -414,6 +422,46 @@ impl State {
         }
     }
 
+    /// The number of the checkout the caller just looked at.
+    pub fn checkout_folder(&self, place: &CheckoutPlace) -> Result<FolderId, StateError> {
+        match place.relation() {
+            Relation::Worker { source, .. } => self.clone_folder(source, place.checkout()),
+            Relation::Source => match self.occupant(place.checkout())? {
+                Some(Occupant::Assistant { folder }) => Ok(folder),
+                Some(Occupant::Source | Occupant::Clone { .. }) | None => {
+                    self.project_here(place.checkout())?;
+                    let found = self.source_at(place.checkout())?;
+                    found
+                        .map(|(folder, _)| folder)
+                        .ok_or_else(|| self.corrupt(format!("{} has no folder", place.checkout().display())))
+                }
+            },
+        }
+    }
+
+    /// Where `folder` is, or was before it was deleted.
+    pub fn folder_checkout(&self, folder: FolderId) -> Result<FolderCheckout, StateError> {
+        let (kind, project, path) = self.sql(self.conn().query_row(
+            "SELECT kind, project, path FROM project_folders WHERE id = ?1",
+            params![folder.0 as i64],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<i64>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        ))?;
+        let nowhere = || self.corrupt(format!("folder {} is nowhere", folder.0));
+        let checkout = PathBuf::from(path.ok_or_else(nowhere)?);
+        let source = match (kind.as_str(), project) {
+            ("clone", Some(project)) => self.project(ProjectId(project as u64))?.ok_or_else(nowhere)?.path,
+            ("source" | "assistant", _) => checkout.clone(),
+            (other, _) => return Err(self.corrupt(format!("folder kind {other:?}"))),
+        };
+        Ok(FolderCheckout { source, checkout })
+    }
+
     /// The number of the clone a session of `source` keeps as its place, which nobody looked for now: where something else
     /// is, it's one that was there, and what is there keeps its place.
     fn kept_clone(&self, source: &Path, path: &Path) -> Result<FolderId, StateError> {
@@ -592,7 +640,7 @@ pub(super) fn workers(conn: &Connection, path: &Path, source: &Path) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::Base;
+    use crate::project::{Base, place::tests::Disk};
 
     fn open(dir: &tempfile::TempDir) -> State {
         State::open(&dir.path().join("piton.db")).unwrap()
@@ -876,6 +924,37 @@ mod tests {
             listed
         );
         assert_eq!(state.workers(app).unwrap(), [row("fix", Some("github:o/r#1"))]);
+    }
+
+    /// Each kind of checkout that was looked at has one number, which leads back to it.
+    #[test]
+    fn a_checkout_and_its_number_lead_to_each_other() {
+        let disk = Disk::new();
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let app = disk.repository("app");
+        let (fix, assistant) = (disk.worker(&app, "fix"), disk.repository("assistant"));
+        state.use_assistant_folder(&assistant).unwrap();
+        let made = state.clone_folder(&app, &fix).unwrap();
+        for (checkout, source) in [(&app, &app), (&fix, &app), (&assistant, &assistant)] {
+            let place = CheckoutPlace::at(checkout).unwrap();
+            let folder = state.checkout_folder(&place).unwrap();
+            assert_eq!(state.checkout_folder(&place).unwrap(), folder);
+            let at = FolderCheckout {
+                source: source.clone(),
+                checkout: checkout.clone(),
+            };
+            assert_eq!(state.folder_checkout(folder).unwrap(), at);
+        }
+        let place = CheckoutPlace::at(&fix).unwrap();
+        assert_eq!(state.checkout_folder(&place).unwrap(), made);
+        assert_eq!((count(&state, "projects"), count(&state, "project_folders")), (1, 3));
+        // A database that can't take the folder gives no number.
+        let full = "CREATE TRIGGER full BEFORE INSERT ON project_folders BEGIN SELECT RAISE (ABORT, 'full'); END;";
+        state.conn().execute_batch(full).unwrap();
+        let other = CheckoutPlace::at(&disk.repository("other")).unwrap();
+        assert!(state.checkout_folder(&other).is_err());
+        assert!(state.folder_checkout(FolderId(99)).is_err());
     }
 
     #[test]
