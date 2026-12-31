@@ -53,6 +53,12 @@ pub enum SandboxError {
     #[error("PI_CODING_AGENT_DIR {path}: refused for a sandboxed launch: {reason}")]
     AgentDir { path: PathBuf, reason: String },
     #[error(
+        "{checkout}: refused for a sandboxed launch: the Git directory its .git leads to can't be determined, so its \
+         hooks and configuration can't be closed ({reason}); repair it (`git worktree repair` in the main repository), \
+         or set allow_git_control_files = true in your own configuration"
+    )]
+    UnknownGitDir { checkout: PathBuf, reason: String },
+    #[error(
         "{var}={value}: refused for a sandboxed launch: set by {set_by}, which a sandboxed session can write, and it \
          leads out of the checkout {checkout}; set it where the agent can't write (your shell or global mise \
          configuration), or point it inside the checkout"

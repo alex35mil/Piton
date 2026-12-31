@@ -1324,10 +1324,12 @@ private let decoder = JSONDecoder()
     let compact = Request.sessionCompact(3).json(id: "c")
     #expect(compact["type"]?.string == "session.compact" && compact["session"]?.uint64 == 3)
     #expect(Request.projectSessions(project: "/p", before: 20, limit: nil).json(id: "r")["before"] == .integer(20))
-    let trust = Request.trustDecide(workspace: "/r/app", source: "/r", decision: .declined, grants: ["a", "b"])
-        .json(id: "t")
+    let trust = Request.trustDecide(
+        workspace: "/r/app", about: .fnox, source: "/r", decision: .declined, grants: ["a", "b"]
+    ).json(id: "t")
     #expect(trust["type"]?.string == "trust.decide")
     #expect(trust["workspace"]?.string == "/r/app" && trust["source"]?.string == "/r")
+    #expect(trust["about"]?.string == "fnox")
     #expect(trust["decision"]?.string == "declined")
     #expect(trust["grants"] == .array([.string("a"), .string("b")]))
 }

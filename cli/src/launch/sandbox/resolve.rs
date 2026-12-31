@@ -10,7 +10,8 @@
 //! 3. the host agent directory is read-only; the launch's agent directory's runtime state is writable;
 //! 4. the files fnox loads; each socket an entry allows, and the folders on its way, kept in place;
 //! 5. every configuration level, and what its entries link to, is read-only; protected files are read-only; so are
-//!    Git's hooks and configuration in the launch's checkouts;
+//!    Git's hooks and configuration in the launch's checkouts; the project's folders, and those on the way to all of
+//!    these, are kept in place;
 //! 6. the daemon's state folder is closed (reads, writes, connects) except its logs and the agent socket, and its
 //!    control socket can't be connected to, wherever it is. The other instance's state folder (the installed daemon's or
 //!    the dev one's) is closed too.
@@ -30,7 +31,7 @@ use super::{
     rules::{Access, Apps, Effect, Gate, Listen, Network, NetworkGrant, Policy, Rule, ServiceGrant, Services, Target},
 };
 use crate::{
-    agent::{GitControl, canonical_target, lexical},
+    agent::{GitControl, UnknownGitDir, canonical_target, lexical},
     config::{
         ClaudeCodeOptions, ClaudeLogin, FileAccess, LOCAL_DIR, LaunchConfig, Listed, NetworkTarget,
         Origin as ConfigOrigin, Preset, Profile, ServiceKey, ServiceName, expand_home,
@@ -720,7 +721,7 @@ fn build(
     // close it; each sits under any entry of the same depth.
     let mut ordered: Vec<(usize, u8, usize, Rule)> = Vec::new();
     for (index, mut rule) in std::mem::take(&mut rules.rules).into_iter().enumerate() {
-        let depth = rule_path(&rule.target).map_or(0, |p| p.components().count());
+        let depth = rule.target.path().map_or(0, |p| p.components().count());
         if rule.access == [Access::Write] {
             rule.access = vec![Access::Read, Access::Write];
         }
@@ -877,10 +878,17 @@ fn build(
     }
     // Every folder on the way to each of them (and to the agent directories), fixed in place, as for what fnox loads: a
     // folder moved aside and replaced would let what's inside be changed under the same name. The areas' own denies
-    // come after, so each names why it's closed.
+    // come after, so each names why it's closed. The project's own folders too: protected files are closed by their
+    // path, so the folders they're in keep theirs. A workspace can be a subfolder of its checkout.
+    let project = [facts.workspace, &config.checkout, &config.source].map(Path::to_path_buf);
+    let fnox_folders = [&config.checkout, &config.source]
+        .into_iter()
+        .filter_map(|checkout| crate::agent::fnox_folder(checkout));
     let roots: Vec<PathBuf> = agent_dirs
         .iter()
         .cloned()
+        .chain(project)
+        .chain(fnox_folders)
         .chain(areas.iter().map(|(p, _)| p.clone()))
         .collect();
     for entry in crate::agent::fixed_entries(&roots) {
@@ -906,12 +914,21 @@ fn build(
     );
     // `allow_git_control_files = true` (the user's own choice, or yolo's) leaves this rule out.
     if grants.git_control.is_none() {
+        let control = GitControl::of(&[&canonical(&config.checkout), &canonical(&config.source)])
+            .map_err(|UnknownGitDir { checkout, reason }| SandboxError::UnknownGitDir { checkout, reason })?;
+        // A git directory outside the checkouts: kept in place like them, lifted like the rest of the rule.
+        for entry in crate::agent::fixed_entries(&control.git_dirs) {
+            rules.push(
+                Effect::Deny,
+                &[Access::Write],
+                literal(&entry),
+                piton(PitonArea::GitControl),
+            );
+        }
         rules.push(
             Effect::Deny,
             &[Access::Write],
-            Target::GitControl {
-                control: GitControl::of(&[&canonical(&config.checkout), &canonical(&config.source)]),
-            },
+            Target::GitControl { control },
             piton(PitonArea::GitControl),
         );
     }
@@ -1615,7 +1632,7 @@ impl Rules {
             let mut rules = Vec::with_capacity(self.rules.len() * 2);
             let mut links: Vec<UnfollowedLink> = Vec::new();
             for (rule, real) in self.rules.into_iter().zip(resolved) {
-                if let (Some(link), Some(grant)) = (real.unfollowed, rule_path(&rule.target)) {
+                if let (Some(link), Some(grant)) = (real.unfollowed, rule.target.path()) {
                     let report = UnfollowedLink {
                         link,
                         grant: grant.to_path_buf(),
@@ -1641,13 +1658,6 @@ fn grants_write(rule: &Rule) -> bool {
     match rule.effect {
         Effect::Allow => rule.access.contains(&Access::Write),
         Effect::Deny => false,
-    }
-}
-
-fn rule_path(target: &Target) -> Option<&Path> {
-    match target {
-        Target::Subpath { path } | Target::Literal { path } | Target::Prefix { path } => Some(path),
-        Target::Protected { .. } | Target::GitControl { .. } | Target::FnoxDaemonSocket => None,
     }
 }
 
@@ -1921,7 +1931,7 @@ pub(super) fn expand_grant(grant: &str, home: &Path, env: &Env) -> Result<PathBu
 mod tests {
     use super::*;
     use crate::{
-        config::{Paths, Preset},
+        config::{GrantEntries, PathKey, Paths, Preset},
         project::{Relation, Workspace},
     };
 
@@ -2971,6 +2981,201 @@ mod tests {
         assert!(!allowed(&policy(&y), &y.repo.join(".git/config"), Access::Write));
     }
 
+    /// The project's folders stay where they are: the session's own, its checkout, the source, and the folders above them,
+    /// also where another entry opens those for writing. What's in them is written as before. No approval lifts it.
+    #[test]
+    fn the_projects_folders_are_kept_in_place() {
+        use super::super::grant::{self, Credentials, LiveLift, LiveRefusal};
+        let global = "[sandbox.filesystem]\n\"~/p\" = \"write\"\n";
+        for text in ["", global, "[sandbox]\nprofile = \"yolo\"\n"] {
+            let f = fixture(text, "");
+            let worker = f.home.join("p/repo.workers/w");
+            let sub = worker.join("apps");
+            mkdir(&sub);
+            let mut config = launch_config(&f);
+            config.checkout = worker.clone();
+            for workspace in [&worker, &sub] {
+                let resolved = |config: &LaunchConfig| {
+                    let launch = SandboxEnv::daemon(&Env::new());
+                    resolve_full(&f, config, workspace, &Env::new(), &launch, &[])
+                        .unwrap()
+                        .policy
+                };
+                let session = resolved(&config);
+                let entry = GrantEntries {
+                    filesystem: [(PathKey::new("~/p").unwrap(), FileAccess::Write)].into(),
+                    ..GrantEntries::default()
+                };
+                let narrowed = resolved(&grant::widened_config(&config, &entry, Path::new("/x/config.toml")));
+                let all = grant::all(&session, Credentials::Liftable);
+                for (name, p) in [("session", &session), ("narrowed", &narrowed), ("all", &all)] {
+                    for folder in [
+                        workspace,
+                        &worker,
+                        &f.repo,
+                        &f.home.join("p/repo.workers"),
+                        &f.home.join("p"),
+                    ] {
+                        let decision = p.decide(folder, Access::Write);
+                        assert!(!decision.allowed, "{name}: {}", folder.display());
+                        assert_eq!(decision.source, piton(PitonArea::FixedFolder), "{name}");
+                    }
+                    for inside in ["new", "src/x", ".git/index"] {
+                        assert!(allowed(p, &workspace.join(inside), Access::Write), "{name}: {inside}");
+                    }
+                    // What the source loads is closed to its worker, wherever the source is.
+                    for closed in [".pi/extensions/x.ts", ".pi/settings.json.lock", "fnox.toml"] {
+                        assert!(!allowed(p, &f.repo.join(closed), Access::Write), "{name}: {closed}");
+                    }
+                }
+                for folder in [workspace.clone(), f.repo.clone(), f.home.join("p")] {
+                    let lift = LiveLift::Write { path: folder };
+                    assert!(matches!(
+                        grant::check_live(&session, &lift, Credentials::Liftable),
+                        Err(LiveRefusal::Floor(_))
+                    ));
+                }
+            }
+        }
+    }
+
+    /// The `.config/` a checkout or its source keeps a fnox file in stays in place, whether or not fnox runs; one without
+    /// any doesn't have to.
+    #[test]
+    fn a_folder_with_a_fnox_file_is_kept_in_place() {
+        let f = fixture("[sandbox.filesystem]\n\"~/p\" = \"write\"\n", "");
+        let worker = f.home.join("p/repo.workers/w");
+        for checkout in [&worker, &f.repo] {
+            mkdir(&checkout.join(".config"));
+        }
+        let mut config = launch_config(&f);
+        config.checkout = worker.clone();
+        let resolved = || {
+            let launch = SandboxEnv::daemon(&Env::new());
+            resolve_full(&f, &config, &worker, &Env::new(), &launch, &[])
+                .unwrap()
+                .policy
+        };
+        let before = resolved();
+        for checkout in [&worker, &f.repo] {
+            assert!(allowed(&before, &checkout.join(".config"), Access::Write));
+            std::fs::write(checkout.join(".config/Fnox.local.toml"), "").unwrap();
+        }
+        let after = resolved();
+        for checkout in [&worker, &f.repo] {
+            assert!(!allowed(&after, &checkout.join(".config"), Access::Write));
+            assert!(allowed(&after, &checkout.join(".config/nextest.toml"), Access::Write));
+        }
+    }
+
+    /// `open` never offers an app whose program the session writes, when it works in the app or in a folder of it.
+    #[test]
+    fn open_refuses_an_app_the_session_works_in() {
+        use crate::agent::open::{self, OpenCheck};
+        let opened = "[sandbox.filesystem]\n\"~/p\" = \"write\"\n";
+        // The app is read-only but for one of its programs.
+        let one =
+            "[sandbox.filesystem]\n\"~/p/Built.app\" = \"read\"\n\"~/p/Built.app/Contents/MacOS/Built\" = \"write\"\n";
+        let fixtures = [fixture(opened, ""), fixture(one, "")];
+        let cases = fixtures
+            .iter()
+            .flat_map(|f| ["", "Contents", "Contents/MacOS"].map(|folder| (f, folder)));
+        for (f, folder) in cases {
+            let app = f.home.join("p/Built.app");
+            mkdir(&app.join("Contents/MacOS"));
+            let workspace = app.join(folder);
+            let mut config = launch_config(f);
+            config.checkout = workspace.clone();
+            config.source = workspace.clone();
+            let launch = SandboxEnv::daemon(&Env::new());
+            let p = resolve_full(f, &config, &workspace, &Env::new(), &launch, &[])
+                .unwrap()
+                .policy;
+            assert!(!allowed(&p, &app, Access::Write), "kept in place");
+            // By its path, a `file:` URL, and a scheme it handles.
+            let targets = [
+                app.display().to_string(),
+                format!("file://{}", app.display()),
+                "built://x".into(),
+            ];
+            for target in targets {
+                let checked = open::check_with(&[format!("open {target}")], &workspace, &p, |_| Some(app.clone()));
+                assert!(matches!(checked, OpenCheck::Refused { .. }), "{target}: {checked:?}");
+            }
+        }
+    }
+
+    /// A linked worktree's shared git directory is kept in place with the folders above it, unless the user opened Git's
+    /// control files; a launch whose shared directory can't be determined is refused.
+    #[test]
+    fn a_shared_git_directory_is_kept_in_place() {
+        let git = |dir: &Path, args: &[&str]| {
+            let out = crate::processes::command("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        let linked = |global: &str| {
+            let f = fixture(global, "");
+            let main = f.home.join("open/main");
+            mkdir(&main);
+            git(&main, &["init", "-q"]);
+            let commit = [
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "i",
+            ];
+            git(&main, &commit);
+            let tree = f.home.join("open/tree");
+            git(&main, &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()]);
+            let mut config = launch_config(&f);
+            config.checkout = tree.clone();
+            config.source = tree.clone();
+            (f, config, main, tree)
+        };
+        let resolved = |f: &Fixture, config: &LaunchConfig, tree: &Path| {
+            resolve_full(f, config, tree, &Env::new(), &SandboxEnv::daemon(&Env::new()), &[]).map(|r| r.policy)
+        };
+        let open = "[sandbox.filesystem]\n\"~/open\" = \"write\"\n";
+        let (f, config, main, tree) = linked(open);
+        let p = resolved(&f, &config, &tree).unwrap();
+        let own = main.join(".git/worktrees/tree");
+        for closed in [
+            main.clone(),
+            main.join(".git"),
+            main.join(".git/hooks/x"),
+            own.clone(),
+            own.join("commondir"),
+        ] {
+            let decision = p.decide(&closed, Access::Write);
+            assert!(!decision.allowed, "{}", closed.display());
+            assert_eq!(decision.source, piton(PitonArea::GitControl));
+        }
+        assert!(allowed(&p, &own.join("index"), Access::Write));
+        assert!(allowed(&p, &main.join(".git/worktrees/new/commondir"), Access::Write));
+        let all = super::super::grant::all(&p, super::super::grant::Credentials::Liftable);
+        assert!(allowed(&all, &main.join(".git/hooks/x"), Access::Write));
+        assert!(!allowed(&all, &tree, Access::Write));
+
+        std::fs::remove_dir_all(&main).unwrap();
+        let refused = resolved(&f, &config, &tree).unwrap_err();
+        assert!(matches!(&refused, SandboxError::UnknownGitDir { checkout, .. } if *checkout == tree));
+        assert!(refused.to_string().contains("allow_git_control_files"));
+
+        let (f, config, main, tree) = linked(&format!("[sandbox]\nallow_git_control_files = true\n{open}"));
+        std::fs::remove_dir_all(main.join(".git")).unwrap();
+        assert!(allowed(&resolved(&f, &config, &tree).unwrap(), &main, Access::Write));
+    }
+
     /// Every rule is valid Seatbelt the library accepts.
     #[test]
     fn the_rules_are_accepted_by_the_library() {
@@ -3375,30 +3580,22 @@ mod tests {
             integrations::Program,
             launch::fnox::{FnoxError, KeychainOpener, Proxy},
         };
-        let proxy = |files: Vec<PathBuf>| Proxy {
+        let proxy = Proxy {
             program: Program {
                 program: "fnox".into(),
                 args: vec![],
             },
-            files,
+            folder: PathBuf::new(),
             env: Env::new(),
             rules: vec![],
             secrets: vec![],
             daemon: Default::default(),
         };
         let f = fixture("", "");
-        let global = f.home.join(".config/fnox/config.toml");
-        let built_in = policy(&f);
-        assert!(proxy(vec![global.clone()]).check_sandbox(&built_in, &f.home).is_ok());
-        // The workspace's own fnox file is protected.
-        assert!(
-            proxy(vec![f.repo.join("fnox.toml")])
-                .check_sandbox(&built_in, &f.home)
-                .is_ok()
-        );
+        assert!(proxy.check_sandbox(&policy(&f), &f.home).is_ok());
         let exposed = fixture("[sandbox.filesystem]\n\"~/Library/Keychains\" = \"read\"\n", "");
         assert!(matches!(
-            proxy(vec![]).check_sandbox(&policy(&exposed), &exposed.home),
+            proxy.check_sandbox(&policy(&exposed), &exposed.home),
             Err(FnoxError::Keychain {
                 opened_by: KeychainOpener::Read {
                     from: Some(Provenance::File { .. })
@@ -3408,20 +3605,20 @@ mod tests {
         // Exposing the whole Library opens the keychains too.
         let library = fixture("[sandbox.filesystem]\n\"~/Library\" = \"read\"\n", "");
         assert!(matches!(
-            proxy(vec![]).check_sandbox(&policy(&library), &library.home),
+            proxy.check_sandbox(&policy(&library), &library.home),
             Err(FnoxError::Keychain { .. })
         ));
         // So does the pi-claude-code preset's keychain login, named with the file that set it; the token login
         // doesn't.
         let token = fixture("[sandbox]\npresets = [\"pi-claude-code\"]\n", "");
-        assert!(proxy(vec![]).check_sandbox(&policy(&token), &token.home).is_ok());
+        assert!(proxy.check_sandbox(&policy(&token), &token.home).is_ok());
         let keychain = fixture(
             "[sandbox]\npresets = [{ name = \"pi-claude-code\", login = \"keychain\" }]\n",
             "",
         );
         let global_file = keychain.home.join(".config/piton/config.toml");
         assert!(matches!(
-            proxy(vec![]).check_sandbox(&policy(&keychain), &keychain.home),
+            proxy.check_sandbox(&policy(&keychain), &keychain.home),
             Err(FnoxError::Keychain {
                 opened_by: KeychainOpener::Preset { preset, from: Provenance::File { path } }
             }) if preset == "pi-claude-code" && path == global_file

@@ -18,7 +18,7 @@ use crate::{
         ConfigError,
         model::{
             duration::Timeout,
-            grants::{GrantEntry, GrantFilter, Grants, KeptGrants, Owner},
+            grants::{Approval, GrantEntry, GrantFilter, Grants, KeptGrants, Owner},
             key::Location,
             level::{Chain, Level, LevelKind},
             paths::{FilePair, PITON_DIR, Paths, Sharing},
@@ -649,13 +649,39 @@ pub enum TrustSubject {
     Repository,
     /// The settings of a folder above projects that are in a Git repository: whether they're the user's own.
     Folder,
+    /// The files in a Git repository that fnox loads for a workspace.
+    Fnox,
+}
+
+/// What a trust decision is about, with what only that one is kept by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrustAbout {
+    Repository,
+    Folder,
+    /// The answer is for these contents (`launch/fnox_files.rs`) in the project whose source checkout is `project`:
+    /// changed ones are another question.
+    Fnox {
+        project: PathBuf,
+        contents: String,
+    },
+}
+
+impl TrustAbout {
+    pub fn subject(&self) -> TrustSubject {
+        match self {
+            TrustAbout::Repository => TrustSubject::Repository,
+            TrustAbout::Folder => TrustSubject::Folder,
+            TrustAbout::Fnox { .. } => TrustSubject::Fnox,
+        }
+    }
 }
 
 /// What one trust decision is made from: what its files grant, and the nearest `[trust]` of the user's own files.
 #[derive(Debug, Clone)]
 pub struct TrustInputs {
-    pub about: TrustSubject,
-    /// What the decision is kept for: the checkout whose `.piton/` was read (a worker's source), or the folder.
+    pub about: TrustAbout,
+    /// What the user is asked about: the checkout whose `.piton/` was read (a worker's source), the folder, or the
+    /// workspace fnox's files are loaded for.
     pub source: PathBuf,
     /// The workspace's own checkout, where pi reads `.pi/` and `.agents/skills/`.
     pub checkout: PathBuf,
@@ -768,7 +794,7 @@ pub fn trust_inputs(
             let read = piton.iter().any(|level| level.dir == dir);
             let grants = docs.grants(&dir);
             TrustInputs {
-                about: TrustSubject::Folder,
+                about: TrustAbout::Folder,
                 shown_first: grants
                     .intersection(&[GrantEntry::host_runtime()].into())
                     .cloned()
@@ -793,7 +819,7 @@ pub fn trust_inputs(
     Ok(WorkspaceInputs {
         folders,
         repository: TrustInputs {
-            about: TrustSubject::Repository,
+            about: TrustAbout::Repository,
             source: chain.source.clone(),
             checkout: chain.checkout.clone(),
             grants,
@@ -848,6 +874,8 @@ pub struct LaunchConfig {
     pub mcp_hosts: McpHosts,
     /// The `[sandbox]` grants left out: what `piton sandbox show` names.
     pub untrusted: Vec<GrantEntry>,
+    /// Which fnox files in a repository the user said yes to.
+    pub fnox: Approval,
 }
 
 /// The parts of a workspace's configuration a launch reads: `[sandbox]` and `[workers]` merged along the `.piton/`
@@ -887,6 +915,7 @@ pub fn resolve_launch(workspace: &Workspace, paths: &Paths, kept: &KeptGrants) -
         levels,
         mcp_hosts,
         untrusted: flat(&docs.left_out.take()),
+        fnox: kept.fnox.clone(),
     })
 }
 

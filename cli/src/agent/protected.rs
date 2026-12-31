@@ -376,6 +376,23 @@ enum Folder {
     AgentDir,
 }
 
+/// The `.config/` of a checkout, when it holds a fnox config file (or can't be listed): kept in place with the checkout,
+/// since the file is closed by its path. fnox finds one there without being told, so whether it runs doesn't matter.
+pub fn fnox_folder(checkout: &Path) -> Option<PathBuf> {
+    let folder = checkout.join(".config");
+    let holds = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries.into_iter().any(|entry| match entry {
+            Ok(entry) => is_fnox_config(&entry.file_name().to_string_lossy().to_lowercase()),
+            Err(_) => true,
+        }),
+        Err(e) => !matches!(
+            e.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ),
+    };
+    holds.then_some(folder)
+}
+
 /// Every folder entry on the way to each of `paths`, and the path itself, as named and at its real path: denied writes,
 /// they keep a protected area where the user approved it (renamed, removed, or replaced, a folder would let what's
 /// inside be changed under another name). What's in those folders stays as the other rules decide. Not `/`.
@@ -423,6 +440,12 @@ fn lower_parts(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether a path in a checkout, as its names in lowercase, is what pi or fnox loads from there: anything in a `.pi/`, or
+/// a fnox config file.
+fn loaded_from_checkout(parts: &[String]) -> bool {
+    parts.iter().any(|name| name == PI_DIR) || parts.last().is_some_and(|name| is_fnox_config(name))
+}
+
 const PI_DIR: &str = ".pi";
 /// The `proper-lockfile` lock pi takes on `.pi/settings.json` to read it (docs/pi-findings.md).
 const PI_SETTINGS_LOCK: &str = "settings.json.lock";
@@ -457,23 +480,28 @@ impl ProtectedRoots {
         if path.starts_with(source.join(PITON_DIR)) && !path.starts_with(source.join(LOCAL_DIR)) {
             return Some(&self.source);
         }
-        let relative = path.strip_prefix(lower(&self.checkout)).ok()?;
-        let parts: Vec<&str> = relative
-            .components()
-            .filter_map(|c| match c {
-                Component::Normal(name) => name.to_str(),
-                Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => None,
-            })
-            .collect();
-        if let [.., PI_DIR, PI_SETTINGS_LOCK] = parts.as_slice() {
+        let parts = lower_parts(path.strip_prefix(lower(&self.checkout)).ok()?);
+        if let [.., pi, lock] = parts.as_slice()
+            && pi == PI_DIR
+            && lock == PI_SETTINGS_LOCK
+        {
             return None;
         }
-        let fnox = parts.last().is_some_and(|name| is_fnox_config(name));
-        (parts.contains(&PI_DIR) || fnox).then_some(self.checkout.as_path())
+        loaded_from_checkout(&parts).then_some(self.checkout.as_path())
+    }
+
+    /// Whether the sandbox closes `path` (canonical, absolute): every protected file, and in a worker's session the
+    /// source's `.pi/` and fnox config files, which its own sessions load and no worker proposes changes to.
+    pub fn closes(&self, path: &Path) -> bool {
+        let in_source = || {
+            self.source != self.checkout
+                && relative_to(path, &self.source).is_some_and(|relative| loaded_from_checkout(&lower_parts(&relative)))
+        };
+        self.protected_root(path).is_some() || in_source()
     }
 
     /// The Seatbelt rules for a sandboxed launch: deny every write to the protected paths. Paths are canonical, as
-    /// Seatbelt compares them.
+    /// Seatbelt compares them. They cover what [`Self::closes`] does.
     pub fn seatbelt_rules(&self) -> Vec<String> {
         // Regexes throughout, every protected name in any case: Seatbelt compares paths as written, and APFS treats
         // `.PITON` and `.piton` as one folder. `.piton/.local` stays writable in any case too.
@@ -481,27 +509,39 @@ impl ProtectedRoots {
         let checkout = regex_escape(&self.checkout.to_string_lossy());
         let piton = any_case(PITON_DIR);
         let local = any_case(".local");
-        vec![
+        let pi_folders = |root: &str| {
+            format!(
+                "(deny file-write* (regex #\"^{root}/(.+/)?{}(/|$)\"))",
+                any_case(PI_DIR)
+            )
+        };
+        // fnox's config files by name ([`is_fnox_config`]).
+        let fnox_files = |root: &str| {
+            format!(
+                "(deny file-write* (regex #\"^{root}/(.+/)?\\.?{}(\\.[^/]+)?\\.{}$\"))",
+                any_case("fnox"),
+                any_case("toml")
+            )
+        };
+        let mut rules = vec![
             format!(
                 "(deny file-write* (require-all (regex #\"^{source}/{piton}(/|$)\") (require-not (regex #\"^{source}/{piton}/{local}(/|$)\"))))"
             ),
-            format!(
-                "(deny file-write* (regex #\"^{checkout}/(.+/)?{}(/|$)\"))",
-                any_case(PI_DIR)
-            ),
+            pi_folders(&checkout),
             // The lock folder alone, not what's in it: pi creates, touches, and removes it.
             format!(
                 "(allow file-write* (regex #\"^{checkout}/(.+/)?{}/{}$\"))",
                 any_case(PI_DIR),
                 any_case(PI_SETTINGS_LOCK)
             ),
-            // fnox's config files by name ([`is_fnox_config`]), after the lock's allow: a `.pi/fnox.toml` stays denied.
-            format!(
-                "(deny file-write* (regex #\"^{checkout}/(.+/)?\\.?{}(\\.[^/]+)?\\.{}$\"))",
-                any_case("fnox"),
-                any_case("toml")
-            ),
-        ]
+            // After the lock's allow: a `.pi/fnox.toml` stays denied.
+            fnox_files(&checkout),
+        ];
+        // A worker's source, without its settings lock: no pi of this session reads the settings there.
+        if self.source != self.checkout {
+            rules.extend([pi_folders(&source), fnox_files(&source)]);
+        }
+        rules
     }
 }
 
@@ -901,6 +941,44 @@ mod tests {
         ] {
             assert_eq!(c(&format!("/u/p/repo.workers/w/{name}")), None, "{name}");
         }
+    }
+
+    /// A worker's session closes its source's `.pi/` and fnox files too, the settings lock included, and proposes no
+    /// change to them. The rules cover the same paths.
+    #[test]
+    fn a_worker_closes_what_its_source_loads() {
+        let r = roots();
+        let denies: Vec<regex_lite::Regex> = r.seatbelt_rules()[4..]
+            .iter()
+            .map(|rule| {
+                assert!(rule.starts_with("(deny "), "{rule}");
+                let pattern = rule.split_once("#\"").and_then(|(_, rest)| rest.split_once("\"))"));
+                regex_lite::Regex::new(pattern.unwrap().0).unwrap()
+            })
+            .collect();
+        for (path, closed) in [
+            ("/u/p/repo/.pi", true),
+            ("/u/p/repo/.pi/extensions/x.ts", true),
+            ("/u/p/repo/apps/.PI/settings.json", true),
+            ("/u/p/repo/.pi/settings.json.lock", true),
+            ("/u/p/repo/fnox.toml", true),
+            ("/u/p/repo/.config/fnox.local.toml", true),
+            ("/u/p/repo/src/main.rs", false),
+            ("/u/p/repo/.pix/f", false),
+            ("/u/p/repo", false),
+        ] {
+            assert_eq!(r.closes(Path::new(path)), closed, "{path}");
+            assert_eq!(denies.iter().any(|d| d.is_match(path)), closed, "{path} (rules)");
+            assert_eq!(r.protected_root(Path::new(path)), None, "{path}");
+        }
+        // The worker's own settings lock stays open.
+        assert!(!r.closes(Path::new("/u/p/repo.workers/w/.pi/settings.json.lock")));
+        let own = ProtectedRoots {
+            checkout: r.source.clone(),
+            source: r.source,
+        };
+        assert_eq!(own.seatbelt_rules().len(), 4);
+        assert!(!own.closes(Path::new("/u/p/repo/.pi/settings.json.lock")));
     }
 
     /// The Seatbelt rule covers exactly the names the daemon's check does.

@@ -1172,6 +1172,7 @@ mod tests {
                         levels: Vec::new(),
                         mcp_hosts: Default::default(),
                         untrusted: Vec::new(),
+                        fnox: crate::config::Approval::Own,
                     },
                     |_| Ok(policy()),
                 ),

@@ -1,11 +1,10 @@
 #!/bin/sh
 # Fake `fnox` for tests (set as `[integrations.fnox] command`), mimicking fnox 1.48's output. What it does is decided by files
-# in the folder it runs in (the workspace):
+# in `FAKE_FNOX_DIR` (the daemon's environment), which its daemon's commands also read and write:
 # - `fake-fnox-no-proxy`: no `[proxy]` applies (`proxy rules` fails with fnox's message);
 # - `fake-fnox-broken`: the config is invalid (`proxy rules` and `proxy run` fail);
 # - `fake-fnox-missing`: one secret name per line that fnox can't read: `proxy run` warns about each, as fnox does,
 #   and starts the command anyway.
-# and by files in `FAKE_FNOX_DIR` (the daemon's environment), which its daemon's commands also read and write:
 # - `fake-fnox-daemon`: fnox's daemon runs (`daemon status --json` says so, and `daemon clear` works); without it,
 #   `daemon clear` fails as fnox 1.50 does with no daemon, and starts nothing.
 # - `fake-fnox-stuck`: that daemon hangs on a read while the file is there: so does everything that waits for it, which
@@ -42,12 +41,12 @@ hang_while() {
 
 case "$1 $2" in
 "proxy rules")
-    if [ -e fake-fnox-no-proxy ]; then
+    if [ -e "$FAKE_FNOX_DIR/fake-fnox-no-proxy" ]; then
         echo 'Error: fnox::config::error' >&2
         echo '  × Configuration error: No [proxy] configuration found; add one or more' >&2
         exit 1
     fi
-    if [ -e fake-fnox-broken ]; then
+    if [ -e "$FAKE_FNOX_DIR/fake-fnox-broken" ]; then
         echo 'Error: fnox::config::invalid_toml' >&2
         echo '  × unknown field `hosts`' >&2
         exit 1
@@ -77,15 +76,17 @@ case "$1 $2" in
     hang_while fake-fnox-starts-daemon
     ;;
 "config-files "*)
-    echo "$PWD/fnox.toml"
+    echo "$FAKE_FNOX_DIR/fake-fnox-config/config.toml"
+    [ -e "$PWD/fnox.toml" ] && echo "$PWD/fnox.toml"
+    true
     ;;
 "proxy run")
     shift 2
-    printf '%s\n' "$@" > fake-fnox-args
+    printf '%s\n' "$@" > "$FAKE_FNOX_DIR/fake-fnox-args"
     # What fnox itself sees: the daemon's base environment, never the workspace's.
-    printf '%s\n' "FNOX_SEES_MARKER=${PITON_WORKSPACE_MARKER-unset}" > fake-fnox-env
-    echo "$reading" >> fake-fnox-starts
-    echo "$$" >> fake-fnox-pids
+    printf '%s\n' "FNOX_SEES_MARKER=${PITON_WORKSPACE_MARKER-unset}" > "$FAKE_FNOX_DIR/fake-fnox-env"
+    echo "$reading" >> "$FAKE_FNOX_DIR/fake-fnox-starts"
+    echo "$$" >> "$FAKE_FNOX_DIR/fake-fnox-pids"
     if [ -e "$FAKE_FNOX_DIR/fake-fnox-hands-token" ]; then
         printf '%s' "$PITON_LAUNCH_TOKEN" > "$FAKE_FNOX_DIR/fake-fnox-launch-token.part"
         mv "$FAKE_FNOX_DIR/fake-fnox-launch-token.part" "$FAKE_FNOX_DIR/fake-fnox-launch-token"
@@ -104,13 +105,13 @@ case "$1 $2" in
         [ -e "$FAKE_FNOX_DIR/fake-fnox-direct-seconds" ] && sleep "$(cat "$FAKE_FNOX_DIR/fake-fnox-direct-seconds")"
         hang_while fake-fnox-silent
     fi
-    if [ -e fake-fnox-missing ]; then
+    if [ -e "$FAKE_FNOX_DIR/fake-fnox-missing" ]; then
         while read -r name; do
             printf '\033[2m2026-11-18T18:45:38.441779Z\033[0m \033[33m WARN\033[0m fnox_core::secret_resolver: Error resolving secret '\''%s'\'': op: not signed in\n' "$name" >&2
-        done < fake-fnox-missing
+        done < "$FAKE_FNOX_DIR/fake-fnox-missing"
         while read -r name; do
             printf '2026-11-18T18:45:38.442312Z  WARN fnox::commands::proxy: fnox proxy: '\''%s'\'' is not set; requests that need it are refused until it is (for example, run `fnox set %s`)\n' "$name" "$name" >&2
-        done < fake-fnox-missing
+        done < "$FAKE_FNOX_DIR/fake-fnox-missing"
     fi
     # fnox stays, with its command as its child.
     if [ -e "$FAKE_FNOX_DIR/fake-fnox-starts-daemon" ]; then

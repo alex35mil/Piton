@@ -2,8 +2,10 @@
 //! usual command>`. pi's environment holds placeholders; fnox, outside the sandbox, puts the real secrets into the
 //! requests its rules allow.
 //!
-//! - fnox finds its own config files (the global one, the workspace and its parents). A workspace uses the proxy when
-//!   one of them has a `[proxy]` table; otherwise its launches run without it, as if fnox were off.
+//! - fnox finds its own config files from the folder it runs in: the workspace once the user said yes to the ones in a
+//!   repository, else a folder where it finds only the user's own (`fnox_files`). A workspace uses the proxy when one of
+//!   them has a `[proxy]` table; otherwise its launches run without it, as if fnox were off. Every command of one launch
+//!   runs in the same folder; pi starts in the workspace (`handoff`).
 //! - `fnox proxy rules` validates the config without resolving secrets: a broken config refuses the launch.
 //! - A sandboxed launch closes every file fnox loads (`fnox config-files`) to writes, at its real path, with each folder
 //!   on that path fixed in place (`launch/sandbox/resolve.rs`): an agent that changed one could redirect secrets.
@@ -22,6 +24,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    process::Output,
     time::Duration,
 };
 
@@ -30,10 +33,12 @@ use tokio::process::Command;
 use super::{
     Env,
     fnox_daemon::{Attempt, FnoxDaemon, Reading, Stall},
+    fnox_files::{Fnox, FnoxFiles, Folder, Place},
     sandbox::{Access, Policy, Provenance, Source},
 };
 use crate::{
     agent::canonical_target,
+    config::Approval,
     integrations::Program,
     processes::{Leader, StopOnDrop, command, open_files::explain, own_session},
 };
@@ -52,7 +57,8 @@ const NO_SECRET: &str = "PITON_NO_SUCH_SECRET";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proxy {
     pub program: Program,
-    pub files: Vec<PathBuf>,
+    /// The folder fnox runs in.
+    pub folder: PathBuf,
     pub env: Env,
     /// The proxy's rules (`fnox proxy rules`): each sets a placeholder variable in pi's environment.
     pub rules: Vec<ProxyRule>,
@@ -301,14 +307,11 @@ impl Proxy {
         })
     }
 
-    /// The value of `secret`, as fnox resolves it in `workspace` with the environment its checks ran with:
+    /// The value of `secret`, as fnox resolves it for this launch with the environment its checks ran with:
     /// `fnox --non-interactive get <secret>`. An unresolved secret is an error with fnox's message, never an empty
     /// value.
-    pub async fn get(&self, secret: &str, workspace: &Path) -> Result<String, FnoxError> {
-        let out = self
-            .daemon
-            .read(|reading| self.try_get(secret, workspace, reading))
-            .await?;
+    pub async fn get(&self, secret: &str) -> Result<String, FnoxError> {
+        let out = self.daemon.read(|reading| self.try_get(secret, reading)).await?;
         let value = String::from_utf8_lossy(&out.stdout)
             .trim_end_matches(['\r', '\n'])
             .to_string();
@@ -322,19 +325,14 @@ impl Proxy {
     }
 
     /// One run of `fnox get`, read as `reading` says: what it printed.
-    async fn try_get(
-        &self,
-        secret: &str,
-        workspace: &Path,
-        reading: Reading,
-    ) -> Result<Attempt<std::process::Output>, FnoxError> {
+    async fn try_get(&self, secret: &str, reading: Reading) -> Result<Attempt<Output>, FnoxError> {
         let mut command = Command::from(command(&self.program.program));
         command
             .args(&self.program.args)
             .arg("--non-interactive")
             .args(reading.args())
             .args(["--if-missing", "error", "get", secret])
-            .current_dir(workspace)
+            .current_dir(&self.folder)
             .env_clear()
             .envs(&self.env)
             .stdin(std::process::Stdio::null())
@@ -355,7 +353,7 @@ impl Proxy {
 }
 
 /// The line of fnox's error report that says what went wrong: the first `×` line, else the first non-empty one.
-fn first_error(stderr: &str) -> String {
+pub(super) fn first_error(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     lines
         .iter()
@@ -388,12 +386,13 @@ impl Proxy {
     }
 
     /// fnox's environment for starting pi with `pi_env`: the base environment fnox's checks ran with, plus `extra`
-    /// (the sandbox policy) and the handoff carrying `pi_env`. The workspace's environment never reaches fnox itself.
-    pub fn environment(&self, pi_env: &Env, extra: &Env) -> Result<Env, serde_json::Error> {
+    /// (the sandbox policy) and the handoff carrying `pi_env` and `cwd`, the folder pi starts in. The workspace's
+    /// environment never reaches fnox itself.
+    pub fn environment(&self, pi_env: &Env, extra: &Env, cwd: &Path) -> Result<Env, serde_json::Error> {
         let mut env = self.env.clone();
         env.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
         // Measured against everything fnox starts with, so only fnox's own changes carry over to pi.
-        let handoff = super::handoff::encode(pi_env, &env)?;
+        let handoff = super::handoff::encode(pi_env, &env, Some(cwd))?;
         env.insert(super::handoff::HANDOFF_ENV.into(), handoff);
         Ok(env)
     }
@@ -457,8 +456,20 @@ impl std::fmt::Display for KeychainOpener {
 pub enum FnoxError {
     #[error("can't run fnox: {}", explain(.0))]
     Spawn(std::io::Error),
-    #[error("fnox's configuration for {workspace} is invalid: {message}")]
-    Config { workspace: PathBuf, message: String },
+    #[error("fnox's configuration for {folder} is invalid: {message}")]
+    Config { folder: PathBuf, message: String },
+    #[error("can't read {file}, which fnox's configuration uses: {}", explain(.source))]
+    Read { file: PathBuf, source: std::io::Error },
+    #[error("{folder}, a plugin's folder, has too many files to tell whether it changes")]
+    PluginFolder { folder: PathBuf },
+    #[error("fnox's files for {workspace} changed while they were read; try again")]
+    Changed { workspace: PathBuf },
+    /// The user didn't say yes to a repository's file, and fnox would load it beside their own.
+    #[error(
+        "fnox can't start with only your own files: {file} is in a Git repository, or leads into one. Take it out of your \
+         fnox configuration, or say yes to it with `piton trust allow --fnox {workspace}`"
+    )]
+    NotAlone { file: PathBuf, workspace: PathBuf },
     #[error("the sandbox can read your keychain, where fnox's secret-source credentials live, because of {opened_by}")]
     Keychain { opened_by: KeychainOpener },
     #[error("fnox couldn't resolve {secret}: {message}")]
@@ -474,74 +485,140 @@ pub enum FnoxError {
     Stalled { secrets: Vec<String> },
 }
 
-/// Whether `workspace`'s launches go behind the proxy: `None` when no `[proxy]` applies there. `env` is the daemon's
-/// base environment, so a workspace's environment can't change which config fnox reads. `daemon` is what's known of
-/// fnox's daemon.
+impl FnoxError {
+    /// fnox refused its configuration in `folder`: its message.
+    pub(super) fn config(folder: &Path, out: &Output) -> Self {
+        FnoxError::Config {
+            folder: folder.to_path_buf(),
+            message: strip_ansi(&String::from_utf8_lossy(&out.stderr)).trim().to_string(),
+        }
+    }
+}
+
+/// What `fnox proxy rules` says in a folder: it validates the config without resolving a secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Rules {
+    Listed(Vec<ProxyRule>),
+    /// No `[proxy]` applies, or no config at all, which `fnox proxy rules` calls an error.
+    NoProxy,
+    /// fnox can't use the config, with its message.
+    Invalid {
+        message: String,
+    },
+}
+
+impl Rules {
+    pub(super) fn read(fnox: Fnox<'_>, folder: &Path) -> Result<Self, FnoxError> {
+        if fnox.files(folder)?.is_empty() {
+            return Ok(Rules::NoProxy);
+        }
+        let out = fnox.run(folder, &["proxy", "rules"])?;
+        if out.status.success() {
+            return Ok(Rules::Listed(parse_rules(&strip_ansi(&String::from_utf8_lossy(
+                &out.stdout,
+            )))));
+        }
+        let message = strip_ansi(&String::from_utf8_lossy(&out.stderr)).trim().to_string();
+        Ok(match message.contains(NO_PROXY_TABLE) {
+            true => Rules::NoProxy,
+            false => Rules::Invalid { message },
+        })
+    }
+}
+
+/// What fnox is for a launch.
+#[derive(Debug, Clone, Default)]
+pub struct Found {
+    /// `None` when no `[proxy]` applies: the launch goes without fnox.
+    pub proxy: Option<Proxy>,
+    /// What a sandbox closes, with or without the proxy: another session's fnox, started with the user's yes, may use the
+    /// files a repository's name.
+    pub closed: Vec<PathBuf>,
+}
+
+/// Whether launches in `place` go behind the proxy, and what they close for fnox. A repository's fnox files
+/// count only when `approval` is for them as they are now. `env` is the daemon's base environment, so a workspace's
+/// environment can't change which config fnox reads. `daemon` is what's known of fnox's daemon.
 pub async fn prepare(
     program: &Program,
     daemon: &FnoxDaemon,
     env: &Env,
-    workspace: &Path,
-) -> Result<Option<Proxy>, FnoxError> {
-    let run = |args: &'static [&'static str]| {
-        Command::from(command(&program.program))
-            .args(&program.args)
-            .args(args)
-            .current_dir(workspace)
-            .env_clear()
-            .envs(env)
-            .stdin(std::process::Stdio::null())
-            .output()
+    place: Place<'_>,
+    approval: &Approval,
+) -> Result<Found, FnoxError> {
+    let (program, daemon, env, approval) = (program.clone(), daemon.clone(), env.clone(), approval.clone());
+    let [workspace, checkout, home] = [place.workspace, place.checkout, place.home].map(Path::to_path_buf);
+    let prepared = tokio::task::spawn_blocking(move || {
+        let place = Place {
+            workspace: &workspace,
+            checkout: &checkout,
+            home: &home,
+        };
+        prepare_now(program, daemon, env, place, &approval)
+    });
+    prepared
+        .await
+        .unwrap_or_else(|e| Err(FnoxError::Spawn(std::io::Error::other(e))))
+}
+
+fn prepare_now(
+    program: Program,
+    daemon: FnoxDaemon,
+    env: Env,
+    place: Place<'_>,
+    approval: &Approval,
+) -> Result<Found, FnoxError> {
+    let fnox = Fnox {
+        program: &program,
+        env: &env,
     };
-    let rules = run(&["proxy", "rules"]).await.map_err(FnoxError::Spawn)?;
-    if !rules.status.success() {
-        let message = strip_ansi(&String::from_utf8_lossy(&rules.stderr)).trim().to_string();
-        if message.contains(NO_PROXY_TABLE) {
-            return Ok(None);
+    let found = FnoxFiles::find(fnox, place)?;
+    let contents = found.contents(place)?;
+    let Folder { folder, files } = found.folder(fnox, place, approval, contents.as_ref())?;
+    let named = contents.map(|contents| contents.named).unwrap_or_default();
+    let mut closed = [files, found.all, named].concat();
+    closed.sort();
+    closed.dedup();
+    let rules = match Rules::read(fnox, &folder)? {
+        Rules::Listed(rules) => rules,
+        Rules::NoProxy => {
+            // Nobody is asked about files that bring no proxy either: no session's fnox uses them.
+            let used = folder != place.workspace && Rules::read(fnox, place.workspace)? != Rules::NoProxy;
+            return Ok(Found {
+                proxy: None,
+                closed: if used { closed } else { Vec::new() },
+            });
         }
-        return Err(FnoxError::Config {
-            workspace: workspace.to_path_buf(),
-            message,
-        });
-    }
-    let listed = run(&["config-files"]).await.map_err(FnoxError::Spawn)?;
-    if !listed.status.success() {
-        return Err(FnoxError::Config {
-            workspace: workspace.to_path_buf(),
-            message: strip_ansi(&String::from_utf8_lossy(&listed.stderr)).trim().to_string(),
-        });
-    }
-    let files = String::from_utf8_lossy(&listed.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(PathBuf::from)
-        .collect();
+        Rules::Invalid { message } => return Err(FnoxError::Config { folder, message }),
+    };
     // Only for telling accounts' limits apart: a failure leaves the secrets unknown (login directories decide), never
     // the launch.
-    let secrets = match run(&["list", "--sources", "--no-color"]).await {
+    let secrets = match fnox.run(&folder, &["list", "--sources", "--no-color"]) {
         Ok(out) if out.status.success() => parse_secrets(&strip_ansi(&String::from_utf8_lossy(&out.stdout))),
         Ok(out) => {
             crate::log!(
                 "fnox list in {}: {}",
-                workspace.display(),
+                folder.display(),
                 strip_ansi(&String::from_utf8_lossy(&out.stderr)).trim()
             );
             Vec::new()
         }
         Err(e) => {
-            crate::log!("fnox list in {}: {}", workspace.display(), explain(&e));
+            crate::log!("fnox list in {}: {e}", folder.display());
             Vec::new()
         }
     };
-    Ok(Some(Proxy {
-        program: program.clone(),
-        files,
-        env: env.clone(),
-        rules: parse_rules(&strip_ansi(&String::from_utf8_lossy(&rules.stdout))),
-        secrets,
-        daemon: daemon.clone(),
-    }))
+    Ok(Found {
+        proxy: Some(Proxy {
+            folder,
+            rules,
+            secrets,
+            daemon,
+            program,
+            env,
+        }),
+        closed,
+    })
 }
 
 /// The secrets `fnox list --sources` prints (fnox 1.50), a table with a header row: `Key`, `Type`, `Source File`, then
@@ -816,7 +893,7 @@ mod tests {
                 program: "/bin/fnox".into(),
                 args: vec!["-P".into(), "agent".into()],
             },
-            files: vec![],
+            folder: PathBuf::new(),
             env: Env::new(),
             rules: vec![],
             secrets: vec![],
@@ -857,13 +934,13 @@ mod tests {
                 program: "/bin/sh".into(),
                 args: vec!["-c".into(), script.into(), "fnox".into()],
             },
-            files: vec![],
+            folder: dir.path().to_path_buf(),
             env: [("PATH".to_string(), "/usr/bin:/bin".to_string())].into(),
             rules: vec![],
             secrets: vec![],
             daemon: Default::default(),
         };
-        assert_eq!(proxy.get("TOKEN", dir.path()).await.unwrap(), "value");
+        assert_eq!(proxy.get("TOKEN").await.unwrap(), "value");
         let waiting = std::fs::read_to_string(dir.path().join("waiting")).unwrap();
         let waiting = nix::unistd::Pid::from_raw(waiting.trim().parse().unwrap());
         assert!(
@@ -945,7 +1022,7 @@ mod tests {
                 program: "fnox".into(),
                 args: vec![],
             },
-            files: vec![],
+            folder: PathBuf::new(),
             env: Env::new(),
             rules,
             secrets: vec![],
@@ -1025,7 +1102,7 @@ mod tests {
                 program: "fnox".into(),
                 args: vec![],
             },
-            files: vec!["/w/shared/secrets.toml".into(), "/h/.config/fnox/config.toml".into()],
+            folder: PathBuf::new(),
             env: Env::new(),
             rules: vec![],
             secrets: vec![],

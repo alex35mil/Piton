@@ -19,7 +19,8 @@ pub enum PitonArea {
     ConfigLevel,
     /// pi's agent directory, or what a link in it points to.
     AgentDir,
-    /// A folder on the way to configuration, fixed in place.
+    /// The project's folders (the session's, its checkout, the source), or a folder on the way to them or to
+    /// configuration, fixed in place.
     FixedFolder,
     /// A socket an entry allows, or a folder on its way, fixed in place.
     SocketPath,
@@ -57,8 +58,8 @@ impl PitonArea {
                  user approves (the edit or write tool)"
             }
             PitonArea::FixedFolder => {
-                "a folder on the way to configuration: renaming or replacing it would move what the user approves \
-                 (what's in it follows the other rules)"
+                "the project's folder, or a folder on the way to it or to configuration: kept in place, so what's \
+                 protected in it stays where it's protected (what's in it follows the other rules)"
             }
             PitonArea::SocketPath => {
                 "a socket an entry allows, or a folder on its way: kept in place so no other socket can be moved there"

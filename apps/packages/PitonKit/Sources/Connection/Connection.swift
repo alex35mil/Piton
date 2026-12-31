@@ -575,7 +575,9 @@ public actor Connection {
     /// changed since.
     public func decideTrust(workspace: String, _ needed: TrustNeeded, _ decision: TrustDecision) async throws {
         try await send(
-            .trustDecide(workspace: workspace, source: needed.source, decision: decision, grants: needed.grants))
+            .trustDecide(
+                workspace: workspace, about: needed.about, source: needed.source, decision: decision,
+                grants: needed.grants))
     }
 
     /// Watches a session from a snapshot.

@@ -410,6 +410,8 @@ pub enum TrustKey<'a> {
     Folder(&'a Path),
     /// No answer: a project's local file was seen in its repository. Kept as declined, with no grants.
     CameWithGit(&'a Path),
+    /// The user's answer for the fnox files of a repository in a project, while they hold these contents.
+    Fnox { project: &'a Path, contents: &'a str },
 }
 
 impl TrustKey<'_> {
@@ -419,6 +421,7 @@ impl TrustKey<'_> {
             TrustKey::Repository(source) => source.to_string_lossy().into_owned(),
             TrustKey::Folder(folder) => format!("folder:{}", folder.display()),
             TrustKey::CameWithGit(file) => format!("git:{}", file.display()),
+            TrustKey::Fnox { project, contents } => format!("fnox:{contents}:{}", project.display()),
         }
     }
 }

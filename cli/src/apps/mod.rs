@@ -328,6 +328,7 @@ fn handle(
         }
         ViewRequest::TrustDecide {
             workspace,
+            about,
             source,
             decision,
             grants,
@@ -344,7 +345,11 @@ fn handle(
                     tokio::task::spawn_blocking(move || {
                         daemon
                             .decide_trust(
-                                &crate::daemon::TrustTarget::Question { workspace, source },
+                                &crate::daemon::TrustTarget::Question {
+                                    workspace,
+                                    about,
+                                    source,
+                                },
                                 decision.into(),
                                 &grants,
                             )

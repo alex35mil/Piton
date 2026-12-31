@@ -161,12 +161,12 @@ await runTests({
         const inside = spawnSync(piton, pitonArgs(ctx.dir, ["trust", "status", ctx.source]), { env: ctx.env, encoding: "utf8" });
         assert.match(inside.stdout, /not decided/);
         const c = viewClient(join(ctx.dir, "state/piton.sock"));
-        const answer = { workspace: ctx.source, source: ctx.dir, decision: "trusted", grants: [] };
+        const answer = { workspace: ctx.source, about: "repository", source: ctx.dir, decision: "trusted", grants: [] };
         const other = await c.reqRaw("trust.decide", answer);
         assert.ok(!other.ok && /isn't what .* asks about/.test(other.error), JSON.stringify(other));
         // Asked by two sessions: the later answer holds, whichever it is.
         const { grants } = (await cli(ctx, ["trust", "status", "--json"])).json.trust;
-        const own = { workspace: ctx.source, source: ctx.source, decision: "trusted", grants };
+        const own = { workspace: ctx.source, about: "repository", source: ctx.source, decision: "trusted", grants };
         assert.ok((await c.reqRaw("trust.decide", own)).ok);
         for (const [decision, state] of [["trusted", "trusted"], ["declined", "declined"]]) {
             assert.equal((await c.req("trust.decide", { ...own, decision })).trust.state, state, "the answer");
@@ -175,7 +175,7 @@ await runTests({
         // Nothing to ask about: an answer trusts nothing that comes later.
         const none = join(ctx.dir, "none");
         git(ctx.dir, "init", "-q", none);
-        await c.req("trust.decide", { workspace: none, source: none, decision: "trusted", grants: [] });
+        await c.req("trust.decide", { workspace: none, about: "repository", source: none, decision: "trusted", grants: [] });
         write(join(none, ".piton/config.toml"), ALLOW);
         assert.equal((await cli(ctx, ["trust", "status", none, "--json"])).json.trust.state, "needed", "asked about what came later");
         c.close();

@@ -3,7 +3,9 @@
 //! environment, never the workspace's. pi's environment travels in [`HANDOFF_ENV`], which fnox passes to its child
 //! unread; this binary (`piton sandbox-exec`, or `piton launch-exec` for a host launch) unpacks it and starts pi with
 //! it, keeping every change fnox made to the base (its proxy and certificate variables, placeholders, removed
-//! credentials).
+//! credentials). fnox may run in another folder than pi (`fnox_files`), so the handoff also says where pi starts.
+
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +20,8 @@ struct Handoff {
     env: Env,
     /// The environment fnox was started with: what fnox's changes are measured against.
     base: Env,
+    /// The folder the command starts in, when this process's may be another.
+    cwd: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +32,8 @@ pub enum HandoffError {
     Invalid(String),
     #[error(transparent)]
     Unreported(#[from] super::sandbox::Unreported),
+    #[error("can't start in {folder}: {source}")]
+    Folder { folder: PathBuf, source: std::io::Error },
     #[error("no command to run")]
     NoCommand,
     #[error("can't run {program}: {source}")]
@@ -39,28 +45,34 @@ pub enum HandoffError {
 /// it applies one, so nothing a sandboxed agent could have set (the workspace's `mise env`, a request's environment)
 /// may reach it: the dynamic loader reads `DYLD_*` before `main`.
 pub fn for_helper(env: &Env, own: Env) -> Result<Env, serde_json::Error> {
-    let handoff = encode(env, &own)?;
+    let handoff = encode(env, &own, None)?;
     let mut out = own;
     out.insert(HANDOFF_ENV.into(), handoff);
     Ok(out)
 }
 
-/// The handoff's value for pi's environment `env`, behind a fnox started with `base`.
-pub fn encode(env: &Env, base: &Env) -> Result<String, serde_json::Error> {
+/// The handoff's value for pi's environment `env`, behind a fnox started with `base`; pi starts in `cwd`, else where the
+/// helper is.
+pub fn encode(env: &Env, base: &Env, cwd: Option<&Path>) -> Result<String, serde_json::Error> {
     serde_json::to_string(&Handoff {
         env: env.clone(),
         base: base.clone(),
+        cwd: cwd.map(Path::to_path_buf),
     })
 }
 
 /// pi's environment from this process's: `None` without a handoff (no fnox). With one, pi's intended environment, then
-/// every variable fnox added or changed relative to the base, and none that fnox removed.
+/// every variable fnox added or changed relative to the base, and none that fnox removed. This process goes to the folder
+/// pi starts in.
 pub fn from_process() -> Result<Option<Env>, HandoffError> {
     let current: Env = std::env::vars().collect();
     let Some(text) = current.get(HANDOFF_ENV) else {
         return Ok(None);
     };
     let handoff: Handoff = serde_json::from_str(text).map_err(|e| HandoffError::Invalid(e.to_string()))?;
+    if let Some(folder) = handoff.cwd {
+        std::env::set_current_dir(&folder).map_err(|source| HandoffError::Folder { folder, source })?;
+    }
     Ok(Some(merge(handoff.env, &handoff.base, &current)))
 }
 
@@ -166,7 +178,7 @@ mod tests {
     fn round_trips() {
         let pi = env(&[("A", "1")]);
         let base = env(&[("B", "2")]);
-        let handoff: Handoff = serde_json::from_str(&encode(&pi, &base).unwrap()).unwrap();
+        let handoff: Handoff = serde_json::from_str(&encode(&pi, &base, None).unwrap()).unwrap();
         assert_eq!((handoff.env, handoff.base), (pi, base));
     }
 }

@@ -136,19 +136,26 @@ pub async fn resolve(
     // fnox's rules first (milliseconds): a rule that supplies the variable needs no environment preparation.
     let proxy = match context.integrations.fnox.optional()? {
         Some(program) => {
+            let place = launch::fnox_files::Place {
+                workspace: &workspace.path,
+                checkout: &workspace.checkout,
+                home: &context.config.paths.home,
+            };
             launch::fnox::prepare(
                 program,
                 &context.integrations.fnox_daemon,
                 context.base_env,
-                &workspace.path,
+                place,
+                &filter.fnox,
             )
             .await?
+            .proxy
         }
         None => None,
     };
     let rules = proxy.as_ref().map_or(&[][..], |p| p.rules.as_slice());
     match (source(rules, &variable, host), &proxy) {
-        (Source::Fnox { secret }, Some(proxy)) => Ok(Secret(proxy.get(secret, &workspace.path).await?)),
+        (Source::Fnox { secret }, Some(proxy)) => Ok(Secret(proxy.get(secret).await?)),
         (Source::PlaceholderOnly, _) => Err(CredentialError::NoRuleForHost {
             variable,
             host: host.into(),

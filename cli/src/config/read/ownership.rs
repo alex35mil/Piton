@@ -1,5 +1,6 @@
 //! Where a settings file came from, read from the file system and Git: whether a project's local file is the user's own,
-//! and whether the settings of a folder above a project are in a Git repository. Only this module asks; `crate::trust`
+//! whether the settings of a folder above a project are in a Git repository, and whether any other file or folder is (fnox's,
+//! `launch/fnox_files.rs`). Only this module asks; `crate::trust`
 //! joins its answer with what the user decided into [`crate::config::KeptGrants`], which every resolution follows.
 //!
 //! When it can't tell, the answer is never "the user's own". When Git couldn't even be started, there's no answer
@@ -152,8 +153,18 @@ pub fn folder_in_repository(folder: &Path, home: &Path) -> bool {
 }
 
 /// Whether `path` or a folder above it, below the home folder, holds a `.git`.
-fn in_repository(path: &Path, home: &Path) -> bool {
-    path.ancestors().take_while(|dir| *dir != home).any(has_git)
+pub fn in_repository(path: &Path, home: &Path) -> bool {
+    outermost_repository(path, home).is_some()
+}
+
+/// The farthest of `path` and the folders above it, below the home folder, that holds a `.git`. No folder above that
+/// one is in a repository, and every folder below is.
+pub fn outermost_repository(path: &Path, home: &Path) -> Option<PathBuf> {
+    let repositories = path
+        .ancestors()
+        .take_while(|dir| *dir != home)
+        .filter(|dir| has_git(dir));
+    repositories.last().map(Path::to_path_buf)
 }
 
 /// Whether `dir` holds a `.git` of any kind (a folder, a worktree's or submodule's file, a link), or can't say.

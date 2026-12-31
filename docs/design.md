@@ -187,8 +187,7 @@ as is. `Integration` is one enum matched exhaustively, so a new one (direnv, Nix
 served on the tailnet exactly while Tailscale is used: `[integrations.tailscale]` holds the tailnet settings, with no
 second switch.
 
-**Credential proxy (fnox, experimental).** When fnox is used and `fnox proxy rules` in the workspace finds a
-`[proxy]` table, the launch's command line (either runtime) is wrapped as `fnox --non-interactive proxy run
+**Credential proxy (fnox, experimental).** When fnox is used and `fnox proxy rules` finds a `[proxy]` table, the launch's command line (either runtime) is wrapped as `fnox --non-interactive proxy run
 --no-sandbox -- ...` (`launch/fnox.rs`): pi's environment holds placeholders and fnox, outside the sandbox, injects
 the real secrets into the requests its rules allow. Before that:
 
@@ -197,10 +196,26 @@ the real secrets into the requests its rules allow. Before that:
   JSON in `PITON_LAUNCH_ENV` (`launch/handoff.rs`); `piton sandbox-exec` (or `piton launch-exec` for a host launch)
   unpacks it and starts pi with it plus every change fnox made to the base (placeholders, proxy and certificate
   variables, removed credentials). `FNOX_*` in pi's environment come only from the base.
+- fnox loads the files of the folder it runs in and of every one above, runs on the host, and starts what they name, so
+  files in a Git repository count only with the user's yes (`launch/fnox_files.rs`). `fnox config-files` lists them. A
+  file is the user's own when `fnox config-files` run in `/` lists it too (the global config and its imports), or when
+  neither its place nor its real path is in a repository (`config/read/ownership.rs`) and no repository's file imports it
+  alone. The others are one question
+  (`TrustSubject::Fnox`): their rules, their definitions without values, and a SHA-256 over them and the files they name
+  by path, in a repository or, for a command or plugin, anywhere but in macOS's own folders (a command's by its shell words; what else a program uses can't be told, and the question
+  says so for each). The answer's key is that hash with the source checkout, so workers share it and a change is
+  a new question, whatever `reconfirm` says. It reaches a launch as `KeptGrants::fnox`, and the launch hashes again.
+- With that yes fnox runs in the workspace. Else, also in a repository without fnox files, it runs in the folder above the
+  outermost repository: every folder below that one is in it, so what's left above is the user's, all of it. `--config`
+  would take one file and skip local and profile files, and running in the workspace would pick up a file that comes while
+  the session runs, since fnox reads its config again when a secret had no value. A user's file that leads into a
+  repository can't be left out alone: the launch is refused (`FnoxError::NotAlone`). All of a launch's fnox commands
+  run in the same folder, and the handoff tells the launch helper where pi starts.
 - `fnox proxy rules` validates the config without resolving secrets; any failure other than "no `[proxy]`" refuses
   the launch with fnox's message.
 - For a sandboxed launch (`prepare_sandbox`), the proxy is prepared first, and `fnox config-files` lists what fnox
-  loads. The policy write-denies each listed file and each folder entry on its path, both as listed and at the real
+  loads. The policy write-denies each file listed for the workspace, each one a repository's
+  file names by path (there or not, approved or not, with a proxy or without: another session's fnox may use it), and each folder entry on their paths, both as listed and at the real
   path (`Source::FnoxConfig`, floor), so an agent can neither edit one nor swap a folder above it, even when the global
   config links into the workspace. The launch is refused only by a policy that can read
   `~/Library/Keychains` or reopens the keychain services: fnox runs inside the sandbox too, and could read its
@@ -1810,7 +1825,7 @@ arrive out of request order.
 | `worker.keep {path}` | `{}`; a worker whose deletion failed stays, its sessions stopped |
 | `worker.clear {path}` | `{}`; tries again to remove what's left of a deleted worker's files. The session list shows how it goes on |
 | `worker.delete {path, seen, delete_sessions?}` | `{state: "deleting"}` once it's accepted (the session list shows how it goes on; sent again, it joins it), `{state: "gone"}`, or `{refused, message}`: `changed` when any worker's folder, sessions, or leftovers differ from `seen`, a session is busy that wasn't, or a child's worker came or went (check again). Leftovers, live sessions, and children's workers don't refuse: the user confirmed them. Children's workers go first, the parent's last. See "Sessions" |
-| `trust.decide {workspace, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` (one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
+| `trust.decide {workspace, about, source, decision, grants}` | `{trust}`: `decision` is `trusted` or `declined`, for the question about `source` as `about` says (`repository`, `folder`, or `fnox`; one of the workspace's own) and the `grants` the user was shown; refused when the grants changed since |
 | `session.stop {session}` | `{forced}` |
 | `session.restart {session, interrupt?}` | `{state: "restarted"}` once the session is live again on its file, or, without `interrupt`, `{state: "unfinished", working, needs_input, queued}` when a restart would lose something: nothing changed. Refused when it isn't live, is stopped meanwhile, doesn't launch, or isn't back within 2 minutes. See "Restarting a session" |
 | `session.compact {session}` | `{}` once pi has its `compact`; the state's `compaction`, then the summary or a notice, say how it goes. Refused while the session works or asks something: pi would abort the run |
@@ -3847,7 +3862,7 @@ file or placement rules involved.
     every preset, `profile`, `[[sandbox.commands]]`; tool-permission `allow`, `default_mode = "allow"`,
     `skill_grants = true`, in each of the three permission tables.
   - The decision is the user's, in the state database's `trust` table, keyed on the canonical source checkout (workers
-    share it) or on the folder above: `trusted` or `declined`, with the grants shown when it was given. `crate::trust` decides a repository's
+    share it), on the folder above, or, for fnox's files, on the checkout and their contents ("Credential proxy"): `trusted` or `declined`, with the grants shown when it was given. `crate::trust` decides a repository's
     state from its grants, what pi would load (the checkout's `.pi/` resources pi's trust gates, `.agents/skills`, the
     repository's `.piton/mcp.json` servers), the record, and `[trust] reconfirm`, a sum type matched where it's used:
     `NothingToTrust` (no grants, no pi resources, no record: no question; grants committed later stay out),
@@ -4170,12 +4185,17 @@ denies:
    (a dotfiles repository), is write-denied; protected files (below) too. Every folder on the way to a level, an agent
    directory, or a link target is fixed in place (a literal write deny on the folder, not what's in it, as for the
    files fnox loads): Seatbelt checks a rename only against the paths it names, so otherwise an agent in a dotfiles
-   workspace could move a linked folder aside and put its own in its place. These files change only through a write
+   workspace could move a linked folder aside and put its own in its place. The project's own folders are fixed the same
+   way, with the folders above them: the session's folder, its checkout, the checkout's source, and a `.config/` of theirs that
+   holds a fnox file. What's in them is
+   written as the other rules decide; `touch .` in the project's folder is refused. These files change only through a write
    the user approves ("Protected files"). The workspace's own `.agents/` stays writable. So are Git's hooks and
    configuration (`agent/git.rs`), which Git on the host runs: in any `.git` folder of the checkout and its source,
    `hooks/`, `config`, `config.worktree`, and `commondir` (which points Git at another git directory); the
    checkout's own `.git`, which can't be removed or replaced; and, for a checkout whose `.git` is a file (a linked
-   worktree, a submodule), that file and the shared git directory's same entries. The rest of `.git` stays writable:
+   worktree, a submodule) or a link, that entry and the same entries of the shared git directory and of the
+   worktree's own folder in it, with both and the folders above them fixed in place. When Git can't say which directory that is, the launch is refused
+   (`SandboxError::UnknownGitDir`). The rest of `.git` stays writable:
    commits, branches, fetches, pushes, rebases, `git worktree add`, and `git submodule update` of initialized
    submodules work. What writes a `config` or `hooks/` in a `.git` folder fails, and the user runs it on the host or
    outside the checkout: `git config --local`, `git remote add`, `husky install`, `git submodule init` (so
@@ -4183,7 +4203,7 @@ denies:
    record tracking. Not covered, as in Claude Code: a `.git` entry created below the checkout's top level (a `gitdir:`
    file or a symlink to a git directory the agent built elsewhere), which makes Git run in that folder use it; denying
    it would also break `git worktree add` and checking out initialized submodules, which create such `.git` files. Nor
-   the git directories Git keeps inside `.git` for linked worktrees (`worktrees/`) and submodules (`modules/`).
+   the git directories Git keeps inside `.git` for other linked worktrees (`worktrees/`) and submodules (`modules/`).
    Hook logic in tracked files (husky, lefthook) runs wherever Git runs; the daemon's Git that runs hooks runs in the
    sandbox ("Workers"). `allow_git_control_files = true` (in `yolo`, or the user's own) drops these Git rules, for users
    who'd rather let agents set up hooks; it's accepted only in the user's own files ("Where a key may be set"), so a repository can't turn the protection off for
@@ -4321,7 +4341,8 @@ Changes are gated where they're written:
 1. **OS sandbox.** Each sandboxed launch carries raw Seatbelt rules: `(deny file-write* ...)` with regexes
    for `<source>/.piton` (excluding `<source>/.piton/.local`), `.pi` at any depth in the checkout (excluding
    the `.pi/settings.json.lock` folder itself, which pi creates to read the project's settings), and fnox's config
-   file names at any depth. Every
+   file names at any depth. In a worker's session the source's `.pi/` and fnox config files are closed too, the lock included
+   (`ProtectedRoots::closes`); the worker's agent can't propose changes to them. Every
    protected name matches in any case (`.PI`, `.PITON`), since APFS is case-insensitive by
    default; the daemon's own path check compares the same way. So every write by any process in the sandbox fails:
    shell commands, scripts, `git checkout`, MCP servers, pi itself. The library's typed grants can't express a
@@ -4755,7 +4776,7 @@ and by block reports; the daemon checks it again before granting anything.
 | --- | --- | --- |
 | The control socket | A sandbox that reached it could approve its own requests and start host sessions | None; the daemon's operations go through the channel |
 | The state folder, for writing | It holds trust decisions and the agent socket | None; reads go through fact requests |
-| Configuration levels, pi's agent directory, protected files, fnox's files, and the folders on their way | They decide what later sessions may do | An approved write (diff), delete, or rename through the channel |
+| Configuration levels, pi's agent directory, protected files, fnox's files, the project's folders, and the folders on their way | They decide what later sessions may do | An approved write (diff), delete, or rename through the channel |
 | A socket an entry allows, and the folders on its way | Moved aside, another socket could take its place | None |
 | The user's own `"deny"`, `"read"`, and `false` switches | The user's explicit choice | None; the user edits the entry |
 | Credentials while fnox is on | The sandbox could run `fnox get` | A host run the user approves |

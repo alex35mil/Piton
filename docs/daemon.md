@@ -1243,9 +1243,9 @@ placeholders, and fnox, outside the sandbox, puts the real values (read from 1Pa
 into the requests its rules allow. An agent that reads `GITHUB_PERSONAL_ACCESS_TOKEN` gets `fnox_proxy_...`.
 
 When fnox is used (`[integrations.fnox]`) and a fnox config with a `[proxy]` table applies to the workspace, every session,
-sandboxed or on the host, starts as `fnox --non-interactive proxy run --no-sandbox -- <the usual command>`. fnox finds
-its config itself: the global `~/.config/fnox/config.toml`, and `fnox.toml` files in the workspace and its parents.
-Where no `[proxy]` applies, launches run without it. `--no-sandbox` turns fnox's own sandbox off: Piton's applies.
+sandboxed or on the host, starts as `fnox --non-interactive proxy run --no-sandbox -- <the usual command>`. fnox uses
+the global `~/.config/fnox/config.toml` and its files in folders outside Git above the workspace; its files in a Git
+repository only once you trust them ("fnox files in a repository", below). Where no `[proxy]` applies, launches run without it. `--no-sandbox` turns fnox's own sandbox off: Piton's applies.
 
 A global config for a Mac whose secrets live in 1Password:
 
@@ -1320,6 +1320,26 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
   `fnox-<uid>`, `/tmp/fnox-<uid>`, as Piton's environment sets them) and any file named like its socket
   (`<hex>-fnoxd.sock`) are closed, and no `[sandbox]` entry, approved command, or `grant = "all"` opens them. A
   `$TMPDIR` socket entry still reaches everything else there.
+- **fnox files in a repository need your trust.** They say where your secrets go, and name programs that fnox runs outside
+  the sandbox. So before a session starts with them, Piton asks, and shows:
+  - each rule as `NAME goes to host`;
+  - the providers, leases, and plugins the files define, and the secrets they use (never a value: `…` stands for one);
+  - each file, and each one they name by path, such as a plugin or a lease's script, with the start of its SHA-256.
+
+  This is a question of its own, whatever you said about the project ("Repository trust"). It covers every fnox file in the
+  checkout, an untracked `fnox.local.toml` too, those of repositories above it or that a file links to,
+  and what one of them imports from anywhere. The answer is
+  for the project and these contents: when one of the files changes, the next start asks again, and a worker with the same
+  files shares the answer. While you haven't said yes, fnox runs in the folder above the outermost repository, where it
+  finds your own files only; pi still starts in the workspace. When one of your own files links into a repository or
+  imports a file there, your files can't be used without it, and starts are refused until you trust it or take it out.
+  The files they name are read-only in the sandbox like fnox's own, whatever you answered, with the links that lead to them. Any
+  other file a program uses, such as one it starts in turn or finds after `cd tools`, isn't checked, and an agent can
+  change it: the question says so for each command and plugin. A file that a command itself writes counts too, so
+  such a command makes the next start ask again. Trust only what you've read. A trusted file that a pull changes while a session runs may be read by that
+  session's fnox; the next start asks. A folder that isn't in Git counts as yours, also one you downloaded. Where no
+  `[proxy]` applies, fnox isn't used and nothing is asked. `piton trust status|allow|deny|reset --fnox [<path>]` answers
+  ahead.
 - **Project fnox files are protected.** `fnox.toml`, `.fnox.toml`, `.config/fnox.toml`, their `.local` and profile
   forms (`fnox.<profile>.toml`), at any depth in the checkout: an agent proposes changes and you approve each, as for
   `.pi/`. Every other file fnox loads for a launch (`fnox config-files`: the global config, imports) is read-only in
@@ -1328,7 +1348,7 @@ placeholder = "sk-ant-oat01-placeholder"   # claude checks the token's shape
   start. An agent proposes changes to these files too (written at the real path once you approve), but no command
   approval opens them, and their folders are never writable.
 - **What happens when something's wrong.** fnox enabled but not installed: no session starts. A broken fnox config:
-  the launch is refused with fnox's error. A secret fnox can't read (1Password unreachable, a wrong token, a missing
+  the launch is refused with fnox's error; one in a repository is asked about first, with that error. A secret fnox can't read (1Password unreachable, a wrong token, a missing
   item): the session starts, and requests that need that secret are refused. The apps show a warning after the
   conversation ("fnox couldn't read these secrets when this session started: NAME (reason)"), and pi.nvim a
   notification and a status entry ("fnox: N secrets unavailable"). fnox retries a missing secret on the next request
@@ -1419,7 +1439,11 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
   directory (`sessionDir`, `PI_CODING_AGENT_SESSION_DIR`) needs a `"write"` entry.
 - **Always closed:** protected files (`.piton/`, `.pi/`, except the lock pi takes to read `.pi/settings.json`), every
   configuration level, pi's agent directory except its runtime state, the files fnox loads, what their symlinks point
-  to (a dotfiles repository), and the folders on the way to each, so none can be moved aside and replaced. Also the
+  to (a dotfiles repository), and the folders on the way to each, so none can be moved aside and replaced. The project's
+  folder, its source, and the folders above them stay in place the same way: files in the project are created, moved,
+  and removed freely, but the folder itself can't be moved, deleted, or touched. So `touch .` fails there, and unpacking
+  straight into it with a tool that also sets the folder's own time (`rsync -a x/ .`, `cp -Rp x/. .`, `tar` with a `./`
+  entry) writes the files and then reports an error; `rsync -r`, `cp -R`, or a subfolder avoid it. Also the
   daemon's state folder (except `logs/` for reading and `agent.sock`), the daemon's control socket, and the state
   folder of a development daemon running beside it.
 - **Closed to commands:** pi's credentials in its agent directory, `auth.json` (provider logins) and `mcp-auth.json`
@@ -1442,7 +1466,8 @@ The base, the same idea as Claude Code's, Codex's, and Gemini CLI's:
   branches, fetches, pushes, worktrees, and updating initialized submodules work. What writes a repository's
   configuration or hooks fails in the sandbox: run `husky install`, `git config --local`, `git remote add`,
   `git submodule update --init`, and `git clone` or `git init` into the checkout on the host (or clone outside the
-  checkout); `git push -u` pushes but can't record tracking. Known limit, as in Claude Code: an agent can create a
+  checkout); `git push -u` pushes but can't record tracking. A linked worktree whose repository can't be found doesn't
+  start in the sandbox until it's repaired (`git worktree repair`). Known limit, as in Claude Code: an agent can create a
   `.git` file or symlink in a subfolder pointing at a repository it built elsewhere, whose settings Git uses when run
   in that folder; check a folder an agent created before running Git there. Hooks still run in the sandbox; only
   writing these files is closed. `allow_git_control_files = true` (below) lifts it.
@@ -2094,6 +2119,7 @@ piton trust reset [<path>]             # forget it, and the project's apps you a
 piton trust reset --local-files [<path>]   # the project's config.local.toml and mcp.local.json are your own, though
                                        # Git had them once; refused while it has them
 piton trust status|allow|deny|reset --folder [<folder>]   # the settings of that folder, for the projects below it
+piton trust status|allow|deny|reset --fnox [<path>]       # the fnox files in a repository (Credential proxy, above)
 ```
 
 `piton config check` says whether the repository, and each folder above that needs it, is trusted, and lists the grants
