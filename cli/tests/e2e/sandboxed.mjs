@@ -1,4 +1,4 @@
-// What the suites that run real pi in the real sandbox share (blocks.mjs, network.mjs, sandbox.mjs): a scratch
+// What the suites that run real pi in the real sandbox share (blocks.mjs, network.mjs, sandbox.mjs, work-files.mjs): a scratch
 // configuration with the faux model and Piton's pi package, the debug daemon, an attached client, and the loop that runs
 // each test against a daemon of its own. Sandboxes don't nest, so they're the `cli:test:host` group: inside a sandbox
 // (`piton sandbox inside`) a suite fails at once, naming the group.

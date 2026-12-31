@@ -4515,6 +4515,38 @@ A rejected change never reaches disk. Limits: shell writes in host sessions aren
 its sandbox); the rule is macOS-only. Codex and Claude Code don't need step 2 because they sandbox each shell command and run their
 edit tools unsandboxed; Piton sandboxes the whole pi process.
 
+**Reading work folders** (`cli/src/work_files/`). An item's work folder is `.piton/.local/work/P-12` in the source. Agents
+write it from their sandboxes, and the daemon, which has none, reads it to save what's there. `WorkFolder` is the only way
+it does. A read assumes that everything on the way to a file can change between any two steps:
+
+- **Folders** are opened one at a time from `/`, each with `O_NOFOLLOW`: a link anywhere is refused. The source is the
+  `CheckoutPlace`'s, confirmed as for a launch.
+- **The open file decides,** not what was seen before: a regular file, on the source's volume, with one name (no hard
+  link), and at exactly the path that was asked for, as the kernel says (`F_GETPATH`). After the content is read, the path is
+  walked again and has to lead to the same file, unchanged.
+- **A hard link removed during the check** would make a file look as if it had one name. For the second walk to find it, the
+  name has to be made again, which changes the file's change time. So that this is always a later time, a file is read
+  only once its last change is 10 ms ago, and only from APFS, which keeps nanoseconds. Another file system is refused.
+- **What the user closed** is never read around (`shared_folder_is_open`). Before anything is read, the project's
+  configuration has to say that all of its shared folder is open to every session. A `"deny"` in `[sandbox.filesystem]` for that
+  folder or something in it stops all reading in the project. So does one whose path has a link or `..` in it or can't be
+  looked at, wherever it leads, or that names a folder around it in another spelling: Piton doesn't work out what it closes.
+  One for a folder above leaves it open, as it does for a session. Which folder a path names is asked of the disk, by its
+  number there, since a disk takes more spellings for one name than text shows. The message names the line, its file, and
+  what to do. A configuration that can't be read stops the reading too. Links in the credential paths every sandbox closes
+  (`~/.ssh` in a dotfiles repository) stop nothing, unless one leads into the shared folder or to a folder around it.
+- **The settings belong to the folder that was opened.** They're read by their path, so every folder from `/` to the project's
+  `.piton` has to be the same and unchanged from before they're read until after. Otherwise they're read again, and after ten
+  tries the folder is refused as changing.
+- **Limits** for one pass: 20 MB a file, 200 MB and 1,000 files together, 10,000 entries looked at, 16 folders deep. They
+  don't limit how many versions are kept over time.
+- **Every refusal has its reason,** and a listing is true for one moment: once all is scanned, each folder is looked at again,
+  and one that moved or changed since is refused with all that's in it. So a file that's in no list and no refused folder is
+  gone, unless the listing says that it stopped at the limit.
+
+Nothing reads work folders yet; saving an item's documents will (#1125). Previews stay as they are: pi reads their files
+inside the session's sandbox and sends the text. `cli/tests/e2e/work-files.mjs` attacks the reader from a sandboxed session.
+
 **Sandbox backend.** The `nono` Rust crate (Apache-2.0), linked into `piton`: the daemon starts a sandboxed pi as
 `<piton> sandbox-exec -- pi ...`, which applies the policy with `Sandbox::apply_auto` and execs pi. There's no nono
 CLI, PATH lookup, or profile file. Everything is readable through one typed grant of `/`; every other rule is a

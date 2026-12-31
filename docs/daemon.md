@@ -2248,9 +2248,9 @@ The groups and how a run reports what it skipped are in [development.md](develop
 The e2e tests use pi's faux provider through `cli/tests/fixtures/faux-extension.ts`, so they need no credentials, and
 a scratch configuration, never yours. Most run pi on the host. The `cli:test:host` suites need the host:
 `environment-host.mjs` (mise runs in the launch's sandbox), `worker-host.mjs` (a worker's sandboxed session, and the
-source update's hooks in the source's sandbox), and three that run pi in the real sandbox, sharing
+source update's hooks in the source's sandbox), and four that run pi in the real sandbox, sharing
 `cli/tests/e2e/sandboxed.mjs`: `blocks.mjs` (the block question, reruns, saved grants), `network.mjs` (`strict`'s
-filtered network), and `sandbox.mjs`, which launches pi in each profile and checks its startup (it answers, writes its
+filtered network), `work-files.mjs` (a session attacks the daemon's reader of work folders), and `sandbox.mjs`, which launches pi in each profile and checks its startup (it answers, writes its
 session file, loads global settings and packages and a project's `.pi/`) and what the profile grants and refuses. None
 of them writes to your home folder: a write outside every grant goes to a folder of the run's own under
 `/private/var/tmp`. `sandbox.mjs` reads only what isn't secret there (SSH's config, known hosts, and one public key,
