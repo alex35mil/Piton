@@ -1,8 +1,12 @@
 //! The user's work as Piton keeps it, with or without a tracker: items from Backlog to done, their comments, and their
-//! order. The model and its rules live here; `state/items.rs` keeps it in the state database and is the only writer.
-//! Every change goes through `State::change_item` and its siblings, which check it against the project's [`ItemRules`].
+//! order, the attempts at them, and what of those landed. The model and its rules live here; `state/items.rs` and
+//! `state/attempts.rs` keep it in the state database and are the only writers. Every change of an item goes through
+//! `State::change_item` and its siblings, which check it against the project's [`ItemRules`], and every change of an attempt
+//! through `State::change_attempt` and its siblings. An item's state and its attempts change together.
 //!
 //! - [`item`]: an item, its number (`P-12`), kinds, states, and the changes there are.
+//! - [`attempt`]: one line of work on an item: its stage, branches, and changes, and who may finish it.
+//! - [`delivery`]: one branch on its way into another, its pull requests, and the merge once it landed.
 //! - [`authorship`]: whose words a text is, kept so it can be signed when it's published, however much later.
 //! - [`comment`]: an item's comments, and who may edit one.
 //! - [`rank`]: an item's place in the user's order.
@@ -11,26 +15,30 @@
 //!
 //! A tracker's own items are `crate::tracker`'s, and what sessions work on today is `crate::relations`'.
 
+mod attempt;
 mod authorship;
 mod comment;
+mod delivery;
 mod item;
 mod rank;
 mod refusal;
 mod rules;
 
-// What only callers name: a new item's writer, and an item's state.
 #[cfg(test)]
 pub(crate) use self::rules::tests::{
     github as github_rules, linear as linear_rules, plain as plain_rules, spaced as spaced_rules,
 };
-#[cfg_attr(
-    not(test),
-    expect(unused_imports, reason = "its callers come with the next Tasks of #1070")
-)]
-pub use self::{authorship::Writer, item::KeptState};
 pub use self::{
+    attempt::{
+        Attempt, AttemptBranches, AttemptChange, AttemptEvent, AttemptId, AttemptStage, AttemptStageChange, Finish,
+        Landing, Progress, Reopened, Shipping, StageName, WorkedItem, check_done_without_attempt, shown,
+    },
     authorship::{AuthoredText, Revision, WrittenWith},
     comment::{Comment, CommentAuthor, CommentId},
+    delivery::{
+        AttemptEnd, Delivery, DeliveryEvent, DeliveryId, DeliveryState, DropDelivery, DropReason, ForgeRepository,
+        Landed, Merge, MergeWay, NewPullRequest, PullRequest, PullRequestRead, PullRequestReading, ReadingOutcome,
+    },
     item::{
         Beside, Edit, Item, ItemChange, ItemId, ItemKind, ItemNumber, ItemState, Mover, NewItem, StateChange, TaskKind,
         title,
@@ -38,4 +46,14 @@ pub use self::{
     rank::Rank,
     refusal::{ItemError, ItemRefusal},
     rules::{ItemRules, Nested, Priority, nests, same_label},
+};
+// What only callers name: new rows, and values they match on.
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, reason = "its callers come with the next Tasks of #1070")
+)]
+pub use self::{
+    authorship::Writer,
+    delivery::{DeliveryOutcome, FoundPullRequest, NewDelivery},
+    item::KeptState,
 };

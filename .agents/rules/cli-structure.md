@@ -11,7 +11,9 @@ every new file.
 - **Domain modules** own a concept's model and rules: `session`, `project`, `config`, `launch`, `pi`, `tracker`,
   `state`, `trust`, `logging`, `integrations`, `relations` (work relations: tracker items, workflow entities, pull
   requests, kept state), `work` (the user's work as Piton keeps it: items, their numbers, states, comments, and order, and the
-  rules a project's configuration gives them, `ItemRules`; `state/items.rs` the tables and their only writer), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
+  rules a project's configuration gives them, `ItemRules`; `attempt.rs` the lines of work on an item, their stages, and who may finish
+  them, `delivery.rs` what of them ships, its pull requests, and merges; `state/items.rs` and `state/attempts.rs` the tables and their
+  only writers, in one transaction, since an item and its attempts change together), `code` (highlighting and diffing code for the apps, and telling code from other text), `chat` (chats: their scope, chain of pi
   files, rotation, archive turns, models, and memory), `search` (what was said in conversations: which messages are searched
   and their text, Find's matching, and the index of every session, `search.db`), `messages` (messages between agents: recipients, delivery state, batches,
   the loop limit, and a child's events), `merge_queue` (agents that ship into the same branch take turns: who's in line and
@@ -89,7 +91,7 @@ every new file.
   Where a workflow entity's work stands, and the tracker's Status worked out from it: `relations/stage.rs` (the stage, its events, when it
   shows, the Status), `relations/publication.rs` (what that owes the tracker), `daemon/status_publishing.rs` (writing and checking it),
   `tracker/publish.rs` (one write), `session/status_labels.rs` (the words a session shows for its status),
-  `project/shipped.rs` (what a branch would ship, to tell a later change), `daemon/stages.rs` (moving it), `agent/relations.rs`
+  `project/shipped.rs` (what a branch would ship, and whether ready work changed since, for entities and attempts alike), `daemon/stages.rs` (moving it), `agent/relations.rs`
   (the workflow tools' request). What blocks it: `relations/blocker.rs` (the model), `state/blockers.rs` (the table), `daemon/blockers.rs`
   (telling the agent, and the check of the tracker and forge); what it blocks on the tracker is `tracker/blocking.rs`, and the session a
   Work widget's row opens `daemon/linked_work.rs`.

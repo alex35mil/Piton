@@ -1,6 +1,7 @@
 //! The user's work (`crate::work`) in the state database: `items`, `comments`, `labels`, `item_labels`, and
 //! `stage_changes`. The only writer of them. Each operation is one transaction: it checks the rules, writes, and answers
-//! with what's stored, or refuses and changes nothing.
+//! with what's stored, or refuses and changes nothing. The attempts at an item are `attempts.rs`'s, in the same transaction:
+//! an item's state and its attempts change together.
 //!
 //! An item's number comes from its project's `next_item`, in the transaction that adds the item. Rows are never removed.
 
@@ -12,13 +13,13 @@ use super::{StateError, db::State, sqlite};
 use crate::{
     project::identity::ProjectId,
     work::{
-        AuthoredText, Beside, Comment, CommentAuthor, CommentId, Edit, Item, ItemChange, ItemError, ItemId, ItemKind,
-        ItemNumber, ItemRefusal, ItemRules, ItemState, Mover, Nested, NewItem, Priority, Rank, Revision, StateChange,
-        TaskKind, WrittenWith, nests, same_label, title,
+        AttemptId, AuthoredText, Beside, Comment, CommentAuthor, CommentId, Edit, Item, ItemChange, ItemError, ItemId,
+        ItemKind, ItemNumber, ItemRefusal, ItemRules, ItemState, Mover, Nested, NewItem, Priority, Rank, Revision,
+        StateChange, TaskKind, WrittenWith, nests, same_label, title,
     },
 };
 
-type Result<T> = std::result::Result<T, ItemError>;
+pub(super) type Result<T> = std::result::Result<T, ItemError>;
 
 impl State {
     /// Adds an item, last in its project's order. Rules of another project's configuration are refused.
@@ -70,7 +71,7 @@ impl State {
         self.items().items("project = ?1", params![project.0 as i64])
     }
 
-    /// The states `item` had, the oldest first.
+    /// The states `item` had, the oldest first. The stages of its attempts are `State::attempt_stages`'.
     pub fn item_history(&self, item: ItemId) -> Result<Vec<StateChange>> {
         self.items().history(item)
     }
@@ -111,7 +112,7 @@ impl State {
         self.items().comments("item = ?1", item.0)
     }
 
-    fn items(&self) -> Items<'_> {
+    pub(super) fn items(&self) -> Items<'_> {
         Items {
             conn: self.conn(),
             path: self.path(),
@@ -119,7 +120,7 @@ impl State {
     }
 
     /// Runs `change` whole or not at all.
-    fn change_items<T>(&self, change: impl FnOnce(&Items<'_>) -> Result<T>) -> Result<T> {
+    pub(super) fn change_items<T>(&self, change: impl FnOnce(&Items<'_>) -> Result<T>) -> Result<T> {
         let failed = |source| ItemError::State(sqlite(self.path(), source));
         let transaction = self.conn().unchecked_transaction().map_err(failed)?;
         let done = change(&self.items())?;
@@ -128,9 +129,9 @@ impl State {
     }
 }
 
-/// The items' tables, on the database's connection.
-struct Items<'a> {
-    conn: &'a Connection,
+/// The items' tables and their attempts', on the database's connection.
+pub(super) struct Items<'a> {
+    pub(super) conn: &'a Connection,
     path: &'a Path,
 }
 
@@ -179,15 +180,15 @@ impl ItemRow {
 }
 
 impl Items<'_> {
-    fn sql<T>(&self, result: rusqlite::Result<T>) -> Result<T> {
+    pub(super) fn sql<T>(&self, result: rusqlite::Result<T>) -> Result<T> {
         result.map_err(|source| sqlite(self.path, source).into())
     }
 
-    fn write(&self, statement: &str, values: impl rusqlite::Params) -> Result<usize> {
+    pub(super) fn write(&self, statement: &str, values: impl rusqlite::Params) -> Result<usize> {
         self.sql(self.conn.execute(statement, values))
     }
 
-    fn rows<T>(
+    pub(super) fn rows<T>(
         &self,
         query: &str,
         values: impl rusqlite::Params,
@@ -200,7 +201,7 @@ impl Items<'_> {
         self.sql(rows)
     }
 
-    fn corrupt(&self, what: String) -> ItemError {
+    pub(super) fn corrupt(&self, what: String) -> ItemError {
         let path = self.path.to_path_buf();
         StateError::Encoding { path, reason: what }.into()
     }
@@ -224,7 +225,7 @@ impl Items<'_> {
         Ok(items.into_iter().next())
     }
 
-    fn known(&self, item: ItemId) -> Result<Item> {
+    pub(super) fn known(&self, item: ItemId) -> Result<Item> {
         self.item(item)?.ok_or_else(|| ItemRefusal::UnknownItem.into())
     }
 
@@ -297,7 +298,7 @@ impl Items<'_> {
 
     fn history(&self, item: ItemId) -> Result<Vec<StateChange>> {
         self.rows(
-            "SELECT was, became, by, at FROM stage_changes WHERE item = ?1 ORDER BY id",
+            "SELECT was, became, by, at FROM stage_changes WHERE item = ?1 AND attempt IS NULL ORDER BY id",
             params![item.0 as i64],
             |row| {
                 Ok((
@@ -363,7 +364,7 @@ impl Items<'_> {
             ],
         )?;
         let item = ItemId(self.conn.last_insert_rowid() as u64);
-        self.record(item, None, new.state, new.by, at)?;
+        self.record(item, None, None, state_name(new.state), new.by, at)?;
         if let Some(parent) = new.parent {
             self.put_parent(&self.known(item)?, Some(parent))?;
         }
@@ -396,17 +397,11 @@ impl Items<'_> {
                 ItemKind::Epic | ItemKind::Review => return Err(ItemRefusal::NotATask.into()),
             },
             ItemChange::State { to, by } => {
-                let from = was.state.state();
-                if from == to {
+                if was.state.state() == to {
                     return Ok(was);
                 }
-                // From Done to Canceled or back it was closed all along.
-                let closed = to.entered(was.state.closed_at().unwrap_or(at)).closed_at();
-                self.write(
-                    "UPDATE items SET state = ?2, closed_at = ?3 WHERE id = ?1",
-                    params![row, state_name(to), closed.map(|at| at as i64)],
-                )?;
-                self.record(item, Some(from), to, by, at)?;
+                self.end_attempts_for(&was, to, by, at)?;
+                self.put_state(&was, to, by, at)?;
             }
             ItemChange::Priority(place) => {
                 let priority = place.map(|place| rules.priority(place)).transpose()?;
@@ -443,13 +438,40 @@ impl Items<'_> {
         .map(drop)
     }
 
-    fn record(&self, item: ItemId, was: Option<ItemState>, became: ItemState, by: Mover, at: u64) -> Result<()> {
+    /// Moves `was` to the state `to`, with its record. Nothing happens when it's there already. Its attempts have to fit:
+    /// a closed one has no live ones.
+    pub(super) fn put_state(&self, was: &Item, to: ItemState, by: Mover, at: u64) -> Result<()> {
+        let from = was.state.state();
+        if from == to {
+            return Ok(());
+        }
+        // From Done to Canceled or back it was closed all along.
+        let closed = to.entered(was.state.closed_at().unwrap_or(at)).closed_at();
         self.write(
-            "INSERT INTO stage_changes (item, was, became, by, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "UPDATE items SET state = ?2, closed_at = ?3 WHERE id = ?1",
+            params![was.id.0 as i64, state_name(to), closed.map(|at| at as i64)],
+        )?;
+        self.record(was.id, None, Some(state_name(from)), state_name(to), by, at)?;
+        self.touch(was.id, at)
+    }
+
+    /// Adds to the history: a state of `item`, or a stage of its `attempt`, by their names in the rows.
+    pub(super) fn record(
+        &self,
+        item: ItemId,
+        attempt: Option<AttemptId>,
+        was: Option<&str>,
+        became: &str,
+        by: Mover,
+        at: u64,
+    ) -> Result<()> {
+        self.write(
+            "INSERT INTO stage_changes (item, attempt, was, became, by, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 item.0 as i64,
-                was.map(state_name),
-                state_name(became),
+                attempt.map(|attempt| attempt.0 as i64),
+                was,
+                became,
                 mover_name(by),
                 at as i64
             ],
@@ -467,6 +489,7 @@ impl Items<'_> {
                 return Err(ItemRefusal::AnotherProject.into());
             }
             nests(self.nested(child)?, self.nested(&parent)?)?;
+            self.takes_subtasks(&parent)?;
         }
         self.write(
             "UPDATE items SET parent = ?2 WHERE id = ?1",
@@ -475,19 +498,22 @@ impl Items<'_> {
         .map(drop)
     }
 
-    fn nested(&self, item: &Item) -> Result<Nested> {
-        let children = self.conn.query_row(
+    pub(super) fn has_children(&self, item: ItemId) -> Result<bool> {
+        self.sql(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM items WHERE parent = ?1)",
-            params![item.id.0 as i64],
+            params![item.0 as i64],
             |row| row.get(0),
-        );
+        ))
+    }
+
+    fn nested(&self, item: &Item) -> Result<Nested> {
         Ok(Nested {
             kind: item.kind,
             under: match item.parent {
                 Some(parent) => Some(self.known(parent)?.kind),
                 None => None,
             },
-            has_children: self.sql(children)?,
+            has_children: self.has_children(item.id)?,
         })
     }
 
@@ -705,7 +731,7 @@ fn mover_name(mover: Mover) -> &'static str {
     }
 }
 
-fn mover(name: &str) -> Option<Mover> {
+pub(super) fn mover(name: &str) -> Option<Mover> {
     [Mover::User, Mover::Agent, Mover::Tracker, Mover::Piton]
         .into_iter()
         .find(|mover| mover_name(*mover) == name)

@@ -44,6 +44,54 @@ pub enum Comparison {
     OtherBranch,
 }
 
+/// What the branch would ship when the work was reported as ready, to tell a later change from a question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReadyContent {
+    Recorded {
+        shipped: ShippedContent,
+    },
+    /// Not known: a checkout that couldn't be read, or one with the work's branch not checked out. Read when the session next launches or its next run settles.
+    Unread,
+}
+
+/// When a checkout is compared with what was reported as ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compared {
+    /// Its session launched.
+    Launched,
+    /// A run of its session settled.
+    Settled,
+}
+
+/// What a comparison says of ready work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StillReady {
+    /// It's ready, with this content from now on.
+    Yes(ReadyContent),
+    /// The run changed it.
+    Changed,
+}
+
+impl ReadyContent {
+    /// Whether the work is still what was reported, when its branch would ship `now`.
+    pub fn compared(self, when: Compared, now: ShippedContent) -> StillReady {
+        match (self, when) {
+            (ReadyContent::Unread, Compared::Launched | Compared::Settled) => {
+                StillReady::Yes(ReadyContent::Recorded { shipped: now })
+            }
+            // A change made while no session ran is told when the next run settles.
+            (recorded @ ReadyContent::Recorded { .. }, Compared::Launched) => StillReady::Yes(recorded),
+            (ReadyContent::Recorded { shipped }, Compared::Settled) => match shipped.compared_to(&now) {
+                // Taken as it is now: a clean merge of the target moved the merge base.
+                Comparison::Same => StillReady::Yes(ReadyContent::Recorded { shipped: now }),
+                Comparison::Changed => StillReady::Changed,
+                Comparison::OtherBranch => StillReady::Yes(ReadyContent::Recorded { shipped }),
+            },
+        }
+    }
+}
+
 /// Why the content couldn't be read.
 #[derive(Debug, thiserror::Error)]
 pub enum ShippedError {
