@@ -59,7 +59,8 @@ async fn within(
         SessionRuntime::Sandbox => launch::check_workspace_links(workspace.checkout())?,
         SessionRuntime::Host => {}
     }
-    let workspace = workspace.workspace();
+    let place = workspace;
+    let workspace = place.workspace();
     let state = trust(&workspace)?;
     let filter = state.filter();
     let launch_config = launch::resolve_config(config, &workspace, &filter)?;
@@ -73,7 +74,7 @@ async fn within(
         runtime,
     )
     .await?;
-    let run = oneoff::Launch::new(config, &prepared, &launch_config.levels);
+    let run = oneoff::Launch::new(place, config, &prepared, &launch_config.levels);
     let pi = &config.pi.command;
     let pi_program = pi.first().map(String::as_str).unwrap_or("pi");
     let project_trusted = state.pi_trusts();
@@ -269,6 +270,7 @@ mod tests {
         ]
         .into();
         let launch = oneoff::Launch::new(
+            &CheckoutPlace::at(dir.path()).unwrap(),
             &crate::config::DaemonConfig::for_tests(),
             &crate::launch::Prepared::Host {
                 env,

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{Caller, Daemon, DraftTargetRequest, RouteError, places::record_place};
+use super::{Caller, Daemon, DraftTargetRequest, RouteError};
 use crate::{
     chat::{ChatId, ChatScope},
     launch::{self, LaunchError, SessionRuntime, package::PackageLoad},
@@ -47,7 +47,7 @@ impl Daemon {
         }
         let list = self
             .list_commands(
-                &record_place(&record).map_err(RouteError::from)?,
+                &self.record_place(&record).map_err(RouteError::from)?,
                 record.runtime,
                 |package| self.package_for(key, package),
             )

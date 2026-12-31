@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Daemon, linked_work::OpenSessions, lock, places::record_place};
+use super::{Daemon, linked_work::OpenSessions, lock};
 use crate::{
     project::place::CheckoutPlace,
     relations::{
@@ -202,7 +202,7 @@ impl Daemon {
     /// the session to its other events.
     fn watch_context_files(self: &Arc<Self>, key: SessionKey) {
         let Some(record) = self.records.get(key) else { return };
-        let Ok(place) = record_place(&record) else { return };
+        let Ok(place) = self.record_place(&record) else { return };
         let workspace = place.checkout().to_path_buf();
         let daemon = Arc::downgrade(self);
         // notify calls back on its own thread, outside the runtime: the read is scheduled through the runtime's handle.
@@ -236,7 +236,9 @@ impl Daemon {
     /// A tracker that takes writes gets the Statuses it's owed too, watched or not.
     pub fn context_changed(self: &Arc<Self>, key: SessionKey, server: String) {
         let Some(record) = self.records.get(key) else { return };
-        let Ok(workspace) = record_place(&record) else { return };
+        let Ok(workspace) = self.record_place(&record) else {
+            return;
+        };
         let watched = lock(&self.context_reads).sessions.get(&key).is_some_and(|r| r.watched);
         if !watched && !self.owes_statuses(&record.project) {
             return;
@@ -509,7 +511,7 @@ impl Daemon {
         };
         let record = self.records.get(key)?;
         // Another project's checkout in the session's folder says nothing about the session.
-        let place = record_place(&record).ok()?;
+        let place = self.record_place(&record).ok()?;
         let daemon = self.clone();
         tokio::task::spawn_blocking(move || {
             let source = record.project.clone();

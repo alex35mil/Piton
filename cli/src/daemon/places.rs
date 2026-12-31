@@ -3,7 +3,7 @@
 //! [`CheckoutPlace`] it gives, never from a path. In doubt it refuses and says why.
 //!
 //! A path from outside is looked up now and made canonical once ([`Daemon::found_place`]). A path Piton kept has to be
-//! exactly what it was ([`record_place`], [`checkout_place`], [`CheckoutPlace::kept_source`]): what the user points at now is a
+//! exactly what it was ([`Daemon::record_place`], [`checkout_place`], [`CheckoutPlace::kept_source`]): what the user points at now is a
 //! choice, what a record points at is a memory. The apps send back paths Piton gave them, so theirs is a kept one as soon as
 //! a project has it ([`Daemon::chosen_source`]).
 
@@ -43,7 +43,7 @@ impl Daemon {
                 true => CheckoutPlace::kept_source(path)?,
                 false => CheckoutPlace::kept_source(CheckoutPlace::at(path)?.checkout())?,
             },
-            Caller::Chat { .. } | Caller::Agent { .. } => CheckoutPlace::kept_source(path)?,
+            Caller::Chat { .. } | Caller::Agent { .. } => self.project_source(path)?,
         };
         self.under_roots(place, caller)
     }
@@ -81,6 +81,7 @@ impl Daemon {
                 refusal @ (PlaceRefusal::Unreadable { .. }
                 | PlaceRefusal::Another { .. }
                 | PlaceRefusal::NotItsWorker { .. }
+                | PlaceRefusal::SourceGone { .. }
                 | PlaceRefusal::NoWorkers { .. }
                 | PlaceRefusal::Misplaced { .. }),
             ) => Err(refusal.into()),
@@ -89,7 +90,43 @@ impl Daemon {
 
     /// [`record_place`] of session `key`; none once it's gone.
     pub fn session_place(&self, key: SessionKey) -> Option<Result<CheckoutPlace, PlaceRefusal>> {
-        self.records.get(key).map(|record| record_place(&record))
+        self.records.get(key).map(|record| self.record_place(&record))
+    }
+
+    /// Where `record`'s session runs, or ran, or, while it waits for its worker, its source: what a launch there, its trust,
+    /// and its settings are read from. A project that was moved, with a link left in its place or above it, is followed when
+    /// it's the same repository.
+    pub(super) fn record_place(&self, record: &Record) -> Result<CheckoutPlace, PlaceRefusal> {
+        kept_place(record, &record.project).or_else(|refusal| match self.moved_source(&record.project) {
+            Some(moved) => kept_place(record, moved.source()),
+            None => Err(refusal),
+        })
+    }
+
+    /// The kept `source`, also after it was moved, as [`Daemon::record_place`] follows it: for what a session or a chat of its
+    /// project asks. The apps' own requests go by its place alone.
+    pub(super) fn project_source(&self, source: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
+        CheckoutPlace::kept_source(source).or_else(|refusal| self.moved_source(source).ok_or(refusal))
+    }
+
+    fn moved_source(&self, source: &Path) -> Option<CheckoutPlace> {
+        let mark = lock(&self.state).source_mark(source).ok()??;
+        CheckoutPlace::moved_source(source, &mark).ok()
+    }
+
+    /// Keeps what tells `record`'s project from other repositories, now that a launch found it at `place`.
+    pub(super) fn mark_project(&self, record: &Record, place: &CheckoutPlace) {
+        if let Some(mark) = place.mark()
+            && let Err(e) = lock(&self.state).mark_source(&record.project, &mark)
+        {
+            crate::log!("{}: can't keep what tells it apart: {e}", record.project.display());
+        }
+    }
+
+    /// Whether the apps can resume a pi file of the kept `source` that ran in `folder`: its project and its checkout pass
+    /// what the resume checks.
+    pub(super) fn resumable(&self, source: &Path, folder: &Path) -> bool {
+        kept_checkout(source, folder).is_ok_and(|place| self.under_roots(place, Caller::Apps).is_ok())
     }
 
     /// [`checkout_place`] of an existing worker, which has its number from now on.
@@ -100,17 +137,34 @@ impl Daemon {
     }
 }
 
-/// Where `record`'s session runs, or ran, or, while it waits for its worker, its source: what a launch there, its trust,
-/// and its settings are read from.
-pub(super) fn record_place(record: &Record) -> Result<CheckoutPlace, PlaceRefusal> {
+/// `record`'s place in the project whose source is at `source`.
+fn kept_place(record: &Record, source: &Path) -> Result<CheckoutPlace, PlaceRefusal> {
     match &record.placement {
         Placement::Source { .. }
         | Placement::Worker {
             worker: WorkerPlacement::Pending { .. },
-        } => CheckoutPlace::kept_source(&record.project),
+        } => CheckoutPlace::kept_source(source),
         Placement::Worker {
             worker: WorkerPlacement::Active { name, .. } | WorkerPlacement::Archived { name, .. },
-        } => CheckoutPlace::kept_worker(&record.project, name),
+        } => CheckoutPlace::kept_worker(source, name),
+    }
+}
+
+/// Whether nothing is where `record`'s session ran. What can't be looked at, or is another project's, is there: its session
+/// stays, and doesn't launch meanwhile.
+pub(super) fn place_gone(record: &Record) -> bool {
+    match kept_place(record, &record.project) {
+        Err(PlaceRefusal::Gone { .. }) => true,
+        Ok(_)
+        | Err(
+            PlaceRefusal::Unreadable { .. }
+            | PlaceRefusal::Inside { .. }
+            | PlaceRefusal::Another { .. }
+            | PlaceRefusal::NotItsWorker { .. }
+            | PlaceRefusal::SourceGone { .. }
+            | PlaceRefusal::NoWorkers { .. }
+            | PlaceRefusal::Misplaced { .. },
+        ) => false,
     }
 }
 

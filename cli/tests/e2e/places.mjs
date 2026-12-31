@@ -2,12 +2,14 @@
 // every way to a launch once another project's checkout is in its folder, so it never runs with that project's trust and
 // settings; and what's ordinary goes on.
 // Usage (in cli/): cargo build && node tests/e2e/places.mjs, or `mise run cli:test:sockets`.
-import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
-import { liveSession, projectID } from "./config.mjs";
+import { liveSession, piton, projectID, startSession } from "./config.mjs";
 import { agentRequest, cli, git, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const socket = (ctx) => join(ctx.dir, "state/piton.sock");
@@ -81,6 +83,111 @@ await runCases({
         renameSync(join(ctx.dir, "away"), path);
         await c.req("session.resume", { session: key });
         await until(async () => (await entry(c, key)).state === "live", "it doesn't resume at home");
+        c.close();
+    },
+
+    // Before, Piton asked the user to trust that project for this session.
+    async "a stopped session isn't resumed in another project's checkout nobody trusted"(ctx) {
+        const path = join(`${ctx.source}.workers`, "fix");
+        const other = await create(ctx, "other");
+        repository(path);
+        const c = viewClient(socket(ctx));
+        const key = await stopped(c, path);
+        renameSync(path, join(ctx.dir, "away"));
+        renameSync(other.path, path);
+        await refused(c, "session.resume", { session: key });
+        assert.deepEqual([(await entry(c, key)).state, (await entry(c, key)).error], ["stopped", undefined]);
+        c.close();
+    },
+
+    // The clone stays; the project it reads its trust and settings from is another one's worker by now.
+    async "a worker's session isn't resumed once another checkout is at its project's source"(ctx) {
+        const { path, swap } = await contested(ctx);
+        rmSync(path, { recursive: true });
+        execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), path]);
+        await trust(ctx, path);
+        const c = viewClient(socket(ctx));
+        const worker = await create(ctx, "w", undefined, path);
+        const key = await stopped(c, path, { worker: "w" });
+        swap();
+        await refused(c, "session.resume", { session: key });
+        assert.equal((await entry(c, key)).state, "stopped", "kept, not archived");
+        // Gone altogether, nobody can say whose settings it had.
+        rmSync(path, { recursive: true });
+        const gone = await c.reqRaw("session.resume", { session: key });
+        assert.match(gone.error, /the project of this worker isn't at/);
+        assert.ok(worker.path.startsWith(path));
+        assert.equal((await entry(c, key)).state, "stopped");
+        c.close();
+    },
+
+    // pi works in the folder its file names, wherever it's started.
+    async "a session isn't resumed on a file that names another folder"(ctx) {
+        const c = viewClient(socket(ctx));
+        const [mine, theirs] = [join(ctx.dir, "mine"), join(ctx.dir, "theirs")];
+        repository(mine);
+        repository(theirs);
+        const key = await stopped(c, mine);
+        const folder = join(ctx.dir, "agent/sessions", `--${mine.slice(1).replaceAll("/", "-")}--`);
+        const file = join(folder, readdirSync(folder)[0]);
+        const [header, ...rest] = readFileSync(file, "utf8").split("\n");
+        const name = (cwd) => writeFileSync(file, [JSON.stringify({ ...JSON.parse(header), cwd }), ...rest].join("\n"));
+        name(theirs);
+        await c.req("session.resume", { session: key });
+        const answered = async () => ["stopped", "failed", "live"].includes((await entry(c, key)).state);
+        await until(answered, "no answer");
+        assert.equal((await entry(c, key)).state, "failed");
+        assert.match((await entry(c, key)).message, /this conversation's file belongs to .*theirs, not to .*mine/);
+        name(mine);
+        await c.req("session.retry", { session: key });
+        await until(async () => (await entry(c, key)).state === "live", "its own file doesn't resume");
+        c.close();
+    },
+
+    async "files aren't listed or read from another project's checkout"(ctx) {
+        const { path, swap } = await contested(ctx);
+        const c = viewClient(socket(ctx));
+        const running = await live(c, path);
+        const target = { kind: "new_session", project: path, checkout: { kind: "new_worker" }, runtime: "host" };
+        const waiting = (await c.req("session.create", { target, text: "x", title: "Work" })).session.key;
+        await until(async () => (await entry(c, waiting)).state === "failed", "it didn't fail");
+        await c.req("files.list", { session: running });
+        swap();
+        await refused(c, "files.list", { session: waiting });
+        await refused(c, "files.list", { session: running });
+        await refused(c, "session.file", { session: running, path: ".gitignore" });
+        await refused(c, "session.changes", { session: running });
+        c.close();
+    },
+
+    // The user moves a folder of projects, to another disk say, and leaves a link so that everything finds them.
+    async "a moved project's sessions resume through the link left in its place"(ctx) {
+        const c = viewClient(socket(ctx));
+        const team = join(ctx.dir, "team");
+        const path = join(team, "app");
+        mkdirSync(team);
+        execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), path]);
+        await trust(ctx, path);
+        await create(ctx, "w", undefined, path);
+        const keys = [await stopped(c, path), await stopped(c, path, { worker: "w" })];
+        // The same project cloned once more isn't it.
+        const clones = join(ctx.dir, "clones");
+        mkdirSync(clones);
+        execFileSync("git", ["clone", "-q", join(ctx.dir, "origin.git"), join(clones, "app")]);
+        renameSync(team, join(ctx.dir, "disk"));
+        symlinkSync(clones, team);
+        await refused(c, "session.resume", { session: keys[0] });
+        rmSync(team);
+        symlinkSync(join(ctx.dir, "disk"), team);
+        const moved = join(ctx.dir, "disk/app");
+        // Trust is a path's until #1106: the new place is asked about, as before.
+        await c.req("session.resume", { session: keys[0] });
+        await until(async () => (await entry(c, keys[0])).state === "failed", "it isn't asked about");
+        assert.equal((await entry(c, keys[0])).error.needed.source, moved);
+        await trust(ctx, moved);
+        await c.req("session.retry", { session: keys[0] });
+        await c.req("session.resume", { session: keys[1] });
+        for (const key of keys) await until(async () => (await entry(c, key)).state === "live", "it doesn't resume");
         c.close();
     },
 
@@ -195,6 +302,32 @@ await runCases({
         c.close();
     },
 
+    async "search doesn't offer to resume what's outside the project folders"(ctx) {
+        const outside = realpathSync(mkdtempSync(join(tmpdir(), "piton-outside-")));
+        try {
+            const path = join(outside, "app");
+            repository(path);
+            const c = viewClient(socket(ctx));
+            await startSession(piton, ctx, path);
+            const folder = join(ctx.dir, "agent/sessions", `--${path.slice(1).replaceAll("/", "-")}--`);
+            const [file, at] = [join(folder, "unrecorded.jsonl"), "2026-01-01T00:00:00.000Z"];
+            const lines = [
+                { type: "session", version: 3, id: "unrecorded", timestamp: at, cwd: path },
+                { type: "message", id: "1", parentId: null, timestamp: at, message: { role: "user", timestamp: 1767225600000, content: "The zeppelin decision" } },
+            ];
+            mkdirSync(folder, { recursive: true });
+            writeFileSync(file, lines.map((line) => JSON.stringify(line) + "\n").join(""));
+            const found = async () => (await c.req("sessions.search", { query: "zeppelin" })).results;
+            await until(async () => (await found()).length === 1, "it isn't found");
+            const [result] = await found();
+            assert.deepEqual(result.place, { kind: "file", file, resumable: false });
+            assert.equal((await c.reqRaw("session.resume", { project: result.project.id, file })).ok, false);
+            c.close();
+        } finally {
+            rmSync(outside, { recursive: true, force: true });
+        }
+    },
+
     async "ordinary paths aren't refused: an alias, a subfolder, the shared folder, a worker made again"(ctx) {
         await trust(ctx);
         const c = viewClient(socket(ctx));
@@ -215,6 +348,8 @@ await runCases({
         assert.equal(first.source, ctx.source);
         const listed = await cli(ctx, ["worker", "ls", "--json"], inside);
         assert.equal(listed.code, 0, listed.err);
+        // Asked from a worker, it's the worker's source that is cloned.
+        assert.equal((await create(ctx, "second", undefined, first.path)).source, ctx.source);
         // A worker shares `.piton/.local` with its source by a link.
         mkdirSync(join(ctx.source, ".piton/.local"), { recursive: true });
         const before = await stopped(c, ctx.source, { worker: "fix" });

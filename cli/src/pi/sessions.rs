@@ -101,7 +101,7 @@ pub fn checkout_files(
 }
 
 /// The working folder in `file`'s header; `None` when it isn't a session file.
-fn working_folder(file: &Path) -> Option<PathBuf> {
+pub fn working_folder(file: &Path) -> Option<PathBuf> {
     let line = BufReader::new(std::fs::File::open(file).ok()?).lines().next()?.ok()?;
     let header: Value = serde_json::from_str(&line).ok()?;
     if header.get("type")?.as_str()? != "session" {

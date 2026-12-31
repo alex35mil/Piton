@@ -23,17 +23,13 @@ pub(super) struct Lookup {
 }
 
 impl Daemon {
-    pub(super) async fn lookup(
-        &self,
-        workspace: &CheckoutPlace,
-        runtime: SessionRuntime,
-    ) -> Result<Lookup, LaunchError> {
+    pub(super) async fn lookup(&self, place: &CheckoutPlace, runtime: SessionRuntime) -> Result<Lookup, LaunchError> {
         let config = self.config();
         match runtime {
-            SessionRuntime::Sandbox => launch::check_workspace_links(workspace.checkout())?,
+            SessionRuntime::Sandbox => launch::check_workspace_links(place.checkout())?,
             SessionRuntime::Host => {}
         }
-        let workspace = workspace.workspace();
+        let workspace = place.workspace();
         let trust = self.trust_state(&workspace)?;
         let launch_config = launch::resolve_config(&config, &workspace, &trust.filter())?;
         let prepared = launch::prepare(
@@ -46,7 +42,7 @@ impl Daemon {
         )
         .await?;
         Ok(Lookup {
-            run: oneoff::Launch::new(&config, &prepared, &launch_config.levels),
+            run: oneoff::Launch::new(place, &config, &prepared, &launch_config.levels),
             config,
             workspace,
             launch_config,

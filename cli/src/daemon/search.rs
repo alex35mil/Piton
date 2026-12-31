@@ -20,7 +20,7 @@ use std::{
 
 use serde::Serialize;
 
-use super::{Daemon, chats::chat_name, places::kept_checkout};
+use super::{Daemon, chats::chat_name};
 use crate::{
     chat::{Chat, ChatId, Place as ChatPlace},
     messages::Recipient,
@@ -283,7 +283,7 @@ impl Daemon {
             session,
             place: ResultPlace::File {
                 file: file.to_path_buf(),
-                resumable: kept_checkout(&unrecorded.project, &unrecorded.cwd).is_ok(),
+                resumable: self.resumable(&unrecorded.project, &unrecorded.cwd),
             },
             title: None,
             project: self.project_ref(&unrecorded.project),

@@ -47,6 +47,7 @@ CREATE TABLE project_folders (
     path TEXT,                                               -- NULL until it's created
     base TEXT,                                               -- a clone's base branch; NULL: Piton has no record of making it
     item TEXT,                                               -- what a clone is for: a tracker item's stable ID, until items are rows
+    mark TEXT,                                               -- a source's newest `HEAD` log entry at its last launch, hashed: tells it from other repositories once it's moved
     state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
     created_at INTEGER NOT NULL,
     deleted_at INTEGER,

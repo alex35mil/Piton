@@ -3933,17 +3933,22 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 - **A path from outside** (what the user opens, the CLI's folder) is looked up now and made canonical once, so `/var` and
   `/private/var` are one place.
 - **A path Piton kept** (a session's, a draft's, a chat's, a number's) has to be exactly what it was: the project's own
-  source, or its worker by that name. A link anywhere in it, another checkout, or a folder that can't be looked at is
-  refused, and nothing is changed or deleted for it. So is a project whose parent folder was replaced by a link, also one the
-  user made themselves: opening it at its new place makes it a new project.
+  source, or its worker by that name while the source is still there too. A link anywhere in it, another checkout, or a
+  folder or Git configuration that can't be read is refused, and nothing is changed or deleted for it.
+- **A project the user moved, leaving a link** in its place or above it, keeps its sessions and chats: they're followed when
+  it's the same repository. Each launch keeps the newest entry of the source's `HEAD` log, hashed (`project_folders.mark`),
+  and only a repository whose log has that entry is the same one, so not another clone of it. Trust is still a path's, so
+  the new place is asked about. Without a mark (never launched there, or no commit yet), or with the log expired, it's
+  refused. The apps' own requests aren't followed: opening the project at its new place makes it a new one.
 - **The apps** send back paths Piton gave them: one a project has is a kept path, any other comes from outside.
 - **Every launch** goes by the session's own record: resuming, retrying, starting again with the daemon, a chat's
   session, an agent's start, and one-off runs (titles, models, commands). Trust, settings, and sandbox come from the one
-  look, which is repeated right before pi starts. Without that a session would run with the trust and settings of whatever
+  look, which is repeated right before pi, or a one-off run's program, starts. A session's pi file has to name the same
+  folder, since pi works in the one its file names. Without that a session would run with the trust and settings of whatever
   project is in its folder. Between that last look and the process's start a swap is still possible.
 - A draft the app couldn't save in time is still kept for its own project, since the app keeps no text the host refused.
   It can be read, not sent.
-- Search offers to resume a pi file by the same check as the resume.
+- Search offers to resume a pi file by the same checks as the resume, the project folders included.
 - A clone Piton has no record of making gets a row without a base when a session or a list has to name it. It stays
   unrecorded: no item, and no parent's work claims it.
 - No number decides what a sandbox opens, what's trusted, or which files are deleted: that goes by the folder's path and Git

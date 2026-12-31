@@ -16,6 +16,7 @@ use crate::{
     project::{
         WorkerInfo,
         identity::{FolderId, ProjectId, ProjectRef},
+        place::Mark,
     },
     relations::{TrackerItemId, WorkerRow},
     session::{Placement, Record, WorkerPlacement},
@@ -118,6 +119,31 @@ impl State {
             project_ref,
         );
         self.sql(found.optional())
+    }
+
+    /// Keeps what tells the source at `path` from other repositories (`CheckoutPlace::mark`), as it is now.
+    pub fn mark_source(&self, path: &Path, mark: &Mark) -> Result<(), StateError> {
+        let Some((folder, _)) = self.source_at(path)? else {
+            return Ok(());
+        };
+        let kept = self.conn().execute(
+            "UPDATE project_folders SET mark = ?2 WHERE id = ?1 AND mark IS NOT ?2",
+            params![folder.0 as i64, mark.0],
+        );
+        self.sql(kept).map(drop)
+    }
+
+    /// What told the source that is or was at `path` from other repositories when it was last used.
+    pub fn source_mark(&self, path: &Path) -> Result<Option<Mark>, StateError> {
+        let Some((folder, _)) = self.source_at(path)? else {
+            return Ok(None);
+        };
+        let mark = self.conn().query_row(
+            "SELECT mark FROM project_folders WHERE id = ?1",
+            params![folder.0 as i64],
+            |row| row.get::<_, Option<String>>(0),
+        );
+        self.sql(mark).map(|mark| mark.map(Mark))
     }
 
     /// Whether a project's source is or was at `path`: Piton made that path canonical and kept it.

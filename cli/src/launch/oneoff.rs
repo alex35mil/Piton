@@ -20,10 +20,13 @@ use crate::{
     config::DaemonConfig,
     launch::sandbox::network::{self as gate, Verdict},
     processes::{Leader, StopOnDrop},
+    project::place::CheckoutPlace,
 };
 
 /// A prepared launch, ready for one-off runs in its workspace.
 pub struct Launch {
+    /// What it was prepared for, looked at again right before each program starts.
+    place: CheckoutPlace,
     runtime: SessionRuntime,
     env: Env,
     proxy: Option<fnox::Proxy>,
@@ -58,12 +61,19 @@ impl From<fnox::FnoxError> for RunError {
 }
 
 impl Launch {
-    /// The launch `prepared` for `workspace`: its catalog of pi's own hosts read with pi's environment, as a session's
+    /// The launch `prepared` for `place`: its catalog of pi's own hosts read with pi's environment, as a session's
     /// is.
-    pub fn new(config: &DaemonConfig, prepared: &Prepared, levels: &[std::path::PathBuf]) -> Self {
+    pub fn new(
+        place: &CheckoutPlace,
+        config: &DaemonConfig,
+        prepared: &Prepared,
+        levels: &[std::path::PathBuf],
+    ) -> Self {
         let state_dir = config.state_dir();
+        let place = place.clone();
         match prepared {
             Prepared::Host { env, proxy, .. } => Self {
+                place,
                 runtime: SessionRuntime::Host,
                 env: env.clone(),
                 proxy: proxy.clone(),
@@ -94,6 +104,7 @@ impl Launch {
                     sandbox::Network::Open { .. } | sandbox::Network::Direct { .. } => None,
                 };
                 Self {
+                    place,
                     runtime: SessionRuntime::Sandbox,
                     env: env.clone(),
                     proxy: proxy.clone(),
@@ -185,6 +196,8 @@ impl Launch {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        // Another run, a provider's lookup, or fnox may have taken a while since it was prepared.
+        self.place.confirm().map_err(LaunchError::from)?;
         let mut child = crate::processes::own_session(&mut command)
             .spawn()
             .map_err(|source| LaunchError::Spawn {
@@ -315,5 +328,37 @@ fn decide(policy: &sandbox::Policy, trusted: &[crate::pi::catalog::TrustedHost],
             )),
         },
         (None, false) => refused("no entry in [sandbox.network.connections] allows it, and nobody is asked".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What it was prepared for is looked at again before each program: another checkout there by then gets nothing.
+    #[tokio::test]
+    async fn a_run_never_starts_in_what_took_its_folder() {
+        let disk = crate::project::place::tests::Disk::new();
+        let app = disk.repository("app");
+        let place = CheckoutPlace::at(&app).unwrap();
+        let env: Env = [("PATH".to_string(), "/usr/bin:/bin".to_string())].into();
+        let prepared = Prepared::Host {
+            env,
+            origins: Default::default(),
+            proxy: None,
+        };
+        let launch = Launch::new(&place, &DaemonConfig::for_tests(), &prepared, &[]);
+        let tokens = Arc::new(Tokens::default());
+        let run = async || {
+            let argv = vec!["/usr/bin/touch".to_string(), "ran".to_string()];
+            launch.run(&tokens, argv, &app, "", Duration::from_secs(20)).await
+        };
+        run().await.unwrap();
+        assert!(app.join("ran").exists(), "a real program, in its folder");
+        std::fs::rename(&app, disk.root.join("away")).unwrap();
+        let other = disk.repository("other");
+        std::os::unix::fs::symlink(&other, &app).unwrap();
+        assert!(matches!(run().await, Err(RunError::Launch(LaunchError::Place(_)))));
+        assert!(!other.join("ran").exists());
     }
 }

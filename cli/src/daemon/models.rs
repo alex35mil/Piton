@@ -2,7 +2,7 @@
 //! the workspace's launch, as its sessions would run (`pi::models`), under the trust the user decided. A live session's
 //! list is its pi's (`session.models` on the session).
 
-use super::{Daemon, places::record_place};
+use super::Daemon;
 use crate::{
     launch::{self, SessionRuntime, oneoff},
     pi::models::{self, ListError, ModelList},
@@ -16,7 +16,7 @@ impl super::SessionLaunch {
         tokens: &std::sync::Arc<crate::agent::Tokens>,
         pattern: &str,
     ) -> Result<models::ModelRef, launch::LaunchError> {
-        let run = oneoff::Launch::new(&self.config, &self.prepared, &self.launch_config.levels);
+        let run = oneoff::Launch::new(&self.place, &self.config, &self.prepared, &self.launch_config.levels);
         let args = launch::command_line(
             &self.config,
             &launch::SessionArg::New(Default::default()),
@@ -68,7 +68,7 @@ impl Daemon {
                 list
             }
             None => {
-                let place = record_place(&record).map_err(super::RouteError::from)?;
+                let place = self.record_place(&record).map_err(super::RouteError::from)?;
                 self.list_models(&place, record.runtime).await?
             }
         };

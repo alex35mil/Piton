@@ -360,6 +360,7 @@ impl From<project::place::PlaceRefusal> for WorkerRefusal {
             | PlaceRefusal::Inside { .. }
             | PlaceRefusal::Another { .. }
             | PlaceRefusal::NotItsWorker { .. }
+            | PlaceRefusal::SourceGone { .. }
             | PlaceRefusal::NoWorkers { .. }
             | PlaceRefusal::Misplaced { .. } => Self::Failed {
                 message: refusal.to_string(),
@@ -425,15 +426,15 @@ fn failed(message: impl Into<String>) -> WorkerRefusal {
     }
 }
 
-/// The source checkout for `from`: itself, or the source of the worker it is.
-pub fn source_of(from: &Path) -> Result<PathBuf> {
-    let path = std::fs::canonicalize(from).map_err(|_| WorkerRefusal::NotARepository { path: from.into() })?;
-    let root = git_ok(&path, &["rev-parse", "--show-toplevel"])
-        .map_err(|_| WorkerRefusal::NotARepository { path: path.clone() })?;
-    let root = PathBuf::from(root);
-    match project::resolve(&root)?.relation {
-        Relation::Source => Ok(root),
-        Relation::Worker { source, .. } => Ok(source),
+/// `source` when it's still the source checkout the caller found, and a repository Git works with: never another one looked
+/// up from it.
+fn checked_source(source: &Path) -> Result<PathBuf> {
+    let not_one = || WorkerRefusal::NotARepository { path: source.into() };
+    let place = project::place::CheckoutPlace::kept_source(source)?;
+    let root = git_ok(place.checkout(), &["rev-parse", "--show-toplevel"]).map_err(|_| not_one())?;
+    match Path::new(&root) == place.checkout() {
+        true => Ok(place.checkout().to_path_buf()),
+        false => Err(not_one()),
     }
 }
 
@@ -449,7 +450,7 @@ pub fn clone(
     paths: &crate::config::Paths,
     filter: &crate::config::GrantFilter,
 ) -> Result<Cloned> {
-    let source = source_of(&request.source)?;
+    let source = checked_source(&request.source)?;
     let slug = project::name::slug(&request.name).ok_or_else(|| WorkerRefusal::InvalidName {
         name: request.name.clone(),
     })?;
@@ -782,9 +783,10 @@ fn link_shared(source: &Path, worker: &Path) -> Result<()> {
     std::os::unix::fs::symlink(&shared, &target).map_err(|e| failed(format!("can't link {SHARED_PATH}: {e}")))
 }
 
-/// The workers of `from`'s source: the folders in its `<repo>.workers` that resolve to it. No such folder, no workers.
-pub fn list(from: &Path, recorded: Recorded<'_>) -> Result<Vec<WorkerInfo>> {
-    let source = source_of(from)?;
+/// The workers of the source checkout `source`: the folders in its `<repo>.workers` that resolve to it. No such folder, no
+/// workers.
+pub fn list(source: &Path, recorded: Recorded<'_>) -> Result<Vec<WorkerInfo>> {
+    let source = checked_source(source)?;
     workers_of(&source, &recorded(&source))
 }
 
@@ -849,6 +851,7 @@ pub fn containing(path: &Path, recorded: Recorded<'_>) -> Result<WorkerInfo> {
             Relation::Source => Err(WorkerRefusal::NotAWorker { path: canonical }),
         },
         Err(ProjectError::BadWorker { path, .. }) => Err(WorkerRefusal::NotAWorker { path }),
+        Err(e @ ProjectError::Unknown { .. }) => Err(e.into()),
     }
 }
 
@@ -1077,10 +1080,18 @@ mod tests {
                 name: "fix-x".into(),
             }
         );
-        // Creating from a worker clones its source.
+        // A worker is no source: whoever asks from one names its source (`CheckoutPlace::source`).
+        let from = |source: &Path| CreateRequest {
+            source: source.to_path_buf(),
+            name: "two".into(),
+            label: Some("Second".into()),
+            item_id: None,
+            update: ProtectedFilesAnswer::Ask,
+        };
+        assert!(create_with_host(&from(&worker), None, &paths(source.parent().unwrap())).is_err());
         let second = create_with_host(
             &CreateRequest {
-                source: worker.clone(),
+                source: source.clone(),
                 name: "two".into(),
                 label: Some("Second".into()),
                 item_id: None,

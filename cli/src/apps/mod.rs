@@ -935,16 +935,16 @@ fn handle(
             .map_err(|e| e.to_string())
             .into(),
         ViewRequest::AgentFind { agent } => Ok(json!({"found": daemon.find_agent(agent)})).into(),
-        ViewRequest::SessionFile { session, path, preview } => in_checkout(find(session), move |workspace| {
+        ViewRequest::SessionFile { session, path, preview } => in_checkout(daemon, find(session), move |workspace| {
             files::read(workspace, &path, extent(preview))
         }),
-        ViewRequest::SessionChanges { session } => in_checkout(find(session), changes::list),
+        ViewRequest::SessionChanges { session } => in_checkout(daemon, find(session), changes::list),
         ViewRequest::SessionChangeDiff {
             session,
             path,
             scope,
             preview,
-        } => in_checkout(find(session), move |workspace| {
+        } => in_checkout(daemon, find(session), move |workspace| {
             changes::diff(workspace, &path, scope, extent(preview))
         }),
         ViewRequest::CodeHighlight { language, code } => Handled::Later(
@@ -1213,14 +1213,26 @@ fn queue_change(
 
 /// Reads the session's checkout, off its task and the connection's loop: Git runs, files are highlighted.
 fn in_checkout<T: serde::Serialize + 'static>(
+    daemon: &Arc<Daemon>,
     handle: Result<SessionHandle, String>,
     read: impl FnOnce(&std::path::Path) -> Result<T, files::CheckoutError> + Send + 'static,
 ) -> Handled {
-    let workspace = match handle {
-        Ok(handle) => crate::session::lock(&handle.shared).workspace.clone(),
+    let key = match handle {
+        Ok(handle) => handle.key,
         Err(e) => return Handled::Now(Err(e)),
     };
-    Handled::Later(read_checkout(move || read(&workspace)).boxed())
+    let daemon = daemon.clone();
+    Handled::Later(
+        async move {
+            let place = tokio::task::spawn_blocking(move || daemon.session_place(key))
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("session ended")?
+                .map_err(|refusal| refusal.to_string())?;
+            read_checkout(move || read(place.checkout())).await
+        }
+        .boxed(),
+    )
 }
 
 async fn read_checkout<T: serde::Serialize>(

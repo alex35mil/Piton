@@ -35,6 +35,9 @@ pub enum PlaceRefusal {
     /// A kept worker whose place has something else, or a link.
     #[error("{} isn't a worker of {} any more", path.display(), source_checkout.display())]
     NotItsWorker { path: PathBuf, source_checkout: PathBuf },
+    /// A kept worker whose project's source isn't there: nobody can say whose trust and settings it runs with.
+    #[error("the project of this worker isn't at {} any more", source_checkout.display())]
+    SourceGone { source_checkout: PathBuf },
     #[error("{} has no workers", source_checkout.display())]
     NoWorkers { source_checkout: PathBuf },
     #[error("{message}")]
@@ -45,6 +48,28 @@ impl From<ProjectError> for PlaceRefusal {
     fn from(e: ProjectError) -> Self {
         PlaceRefusal::Misplaced { message: e.to_string() }
     }
+}
+
+/// One entry of a repository's `HEAD` log, hashed: who, when, and from which commit to which. It goes with the repository
+/// wherever it's moved, and no other repository has it but a copy of this one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark(pub String);
+
+impl Mark {
+    fn of(entry: &str) -> Self {
+        use sha2::{Digest, Sha256};
+        Mark(
+            Sha256::digest(entry.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        )
+    }
+}
+
+fn head_log(source: &Path) -> Option<String> {
+    let log = std::fs::read(source.join(".git/logs/HEAD")).ok()?;
+    Some(String::from_utf8_lossy(&log).into_owned())
 }
 
 type Result<T> = std::result::Result<T, PlaceRefusal>;
@@ -99,7 +124,8 @@ impl CheckoutPlace {
         }
     }
 
-    /// The worker Piton kept as `source`'s `name`, if that's still what is there.
+    /// The worker Piton kept as `source`'s `name`, if that's still what is there, and `source` is still its source: the
+    /// worker's trust and settings are read there.
     pub fn kept_worker(source: &Path, name: &str) -> Result<CheckoutPlace> {
         let path = workers_dir(source)
             .ok_or_else(|| PlaceRefusal::NoWorkers {
@@ -111,16 +137,45 @@ impl CheckoutPlace {
             path: path.clone(),
             source_checkout: source.into(),
         };
-        let found = resolve(&real).map_err(|_| not_its())?;
-        match &found.relation {
+        let found = resolve(&real).map_err(|e| match e {
+            ProjectError::BadWorker { .. } => not_its(),
+            ProjectError::Unknown { .. } => e.into(),
+        })?;
+        let worker = match &found.relation {
             Relation::Worker { source: its, .. } if its == source && real == path && found.checkout == path => {
-                Ok(CheckoutPlace {
+                CheckoutPlace {
                     checkout: found.checkout,
                     relation: found.relation,
-                })
+                }
             }
-            Relation::Worker { .. } | Relation::Source => Err(not_its()),
+            Relation::Worker { .. } | Relation::Source => return Err(not_its()),
+        };
+        match CheckoutPlace::kept_source(source) {
+            Ok(_) => Ok(worker),
+            Err(PlaceRefusal::Gone { .. }) => Err(PlaceRefusal::SourceGone {
+                source_checkout: source.into(),
+            }),
+            Err(refusal) => Err(refusal),
         }
+    }
+
+    /// The source checkout Piton kept as `source`, moved elsewhere with a link left in its place or above it, when it's the
+    /// same repository: its `HEAD`'s log has the entry `mark` is of. Another clone of it hasn't, nor any other repository.
+    pub fn moved_source(source: &Path, mark: &Mark) -> Result<CheckoutPlace> {
+        let real = canonical(source)?;
+        let found = CheckoutPlace::kept_source(&real)?;
+        match real != source && head_log(&real).is_some_and(|log| log.lines().any(|entry| Mark::of(entry) == *mark)) {
+            true => Ok(found),
+            false => Err(PlaceRefusal::Another {
+                path: source.into(),
+                found: real,
+            }),
+        }
+    }
+
+    /// What tells this project's source from every other repository, as it is now. None without a log of its `HEAD`.
+    pub fn mark(&self) -> Option<Mark> {
+        head_log(self.source())?.lines().last().map(Mark::of)
     }
 
     /// Looks again: what was checked is still there. For the last moment before it's used.
@@ -129,6 +184,11 @@ impl CheckoutPlace {
             Relation::Source => CheckoutPlace::kept_source(&self.checkout).map(drop),
             Relation::Worker { source, name } => CheckoutPlace::kept_worker(source, name).map(drop),
         }
+    }
+
+    /// Whether `folder`, however it's written, is this checkout.
+    pub fn is_at(&self, folder: &Path) -> bool {
+        canonical(folder).is_ok_and(|folder| folder == self.checkout)
     }
 
     pub fn checkout(&self) -> &Path {
@@ -318,6 +378,92 @@ pub mod tests {
         Disk::git(&one, &["config", "agent.source", &other.to_string_lossy()]);
         assert_eq!(CheckoutPlace::kept_worker(&app, "one"), refused);
         assert!(CheckoutPlace::kept_worker(&app, "two").is_ok());
+    }
+
+    #[test]
+    fn a_worker_is_only_its_projects_while_the_project_is_there() {
+        let disk = Disk::new();
+        // A source that is itself where another project's worker can be.
+        let host = disk.repository("host");
+        let source = disk.repository("host.workers/app");
+        disk.worker(&source, "fix");
+        let kept = CheckoutPlace::kept_worker(&source, "fix").unwrap();
+        std::fs::rename(&source, disk.root.join("away")).unwrap();
+        let gone = Err(PlaceRefusal::SourceGone {
+            source_checkout: source.clone(),
+        });
+        assert_eq!(kept.confirm(), gone, "not `Gone`: its session isn't archived");
+        disk.worker(&host, "app");
+        assert_eq!(
+            kept.confirm(),
+            Err(PlaceRefusal::Another {
+                path: source.clone(),
+                found: host
+            })
+        );
+    }
+
+    #[test]
+    fn a_moved_source_is_followed_only_when_it_is_the_same_repository() {
+        let disk = Disk::new();
+        let commit = |path: &Path| {
+            Disk::git(
+                path,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "x",
+                ],
+            );
+        };
+        let app = disk.repository("team/app");
+        assert_eq!(CheckoutPlace::at(&app).unwrap().mark(), None, "no log yet");
+        commit(&app);
+        let mark = CheckoutPlace::at(&app).unwrap().mark().unwrap();
+        assert!(CheckoutPlace::moved_source(&app, &mark).is_err(), "it's at home");
+        // A clone of it: the same commits, another log.
+        std::fs::create_dir(disk.root.join("clones")).unwrap();
+        Disk::git(&disk.root, &["clone", "-q", "team/app", "clones/app"]);
+        std::fs::rename(disk.root.join("team"), disk.root.join("disk")).unwrap();
+        let link = |to: &str| {
+            let _ = std::fs::remove_file(disk.root.join("team"));
+            symlink(disk.root.join(to), disk.root.join("team")).unwrap();
+        };
+        link("clones");
+        assert!(CheckoutPlace::moved_source(&app, &mark).is_err());
+        link("disk");
+        // Work goes on in it before Piton looks again.
+        commit(&disk.root.join("disk/app"));
+        let moved = CheckoutPlace::moved_source(&app, &mark).unwrap();
+        assert_eq!(moved.checkout(), disk.root.join("disk/app"));
+        assert!(
+            CheckoutPlace::kept_source(&app).is_err(),
+            "only who asks for it follows"
+        );
+    }
+
+    #[test]
+    fn a_git_configuration_that_cannot_be_read_says_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let disk = Disk::new();
+        let app = disk.repository("app");
+        let config = app.join(".git/config");
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = CheckoutPlace::kept_source(&app);
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            matches!(unreadable, Err(PlaceRefusal::Misplaced { .. })),
+            "{unreadable:?}"
+        );
+        assert!(CheckoutPlace::kept_source(&app).is_ok());
+        std::fs::write(&config, "[[bad").unwrap();
+        assert!(CheckoutPlace::at(&app).is_err());
     }
 
     #[test]

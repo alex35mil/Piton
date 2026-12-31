@@ -499,7 +499,8 @@ impl Daemon {
         let paths = self.config().paths.clone();
         match scope.source() {
             None => crate::config::resolve_global_project(&paths),
-            Some(source) => CheckoutPlace::kept_source(source)
+            Some(source) => self
+                .project_source(source)
                 .map_err(|e| e.to_string())
                 .and_then(|place| {
                     let workspace = place.workspace();

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Daemon,
-    places::{kept_checkout, record_place},
+    places::{self, kept_checkout},
 };
 use crate::{
     launch::{
@@ -407,10 +407,7 @@ impl Daemon {
         for record in state.sessions()? {
             // Gone only when nothing is there: what can't be looked at now, or is another project's, keeps its sessions,
             // which don't launch meanwhile.
-            let there = match (record.workspace(), record_place(&record)) {
-                (None, _) | (Some(_), Err(PlaceRefusal::Gone { .. })) => false,
-                (Some(_), Ok(_) | Err(_)) => true,
-            };
+            let there = record.workspace().is_some() && !places::place_gone(&record);
             let worker = match (self.session_deletion(&record), there) {
                 // Its folder may be moved aside already: its session goes when the deletion is over.
                 (
@@ -1142,7 +1139,7 @@ impl Daemon {
             Some(model) => Some(
                 model
                     .resolve(async |pattern| {
-                        self.prepare_session(&record_place(record)?, record.runtime)
+                        self.prepare_session(&self.record_place(record)?, record.runtime)
                             .await?
                             .main_model(&self.agent_tokens, pattern)
                             .await
@@ -1167,7 +1164,8 @@ impl Daemon {
         match (&main.model, main.thinking) {
             (Some(_), Some(_)) => Ok(main),
             (Some(_) | None, Some(_) | None) => {
-                let place = record_place(record)
+                let place = self
+                    .record_place(record)
                     .map_err(|e| crate::pi::models::ListError::Failed { message: e.to_string() })?;
                 let list = self.list_models(&place, record.runtime).await?;
                 Ok(list.complete(main))
@@ -1279,7 +1277,7 @@ impl Daemon {
         self.enter_session_worker(key)?;
         let held = self.records.lock_of(key).lock_owned().await;
         let record = self.record(key)?;
-        match record_place(&record) {
+        match self.record_place(&record) {
             Ok(place) => self.under_roots(place, caller)?,
             // The launch finds a worker that's gone, and archives its session.
             Err(PlaceRefusal::Gone { .. }) if record.placement.worker_name().is_some() => {
@@ -2032,11 +2030,22 @@ impl Daemon {
             Some(DeletionState::Failed { .. }) | None => {}
         }
         // Whose checkout is there now decides whose trust and settings it would run with: only its own project's.
-        let place = match (record.workspace(), record_place(record)) {
+        let place = match (record.workspace(), self.record_place(record)) {
             (Some(_), Ok(place)) => place,
             (Some(_), Err(PlaceRefusal::Gone { .. })) | (None, _) => return Ok(Done::CheckoutGone),
             (Some(_), Err(refusal)) => return Err(LaunchError::from(refusal).into()),
         };
+        // pi works in the folder its file names, wherever it's started. One it hasn't written yet names none.
+        if let Some(folder) = run.file().and_then(|file| crate::pi::sessions::working_folder(file))
+            && !place.is_at(&folder)
+        {
+            return Err(StepError::launch(format!(
+                "this conversation's file belongs to {}, not to {}",
+                folder.display(),
+                place.checkout().display()
+            )));
+        }
+        self.mark_project(record, &place);
         let handle = self
             .integrations
             .fnox_daemon

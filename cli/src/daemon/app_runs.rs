@@ -10,10 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Daemon,
-    places::{kept_checkout, record_place},
-};
+use super::{Daemon, places::kept_checkout};
 use crate::{
     agent::{PiShell, Runtime, Why, host_env},
     app_runs::{self, AppRun, Driven, Job, Logs, Opens, Phase, Place, Refused, ShownAppRun, Spec},
@@ -152,7 +149,7 @@ impl Daemon {
         let handle = self.session(session).ok_or(AppRunRefusal::Ended)?;
         let shared = handle.snapshot();
         let record = self.records.get(session).ok_or(AppRunRefusal::Ended)?;
-        let place = record_place(&record).map_err(failed)?;
+        let place = self.record_place(&record).map_err(failed)?;
         Ok((place.workspace(), shared.runtime))
     }
 

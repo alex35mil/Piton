@@ -3,10 +3,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use super::{
-    Caller, Daemon, DraftTargetRequest, RouteError,
-    places::{checkout_place, record_place},
-};
+use super::{Caller, Daemon, DraftTargetRequest, RouteError, places::checkout_place};
 use crate::{
     apps::PromptPlace,
     chat::ChatId,
@@ -25,13 +22,11 @@ impl Daemon {
     }
 
     fn session_checkout(&self, key: SessionKey) -> Result<ListedCheckout, RouteError> {
-        if let Some(handle) = self.live_handle(key) {
-            return Ok(ListedCheckout::Existing(handle.snapshot().workspace));
-        }
         let record = self.records.get(key).ok_or(RouteError::Unknown { key })?;
+        let place = self.record_place(&record)?;
         Ok(match record.workspace() {
-            Some(_) => ListedCheckout::Existing(record_place(&record)?.checkout().to_path_buf()),
-            None => self.new_worker(record.project, record.item.as_ref()),
+            Some(_) => ListedCheckout::Existing(place.checkout().to_path_buf()),
+            None => self.new_worker(place.source().to_path_buf(), record.item.as_ref()),
         })
     }
 

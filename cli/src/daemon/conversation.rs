@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{OnceCell, oneshot};
 
-use super::{Daemon, places::record_place};
+use super::Daemon;
 use crate::{
     project::place::{CheckoutPlace, PlaceRefusal},
     search::{MessageRef, References, Said, Sought},
@@ -172,8 +172,8 @@ impl Daemon {
             }
             // An archived one's worker is gone: what its files became is in the source, if anywhere.
             let workspace = match record.workspace() {
-                Some(_) => record_place(&record),
-                None => CheckoutPlace::kept_source(&record.project),
+                Some(_) => self.record_place(&record),
+                None => self.project_source(&record.project),
             };
             return match record.owner {
                 session::Owner::Chat { .. } => Some(stopped(
@@ -188,7 +188,7 @@ impl Daemon {
             };
         }
         let (file, project) = self.unrecorded_file(key)?;
-        let source = CheckoutPlace::kept_source(&project);
+        let source = self.project_source(&project);
         Some(stopped(Some(file), session::Numbering::Session, source))
     }
 

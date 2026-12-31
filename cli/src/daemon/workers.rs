@@ -195,7 +195,7 @@ impl Daemon {
     /// Which of a source checkout's committed grants apply to work the daemon does there (worker Git, the update rule,
     /// `[workers.permissions]`), from the user's decision; none when it can't be read.
     pub(crate) fn source_filter(&self, source: &std::path::Path) -> crate::config::GrantFilter {
-        CheckoutPlace::kept_source(source)
+        self.project_source(source)
             .ok()
             .and_then(|place| self.trust_state(&place.workspace()).ok())
             .map_or(crate::config::GrantFilter::None, |state| state.filter())

@@ -12,7 +12,6 @@ use std::{
 
 use super::{Daemon, lock};
 use crate::{
-    project::place::CheckoutPlace,
     relations::{CHECKED_AFTER_MS, Publication, TrackerItem, TrackerItemStatus},
     session::now_ms,
     state::StatusPublication,
@@ -143,7 +142,7 @@ impl Daemon {
             let config = self.config();
             let reads = self.tracker_reads();
             let context = self.tracker_context(&config, &reads);
-            match CheckoutPlace::kept_source(source) {
+            match self.project_source(source) {
                 Ok(place) => crate::tracker::publish::publish(&context, &place, &item.id, lifecycle).await,
                 Err(refusal) => Err(crate::launch::LaunchError::from(refusal).into()),
             }
@@ -193,7 +192,7 @@ impl Daemon {
 
     /// Reads `item`'s Status on the tracker and keeps it, with what it means for the work.
     async fn read_status(self: &Arc<Self>, source: &Path, item: &TrackerItem) {
-        let Ok(place) = CheckoutPlace::kept_source(source) else {
+        let Ok(place) = self.project_source(source) else {
             return;
         };
         let read = self.read_live(&place, std::slice::from_ref(&item.id), &[], None).await;
