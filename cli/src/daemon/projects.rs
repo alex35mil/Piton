@@ -506,10 +506,15 @@ impl Daemon {
 }
 
 /// Checks that what's at `source`, where a project's source was, is no checkout of another project's now. A folder that's
-/// gone or can't be read passes: whoever uses it says so.
+/// gone or can't be read passes: whoever uses it says so. The path may be written through a link above the folder
+/// (`/var` on macOS), but a link in the folder's own place is another folder.
 pub(super) fn still_source(source: &Path) -> Result<(), RouteError> {
+    let place = match (source.parent().map(std::fs::canonicalize), source.file_name()) {
+        (Some(Ok(parent)), Some(name)) => parent.join(name),
+        (Some(Ok(_) | Err(_)) | None, _) => source.to_path_buf(),
+    };
     match crate::launch::resolve_workspace(source) {
-        Ok(workspace) if workspace.source() != source => Err(RouteError::Project {
+        Ok(workspace) if workspace.source() != place => Err(RouteError::Project {
             message: format!(
                 "{} is a checkout of {} now",
                 source.display(),
@@ -531,6 +536,32 @@ fn home_relative(path: &Path, home: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_is_the_folder_at_its_place_however_its_parent_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(dir.path()).unwrap().join("real");
+        let repository = |name: &str| {
+            let path = real.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            let made = std::process::Command::new("git")
+                .arg("init")
+                .arg("-q")
+                .arg(&path)
+                .status();
+            assert!(made.unwrap().success());
+            path
+        };
+        let (app, _) = (repository("app"), repository("other"));
+        assert!(still_source(&app).is_ok());
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(still_source(&link.join("app")).is_ok(), "the same folder");
+        std::fs::rename(&app, real.join("moved")).unwrap();
+        assert!(still_source(&app).is_ok(), "gone: whoever uses it says so");
+        std::os::unix::fs::symlink(real.join("other"), &app).unwrap();
+        assert!(still_source(&app).is_err(), "another one's in its place");
+    }
 
     #[test]
     fn favorites_are_written_from_home() {
