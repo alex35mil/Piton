@@ -686,8 +686,8 @@ A Piton session is piton's own: it exists before pi does and after pi stops (`se
   source checkout), the runtime and reviewer, the title, the tracker item it was created for, its placement, when it was created
   and last changed, its conversation's newest message's time (`message_at`, from its live pi's view, so it outlives
   a restart), and the model and thinking level it runs with (`model`, as its pi last reported them: see Models).
-  Saved in the state database (`sessions`). Keys are never reused: the daemon starts above the
-  largest saved one. A project has any number of sessions, in its source checkout and in each of its workers, at once.
+  Saved in the state database (`sessions`; how is under "State database"). Keys are never reused: the daemon starts above
+  the largest one a session ever had, a deleted one's too. A project has any number of sessions, in its source checkout and in each of its workers, at once.
   A session exists from its submit on: until then a prompt the user writes is a draft (below).
 - **The kind** (`SessionKind`, `Record::kind`, the list entry's `kind`) is derived, never stored: a chat's session is
   `chat`; a standalone one at the source is a `thread` ("Threads" below); one in a worker is a `session`. A source
@@ -3890,8 +3890,9 @@ file or placement rules involved.
 
 SQLite (`rusqlite`, bundled), WAL, owned by the daemon alone, in its `0700` state folder. Tables, each added by the
 work that needs it: `host` (`host_id`); `trust` (per canonical source checkout: `trusted` or `declined`, the grants it
-was given for, when; see "Repository trust"); `sessions` (Piton's sessions: key, project, checkout, runtime, title, tracker
-item, placement and state as a JSON sum type, the folder it runs in or ran in, times; see "Sessions"); `drafts` (every prompt box's unsent text, at
+was given for, when; see "Repository trust"); `sessions` (Piton's sessions: project, folder, chat, current conversation,
+runtime, title, tracker item, state, who started it, times) and `conversations` (the pi files they're on or left; see
+"Sessions and conversations" below); `drafts` (every prompt box's unsent text, at
 most 256 KiB, its images' listing as JSON (`images`; the files are in the state folder's `attachments/`),
 its target as a JSON sum type, at most one per session); `machines` and `scopes` (one of each: the host, and the default
 scope), `projects` (name, and when the user last started a session there, for the recent list), and `project_folders` (a
@@ -3925,6 +3926,26 @@ decode into Rust sum types at the boundary; a value this binary doesn't know is 
 - A row answers only for its own kind and project: a repository put where a worker's clone was is a project of its own. Only
   a checkout just found at a path takes the place of what the rows have there, never a path that's only kept, such as an
   old draft's.
+
+**Sessions and conversations** (`state/sessions.rs`, `state/conversations.rs`):
+
+- A session's placement is its folder's row, its `state` with that state's own facts (`state_detail`, JSON: the run, the step,
+  the error), and its current conversation. The project's path and the worker's name come from the folder. A combination no
+  placement has, such as a live session with no conversation, is an encoding error.
+- It always has a folder. While it waits for its new worker that's a `planned` one, which no list shows. Once the worker
+  exists the session takes the clone's own row, and the planned one goes, as it does with a session that's discarded.
+- Archived is `stopped` with `archived` in its facts, not read from the folder: a deletion marks the folder before it
+  archives the session.
+- The folder stays the one it ran in. When a worker was removed without Piton and made again, a session names the new clone from
+  its next launch there on.
+- A conversation is one pi file and one session's: the last one to take it up. A session keeps the ones it left, with when
+  (`ended_at`). To History, search, and deletion a left file is still one no session has: only `sessions.conversation` counts.
+- pi's folder can be a link, so one file can have two names. A left file taken up or deleted by its other name is still that
+  conversation. A file another session is on keeps the name that session has, and the other name gets a row of its own.
+- Two sessions can be on one file, when an extension switched one of them there inside pi. It's still one conversation, and both
+  sessions name it.
+- A chat's files are in `chat_links` too, which is what chats read.
+- Each save or deletion of a session's rows is one transaction. pi's file is removed before them.
 
 **Whose checkout is at a path** has one owner: `project/place.rs` (`CheckoutPlace`, a checkout that was looked at) and
 `daemon/places.rs`, which decides how a path is read. What launches, reads trust or settings, or records a folder takes a
@@ -4893,7 +4914,8 @@ with no helper and no policy, and only a saved `runtime = "host"` entry or the u
   - **The agent stops one sooner** with `stop_process {pid}` (`process_stop` on `agent.sock`), only its own session's
     commands'. `kill` can't: each call has its own sandbox, and a sandboxed process signals only its own.
   - **A process that wouldn't end** (another user's, as under `sudo`, or stuck in the kernel) is kept in the state
-    database by session, with its command. The session warns about it with the `kill` line, through rebuilds, a resume,
+    database (`surviving_processes`) by its machine, pid, and start time, with its session and command, also once the
+    session is deleted. The daemon ends and forgets only its own machine's. The session warns about it with the `kill` line, through rebuilds, a resume,
     and a daemon restart; the session is marked unread and the devices are told; the agent's result says so. The daemon
     tries again every second, and the warning goes when the process does.
   - **pi has a tree too**, so what it started itself ends with it: MCP servers, and in a host session the agent's

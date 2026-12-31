@@ -533,6 +533,14 @@ export default async function (pi: ExtensionAPI) {
         },
     });
 
+    // Switches pi to another file from inside, as an extension can: no client asked for it, so the daemon isn't told.
+    pi.registerCommand("faux-switch", {
+        description: "faux",
+        handler: async (args, ctx) => {
+            await ctx.switchSession(args.trim());
+        },
+    });
+
     // The daemon's command for an MCP server, where the pi package's extension isn't loaded to have the real one (it is
     // in a dev instance's sessions, and two commands of one name answer to neither): shows what it got in a dialog it
     // doesn't wait for; `reconnect` waits for its answer, as most commands do.

@@ -162,6 +162,22 @@ impl Daemon {
         }
     }
 
+    /// Keeps the clone a launch found `record`'s session in as its folder. One found through a link the user left when they
+    /// moved the project stays named by the place it was kept with.
+    pub(super) fn keep_folder(&self, record: &Record, place: &CheckoutPlace) {
+        match &record.placement {
+            Placement::Worker {
+                worker: WorkerPlacement::Active { .. },
+            } if place.source() == record.project && record.workspace().as_deref() == Some(place.checkout()) => {
+                let kept = lock(&self.state).session_in_clone(record.key, place.source(), place.checkout());
+                if let Err(e) = kept {
+                    crate::log!("session {}: can't keep the folder it runs in: {e}", record.key);
+                }
+            }
+            Placement::Worker { .. } | Placement::Source { .. } => {}
+        }
+    }
+
     /// Whether the apps can resume a pi file of the kept `source` that ran in `folder`: its project and its checkout pass
     /// what the resume checks.
     pub(super) fn resumable(&self, source: &Path, folder: &Path) -> bool {

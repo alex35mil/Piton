@@ -984,7 +984,11 @@ await runCases({
         c.close();
         const db = join(ctx.dir, "state/piton.db");
         await ctx.restart(() =>
-            execFileSync("sqlite3", [db, `DELETE FROM sessions WHERE key = (SELECT session FROM chats WHERE id = ${chat})`]),
+            execFileSync("sqlite3", [
+                db,
+                `DELETE FROM conversations WHERE session = (SELECT session FROM chats WHERE id = ${chat});
+                 DELETE FROM sessions WHERE id = (SELECT session FROM chats WHERE id = ${chat})`,
+            ]),
         );
         c = viewClient(join(ctx.dir, "state/piton.sock"));
         assert.equal(await inHistory(), false);

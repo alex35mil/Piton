@@ -47,7 +47,8 @@ every new file.
   every caller shares), `agent/workers.rs` (what a session's agent may ask). Their deletion: `project/leftovers.rs` (the
   work it would lose), `project/deletion.rs` (its states, and what's done to the clone), `daemon/worker_deletions.rs`, `state/worker_deletions.rs`. What a project and
   its folders are, by number: `project/identity.rs` (the numbers, and a project as the apps get it), `state/projects.rs` (the tables, and the only place
-  that turns a path into a number), `daemon/projects.rs`. Whose checkout is at a path: `project/place.rs` (`CheckoutPlace`, made only by looking) and
+  that turns a path into a number), `daemon/projects.rs`. What's kept of a session: `state/sessions.rs` (its row, and how a placement is stored),
+  `state/conversations.rs` (the pi files it's on or left, and whose each is). Whose checkout is at a path: `project/place.rs` (`CheckoutPlace`, made only by looking) and
   `daemon/places.rs` (how each caller's path is read), the only places in the daemon that resolve one: anything that launches,
   reads trust or settings, or records a folder takes a `CheckoutPlace`, and no caller compares or canonicalizes a path to
   find a project. The source's branch after shipping:
