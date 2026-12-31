@@ -2288,7 +2288,8 @@ its height from page to page (about its content's, by the sections it has; dragg
 with a push jumps as the pages slide; the model list is read before the sheet opens for the same reason. The model dialog stays the row's
 and the keyboard's. What a box doesn't have isn't
 there. A new session on the host shows on the button: Host first, its symbol, and the warning color. Every button there is
-at least 44 by 44 points, with a gap between neighbors, Steer and its caret included. While the sheet is open, the window's
+at least 44 by 44 points, with a gap between neighbors, Steer and its caret included, and the settings button's label has about
+the room at its sides that a symbol has in its square. While the sheet is open, the window's
 menus, tooltips, and dialogs are drawn in it (`windowMenus`); an expanded prompt it's opened from stays under it. A hardware
 keyboard's shortcuts for the settings open their menus at the button, without the sheet.
 
