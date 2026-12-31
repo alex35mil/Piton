@@ -13,6 +13,7 @@ pub mod git;
 pub mod identity;
 mod leftovers;
 pub mod name;
+pub mod place;
 mod pr_review;
 pub mod remote;
 pub mod shipped;
@@ -32,7 +33,7 @@ pub use self::{
     worker::{
         Base, CreateRequest, Mise, WorkerInfo, WorkerItem, WorkerPhase, WorkerRefusal, check_removable,
         clone as clone_worker, containing as worker_containing, default_branch, info as worker_info,
-        items as worker_items, list as list_workers, protected_files_rule, refuse_leftovers, source_of,
+        items as worker_items, list as list_workers, protected_files_rule, refuse_leftovers,
     },
 };
 

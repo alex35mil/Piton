@@ -10,7 +10,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::Daemon;
+use super::{
+    Daemon,
+    places::{kept_checkout, record_place},
+};
 use crate::{
     agent::{PiShell, Runtime, Why, host_env},
     app_runs::{self, AppRun, Driven, Job, Logs, Opens, Phase, Place, Refused, ShownAppRun, Spec},
@@ -148,8 +151,9 @@ impl Daemon {
     ) -> Result<(crate::project::Workspace, SessionRuntime), AppRunRefusal> {
         let handle = self.session(session).ok_or(AppRunRefusal::Ended)?;
         let shared = handle.snapshot();
-        let workspace = launch::resolve_workspace(&shared.workspace).map_err(failed)?;
-        Ok((workspace, shared.runtime))
+        let record = self.records.get(session).ok_or(AppRunRefusal::Ended)?;
+        let place = record_place(&record).map_err(failed)?;
+        Ok((place.workspace(), shared.runtime))
     }
 
     /// What `session`'s project describes.
@@ -470,7 +474,8 @@ impl Daemon {
             true => SessionRuntime::Host,
             false => SessionRuntime::Sandbox,
         };
-        let launch = self.prepare_session(&spec.checkout, runtime).await?;
+        let checkout = kept_checkout(&spec.source, &spec.checkout)?;
+        let launch = self.prepare_session(&checkout, runtime).await?;
         let (runtime, env) = match launch.prepared {
             launch::Prepared::Host { env, .. } => (Runtime::Host { by: Why::Approval }, env),
             launch::Prepared::Sandbox(sandboxed) => (Runtime::Session(sandboxed.commands.session), sandboxed.env),

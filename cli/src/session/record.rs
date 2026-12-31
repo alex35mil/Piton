@@ -89,11 +89,6 @@ impl Record {
         }
     }
 
-    /// Where what the session can use (its models, its commands) is looked up before it runs: the folder pi runs in, else the project a new worker is cloned from.
-    pub fn lookup_workspace(&self) -> PathBuf {
-        self.workspace().unwrap_or_else(|| self.project.clone())
-    }
-
     /// Whether a first run needs `step`: a title it doesn't have yet, a worker it's waiting for.
     pub fn needs(&self, step: Step) -> bool {
         match step {
@@ -449,11 +444,6 @@ mod tests {
         let source = record(Placement::Source { lifecycle: first() });
         assert_eq!(source.workspace(), Some("/p/app".into()));
         assert_eq!(record(pending()).workspace(), None);
-        assert_eq!(
-            record(pending()).lookup_workspace(),
-            PathBuf::from("/p/app"),
-            "no worker yet: the project's"
-        );
         let active = record(Placement::Worker {
             worker: WorkerPlacement::Active {
                 name: "fix".into(),
@@ -461,7 +451,6 @@ mod tests {
             },
         });
         assert_eq!(active.workspace(), Some("/p/app.workers/fix".into()));
-        assert_eq!(active.lookup_workspace(), PathBuf::from("/p/app.workers/fix"));
         let mut new = record(pending());
         assert!(new.needs(Step::Title) && new.needs(Step::Worker));
         new.title = Some("t".into());

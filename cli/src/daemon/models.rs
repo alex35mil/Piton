@@ -2,12 +2,11 @@
 //! the workspace's launch, as its sessions would run (`pi::models`), under the trust the user decided. A live session's
 //! list is its pi's (`session.models` on the session).
 
-use std::path::Path;
-
-use super::Daemon;
+use super::{Daemon, places::record_place};
 use crate::{
     launch::{self, SessionRuntime, oneoff},
     pi::models::{self, ListError, ModelList},
+    project::place::CheckoutPlace,
 };
 
 impl super::SessionLaunch {
@@ -68,7 +67,10 @@ impl Daemon {
                 list.chat_default = self.session_chat_default(&record).await;
                 list
             }
-            None => self.list_models(&record.lookup_workspace(), record.runtime).await?,
+            None => {
+                let place = record_place(&record).map_err(super::RouteError::from)?;
+                self.list_models(&place, record.runtime).await?
+            }
         };
         match self.session_defaults(&record.project) {
             Ok(defaults) => list.profiles = defaults.profiles,
@@ -104,15 +106,17 @@ impl Daemon {
         caller: super::Caller,
     ) -> Result<ModelList, ModelsError> {
         let (workspace, runtime) = self.lookup_workspace(target, caller)?;
-        let source = crate::launch::resolve_workspace(&workspace)
-            .map_err(|e| super::RouteError::Project { message: e.to_string() })?;
         let mut list = self.list_models(&workspace, runtime).await?;
-        list.profiles = self.session_defaults(source.source())?.profiles;
+        list.profiles = self.session_defaults(workspace.source())?.profiles;
         Ok(list)
     }
 
     /// The models a session in `workspace` in `runtime` can use, and what it starts with.
-    pub async fn list_models(&self, workspace: &Path, runtime: SessionRuntime) -> Result<ModelList, ListError> {
+    pub async fn list_models(
+        &self,
+        workspace: &CheckoutPlace,
+        runtime: SessionRuntime,
+    ) -> Result<ModelList, ListError> {
         let lookup = self
             .lookup(workspace, runtime)
             .await

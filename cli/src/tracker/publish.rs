@@ -24,7 +24,7 @@ pub enum Published {
 /// Sets `item`'s Status to `lifecycle`'s configured name on `workspace`'s tracker.
 pub async fn publish(
     context: &Context<'_>,
-    workspace: &std::path::Path,
+    workspace: &crate::project::place::CheckoutPlace,
     item: &TrackerItemId,
     lifecycle: Lifecycle,
 ) -> Result<Published, TrackerError> {

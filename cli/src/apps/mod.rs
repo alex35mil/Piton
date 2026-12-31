@@ -489,7 +489,10 @@ fn handle(
                         }
                         ResumeTarget::File { project, file } => {
                             let project = checked_project(&daemon, project)?;
-                            crate::log!("view client {watcher}: resume a session file of {}", project.display());
+                            crate::log!(
+                                "view client {watcher}: resume a session file of {}",
+                                project.source().display()
+                            );
                             daemon
                                 .resume_file(
                                     &project,
@@ -647,8 +650,11 @@ fn handle(
                         Ok(project) => project,
                         Err(e) => return Handled::Now(Err(e)),
                     };
-                    crate::log!("view client {watcher}: delete a session file of {}", project.display());
-                    route(async move { daemon.delete_file(&project, &file, crate::daemon::Caller::Apps).await })
+                    crate::log!(
+                        "view client {watcher}: delete a session file of {}",
+                        project.source().display()
+                    );
+                    route(async move { daemon.delete_file(&project, &file).await })
                 }
             }
         }
@@ -900,8 +906,12 @@ fn handle(
                 async move {
                     let (change, before, workspace) = conversation?.tool_change(call_id).await?;
                     tokio::task::spawn_blocking(move || {
-                        serde_json::to_value(crate::session::file_change::diff(&change, &before, &workspace))
-                            .map_err(|e| e.to_string())
+                        serde_json::to_value(crate::session::file_change::diff(
+                            &change,
+                            &before,
+                            workspace.as_deref(),
+                        ))
+                        .map_err(|e| e.to_string())
                     })
                     .await
                     .map_err(|e| e.to_string())?
@@ -1144,7 +1154,7 @@ fn handle(
 fn checked_worker(daemon: &Daemon, path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let roots = crate::apps::workspace_roots(&daemon.config().roots);
     // One that's gone is known by its source.
-    let there = crate::project::gone_worker_source(path).unwrap_or_else(|| path.to_path_buf());
+    let there = crate::daemon::deleted_workers_source(path).unwrap_or_else(|| path.to_path_buf());
     crate::apps::check_workspace(&roots, &there).map_err(|e| e.to_string())?;
     Ok(path.to_path_buf())
 }
@@ -1251,10 +1261,8 @@ fn ask(
 fn checked_project(
     daemon: &Daemon,
     project: crate::project::identity::ProjectId,
-) -> Result<std::path::PathBuf, String> {
-    let source = daemon.project_source(project).map_err(|e| e.to_string())?;
-    let roots = crate::apps::workspaces::roots(&daemon.config().roots);
-    crate::apps::workspaces::check_start(&roots, &source).map_err(|e| e.to_string())
+) -> Result<crate::project::place::CheckoutPlace, String> {
+    daemon.project_place(project).map_err(|e| e.to_string())
 }
 
 fn sessions_value(daemon: &Daemon) -> Value {

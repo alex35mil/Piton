@@ -32,8 +32,9 @@ use crate::{
         models::{ChatModels, ChatModelsView},
         rotation::{self, Decision, Moment},
     },
+    daemon::places::checkout_place,
     pi::models::{MainModel, ModelChoice},
-    project::identity::ProjectRef,
+    project::{identity::ProjectRef, place::CheckoutPlace},
     relations::ParentKind,
     session::{
         self, Lifecycle, NewCheckout, Owner, SessionCmd, SessionEntry, SessionKey, SessionStatus, ViewCommand,
@@ -239,8 +240,7 @@ impl Daemon {
 
     /// A project's source checkout, as a chat names it: the checkout the path is in, held to the roots for the apps.
     fn chat_source(&self, path: &Path, caller: Caller) -> Result<PathBuf> {
-        let (source, _) = self.project_of(path, caller)?;
-        Ok(source)
+        Ok(self.chosen_source(path, caller)?.source().to_path_buf())
     }
 
     pub(super) fn chat(&self, id: ChatId) -> Result<Chat> {
@@ -459,18 +459,12 @@ impl Daemon {
     pub(super) async fn chat_lookup_workspace(
         self: &Arc<Self>,
         scope: &ChatScope,
-    ) -> std::result::Result<(PathBuf, crate::launch::SessionRuntime), RouteError> {
+    ) -> std::result::Result<(CheckoutPlace, crate::launch::SessionRuntime), RouteError> {
         let (project, checkout, runtime, _) = self.chat_placement(scope).await.map_err(|e| RouteError::WrongState {
             state: "chat",
             message: e.to_string(),
         })?;
-        let workspace = match checkout {
-            NewCheckout::Worker { name } => crate::project::workers_dir(&project)
-                .map(|dir| dir.join(name))
-                .unwrap_or_else(|| project.clone()),
-            NewCheckout::Source | NewCheckout::NewWorker => project,
-        };
-        Ok((workspace, runtime))
+        Ok((checkout_place(&project, &checkout)?, runtime))
     }
 
     /// The models for the defaults and the profiles Settings edits, which belong to no project: what the Assistant can
@@ -505,9 +499,10 @@ impl Daemon {
         let paths = self.config().paths.clone();
         match scope.source() {
             None => crate::config::resolve_global_project(&paths),
-            Some(source) => crate::launch::resolve_workspace(source)
+            Some(source) => CheckoutPlace::kept_source(source)
                 .map_err(|e| e.to_string())
-                .and_then(|workspace| {
+                .and_then(|place| {
+                    let workspace = place.workspace();
                     let trust = self.trust_state(&workspace).map_err(|e| e.to_string())?;
                     crate::config::resolve(
                         &workspace,
@@ -739,7 +734,7 @@ impl Daemon {
                 lock(&self.state)
                     .use_assistant_folder(&canonical)
                     .map_err(|e| self.chat_failed(&e.to_string()))?;
-                Ok((folder, NewCheckout::Source, SessionRuntime::Sandbox, None))
+                Ok((canonical, NewCheckout::Source, SessionRuntime::Sandbox, None))
             }
             ChatScope::Project { project: source } => {
                 Ok((source.clone(), NewCheckout::Source, SessionRuntime::Sandbox, None))

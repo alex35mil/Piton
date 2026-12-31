@@ -334,8 +334,11 @@ fn tracker_server(tracker: &TrackerProvider) -> &str {
 
 /// The MCP servers the workspace's tracker and forge go through (their `mcp_server`), for the roles that are on: a
 /// write through one of them may change its item or pull requests. Empty when workflows are off or neither role is.
-pub fn role_servers(context: &Context<'_>, workspace: &std::path::Path) -> Result<Vec<String>, TrackerError> {
-    let workspace = crate::launch::resolve_workspace(workspace)?;
+pub fn role_servers(
+    context: &Context<'_>,
+    workspace: &crate::project::place::CheckoutPlace,
+) -> Result<Vec<String>, TrackerError> {
+    let workspace = workspace.workspace();
     let trust = (context.trust)(&workspace)?;
     let resolved = crate::config::resolve(
         &workspace,
@@ -373,11 +376,11 @@ async fn timed<T>(slot: &mut Option<std::time::Duration>, step: impl std::future
 
 async fn target(
     context: &Context<'_>,
-    workspace: &std::path::Path,
+    workspace: &crate::project::place::CheckoutPlace,
     timings: &mut Timings,
 ) -> Result<Target, TrackerError> {
     let (workspace, trust, resolved) = timed(&mut timings.config, async {
-        let workspace = crate::launch::resolve_workspace(workspace)?;
+        let workspace = workspace.workspace();
         let trust = (context.trust)(&workspace)?;
         let resolved = crate::config::resolve(
             &workspace,
@@ -538,7 +541,7 @@ async fn read_roles(
 /// step took (also when it failed).
 pub async fn list(
     context: &Context<'_>,
-    workspace: &std::path::Path,
+    workspace: &crate::project::place::CheckoutPlace,
     list: List,
 ) -> (Result<Listing, TrackerError>, Timings) {
     let mut timings = Timings::default();
@@ -575,7 +578,7 @@ pub async fn list(
 /// another repository or team than the project's tracker and forge is refused, saying so.
 pub async fn search(
     context: &Context<'_>,
-    workspace: &std::path::Path,
+    workspace: &crate::project::place::CheckoutPlace,
     query: &str,
 ) -> (Result<Listing, TrackerError>, Timings) {
     let mut timings = Timings::default();

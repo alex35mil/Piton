@@ -316,29 +316,29 @@ pub async fn serve(daemon: std::sync::Arc<Daemon>, session: SessionKey, request:
         return WorkerResponse::Ended;
     };
     let workspace = handle.snapshot().workspace;
-    let source = match tokio::task::spawn_blocking({
-        let workspace = workspace.clone();
-        move || crate::project::source_of(&workspace)
-    })
-    .await
-    {
-        Ok(Ok(source)) => source,
-        Ok(Err(refusal)) => return WorkerResponse::WorkerRefused { refusal },
-        Err(e) => return not_done(e.to_string()),
+    let place = match daemon.session_place(session) {
+        Some(Ok(place)) => place,
+        Some(Err(refusal)) => {
+            return WorkerResponse::WorkerRefused {
+                refusal: refusal.into(),
+            };
+        }
+        None => return WorkerResponse::Ended,
     };
+    let source = place.source().to_path_buf();
     match request {
-        WorkerRequest::List => match daemon.list_workers(source).await {
+        WorkerRequest::List => match daemon.list_workers(&place).await {
             Ok(workers) => WorkerResponse::Workers { workers },
             Err(refusal) => WorkerResponse::WorkerRefused { refusal },
         },
         // Deleted already: nothing to ask. What couldn't be removed of it is tried again.
-        WorkerRequest::Delete { path } if crate::project::gone_worker_source(&path).as_ref() == Some(&source) => {
+        WorkerRequest::Delete { path } if crate::daemon::deleted_workers_source(&path).as_ref() == Some(&source) => {
             detached(delete(daemon.clone(), session, source, path)).await
         }
         WorkerRequest::Delete { path } => {
             let worker = match tokio::task::spawn_blocking({
                 let daemon = daemon.clone();
-                move || daemon.worker_info(&path)
+                move || daemon.found_worker(&path)
             })
             .await
             {

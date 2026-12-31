@@ -2,13 +2,16 @@
 //! files, prompt templates, or themes; the prompt goes on stdin, so pi never expands `@file` in it. A failure or timeout
 //! is a typed error the caller shows; there's no fallback title.
 
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
 use super::{
     lookup,
     providers::{self, Found, Key, LookupError},
 };
-use crate::launch::{self, SessionRuntime, oneoff};
+use crate::{
+    launch::{self, SessionRuntime, oneoff},
+    project::place::CheckoutPlace,
+};
 
 /// What a title run needs from the daemon.
 pub struct Context<'a> {
@@ -26,7 +29,7 @@ pub struct Context<'a> {
 /// the workspace's repository: the run gets the grants and project trust a session there would.
 pub async fn for_workspace(
     context: &Context<'_>,
-    workspace: &Path,
+    workspace: &CheckoutPlace,
     runtime: SessionRuntime,
     trust: &Trust<'_>,
     prompt: &str,
@@ -45,7 +48,7 @@ pub type Trust<'a> =
 
 async fn within(
     context: &Context<'_>,
-    workspace: &Path,
+    workspace: &CheckoutPlace,
     runtime: SessionRuntime,
     trust: &Trust<'_>,
     prompt: &str,
@@ -53,10 +56,10 @@ async fn within(
 ) -> Result<Title, TitleError> {
     let config = context.config;
     match runtime {
-        SessionRuntime::Sandbox => launch::check_workspace_links(workspace)?,
+        SessionRuntime::Sandbox => launch::check_workspace_links(workspace.checkout())?,
         SessionRuntime::Host => {}
     }
-    let workspace = launch::resolve_workspace(workspace)?;
+    let workspace = workspace.workspace();
     let state = trust(&workspace)?;
     let filter = state.filter();
     let launch_config = launch::resolve_config(config, &workspace, &filter)?;
@@ -215,7 +218,7 @@ pub async fn generate(
     pi: &[String],
     found: &Found,
     project_trusted: bool,
-    workspace: &Path,
+    workspace: &std::path::Path,
     prompt: &str,
 ) -> Result<Title, TitleError> {
     let argv = command_line(pi, found, project_trusted);
@@ -369,7 +372,7 @@ mod tests {
             let started = std::time::Instant::now();
             let title = for_workspace(
                 &context,
-                &repo,
+                &CheckoutPlace::at(&repo).unwrap(),
                 runtime,
                 &trust,
                 "add a dark mode toggle to the settings screen",
@@ -387,7 +390,7 @@ mod tests {
             let started = std::time::Instant::now();
             for_workspace(
                 &context,
-                &repo,
+                &CheckoutPlace::at(&repo).unwrap(),
                 runtime,
                 &trust,
                 "fix the login redirect loop",

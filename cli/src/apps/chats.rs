@@ -21,7 +21,8 @@ fn reply<T: serde::Serialize, E: std::fmt::Display>(result: Result<T, E>) -> Res
 }
 
 pub(super) fn open(daemon: &Arc<Daemon>, scope: ChatScope<ProjectId>) -> Handled {
-    let scope = match scope.try_named(|project| daemon.project_source(project)) {
+    let scope = match scope.try_named(|project| daemon.project_place(project).map(|place| place.source().to_path_buf()))
+    {
         Ok(scope) => scope,
         Err(e) => return Handled::Now(Err(e.to_string())),
     };

@@ -54,6 +54,9 @@ pub enum LaunchError {
     Integration(#[from] crate::integrations::Unavailable),
     #[error(transparent)]
     Project(#[from] ProjectError),
+    /// What's in the session's folder isn't its project's checkout, or can't be told.
+    #[error(transparent)]
+    Place(#[from] crate::project::place::PlaceRefusal),
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]

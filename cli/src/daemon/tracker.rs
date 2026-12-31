@@ -4,7 +4,10 @@
 use std::path::Path;
 
 use super::Daemon;
-use crate::tracker::{self, List, Listing, Timings, TrackerError};
+use crate::{
+    project::place::CheckoutPlace,
+    tracker::{self, List, Listing, Timings, TrackerError},
+};
 
 /// What a tracker read needs from the daemon besides its configuration: the user's trust decisions and the recorded
 /// workers, as closures over the daemon. Built by [`Daemon::tracker_reads`], lent to a [`tracker::Context`].
@@ -47,7 +50,7 @@ impl Daemon {
     }
 
     /// One list of `workspace`'s tracker's open items that no worker is for yet.
-    pub async fn tracker_issues(&self, workspace: &Path, list: List) -> Result<Listing, TrackerError> {
+    pub async fn tracker_issues(&self, workspace: &CheckoutPlace, list: List) -> Result<Listing, TrackerError> {
         let config = self.config();
         let reads = self.tracker_reads();
         let started = std::time::Instant::now();
@@ -56,17 +59,17 @@ impl Daemon {
             List::Priority => "priority list",
             List::Recent => "recent list",
         };
-        log(what, workspace, started, &timings, &result);
+        log(what, workspace.checkout(), started, &timings, &result);
         result
     }
 
     /// The open items of `workspace`'s tracker that `query` finds.
-    pub async fn tracker_search(&self, workspace: &Path, query: &str) -> Result<Listing, TrackerError> {
+    pub async fn tracker_search(&self, workspace: &CheckoutPlace, query: &str) -> Result<Listing, TrackerError> {
         let config = self.config();
         let reads = self.tracker_reads();
         let started = std::time::Instant::now();
         let (result, timings) = tracker::search(&self.tracker_context(&config, &reads), workspace, query).await;
-        log("search", workspace, started, &timings, &result);
+        log("search", workspace.checkout(), started, &timings, &result);
         result
     }
 }

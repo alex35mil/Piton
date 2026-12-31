@@ -3,7 +3,10 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use super::{Caller, Daemon, DraftTargetRequest, RouteError};
+use super::{
+    Caller, Daemon, DraftTargetRequest, RouteError,
+    places::{checkout_place, record_place},
+};
 use crate::{
     apps::PromptPlace,
     chat::ChatId,
@@ -27,7 +30,7 @@ impl Daemon {
         }
         let record = self.records.get(key).ok_or(RouteError::Unknown { key })?;
         Ok(match record.workspace() {
-            Some(workspace) => ListedCheckout::Existing(workspace),
+            Some(_) => ListedCheckout::Existing(record_place(&record)?.checkout().to_path_buf()),
             None => self.new_worker(record.project, record.item.as_ref()),
         })
     }
@@ -65,16 +68,11 @@ impl Daemon {
         checkout: NewCheckout,
         item: Option<&TrackerItem>,
     ) -> Result<ListedCheckout, RouteError> {
+        let place = checkout_place(&project, &checkout)?;
         Ok(match checkout {
-            NewCheckout::Source => ListedCheckout::Existing(project),
-            NewCheckout::Worker { name } => match crate::project::workers_dir(&project) {
-                Some(dir) => ListedCheckout::Existing(dir.join(name)),
-                None => {
-                    return Err(RouteError::Project {
-                        message: format!("{} has no workers", project.display()),
-                    });
-                }
-            },
+            NewCheckout::Source | NewCheckout::Worker { .. } => {
+                ListedCheckout::Existing(place.checkout().to_path_buf())
+            }
             NewCheckout::NewWorker => self.new_worker(project, item),
         })
     }

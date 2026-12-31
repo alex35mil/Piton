@@ -8,6 +8,7 @@ use std::{path::Path, sync::Arc};
 use super::super::{Daemon, RouteError};
 use crate::{
     chat::{ChainLink, Chat, ChatScope, Place, models::ChatModels},
+    project::place::CheckoutPlace,
     relations::{ParentKind, ParentRecord, TrackerItem, TrackerItemId, WorkflowEntityKind, WorkflowEntityStart},
     session::{
         self, Lifecycle, Owner, Placement, Record, SessionKey, SessionStatus, StopReason, WorkerPlacement, lock,
@@ -158,7 +159,7 @@ impl Daemon {
             );
             return Ok(ItemStart::Session);
         };
-        match self.tracker_search(source, &query).await {
+        match self.tracker_search(&CheckoutPlace::kept_source(source)?, &query).await {
             Ok(Listing::Ready { items, .. }) => items
                 .iter()
                 .find(|found| found.id == item.id)

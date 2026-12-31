@@ -351,6 +351,23 @@ impl From<ProjectError> for WorkerRefusal {
     }
 }
 
+impl From<project::place::PlaceRefusal> for WorkerRefusal {
+    fn from(refusal: project::place::PlaceRefusal) -> Self {
+        use project::place::PlaceRefusal;
+        match refusal {
+            PlaceRefusal::Gone { path } => Self::NotARepository { path },
+            PlaceRefusal::Unreadable { .. }
+            | PlaceRefusal::Inside { .. }
+            | PlaceRefusal::Another { .. }
+            | PlaceRefusal::NotItsWorker { .. }
+            | PlaceRefusal::NoWorkers { .. }
+            | PlaceRefusal::Misplaced { .. } => Self::Failed {
+                message: refusal.to_string(),
+            },
+        }
+    }
+}
+
 impl From<UpdateError> for WorkerRefusal {
     fn from(e: UpdateError) -> Self {
         match e {

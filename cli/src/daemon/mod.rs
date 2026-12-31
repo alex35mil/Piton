@@ -30,6 +30,7 @@ mod merge_queue;
 mod messages;
 mod models;
 mod notifications;
+mod places;
 mod preview_comments;
 mod previews;
 mod processes;
@@ -97,6 +98,7 @@ pub use self::{
     merge_queue::MergeTurn,
     messages::Sent as MessageSent,
     notifications::{Attention, UserAt},
+    places::deleted_workers_source,
     projects::PROJECT_HISTORY_PAGE,
     protocol::{
         AttachControl, ControlRequest, ControlResponse, EndReason, FRAME_CONTROL, FRAME_RECORD, Hello,
@@ -111,12 +113,14 @@ pub use self::{
 use crate::{
     config::DaemonConfig,
     launch::{self, Env, LaunchError, SessionArg, SessionRuntime},
-    project::{Relation, Workspace},
+    project::{Relation, Workspace, place::CheckoutPlace},
     session::{self, Hooks, LaunchSpec, SessionHandle, SessionKey, StopReason, lock},
 };
 
 /// One snapshot for both provider discovery and the session it will start.
 struct SessionLaunch {
+    /// Where it runs, looked at again right before pi starts.
+    place: CheckoutPlace,
     config: Arc<DaemonConfig>,
     workspace: Workspace,
     prepared: launch::Prepared,
@@ -688,6 +692,7 @@ impl Daemon {
         reading: launch::fnox_daemon::Reading,
     ) -> Result<SessionHandle, LaunchError> {
         let SessionLaunch {
+            place,
             config,
             workspace,
             prepared,
@@ -1027,7 +1032,9 @@ impl Daemon {
         };
         let workspace_text = format!("{}{relation}", spec.workspace.path.display());
         let reported = spec.launch_token.is_some();
-        let handle = match session::spawn(config, spec, hooks) {
+        // Preparing it took a while: secrets, tools, a model's name.
+        let still = place.confirm().map_err(LaunchError::from);
+        let handle = match still.and_then(|()| session::spawn(config, spec, hooks)) {
             Ok(handle) => handle,
             Err(e) => {
                 self.agent_tokens.forget(key);
@@ -1058,19 +1065,19 @@ impl Daemon {
         self.next_key.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Launches the pi of session `key` in `workspace`, its pi session named `name` (the session's title). A repository
+    /// Launches the pi of session `key` in `place`, its pi session named `name` (the session's title). A repository
     /// whose trust the user hasn't decided refuses with [`LaunchError::TrustNeeded`], so the client asks. Behind fnox,
     /// its secrets are read as `reading` says, and pi starts only once they are ([`SessionHandle::pi_started`]).
     async fn launch_in(
         self: &Arc<Self>,
-        workspace: &Path,
+        place: &CheckoutPlace,
         runtime: SessionRuntime,
         run: &session::Run,
         key: SessionKey,
         name: Option<String>,
         reading: launch::fnox_daemon::Reading,
     ) -> Result<SessionHandle, LaunchError> {
-        let launch = self.prepare_session(workspace, runtime).await?;
+        let launch = self.prepare_session(place, runtime).await?;
         // Every launch names the model, so pi never picks one: on a resume, pi restores its file's model only when that
         // provider counts as logged in at that moment, and otherwise silently takes another (docs/pi-findings.md,
         // "Resuming a session's model"). A first run launches with its choice; a resume of a chat's session with the
@@ -1129,14 +1136,19 @@ impl Daemon {
         }
     }
 
-    async fn prepare_session(&self, workspace: &Path, runtime: SessionRuntime) -> Result<SessionLaunch, LaunchError> {
+    /// Everything a launch in `place` is decided by, its trust, settings, and sandbox, comes from that one look at it.
+    async fn prepare_session(
+        &self,
+        place: &CheckoutPlace,
+        runtime: SessionRuntime,
+    ) -> Result<SessionLaunch, LaunchError> {
         match runtime {
             SessionRuntime::Sandbox => {
-                launch::check_workspace_links(workspace).inspect_err(|e| crate::log!("launch refused: {e}"))?;
+                launch::check_workspace_links(place.checkout()).inspect_err(|e| crate::log!("launch refused: {e}"))?;
             }
             SessionRuntime::Host => {}
         }
-        let workspace = launch::resolve_workspace(workspace).inspect_err(|e| crate::log!("launch refused: {e}"))?;
+        let workspace = place.workspace();
         let config = self.config();
         let state = self
             .trust_state(&workspace)
@@ -1175,6 +1187,7 @@ impl Daemon {
         .await
         .inspect_err(|e| crate::log!("launch refused: {e}"))?;
         Ok(SessionLaunch {
+            place: place.clone(),
             config,
             workspace,
             prepared,
@@ -1198,16 +1211,16 @@ impl Daemon {
         decision: crate::state::Decision,
         shown: &crate::config::Grants,
     ) -> Result<crate::trust::TrustState, TrustError> {
-        let workspace = launch::resolve_workspace(workspace).map_err(|e| TrustError::Workspace(e.to_string()))?;
-        let inputs = crate::config::trust_inputs(&workspace, &self.config().paths)
+        let place = CheckoutPlace::containing(workspace).map_err(|e| TrustError::Workspace(e.to_string()))?;
+        let inputs = crate::config::trust_inputs(&place.workspace(), &self.config().paths)
             .map_err(|e| TrustError::Workspace(e.to_string()))?;
         crate::trust::record(&lock(&self.state), &inputs, decision, shown).map_err(TrustError::Decide)
     }
 
     /// Forgets the decision for the repository of `workspace`.
     pub fn reset_trust(&self, workspace: &Path) -> Result<crate::trust::TrustState, TrustError> {
-        let workspace = launch::resolve_workspace(workspace).map_err(|e| TrustError::Workspace(e.to_string()))?;
-        let inputs = crate::config::trust_inputs(&workspace, &self.config().paths)
+        let place = CheckoutPlace::containing(workspace).map_err(|e| TrustError::Workspace(e.to_string()))?;
+        let inputs = crate::config::trust_inputs(&place.workspace(), &self.config().paths)
             .map_err(|e| TrustError::Workspace(e.to_string()))?;
         let state = lock(&self.state);
         if state

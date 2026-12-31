@@ -6,11 +6,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Daemon, route::RouteError};
+use super::{Daemon, places::checkout_place, route::RouteError};
 use crate::{
     launch::SessionRuntime,
+    project::{Relation, place::CheckoutPlace},
     session::{
-        CheckoutOf, Draft, DraftKey, DraftTarget, NewCheckout, SessionKey,
+        Draft, DraftKey, DraftTarget, NewCheckout, SessionKey,
         attachments::{AttachError, ImageId, ImageType},
         lock,
         message_text::MessageText,
@@ -128,24 +129,14 @@ impl Daemon {
         &self,
         request: TargetRequest,
         caller: super::Caller,
-    ) -> Result<(std::path::PathBuf, SessionRuntime)> {
+    ) -> Result<(CheckoutPlace, SessionRuntime)> {
         match self.draft_target(request, caller)? {
             DraftTarget::NewSession {
                 project,
                 checkout,
                 runtime,
                 ..
-            } => {
-                let workspace = match checkout {
-                    NewCheckout::Source | NewCheckout::NewWorker => project,
-                    NewCheckout::Worker { name } => crate::project::workers_dir(&project)
-                        .map(|dir| dir.join(name))
-                        .ok_or_else(|| RouteError::Project {
-                            message: format!("{} has no workers", project.display()),
-                        })?,
-                };
-                Ok((workspace, runtime))
-            }
+            } => Ok((checkout_place(&project, &checkout)?, runtime)),
             DraftTarget::Session { .. } => Err(RouteError::WrongState {
                 state: "draft",
                 message: "a session's models and commands are its own: list them by session".into(),
@@ -177,14 +168,15 @@ impl Daemon {
                 choice,
                 gates,
             } => {
-                let (project, picked) = self.chosen_project(&project, caller)?;
+                let place = self.chosen_source(&project, caller)?;
+                let project = place.source().to_path_buf();
                 let (checkout, runtime, choice, gates) = match (checkout, runtime, choice, gates) {
                     (Some(checkout), Some(runtime), Some(choice), Some(gates)) => (checkout, runtime, choice, gates),
                     (checkout, runtime, choice, gates) => {
                         let defaults = self.session_defaults(&project)?;
-                        let checkout = checkout.unwrap_or(match picked {
-                            CheckoutOf::Worker { name } => NewCheckout::Worker { name },
-                            CheckoutOf::Source => defaults.checkout,
+                        let checkout = checkout.unwrap_or(match place.relation() {
+                            Relation::Worker { name, .. } => NewCheckout::Worker { name: name.clone() },
+                            Relation::Source => defaults.checkout,
                         });
                         (
                             checkout,
@@ -199,7 +191,12 @@ impl Daemon {
                     NewCheckout::Source => NewCheckout::Source,
                     NewCheckout::NewWorker => NewCheckout::NewWorker,
                     NewCheckout::Worker { name } => {
-                        let worker = self.existing_worker(&project, &name)?;
+                        let place = self.existing_worker(&project, &name)?;
+                        let worker = self
+                            .worker_info(place.checkout())
+                            .map_err(|refusal| RouteError::Project {
+                                message: refusal.to_string(),
+                            })?;
                         item = self.worker_item(&worker, item)?;
                         NewCheckout::Worker { name }
                     }
@@ -226,23 +223,8 @@ impl Daemon {
         }
     }
 
-    /// The project a new session is asked for. The CLI may name a worker for its project. The apps name the source an
-    /// opened project gave them, so another project's checkout there by now isn't what the user chose: refused.
-    pub(super) fn chosen_project(
-        &self,
-        project: &std::path::Path,
-        caller: super::Caller,
-    ) -> Result<(std::path::PathBuf, CheckoutOf)> {
-        let found = self.project_of(project, caller)?;
-        match caller {
-            super::Caller::Apps => super::projects::still_source(project)?,
-            super::Caller::Cli | super::Caller::Chat { .. } | super::Caller::Agent { .. } => {}
-        }
-        Ok(found)
-    }
-
-    /// The target of a draft's first save. What the user typed before the app could save it is kept for the project it
-    /// was typed for, also when another project's checkout is there by now: it can be read, and isn't sent
+    /// The target of a draft's first save. What the user typed before the app could save it is kept for the project and
+    /// the worker it was typed for, also when they're not at their place any more: it can be read, and isn't sent
     /// (`check_saved_target`). A refusal would lose it, since the app keeps no text the host refused.
     fn first_target(&self, request: TargetRequest, caller: super::Caller) -> Result<DraftTarget> {
         match (caller, &request) {
@@ -257,19 +239,23 @@ impl Daemon {
                     gates: Some(gates),
                 },
             ) => {
-                // Under the roots, whatever is there.
-                self.project_of(project, caller)?;
-                match super::projects::still_source(project) {
-                    Ok(()) => self.draft_target(request, caller),
-                    Err(_) => Ok(DraftTarget::NewSession {
-                        project: project.clone(),
-                        checkout: checkout.clone(),
-                        runtime: *runtime,
-                        item: item.clone(),
-                        // A target names no choice when it's empty (`DraftTarget`).
-                        choice: choice.clone().unwrap_or_default(),
-                        gates: *gates,
-                    }),
+                let asked = DraftTarget::NewSession {
+                    project: project.clone(),
+                    checkout: checkout.clone(),
+                    runtime: *runtime,
+                    item: item.clone(),
+                    // A target names no choice when it's empty (`DraftTarget`).
+                    choice: choice.clone().unwrap_or_default(),
+                    gates: *gates,
+                };
+                // Only for a project the apps may name: a kept one, whose path is under the roots.
+                let theirs = lock(&self.state).source_known(project)?
+                    && crate::apps::workspace_roots(&self.config().roots)
+                        .iter()
+                        .any(|root| project.starts_with(root));
+                match (self.draft_target(request, caller), theirs) {
+                    (Err(RouteError::Project { .. }), true) => Ok(asked),
+                    (checked, true | false) => checked,
                 }
             }
             (
@@ -279,52 +265,17 @@ impl Daemon {
         }
     }
 
-    /// `source`'s worker `name`, when it's there and `source`'s: the folder itself, not a link to another worker. Found
-    /// there, it has its number from now on.
-    pub(super) fn existing_worker(&self, source: &std::path::Path, name: &str) -> Result<crate::project::WorkerInfo> {
-        let refused = |message: String| RouteError::Project { message };
-        let path = crate::project::workers_dir(source)
-            .map(|dir| dir.join(name))
-            .ok_or_else(|| refused(format!("{} has no workers", source.display())))?;
-        let worker = self
-            .worker_info(&path)
-            .map_err(|refusal| refused(refusal.to_string()))?;
-        if worker.source != source {
-            return Err(refused(format!(
-                "{} is a worker of {}",
-                path.display(),
-                worker.source.display()
-            )));
-        }
-        // The folder of all workers may be a link; a worker in it may not.
-        let own = path
-            .parent()
-            .and_then(|dir| std::fs::canonicalize(dir).ok())
-            .map(|dir| dir.join(name));
-        match own.as_ref() == Some(&worker.path) {
-            true => {
-                lock(&self.state).clone_folder(source, &worker.path)?;
-                Ok(worker)
-            }
-            false => Err(refused(format!(
-                "{} is a link to {}",
-                path.display(),
-                worker.path.display()
-            ))),
-        }
-    }
-
     /// Checks that a kept new session's target still names what it did when it was checked: its paths may have become
     /// another project's since, or its worker may be gone.
     pub(super) fn check_saved_target(&self, target: &DraftTarget) -> Result<()> {
         match target {
-            DraftTarget::NewSession { project, checkout, .. } => {
-                super::projects::still_source(project)?;
-                match checkout {
-                    NewCheckout::Source | NewCheckout::NewWorker => Ok(()),
-                    NewCheckout::Worker { name } => self.existing_worker(project, name).map(drop),
+            DraftTarget::NewSession { project, checkout, .. } => match checkout {
+                NewCheckout::Source | NewCheckout::NewWorker => Ok(checkout_place(project, checkout).map(drop)?),
+                NewCheckout::Worker { name } => {
+                    checkout_place(project, &NewCheckout::Source)?;
+                    self.existing_worker(project, name).map(drop)
                 }
-            }
+            },
             DraftTarget::Session { .. } => Ok(()),
         }
     }
@@ -393,15 +344,7 @@ impl Daemon {
     /// Changes what a new-session draft is for: where it runs, sandbox or host, its item. Checked as a new draft is.
     pub fn retarget_draft(&self, key: &DraftKey, target: TargetRequest, caller: super::Caller) -> Result<Draft> {
         let target = match target {
-            TargetRequest::NewSession { ref project, .. } => {
-                // The app keeps the source it was given: a worker there by now isn't what the user chose.
-                if let Some(DraftTarget::NewSession { project: kept, .. }) = self.drafts.get(key).map(|d| d.target)
-                    && kept == *project
-                {
-                    super::projects::still_source(&kept)?;
-                }
-                self.draft_target(target, caller)?
-            }
+            new @ TargetRequest::NewSession { .. } => self.draft_target(new, caller)?,
             TargetRequest::Session { .. } => {
                 return Err(RouteError::WrongState {
                     state: "draft",

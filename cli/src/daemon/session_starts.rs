@@ -26,6 +26,7 @@ use crate::{
         tables::sessions::{CapPool, DEFAULT_MAX_WORKING, SessionPermission, WorkingCap},
     },
     pi::models::{ModelChoice, ThinkingLevel},
+    project::place::CheckoutPlace,
     relations::{TrackerItem, TrackerItemId, WorkflowEntityKind},
     session::{self, ListedState, NewCheckout, SessionEntry, SessionKey, SessionStatus, Starter, gates::Gates, lock},
     tracker::Listing,
@@ -556,7 +557,8 @@ impl Daemon {
             Ok(Some((_, None)) | None) => {}
             Err(e) => crate::log!("relations: can't look {reference} up in {}: {e}", project.display()),
         }
-        match self.tracker_search(project, reference.trim()).await {
+        let place = CheckoutPlace::kept_source(project).map_err(|e| not_found(e.to_string()))?;
+        match self.tracker_search(&place, reference.trim()).await {
             Ok(Listing::Ready { items, .. }) => {
                 let wanted = reference.trim();
                 let found = items.into_iter().find(|item| {
@@ -729,7 +731,9 @@ impl Daemon {
 
     /// The project's configuration under the user's trust.
     pub(super) fn project_config(&self, project: &Path) -> Result<crate::config::Resolved, String> {
-        let workspace = crate::launch::resolve_workspace(project).map_err(|e| e.to_string())?;
+        let workspace = CheckoutPlace::kept_source(project)
+            .map_err(|e| e.to_string())?
+            .workspace();
         let trust = self.trust_state(&workspace).map_err(|e| e.to_string())?;
         crate::config::resolve(
             &workspace,

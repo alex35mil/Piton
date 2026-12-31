@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use super::{Daemon, lock};
+use super::{Daemon, lock, places::record_place};
 use crate::{
     agent::relations::StageRequest,
     project::shipped::ShippedContent,
@@ -82,7 +82,8 @@ impl Daemon {
     /// Compares session `key`'s checkout with what its entity reported as ready, off the async runtime. Only that is read.
     pub(super) fn compare_ready(self: &Arc<Self>, key: SessionKey, when: Compared) {
         let Some(record) = self.records.get(key) else { return };
-        let Some(checkout) = record.workspace() else { return };
+        let Ok(place) = record_place(&record) else { return };
+        let checkout = place.checkout().to_path_buf();
         let daemon = self.clone();
         tokio::task::spawn_blocking(move || {
             let kept = lock(&daemon.state).session_stage(key);

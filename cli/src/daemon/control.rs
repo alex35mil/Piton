@@ -6,7 +6,10 @@ use super::{
     Daemon,
     protocol::{ControlRequest, ControlResponse},
 };
-use crate::session::{StopReason, lock};
+use crate::{
+    project::place::CheckoutPlace,
+    session::{StopReason, lock},
+};
 
 impl Daemon {
     pub(super) async fn control(self: &Arc<Self>, request: ControlRequest) -> ControlResponse {
@@ -30,10 +33,10 @@ impl Daemon {
                 Err(e) => ControlResponse::Error { message: e.to_string() },
             },
             ControlRequest::TrustStatus { workspace } => {
-                let resolved = crate::launch::resolve_workspace(&workspace).map_err(|e| e.to_string());
-                match resolved.and_then(|ws| {
-                    self.trust_state(&ws)
-                        .map(|trust| (ws.source().to_path_buf(), trust))
+                let found = CheckoutPlace::containing(&workspace).map_err(|e| e.to_string());
+                match found.and_then(|place| {
+                    self.trust_state(&place.workspace())
+                        .map(|trust| (place.source().to_path_buf(), trust))
                         .map_err(|e| e.to_string())
                 }) {
                     Ok((source, trust)) => ControlResponse::Trust { source, trust },
@@ -60,18 +63,25 @@ impl Daemon {
                 ControlResponse::Stopped { forced }
             }
             // The CLI waits for the worker, however long its remote takes: nobody follows the phases.
-            ControlRequest::WorkerCreate(request) => match self
-                .create_worker(
-                    request,
-                    tokio::sync::watch::Sender::new(crate::project::WorkerPhase::Waiting),
-                )
-                .await
-            {
-                Ok(worker) => ControlResponse::Worker { worker },
-                Err(refusal) => ControlResponse::WorkerRefused { refusal },
-            },
+            ControlRequest::WorkerCreate(request) => {
+                let made = match CheckoutPlace::containing(&request.source) {
+                    Ok(place) => {
+                        let phase = tokio::sync::watch::Sender::new(crate::project::WorkerPhase::Waiting);
+                        self.create_worker(&place, request, phase).await
+                    }
+                    Err(refusal) => Err(refusal.into()),
+                };
+                match made {
+                    Ok(worker) => ControlResponse::Worker { worker },
+                    Err(refusal) => ControlResponse::WorkerRefused { refusal },
+                }
+            }
             ControlRequest::WorkerList { source } => {
-                match tokio::try_join!(self.list_workers(source.clone()), self.not_cleared(source)) {
+                let listed = async {
+                    let place = CheckoutPlace::containing(&source)?;
+                    Ok((self.list_workers(&place).await?, self.not_cleared(place.source())))
+                };
+                match listed.await {
                     Ok((workers, not_removed)) => ControlResponse::Workers { workers, not_removed },
                     Err(refusal) => ControlResponse::WorkerRefused { refusal },
                 }
@@ -106,7 +116,7 @@ impl Daemon {
         workspace: &std::path::Path,
         result: Result<crate::trust::TrustState, super::TrustError>,
     ) -> ControlResponse {
-        let source = crate::launch::resolve_workspace(workspace).map(|ws| ws.source().to_path_buf());
+        let source = CheckoutPlace::containing(workspace).map(|place| place.source().to_path_buf());
         match (result, source) {
             (Ok(trust), Ok(source)) => ControlResponse::Trust { source, trust },
             (Err(super::TrustError::Decide(crate::trust::DecideError::Changed { checkout, state })), _) => {

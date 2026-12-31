@@ -7,7 +7,10 @@ use serde::Serialize;
 
 use super::{Daemon, route::RouteError};
 use crate::{
-    project::identity::{FolderId, ProjectId, ProjectRef},
+    project::{
+        identity::{FolderId, ProjectRef},
+        place::CheckoutPlace,
+    },
     session::{self, Lifecycle, Placement, SessionKey, WorkerPlacement, flag::ShownFlag, lock},
 };
 
@@ -162,21 +165,11 @@ impl Daemon {
         })
     }
 
-    /// Where the project the apps name by its number has its source. Whether they may use it is checked where it's used,
-    /// by its path (the roots). Refused when another project's checkout is there now: the caller would get that one's.
-    pub fn project_source(&self, project: ProjectId) -> Result<PathBuf, RouteError> {
-        let found = lock(&self.state).project(project)?.ok_or_else(|| RouteError::Project {
-            message: format!("no project {project}"),
-        })?;
-        still_source(&found.path)?;
-        Ok(found.path)
-    }
-
     /// A project chosen for a new session (under the roots): its trust question, or its workflows and tracker.
     pub async fn open_project(&self, project: &Path) -> Result<ProjectOpen, RouteError> {
-        let (source, _) = self.project_of(project, super::Caller::Apps)?;
-        let workspace =
-            crate::launch::resolve_workspace(&source).map_err(|e| RouteError::Project { message: e.to_string() })?;
+        let found = self.found_place(project, super::Caller::Apps)?;
+        let place = CheckoutPlace::kept_source(found.source())?;
+        let (source, workspace) = (place.source().to_path_buf(), place.workspace());
         let trust = self
             .trust_state(&workspace)
             .map_err(|e| RouteError::Project { message: e.to_string() })?;
@@ -327,11 +320,8 @@ impl Daemon {
     /// `project`'s workers.
     pub async fn project_workers(
         self: &std::sync::Arc<Self>,
-        project: &Path,
+        project: &CheckoutPlace,
     ) -> Result<Vec<ProjectWorker>, RouteError> {
-        let roots = crate::apps::workspace_roots(&self.config().roots);
-        let project = crate::apps::check_workspace(&roots, project)
-            .map_err(|e| RouteError::Project { message: e.to_string() })?;
         let mut workers = self
             .list_workers(project)
             .await
@@ -364,16 +354,11 @@ impl Daemon {
     /// a session that stops while pages load doesn't shift the next page.
     pub async fn project_history(
         &self,
-        project: &Path,
+        project: &CheckoutPlace,
         before: Option<u64>,
         limit: usize,
     ) -> Result<ProjectHistory, RouteError> {
-        let roots = crate::apps::workspace_roots(&self.config().roots);
-        let checked = crate::apps::check_workspace(&roots, project)
-            .map_err(|e| RouteError::Project { message: e.to_string() })?;
-        let workspace =
-            crate::launch::resolve_workspace(&checked).map_err(|e| RouteError::Project { message: e.to_string() })?;
-        let source = workspace.source().to_path_buf();
+        let (source, workspace) = (project.source().to_path_buf(), project.workspace());
         // A chat's sessions and every file of its chain are the chat's, never the project's History.
         let records: Vec<session::Record> = self
             .records
@@ -505,26 +490,6 @@ impl Daemon {
     }
 }
 
-/// Checks that what's at `source`, where a project's source was, is no checkout of another project's now. A folder that's
-/// gone or can't be read passes: whoever uses it says so. The path may be written through a link above the folder
-/// (`/var` on macOS), but a link in the folder's own place is another folder.
-pub(super) fn still_source(source: &Path) -> Result<(), RouteError> {
-    let place = match (source.parent().map(std::fs::canonicalize), source.file_name()) {
-        (Some(Ok(parent)), Some(name)) => parent.join(name),
-        (Some(Ok(_) | Err(_)) | None, _) => source.to_path_buf(),
-    };
-    match crate::launch::resolve_workspace(source) {
-        Ok(workspace) if workspace.source() != place => Err(RouteError::Project {
-            message: format!(
-                "{} is a checkout of {} now",
-                source.display(),
-                workspace.source().display()
-            ),
-        }),
-        Ok(_) | Err(_) => Ok(()),
-    }
-}
-
 /// `path` from the home folder (`~/…`) when it's under it, as a person writes it in the config; else as it is.
 fn home_relative(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
@@ -536,32 +501,6 @@ fn home_relative(path: &Path, home: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_source_is_the_folder_at_its_place_however_its_parent_is_written() {
-        let dir = tempfile::tempdir().unwrap();
-        let real = std::fs::canonicalize(dir.path()).unwrap().join("real");
-        let repository = |name: &str| {
-            let path = real.join(name);
-            std::fs::create_dir_all(&path).unwrap();
-            let made = std::process::Command::new("git")
-                .arg("init")
-                .arg("-q")
-                .arg(&path)
-                .status();
-            assert!(made.unwrap().success());
-            path
-        };
-        let (app, _) = (repository("app"), repository("other"));
-        assert!(still_source(&app).is_ok());
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(still_source(&link.join("app")).is_ok(), "the same folder");
-        std::fs::rename(&app, real.join("moved")).unwrap();
-        assert!(still_source(&app).is_ok(), "gone: whoever uses it says so");
-        std::os::unix::fs::symlink(real.join("other"), &app).unwrap();
-        assert!(still_source(&app).is_err(), "another one's in its place");
-    }
 
     #[test]
     fn favorites_are_written_from_home() {

@@ -8,7 +8,10 @@ use super::Daemon;
 use crate::{
     launch::SessionRuntime,
     pi::title::{self, Title, TitleError},
-    project::name::{self, NameError, Naming, Slug},
+    project::{
+        name::{self, NameError, Naming, Slug},
+        place::CheckoutPlace,
+    },
 };
 
 impl Daemon {
@@ -16,13 +19,13 @@ impl Daemon {
     /// launch with, under the trust the user decided (never a new question).
     pub async fn title(
         &self,
-        workspace: &Path,
+        workspace: &CheckoutPlace,
         runtime: SessionRuntime,
         prompt: &str,
         pattern: Option<&str>,
     ) -> Result<Title, TitleError> {
         let config = self.config();
-        let workspace_text = workspace.display().to_string();
+        let workspace_text = workspace.checkout().display().to_string();
         let trust = |workspace: &crate::project::Workspace| self.trust_state(workspace);
         let context = title::Context {
             config: &config,

@@ -120,6 +120,11 @@ impl State {
         self.sql(found.optional())
     }
 
+    /// Whether a project's source is or was at `path`: Piton made that path canonical and kept it.
+    pub fn source_known(&self, path: &Path) -> Result<bool, StateError> {
+        self.source_at(path).map(|found| found.is_some())
+    }
+
     /// The source at `path`, also one whose place something else took, and its project.
     fn source_at(&self, path: &Path) -> Result<Option<(FolderId, ProjectId)>, StateError> {
         let found = self.conn().query_row(

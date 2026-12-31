@@ -136,11 +136,10 @@ pub async fn serve(daemon: Arc<Daemon>, session: SessionKey, branch: String) -> 
     let Some(handle) = daemon.session(session) else {
         return SourceUpdateResponse::Ended;
     };
-    let workspace = handle.snapshot().workspace;
-    let source = match tokio::task::spawn_blocking(move || crate::project::source_of(&workspace)).await {
-        Ok(Ok(source)) => source,
-        Ok(Err(refusal)) => return not_updated(refusal.to_string()),
-        Err(e) => return not_updated(e.to_string()),
+    let source = match daemon.session_place(session) {
+        Some(Ok(place)) => place.source().to_path_buf(),
+        Some(Err(refusal)) => return not_updated(refusal.to_string()),
+        None => return SourceUpdateResponse::Ended,
     };
     let mut approval = ProtectedFilesAnswer::Ask;
     loop {

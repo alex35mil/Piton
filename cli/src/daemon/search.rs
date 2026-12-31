@@ -20,11 +20,11 @@ use std::{
 
 use serde::Serialize;
 
-use super::{Daemon, chats::chat_name};
+use super::{Daemon, chats::chat_name, places::kept_checkout};
 use crate::{
     chat::{Chat, ChatId, Place as ChatPlace},
     messages::Recipient,
-    project::identity::ProjectRef,
+    project::{identity::ProjectRef, place::CheckoutPlace},
     search::{
         MessageRef, Words,
         index::{FILE, FileOf, Hit, Index, IndexError, Indexed, Reader},
@@ -81,7 +81,7 @@ pub enum ResultPlace {
     Chat { chat: ChatId },
     /// Its worker was deleted: it's only to be read.
     Archived,
-    /// No record has this file. `resumable`: its checkout is still there.
+    /// No record has this file. `resumable`: its checkout is still there, and its project's, as the resume checks it.
     File { file: PathBuf, resumable: bool },
 }
 
@@ -283,7 +283,7 @@ impl Daemon {
             session,
             place: ResultPlace::File {
                 file: file.to_path_buf(),
-                resumable: unrecorded.cwd.is_dir(),
+                resumable: kept_checkout(&unrecorded.project, &unrecorded.cwd).is_ok(),
             },
             title: None,
             project: self.project_ref(&unrecorded.project),
@@ -318,9 +318,9 @@ impl Daemon {
         let home = self.config().paths.home.clone();
         let mut unrecorded = HashMap::new();
         for project in projects {
-            let trusted = crate::launch::resolve_workspace(&project)
+            let trusted = CheckoutPlace::kept_source(&project)
                 .ok()
-                .and_then(|workspace| self.trust_state(&workspace).ok())
+                .and_then(|place| self.trust_state(&place.workspace()).ok())
                 .is_some_and(|trust| trust.pi_trusts());
             for (file, cwd) in crate::pi::sessions::checkout_files(&project, &self.base_env, &home, trusted) {
                 if !files.contains_key(&file) {

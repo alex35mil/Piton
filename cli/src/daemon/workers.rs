@@ -8,7 +8,7 @@ use tokio::sync::watch;
 
 use super::{Daemon, protocol::WorkerEntry};
 use crate::{
-    project::{CreateRequest, WorkerInfo, WorkerPhase, WorkerRefusal, Workspace, identity::ProjectId},
+    project::{CreateRequest, WorkerInfo, WorkerPhase, WorkerRefusal, identity::ProjectId, place::CheckoutPlace},
     session::lock,
 };
 
@@ -39,9 +39,10 @@ impl Daemon {
         crate::project::worker_info(path, &|source| self.worker_rows(source))
     }
 
-    /// The workers of `from`'s source, their items and bases from the recorded rows. Blocking.
-    pub fn source_workers(&self, from: &std::path::Path) -> Result<Vec<WorkerInfo>> {
-        crate::project::list_workers(from, &|source| self.worker_rows(source))
+    /// The workers of the kept `source`, their items and bases from the recorded rows. Blocking.
+    pub fn source_workers(&self, source: &std::path::Path) -> Result<Vec<WorkerInfo>> {
+        let place = CheckoutPlace::kept_source(source)?;
+        crate::project::list_workers(place.source(), &|source| self.worker_rows(source))
     }
 
     /// The folder name of `source`'s worker for `item`, when it has one: where a new session for the item runs (a
@@ -69,16 +70,23 @@ impl Daemon {
         Ok(self.worker_locks.hold(project.id).await)
     }
 
-    /// Creates a worker of `request.source`'s source: clones its working tree as it is, then brings the clone to its
+    /// Creates a worker of `place`'s source, `request`'s from now on: clones its working tree as it is, then brings the clone to its
     /// base branch (the work item's, else the default branch) with Git in the worker's own sandbox. The source isn't
     /// changed. `phase` gets what it's doing.
-    pub async fn create_worker(&self, request: CreateRequest, phase: watch::Sender<WorkerPhase>) -> Result<WorkerInfo> {
-        let source = blocking({
-            let from = request.source.clone();
-            move || crate::project::source_of(&from)
-        })
-        .await?;
+    pub async fn create_worker(
+        &self,
+        place: &CheckoutPlace,
+        request: CreateRequest,
+        phase: watch::Sender<WorkerPhase>,
+    ) -> Result<WorkerInfo> {
+        let source = place.source().to_path_buf();
+        let request = CreateRequest {
+            source: source.clone(),
+            ..request
+        };
         let _held = self.source_lock(&source).await?;
+        // It may have waited long for the lock.
+        CheckoutPlace::kept_source(&source)?;
         // The sessions of the last worker of that name are still listed, in it.
         if let Some(refusal) =
             crate::project::name::slug(&request.name).and_then(|name| self.name_in_deletion(&source, name.as_str()))
@@ -125,11 +133,15 @@ impl Daemon {
             .and_then(|item| self.work_base(&source, &item));
         let cloned =
             blocking(move || crate::project::clone_worker(&request, found, mise.as_ref(), &paths, &filter)).await?;
-        // As a launch in the worker resolves it, so the reset's sandbox is that launch's.
-        let workspace = crate::project::resolve(&cloned.worker().path).map_err(WorkerRefusal::from);
-        let git = match workspace {
-            Ok(workspace) => self.checkout_git(&workspace).await,
-            Err(refusal) => Err(refusal),
+        // As a launch in the worker finds it, so the reset's sandbox is that launch's: a worker of `source`, or nothing.
+        let made = cloned
+            .worker()
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        let git = match CheckoutPlace::kept_worker(&source, &made.unwrap_or_default()) {
+            Ok(worker) => self.checkout_git(&worker).await,
+            Err(refusal) => Err(refusal.into()),
         };
         let git = match git {
             Ok(git) => git,
@@ -161,10 +173,11 @@ impl Daemon {
             .collect()
     }
 
-    /// The workers of `from`'s source, each with its live sessions.
-    pub async fn list_workers(self: &Arc<Self>, from: PathBuf) -> Result<Vec<WorkerEntry>> {
+    /// The workers of `place`'s source, each with its live sessions.
+    pub async fn list_workers(self: &Arc<Self>, place: &CheckoutPlace) -> Result<Vec<WorkerEntry>> {
         let daemon = self.clone();
-        let workers = blocking(move || daemon.source_workers(&from)).await?;
+        let source = place.source().to_path_buf();
+        let workers = blocking(move || daemon.source_workers(&source)).await?;
         let sessions: Vec<_> = lock(&self.sessions).values().map(|s| s.snapshot().info()).collect();
         Ok(workers
             .into_iter()
@@ -182,15 +195,16 @@ impl Daemon {
     /// Which of a source checkout's committed grants apply to work the daemon does there (worker Git, the update rule,
     /// `[workers.permissions]`), from the user's decision; none when it can't be read.
     pub(crate) fn source_filter(&self, source: &std::path::Path) -> crate::config::GrantFilter {
-        crate::launch::resolve_workspace(source)
+        CheckoutPlace::kept_source(source)
             .ok()
-            .and_then(|ws| self.trust_state(&ws).ok())
+            .and_then(|place| self.trust_state(&place.workspace()).ok())
             .map_or(crate::config::GrantFilter::None, |state| state.filter())
     }
 
     /// Git for a checkout (a new worker, or a source after shipping), run in the sandbox a launch there gets, with the
     /// source's trust decision.
-    pub(super) async fn checkout_git(&self, workspace: &Workspace) -> Result<crate::launch::git::CheckoutGit> {
+    pub(super) async fn checkout_git(&self, place: &CheckoutPlace) -> Result<crate::launch::git::CheckoutGit> {
+        let workspace = &place.workspace();
         let filter = self.source_filter(workspace.source());
         crate::launch::git::CheckoutGit::for_workspace(
             &self.config(),

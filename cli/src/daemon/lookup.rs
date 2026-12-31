@@ -1,14 +1,14 @@
 //! A workspace's launch prepared for a one-off lookup with pi's SDK (`pi::lookup`): what a session there would launch with,
 //! under the trust the user decided, never asking a question.
 
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 use super::Daemon;
 use crate::{
     config::{DaemonConfig, LaunchConfig},
     launch::{self, LaunchError, Prepared, SessionRuntime, oneoff},
     pi::lookup::{self, Key, ScriptError},
-    project::Workspace,
+    project::{Workspace, place::CheckoutPlace},
     trust::TrustState,
 };
 
@@ -23,13 +23,17 @@ pub(super) struct Lookup {
 }
 
 impl Daemon {
-    pub(super) async fn lookup(&self, workspace: &Path, runtime: SessionRuntime) -> Result<Lookup, LaunchError> {
+    pub(super) async fn lookup(
+        &self,
+        workspace: &CheckoutPlace,
+        runtime: SessionRuntime,
+    ) -> Result<Lookup, LaunchError> {
         let config = self.config();
         match runtime {
-            SessionRuntime::Sandbox => launch::check_workspace_links(workspace)?,
+            SessionRuntime::Sandbox => launch::check_workspace_links(workspace.checkout())?,
             SessionRuntime::Host => {}
         }
-        let workspace = launch::resolve_workspace(workspace)?;
+        let workspace = workspace.workspace();
         let trust = self.trust_state(&workspace)?;
         let launch_config = launch::resolve_config(&config, &workspace, &trust.filter())?;
         let prepared = launch::prepare(

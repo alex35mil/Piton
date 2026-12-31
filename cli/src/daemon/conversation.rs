@@ -9,8 +9,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{OnceCell, oneshot};
 
-use super::Daemon;
+use super::{Daemon, places::record_place};
 use crate::{
+    project::place::{CheckoutPlace, PlaceRefusal},
     search::{MessageRef, References, Said, Sought},
     session::{
         self, CatchUp, ImageId, ItemId, Lifecycle, Message, Placement, SessionCmd, SessionHandle, SessionKey, View,
@@ -33,8 +34,8 @@ pub struct Stopped {
     /// Its file; `None` for a chat whose next session has none yet: everything it has is earlier history.
     file: Option<PathBuf>,
     numbering: session::Numbering,
-    /// Where its tools ran.
-    workspace: PathBuf,
+    /// Where its tools ran, while that's still its project's checkout: nothing is read from another's.
+    workspace: Option<CheckoutPlace>,
     view: OnceCell<Arc<View>>,
 }
 
@@ -122,14 +123,19 @@ impl Conversation {
     }
 
     /// An `edit` or `write` call's change, where its file's earlier version is, and where its tools run.
-    pub async fn tool_change(&self, call_id: String) -> Result<(FileChange, Before, PathBuf), String> {
+    pub async fn tool_change(&self, call_id: String) -> Result<(FileChange, Before, Option<PathBuf>), String> {
         match self {
-            Conversation::Live(handle) => Self::ask(handle, |reply| SessionCmd::ToolDiff { call_id, reply }).await?,
+            Conversation::Live(handle) => Self::ask(handle, |reply| SessionCmd::ToolDiff { call_id, reply })
+                .await?
+                .map(|(change, before, workspace)| (change, before, Some(workspace))),
             Conversation::Stopped(stopped) => stopped
                 .view()
                 .await?
                 .file_change(&call_id)
-                .map(|(change, before)| (change, before, stopped.workspace.clone()))
+                .map(|(change, before)| {
+                    let there = stopped.workspace.as_ref().filter(|place| place.confirm().is_ok());
+                    (change, before, there.map(|place| place.checkout().to_path_buf()))
+                })
                 .ok_or_else(|| format!("tool call {call_id} isn't an edit or a write")),
         }
     }
@@ -150,7 +156,8 @@ impl Daemon {
         if let Some(handle) = self.session(key) {
             return Some(Conversation::Live(handle));
         }
-        let stopped = |file: Option<PathBuf>, numbering, workspace: PathBuf| {
+        let stopped = |file: Option<PathBuf>, numbering, workspace: Result<CheckoutPlace, PlaceRefusal>| {
+            let workspace = workspace.ok();
             Conversation::Stopped(Arc::new(Stopped {
                 key,
                 file,
@@ -163,7 +170,11 @@ impl Daemon {
             if !readable(&record.placement) {
                 return None;
             }
-            let workspace = record.workspace().unwrap_or_else(|| record.project.clone());
+            // An archived one's worker is gone: what its files became is in the source, if anywhere.
+            let workspace = match record.workspace() {
+                Some(_) => record_place(&record),
+                None => CheckoutPlace::kept_source(&record.project),
+            };
             return match record.owner {
                 session::Owner::Chat { .. } => Some(stopped(
                     self.chat_current_file(key),
@@ -177,7 +188,8 @@ impl Daemon {
             };
         }
         let (file, project) = self.unrecorded_file(key)?;
-        Some(stopped(Some(file), session::Numbering::Session, project))
+        let source = CheckoutPlace::kept_source(&project);
+        Some(stopped(Some(file), session::Numbering::Session, source))
     }
 
     /// Where `sought` is in `key`'s whole conversation, a chat's earlier sessions included, oldest first.

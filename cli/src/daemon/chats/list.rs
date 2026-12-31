@@ -184,7 +184,8 @@ impl Daemon {
             .favorites
             .iter()
             .map(|f| crate::config::expand_home(f, &config.paths.home))
-            .filter_map(|path| self.project_of(&path, Caller::Apps).ok().map(|(source, _)| source))
+            .filter_map(|path| self.found_place(&path, Caller::Apps).ok())
+            .map(|place| place.source().to_path_buf())
             .collect()
     }
 
