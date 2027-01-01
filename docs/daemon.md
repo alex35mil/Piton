@@ -1101,6 +1101,9 @@ Model Profiles names, changes, and removes them, each in its own file. A profile
 or removed while no other global file defines it, since new sessions would fail to start. A project's files that name it
 aren't checked. A model whose id has a colon (`openrouter/x:free`) is saved with a level, because the file reads what
 follows the last colon as one. An omitted reviewer or `@main` follows the session's **current** model and thinking at each review.
+`reviewer` takes one name, or a list with one name (`reviewer = ["@main:high"]`), which means the same. Reviews run one
+reviewer for now, so a longer list is an error in that file, as a misspelled level is: Piton says so and doesn't quietly
+use the first. Changing the profile in Settings writes the name without the list.
 `@main:high` pins only the level. A fixed reviewer without a level uses pi's default. A review tool's explicit
 model wins for that call. A reviewer can use standard providers and enabled extension providers, including
 Claude Code. Piton uses the same lookup as titles to find the file that registered the selected provider.

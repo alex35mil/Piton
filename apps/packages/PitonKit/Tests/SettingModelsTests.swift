@@ -5,8 +5,8 @@ import Testing
 
 /// The defaults' models as the host sends them, sent back in the same form.
 @Test func settingModelsReadAndWriteTheHostsForm() throws {
-    let work = #"{"kind":"profile","name":"work","choice":{"model":"p/a","reviewer":{"kind":"follow"}}}"#
-    let own = #"{"kind":"own","choice":{"thinking":"high","model":"p/a","reviewer":{"kind":"follow"}}}"#
+    let work = #"{"kind":"profile","name":"work","choice":{"model":"p/a","reviewers":[{"kind":"follow"}]}}"#
+    let own = #"{"kind":"own","choice":{"thinking":"high","model":"p/a","reviewers":[{"kind":"follow"}]}}"#
     let named = try JSONDecoder().decode(JSON.self, from: Data(work.utf8))
     let profile = try #require(SettingModels(named))
     #expect(profile == .profile(name: "work", choice: ModelChoice(model: .pattern("p/a"))))

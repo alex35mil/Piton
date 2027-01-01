@@ -18,7 +18,7 @@ pub struct Facts {
     /// Where the session's pi runs.
     pub runtime: SessionRuntime,
     #[serde(default)]
-    pub reviewer: crate::pi::models::Reviewer,
+    pub reviewers: crate::pi::models::Reviewers,
     /// Which workflow gates wait for the user: the session's, or its chat's. Read live, so the user's change applies to
     /// the next gate decision; no request on the channel changes them.
     #[serde(default)]
@@ -257,7 +257,7 @@ mod tests {
     fn facts(global: &Path) -> Facts {
         Facts {
             runtime: SessionRuntime::Sandbox,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             grants: crate::config::GrantFilter::All.into(),
             protected: super::super::Protected::new(&super::super::ProtectedFacts {

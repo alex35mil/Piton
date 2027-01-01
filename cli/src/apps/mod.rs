@@ -623,9 +623,9 @@ fn handle(
             let daemon = daemon.clone();
             route(async move { daemon.choose_model(session, choice).await })
         }
-        ViewRequest::SessionSetReviewer { session, reviewer } => {
+        ViewRequest::SessionSetReviewers { session, reviewers } => {
             let daemon = daemon.clone();
-            route(async move { daemon.set_reviewer(session, reviewer).await })
+            route(async move { daemon.set_reviewers(session, reviewers).await })
         }
         ViewRequest::SessionSetGates { session, gates } => {
             let daemon = daemon.clone();

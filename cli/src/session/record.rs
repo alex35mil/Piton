@@ -45,7 +45,7 @@ pub struct Record {
     /// The project: its source checkout, canonical.
     pub project: PathBuf,
     pub runtime: SessionRuntime,
-    pub reviewer: crate::pi::models::Reviewer,
+    pub reviewers: crate::pi::models::Reviewers,
     /// Which workflow gates wait for the user: chosen at creation, changed only by the user.
     pub gates: super::gates::Gates,
     /// Who started it: the user, or a chat's agent the user asked.
@@ -218,7 +218,7 @@ pub struct SessionEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<PathBuf>,
     pub runtime: SessionRuntime,
-    pub reviewer: crate::pi::models::Reviewer,
+    pub reviewers: crate::pi::models::Reviewers,
     /// Which workflow gates wait for the user. A chat's session follows its chat's (`chat.open`'s `gates`).
     pub gates: super::gates::Gates,
     /// Who started it: the user, or a chat's agent.
@@ -356,7 +356,7 @@ impl SessionEntry {
             checkout,
             workspace: record.workspace(),
             runtime: record.runtime,
-            reviewer: record.reviewer.clone(),
+            reviewers: record.reviewers.clone(),
             gates: record.gates,
             started_by: record.started_by,
             title: record.title.clone(),
@@ -410,7 +410,7 @@ mod tests {
             owner: Owner::Standalone,
             project: "/p/app".into(),
             runtime: SessionRuntime::Sandbox,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             started_by: Default::default(),
             title: None,

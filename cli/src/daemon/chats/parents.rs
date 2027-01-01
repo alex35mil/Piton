@@ -277,7 +277,7 @@ impl Daemon {
             return;
         }
         // Before pi restarts as the chat's: a session keeps its models, whatever the default is.
-        let models = ChatModels::of_session(record.model.as_ref(), &record.reviewer);
+        let models = ChatModels::of_session(record.model.as_ref(), &record.reviewers);
         if let Err(e) = self.keep_chat_models(chat.id, &models) {
             crate::log!("session {key}: can't keep its models for its parent's chat: {e}");
             return;
@@ -545,7 +545,7 @@ mod tests {
             owner: Owner::Standalone,
             project: "/p/app".into(),
             runtime: crate::launch::SessionRuntime::Sandbox,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             started_by: Default::default(),
             title: None,

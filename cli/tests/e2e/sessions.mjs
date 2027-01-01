@@ -151,13 +151,13 @@ await runCases({
             const target = { kind: "new_session", project: ctx.source, checkout, runtime: "host", choice, gates };
             return (await c.req("session.create", { target, text: `the prompt of ${title}`, title })).session.key;
         };
-        const failed = await start("Failed", { kind: "source" }, { model: "nowhere/none", reviewer: { kind: "follow" } });
+        const failed = await start("Failed", { kind: "source" }, { model: "nowhere/none", reviewers: [{ kind: "follow" }] });
         await until(async () => (await entry(c, failed)).state === "failed", "it didn't fail");
         // Its remote takes long enough for the restart to interrupt it.
         const slow = join(ctx.dir, "slow-upload-pack");
         writeFileSync(slow, '#!/bin/sh\nsleep 20\nexec git-upload-pack "$@"\n', { mode: 0o755 });
         git(ctx.source, "config", "remote.origin.uploadpack", slow);
-        const waiting = await start("Waiting", { kind: "new_worker" }, { thinking: "low", reviewer: { kind: "follow" } });
+        const waiting = await start("Waiting", { kind: "new_worker" }, { thinking: "low", reviewers: [{ kind: "follow" }] });
         await until(async () => (await entry(c, waiting)).step === "worker", "it isn't at its worker");
         const file = await piFile(c, live);
         const kept = () => Promise.all([stopped, failed].map((key) => entry(c, key)));

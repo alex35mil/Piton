@@ -8,9 +8,11 @@
         },
         "runtime": "sandbox",
         "choice": {
-          "reviewer": {
-            "kind": "follow"
-          }
+          "reviewers": [
+            {
+              "kind": "follow"
+            }
+          ]
         },
         "gates": {
           "plan": false,
@@ -35,9 +37,11 @@
         },
         "runtime": "sandbox",
         "choice": {
-          "reviewer": {
-            "kind": "follow"
-          }
+          "reviewers": [
+            {
+              "kind": "follow"
+            }
+          ]
         },
         "gates": {
           "plan": false,

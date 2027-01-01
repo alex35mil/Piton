@@ -62,7 +62,7 @@ pub struct Records {
 
 /// A session to create, whoever asks: from a saved new-session draft (the apps' submit), or from a target and the first
 /// prompt (the CLI, agents). Either way the session starts at its first step.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum CreateRequest {
     Draft {
@@ -77,6 +77,35 @@ pub enum CreateRequest {
         #[serde(default)]
         title: Option<String>,
     },
+}
+
+/// Read by hand: a `draft` says which form it is, so a refusal keeps its reason (more reviewers than a review runs, say),
+/// which serde drops when it tries one form after the other.
+impl<'de> Deserialize<'de> for CreateRequest {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Draft {
+            draft: DraftKey,
+            expected: Box<DraftTarget>,
+        }
+        #[derive(Deserialize)]
+        struct Direct {
+            target: Box<super::drafts::TargetRequest>,
+            text: session::message_text::MessageText,
+            #[serde(default)]
+            title: Option<String>,
+        }
+        let request = serde_json::Value::deserialize(deserializer)?;
+        match request.get("draft") {
+            Some(_) => serde_json::from_value(request).map(|Draft { draft, expected }| Self::Draft { draft, expected }),
+            None => serde_json::from_value(request).map(|Direct { target, text, title }| Self::Direct {
+                target,
+                text,
+                title,
+            }),
+        }
+        .map_err(serde::de::Error::custom)
+    }
 }
 
 /// What a retry answers about the failed step.
@@ -560,10 +589,10 @@ impl Daemon {
         Ok(record)
     }
 
-    pub fn reviewer(&self, key: SessionKey) -> Option<crate::pi::models::Reviewer> {
+    pub fn reviewers(&self, key: SessionKey) -> Option<crate::pi::models::Reviewers> {
         lock(&self.records.records)
             .get(&key)
-            .map(|record| record.reviewer.clone())
+            .map(|record| record.reviewers.clone())
     }
 
     fn record(&self, key: SessionKey) -> Result<Record> {
@@ -579,7 +608,7 @@ impl Daemon {
             Next::State(placement) => {
                 let mut record = current.clone();
                 if let Some(choice) = placement.choice() {
-                    record.reviewer = choice.reviewer.clone();
+                    record.reviewers = choice.reviewers.clone();
                 }
                 record.placement = placement;
                 record.updated_at = session::now_ms();
@@ -964,7 +993,7 @@ impl Daemon {
             owner: caller.owner(),
             project: project.clone(),
             runtime,
-            reviewer: choice.reviewer.clone(),
+            reviewers: choice.reviewers.clone(),
             gates,
             started_by: caller.started_by(),
             title,
@@ -1122,7 +1151,7 @@ impl Daemon {
                 self.apply_main(&record, &handle, choice)
                     .await
                     .map_err(|e| RouteError::ModelChange { message: e.to_string() })?;
-                self.keep_reviewer(key, choice.reviewer.clone())?;
+                self.keep_reviewers(key, choice.reviewers.clone())?;
                 crate::log!("session {key}: its model choice changed");
             }
             None => {
@@ -1252,17 +1281,17 @@ impl Daemon {
         Ok(())
     }
 
-    /// Keeps `reviewer` as the session's, for its next review.
-    pub(super) fn keep_reviewer(&self, key: SessionKey, reviewer: crate::pi::models::Reviewer) -> Result<()> {
+    /// Keeps `reviewers` as the session's, for its next review.
+    pub(super) fn keep_reviewers(&self, key: SessionKey, reviewers: crate::pi::models::Reviewers) -> Result<()> {
         self.update(key, |record| {
-            let changed = record.reviewer != reviewer;
-            record.reviewer = reviewer;
+            let changed = record.reviewers != reviewers;
+            record.reviewers = reviewers;
             changed
         })?;
         Ok(())
     }
 
-    pub async fn set_reviewer(&self, key: SessionKey, reviewer: crate::pi::models::Reviewer) -> Result<()> {
+    pub async fn set_reviewers(&self, key: SessionKey, reviewers: crate::pi::models::Reviewers) -> Result<()> {
         let _held = self.records.lock_of(key).lock_owned().await;
         if self.session(key).is_none() {
             return Err(RouteError::WrongState {
@@ -1271,7 +1300,7 @@ impl Daemon {
             });
         }
         self.update(key, |record| {
-            record.reviewer = reviewer;
+            record.reviewers = reviewers;
             true
         })?;
         Ok(())
@@ -1347,7 +1376,7 @@ impl Daemon {
             owner: session::Owner::Standalone,
             project,
             runtime,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates,
             started_by: session::StartedBy::User,
             title: summary.title(),
@@ -2536,7 +2565,7 @@ mod tests {
             owner,
             project: "/p".into(),
             runtime: SessionRuntime::Sandbox,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             started_by: Default::default(),
             title: None,

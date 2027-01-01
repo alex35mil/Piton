@@ -70,7 +70,7 @@ private actor SearchHost: Transport {
             "sessions": .array([
                 .object([
                     "key": .integer(7), "kind": .string("session"), "project": ProjectRef.at("/p/app").json,
-                    "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
+                    "runtime": .string("sandbox"), "reviewers": .array([.object(["kind": .string("follow")])]),
                     "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
                     "created_at": .integer(7), "updated_at": .integer(7), "workspace": .string("/p/app"),
                     "checkout": .object(["kind": .string("source")]), "state": .string(state),

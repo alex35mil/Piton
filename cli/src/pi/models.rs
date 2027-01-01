@@ -189,6 +189,49 @@ impl Default for Reviewer {
     }
 }
 
+/// The reviewers a session's reviews use, in order: a list wherever it's kept and sent. A review runs one so far, so a list
+/// of another length is refused when it's read, never cut. The fixed length is on purpose: once it's a longer list (#39),
+/// whatever counts on one reviewer stops compiling.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<Reviewer>")]
+pub struct Reviewers([Reviewer; 1]);
+
+/// Why a list of reviewers can't be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ReviewersError {
+    #[error("an empty list names no reviewer: name one")]
+    None,
+    #[error("reviews run one reviewer for now, and this lists {count}: name only one")]
+    Several { count: usize },
+}
+
+impl TryFrom<Vec<Reviewer>> for Reviewers {
+    type Error = ReviewersError;
+
+    fn try_from(list: Vec<Reviewer>) -> Result<Self, Self::Error> {
+        <[Reviewer; 1]>::try_from(list)
+            .map(Self)
+            .map_err(|list| match list.len() {
+                0 => ReviewersError::None,
+                count => ReviewersError::Several { count },
+            })
+    }
+}
+
+impl From<Reviewer> for Reviewers {
+    fn from(reviewer: Reviewer) -> Self {
+        Self([reviewer])
+    }
+}
+
+impl Reviewers {
+    /// The one a review runs.
+    pub fn one(&self) -> &Reviewer {
+        let [reviewer] = &self.0;
+        reviewer
+    }
+}
+
 /// The model and thinking level chosen for a new session: either may be left to pi's default. The model is boxed: a
 /// choice sits in every first run's state, and most have none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,7 +241,7 @@ pub struct ModelChoice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingLevel>,
     #[serde(default)]
-    pub reviewer: Reviewer,
+    pub reviewers: Reviewers,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub titles: Option<Box<str>>,
 }
@@ -487,6 +530,35 @@ fn parse(stdout: &str) -> Result<ModelList, ListError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What's kept and sent is a list of one; another length is refused with its reason, also inside a choice.
+    #[test]
+    fn reviewers_are_a_list_of_one() {
+        let fixed = Reviewer::Fixed {
+            model: Box::new(ModelSelection::Exact(ModelRef::new("p", "b"))),
+            thinking: Some(ThinkingLevel::Low),
+        };
+        for reviewer in [Reviewer::default(), fixed] {
+            let choice = ModelChoice {
+                reviewers: reviewer.clone().into(),
+                ..ModelChoice::default()
+            };
+            let json = serde_json::to_value(&choice).unwrap();
+            assert_eq!(json, serde_json::json!({ "reviewers": [reviewer] }));
+            assert_eq!(serde_json::from_value::<ModelChoice>(json).unwrap(), choice);
+        }
+        let refusal = |list: serde_json::Value| {
+            serde_json::from_value::<ModelChoice>(serde_json::json!({ "reviewers": list }))
+                .unwrap_err()
+                .to_string()
+        };
+        let follow = serde_json::json!({"kind": "follow"});
+        assert_eq!(refusal(serde_json::json!([])), ReviewersError::None.to_string());
+        assert_eq!(
+            refusal(serde_json::json!([follow, follow])),
+            ReviewersError::Several { count: 2 }.to_string()
+        );
+    }
 
     #[test]
     fn a_choice_passes_only_what_was_chosen() {

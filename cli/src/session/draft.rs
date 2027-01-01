@@ -135,7 +135,7 @@ mod tests {
         let json = serde_json::to_value(&chosen).unwrap();
         assert_eq!(
             json["choice"],
-            serde_json::json!({"model": {"provider": "anthropic", "id": "claude-sonnet-4"}, "thinking": "high", "reviewer": {"kind":"follow"}})
+            serde_json::json!({"model": {"provider": "anthropic", "id": "claude-sonnet-4"}, "thinking": "high", "reviewers": [{"kind":"follow"}]})
         );
         assert_eq!(serde_json::from_value::<DraftTarget>(json).unwrap(), chosen);
         assert_eq!(DraftTarget::Session { session: 7 }.session(), Some(7));

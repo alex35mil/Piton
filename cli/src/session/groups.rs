@@ -251,7 +251,7 @@ mod tests {
             owner: Default::default(),
             project: project.into(),
             runtime: crate::launch::SessionRuntime::Sandbox,
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             gates: Default::default(),
             started_by: Default::default(),
             title: None,

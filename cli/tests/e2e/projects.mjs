@@ -44,7 +44,7 @@ const stopped = async (c, source, checkout) => {
 };
 /// A session in a worker whose first launch failed, with its prompt kept as its draft: it never had a conversation.
 const neverRan = async (c, source, name) => {
-    const choice = { model: "nowhere/none", reviewer: { kind: "follow" } };
+    const choice = { model: "nowhere/none", reviewers: [{ kind: "follow" }] };
     const gates = { plan: false, submit: true, ship: true };
     const target = { kind: "new_session", project: source, checkout: { kind: "worker", name }, runtime: "host", choice, gates };
     const { key } = (await c.req("session.create", { target, text: "keep me", title: name })).session;

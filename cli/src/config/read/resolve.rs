@@ -1536,7 +1536,7 @@ mod tests {
         );
         let trusted = selected(&GrantFilter::All);
         assert_eq!(serde_json::to_value(trusted.model).unwrap(), "b/second");
-        assert_eq!(trusted.reviewer, crate::pi::models::Reviewer::default());
+        assert_eq!(trusted.reviewers, crate::pi::models::Reviewers::default());
         write(&shared, "[sessions.defaults]\nruntime='host'");
         assert!(run(&t, &ws, SessionRuntime::Sandbox).unwrap().sessions.is_err());
         write(&shared, "[sessions.defaults]\nmodels='missing'");

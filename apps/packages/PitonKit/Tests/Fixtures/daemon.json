@@ -488,9 +488,11 @@
           "choice": {
             "model": "p/a",
             "thinking": "high",
-            "reviewer": {
-              "kind": "follow"
-            }
+            "reviewers": [
+              {
+                "kind": "follow"
+              }
+            ]
           }
         },
         "location": {
@@ -517,9 +519,11 @@
           "work": {
             "model": "p/a",
             "thinking": "high",
-            "reviewer": {
-              "kind": "follow"
-            }
+            "reviewers": [
+              {
+                "kind": "follow"
+              }
+            ]
           }
         },
         "location": {
@@ -530,9 +534,11 @@
               "value": {
                 "model": "p/a",
                 "thinking": "high",
-                "reviewer": {
-                  "kind": "follow"
-                }
+                "reviewers": [
+                  {
+                    "kind": "follow"
+                  }
+                ]
               },
               "placement": "shared",
               "overridden": {

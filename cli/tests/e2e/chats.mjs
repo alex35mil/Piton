@@ -370,14 +370,14 @@ const tests = {
         const entry = async () => (await list(c)).chats.find((x) => x.chat === chat);
         assert.deepEqual(
             (await entry()).models,
-            { chosen: { kind: "default" }, default: { reviewer: { kind: "follow" } } },
+            { chosen: { kind: "default" }, default: { reviewers: [{ kind: "follow" }] } },
             "it follows the configured default",
         );
         const own = (choice) => ({ models: { kind: "own", choice } });
         // Before its first message: the list is where it runs, and a choice is the chat's.
         const before = await c.req("models.list", { chat });
         assert.ok(before.models.some((m) => m.id === "faux-2"), JSON.stringify(before.models));
-        const faux2 = { model: { provider: "faux", id: "faux-2" }, thinking: "high", reviewer: { kind: "follow" } };
+        const faux2 = { model: { provider: "faux", id: "faux-2" }, thinking: "high", reviewers: [{ kind: "follow" }] };
         const chosen = await c.req("chat.choose", { chat, ...own(faux2) });
         assert.deepEqual(chosen.models.chosen, { kind: "own", choice: faux2 });
         assert.deepEqual((await entry()).models.chosen.choice.model, faux2.model);
@@ -391,7 +391,7 @@ const tests = {
         assert.deepEqual((await running()).default, { model: faux2.model, thinking: "high" }, "kept across the rotation");
         // A choice in its session's prompt box is the chat's too.
         const { session } = await idle(c, scope);
-        const faux1 = { model: { provider: "faux", id: "faux-1" }, reviewer: { kind: "follow" } };
+        const faux1 = { model: { provider: "faux", id: "faux-1" }, reviewers: [{ kind: "follow" }] };
         await c.req("session.choose", { session: session.key, ...faux1 });
         assert.deepEqual((await entry()).models.chosen, { kind: "own", choice: faux1 });
         await say(c, chat, scope, "two", "b");
@@ -428,7 +428,7 @@ const tests = {
             const { model, thinking } = (await c.req("models.list", { chat })).default;
             return [model.id, thinking];
         };
-        const reviewer = async () => (await idle(c, scope)).session.reviewer;
+        const reviewers = async () => (await idle(c, scope)).session.reviewers;
 
         // The default changes: the conversation going on stays, and Clear Context's new one takes all of it.
         configure('main = "faux/faux-2:high"\nreviewer = "@main:low"');
@@ -437,10 +437,10 @@ const tests = {
         assert.equal(changed.default.model, "faux/faux-2", "what the default is now");
         await say(c, chat, scope, "two", "b");
         assert.equal(answeredBy(ctx, chat), "faux-1", "not in the middle of a conversation");
-        assert.deepEqual(await reviewer(), { kind: "follow" });
+        assert.deepEqual(await reviewers(), [{ kind: "follow" }]);
         await c.req("chat.clear", { chat });
         assert.deepEqual(await running(), ["faux-2", "high"]);
-        assert.deepEqual(await reviewer(), { kind: "follow", thinking: "low" });
+        assert.deepEqual(await reviewers(), [{ kind: "follow", thinking: "low" }]);
         // One that names no level: the model's own, not the one the last conversation had.
         await say(c, chat, scope, "three", "c");
         configure('main = "faux/faux-2"');
@@ -458,7 +458,7 @@ const tests = {
         assert.equal(answeredBy(ctx, chat), "faux-1", "the prompt waited for the model");
 
         // Its own choice: a changed default doesn't touch it.
-        const mine = { model: { provider: "faux", id: "faux-2" }, thinking: "low", reviewer: { kind: "follow" } };
+        const mine = { model: { provider: "faux", id: "faux-2" }, thinking: "low", reviewers: [{ kind: "follow" }] };
         await c.req("chat.choose", { chat, models: { kind: "own", choice: mine } });
         configure('main = "faux/faux-1"');
         await c.req("chat.clear", { chat });
@@ -480,7 +480,7 @@ const tests = {
         configure('main = "faux/faux-2"\nreviewer = "@main:high"');
         await say(c, chat, scope, "seven", "g");
         assert.deepEqual(await running(), ["faux-2", startsAt]);
-        assert.deepEqual(await reviewer(), { kind: "follow", thinking: "high" });
+        assert.deepEqual(await reviewers(), [{ kind: "follow", thinking: "high" }]);
 
         // A configuration that names nothing: pi's own default, not what the last conversation ran on. The running
         // chat's list says what that is, beside what its pi runs on.
@@ -512,7 +512,7 @@ const tests = {
         );
         const { chat } = await c.req("chat.open", { scope });
         const starts = (await c.req("models.list", { chat })).default;
-        const own = (id, provider = "faux") => ({ kind: "own", choice: { model: { provider, id }, reviewer: { kind: "follow" } } });
+        const own = (id, provider = "faux") => ({ kind: "own", choice: { model: { provider, id }, reviewers: [{ kind: "follow" }] } });
         await c.req("chat.choose", { chat, models: own("test", "unconfigured") });
         await c.req("chat.send", { chat, message_id: "a", text: "one" });
         const failed = await until(
@@ -563,7 +563,7 @@ const tests = {
         });
         const scope = { kind: "parent", project: await projectID(c, ctx.source), item };
         const { chat } = await c.req("chat.open", { scope });
-        const own = { model: { provider: "faux", id: "faux-1" }, reviewer: { kind: "follow" } };
+        const own = { model: { provider: "faux", id: "faux-1" }, reviewers: [{ kind: "follow" }] };
         await c.req("chat.choose", { chat, models: { kind: "own", choice: own } });
         mkdirSync(join(ctx.source, ".piton"), { recursive: true });
         writeFileSync(
@@ -707,7 +707,7 @@ const tests = {
         await c.req("settings.entry", { ...profile, change: { kind: "set", value: models } });
         const listed = await c.req("models.list", { settings: "models" });
         assert.ok(listed.models.some((m) => m.id === "faux-2"), JSON.stringify(listed));
-        assert.deepEqual(listed.profiles.e2e, { model: "faux/faux-2", thinking: "low", reviewer: { kind: "follow" } });
+        assert.deepEqual(listed.profiles.e2e, { model: "faux/faux-2", thinking: "low", reviewers: [{ kind: "follow" }] });
         await c.req("settings.entry", { ...profile, change: { kind: "remove" } });
         await c.req("chat.clear", { chat });
         await say(c, chat, scope, "env", "b");

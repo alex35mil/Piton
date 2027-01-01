@@ -549,7 +549,7 @@ CREATE TABLE sessions (
   started_by_chat INTEGER REFERENCES chats (id),         -- these two refer to rows with #1169: until then a deleted starter's row goes, and its number stays here
   started_by_session INTEGER REFERENCES sessions (id),
   model TEXT, gates TEXT NOT NULL,
-  reviewers TEXT NOT NULL,                               -- the reviewers its reviews use, in order, JSON; one, as `reviewer`, until #1108
+  reviewers TEXT NOT NULL,                               -- the reviewers its reviews use, in order, JSON; exactly one until #39
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   message_at INTEGER,

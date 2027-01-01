@@ -406,7 +406,7 @@ async fn a_session_changes_only_its_project() {
     );
     server.view = View::Session(Box::new(crate::agent::facts::Facts {
         runtime: crate::config::SessionRuntime::Sandbox,
-        reviewer: Default::default(),
+        reviewers: Default::default(),
         gates: Default::default(),
         grants: crate::config::GrantFilter::All.into(),
         protected: crate::agent::Protected::new(&crate::agent::ProtectedFacts {

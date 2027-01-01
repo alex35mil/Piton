@@ -535,6 +535,11 @@ mod tests {
             choice: crate::pi::models::ModelChoice::new(None, Some(crate::pi::models::ThinkingLevel::High)),
         };
         state.set_chat_models(stale.id, &models).unwrap();
+        let reviewers: String = state
+            .conn()
+            .query_row("SELECT models -> '$.reviewers' FROM chats", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(reviewers, r#"[{"kind":"follow"}]"#, "a list");
         stale.session = Some(3);
         state.put_chat(&stale).unwrap();
         let read = state.chat(stale.id).unwrap().unwrap();

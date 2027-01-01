@@ -90,6 +90,25 @@ public enum Reviewer: Sendable, Hashable, Codable {
     }
 }
 
+/// The reviewers a session's reviews use, as the daemon keeps and sends them: a list, which has one reviewer until reviews
+/// run several. Another length doesn't decode, so the app never shows a part of what's set.
+struct Reviewers: Codable {
+    let one: Reviewer
+
+    init(_ one: Reviewer) { self.one = one }
+
+    init(from decoder: Decoder) throws {
+        let list = try [Reviewer](from: decoder)
+        guard let one = list.first, list.count == 1 else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "\(list.count) reviewers instead of one"))
+        }
+        self.one = one
+    }
+
+    func encode(to encoder: Encoder) throws { try [one].encode(to: encoder) }
+}
+
 /// The model and thinking level chosen for a session's launch: either may be left to pi's default.
 public struct ModelChoice: Sendable, Hashable, Codable {
     public var model: ModelSelection?
@@ -106,6 +125,24 @@ public struct ModelChoice: Sendable, Hashable, Codable {
         self.titles = titles
         self.model = model
         self.thinking = thinking
+    }
+
+    private enum Keys: String, CodingKey { case model, thinking, reviewers, titles }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        model = try c.decodeIfPresent(ModelSelection.self, forKey: .model)
+        thinking = try c.decodeIfPresent(ThinkingLevel.self, forKey: .thinking)
+        reviewer = try c.decode(Reviewers.self, forKey: .reviewers).one
+        titles = try c.decodeIfPresent(String.self, forKey: .titles)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(thinking, forKey: .thinking)
+        try c.encode(Reviewers(reviewer), forKey: .reviewers)
+        try c.encodeIfPresent(titles, forKey: .titles)
     }
 
     /// Nothing chosen: pi's defaults.

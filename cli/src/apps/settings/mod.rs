@@ -2145,6 +2145,13 @@ pub enum SetError {
     Unknown { scope: Scope, key: String },
     #[error("{key}: expected {expected}")]
     WrongType { key: String, expected: &'static str },
+    /// Models that can't be read, with why: more reviewers than reviews run, say.
+    #[error("{key}: expected {expected}: {reason}")]
+    WrongModels {
+        key: String,
+        expected: &'static str,
+        reason: String,
+    },
     #[error("{key} has no Local choice: a client setting is set per device section")]
     NoLocal { key: String },
     #[error("{key} is a client setting: say which device section to set")]
@@ -2603,10 +2610,10 @@ mod tests {
                 ValueType::Token { .. } => panic!("{}: a customization isn't a catalog entry", entry.key),
                 // The apps' form, read back as it was sent.
                 ValueType::Models => {
-                    json!({ "kind": "own", "choice": { "model": "p/a", "thinking": "high", "reviewer": { "kind": "follow" } } })
+                    json!({ "kind": "own", "choice": { "model": "p/a", "thinking": "high", "reviewers": [{ "kind": "follow" }] } })
                 }
                 ValueType::ModelProfiles => {
-                    json!({ "work": { "model": "p/a", "reviewer": { "kind": "fixed", "model": "p/b", "thinking": "low" } } })
+                    json!({ "work": { "model": "p/a", "reviewers": [{ "kind": "fixed", "model": "p/b", "thinking": "low" }] } })
                 }
                 ValueType::Flags { colors, .. } => json!({ "on_hold": { "name": "On Hold", "color": colors[0].name } }),
                 // The opposite of what no file shows (an unset sandbox switch shows the profile's value).
@@ -3551,7 +3558,7 @@ mod tests {
         assert_eq!(
             named.value,
             json!({ "kind": "profile", "name": "work", "choice": {
-                "model": "p/b", "thinking": "high", "reviewer": { "kind": "follow" }
+                "model": "p/b", "thinking": "high", "reviewers": [{ "kind": "follow" }]
             } })
         );
         set(named.value.clone(), Some(true)).unwrap();
@@ -3567,6 +3574,21 @@ mod tests {
         );
         assert!(set(json!("work"), None).is_err());
         assert!(set(json!({ "kind": "own", "choice": { "thinking": "high" } }), None).is_err());
+        // More reviewers than a review runs: the reason is said, for the defaults and for a profile.
+        let several = json!({ "reviewers": [{ "kind": "follow" }, { "kind": "follow" }] });
+        let why = crate::pi::models::ReviewersError::Several { count: 2 }.to_string();
+        let refused = set(json!({ "kind": "own", "choice": several }), None).unwrap_err();
+        assert!(refused.contains(&why), "{refused}");
+        let refused = validate_entry(EntryRequest {
+            scope: Scope::Project,
+            key: models::PROFILES.into(),
+            entry: "work".into(),
+            file: Sharing::Local,
+            change: entries::EntryChangeRequest::Set { value: several },
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains(&why), "{refused}");
         assert_eq!(std::fs::read_to_string(&local).unwrap(), before);
 
         // A picked model is an exact reference, shown by its name once saved.
@@ -3576,7 +3598,7 @@ mod tests {
         assert_eq!(
             shown().value,
             json!({ "kind": "own", "choice": {
-                "model": "p/team/c", "reviewer": { "kind": "follow" }, "titles": "haiku"
+                "model": "p/team/c", "reviewers": [{ "kind": "follow" }], "titles": "haiku"
             } })
         );
         set(Value::Null, None).unwrap();

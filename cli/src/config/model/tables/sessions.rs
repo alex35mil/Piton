@@ -38,11 +38,35 @@ impl Checkout {
 }
 
 /// A profile's name from `[models.profiles]`, or a selection written in place (`main`, `reviewer`, `titles`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum Selection {
     Named(String),
     Inline(Profile),
+}
+
+/// Read by its type, a text or a table, so what's wrong inside the table is said, which serde drops when it tries one form
+/// after the other.
+impl<'de> Deserialize<'de> for Selection {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Forms;
+        impl<'de> serde::de::Visitor<'de> for Forms {
+            type Value = Selection;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a profile's name, or a table of models (`main`, `reviewer`, `titles`)")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<Selection, E> {
+                Ok(Selection::Named(name.into()))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Selection, A::Error> {
+                Profile::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Selection::Inline)
+            }
+        }
+        deserializer.deserialize_any(Forms)
+    }
 }
 
 /// How new sessions start.
@@ -334,6 +358,25 @@ mod tests {
             let t: SessionsTable = toml::from_str(&format!("[defaults.models]\nreviewer={bad:?}")).unwrap();
             assert!(t.check().is_err());
         }
+    }
+
+    /// What's wrong in models written in place is said, as in a profile.
+    #[test]
+    fn a_wrong_selection_says_what_is_wrong() {
+        let refused = |text: &str| toml::from_str::<SessionsTable>(text).unwrap_err().to_string();
+        let wrong = refused("[defaults.models]\nreviewer=5");
+        assert!(
+            wrong.contains("expected a reviewer's name, or a list of names"),
+            "{wrong}"
+        );
+        let wrong = refused("[defaults.models]\nmian='p/a'");
+        assert!(wrong.contains("unknown field `mian`"), "{wrong}");
+        let wrong = refused("[defaults]\nmodels=5");
+        assert!(wrong.contains("a profile's name, or a table of models"), "{wrong}");
+        let several: SessionsTable = toml::from_str("[defaults.models]\nreviewer=['@main', 'p/b']").unwrap();
+        let issue = several.check().unwrap_err();
+        assert_eq!(issue.key.to_string(), "sessions.defaults.models.reviewer");
+        assert!(issue.reason.contains("name only one"), "{}", issue.reason);
     }
 
     /// Each gate inherits on its own; unset ones are today's behavior.

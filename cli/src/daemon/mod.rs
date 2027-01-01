@@ -884,7 +884,7 @@ impl Daemon {
         // The session's view, which `piton` inside it asks for (`facts`). The grants it keeps are the launch's: a commit
         // or trust decision made during the session doesn't widen them.
         let facts = crate::agent::facts::Facts {
-            reviewer: Default::default(),
+            reviewers: Default::default(),
             // Read live from the record or the chat when asked (`agent/socket.rs`).
             gates: Default::default(),
             runtime,
@@ -1178,7 +1178,7 @@ impl Daemon {
             session::Run::Resume { .. } => match self.resumed_models(key) {
                 chats::NextModels::Default(default) => {
                     let main = named(&default).await?;
-                    self.take_reviewer(key, default.reviewer);
+                    self.take_reviewers(key, default.reviewers);
                     match self.records.get(key) {
                         Some(record) => self.complete_or_kept(&record, main).await,
                         None => main,
@@ -1186,7 +1186,7 @@ impl Daemon {
                 }
                 chats::NextModels::Own(own) => {
                     let main = named(&own).await?;
-                    self.take_reviewer(key, own.reviewer);
+                    self.take_reviewers(key, own.reviewers);
                     main
                 }
                 chats::NextModels::Kept => crate::pi::models::MainModel::default(),
@@ -1200,10 +1200,10 @@ impl Daemon {
         self.launch(launch, session, key, name, reading)
     }
 
-    /// A resumed chat session's reviewer, with the rest of its chat's models. One that can't be saved stays as it was.
-    fn take_reviewer(&self, key: SessionKey, reviewer: crate::pi::models::Reviewer) {
-        if let Err(e) = self.keep_reviewer(key, reviewer) {
-            crate::log!("session {key}: can't keep its chat's reviewer: {e}");
+    /// A resumed chat session's reviewers, with the rest of its chat's models. One that can't be saved stays as it was.
+    fn take_reviewers(&self, key: SessionKey, reviewers: crate::pi::models::Reviewers) {
+        if let Err(e) = self.keep_reviewers(key, reviewers) {
+            crate::log!("session {key}: can't keep its chat's reviewers: {e}");
         }
     }
 

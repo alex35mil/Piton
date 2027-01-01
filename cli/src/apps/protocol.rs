@@ -162,10 +162,10 @@ pub enum ViewRequest {
     },
     /// The model a live session's pi answers with from its next turn. pi records it in the session, never its settings.
     /// The model is its own object: its `id` would be the request's at the top level.
-    #[serde(rename = "session.set_reviewer")]
-    SessionSetReviewer {
+    #[serde(rename = "session.set_reviewers")]
+    SessionSetReviewers {
         session: u64,
-        reviewer: crate::pi::models::Reviewer,
+        reviewers: crate::pi::models::Reviewers,
     },
     /// Which workflow gates wait for the user in a session, live or stopped. A chat's session follows its chat's
     /// (`chat.set_gates`).
@@ -758,6 +758,20 @@ mod tests {
                 if choice.thinking == Some(crate::pi::models::ThinkingLevel::Xhigh) && choice.model.is_some()),
             "{request:?}"
         );
+        // Whichever way a list of several comes, its refusal has the reason.
+        let several = serde_json::json!({"reviewers": [{"kind": "follow"}, {"kind": "follow"}]});
+        let target = serde_json::json!({
+            "kind": "new_session", "project": "/p", "checkout": {"kind": "source"}, "runtime": "host", "choice": several
+        });
+        for request in [
+            serde_json::json!({"id": "s1", "type": "session.create", "draft": "d", "expected": target}),
+            serde_json::json!({"id": "s2", "type": "session.create", "target": target, "text": [{"text": "hi"}]}),
+            serde_json::json!({"id": "s3", "type": "draft.retarget", "draft": "d", "target": target}),
+            serde_json::json!({"id": "s4", "type": "chat.choose", "chat": 4, "models": {"kind": "own", "choice": several}}),
+        ] {
+            let refused = serde_json::from_value::<ViewEnvelope>(request.clone()).unwrap_err();
+            assert!(refused.to_string().contains("name only one"), "{request}: {refused}");
+        }
         let request = parse(serde_json::json!({"id": "r3", "type": "models.list", "session": 3}));
         assert!(
             matches!(
@@ -786,8 +800,8 @@ mod tests {
         );
         let request = parse(serde_json::json!({
             "id": "r3d", "type": "chat.choose", "chat": 4,
-            "models": {"kind": "own", "choice": {"thinking": "high", "reviewer": {"kind": "follow"}}},
-            "over": {"thinking": "low", "reviewer": {"kind": "follow"}}
+            "models": {"kind": "own", "choice": {"thinking": "high", "reviewers": [{"kind": "follow"}]}},
+            "over": {"thinking": "low", "reviewers": [{"kind": "follow"}]}
         }));
         assert!(
             matches!(&request, ViewRequest::ChatChoose { chat: 4, models: ChatModels::Own { choice }, over: Some(over) }

@@ -110,8 +110,8 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                     (facts.grants, facts.local_config) = looked
                         .await
                         .unwrap_or_else(|_| (crate::config::KeptGrants::none(), None));
-                    if let Some(reviewer) = daemon.reviewer(handle.key) {
-                        facts.reviewer = reviewer;
+                    if let Some(reviewers) = daemon.reviewers(handle.key) {
+                        facts.reviewers = reviewers;
                     }
                     if let Some(gates) = daemon.session_gates(handle.key) {
                         facts.gates = gates;

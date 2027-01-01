@@ -17,7 +17,7 @@ enum ListedSessions {
     static func session(_ key: Int64, _ fields: [String: JSON] = [:]) throws -> SessionEntry {
         let usual: [String: JSON] = [
             "key": .integer(key), "kind": .string("session"), "project": ProjectRef.at("/p/app").json,
-            "runtime": .string("sandbox"), "reviewer": .object(["kind": .string("follow")]),
+            "runtime": .string("sandbox"), "reviewers": .array([.object(["kind": .string("follow")])]),
             "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
             "created_at": .integer(key), "updated_at": .integer(key), "title": .string("Session \(key)"),
             "workspace": .string("/p/app.workers/w\(key)"),

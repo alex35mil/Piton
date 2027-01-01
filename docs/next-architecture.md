@@ -395,7 +395,7 @@ An agent can hand work to another agent in two ways:
 
 A subagent records what it's for, its model and thinking level, its state, and its conversation when that's kept. A reviewer is one kind. Another kind needs no new table.
 
-**Several reviewers:** a saved reviewer choice becomes a list, wherever it's kept: with a session, a chat, and a new session's draft. In configuration files, `reviewer` takes one name, as now, or a list, so nobody has to change theirs.
+**Several reviewers:** a saved reviewer choice becomes a list, wherever it's kept: with a session, a chat, and a new session's draft. In configuration files, `reviewer` takes one name, as now, or a list, so nobody has to change theirs. Until several can run (#39), a list names exactly one, and a longer one is refused where it's set.
 
 A review round lists its reviewers from its start, each with its model. Each one's report is empty until it finishes, so a reviewer that failed is seen. How the reports combine is left to the feature. The proposal is that any blocking finding blocks the round, and the agent merges duplicates.
 

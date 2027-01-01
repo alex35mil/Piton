@@ -138,7 +138,7 @@ public struct LongConversation: Sendable {
         var fields: [String: JSON] = [
             "key": .integer(Int64(session)), "kind": .string("session"), "project": ProjectRef.at(workspace).json,
             "checkout": .object(["kind": .string("source")]), "workspace": .string(workspace),
-            "runtime": .string("host"), "reviewer": .object(["kind": .string("follow")]),
+            "runtime": .string("host"), "reviewers": .array([.object(["kind": .string("follow")])]),
             "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
             "title": .string(title),
             "state": .string("live"),
