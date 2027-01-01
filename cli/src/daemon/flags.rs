@@ -27,7 +27,10 @@ impl Daemon {
             if !offered && state.flags()?.get(&key).is_none_or(|kept| kept.kind != *kind) {
                 return Err(RouteError::NoFlag { key: kind.clone() });
             }
-            state.put_flag(key, &flag, session::now_ms())?;
+            // Deleted since it was looked up.
+            if !state.put_flag(key, &flag, session::now_ms())? {
+                return Err(RouteError::Unknown { key });
+            }
         }
         let _ = self.list_changed.send(());
         Ok(())

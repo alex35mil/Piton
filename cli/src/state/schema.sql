@@ -480,7 +480,14 @@ CREATE TABLE worker_deletions (aside TEXT PRIMARY KEY, deletion TEXT NOT NULL);
 
 -- The sessions the user flagged (`flags.rs`), each with its kind's key (`session::flag::FlagKey`), its note, and when it
 -- was flagged or last edited.
-CREATE TABLE session_flags (session INTEGER PRIMARY KEY, kind TEXT NOT NULL, note TEXT, at INTEGER NOT NULL);
+CREATE TABLE session_flags (
+    session INTEGER NOT NULL REFERENCES sessions (id),
+    by TEXT NOT NULL CHECK (by IN ('user', 'agent')),        -- who set it: the user, until agents can (#974)
+    kind TEXT NOT NULL,
+    note TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (session, by)
+) STRICT;
 
 -- What sessions' agents showed the user (`previews.rs`, `crate::previews`), each by its session and title.
 CREATE TABLE previews (

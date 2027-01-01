@@ -2005,8 +2005,9 @@ switch what it shows ("Floating panel", above). The list is taken as the picker 
 unread, which means there's something new to read, a flag is the user's alone: only they set, edit, or clear it, and nothing
 that happens in the session changes it. No reply, tool result, or message an agent gets carries one.
 
-- **Kept** in the state database by the session's key (`session_flags`), with its kind's key, so it's the same on every
-  device. A chat's is on the session that runs it and moves to the chat's next one (`State::move_flag`).
+- **Kept** in the state database (`session_flags`) with its kind's key, so it's the same on every device. It refers to its
+  session, so none is kept for a session that's gone, and says who set it (`by`): always the user, with room beside theirs for
+  an agent's (#974). A chat's is on the session that runs it and moves to the chat's next one (`State::move_flag`).
 - **Kinds:** four defaults (`DEFAULTS`: Needs Decision, Needs Review, Monitoring, On Hold), with `[sessions.flags]` of the host file, the
   file for preferences that are the same on every device, over them: an entry adds a kind or changes the one of its key, and
   `false` removes it. So adding one keeps the defaults, and none is special. A kind has a `name`, a `color`, a
@@ -4063,7 +4064,7 @@ with its source and time), `session_tracker_items` (the tracker items each sessi
 widget and the session list follow), `session_workflow_entities` (the entity each session works on, the newest it started or
 resumed: a local Task has no item to find it by); and `devices` (the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
 where something happened the user hasn't seen, with when), `session_flags` (the sessions the user flagged, each
-with its kind's key and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, each preview with
+with who set it, its kind's key, and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, each preview with
 its session's project and a place for the item it's for, which nothing fills in yet; the
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
 on them, their pictures beside the pages), and `project_apps` and `project_app_host_answers` (the live project apps, each with its
