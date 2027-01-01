@@ -781,7 +781,7 @@ impl SessionTask {
             SessionCmd::Form { asked, owner } => self.ask_form(asked, owner),
             SessionCmd::Pick { asked } => self.enqueue(Ask::Pick(asked)),
             SessionCmd::Settle => self.settle(),
-            SessionCmd::RunCommand { request, reply } => self.run_command(request, reply),
+            SessionCmd::RunCommand { request, last, reply } => self.run_command(request, last, reply),
             SessionCmd::RunFailed { request, last, reply } => self.run_failed(request, last, reply),
             SessionCmd::Refusal(refusal) => self.on_refusal(refusal),
             SessionCmd::NetworkAsk { user, to, reply } => self.network_ask(user, to, reply),

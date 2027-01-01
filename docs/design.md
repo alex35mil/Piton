@@ -4915,9 +4915,12 @@ with no helper and no policy, and only a saved `runtime = "host"` entry or the u
   `user_bash` the same way (`origin: {kind: "typed", command, env}`). Outside a daemon-launched sandboxed session pi's
   own bash stays.
 - The daemon accepts a request only for a bash call pi reported running (`tool_execution_start`) with exactly that
-  command, once per call; a rerun only when that call's arguments asked for it (`rerun: {runtime}`). A typed
-  command always runs at the session's policy. The daemon picks the shell and `shellCommandPrefix` from pi's settings
-  files (the agent directory's and the workspace's `.pi/`, neither writable from the sandbox).
+  command, once per call; a rerun only when that call's arguments asked for it (`rerun: {runtime}`). The report and the
+  request come on two ways (pi's output and `agent.sock`), so a request can be read first: one for a call pi hasn't
+  reported looks for the report for about 5 s, and is refused when it's still missing at the last look; one with another
+  command than the reported call's is refused at once. A typed command always runs at the session's policy. The daemon
+  picks the shell and `shellCommandPrefix` from pi's settings files (the agent directory's and the workspace's `.pi/`,
+  neither writable from the sandbox).
 - At the session's own policy the command gets the environment the extension sends (pi's shell environment); widened,
   the session's launch environment, so a request can't point a granted command at its own `PATH`. Either reaches only
   the command: `piton sandbox-exec` runs outside any sandbox until it applies one, and the dynamic loader reads `DYLD_*`
