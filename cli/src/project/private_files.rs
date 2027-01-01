@@ -825,6 +825,38 @@ pub fn is_private(name: &OsStr) -> bool {
     name.eq_ignore_ascii_case(LOCAL) || is_local_settings(name) || is_unseen(name)
 }
 
+/// Why Git doesn't bring a checkout up to another commit: that's the user's to do, with a look at their private files.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UsersTurn {
+    #[error(
+        "the update changes {path}, a name that's kept for your own files. If it isn't meant to be in Git, remove it on the remote"
+    )]
+    Named { path: String },
+    #[error("{SHARED_PATH} is a link, and Piton updates only with an ordinary folder there. Make it one")]
+    Linked,
+    #[error(transparent)]
+    CantTell(Box<Exposure>),
+}
+
+/// Whether Git may change `paths`, as it names them, in `checkout`: none concerns a private file ([`concerns`]), and the
+/// work files are in the checkout's own folder. By names alone, so it holds whatever is on the disk.
+pub fn may_change<'a>(checkout: &Path, paths: impl IntoIterator<Item = &'a str>) -> std::result::Result<(), UsersTurn> {
+    if let Some(path) = paths.into_iter().find(|path| concerns(path)) {
+        return Err(UsersTurn::Named { path: path.into() });
+    }
+    match is_link(&checkout.join(SHARED_PATH)) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(UsersTurn::Linked),
+        Err(e) => Err(UsersTurn::CantTell(Box::new(e))),
+    }
+}
+
+/// Whether `path`, as Git names it in a checkout, is a private file of it, or above or below one.
+fn concerns(path: &str) -> bool {
+    let mut names = path.split('/').map(OsStr::new);
+    names.next().is_some_and(|name| name.eq_ignore_ascii_case(PITON_DIR)) && names.next().is_none_or(is_private)
+}
+
 /// How the folders of [`Unseen`] start, before the process and a count.
 const UNSEEN: &str = ".piton-";
 
