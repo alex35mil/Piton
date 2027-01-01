@@ -118,6 +118,8 @@ pub struct OpenedProject {
     pub defaults: super::defaults::SessionDefaults,
     #[serde(flatten)]
     pub project: ProjectRef,
+    /// The host its number counts on, for a draft's target (`ProjectOnHost`).
+    pub host: String,
     pub workflows: WorkflowsState,
     pub tracker: TrackerState,
     /// Piton has never worked in it: no session was ever created there and its chat never had a message (a favorite's
@@ -255,6 +257,7 @@ impl Daemon {
             project: OpenedProject {
                 defaults,
                 project,
+                host: self.host_id.clone(),
                 workflows,
                 tracker,
                 first_open,

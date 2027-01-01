@@ -263,9 +263,39 @@ public enum AttachableImage {
     public static let maxPerDraft = 10
 }
 
+/// How a new session's target names its project.
+public enum DraftProject: Sendable, Hashable, Codable {
+    /// By its number, on the host that counts it: another host's project can have the same one.
+    case known(ProjectID, host: String)
+    /// By its folder: how the app kept it before projects had numbers (`UnsentStorage`). The host finds the project.
+    case path(String)
+
+    private enum Keys: String, CodingKey { case id, host, path }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        if let path = try c.decodeIfPresent(String.self, forKey: .path) {
+            self = .path(path)
+        } else {
+            self = .known(
+                try c.decode(ProjectID.self, forKey: .id), host: try c.decode(String.self, forKey: .host))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .known(let id, let host):
+            try c.encode(id, forKey: .id)
+            try c.encode(host, forKey: .host)
+        case .path(let path): try c.encode(path, forKey: .path)
+        }
+    }
+}
+
 /// What a draft is for.
 public enum DraftTarget: Sendable, Hashable, Codable {
-    /// A session that doesn't exist yet: its project (the source checkout) and choices.
+    /// A session that doesn't exist yet: its project and choices.
     case newSession(NewSession)
     /// An existing session's prompt box.
     case session(SessionKey)
@@ -278,7 +308,7 @@ public enum DraftTarget: Sendable, Hashable, Codable {
         case "new_session":
             self = .newSession(
                 NewSession(
-                    project: try c.decode(String.self, forKey: .project),
+                    project: try c.decode(DraftProject.self, forKey: .project),
                     checkout: try c.decode(CheckoutChoice.self, forKey: .checkout),
                     runtime: try c.decode(SessionRuntime.self, forKey: .runtime),
                     item: try c.decodeIfPresent(SessionItem.self, forKey: .item),

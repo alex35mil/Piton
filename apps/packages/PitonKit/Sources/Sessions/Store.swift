@@ -204,6 +204,7 @@ public final class Store {
             case .work(let work):
                 diagnostics.record(
                     "unsent.loaded entries=\(work.entries.count) messages=\(work.messages.count)", detail: .info)
+                self?.filedTexts.formUnion(work.texts.map(\.key))
                 self?.unsentWork.prepend(work)
             case .setAside:
                 diagnostics.record("unsent.set_aside reason=unreadable", detail: .info)
@@ -224,12 +225,16 @@ public final class Store {
     /// only while the connection isn't known to be live, or when `withText` (leaving the foreground).
     @discardableResult
     private func persist(withText: Bool = false) -> Task<Void, Never> {
-        let work = unsentWork.persisted(withText: withText || !link.isConnected)
+        let work = unsentWork.persisted(withText: withText || !link.isConnected, filed: filedTexts)
+        filedTexts = Set(work.texts.map(\.key))
         writes += 1
         let version = writes
         let writer = writer
         return Task { await writer.write(work, version: version) }
     }
+
+    /// The drafts with a text in the file: one that waits behind something else isn't taken out before the host answered it.
+    @ObservationIgnored private var filedTexts: Set<String> = []
 
     /// Writes made so far, numbering each so the writer never lets an older one replace a newer one.
     @ObservationIgnored private var writes: UInt64 = 0
@@ -885,7 +890,9 @@ public final class Store {
     private func deliverOutbox() {
         guard delivering == nil, loading == nil else { return }
         delivering = Task { [weak self] in
-            while let self, let connection = self.connection, self.link.isConnected, let entry = self.unsentWork.next {
+            while let self, let connection = self.connection, self.link.isConnected,
+                let entry = self.unsentWork.next(on: self.connectedHost)
+            {
                 let delivered = await self.deliver(entry, over: connection)
                 // A connection that dropped meanwhile may already have been replaced: carry on over the new one.
                 if !delivered && self.connection === connection { break }
@@ -900,6 +907,8 @@ public final class Store {
         case taken
         /// The host refused it, saying why.
         case refused(String)
+        /// There's nothing of it left to send: it's over, like a refusal nothing can change.
+        case undeliverable(String)
         /// The connection lost it: it goes again on the next one.
         case lost(Connection.RequestError)
     }
@@ -942,6 +951,8 @@ public final class Store {
             outcome = .taken
         } catch let error as Connection.RequestError where error.isLost {
             outcome = .lost(error)
+        } catch let missing as MissingImage {
+            outcome = .undeliverable(missing.description)
         } catch {
             outcome = .refused(String(describing: error))
             if case .text(let draft) = entry { answerText(draft, .failure(error)) }
@@ -950,27 +961,30 @@ public final class Store {
             switch outcome {
             case .taken: answerText(draft, .success(kept))
             case .lost(let error): answerText(draft, .failure(error))
-            case .refused: break
+            case .refused, .undeliverable: break
             }
         }
         switch outcome {
         case .taken:
             unsentWork.answered(entry)
+        case .undeliverable(let reason):
+            unsentWork.answered(entry)
+            if case .attach(let image) = entry { tell(image.id, .refused(DraftRefusal(message: reason))) }
         case .refused(let reason):
             switch entry {
             case .message(let message):
                 // It waits, failed, for Retry or Delete.
                 unsentWork.update(message: message.id) { $0.state = .failed(reason) }
             case .attach(let image):
-                unsentWork.answered(entry)
+                if unsentWork.refused(entry) { break }
                 images[image.id] = nil
                 tell(image.id, .refused(DraftRefusal(message: reason)))
             case .detach(_, let image):
                 unsentWork.answered(entry)
                 tell("detach:\(image)", .refused(DraftRefusal(message: reason)))
             case .text:
-                // The box's next change shows why (a text save) or finds the image already gone (a removal).
-                unsentWork.answered(entry)
+                // The box's next save shows why.
+                unsentWork.refused(entry)
             }
         case .lost(.notSent):
             // Never written: the host can't have it, and it can still be taken back unless an earlier send went out.
@@ -983,13 +997,18 @@ public final class Store {
         record(entry, outcome)
         // Lost: whatever text is unanswered goes to the device too, while the link still reads connected.
         switch outcome {
-        case .taken, .refused: persist()
+        case .taken, .refused, .undeliverable: persist()
         case .lost: persist(withText: true)
         }
         switch outcome {
-        case .taken, .refused: return true
+        case .taken, .refused, .undeliverable: return true
         case .lost: return false
         }
+    }
+
+    /// An image whose data isn't on the device any more.
+    private struct MissingImage: Error, CustomStringConvertible {
+        var description: String { "the image's data wasn't kept" }
     }
 
     /// What the host answered an unsent entry.
@@ -1034,7 +1053,7 @@ public final class Store {
         case .attach(let image):
             guard let data = await writer.image(image.id) ?? images[image.id] else {
                 // Its data is gone (a failed write, then a relaunch): nothing to send.
-                throw Connection.RequestError.refused("the image's data wasn't kept")
+                throw MissingImage()
             }
             // Recorded as maybe on the host before it goes, so a removal after a kill tells the host.
             unsentWork.markSent(image: image.id, of: image.draft)
@@ -1063,6 +1082,7 @@ public final class Store {
         switch outcome {
         case .taken: diagnostics.record("unsent.taken \(what)", detail: .info)
         case .refused: diagnostics.record("unsent.refused \(what)", detail: .info)
+        case .undeliverable: diagnostics.record("unsent.undeliverable \(what)", detail: .info)
         case .lost(let error):
             diagnostics.record("unsent.lost \(what) error=\(Diagnostics.failure(error))", detail: .info)
         }
@@ -1220,23 +1240,33 @@ public final class Store {
     /// request failed.
     public func openProject(_ project: String) async throws -> ProjectOpen {
         let open = try await require().openProject(project)
-        if case .ready(let opened) = open { openedProjects[opened.project.path] = opened.project }
+        if case .ready(let opened) = open {
+            promptProjects[.known(opened.project.id, host: opened.host)] = opened.project
+        }
         return open
     }
 
-    /// The projects opened for a new session, by path: a new prompt's may have nothing in the session list yet.
-    private var openedProjects: [String: ProjectRef] = [:]
+    /// The projects opened for a new session, and those of its drafts: a new prompt's may have nothing in the session list yet,
+    /// and an emptied one's nothing any more.
+    private var promptProjects: [DraftProject: ProjectRef] = [:]
 
-    /// The project whose source checkout is at `path`, as a new session names it: one of the session list's, or one opened
-    /// for the prompt.
-    public func project(at path: String) -> ProjectRef? {
+    /// The project a new session names: one of the session list's, or one opened for the prompt. None for one the host
+    /// has still to find by its folder.
+    public func project(_ named: DraftProject) -> ProjectRef? {
+        guard case .known(let id, let host) = named else { return nil }
         let listed = sessions.compactMap(\.project) + chats.compactMap(\.scope.project) + drafts.compactMap(\.project)
-        return listed.first { $0.path == path } ?? openedProjects[path]
+        // The list is the connected host's.
+        let its = daemon.map { $0.hostID == host } ?? true
+        return (its ? listed.first { $0.id == id } : nil) ?? promptProjects[named]
     }
 
     /// Its name; its folder's, for one the host hasn't named yet.
-    public func projectName(at path: String) -> String {
-        project(at: path)?.name ?? URL(fileURLWithPath: path).lastPathComponent
+    public func projectName(_ named: DraftProject) -> String {
+        if let project = project(named) { return project.name }
+        return switch named {
+        case .known: "Project"
+        case .path(let path): URL(fileURLWithPath: path).lastPathComponent
+        }
     }
 
     /// Saves a prompt box's text under `key` (empty deletes it). The draft as the host keeps it, or nil; throws when the
@@ -1254,6 +1284,16 @@ public final class Store {
             deliverOutbox()
             throw Connection.RequestError.notSent
         }
+        // Another host's project, or this one hasn't said yet who it is: kept here, for its own.
+        guard UnsentWork.takes(target, connectedHost) else {
+            persist(withText: true)
+            guard connectedHost != nil, !text.isEmpty else { throw Connection.RequestError.notSent }
+            throw KeptSave(
+                reason: "This was written for a project on another Mac. It stays on this device until that one is back."
+            )
+        }
+        // The file has an older text of it, which a clearing, above all, mustn't leave there until the host answers.
+        if filedTexts.contains(key) { persist() }
         // A message to its session made before it is still on its way: sending ends the session's draft on the host, so
         // this save waits its turn, in order, and hears the host's answer when it comes. Any other save goes at once.
         guard !unsentWork.waitsForMessage(draft) else {
@@ -1280,10 +1320,17 @@ public final class Store {
             persist(withText: true)
             throw error
         } catch {
-            unsentWork.answered(.text(draft))
+            unsentWork.refused(.text(draft))
             persist()
             throw error
         }
+    }
+
+    /// A text save for another host's project wasn't sent, and stays on the device until that host is back, unless the box saves
+    /// another text, or none, before.
+    struct KeptSave: Error, CustomStringConvertible {
+        let reason: String
+        var description: String { reason }
     }
 
     // MARK: Images
@@ -1637,7 +1684,7 @@ public final class Store {
     /// settings).
     private func project(of target: ModelsFor) -> ProjectID? {
         switch target {
-        case .prompt(.target(.newSession(let session))): project(at: session.project)?.id
+        case .prompt(.target(.newSession(let session))): project(session.project)?.id
         case .prompt(.target(.session(let key))), .prompt(.session(let key)): entry(key)?.project?.id
         case .prompt(.chat(let id)): chat(id)?.scope.project?.id
         case .settings: nil
@@ -1955,6 +2002,9 @@ public final class Store {
         show(sessions, drafts: drafts, chats: chats)
     }
 
+    /// The host at the other end of this connection, once it said so. `daemon` may still be an earlier one's.
+    @ObservationIgnored private var connectedHost: String?
+
     /// The connection whose answers about drafts are taken.
     var draftConnection: String? { draftAnswers.connection }
 
@@ -1963,6 +2013,12 @@ public final class Store {
         var (sessions, drafts, chats) = (sessions, drafts, chats)
         draftAnswers.put(over: &sessions, drafts: &drafts, chats: &chats)
         if self.sessions != sessions { self.sessions = sessions }
+        for draft in drafts {
+            guard case .newSession(let session) = draft.target, let project = draft.project,
+                promptProjects[session.project] != project
+            else { continue }
+            promptProjects[session.project] = project
+        }
         if self.drafts != drafts { self.drafts = drafts }
         if self.chats != chats { self.chats = chats }
     }
@@ -2007,6 +2063,8 @@ public final class Store {
                 }
                 self.connection = connection
                 draftAnswers = DraftAnswers(connection: trace.id)
+                connectedHost = nil
+                unsentWork.release()
                 try await prepare(connection, trace: trace, started: started)
             } catch {
                 Diagnostics().record(
@@ -2106,6 +2164,11 @@ public final class Store {
             notify?(notification)
         case .daemon(let state):
             daemon = state
+            if connectedHost != state.hostID {
+                connectedHost = state.hostID
+                // What waited to hear whose projects these are. A save made from now on goes by itself.
+                if unsentWork.next(on: connectedHost) != nil { deliverOutbox() }
+            }
             // The host's shared client preferences, for starting offline.
             ClientPreferences().cache(state)
             #if os(macOS)

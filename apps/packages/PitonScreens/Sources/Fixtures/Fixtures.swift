@@ -638,7 +638,8 @@ enum Fixtures {
                     "key": "later", "text": [["text": "Try the sidebar with 200 sessions"]],
                     "updated_at": ago(minutes: 300), "project": ProjectRef.at(project).json,
                     "target": [
-                        "kind": "new_session", "project": .string(project), "checkout": ["kind": "new_worker"],
+                        "kind": "new_session", "project": DraftProject.at(project).json,
+                        "checkout": ["kind": "new_worker"],
                         "runtime": "sandbox", "gates": ["plan": false, "submit": true, "ship": true],
                     ],
                 ]

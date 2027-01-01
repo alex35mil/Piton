@@ -595,7 +595,7 @@ fn handle(
             Handled::Later(
                 async move {
                     daemon
-                        .target_models(target, crate::daemon::Caller::Apps)
+                        .target_models(*target, crate::daemon::Caller::Apps)
                         .await
                         .map(|list| json!(list))
                         .map_err(|e| e.to_string())
@@ -611,7 +611,7 @@ fn handle(
                         PromptPlace::Session { session } => daemon.session_commands(session).await,
                         PromptPlace::Chat { chat } => daemon.chat_commands(chat).await,
                         PromptPlace::Target { target } => {
-                            daemon.target_commands(target, crate::daemon::Caller::Apps).await
+                            daemon.target_commands(*target, crate::daemon::Caller::Apps).await
                         }
                     }
                     .map(|list| json!(list))
@@ -1005,7 +1005,11 @@ fn handle(
             };
             // The box's images go with the message. A repeat of a sent message (the same id) is answered by the
             // session before it reads them, and its draft is gone by then.
-            let images = match draft.as_ref().map(|key| daemon.images_for_pi(key)).transpose() {
+            let images = match draft
+                .as_ref()
+                .map(|draft| daemon.images_for_pi(&crate::daemon::SentDraft::Box(draft.clone()), session))
+                .transpose()
+            {
                 Ok(images) => images.unwrap_or_default(),
                 Err(e) => return Handled::Now(Err(e.to_string())),
             };

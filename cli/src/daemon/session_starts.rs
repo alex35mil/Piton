@@ -706,7 +706,7 @@ impl Daemon {
     ) -> Result<Started, StartRefusal> {
         let runtime = self.session_defaults(&agent.project)?.runtime;
         let target = TargetRequest::NewSession {
-            project: agent.project.clone(),
+            project: session::DraftProject::at(&agent.project),
             checkout: Some(checkout),
             runtime: Some(runtime),
             item,

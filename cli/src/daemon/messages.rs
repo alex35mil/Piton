@@ -7,7 +7,7 @@
 
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use super::{Caller, Daemon, RouteError, chats::chat_name};
+use super::{Caller, Daemon, RouteError, chats::chat_name, drafts::CheckedTarget};
 use crate::{
     apps::PromptPlace,
     chat::{ChatScope, Place},
@@ -20,7 +20,7 @@ use crate::{
     },
     project::identity::ProjectId,
     relations::{TrackerItem, TrackerItemId, TrackerItemStatus},
-    session::{self, DraftTarget, Lifecycle, Owner, SessionCmd, SessionKey, SessionStatus, lock},
+    session::{self, Lifecycle, Owner, SessionCmd, SessionKey, SessionStatus, lock},
 };
 
 /// What a sent message comes to, for the agent.
@@ -394,12 +394,9 @@ impl Daemon {
                     .map(|project| self.agents_of(project, None, Some(Recipient::Chat { chat })))
                     .unwrap_or_default())
             }
-            PromptPlace::Target { target } => match self.draft_target(target, Caller::Apps)? {
-                DraftTarget::NewSession { project, .. } => {
-                    let its = self.project_of(&self.project_source(&project)?)?.project;
-                    Ok(self.agents_of(&project, its, None))
-                }
-                DraftTarget::Session { session } => self.session_prompt_agents(session),
+            PromptPlace::Target { target } => match self.checked_target(*target, Caller::Apps)? {
+                CheckedTarget::NewSession(new) => Ok(self.agents_of(new.place.source(), new.found.project, None)),
+                CheckedTarget::Session { session } => self.session_prompt_agents(session),
             },
         }
     }

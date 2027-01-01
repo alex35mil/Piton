@@ -36,7 +36,7 @@ struct FloatingPanelTests {
         try JSON.object([
             "key": .string(key), "text": MessageText(text).json, "updated_at": .integer(5),
             "project": ProjectRef.at("/p/app").json,
-            "target": NewSession(project: "/p/app", checkout: .source).target.json,
+            "target": NewSession(project: .at("/p/app"), checkout: .source).target.json,
         ]).decode(Draft.self)
     }
 

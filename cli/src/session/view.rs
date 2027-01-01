@@ -4679,7 +4679,10 @@ mod tests {
                         size: 2048,
                     }],
                     target: crate::session::DraftTarget::NewSession {
-                        project: "/Users/me/Projects/app".into(),
+                        project: crate::project::identity::ProjectOnHost {
+                            id: app_project().id,
+                            host: "0123456789abcdef0123456789abcdef".into(),
+                        },
                         checkout: crate::session::NewCheckout::NewWorker,
                         runtime: SessionRuntime::Sandbox,
                         item: Some(crate::relations::TrackerItem {
@@ -4809,6 +4812,7 @@ mod tests {
                         project: crate::daemon::OpenedProject {
                             defaults: Default::default(),
                             project: app_project(),
+                            host: "0123456789abcdef0123456789abcdef".into(),
                             workflows: crate::daemon::WorkflowsState::Ready,
                             tracker: crate::daemon::TrackerState::Available,
                             first_open: false,
@@ -4818,6 +4822,7 @@ mod tests {
                         project: crate::daemon::OpenedProject {
                             defaults: Default::default(),
                             project: project_ref(2, "/Users/me/Projects/new"),
+                            host: "0123456789abcdef0123456789abcdef".into(),
                             workflows: crate::daemon::WorkflowsState::NotSetUp,
                             tracker: crate::daemon::TrackerState::None,
                             first_open: true,

@@ -69,6 +69,8 @@ public enum ProjectOpen: Sendable, Hashable, Decodable {
 /// What the new-session flow knows about a chosen project, decided by the host under the trust the user gave.
 public struct OpenedProject: Decodable, Sendable, Hashable {
     public let project: ProjectRef
+    /// The host that counts the project's number.
+    public let host: String
     public let workflows: WorkflowsState
     public let tracker: TrackerAvailability
     public let defaults: Defaults
@@ -77,13 +79,14 @@ public struct OpenedProject: Decodable, Sendable, Hashable {
     public let firstOpen: Bool
 
     enum CodingKeys: String, CodingKey {
-        case workflows, tracker, defaults
+        case host, workflows, tracker, defaults
         case firstOpen = "first_open"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         project = try ProjectRef(from: decoder)
+        host = try c.decode(String.self, forKey: .host)
         workflows = try c.decode(WorkflowsState.self, forKey: .workflows)
         tracker = try c.decode(TrackerAvailability.self, forKey: .tracker)
         defaults = try c.decode(Defaults.self, forKey: .defaults)
@@ -100,8 +103,8 @@ public struct OpenedProject: Decodable, Sendable, Hashable {
 
     public func prompt(in checkout: CheckoutChoice, item: SessionItem? = nil) -> NewSession {
         NewSession(
-            project: project.path, checkout: checkout, runtime: defaults.runtime, item: item, choice: defaults.choice,
-            gates: defaults.gates)
+            project: .known(project.id, host: host), checkout: checkout, runtime: defaults.runtime, item: item,
+            choice: defaults.choice, gates: defaults.gates)
     }
 }
 
@@ -429,9 +432,9 @@ public enum CheckoutChoice: Sendable, Hashable, Codable {
 
 /// A session not created yet: its project and choices, as a new-session draft holds them.
 public struct NewSession: Sendable, Hashable {
-    /// Its project's source checkout: kept by path in what the device hasn't sent yet (`UnsentWork`), whose format
-    /// this is part of. `Store.project(at:)` finds the project.
-    public var project: String
+    /// Its project: kept with what the device hasn't sent yet (`UnsentWork`), whose format this is part of.
+    /// `Store.project(_:)` finds its name and folder.
+    public var project: DraftProject
     public var checkout: CheckoutChoice
     public var runtime: SessionRuntime
     public var item: SessionItem?
@@ -441,7 +444,7 @@ public struct NewSession: Sendable, Hashable {
     public var gates: Gates
 
     public init(
-        project: String, checkout: CheckoutChoice = .newWorker, runtime: SessionRuntime = .sandbox,
+        project: DraftProject, checkout: CheckoutChoice = .newWorker, runtime: SessionRuntime = .sandbox,
         item: SessionItem? = nil,
         choice: ModelChoice = .defaults,
         gates: Gates = .defaults

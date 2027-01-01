@@ -113,7 +113,9 @@ impl Daemon {
     ) -> Result<ModelList, ModelsError> {
         let (workspace, runtime) = self.lookup_workspace(target, caller)?;
         let mut list = self.list_models(&workspace, runtime).await?;
-        list.profiles = self.session_defaults(workspace.source())?.profiles;
+        // pi took a while: the profiles are that project's too, or there's no answer.
+        workspace.confirm().map_err(super::RouteError::from)?;
+        list.profiles = self.defaults_at(&workspace)?.profiles;
         Ok(list)
     }
 

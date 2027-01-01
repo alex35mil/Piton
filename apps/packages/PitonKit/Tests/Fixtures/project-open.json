@@ -23,6 +23,7 @@
       "id": 1,
       "name": "app",
       "path": "/Users/me/Projects/app",
+      "host": "0123456789abcdef0123456789abcdef",
       "workflows": "ready",
       "tracker": "available",
       "first_open": false
@@ -52,6 +53,7 @@
       "id": 2,
       "name": "new",
       "path": "/Users/me/Projects/new",
+      "host": "0123456789abcdef0123456789abcdef",
       "workflows": "not_set_up",
       "tracker": "none",
       "first_open": true

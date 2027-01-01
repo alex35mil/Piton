@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
-import { configHome, liveSession, newSession, piton, startSession } from "./config.mjs";
+import { configHome, liveSession, newSession, piton, projectNow, startSession } from "./config.mjs";
 import { agentRequest, cli, git, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const fakeFnox = resolve(import.meta.dirname, "../fixtures/fake-fnox.sh");
@@ -387,7 +387,8 @@ await runCases({
         await until(async () => elsewhere.test((await entry(c, key)).message ?? ""), "it doesn't say why");
         assert.ok((await entry(c, key)).draft, "its prompt is kept");
         // A new one of the project that's there now gets as far as it would anywhere.
-        const theirs = (await c.req("session.create", { target, text: "x", title: "Other" })).session.key;
+        const other = { ...target, project: await projectNow(c, app) };
+        const theirs = (await c.req("session.create", { target: other, text: "x", title: "Other" })).session.key;
         assert.doesNotMatch((await failed(c, theirs)).message, elsewhere);
         c.close();
     },

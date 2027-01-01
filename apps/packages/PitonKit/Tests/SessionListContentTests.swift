@@ -38,7 +38,7 @@ enum ListedSessions {
             "key": .string(key), "text": .array([.object(["kind": .string("text"), "text": .string(text)])]),
             "updated_at": .integer(Int64(at)), "project": ProjectRef.at(project).json,
             "target": .object([
-                "kind": .string("new_session"), "project": .string(project),
+                "kind": .string("new_session"), "project": DraftProject.at(project).json,
                 "checkout": .object(["kind": .string("new_worker")]), "runtime": .string("sandbox"),
                 "gates": .object(["plan": .bool(false), "submit": .bool(true), "ship": .bool(true)]),
             ]),

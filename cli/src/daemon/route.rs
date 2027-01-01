@@ -359,19 +359,39 @@ pub(super) enum OwnSession {
     TrustNeeded(crate::trust::TrustNeeded),
 }
 
-/// A new session's first prompt, as a draft for the session to keep until it's sent.
+/// A new session's first prompt.
 #[derive(Debug)]
 enum FirstPrompt {
     /// The user's new-session draft: saved and listed, and kept until the prompt is the session's or the chat has it.
-    Saved(Draft),
-    /// Given with the request (`CreateRequest::Direct`): never saved or listed before the session is.
-    Given(Draft),
+    Saved(Box<Draft>),
+    /// Given with the request (`CreateRequest::Direct`): never saved or listed before the session is, which keeps it under
+    /// `key`.
+    Given {
+        key: DraftKey,
+        text: session::message_text::MessageText,
+    },
 }
 
 impl FirstPrompt {
-    fn draft(&self) -> &Draft {
+    fn is_empty(&self) -> bool {
         match self {
-            FirstPrompt::Saved(draft) | FirstPrompt::Given(draft) => draft,
+            FirstPrompt::Saved(draft) => draft.text.is_blank() && draft.images.is_empty(),
+            FirstPrompt::Given { key: _, text } => text.is_blank(),
+        }
+    }
+
+    /// The draft that `session` keeps it as until it's sent.
+    fn of_session(self, session: SessionKey) -> Draft {
+        let target = DraftTarget::Session { session };
+        match self {
+            FirstPrompt::Saved(draft) => Draft { target, ..*draft },
+            FirstPrompt::Given { key, text } => Draft {
+                key,
+                text,
+                images: Vec::new(),
+                target,
+                updated_at: session::now_ms(),
+            },
         }
     }
 }
@@ -617,16 +637,12 @@ impl Daemon {
         }
     }
 
-    /// Saves a new record, with its first item when it was created for one and `draft` (its first prompt, moved to it),
+    /// Saves a new record, with its first item when it was created for one and `draft` (its first prompt, its own now),
     /// and tells the apps: no list has the session without its item or its prompt, so a parent's child is in the parent's
     /// group from its first list. A session of the user's saves its project's chat too, so the list has it.
     ///
     /// The drafts and the records are never locked together here: a draft's save reads a record under the drafts' lock.
     fn insert(&self, record: &Record, draft: Option<Draft>, from: crate::state::FoundSource) -> Result<()> {
-        let draft = draft.map(|draft| Draft {
-            target: DraftTarget::Session { session: record.key },
-            ..draft
-        });
         lock(&self.state)
             .create_session(record, draft.as_ref(), from)
             .map_err(|e| RouteError::State { message: e.to_string() })?;
@@ -911,12 +927,12 @@ impl Daemon {
     ) -> Result<crate::chat::ChatId> {
         let project = asked.source();
         match prompt {
-            FirstPrompt::Given(draft) => {
+            FirstPrompt::Given { key: _, text } => {
                 self.start_in_parent_chat(
                     project,
                     asked,
                     parent,
-                    draft.text.clone(),
+                    text.clone(),
                     None,
                     None,
                     session::StartedBy::User,
@@ -947,7 +963,7 @@ impl Daemon {
     /// Checks a creation request: the draft or target, the project, its trust, and that there's a first prompt. Saves
     /// nothing. Refused when the project isn't the one `asked` was found as, before a wait.
     fn check_request(&self, request: CreateRequest, caller: Caller, asked: Option<&CheckoutPlace>) -> Result<Checked> {
-        let (prompt, title) = match request {
+        let (prompt, target, title) = match request {
             CreateRequest::Draft { draft, expected } => {
                 let draft = self.drafts.get(&draft).ok_or(RouteError::NoDraft { key: draft })?;
                 if draft.target != *expected {
@@ -956,7 +972,7 @@ impl Daemon {
                         message: "Session choices changed. Check them before sending again.".into(),
                     });
                 }
-                // Checked again: the project may have changed since the draft was made.
+                // Checked again below: what's at the project's place may have changed since the draft was made.
                 let target = match &draft.target {
                     DraftTarget::NewSession {
                         project,
@@ -966,7 +982,7 @@ impl Daemon {
                         choice,
                         gates,
                     } => super::drafts::TargetRequest::NewSession {
-                        project: project.clone(),
+                        project: session::DraftProject::Known(project.clone()),
                         checkout: Some(checkout.clone()),
                         runtime: Some(*runtime),
                         item: item.clone(),
@@ -980,63 +996,70 @@ impl Daemon {
                         });
                     }
                 };
-                self.check_new_session(&target, caller)?;
-                self.check_saved_target(&draft.target)?;
-                (FirstPrompt::Saved(draft), None)
+                (FirstPrompt::Saved(Box::new(draft)), target, None)
             }
             CreateRequest::Direct { target, text, title } => {
-                self.check_new_session(&target, caller)?;
-                if let Some(needed) = self.trust_question(&target, caller)? {
-                    return Ok(Checked::TrustNeeded(needed));
-                }
-                (FirstPrompt::Given(self.given_draft(*target, text, caller)?), title)
+                super::drafts::check_text(&text)?;
+                let key = self.fresh_key()?;
+                (FirstPrompt::Given { key, text }, *target, title)
             }
         };
-        let draft = prompt.draft();
-        if draft.text.is_blank() && draft.images.is_empty() {
+        if prompt.is_empty() {
             return Err(RouteError::WrongState {
                 state: "draft",
                 message: "the first prompt is empty".into(),
             });
         }
-        let DraftTarget::NewSession {
+        let super::drafts::TargetRequest::NewSession {
             project,
             checkout,
             runtime,
             item,
             choice,
             gates,
-        } = draft.target.clone()
+        } = target
         else {
             return Err(RouteError::WrongState {
                 state: "draft",
-                message: "this draft is a session's already".into(),
+                message: "a session is created from a new session's target".into(),
             });
         };
-        // A project that was moved since the draft was made: the session is its new place's from the start.
-        let place = self.project_source(&project)?;
+        // One look for all that follows: where the project is, and whose the session is from its first save on. One that was
+        // moved since a draft was made is at its new place, and its session is that one's.
+        let (place, found) = self.target_source(&project, caller)?;
         let place = match asked {
             Some(asked) => place.still(asked.source_repository()?)?,
             None => place,
         };
-        // Whose the session is, from its first save on.
-        let found = self.project_of(&place)?;
-        let project = place.source().to_path_buf();
-        let request = super::drafts::TargetRequest::NewSession {
-            project: project.clone(),
-            checkout: Some(checkout.clone()),
-            runtime: Some(runtime),
-            item: item.clone(),
-            choice: Some(choice.clone()),
-            gates: Some(gates),
-        };
-        if let Some(needed) = self.trust_question(&request, caller)? {
+        if let Some(needed) = self.trust_question_at(&place)? {
             return Ok(Checked::TrustNeeded(needed));
         }
+        let super::drafts::NewTarget {
+            place,
+            found,
+            checkout,
+            runtime,
+            item,
+            choice,
+            gates,
+        } = self.target_at(place, found, checkout, runtime, item, choice, gates)?;
+        // The CLI may name a worker for its project: the session is the source's, whose trust is a question of its own.
+        let place = match place.relation() {
+            Relation::Source => place,
+            Relation::Worker { .. } => {
+                let source = self.source_place(&place)?;
+                if let Some(needed) = self.trust_question_at(&source)? {
+                    return Ok(Checked::TrustNeeded(needed));
+                }
+                source
+            }
+        };
+        let project = place.source().to_path_buf();
         let checkout = match checkout {
             NewCheckout::Worker { name } => {
                 self.enter_worker(&project, &name)?;
-                let worker = self.checkout_place(&project, &NewCheckout::Worker { name: name.clone() })?;
+                let worker =
+                    self.checkout_place(&project, found.project, &NewCheckout::Worker { name: name.clone() })?;
                 let folder = lock(&self.state).checkout_folder(&worker, found)?;
                 let path = worker.checkout().to_path_buf();
                 let clone = FolderOnDisk::of(&path).map_err(|e| RouteError::Project {
@@ -1065,6 +1088,14 @@ impl Daemon {
         })))
     }
 
+    /// The trust question about `place`, when the user hasn't decided it yet: trust covers a project's workers.
+    fn trust_question_at(&self, place: &CheckoutPlace) -> Result<Option<crate::trust::TrustNeeded>> {
+        let trust = self
+            .place_trust(place)
+            .map_err(|e| RouteError::Project { message: e.to_string() })?;
+        Ok(self.trust_question_of(&trust)?)
+    }
+
     /// Saves a checked session at its first step with its prompt as its draft, and runs the steps in the background.
     async fn save_new_session(self: &Arc<Self>, new: NewSession, caller: Caller) -> Result<Box<SessionEntry>> {
         let NewSession {
@@ -1079,11 +1110,9 @@ impl Daemon {
             prompt,
         } = new;
         let project = place.source().to_path_buf();
-        let draft = match prompt {
-            FirstPrompt::Saved(draft) | FirstPrompt::Given(draft) => draft,
-        };
         let now = session::now_ms();
         let key = self.next_key();
+        let draft = prompt.of_session(key);
         let title = title
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
@@ -1158,33 +1187,6 @@ impl Daemon {
         crate::log!("session {key}: created in {}", project.display());
         self.spawn_steps(key, None, held);
         Ok(Box::new(self.session_entry(key).ok_or(RouteError::Unknown { key })?))
-    }
-
-    /// Checks a new session's target as a draft's is checked.
-    fn check_new_session(&self, target: &super::drafts::TargetRequest, caller: Caller) -> Result<()> {
-        match target {
-            super::drafts::TargetRequest::NewSession { project, .. } => self.chosen_source(project, caller).map(drop),
-            super::drafts::TargetRequest::Session { .. } => Err(RouteError::WrongState {
-                state: "draft",
-                message: "a session is created from a new session's target".into(),
-            }),
-        }
-    }
-
-    /// The repository's trust question, when the user hasn't decided it yet: trust covers a project's workers.
-    fn trust_question(
-        &self,
-        target: &super::drafts::TargetRequest,
-        caller: Caller,
-    ) -> Result<Option<crate::trust::TrustNeeded>> {
-        let super::drafts::TargetRequest::NewSession { project, .. } = target else {
-            return Ok(None);
-        };
-        let place = self.chosen_source(project, caller)?;
-        let trust = self
-            .place_trust(&place)
-            .map_err(|e| RouteError::Project { message: e.to_string() })?;
-        Ok(self.trust_question_of(&trust)?)
     }
 
     /// The user retries a failed run from its failed step.
@@ -1486,7 +1488,7 @@ impl Daemon {
         let placement = match self.file_checkout(&project, &summary.cwd)?.relation() {
             Relation::Source => Placement::Source { lifecycle: stopped },
             Relation::Worker { name, .. } => {
-                self.existing_worker(&project, name)?;
+                self.existing_worker(&project, None, name)?;
                 Placement::Worker {
                     worker: WorkerPlacement::Active {
                         name: name.clone(),
@@ -2432,7 +2434,7 @@ impl Daemon {
         let draft = self.drafts.of_session(record.key);
         let images = match &draft {
             Some(draft) => self
-                .images_for_pi(&draft.key)
+                .images_for_pi(&super::SentDraft::Box(draft.key.clone()), record.key)
                 .map_err(|e| StepError::Prompt { message: e.to_string() })?,
             None => Vec::new(),
         };
@@ -2791,12 +2793,12 @@ mod tests {
     fn create_requests_parse() {
         let parse = |v: serde_json::Value| serde_json::from_value::<CreateRequest>(v).unwrap();
         assert!(matches!(
-            parse(serde_json::json!({"draft": "d1","expected":{"kind":"new_session","project":"/p","checkout":{"kind":"source"},"runtime":"host"}})),
+            parse(serde_json::json!({"draft": "d1","expected":{"kind":"new_session","project":{"id":1,"host":"h"},"checkout":{"kind":"source"},"runtime":"host"}})),
             CreateRequest::Draft { draft, .. } if draft.as_str() == "d1"
         ));
         assert!(matches!(
             parse(serde_json::json!({
-                "target": {"kind": "new_session", "project": "/p", "checkout": {"kind": "new_worker"}},
+                "target": {"kind": "new_session", "project": {"path": "/p"}, "checkout": {"kind": "new_worker"}},
                 "text": [{"text": "hi"}]
             })),
             CreateRequest::Direct { text, title: None, .. } if text.written() == "hi"

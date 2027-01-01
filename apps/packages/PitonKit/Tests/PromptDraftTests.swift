@@ -89,7 +89,7 @@ private func ticking() -> @MainActor () -> UInt64 {
 
 @Test @MainActor func aTextSaveFollowsTheOtherDevicesTargetWithoutOverwritingIt() async throws {
     let host = FakeHost()
-    let stale = NewSession(project: "/p", checkout: .source, runtime: .host)
+    let stale = NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .host)
     var remote = stale
     remote.runtime = .sandbox
     remote.choice = ModelChoice(model: .exact(ModelRef(provider: "other", id: "model")), reviewer: .follow(.high))
@@ -116,7 +116,7 @@ private func ticking() -> @MainActor () -> UInt64 {
 
 @Test @MainActor func submissionRequiresTheTargetChosenDuringTheFirstSave() async throws {
     let host = FakeHost()
-    let initial = NewSession(project: "/p", checkout: .source, runtime: .host)
+    let initial = NewSession(project: .known(1, host: "h"), checkout: .source, runtime: .host)
     let draft = PromptDraft(target: initial.target, save: host.save, sendTarget: host.retarget)
     host.holding = true
     draft.edit("prompt")

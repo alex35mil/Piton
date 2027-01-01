@@ -5,13 +5,13 @@
 // Usage (in cli/): cargo build && node tests/e2e/chats.mjs, or `mise run cli:test:host`. App and project chats run
 // sandboxed and sandboxes don't nest, so in a sandbox (`piton sandbox inside`) it fails at once, naming the group.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import net from "node:net";
 import assert from "node:assert/strict";
 
-import { asParts, configHome, liveSession, piton, pitonArgs, projectID, requireHost, testEnv, writeConfig } from "./config.mjs";
+import { asParts, configHome, liveSession, newSession, piton, pitonArgs, projectID, projectNow, requireHost, testEnv, writeConfig } from "./config.mjs";
 import { answering, said } from "./questions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -935,6 +935,78 @@ const tests = {
         assert.ok(!(await c.req("project.sessions", { project: await projectID(c, ctx.source) })).sessions.some((e) => e.kind === "chat" && e.chat === chat));
         assert.equal(chain(ctx, chat).length, 0, "its chain is gone");
         assert.deepEqual(readdirSync(join(ctx.dir, "state/previews")), [], "its mockup's pages are gone");
+        c.close();
+    },
+
+    async "a draft goes to a parent's chat only as its item's first prompt, also after the project was moved"(ctx, d) {
+        const c = viewClient(ctx);
+        const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000001449444154789c63f8cfc0c000c20cffffffff0f001fee05fbb0b897c90000000049454e44ae426082", "hex").toString("base64");
+        const team = join(ctx.dir, "Projects/team");
+        const path = join(team, "app");
+        const origin = join(ctx.dir, "team-origin.git");
+        mkdirSync(team);
+        execFileSync("git", ["clone", "-q", "--bare", ctx.source, origin]);
+        execFileSync("git", ["clone", "-q", origin, path]);
+        const other = join(ctx.dir, "Projects/other");
+        mkdirSync(other);
+        git(other, "init", "-q", "-b", "main");
+        const [mine, theirs] = [await projectNow(c, path), await projectNow(c, other)];
+        const item = { id: "github:o/r#60", reference: "#60", title: "Epic 60" };
+        /// The project at `place` records the Epic, as its agent does.
+        const record = async (place) => {
+            const recorder = await liveSession(c, place, { prompt: "env", title: "recorder" });
+            const pi = await sessionChannel(c, recorder.key);
+            const recorded = await agentRequest(pi.relay, pi.token, {
+                type: "workflow_entity_started",
+                start: "resumed",
+                directory: join(place, ".piton/.local/epics/60-e"),
+                owner: { kind: "tracked", item },
+                shape: { kind: "epic", branches: { base: "main", relation: "none" } },
+                workflow: { kind: "epic" },
+            });
+            assert.equal(recorded.type, "relations", JSON.stringify(recorded));
+            await c.req("session.stop", { session: recorder.key });
+        };
+        await record(path);
+        const { chat } = await c.req("chat.open", { scope: { kind: "parent", project: mine.id, item } });
+        const own = (await c.req("chat.open", { scope: { kind: "project", project: mine.id } })).chat;
+        const draft = async (key, project) => {
+            const target = { ...newSession(project, "source", "host", item), gates: { plan: false, submit: true, ship: true } };
+            await c.req("draft.save", { draft: key, target, text: key, at: 1 });
+            return (await c.req("draft.attach", { draft: key, image: "i1", target, mime_type: "image/png", data: png, at: 2 })).draft;
+        };
+        const kept = await draft("own", mine);
+        const foreign = await draft("foreign", theirs);
+        const assistant = (await list(c)).chats.find((one) => one.scope.kind === "app").chat;
+        for (const [to, key] of [[chat, "foreign"], [assistant, "own"], [own, "own"], [chat, "own"]]) {
+            const refused = await c.reqRaw("chat.send", { chat: to, message_id: `m-${to}-${key}`, text: key, draft: key });
+            assert.equal(refused.ok, false, JSON.stringify(refused));
+            assert.match(refused.error, /another prompt box's/);
+        }
+        const drafts = async () => Object.fromEntries((await list(c)).drafts.map((one) => [one.key, one.target]));
+        assert.deepEqual(await drafts(), { own: kept.target, foreign: foreign.target });
+        renameSync(team, join(ctx.dir, "Projects/moved"));
+        symlinkSync(join(ctx.dir, "Projects/moved"), team);
+        await record(join(ctx.dir, "Projects/moved/app"));
+        const sent = await c.req("session.create", { draft: "own", expected: kept.target });
+        assert.ok(sent.chat, `it goes to the Epic's chat: ${JSON.stringify(sent)}`);
+        const running = async () => (await list(c)).chats.find((one) => one.chat === sent.chat)?.session;
+        const session = await until(running, (one) => one?.state === "live", "no session in the chat", 60000);
+        await c.req("session.watch", { session: session.key });
+        const items = () => c.lines.filter((m) => m.session === session.key).flatMap((m) => (m.type === "snapshot" ? m.items : m.change?.item ? [m.change.item] : []));
+        const first = await until(() => items().find((i) => i?.type === "user"), (u) => u !== undefined, "no first prompt");
+        assert.ok(first.content.some((b) => b.type === "image"), JSON.stringify(first));
+        assert.deepEqual(Object.keys(await drafts()), ["foreign"]);
+        // Once it runs, another first prompt for the item joins it, with its image; no other draft does.
+        const more = await draft("more", mine);
+        for (const key of ["more", "foreign"]) {
+            const refused = await c.reqRaw("chat.send", { chat: sent.chat, message_id: `r-${key}`, text: key, draft: key });
+            assert.match(refused.error ?? "", /another prompt box's/, JSON.stringify(refused));
+        }
+        assert.equal((await c.req("session.create", { draft: "more", expected: more.target })).chat, sent.chat);
+        const pictured = () => items().filter((i) => i?.type === "user" && i.content.some((b) => b.type === "image")).map((i) => i.id);
+        await until(() => new Set(pictured()).size, (n) => n >= 2, "its image didn't come", 60000);
+        assert.deepEqual(Object.keys(await drafts()), ["foreign"]);
         c.close();
     },
 

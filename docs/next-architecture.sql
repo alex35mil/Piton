@@ -49,7 +49,7 @@ CREATE TABLE project_folders (     -- the source, a worker's clone, or the Assis
   repository TEXT,                                       -- which one it is: a source's once Piton looked, a clone's Piton made
   mark TEXT,                                             -- a source's newest HEAD log entry at the last look, hashed
   first_commits TEXT,                                    -- a source's: tells an unrelated repository from another clone
-  state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted')),
+  state TEXT NOT NULL CHECK (state IN ('planned', 'present', 'deleting', 'deleted', 'unplaced')), -- unplaced: for unsent text an earlier app kept with only a path; goes with #1191
   created_at INTEGER NOT NULL,
   deleted_at INTEGER,
   UNIQUE (id, project),
@@ -59,7 +59,8 @@ CREATE TABLE project_folders (     -- the source, a worker's clone, or the Assis
   CHECK ((project IS NULL) = (kind = 'assistant')),
   CHECK (kind = 'clone' OR (item IS NULL AND base IS NULL)),
   CHECK (state <> 'planned' OR path IS NULL),
-  CHECK (state NOT IN ('present', 'deleting') OR path IS NOT NULL),
+  CHECK (state <> 'unplaced' OR (kind = 'source' AND repository IS NULL)),
+  CHECK (state NOT IN ('present', 'deleting', 'unplaced') OR path IS NOT NULL),
   CHECK ((state = 'deleted') = (deleted_at IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX folder_paths ON project_folders (machine, path) WHERE state IN ('present', 'deleting');

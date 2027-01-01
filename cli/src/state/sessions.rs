@@ -761,7 +761,10 @@ pub(super) mod tests {
             "n1",
             "half a thought",
             crate::session::DraftTarget::NewSession {
-                project: "/p/app".into(),
+                project: crate::project::identity::ProjectOnHost {
+                    id: crate::project::identity::ProjectId(1),
+                    host: state.host_id().unwrap(),
+                },
                 checkout: crate::session::NewCheckout::NewWorker,
                 runtime: SessionRuntime::Sandbox,
                 item: None,

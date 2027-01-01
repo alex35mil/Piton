@@ -3,13 +3,13 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use super::{Caller, Daemon, DraftTargetRequest, RouteError};
+use super::{Caller, Daemon, DraftTargetRequest, RouteError, drafts::CheckedTarget};
 use crate::{
     apps::PromptPlace,
     chat::ChatId,
-    project::files::ListedCheckout,
+    project::{files::ListedCheckout, identity::ProjectId},
     relations::TrackerItem,
-    session::{DraftTarget, NewCheckout, SessionKey},
+    session::{NewCheckout, SessionKey},
 };
 
 impl Daemon {
@@ -17,7 +17,7 @@ impl Daemon {
         match place {
             PromptPlace::Session { session } => self.session_checkout(session),
             PromptPlace::Chat { chat } => self.chat_checkout(chat).await,
-            PromptPlace::Target { target } => self.target_checkout(target),
+            PromptPlace::Target { target } => self.target_checkout(*target),
         }
     }
 
@@ -42,28 +42,27 @@ impl Daemon {
                     state: "chat",
                     message: e.to_string(),
                 })?;
-        self.checkout(project, checkout, item.as_ref())
+        self.checkout(project, None, checkout, item.as_ref())
     }
 
     fn target_checkout(&self, target: DraftTargetRequest) -> Result<ListedCheckout, RouteError> {
-        match self.draft_target(target, Caller::Apps)? {
-            DraftTarget::NewSession {
-                project,
-                checkout,
-                item,
-                ..
-            } => self.checkout(project, checkout, item.as_ref()),
-            DraftTarget::Session { session } => self.session_checkout(session),
+        match self.checked_target(target, Caller::Apps)? {
+            CheckedTarget::NewSession(new) => {
+                let source = new.place.source().to_path_buf();
+                self.checkout(source, new.found.project, new.checkout, new.item.as_ref())
+            }
+            CheckedTarget::Session { session } => self.session_checkout(session),
         }
     }
 
     fn checkout(
         &self,
         project: PathBuf,
+        its: Option<ProjectId>,
         checkout: NewCheckout,
         item: Option<&TrackerItem>,
     ) -> Result<ListedCheckout, RouteError> {
-        let place = self.checkout_place(&project, &checkout)?;
+        let place = self.checkout_place(&project, its, &checkout)?;
         Ok(match checkout {
             NewCheckout::Source | NewCheckout::Worker { .. } => {
                 ListedCheckout::Existing(place.checkout().to_path_buf())

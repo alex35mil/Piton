@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::{SessionKey, message_text::MessageText};
-use crate::{launch::SessionRuntime, pi::models::ModelChoice, relations::TrackerItem};
+use crate::{
+    launch::SessionRuntime, pi::models::ModelChoice, project::identity::ProjectOnHost, relations::TrackerItem,
+};
 
 /// A draft's identity: a UUID the client makes when its prompt box opens, so saves racing the first one never make two.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -43,13 +45,31 @@ pub enum NewCheckout {
     Worker { name: String },
 }
 
+/// How a request names the project of a new session (`daemon/places.rs` finds its checkout).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DraftProject {
+    /// The project itself, as its drafts keep it.
+    Known(ProjectOnHost),
+    /// A folder: what the CLI is asked for and the daemon's own callers start in. From an app, what it kept before projects
+    /// had numbers. Those are converted until the user keeps the Piton with the new database (#1191).
+    Path { path: PathBuf },
+}
+
+impl DraftProject {
+    pub fn at(path: impl Into<PathBuf>) -> Self {
+        DraftProject::Path { path: path.into() }
+    }
+}
+
 /// What a draft is for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DraftTarget {
-    /// A session that doesn't exist yet: what the new-session prompt box chose. `project` is the source checkout.
+    /// A session that doesn't exist yet: what the new-session prompt box chose. Its project stays the one it was
+    /// written for, whatever is in its folder by now.
     NewSession {
-        project: PathBuf,
+        project: ProjectOnHost,
         checkout: NewCheckout,
         runtime: SessionRuntime,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,10 +127,37 @@ mod tests {
         assert!(DraftKey::parse(&"a".repeat(65)).is_none());
     }
 
+    fn app() -> ProjectOnHost {
+        ProjectOnHost {
+            id: crate::project::identity::ProjectId(3),
+            host: "h1".into(),
+        }
+    }
+
+    #[test]
+    fn a_project_is_named_by_its_number_on_a_host_or_a_path() {
+        let named = |json| serde_json::from_value::<DraftProject>(json);
+        assert_eq!(
+            named(serde_json::json!({"id": 3, "host": "h1"})).unwrap(),
+            DraftProject::Known(app())
+        );
+        assert_eq!(
+            named(serde_json::json!({"path": "/p/app"})).unwrap(),
+            DraftProject::at("/p/app")
+        );
+        for unclear in [
+            serde_json::json!(3),
+            serde_json::json!("/p/app"),
+            serde_json::json!({"id": 3}),
+        ] {
+            assert!(named(unclear.clone()).is_err(), "{unclear}");
+        }
+    }
+
     #[test]
     fn targets_round_trip() {
         let target = DraftTarget::NewSession {
-            project: "/p/app".into(),
+            project: app(),
             checkout: NewCheckout::Worker { name: "fix".into() },
             runtime: SessionRuntime::Sandbox,
             item: None,
@@ -122,7 +169,7 @@ mod tests {
         assert!(json.get("choice").is_none(), "nothing chosen is left out");
         assert_eq!(serde_json::from_value::<DraftTarget>(json).unwrap(), target);
         let chosen = DraftTarget::NewSession {
-            project: "/p/app".into(),
+            project: app(),
             checkout: NewCheckout::NewWorker,
             runtime: SessionRuntime::Host,
             item: None,

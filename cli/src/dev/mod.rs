@@ -464,7 +464,7 @@ async fn start_live(instance: &Instance, seed: &Seed) -> Result<(), DevError> {
                 };
                 let request = ControlRequest::Create(SessionCreate::Direct {
                     target: Box::new(DraftTargetRequest::NewSession {
-                        project: instance.projects().join(&project.name),
+                        project: crate::session::DraftProject::at(instance.projects().join(&project.name)),
                         checkout: Some(match &session.checkout {
                             Checkout::Source => NewCheckout::Source,
                             Checkout::Worker { name } => NewCheckout::Worker { name: name.clone() },

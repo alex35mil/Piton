@@ -19,7 +19,7 @@ private final class Host {
 }
 
 private let task = [PromptCommand(name: "task", kind: .skill)]
-private let new = NewSession(project: "/p/app")
+private let new = NewSession(project: .known(1, host: "h"))
 
 @Test @MainActor func aCommandLoadUnderwayIsShared() async throws {
     let host = Host()

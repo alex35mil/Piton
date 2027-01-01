@@ -29,7 +29,7 @@ private func menu(
 ) -> ModelMenu {
     let effective = list.effective(choice)
     return ModelMenu(
-        source: source ?? .draft(NewSession(project: "/p").target), choice: choice, list: list,
+        source: source ?? .draft(NewSession(project: .at("/p/app")).target), choice: choice, list: list,
         model: effective.model, thinking: effective.thinking, chat: chat)
 }
 

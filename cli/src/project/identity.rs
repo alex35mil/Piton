@@ -17,6 +17,15 @@ impl std::fmt::Display for ProjectId {
     }
 }
 
+/// A project as what outlives a connection names it: its number, and the host that gave it. Another host counts its own from 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectOnHost {
+    pub id: ProjectId,
+    /// The host's `host_id`.
+    pub host: String,
+}
+
 /// The number of a project folder: a source, a worker's clone, or the Assistant's folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

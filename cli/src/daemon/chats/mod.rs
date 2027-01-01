@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 pub(in crate::daemon) use shown_defaults::ShownDefaults;
 
 use super::{
-    Caller, Daemon, RouteError,
+    Caller, Daemon, RouteError, SentDraft,
     route::{CreateRequest, OwnSession},
 };
 use crate::{
@@ -446,7 +446,7 @@ impl Daemon {
             state: "chat",
             message: e.to_string(),
         })?;
-        Ok((self.checkout_place(&project, &checkout)?, runtime))
+        Ok((self.checkout_place(&project, None, &checkout)?, runtime))
     }
 
     /// The models for the defaults and the profiles Settings edits, which belong to no project: what the Assistant can
@@ -511,8 +511,17 @@ impl Daemon {
         mode: session::SendMode,
         draft: Option<session::DraftKey>,
     ) -> Result<Value> {
-        self.chat_send_first(id, message_id, text, mode, draft, None, session::StartedBy::User, None)
-            .await
+        self.chat_send_first(
+            id,
+            message_id,
+            text,
+            mode,
+            draft.map(SentDraft::Box),
+            None,
+            session::StartedBy::User,
+            None,
+        )
+        .await
     }
 
     /// [`Daemon::chat_send`], with the models a session this message creates launches with (an agent's start of a
@@ -525,7 +534,7 @@ impl Daemon {
         message_id: String,
         text: MessageText,
         mode: session::SendMode,
-        draft: Option<session::DraftKey>,
+        draft: Option<SentDraft>,
         first: Option<crate::pi::models::ModelChoice>,
         by: session::StartedBy,
         asked: Option<&CheckoutPlace>,
@@ -534,7 +543,7 @@ impl Daemon {
             let chat = self.in_use(self.chat(id)?)?;
             return self.start_chat_session(&chat, text, draft, first, by, asked).await;
         };
-        let images = match draft.as_ref().map(|key| self.images_for_pi(key)).transpose() {
+        let images = match draft.as_ref().map(|draft| self.images_for_pi(draft, key)).transpose() {
             Ok(images) => images.unwrap_or_default(),
             Err(e) => return Err(e.into()),
         };
@@ -633,7 +642,7 @@ impl Daemon {
         self: &Arc<Self>,
         chat: &Chat,
         text: MessageText,
-        draft: Option<session::DraftKey>,
+        draft: Option<SentDraft>,
         choice: Option<crate::pi::models::ModelChoice>,
         started_by: session::StartedBy,
         asked: Option<&CheckoutPlace>,
@@ -641,7 +650,7 @@ impl Daemon {
         let (project, checkout, runtime, item) = self.chat_placement(&chat.scope).await?;
         let choice = choice.unwrap_or_else(|| self.chat_models(chat));
         let target = super::drafts::TargetRequest::NewSession {
-            project,
+            project: session::DraftProject::at(project),
             checkout: Some(checkout),
             runtime: Some(runtime),
             item,
@@ -653,10 +662,21 @@ impl Daemon {
             chat: chat.id,
             started_by,
         };
-        let new_session_draft = draft.and_then(|key| self.drafts.get(&key)).filter(|d| match d.target {
-            session::DraftTarget::NewSession { .. } => true,
-            session::DraftTarget::Session { .. } => false,
-        });
+        let kept = draft.and_then(|draft| self.drafts.get(draft.key()).map(|kept| (draft, kept)));
+        let new_session_draft = match kept {
+            Some((draft, kept)) => match (draft, &kept.target) {
+                (SentDraft::ParentsFirst(_), session::DraftTarget::NewSession { .. }) => Some(kept),
+                (SentDraft::Box(_), session::DraftTarget::NewSession { .. }) => {
+                    return Err(RouteError::WrongState {
+                        state: "draft",
+                        message: "this draft is another prompt box's".into(),
+                    }
+                    .into());
+                }
+                (SentDraft::ParentsFirst(_) | SentDraft::Box(_), session::DraftTarget::Session { .. }) => None,
+            },
+            None => None,
+        };
         let request = match new_session_draft {
             // Titled from its item by the route: a parent's chat is named by its item's title too.
             Some(kept) => match self.retarget_draft(&kept.key, target, caller)?.now {

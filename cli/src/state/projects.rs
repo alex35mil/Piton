@@ -83,7 +83,8 @@ pub(super) struct SourceRow {
 pub(super) fn source_rows(conn: &Connection, path: &Path) -> rusqlite::Result<Vec<SourceRow>> {
     conn.prepare(&format!(
         "SELECT id, project, state = 'present', repository, mark, first_commits FROM project_folders \
-         WHERE machine = {HOST} AND path = ?1 AND kind IN ('source', 'assistant') ORDER BY state = 'present' DESC, id DESC"
+         WHERE machine = {HOST} AND path = ?1 AND kind IN ('source', 'assistant') AND state <> 'unplaced' \
+         ORDER BY state = 'present' DESC, id DESC"
     ))?
     .query_map(params![path.to_string_lossy()], |row| {
         Ok(SourceRow {
@@ -294,10 +295,15 @@ impl State {
                 }
         };
         let unclear = |row: &&SourceRow| row.first_commits.is_none() || first_commits.is_none();
+        // Another one of that project here can be compared, and nothing here is related.
+        let known_otherwise = |last: &&SourceRow| {
+            let mut its = rows.iter().filter(|row| row.found.project == last.found.project);
+            first_commits.is_some() && its.any(|row| row.first_commits.is_some())
+        };
         let project = rows
             .iter()
             .find(related)
-            .or_else(|| last.filter(unclear))
+            .or_else(|| last.filter(unclear).filter(|last| !known_otherwise(last)))
             .and_then(|row| row.found.project);
         self.together(|conn| {
             vacate(conn, path, now())?;
@@ -362,12 +368,38 @@ impl State {
     pub fn path_shared(&self, path: &Path) -> Result<bool, StateError> {
         let projects = self.conn().query_row(
             &format!(
-                "SELECT count(DISTINCT project) FROM project_folders WHERE machine = {HOST} AND path = ?1 AND kind = 'source'"
+                "SELECT count(DISTINCT project) FROM project_folders WHERE machine = {HOST} AND path = ?1 AND kind = 'source' \
+                 AND state <> 'unplaced'"
             ),
             params![path.to_string_lossy()],
             |row| row.get::<_, i64>(0),
         );
         self.sql(projects).map(|n| n > 1)
+    }
+
+    /// The project of text an app kept with nothing but `source`, when it can be told: the only one that has had the path.
+    pub fn only_project_at(&self, source: &Path) -> Result<Option<ProjectId>, StateError> {
+        match self.path_shared(source)? {
+            true => Ok(None),
+            false => Ok(self.source_at(source)?.map(|(_, project)| project)),
+        }
+    }
+
+    /// The project for unsent text an app kept with nothing but `source`, where nobody can tell which one it was written
+    /// for. One for each path, and never another's: no repository found there takes its row, so nothing starts in it.
+    pub fn unplaced_project(&self, source: &Path) -> Result<ProjectId, StateError> {
+        let known = self.conn().query_row(
+            &format!("SELECT project FROM project_folders WHERE machine = {HOST} AND path = ?1 AND state = 'unplaced'"),
+            params![source.to_string_lossy()],
+            |row| row.get::<_, i64>(0),
+        );
+        if let Some(known) = self.sql(known.optional())? {
+            return Ok(ProjectId(known as u64));
+        }
+        self.together(|conn| {
+            let project = new_project(conn, source)?;
+            add_source(conn, project, source, "unplaced", None).map(|_| project)
+        })
     }
 
     /// The project session `key` was made in. None for the Assistant's, and for one that isn't saved.
@@ -439,7 +471,7 @@ impl State {
         let found = self.conn().query_row(
             &format!(
                 "SELECT id, project FROM project_folders WHERE machine = {HOST} AND path = ?1 AND kind = 'source' \
-                 ORDER BY state = 'present' DESC, id DESC LIMIT 1"
+                 AND state <> 'unplaced' ORDER BY state = 'present' DESC, id DESC LIMIT 1"
             ),
             params![path.to_string_lossy()],
             |row| {
@@ -971,7 +1003,7 @@ fn vacate(conn: &Connection, path: &Path, at: i64) -> rusqlite::Result<usize> {
     conn.execute(
         &format!(
             "UPDATE project_folders SET state = 'deleted', deleted_at = ?2 \
-             WHERE machine = {HOST} AND path = ?1 AND state <> 'deleted'"
+             WHERE machine = {HOST} AND path = ?1 AND state NOT IN ('deleted', 'unplaced')"
         ),
         params![path.to_string_lossy(), at],
     )
@@ -1159,6 +1191,49 @@ mod tests {
         });
         assert_eq!((first == again, first == second), (true, false));
         assert_eq!((count(&state, "projects"), count(&state, "project_folders")), (0, 2));
+    }
+
+    /// What an earlier app kept for a path nobody can tell the project of stays apart from every repository there, before
+    /// and after.
+    #[test]
+    fn no_repository_takes_what_cannot_be_placed() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let path = Path::new("/p/app");
+        assert_eq!(state.only_project_at(path).unwrap(), None);
+        let unplaced = state.unplaced_project(path).unwrap();
+        let found = |inode| {
+            state
+                .source_found(&Repository::imagined(path, inode))
+                .unwrap()
+                .project
+                .unwrap()
+        };
+        let first = found(1);
+        assert_ne!(first, unplaced);
+        assert!(!state.path_shared(path).unwrap(), "it's no project that had the path");
+        assert_eq!(state.only_project_at(path).unwrap(), Some(first));
+        drop(state);
+        let state = open(&dir);
+        assert_eq!(state.unplaced_project(path).unwrap(), unplaced, "one for each path");
+        let shown = state.project(unplaced).unwrap().unwrap();
+        assert_eq!((shown.name.as_str(), shown.path.as_path()), ("app", path));
+        assert_eq!(state.project_at(path).unwrap().unwrap().id, first);
+        assert_eq!(state.recent_projects(9).unwrap(), []);
+        // Another project's repository comes to the path: nobody can tell any more.
+        state
+            .conn()
+            .execute(
+                "UPDATE project_folders SET first_commits = 'a' WHERE state = 'present'",
+                [],
+            )
+            .unwrap();
+        let other = state
+            .record_source(&Repository::imagined(path, 50), FirstCommits::parse("b").as_ref())
+            .unwrap();
+        assert!(![Some(first), Some(unplaced)].contains(&other.project));
+        assert_eq!(state.only_project_at(path).unwrap(), None);
+        assert_eq!(state.unplaced_project(path).unwrap(), unplaced);
     }
 
     #[test]
@@ -1409,6 +1484,37 @@ mod tests {
         disk.repository("app");
         disk.commit(&app, "begun anew");
         assert_ne!(found().project, mine.project);
+    }
+
+    /// The project of the last of `histories` to come to one folder, and of the first: None is one that can't be compared.
+    fn last_and_first(histories: &[Option<&str>]) -> (Option<ProjectId>, Option<ProjectId>) {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open(&dir);
+        let came = histories.iter().zip(1..).map(|(history, n)| {
+            let commits = history.and_then(FirstCommits::parse);
+            let repository = Repository::imagined(Path::new("/p/app"), 10 * n);
+            state.record_source(&repository, commits.as_ref()).unwrap().project
+        });
+        let projects: Vec<_> = came.collect();
+        (projects[projects.len() - 1], projects[0])
+    }
+
+    #[test]
+    fn a_projects_history_counts_after_one_that_cant_be_compared() {
+        let (last, first) = last_and_first(&[Some("a"), None, Some("b")]);
+        assert_ne!(last, first);
+    }
+
+    #[test]
+    fn what_cant_be_compared_stays_the_project() {
+        for histories in [
+            &[Some("a"), None][..],
+            &[None, Some("b")],
+            &[Some("a"), None, Some("a")],
+        ] {
+            let (last, first) = last_and_first(histories);
+            assert_eq!(last, first, "{histories:?}");
+        }
     }
 
     /// A clone that something names while it's being made keeps that number once it's recorded.

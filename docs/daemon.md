@@ -2579,6 +2579,23 @@ start with its restrictions only.
   stays the same project, with its sessions. So give a different project a folder of its own. To get the first project's
   sessions back, put its repository back.
 
+**Prompts you haven't sent** belong to the project you wrote them for, like its sessions, with their images:
+
+- **Recommended:** give each project a folder of its own, and keep it there. When you move it, leave a link as described above.
+- **What Piton does:** it keeps the prompt and lists it under its project, on every device. It sends it only in that project. When
+  the project isn't at its folder, or the prompt's worker is gone, Piton says why and keeps the prompt. Without a connection,
+  the app keeps what you write on the device and hands it over later.
+- **When Piton refuses to take a prompt,** it isn't kept on the device. That happens when it's too long, or when it's a new one and its
+  project isn't in your project folders any more. The prompt's box says why when it next saves. Keep the project in your project folders, or copy the text
+  before you close the prompt.
+- **What Piton doesn't do:** it doesn't move a prompt to another project. To use the text there, copy it into a new prompt.
+- **Before you update from a Piton that kept prompts by folder:** send or clear the prompts you haven't sent, on each device,
+  while it's connected. Later, Piton goes by the folder the prompt was written for. When it can't tell the project, the prompt is listed
+  under one of its own, named like the folder: you can read, copy, and delete it, and it can't be sent. One for a folder outside your project
+  folders stays on the device and isn't shown. Add the folder to your project folders, and it appears once the app connects again.
+- **When you replace the Mac without moving Piton's state,** what a device still keeps for the old one stays on that device.
+  To move the state, see `piton state`.
+
 **What Piton doesn't do:** it doesn't check what changed in the files of a project you trust ("What trust lets in", below).
 When you aren't sure about a change, look at it with Git before you start a session, or run `piton trust reset` to be asked
 again.

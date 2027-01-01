@@ -11,6 +11,7 @@ use crate::{
     },
     launch::SessionRuntime,
     pi::models::ModelChoice,
+    project::place::CheckoutPlace,
     session::{NewCheckout, gates::Gates},
 };
 
@@ -81,7 +82,12 @@ impl SessionDefaults {
 
 impl Daemon {
     pub(super) fn session_defaults(&self, project: &Path) -> Result<SessionDefaults, RouteError> {
-        let place = self.project_source(project)?;
+        self.defaults_at(&self.project_source(project)?)
+    }
+
+    /// [`Daemon::session_defaults`] of the project whose checkout was found at `place`: its source's, under the trust that has.
+    pub(super) fn defaults_at(&self, place: &CheckoutPlace) -> Result<SessionDefaults, RouteError> {
+        let place = self.source_place(place)?;
         let workspace = place.workspace();
         let trust = self.place_trust(&place).map_err(failed)?;
         let config = crate::config::resolve(

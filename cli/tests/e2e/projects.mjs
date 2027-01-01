@@ -2,12 +2,12 @@
 // that's only known, and what a moved folder does.
 // Usage (in cli/): cargo build && node tests/e2e/projects.mjs, or `mise run cli:test:sockets`.
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
 import { runCases } from "./cases.mjs";
-import { liveSession, projectID } from "./config.mjs";
+import { liveSession, plainOf, projectID, projectNow } from "./config.mjs";
 import { agentRequest, cli, git, pausedCheckout, piSession, runWorker, sleep, viewClient } from "./worker-fixture.mjs";
 
 const socket = (ctx) => join(ctx.dir, "state/piton.sock");
@@ -53,7 +53,316 @@ const neverRan = async (c, source, name) => {
     return key;
 };
 
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+/// A new session at a project's source, with everything chosen, as the apps send it. Its item names it, so no model has to.
+const whole = (project, checkout = { kind: "source" }) => ({
+    kind: "new_session",
+    project,
+    checkout,
+    runtime: "host",
+    item: { id: "github:o/r#10", title: "Kept" },
+    gates: { plan: false, submit: true, ship: true },
+});
+/// A repository with a history of its own in the folder `name`.
+const repository = (ctx, name) => {
+    const path = join(ctx.dir, name);
+    mkdirSync(path);
+    git(path, "init", "-q", "-b", "main");
+    git(path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", name);
+    return path;
+};
+const draftOf = async (c, key) => (await c.req("sessions.list")).drafts.find((d) => d.key === key);
+const refusal = async (c, type, params) => {
+    const reply = await c.reqRaw(type, params);
+    assert.equal(reply.ok, false, `${type}: ${JSON.stringify(reply)}`);
+    return reply.error;
+};
+/// What the user's messages in session `key` say, and how many images they have.
+const said = async (c, key) => {
+    await c.req("session.watch", { session: key });
+    const users = () =>
+        c.lines
+            .filter((l) => l.session === key)
+            .flatMap((l) => (l.type === "snapshot" ? l.items : l.change?.item ? [l.change.item] : []))
+            .filter((i) => i?.type === "user");
+    await until(() => users().length > 0, "no message");
+    await c.req("session.unwatch", { session: key });
+    const { content } = users()[0];
+    return {
+        text: typeof content === "string" ? content : content.filter((b) => b.type === "text").map((b) => b.text).join(""),
+        images: typeof content === "string" ? 0 : content.filter((b) => b.type === "image").length,
+    };
+};
+
 await runCases({
+    async "a new session's draft stays its project's, with its image, over a restart"(ctx) {
+        let c = viewClient(socket(ctx));
+        const app = repository(ctx, "app");
+        repository(ctx, "other");
+        const mine = await projectNow(c, app);
+        await c.req("draft.save", { draft: "kept", target: whole(mine), text: "for app", at: 1 });
+        const { draft } = await c.req("draft.attach", { draft: "kept", image: "i1", target: whole(mine), mime_type: "image/png", data: png, at: 2 });
+        assert.deepEqual(draft.target.project, mine);
+        renameSync(app, join(ctx.dir, "app-away"));
+        renameSync(join(ctx.dir, "other"), app);
+        const theirs = await projectNow(c, app);
+        assert.notEqual(theirs.id, mine.id);
+        // Typed without a connection meanwhile, and saved first now.
+        const late = await c.req("draft.save", { draft: "late", target: whole(mine), text: "typed offline", at: 3 });
+        assert.deepEqual(late.draft.target.project, mine);
+        const pictured = await c.req("draft.attach", { draft: "pictured", image: "i2", target: whole(mine), mime_type: "image/png", data: png, at: 4 });
+        assert.deepEqual(pictured.draft.target.project, mine);
+        const check = async () => {
+            const { drafts, sessions } = await c.req("sessions.list");
+            assert.deepEqual(drafts.map((d) => [d.key, d.project.id]).sort(), [["kept", mine.id], ["late", mine.id], ["pictured", mine.id]]);
+            assert.deepEqual(sessions, []);
+            const elsewhere = /another project's repository is at/;
+            for (const { key, target } of drafts) assert.match(await refusal(c, "session.create", { draft: key, expected: target }), elsewhere);
+            assert.match(await refusal(c, "session.create", { target: whole(mine), text: "at once" }), elsewhere);
+            for (const type of ["models.list", "commands.list", "files.list", "agents.list"]) {
+                assert.match(await refusal(c, type, { target: whole(mine) }), elsewhere, type);
+            }
+            assert.match(await refusal(c, "session.create", { draft: "kept", expected: { ...draft.target, project: theirs } }), /choices changed/);
+            for (const project of [theirs, app]) {
+                await refusal(c, "draft.retarget", { draft: "kept", target: whole(project) });
+            }
+            assert.deepEqual((await draftOf(c, "kept")).target, draft.target);
+            assert.equal((await c.req("draft.image", { draft: "kept", image: "i1" })).data, png);
+        };
+        await check();
+        c.close();
+        await ctx.restart();
+        c = viewClient(socket(ctx));
+        await check();
+        renameSync(app, join(ctx.dir, "other"));
+        renameSync(join(ctx.dir, "app-away"), app);
+        const { session } = await c.req("session.create", { draft: "kept", expected: draft.target });
+        await until(async () => (await entry(c, session.key)).state === "live", "it isn't sent at home");
+        assert.equal((await entry(c, session.key)).project.id, mine.id);
+        const sent = await said(c, session.key);
+        assert.deepEqual([sent.text, sent.images], ["for app", 1]);
+        assert.ok(!existsSync(join(ctx.dir, "state/attachments/kept")), "its image went with it");
+        c.close();
+    },
+
+    // An app keeps no text its own Mac refused, so what can't be sent now is taken all the same.
+    async "a first save is kept for its project, whatever became of the folder or the worker"(ctx) {
+        await trust(ctx);
+        const c = viewClient(socket(ctx));
+        const save = async (name, target) => {
+            const saved = (await c.req("draft.save", { draft: name, target, text: name, at: 1 })).draft;
+            assert.deepEqual(saved.target.project, target.project, name);
+            const pictured = await c.req("draft.attach", { draft: `${name}-image`, image: "i1", target, mime_type: "image/png", data: png, at: 1 });
+            assert.deepEqual([pictured.draft.target.project, pictured.draft.images.length], [target.project, 1], name);
+            assert.equal((await c.reqRaw("session.create", { draft: name, expected: saved.target })).ok, false, `${name}: it can't be sent`);
+        };
+        const source = await projectNow(c, ctx.source);
+        const worker = await create(ctx, "fix");
+        assert.equal((await cli(ctx, ["worker", "delete", worker.path, "--json"])).code, 0);
+        await save("worker-gone", whole(source, { kind: "worker", name: "fix" }));
+        const becomes = {
+            "folder-gone": () => {},
+            "a-file": (path) => writeFileSync(path, ""),
+            "another-repository": (path) => renameSync(repository(ctx, "other"), path),
+        };
+        for (const [name, put] of Object.entries(becomes)) {
+            const path = repository(ctx, name);
+            const mine = await projectNow(c, path);
+            renameSync(path, join(ctx.dir, `${name}-away`));
+            put(path);
+            await save(name, whole(mine));
+        }
+        assert.equal((await c.req("sessions.list")).drafts.length, 8);
+        c.close();
+    },
+
+    async "a session's draft keeps its image over a restart, and clearing it removes the file"(ctx) {
+        let c = viewClient(socket(ctx));
+        const app = repository(ctx, "app");
+        const live = await liveSession(c, app);
+        assert.equal(live.state, "live", JSON.stringify(live));
+        const box = { kind: "session", session: live.key };
+        await c.req("draft.save", { draft: "box", target: box, text: "half a reply", at: 1 });
+        await c.req("draft.attach", { draft: "box", image: "i1", target: box, mime_type: "image/png", data: png, at: 2 });
+        c.close();
+        await ctx.restart();
+        c = viewClient(socket(ctx));
+        await until(async () => (await entry(c, live.key))?.state === "live", "it didn't resume");
+        const kept = (await entry(c, live.key)).draft;
+        assert.deepEqual([kept.key, plainOf(kept.text), kept.images.length], ["box", "half a reply", 1]);
+        assert.equal((await c.req("draft.image", { draft: "box", image: "i1" })).data, png);
+        await c.req("draft.save", { draft: "box", target: box, text: "", at: 3 });
+        assert.deepEqual((await c.req("draft.detach", { draft: "box", image: "i1" })).gone, { draft: "box", session: live.key });
+        assert.ok(!existsSync(join(ctx.dir, "state/attachments/box")));
+        c.close();
+    },
+
+    // What an app from before the numbers kept says only a folder.
+    async "text kept with only a folder gets its project once"(ctx) {
+        let c = viewClient(socket(ctx));
+        const app = repository(ctx, "app");
+        repository(ctx, "other");
+        repository(ctx, "third");
+        const save = async (draft, path, at) => (await c.req("draft.save", { draft, target: whole({ path }), text: draft, at })).draft;
+        // One project known there: that one, also once another is in its folder.
+        const mine = await projectNow(c, app);
+        renameSync(app, join(ctx.dir, "app-away"));
+        renameSync(join(ctx.dir, "other"), app);
+        assert.equal((await save("one", app, 1)).project.id, mine.id);
+        const theirs = await projectNow(c, app);
+        assert.equal((await draftOf(c, "one")).project.id, mine.id);
+        // Two: neither of them.
+        const unclear = await save("unclear", app, 2);
+        assert.ok(![mine.id, theirs.id].includes(unclear.project.id));
+        assert.deepEqual([unclear.project.name, unclear.project.path], ["app", app]);
+        // None, and nothing there.
+        const gone = join(ctx.dir, "gone");
+        const nobodys = await save("nobodys", gone, 3);
+        const image = await c.req("draft.attach", { draft: "picture", image: "i1", target: whole({ path: gone }), mime_type: "image/png", data: png, at: 4 });
+        assert.equal(image.draft.project.id, nobodys.project.id, "one for the folder");
+        const check = async () => {
+            const { drafts } = await c.req("sessions.list");
+            const projects = { one: mine.id, unclear: unclear.project.id, nobodys: nobodys.project.id, picture: nobodys.project.id };
+            assert.deepEqual(Object.fromEntries(drafts.map((d) => [d.key, d.project.id])), projects);
+            for (const { key, target } of drafts) await refusal(c, "session.create", { draft: key, expected: target });
+            assert.equal((await c.req("draft.image", { draft: "picture", image: "i1" })).data, png);
+        };
+        await check();
+        // A repository that comes later gets none of it, and is a project like any other.
+        renameSync(join(ctx.dir, "third"), gone);
+        const late = await projectNow(c, gone);
+        assert.notEqual(late.id, nobodys.project.id);
+        await check();
+        c.close();
+        await ctx.restart();
+        c = viewClient(socket(ctx));
+        await check();
+        assert.deepEqual(await projectNow(c, gone), late);
+        await c.req("chat.open", { scope: { kind: "project", project: late.id } });
+        assert.equal((await liveSession(c, gone)).state, "live");
+        await c.req("draft.save", { draft: "nobodys", target: nobodys.target, text: "", at: 9 });
+        assert.equal(await draftOf(c, "nobodys"), undefined, "it can be deleted");
+        // Nothing outside the project folders.
+        await refusal(c, "draft.save", { draft: "outside", target: whole({ path: "/nowhere/app" }), text: "x", at: 1 });
+        await refusal(c, "draft.save", { draft: "outside", target: whole({ path: join(ctx.dir, "../elsewhere") }), text: "x", at: 1 });
+        c.close();
+    },
+
+    async "text kept with a folder is the one project's Piton knows there"(ctx) {
+        const c = viewClient(socket(ctx));
+        const app = repository(ctx, "app");
+        const known = await projectNow(c, app);
+        // As a project is that was only known by its path so far.
+        rows(ctx, `UPDATE project_folders SET repository = NULL, mark = NULL, first_commits = NULL WHERE project = ${known.id}`);
+        const { draft } = await c.req("draft.save", { draft: "old", target: whole({ path: app }), text: "typed before", at: 1 });
+        assert.deepEqual(draft.target.project, known);
+        const { session } = await c.req("session.create", { draft: "old", expected: draft.target });
+        assert.ok(session, "nothing to ask about here");
+        await until(async () => (await entry(c, session.key)).state === "live", "it isn't sent");
+        c.close();
+    },
+
+    // A replaced Mac, or a new database: the same address, and numbers that start from 1 again.
+    async "a project's number counts only on its own host"(ctx) {
+        let c = viewClient(socket(ctx));
+        const app = repository(ctx, "app");
+        const first = await projectNow(c, app);
+        c.close();
+        await ctx.restart(() => {
+            for (const file of readdirSync(join(ctx.dir, "state")).filter((name) => name.startsWith("piton.db"))) rmSync(join(ctx.dir, "state", file));
+        });
+        c = viewClient(socket(ctx));
+        let other;
+        for (let n = 0; other?.id !== first.id; n++) {
+            assert.ok(n < 20, "no project has the number");
+            other = await projectNow(c, repository(ctx, `other-${n}`));
+        }
+        assert.notEqual(other.host, first.host);
+        const elsewhere = /another Mac/;
+        assert.match(await refusal(c, "draft.save", { draft: "d", target: whole(first), text: "for app", at: 1 }), elsewhere);
+        assert.match(await refusal(c, "draft.attach", { draft: "d", image: "i", target: whole(first), mime_type: "image/png", data: png, at: 1 }), elsewhere);
+        assert.match(await refusal(c, "session.create", { target: whole(first), text: "for app" }), elsewhere);
+        const listed = await c.req("sessions.list");
+        assert.deepEqual([listed.drafts, listed.sessions], [[], []]);
+        c.close();
+    },
+
+    async "the models of a new session come with its own project's profiles, or not at all"(ctx) {
+        const c = viewClient(socket(ctx));
+        const [app, other] = [repository(ctx, "app"), repository(ctx, "other")];
+        const [waits, ran] = [join(ctx.dir, "waits"), join(ctx.dir, "ran")];
+        for (const [path, name] of [[app, "mine"], [other, "theirs"]]) {
+            mkdirSync(join(path, ".piton"));
+            writeFileSync(join(path, ".piton/config.toml"), `[models.profiles.${name}]\nmain = "faux/faux-1"\n`);
+        }
+        // pi loads for as long as the file is there.
+        mkdirSync(join(app, ".pi/extensions"), { recursive: true });
+        const held = `import { existsSync, writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(ran)}, "");\nwhile (existsSync(${JSON.stringify(waits)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);\nexport default () => {};\n`;
+        writeFileSync(join(app, ".pi/extensions/waits.ts"), held);
+        await trust(ctx, app);
+        await trust(ctx, other);
+        const target = whole(await projectNow(c, app));
+        const listed = await c.req("models.list", { target });
+        assert.deepEqual(Object.keys(listed.profiles), ["mine"]);
+        // Another list, so that it isn't the one kept.
+        writeFileSync(join(app, ".pi/extensions/more.ts"), "export default () => {};\n");
+        rmSync(ran);
+        writeFileSync(waits, "");
+        const asked = c.reqRaw("models.list", { target });
+        await until(() => existsSync(ran), "pi doesn't load");
+        renameSync(app, join(ctx.dir, "app-away"));
+        renameSync(other, app);
+        rmSync(waits);
+        const answer = await asked;
+        assert.equal(answer.ok, false, JSON.stringify(answer));
+        c.close();
+    },
+
+    async "a start from a worker Piton didn't make asks about the project it's for"(ctx) {
+        const c = viewClient(socket(ctx));
+        const own = join(`${ctx.source}.workers`, "own");
+        execFileSync("git", ["clone", "-q", ctx.source, own]);
+        git(own, "config", "agent.source", ctx.source);
+        const asked = await cli(ctx, ["start", "--source", "--host", "--title", "x", "--prompt", "hi"], own);
+        assert.notEqual(asked.code, 0);
+        assert.match(asked.err, /piton trust allow/);
+        assert.deepEqual((await c.req("sessions.list")).sessions, []);
+        // Then it starts with what the project's files choose, as far as the user trusts the project: the worker has no say.
+        const file = join(ctx.source, ".piton/config.toml");
+        writeFileSync(file, `${readFileSync(file, "utf8")}\n[sessions.defaults.gates]\nsubmit = false\n`);
+        const start = async (title) => {
+            const started = await cli(ctx, ["start", "--source", "--host", "--title", title, "--prompt", "hi"], own);
+            assert.equal(started.code, 0, started.err);
+            const session = (await c.req("sessions.list")).sessions.find((s) => s.title === title);
+            return [session.gates.submit, session.checkout.kind];
+        };
+        const shown = (await cli(ctx, ["trust", "status", "--json"])).json;
+        const answer = ["--grants", JSON.stringify(shown.trust.grants), "--repository", String(shown.repository)];
+        assert.equal((await cli(ctx, ["trust", "deny", ...answer])).code, 0);
+        assert.deepEqual(await start("declined"), [true, "source"]);
+        await trust(ctx);
+        assert.deepEqual(await start("trusted"), [false, "source"]);
+        c.close();
+    },
+
+    async "a message takes its own box's images"(ctx) {
+        const c = viewClient(socket(ctx));
+        const [app, other] = [repository(ctx, "app"), repository(ctx, "other")];
+        const [one, two] = [await liveSession(c, app), await liveSession(c, other)];
+        const box = { kind: "session", session: one.key };
+        await c.req("draft.attach", { draft: "box", image: "i1", target: box, mime_type: "image/png", data: png, at: 1 });
+        await c.req("draft.attach", { draft: "new", image: "i2", target: whole(await projectNow(c, app)), mime_type: "image/png", data: png, at: 1 });
+        await until(async () => (await entry(c, two.key)).status === "idle", "it didn't settle");
+        for (const draft of ["box", "new"]) {
+            assert.match(await refusal(c, "session.send", { session: two.key, message_id: `m-${draft}`, text: "look", draft }), /another prompt box's/);
+        }
+        assert.equal((await entry(c, one.key)).draft.images.length, 1);
+        assert.equal((await draftOf(c, "new")).images.length, 1);
+        await c.req("session.send", { session: one.key, message_id: "m-own", text: "look", draft: "box" });
+        await until(async () => (await entry(c, one.key)).draft === undefined, "its own isn't sent");
+        c.close();
+    },
+
     async "each archived session names the clone it ran in, whatever has its name later"(ctx) {
         await trust(ctx);
         let c = viewClient(socket(ctx));
@@ -270,7 +579,6 @@ await runCases({
         c.close();
     },
 
-    // The project was never opened, so the list is the first to ask for its number.
     async "listing a draft of a repository whose place a worker took leaves the worker its record"(ctx) {
         await trust(ctx);
         await create(ctx, "other");
@@ -281,7 +589,6 @@ await runCases({
         const writer = viewClient(socket(ctx));
         await writer.req("draft.save", { draft: "kept", target, text: "hi", at: 1 });
         writer.close();
-        rows(ctx, "DELETE FROM project_folders WHERE name = 'fix'");
         renameSync(path, join(ctx.dir, "moved-away"));
         await create(ctx, "fix", "github:o/r#1");
         const clone = () => rows(ctx, "SELECT id, item, base, state FROM project_folders WHERE kind = 'clone' AND name = 'fix'");

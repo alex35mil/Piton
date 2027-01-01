@@ -53,6 +53,11 @@ public enum UnsentEntry: Codable, Sendable, Equatable {
 /// docs/design.md.
 public struct UnsentWork: Codable, Sendable, Equatable {
     public private(set) var entries: [UnsentEntry]
+    /// The entries an earlier run kept with only a folder that the host refused, each by itself (`refused`): they wait for the
+    /// next connection. Not kept on the device: a new run tries them again.
+    private var waiting: [UnsentEntry] = []
+
+    private enum CodingKeys: CodingKey { case entries }
 
     public init(entries: [UnsentEntry] = []) {
         self.entries = entries
@@ -223,8 +228,9 @@ public struct UnsentWork: Codable, Sendable, Equatable {
         return false
     }
 
-    /// The next entry to deliver: the oldest, skipping messages that failed (they wait for Retry or Delete).
-    var next: UnsentEntry? {
+    /// The next entry to deliver to `host` (nil until it said who it is): the oldest, skipping messages that failed (they
+    /// wait for Retry or Delete), what another host's project is for, and what it refused already.
+    func next(on host: String?) -> UnsentEntry? {
         entries.first { entry in
             switch entry {
             case .message(let message):
@@ -232,10 +238,58 @@ public struct UnsentWork: Codable, Sendable, Equatable {
                 case .sending: true
                 case .failed: false
                 }
-            case .attach, .detach, .text: true
+            case .attach(let image): Self.takes(image.target, host) && !waits(entry)
+            case .detach: true
+            case .text(let draft): Self.takes(draft.target, host) && !waits(entry)
             }
         }
     }
+
+    /// Whether `host` is the one `target` is for. A project's number counts only on its own; one kept by its folder is
+    /// for whoever has the queue's address, as it was.
+    static func takes(_ target: DraftTarget, _ host: String?) -> Bool {
+        switch target {
+        case .session: true
+        case .newSession(let session):
+            switch session.project {
+            case .known(_, let its): its == host
+            case .path: true
+            }
+        }
+    }
+
+    /// The host refused `entry`. That settles it: it's gone, and its box says why. Only what an earlier run kept with just its
+    /// project's folder stays, by itself: the host may find the project another time. Whether it did.
+    @discardableResult
+    mutating func refused(_ entry: UnsentEntry) -> Bool {
+        let target: DraftTarget
+        switch entry {
+        case .text(let text): target = text.target
+        case .attach(let image): target = image.target
+        case .message, .detach:
+            answered(entry)
+            return false
+        }
+        guard case .newSession(let session) = target, case .path = session.project else {
+            answered(entry)
+            return false
+        }
+        waiting.append(entry)
+        return true
+    }
+
+    private func waits(_ entry: UnsentEntry) -> Bool {
+        waiting.contains { waiting in
+            switch (waiting, entry) {
+            case (.attach(let a), .attach(let b)): a.draft == b.draft && a.id == b.id
+            case (.text(let a), .text(let b)): a == b
+            case (.message, _), (.attach, _), (.detach, _), (.text, _): false
+            }
+        }
+    }
+
+    /// A new connection: what the last one refused is tried again.
+    mutating func release() { waiting = [] }
 
     /// Work loaded from the device goes ahead of what was made since: it was made first. A text save loaded for a key
     /// that was saved again since is older, and goes.
@@ -253,8 +307,14 @@ public struct UnsentWork: Codable, Sendable, Equatable {
     // MARK: Kept on the device
 
     /// What's written to the device: every entry kept at once, and the text saves only when `withText` (the connection
-    /// isn't known to be live, or the app is leaving the foreground).
-    func persisted(withText: Bool) -> UnsentWork {
-        UnsentWork(entries: entries.filter { withText || $0.keptAtOnce })
+    /// isn't known to be live, or the app is leaving the foreground), and of the drafts `filed`, which have one there already: it
+    /// stays until it's answered.
+    func persisted(withText: Bool, filed: Set<String>) -> UnsentWork {
+        UnsentWork(
+            entries: entries.filter { entry in
+                if withText || entry.keptAtOnce { return true }
+                guard case .text(let draft) = entry else { return false }
+                return filed.contains(draft.key)
+            })
     }
 }

@@ -106,17 +106,22 @@ actor UnsentWriter {
         return try? JSONEncoder().encode(JSON.object(file))
     }
 
-    /// The entries with a target: a new session's had one `reviewer` in its choice, now the list `reviewers`.
+    /// The entries with a target: a new session's had one `reviewer` in its choice, now the list `reviewers`, and its
+    /// project's folder, now said to be one (`DraftProject.path`).
     private static func converted(entry: JSON) -> JSON {
         guard case .object(let named) = entry else { return entry }
         return .object(
             named.mapValues { value in
                 guard case .object(var value) = value, case .object(var made)? = value["_0"],
-                    case .object(var target)? = made["target"], case .object(var choice)? = target["choice"],
-                    let reviewer = choice.removeValue(forKey: "reviewer")
+                    case .object(var target)? = made["target"]
                 else { return value }
-                choice["reviewers"] = .array([reviewer])
-                target["choice"] = .object(choice)
+                if case .object(var choice)? = target["choice"],
+                    let reviewer = choice.removeValue(forKey: "reviewer")
+                {
+                    choice["reviewers"] = .array([reviewer])
+                    target["choice"] = .object(choice)
+                }
+                if let path = target["project"]?.string { target["project"] = .object(["path": .string(path)]) }
                 made["target"] = .object(target)
                 value["_0"] = .object(made)
                 return .object(value)

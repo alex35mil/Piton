@@ -16,11 +16,11 @@ use super::{Caller, Daemon, RouteError};
 use crate::{
     project::{
         Relation, WorkerInfo, WorkerRefusal,
-        identity::{FolderId, ProjectId},
+        identity::{FolderId, ProjectId, ProjectOnHost},
         place::{CheckoutPlace, PlaceRefusal, look},
         repository::Repository,
     },
-    session::{CheckoutOf, NewCheckout, Placement, Record, SessionKey, WorkerPlacement, lock},
+    session::{CheckoutOf, DraftProject, NewCheckout, Placement, Record, SessionKey, WorkerPlacement, lock},
     state::{FoundSource, StateError},
 };
 
@@ -163,10 +163,124 @@ impl Daemon {
 
     /// The source checkout of the project the apps name by its number, held to the roots.
     pub fn project_place(&self, project: ProjectId) -> Result<CheckoutPlace, RouteError> {
+        self.numbered_place(project, Caller::Apps)
+    }
+
+    fn numbered_place(&self, project: ProjectId, caller: Caller) -> Result<CheckoutPlace, RouteError> {
         let found = lock(&self.state).project(project)?.ok_or_else(|| RouteError::Project {
             message: format!("no project {project}"),
         })?;
-        self.under_roots(self.source_of(&found.path, Some(project))?, Caller::Apps)
+        self.under_roots(self.source_of(&found.path, Some(project))?, caller)
+    }
+
+    /// The source checkout a new session's target names, looked at now, and whose it is. What goes on from here takes these,
+    /// never the path again.
+    pub(super) fn target_source(
+        &self,
+        project: &DraftProject,
+        caller: Caller,
+    ) -> Result<(CheckoutPlace, FoundSource), RouteError> {
+        let place = match (project, caller) {
+            (DraftProject::Known(project), _) => self.numbered_place(self.own_project(project)?, caller)?,
+            // Only an earlier app names one by its path: the project it can have meant, whatever is there by now.
+            (DraftProject::Path { path }, Caller::Apps) => {
+                let known = lock(&self.state).only_project_at(path)?;
+                match known {
+                    Some(project) => self.numbered_place(project, caller)?,
+                    None if lock(&self.state).path_shared(path)? => {
+                        return Err(PlaceRefusal::Shared { path: path.clone() }.into());
+                    }
+                    None => self.chosen_source(path, caller)?,
+                }
+            }
+            (DraftProject::Path { path }, Caller::Cli | Caller::Chat { .. } | Caller::Agent { .. }) => {
+                self.chosen_source(path, caller)?
+            }
+        };
+        let found = self.project_of(&place)?;
+        Ok((place, found))
+    }
+
+    /// The number of `project`, one of this host's.
+    pub(super) fn own_project(&self, project: &ProjectOnHost) -> Result<ProjectId, RouteError> {
+        match project.host == self.host_id {
+            true => Ok(project.id),
+            false => Err(RouteError::Project {
+                message: "this was written for a project on another Mac".into(),
+            }),
+        }
+    }
+
+    pub(super) fn on_this_host(&self, id: ProjectId) -> ProjectOnHost {
+        ProjectOnHost {
+            id,
+            host: self.host_id.clone(),
+        }
+    }
+
+    /// The project an app's first save is for, also when its repository isn't there now. `Path` is what an earlier app kept:
+    /// it gets its project here, once. One that nobody can tell is a project of its own (`State::unplaced_project`). None
+    /// for a path the apps may not name.
+    pub(super) fn written_for(&self, project: &DraftProject) -> Result<Option<ProjectOnHost>, RouteError> {
+        let path = match project {
+            DraftProject::Known(project) => {
+                let id = self.own_project(project)?;
+                let kept = lock(&self.state).project(id)?;
+                return Ok(kept
+                    .filter(|kept| self.may_be_under_roots(&kept.path))
+                    .map(|_| project.clone()));
+            }
+            DraftProject::Path { path } => path,
+        };
+        if !self.may_be_under_roots(path) {
+            return Ok(None);
+        }
+        let (only, shared) = {
+            let state = lock(&self.state);
+            (state.only_project_at(path)?, state.path_shared(path)?)
+        };
+        let found = match (only, shared) {
+            (Some(only), _) => Some(only),
+            (None, true) => None,
+            // Nobody had it: whoever is there now, as far as there is one.
+            (None, false) => match self.chosen_source(path, Caller::Apps) {
+                Ok(place) => self.project_of(&place)?.project,
+                Err(RouteError::Project { .. }) => None,
+                Err(other) => return Err(other),
+            },
+        };
+        let id = match found {
+            Some(found) => found,
+            None => lock(&self.state).unplaced_project(path)?,
+        };
+        Ok(Some(self.on_this_host(id)))
+    }
+
+    /// Whether `path` is written as one under the roots: for what is only kept, where nothing may be any more.
+    fn may_be_under_roots(&self, path: &Path) -> bool {
+        let plain = path
+            .components()
+            .all(|part| !matches!(part, std::path::Component::ParentDir));
+        plain
+            && crate::apps::workspace_roots(&self.config().roots)
+                .iter()
+                .any(|root| path.starts_with(root))
+    }
+
+    /// The source of `place`'s project, the very one `place` was found with: whose trust and settings a new session has.
+    pub(super) fn source_place(&self, place: &CheckoutPlace) -> Result<CheckoutPlace, PlaceRefusal> {
+        CheckoutPlace::kept_source(place.source())?.still(place.source_repository()?)
+    }
+
+    /// Whether `place`, whose source is `found`'s, is where `project` is: it has the number, or it's the new place of one
+    /// that was moved with a link left behind, which has a number of its own.
+    pub(super) fn is_place_of(&self, project: &ProjectOnHost, place: &CheckoutPlace, found: FoundSource) -> bool {
+        self.own_project(project).is_ok_and(|id| {
+            found.project == Some(id)
+                || self
+                    .numbered_place(id, Caller::Cli)
+                    .is_ok_and(|its| its.source() == place.source())
+        })
     }
 
     pub(super) fn under_roots(&self, place: CheckoutPlace, caller: Caller) -> Result<CheckoutPlace, RouteError> {
@@ -367,18 +481,29 @@ impl Daemon {
         self.belongs(kept_checkout(source, folder)?, None)
     }
 
-    /// Where a session in `checkout` of the kept `source` would run, or, for a new worker, what it's cloned from.
-    pub(super) fn checkout_place(&self, source: &Path, checkout: &NewCheckout) -> Result<CheckoutPlace, PlaceRefusal> {
+    /// Where a session in `checkout` of the kept `source` would run, or, for a new worker, what it's cloned from. `project`'s,
+    /// when it's known whose the source was found to be.
+    pub(super) fn checkout_place(
+        &self,
+        source: &Path,
+        project: Option<ProjectId>,
+        checkout: &NewCheckout,
+    ) -> Result<CheckoutPlace, PlaceRefusal> {
         let place = match checkout {
             NewCheckout::Source | NewCheckout::NewWorker => CheckoutPlace::kept_source(source),
             NewCheckout::Worker { name } => CheckoutPlace::kept_worker(source, name),
         }?;
-        self.belongs(place, None)
+        self.belongs(place, project)
     }
 
     /// [`Daemon::checkout_place`] of an existing worker, which has its number from now on.
-    pub(super) fn existing_worker(&self, source: &Path, name: &str) -> Result<CheckoutPlace, RouteError> {
-        let worker = self.belongs(CheckoutPlace::kept_worker(source, name)?, None)?;
+    pub(super) fn existing_worker(
+        &self,
+        source: &Path,
+        project: Option<ProjectId>,
+        name: &str,
+    ) -> Result<CheckoutPlace, RouteError> {
+        let worker = self.belongs(CheckoutPlace::kept_worker(source, name)?, project)?;
         lock(&self.state).clone_folder(worker.source(), worker.checkout())?;
         Ok(worker)
     }

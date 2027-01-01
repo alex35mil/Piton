@@ -359,7 +359,7 @@ const tests = {
         for (const [list, why] of [[[...reviewers, { kind: "follow" }], /this lists 2: name only one/], [[], /names no reviewer/]]) {
             await assert.rejects(c.req("session.set_reviewers", { session: key, reviewers: list }), why);
             await assert.rejects(c.req("session.choose", { session: key, reviewers: list }), why);
-            const target = { ...newSession(ctx.ws), choice: { reviewers: list } };
+            const target = { ...newSession({ id: 1, host: "h" }), choice: { reviewers: list } };
             await assert.rejects(c.req("session.create", { draft: "several", expected: target }), why);
             await assert.rejects(c.req("session.create", { target, text: "hi" }), why);
         }
@@ -1646,12 +1646,12 @@ const tests = {
         assert.ok(!existsSync(join(ctx.state, "attachments", "img-4")), "the replaced draft's images are gone");
 
         // A new session's draft made by an image takes later choices: retargeted, it's created with them.
-        await c.req("draft.attach", { draft: "img-6", image: "f1", target, mime_type: "image/png", data: png, at: 10 });
+        const before = (await c.req("draft.attach", { draft: "img-6", image: "f1", target, mime_type: "image/png", data: png, at: 10 })).draft.target;
         const changed = { ...target, choice: { model: { provider: "faux", id: "faux-2" } } };
-        await c.req("draft.retarget", { draft: "img-6", target: changed });
-        const stale = await c.reqRaw("session.create", {draft:"img-6", expected:target});
-        assert.equal(stale.ok,false, "a stale device cannot launch another device's target");
-        const { session: retargeted } = await c.req("session.create", { draft: "img-6", expected:changed });
+        const now = (await c.req("draft.retarget", { draft: "img-6", target: changed })).draft.target;
+        const stale = await c.reqRaw("session.create", { draft: "img-6", expected: before });
+        assert.match(stale.error, /choices changed/, "a stale device cannot launch another device's target");
+        const { session: retargeted } = await c.req("session.create", { draft: "img-6", expected: now });
         await waitLive(c, retargeted.key);
         await c.req("session.watch", { session: retargeted.key });
         const model = () => c.model(retargeted.key).state?.model?.id;
@@ -1859,10 +1859,10 @@ const tests = {
         assert.ok(listed.models.find((m) => m.id === "faux-2").thinking.includes("high"), "faux-2 reasons");
         // A draft's choice launches its session with it.
         const target = { ...newSession(ctx.ws), choice: { model: { provider: "faux", id: "faux-2" }, thinking: "low", reviewers: [{ kind: "follow" }], titles: "faux/faux-1" } };
-        await c.req("draft.save", { draft: "models-e2e", target, text: "hi", at: 1 });
+        const kept = (await c.req("draft.save", { draft: "models-e2e", target, text: "hi", at: 1 })).draft.target;
         assert.deepEqual((await c.req("sessions.list")).drafts[0].target.choice, target.choice);
         await writeTitleModel(ctx);
-        const { session } = await c.req("session.create", { draft: "models-e2e", expected:target });
+        const { session } = await c.req("session.create", { draft: "models-e2e", expected: kept });
         await waitLive(c, session.key);
         await c.req("session.watch", { session: session.key });
         const state = () => c.model(session.key).state;
@@ -1924,8 +1924,8 @@ const tests = {
         // A provider pi doesn't have fails the launch. (An unknown id of a known provider doesn't: pi runs it as a custom
         // model id, and the provider refuses it at the first turn.)
         const target = { ...newSession(ctx.ws), choice: { model: { provider: "gone", id: "model" }, reviewers: [{ kind: "follow" }], titles: "faux/faux-1" } };
-        await c.req("draft.save", { draft: "models-retry", target, text: "hi", at: 1 });
-        const { session } = await c.req("session.create", { draft: "models-retry", expected:target });
+        const kept = (await c.req("draft.save", { draft: "models-retry", target, text: "hi", at: 1 })).draft.target;
+        const { session } = await c.req("session.create", { draft: "models-retry", expected: kept });
         const entry = async () => (await c.req("sessions.list")).sessions.find((s) => s.key === session.key);
         let failed;
         for (let i = 0; i < 400 && failed?.state !== "failed"; i++) {

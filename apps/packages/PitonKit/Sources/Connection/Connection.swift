@@ -453,12 +453,12 @@ public actor Connection {
     {
         let key = UUID().uuidString
         let item = SessionItem(id: "linear:issue:test-\(key)", reference: nil, title: title)
-        let target = NewSession(project: project, checkout: .source, runtime: runtime, item: item).target
+        let target = NewSession(project: .path(project), checkout: .source, runtime: runtime, item: item).target
         guard
             let saved = try await saveDraft(
                 key: key, target: target, text: MessageText(prompt), at: UInt64(Date().timeIntervalSince1970 * 1000))
         else { throw RequestError.badReply("missing saved draft") }
-        // The host canonicalizes the checkout path. This helper creates a fresh key, never an existing draft.
+        // The host answers with the project's number. This helper creates a fresh key, never an existing draft.
         return try await create(draft: key, expected: saved.target)
     }
 

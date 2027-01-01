@@ -128,7 +128,7 @@
             func pictures() async throws {
                 let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PITON_PANEL_SHOTS"]!)
                 let draft = NewPrompt(
-                    session: NewSession(project: "/p/app", checkout: .newWorker), text: "Fix the login page")
+                    session: NewSession(project: .at("/p/app"), checkout: .newWorker), text: "Fix the login page")
                 let shots: [(String, SessionScreen?)] = [
                     ("window", nil), ("question", .session(8)), ("chat", .chat(2)), ("assistant", .chat(3)),
                     ("draft", .newSession(draft)),
