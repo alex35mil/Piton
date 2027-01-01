@@ -1,13 +1,37 @@
 //! Previews across the daemon: keeping what an agent shows, listing a session's, and reading one page (`crate::previews`
 //! has the model). A new revision reaches the apps with the session list, whose entries say there's one.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Mutex};
 
 use super::Daemon;
 use crate::{
-    previews::{self, PickedFrom, Preview, PreviewError, PreviewsMark, RevisionRef, Shown, comments},
+    previews::{self, Files, PickedFrom, Preview, PreviewError, PreviewsMark, RevisionRef, Shown, comments},
     session::{self, SessionKey, lock},
+    state::State,
 };
+
+/// Writes the pages of what `session` shows, then its row. Nothing is left of one that isn't kept, also when the session was
+/// deleted meanwhile.
+fn keep_revision(
+    state: &Mutex<State>,
+    files: &Files,
+    session: SessionKey,
+    shown: &Shown,
+) -> Result<RevisionRef, PreviewError> {
+    let folder = files.write(shown.pages())?;
+    let added = lock(state).add_preview_revision(session, &shown.title, &shown.variants(), &folder, session::now_ms());
+    match added {
+        Ok(Some(added)) => Ok(added),
+        Ok(None) => {
+            files.remove(&folder);
+            Err(PreviewError::SessionEnded)
+        }
+        Err(e) => {
+            files.remove(&folder);
+            Err(e.into())
+        }
+    }
+}
 
 impl Daemon {
     /// Keeps what `session`'s agent shows as the next revision of its preview of that title.
@@ -19,10 +43,7 @@ impl Daemon {
         // Before anything is kept: an answer to a comment there isn't shows nothing.
         let sent = lock(&self.state).sent_comments(session, &shown.title)?;
         let answers = comments::checked_answers(&shown.addressed, &sent)?;
-        let folder = self.preview_files.write(shown.pages())?;
-        let added = lock(&self.state)
-            .add_preview_revision(session, &shown.title, &shown.variants(), &folder, session::now_ms())
-            .inspect_err(|_| self.preview_files.remove(&folder))?;
+        let added = keep_revision(&self.state, &self.preview_files, session, &shown)?;
         lock(&self.state).answer_comments(added, &answers)?;
         crate::log!(
             "session {session}: preview {} revision {} shown ({} variants)",
@@ -87,5 +108,31 @@ impl Daemon {
             // Nothing goes that might be kept.
             Err(e) => crate::log!("can't read which previews are kept: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::previews::{ShownContent, ShownVariant};
+
+    #[test]
+    fn what_a_deleted_session_shows_is_refused_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Mutex::new(State::open(&dir.path().join("piton.db")).unwrap());
+        let files = Files::new(dir.path());
+        let shown = Shown {
+            title: "Settings".into(),
+            variants: vec![ShownVariant {
+                name: "A".into(),
+                content: ShownContent::Page { html: "<p>".into() },
+            }],
+            addressed: Vec::new(),
+        };
+        let refused = keep_revision(&state, &files, 7, &shown);
+        assert!(matches!(refused, Err(PreviewError::SessionEnded)), "{refused:?}");
+        assert!(lock(&state).preview_folders().unwrap().is_empty());
+        // Its pages were written, and are gone.
+        assert_eq!(std::fs::read_dir(dir.path().join("previews")).unwrap().count(), 0);
     }
 }

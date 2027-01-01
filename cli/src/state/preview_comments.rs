@@ -339,23 +339,33 @@ mod tests {
             Content, Folder, Variant,
             comments::{SizeName, ViewSize},
         },
+        state::sessions::tests::put_in,
         target::Target,
     };
 
+    /// A database with two sessions of one project, 7 and 9.
     fn state() -> (tempfile::TempDir, State) {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(&dir.path().join("piton.db")).unwrap();
+        for key in [7, 9] {
+            put_in(&state, "/p/app", key);
+        }
         (dir, state)
     }
 
     fn shown(state: &State, session: SessionKey) -> RevisionRef {
+        titled(state, session, "Settings")
+    }
+
+    fn titled(state: &State, session: SessionKey, title: &str) -> RevisionRef {
         let variants = [Variant {
             name: "A".into(),
             content: Content::Page,
         }];
         let folder = Folder::kept("a1".into()).unwrap();
         state
-            .add_preview_revision(session, "Settings", &variants, &folder, 1)
+            .add_preview_revision(session, title, &variants, &folder, 1)
+            .unwrap()
             .unwrap()
     }
 
@@ -517,6 +527,37 @@ mod tests {
                 changes: 3
             }
         );
+    }
+
+    /// The session a chat goes on in already showed something under the same title: both stay what and whose they were.
+    #[test]
+    fn a_title_the_next_session_has_keeps_both_previews_apart() {
+        let (_dir, state) = state();
+        let (old, other, new_one) = (shown(&state, 7), titled(&state, 7, "Login"), shown(&state, 9));
+        for (on, text) in [(old, "old"), (other, "other"), (new_one, "new")] {
+            state.add_comment(&new(on, "a", text), 1).unwrap();
+        }
+        let of = |session| -> Vec<(PreviewId, String, Vec<String>)> {
+            let previews = state.previews(session).unwrap().into_iter();
+            previews
+                .map(|p| (p.id, p.title, p.comments.into_iter().map(|c| c.text).collect()))
+                .collect()
+        };
+        let kept = |on: RevisionRef, title: &str, text: &str| (on.preview, title.to_string(), vec![text.to_string()]);
+        state.move_previews(7, 9).unwrap();
+        assert_eq!(of(7), [kept(old, "Settings", "old")]);
+        assert_eq!(of(9), [kept(other, "Login", "other"), kept(new_one, "Settings", "new")]);
+    }
+
+    /// A session is saved again all the time, whatever it showed.
+    #[test]
+    fn a_session_saved_again_keeps_its_previews_and_comments() {
+        let (_dir, state) = state();
+        let on = shown(&state, 7);
+        state.add_comment(&new(on, "a", "x"), 1).unwrap();
+        let before = state.previews(7).unwrap();
+        put_in(&state, "/p/app", 7);
+        assert_eq!(state.previews(7).unwrap(), before);
     }
 
     #[test]

@@ -641,7 +641,7 @@ CREATE TABLE merge_queue (         -- who ships into a branch next; one line for
 CREATE TABLE previews (            -- mockups and, later, walkthroughs: the work's, or a session's with no work
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project INTEGER REFERENCES projects (id),
-  item INTEGER,
+  item INTEGER,                                          -- filled in with #1133
   session INTEGER NOT NULL REFERENCES sessions (id),
   title TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, changes INTEGER NOT NULL DEFAULT 0,
   UNIQUE (session, title),
@@ -661,6 +661,7 @@ CREATE TABLE preview_comments (
   sent_at INTEGER, sent_with TEXT, answered_in INTEGER, answer TEXT,
   PRIMARY KEY (preview, number), UNIQUE (preview, key)
 ) STRICT;
+CREATE INDEX preview_comments_sent_with ON preview_comments (sent_with);
 
 -- ───────────── History: only added to ─────────────
 CREATE TABLE runs (                -- what a run used; one row for each model in it

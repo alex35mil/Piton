@@ -250,8 +250,7 @@ impl State {
                 "session_workflow_entities WHERE session = ?1",
                 "failed_starts WHERE session = ?1",
                 "session_flags WHERE session = ?1",
-                "preview_comments WHERE preview IN (SELECT id FROM previews WHERE session = ?1)",
-                "preview_revisions WHERE preview IN (SELECT id FROM previews WHERE session = ?1)",
+                // Their revisions and comments go with them.
                 "previews WHERE session = ?1",
             ] {
                 self.sql(self.conn().execute(&format!("DELETE FROM {table}"), [key as i64]))?;
@@ -553,6 +552,17 @@ pub(super) mod tests {
             message_at: None,
             model: None,
         }
+    }
+
+    /// Saves a stopped session in the source of `project`, for rows that refer to it.
+    pub(in crate::state) fn put_in(state: &State, project: &str, key: SessionKey) {
+        let file = PathBuf::from(format!("/s/{key}.jsonl"));
+        let lifecycle = Lifecycle::Stopped { file };
+        let record = Record {
+            project: project.into(),
+            ..record(key, Placement::Source { lifecycle })
+        };
+        state.put_session(&record).unwrap();
     }
 
     #[test]

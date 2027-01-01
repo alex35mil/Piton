@@ -3281,7 +3281,8 @@ Piton window open. The Simulator runs in the session's sandbox, from pi's proces
 - **Kept by the daemon:** its tables are `previews` and `preview_revisions`, its pages files in the state folder's
   `previews/<folder>/`, one random folder per revision, written before its row; a folder no row names goes at start. The
   agent's later edits to its file change nothing. It's deleted with its session, and moves with a chat that goes on in a new one, as a
-  flag does. pi's process reads the agent's files, in the session's sandbox, and sends their text (`preview_show`): the
+  flag does. Its project is always its session's: one that moves to a session of another project gives up the item it was for.
+  What a session shows while it's being deleted is refused. pi's process reads the agent's files, in the session's sandbox, and sends their text (`preview_show`): the
   daemon opens no path an agent names.
 - **Noticed:** a session's entry has `previews {newest: {preview, revision}, unseen, changes}`. The
   conversation has a card for it under the tool calls' block (`ToolRun.previews`, calls a `codemode` script made too), and the
@@ -4018,7 +4019,8 @@ with its source and time), `session_tracker_items` (the tracker items each sessi
 widget and the session list follow), `session_workflow_entities` (the entity each session works on, the newest it started or
 resumed: a local Task has no item to find it by); and `devices` (the user's devices that take notifications, each by its app's own id, with its push address) and `unread_sessions` (the sessions
 where something happened the user hasn't seen, with when), `session_flags` (the sessions the user flagged, each
-with its kind's key and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, the
+with its kind's key and its note), `previews` and `preview_revisions` (what sessions' agents showed the user, each preview with
+its session's project and a place for the item it's for, which nothing fills in yet; the
 pages files in the state folder's `previews/`, which an export leaves out), `preview_comments` (the user's comments
 on them, their pictures beside the pages), and `project_apps` and `project_app_host_answers` (the live project apps, each with its
 project folder's number, and the ones the user always allows on the host; "Project apps"), and `items`, `comments`,

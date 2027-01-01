@@ -845,6 +845,20 @@ const tests = {
         assert.deepEqual((await c.req("chat.set_gates", { chat, gates: { plan: false } })).gates, one);
         assert.deepEqual(await gatesNow(), one);
         await assert.rejects(c.req("session.set_gates", { session: live.session.key, gates }), /follows its chat's gates/);
+        // It shows a mockup, and the user comments on it: both go on with the chat below.
+        const page = { kind: "page", html: "<p>first" };
+        const shown = await agentRequest(chatPi.relay, chatPi.token, {
+            type: "preview_show", title: "Settings page", variants: [{ name: "Cards", content: page }],
+        });
+        assert.equal(shown.type, "preview_shown", JSON.stringify(shown));
+        const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]).toString("base64");
+        await c.req("comment.add", {
+            preview: shown.preview, revision: 1, variant: 0, key: "k1", size: { name: "mobile", width: 390, height: 844 },
+            target: { kind: "position", on: "page", x: 5, y: 6 }, text: "Bigger", picture: png,
+        });
+        const mockups = async (session) => (await c.req("previews.list", { session })).previews;
+        const before = await mockups(live.session.key);
+        assert.deepEqual(before.map((p) => [p.id, p.comments.map((m) => m.text)]), [[shown.preview, ["Bigger"]]]);
         // A parent's chat doesn't clear.
         const clear = await c.reqRaw("chat.clear", { chat });
         assert.equal(clear.ok, false);
@@ -905,12 +919,19 @@ const tests = {
         await idle(c, scope);
         assert.equal((await c.reqRaw("chat.delete", { chat })).ok, false, "a listed, running chat isn't deleted");
         const again = (await c.req("chat.open", { scope })).session;
+        // The new session has the chat's mockup, with its comment, and the old one doesn't any more.
+        assert.notEqual(again.key, live.session.key);
+        assert.deepEqual(await mockups(again.key), before);
+        assert.deepEqual(await mockups(live.session.key), []);
+        const kept = await c.req("preview.page", { preview: shown.preview, revision: 1, variant: 0 });
+        assert.equal(Buffer.from(kept.data, "base64").toString(), "<p>first");
         const check10b = await c.req("worker.delete_check", { path: again.workspace });
         await c.req("worker.delete", { path: again.workspace, seen: check10b.seen });
         await until(() => list(c), (l) => !l.chats.some((c2) => c2.chat === chat), "Epic 10's chat is still listed");
         await c.req("chat.delete", { chat });
         assert.ok(!(await c.req("project.sessions", { project: await projectID(c, ctx.source) })).sessions.some((e) => e.kind === "chat" && e.chat === chat));
         assert.equal(chain(ctx, chat).length, 0, "its chain is gone");
+        assert.deepEqual(readdirSync(join(ctx.dir, "state/previews")), [], "its mockup's pages are gone");
         c.close();
     },
 
