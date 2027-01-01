@@ -72,6 +72,9 @@ pub(super) struct Notifier {
     held: Held,
     /// The sessions whose newest notification is about a question.
     asked: BTreeMap<SessionKey, AskedNotification>,
+    /// The sessions deleted while unread, each with when its newest unread thing happened, until their notifications are
+    /// taken back ([`Daemon::read_gone`]).
+    deleted: Vec<(SessionKey, u64)>,
     /// The log has said there's no relay to send to.
     said_no_relay: bool,
 }
@@ -238,7 +241,9 @@ impl Daemon {
             Telling::Nothing => return,
         };
         let at = match lock(&self.state).put_unread(key, session::now_ms()) {
-            Ok(at) => at,
+            Ok(Some(at)) => at,
+            // Deleted meanwhile.
+            Ok(None) => return,
             Err(e) => {
                 crate::log!("session {key}: can't mark it unread: {e}");
                 return;
@@ -351,21 +356,24 @@ impl Daemon {
         }
         // They were there: what's held for them isn't told later.
         lock(&self.notifier).held.forget_all(key);
-        self.keep_unread(key)?;
-        Ok(())
+        match self.keep_unread(key)? {
+            true => Ok(()),
+            // Deleted since it was looked up.
+            false => Err(RouteError::Unknown { key }),
+        }
     }
 
     /// Session `key` is unread, and no device is notified. One that's unread already keeps its time: a notification on its
-    /// way is known by it.
-    fn keep_unread(&self, key: SessionKey) -> Result<(), StateError> {
+    /// way is known by it. `false` when there's no such session any more.
+    fn keep_unread(&self, key: SessionKey) -> Result<bool, StateError> {
         {
             let state = lock(&self.state);
-            if state.unread_at(key)?.is_none() {
-                state.put_unread(key, session::now_ms())?;
+            if state.unread_at(key)?.is_none() && state.put_unread(key, session::now_ms())?.is_none() {
+                return Ok(false);
             }
         }
         let _ = self.list_changed.send(());
-        Ok(())
+        Ok(true)
     }
 
     /// Whether session `key` runs an Epic's or a parent Task's chat.
@@ -383,6 +391,11 @@ impl Daemon {
         lock(&self.notifier).asked.remove(&key);
         let Some(at) = unread else { return };
         let _ = self.list_changed.send(());
+        self.take_back(key, at, device);
+    }
+
+    /// Session `key`'s notification, up to `at`, goes from every device but `device`.
+    fn take_back(self: &Arc<Self>, key: SessionKey, at: u64, device: Option<&str>) {
         let mut devices = self.notified_devices();
         // Its app removes its own.
         devices.retain(|d| Some(d.id.as_str()) != device);
@@ -508,11 +521,26 @@ impl Daemon {
         }
     }
 
-    /// Reads the sessions that are gone: deleted, or archived with their worker. The user can't open those any more, and
-    /// they'd count forever.
+    /// Session `key` was deleted, its mark with it, which said that something happened at `at`: its notification is taken
+    /// back once the list's change is told, or the daemon has started.
+    pub(super) fn unread_deleted(&self, key: SessionKey, at: u64) {
+        lock(&self.notifier).deleted.push((key, at));
+    }
+
+    /// Takes back the notifications of the sessions that are gone: deleted, or archived with their worker. The user can't
+    /// open those any more. An archived one is read, or it would count forever.
     fn read_gone(self: &Arc<Self>) {
+        let deleted = std::mem::take(&mut lock(&self.notifier).deleted);
+        for (key, at) in deleted {
+            {
+                let mut notifier = lock(&self.notifier);
+                notifier.held.forget_news(key);
+                notifier.asked.remove(&key);
+            }
+            self.take_back(key, at, None);
+        }
         for key in self.unread_sessions() {
-            let gone = self.records.get(key).is_none_or(|record| match record.placement {
+            let archived = self.records.get(key).is_some_and(|record| match record.placement {
                 Placement::Worker {
                     worker: WorkerPlacement::Archived { .. },
                 } => true,
@@ -521,7 +549,7 @@ impl Daemon {
                     worker: WorkerPlacement::Pending { .. } | WorkerPlacement::Active { .. },
                 } => false,
             });
-            if gone {
+            if archived {
                 self.dealt_with(key, None);
             }
         }

@@ -402,6 +402,7 @@ impl Daemon {
     /// it returns.
     pub(super) fn load_sessions(&self) -> std::result::Result<Vec<SessionKey>, crate::state::StateError> {
         let mut interrupted = Vec::new();
+        let mut unread = Vec::new();
         let state = lock(&self.state);
         let mut records = lock(&self.records.records);
         for record in state.sessions()? {
@@ -422,7 +423,7 @@ impl Daemon {
             match at_start(&record.placement, worker) {
                 None => {
                     crate::log!("session {key}: removed: its worker is gone");
-                    state.delete_session(key)?;
+                    unread.extend(state.delete_session(key)?.map(|at| (key, at)));
                 }
                 Some(placement) if placement == record.placement => {
                     records.insert(key, record);
@@ -453,6 +454,10 @@ impl Daemon {
             self.next_key.fetch_max(max + 1, std::sync::atomic::Ordering::Relaxed);
         }
         crate::log!("sessions: {} saved", records.len());
+        drop((records, state));
+        for (key, at) in unread {
+            self.unread_deleted(key, at);
+        }
         Ok(interrupted)
     }
 
@@ -595,14 +600,16 @@ impl Daemon {
     /// Removes a session's record, draft, and previews.
     pub(super) fn forget(&self, key: SessionKey) -> Result<()> {
         let mut records = lock(&self.records.records);
-        let pages = {
+        let (pages, unread) = {
             let state = lock(&self.state);
-            let pages = state.session_preview_folders(key)?;
-            state.delete_session(key)?;
-            pages
+            (state.session_preview_folders(key)?, state.delete_session(key)?)
         };
         records.remove(&key);
         drop(records);
+        // Before the list's change below, which wakes what takes its notification back.
+        if let Some(at) = unread {
+            self.unread_deleted(key, at);
+        }
         for folder in &pages {
             self.preview_files.remove(folder);
         }
