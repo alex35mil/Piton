@@ -27,13 +27,14 @@ use crate::{
 impl State {
     /// Starts an attempt at `item`, which is In Progress from then on.
     pub fn start_attempt(&self, item: ItemId, branches: AttemptBranches, by: Mover, at: u64) -> Result<Attempt> {
-        self.change_items(|items| items.start_attempt(item, branches, by, at))
+        self.change_items(|items| items.may_move_status(item, at, || items.start_attempt(item, branches, by, at)))
     }
 
     /// Changes one attempt. `by` is whose decision it is: the user's also when an agent passes on their word.
     pub fn change_attempt(&self, attempt: AttemptId, change: AttemptChange, by: Mover, at: u64) -> Result<Attempt> {
         self.change_items(|items| {
-            items.change_attempt(items.known_attempt(attempt)?, change, by, at)?;
+            let was = items.known_attempt(attempt)?;
+            items.may_move_status(was.item, at, || items.change_attempt(was, change, by, at))?;
             items.known_attempt(attempt)
         })
     }
@@ -51,7 +52,10 @@ impl State {
             let Some((attempt, delivery)) = items.pull_requests_delivery(repository, number)? else {
                 return Ok(None);
             };
-            items.read_pull_request(attempt, delivery, repository, number, reading, by)?;
+            let item = items.known_attempt(attempt)?.item;
+            items.may_move_status(item, reading.at, || {
+                items.read_pull_request(attempt, delivery, repository, number, reading, by)
+            })?;
             items.known_attempt(attempt).map(Some)
         })
     }

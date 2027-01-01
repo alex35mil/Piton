@@ -4,7 +4,8 @@
 //! A connection's row is never removed. Switching and disconnecting set it and its issues aside, and connecting the same
 //! place again brings them back, so an item's link to its issue is kept (#35). Nothing here changes an item.
 //!
-//! An issue is an item's other copy, or one Piton only knows about, which items can wait for (`item_blockers.rs`).
+//! An issue is an item's other copy, or one Piton only knows about, which items can wait for (`item_blockers.rs`). What an
+//! item's copy agrees on, and what's on its way there, is `copies.rs`'s.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -20,6 +21,15 @@ use crate::{
     tracker::connection::{KeptConnection, Period, Proposal, TrackerId, TrackerPlace, Yes},
     work::{Blocking, Followed, Item, ItemId, ItemRefusal, RemoteReading, WaitEnd, issue_finished},
 };
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "reading from and writing to a tracker (#1151, #1152) is the first use"
+    )
+)]
+pub(super) mod copies;
 
 /// What the user's no to a tracker did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,12 +235,7 @@ impl State {
                 Some(_) => return Err(ItemRefusal::IssueTaken.into()),
                 None => {}
             }
-            let has_copy: bool = items.sql(items.conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM remote_items WHERE item = ?1 AND retired IS NULL)",
-                params![item.0 as i64],
-                |row| row.get(0),
-            ))?;
-            if has_copy {
+            if items.has_copy(item)? {
                 return Err(ItemRefusal::HasCopy.into());
             }
             let known = items.know(&read, standing, at)?;
@@ -242,14 +247,14 @@ impl State {
         })
     }
 
-    /// The issue that's `item`'s copy on the tracker its project is connected to now.
+    /// The issue that's `item`'s copy on the tracker its project is connected to now. None while its creation isn't confirmed.
     pub fn item_copy(&self, item: ItemId) -> Result<Option<TrackerItemId>> {
         let items = self.items();
         let copy: Option<String> = items.sql(
             items
                 .conn
                 .query_row(
-                    "SELECT remote_id FROM remote_items WHERE item = ?1 AND retired IS NULL",
+                    "SELECT remote_id FROM remote_items WHERE item = ?1 AND retired IS NULL AND remote_id IS NOT NULL",
                     params![item.0 as i64],
                     |row| row.get(0),
                 )
@@ -292,15 +297,7 @@ impl Items<'_> {
         through: Period,
         issue: &'a TrackerItemId,
     ) -> Result<LiveRead<'a>> {
-        let Some((period, yes, _)) = self.sql(connection(self.conn, project))? else {
-            return Err(ItemRefusal::NoTracker.into());
-        };
-        if period != through {
-            return Err(ItemRefusal::ConnectionChanged.into());
-        }
-        let yes: Yes = serde_json::from_str(&yes)
-            .map_err(|e| self.corrupt(format!("tracker {}: its yes: {e}", period.tracker.0)))?;
-        let place = yes.proposal.place();
+        let place = self.connected(project, through)?;
         match place.reaches(issue) {
             true => Ok(LiveRead {
                 project,
@@ -310,6 +307,19 @@ impl Items<'_> {
             }),
             false => Err(ItemRefusal::NotOnTracker.into()),
         }
+    }
+
+    /// The place `project` is connected to, when `through` is still that connection.
+    fn connected(&self, project: ProjectId, through: Period) -> Result<TrackerPlace> {
+        let Some((period, yes, _)) = self.sql(connection(self.conn, project))? else {
+            return Err(ItemRefusal::NoTracker.into());
+        };
+        if period != through {
+            return Err(ItemRefusal::ConnectionChanged.into());
+        }
+        let yes: Yes = serde_json::from_str(&yes)
+            .map_err(|e| self.corrupt(format!("tracker {}: its yes: {e}", period.tracker.0)))?;
+        Ok(yes.proposal.place())
     }
 
     /// `issue` under the connection `through`, while that lasts.

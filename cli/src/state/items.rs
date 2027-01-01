@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::{StateError, db::State, sqlite};
 use crate::{
     project::identity::ProjectId,
+    sync::Field,
     work::{
         AttemptId, AuthoredText, Beside, Comment, CommentAuthor, CommentId, Edit, Item, ItemChange, ItemError, ItemId,
         ItemKind, ItemNumber, ItemRefusal, ItemRules, ItemState, Mover, Nested, NewItem, Priority, Rank, Revision,
@@ -41,7 +42,7 @@ impl State {
     }
 
     /// Whether `rules` are from the configuration of `project`: the one whose source they were read from.
-    fn check_rules(&self, project: ProjectId, rules: &ItemRules) -> Result<()> {
+    pub(super) fn check_rules(&self, project: ProjectId, rules: &ItemRules) -> Result<()> {
         if self.project(project)?.is_none() {
             return Err(ItemRefusal::UnknownProject { project }.into());
         }
@@ -375,13 +376,16 @@ impl Items<'_> {
         self.known(item)
     }
 
-    fn change(&self, was: Item, change: ItemChange, rules: &ItemRules, at: u64) -> Result<Item> {
+    pub(super) fn change(&self, was: Item, change: ItemChange, rules: &ItemRules, at: u64) -> Result<Item> {
         let item = was.id;
         let row = item.0 as i64;
         match change {
             ItemChange::Title(edit) => {
                 let title = title(&edit.over(&was.title)?)?;
                 self.write("UPDATE items SET title = ?2 WHERE id = ?1", params![row, title])?;
+                if title != was.title {
+                    self.edited(item, Field::Title, at)?;
+                }
             }
             ItemChange::Text { edit, revision } => {
                 let text = was.text.revised(edit.over(&was.text.text)?, revision);
@@ -389,6 +393,9 @@ impl Items<'_> {
                     "UPDATE items SET text = ?2, text_written_with = ?3 WHERE id = ?1",
                     params![row, text.text, self.encode(text.written_with.as_ref())?],
                 )?;
+                if text.text != was.text.text {
+                    self.edited(item, Field::Text, at)?;
+                }
             }
             ItemChange::TaskKind(kind) => match was.kind {
                 ItemKind::Task { .. } => {
@@ -401,8 +408,10 @@ impl Items<'_> {
                 if was.state.state() == to {
                     return Ok(was);
                 }
-                self.end_attempts_for(&was, to, by, at)?;
-                self.put_state(&was, to, by, at)?;
+                self.may_move_status(item, at, || {
+                    self.end_attempts_for(&was, to, by, at)?;
+                    self.put_state(&was, to, by, at)
+                })?;
             }
             ItemChange::Priority(place) => {
                 let priority = place.map(|place| rules.priority(place)).transpose()?;
@@ -410,6 +419,9 @@ impl Items<'_> {
                     "UPDATE items SET priority = ?2 WHERE id = ?1",
                     params![row, priority.map(|priority| priority.0)],
                 )?;
+                if priority != was.priority {
+                    self.edited(item, Field::Priority, at)?;
+                }
             }
             ItemChange::Parent(parent) => self.put_parent(&was, parent)?,
             ItemChange::AddLabel(name) => {

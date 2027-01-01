@@ -143,6 +143,17 @@ pub enum ItemRefusal {
     HasCopy,
     #[error("only the user can say to go on without waiting")]
     OnlyUserWaives,
+
+    // Its copy on a tracker.
+    #[error("no issue for this item is in doubt")]
+    NothingUnsure,
+    #[error("that question was answered already, or its tracker isn't connected")]
+    UnknownQuestion,
+    /// Piton's side isn't what the user saw when they answered.
+    #[error("the item changed since you were asked: look at it again")]
+    QuestionChanged,
+    #[error("only a title or a text can be written anew")]
+    NotWords,
 }
 
 #[derive(Debug, thiserror::Error)]

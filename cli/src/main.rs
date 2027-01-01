@@ -26,6 +26,15 @@ mod search;
 mod session;
 mod setup;
 mod state;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "reading from and writing to a tracker (#1151, #1152) is the first use"
+    )
+)]
+mod sync;
 mod target;
 mod tracker;
 mod trust;

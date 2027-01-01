@@ -88,7 +88,7 @@ CREATE TABLE items (
   parent INTEGER,
   plan_position INTEGER,                                 -- its place in the parent's agreed Task list; none: added outside of it; with #1132
   parent_untold TEXT,                                    -- the state its parent's agent hasn't been told of yet; with #1133
-  parent_remote INTEGER REFERENCES remote_items (id),    -- its parent is an issue Piton only knows about; with #1150
+  parent_remote INTEGER REFERENCES remote_items (id),    -- its parent is an issue Piton only knows about; with #1154
   sharing TEXT NOT NULL CHECK (sharing IN ('private', 'shared')),   -- with #1149
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -406,15 +406,15 @@ CREATE TABLE trackers (            -- a project's connection to one tracker; a p
 ) STRICT;
 CREATE UNIQUE INDEX one_tracker ON trackers (project) WHERE disconnected_at IS NULL;
 
-CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull request's own card on a GitHub Project: an item's other copy, or one Piton only knows about. With #1147: `item`, `remote_id` (until #1184 a reference to `tracker_items`, which has its title), `finished`, `read_at`, `gone_at`, `retired`. The rest comes with the sync Tasks that fill it in
+CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull request's own card on a GitHub Project: an item's other copy, or one Piton only knows about. With #1147: `item`, `remote_id` (until #1184 a reference to `tracker_items`, which has its title), `finished`, `read_at`, `gone_at`, `retired`. With #1150: `token`, `creation`, `sending`, `agreed`, `edited`, `status_written_at`, `status_repeated`, and `remote_id` may be empty. Each other column says its Task
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tracker INTEGER NOT NULL,
   project INTEGER NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('issue', 'project', 'pull_request')),
   item INTEGER,                                          -- none: only known about
-  inbox TEXT CHECK (inbox IN ('waiting', 'declined')),   -- someone else's, for the user to accept; nothing is sent either way
-  parent INTEGER,                                        -- someone else's Task under the user's item
-  token TEXT NOT NULL UNIQUE,                            -- Piton's own ID for it, sent with its creation
+  inbox TEXT CHECK (inbox IN ('waiting', 'declined')),   -- someone else's, for the user to accept; nothing is sent either way; with #1151
+  parent INTEGER,                                        -- someone else's Task under the user's item; with #1154
+  token TEXT UNIQUE,                                     -- Piton's own ID for it, sent with its creation; none: Piton didn't create it
   creation TEXT CHECK (creation IN ('sending', 'unsure')),   -- asked for and not confirmed; an unsure one is never repeated by itself
   remote_id TEXT,                                        -- none until its creation is confirmed
   reference TEXT,                                        -- #12, ENG-12; a Linear Project has its name
@@ -423,7 +423,7 @@ CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull requ
   status TEXT,                                           -- the tracker's own Status, also when Piton's state differs
   finished INTEGER NOT NULL DEFAULT 0 CHECK (finished IN (0, 1)),   -- Done or Canceled, or closed there with no Status that says so: what waits for an issue Piton only knows about goes by it
   status_written_at INTEGER,                             -- Piton's last Status write
-  status_check_at INTEGER,                               -- when to look whether it held, whoever is around; none: looked
+  status_check_at INTEGER,                               -- when to look whether it held, whoever is around; none: looked; with #1152
   status_repeated INTEGER NOT NULL DEFAULT 0 CHECK (status_repeated IN (0, 1)),   -- it was written once more; after that it's left alone
   assignee TEXT,
   assigned_to_user INTEGER NOT NULL DEFAULT 0 CHECK (assigned_to_user IN (0, 1)),
@@ -435,7 +435,7 @@ CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull requ
   read_at INTEGER NOT NULL,                              -- when it was last read: an older read changes nothing
   gone_at INTEGER,                                       -- deleted there, or no longer readable
   retired TEXT CHECK (retired IN ('replaced', 'disconnected')),   -- by another copy, or with its tracker, which brings only these back
-  push_after INTEGER,                                    -- when to send what differs; none: nothing to send
+  push_after INTEGER,                                    -- when to send what differs, never whether: that follows from the values; with #1152, and so are the next two
   push_failures INTEGER NOT NULL DEFAULT 0,
   push_error TEXT,
   UNIQUE (tracker, remote_id),
@@ -446,7 +446,8 @@ CREATE TABLE remote_items (        -- an issue, a Linear Project, or a pull requ
   FOREIGN KEY (parent, project) REFERENCES items (id, project),
   CHECK ((remote_id IS NULL) = (reference IS NULL)),
   CHECK (remote_id IS NOT NULL OR item IS NOT NULL),
-  CHECK (remote_id IS NULL OR creation IS NULL),
+  CHECK ((remote_id IS NULL) = (creation IS NOT NULL)),
+  CHECK (creation IS NULL OR (token IS NOT NULL AND sending IS NOT NULL)),
   CHECK (item IS NULL OR (parent IS NULL AND inbox IS NULL))
 ) STRICT;
 CREATE UNIQUE INDEX one_copy ON remote_items (item) WHERE item IS NOT NULL AND retired IS NULL;
@@ -454,7 +455,7 @@ CREATE UNIQUE INDEX one_owner ON remote_items (remote_id) WHERE item IS NOT NULL
 CREATE INDEX remote_items_push ON remote_items (push_after) WHERE push_after IS NOT NULL;
 CREATE INDEX remote_items_reference ON remote_items (reference);
 
-CREATE TABLE remote_comments (
+CREATE TABLE remote_comments (     -- with #1156
   comment INTEGER NOT NULL,
   remote_item INTEGER NOT NULL,
   item INTEGER NOT NULL,
@@ -485,16 +486,14 @@ CREATE TABLE published_documents ( -- a plan or result as the tracker shows it: 
   CHECK (remote_id IS NULL OR creation IS NULL)
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE sync_conflicts (      -- a change on both sides that Piton won't settle by itself
+CREATE TABLE sync_conflicts (      -- a change on both sides that Piton won't settle by itself; with #1150 for the title, text, Status, and Priority
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   remote_item INTEGER NOT NULL,
   project INTEGER NOT NULL,
-  comment INTEGER,                                       -- the clash is in this comment
-  field TEXT NOT NULL CHECK (field IN ('title', 'text', 'state', 'priority', 'parent', 'label')),
-  label_group TEXT,                                      -- which configured group's label
-  agreed TEXT NOT NULL,
-  ours TEXT NOT NULL,
-  theirs TEXT NOT NULL,
+  comment INTEGER,                                       -- the clash is in this comment; with #1156
+  field TEXT NOT NULL CHECK (field IN ('title', 'text', 'status', 'priority', 'parent', 'label')),   -- parent with #1154, label with #1153
+  label_group TEXT,                                      -- which configured group's label; with #1153
+  versions TEXT NOT NULL,                                -- what both last had, Piton's, and the tracker's, JSON
   found_at INTEGER NOT NULL,
   settled_at INTEGER,
   FOREIGN KEY (remote_item, project) REFERENCES remote_items (id, project),

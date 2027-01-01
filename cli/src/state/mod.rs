@@ -23,14 +23,14 @@
 //! - [`previews`]: what sessions' agents showed the user.
 //! - [`preview_comments`]: the user's comments on it.
 //! - [`project_apps`]: the project apps that run, and the ones the user always allows on the host.
-//! - [`trackers`]: projects' connections to trackers, and the issues known through them.
+//! - [`trackers`]: projects' connections to trackers, the issues known through them, and items' copies there.
 //! - [`transfer`]: `piton state export|import`, the read-only check `piton setup` uses, and the read-only reads the
 //!   CLI makes without the daemon (trust, workers).
 //!
 //! Tables are added by the work that needs them: `host` (this host's identity), `trust` (the user's decision about
 //! each repository's grants, `crate::trust`), `sessions`, `conversations`, `drafts`, `session_flags`, and `failed_starts`
 //! (`crate::session`), and the relations `tracker_items`, `workflow_entities`, `workflow_entity_pull_requests`, `state_changes`, `session_tracker_items`,
-//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `blockers`, and `remote_items` (`crate::work`), `trackers` (`crate::tracker::connection`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
+//! and `workflow_entity_blockers` (`crate::relations`), `machines`, `scopes`, `projects`, and `project_folders` (`crate::project`), `items`, `comments`, `labels`, `item_labels`, `stage_changes`, `attempts`, `merges`, `deliveries`, `pull_requests`, `blockers`, and `remote_items` (`crate::work`), `trackers` (`crate::tracker::connection`), `sync_conflicts` (`crate::sync`), `chats`, `chat_links`, and `chat_archive` (`crate::chat`), `messages`
 //! (`crate::messages`), `devices` and `unread_sessions` (`crate::notifications`), `surviving_processes`
 //! (`crate::processes`), `previews`, `preview_revisions`, and `preview_comments` (`crate::previews`), and `project_apps` and
 //! `project_app_host_answers` (`crate::project_apps`), and `merge_queues` (`crate::merge_queue`).
@@ -75,6 +75,14 @@ mod worker_deletions;
 
 use std::path::PathBuf;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        unused_imports,
+        reason = "reading from and writing to a tracker (#1151, #1152) is the first use"
+    )
+)]
+pub use self::trackers::copies::{Choice, Finishing, OpenQuestion, QuestionId, Settling, Unfinished, UnfinishedKind};
 pub use self::{
     blockers::WaitedFor,
     chats::Hit,
