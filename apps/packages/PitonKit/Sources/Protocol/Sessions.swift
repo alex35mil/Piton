@@ -105,7 +105,7 @@ public struct SessionEntry: Decodable, Sendable, Hashable, Identifiable {
     /// and finished work while the agent runs.
     public let stage: WorkStage?
     /// Its prompt box's draft: a live session's composer, or a failed first run's kept prompt.
-    public let draft: SessionDraft?
+    public internal(set) var draft: SessionDraft?
     /// The model and thinking level a first run launches with, until it launched; a live session's are its view's.
     public let choice: ModelChoice
     /// Which workflow gates wait for the user. A chat's session follows its chat's (`ChatEntry.gates`).
@@ -181,6 +181,14 @@ public struct SessionDraft: Decodable, Sendable, Hashable {
     public let text: MessageText
     public let images: [DraftImage]
     public let updatedAt: UInt64
+
+    /// A session's `draft`, as the list would carry it.
+    init(_ draft: Draft) {
+        key = draft.key
+        text = draft.text
+        images = draft.images
+        updatedAt = draft.updatedAt
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

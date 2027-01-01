@@ -63,7 +63,7 @@ pub(super) fn clear(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {
     Handled::Later(async move { reply(daemon.chat_clear(chat).await) }.boxed())
 }
 
-pub(super) fn set_gates(daemon: &Arc<Daemon>, chat: ChatId, gates: crate::session::gates::Gates) -> Handled {
+pub(super) fn set_gates(daemon: &Arc<Daemon>, chat: ChatId, gates: crate::session::gates::GateChanges) -> Handled {
     let daemon = daemon.clone();
     Handled::Later(
         async move {
@@ -75,9 +75,14 @@ pub(super) fn set_gates(daemon: &Arc<Daemon>, chat: ChatId, gates: crate::sessio
     )
 }
 
-pub(super) fn choose(daemon: &Arc<Daemon>, chat: ChatId, models: crate::chat::models::ChatModels) -> Handled {
+pub(super) fn choose(
+    daemon: &Arc<Daemon>,
+    chat: ChatId,
+    models: crate::chat::models::ChatModels,
+    over: Option<crate::pi::models::ModelChoice>,
+) -> Handled {
     let daemon = daemon.clone();
-    Handled::Later(async move { reply(daemon.chat_choose(chat, models).await) }.boxed())
+    Handled::Later(async move { reply(daemon.chat_choose(chat, models, over).await) }.boxed())
 }
 
 pub(super) fn models(daemon: &Arc<Daemon>, chat: ChatId) -> Handled {

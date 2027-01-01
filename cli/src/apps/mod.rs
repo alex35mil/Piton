@@ -415,10 +415,20 @@ fn handle(
             let daemon = daemon.clone();
             Handled::Later(
                 async move {
+                    let draft = match &request {
+                        crate::daemon::SessionCreate::Draft { draft, .. } => Some(draft.clone()),
+                        crate::daemon::SessionCreate::Direct { .. } => None,
+                    };
+                    // The draft is the session's now, or its parent's chat took it.
+                    let submitted = |reply: Value| match draft.as_ref().and_then(|draft| daemon.submitted_draft(draft))
+                    {
+                        Some(answer) => answer.in_reply(reply),
+                        None => reply,
+                    };
                     match daemon.create_session(request, crate::daemon::Caller::Apps).await {
-                        Ok(crate::daemon::Created::Session(entry)) => Ok(json!({"session": entry})),
+                        Ok(crate::daemon::Created::Session(entry)) => Ok(submitted(json!({"session": entry}))),
                         // An Epic's or a parent Task's item: its first prompt went to the parent's chat.
-                        Ok(crate::daemon::Created::Chat(chat)) => Ok(json!({"chat": chat})),
+                        Ok(crate::daemon::Created::Chat(chat)) => Ok(submitted(json!({"chat": chat}))),
                         // Not a failure: the user decides (`trust.decide`), then the app creates it again.
                         Ok(crate::daemon::Created::TrustNeeded(needed)) => Ok(json!({"trust_needed": needed})),
                         Err(e) => Err(e.to_string()),
@@ -434,7 +444,7 @@ fn handle(
             at,
         } => daemon
             .save_draft(draft, target, text, at, crate::daemon::Caller::Apps)
-            .map(|saved| json!(saved))
+            .map(|answer| json!(answer))
             .map_err(|e| e.to_string())
             .into(),
         ViewRequest::DraftAttach {
@@ -454,12 +464,12 @@ fn handle(
                 at,
                 crate::daemon::Caller::Apps,
             )
-            .map(|draft| json!({"draft": draft}))
+            .map(|answer| json!(answer))
             .map_err(|e| e.to_string())
             .into(),
         ViewRequest::DraftDetach { draft, image } => daemon
             .detach_image(&draft, &image)
-            .map(|saved| json!(saved))
+            .map(|answer| json!(answer))
             .map_err(|e| e.to_string())
             .into(),
         ViewRequest::DraftImage { draft, image } => daemon
@@ -469,7 +479,7 @@ fn handle(
             .into(),
         ViewRequest::DraftRetarget { draft, target } => daemon
             .retarget_draft(&draft, target, crate::daemon::Caller::Apps)
-            .map(|draft| json!({"draft": draft}))
+            .map(|answer| json!(answer))
             .map_err(|e| e.to_string())
             .into(),
         ViewRequest::ProjectOpen { project } => {
@@ -1017,7 +1027,7 @@ fn handle(
                                 // Sent: the composer's draft is done. A queued message sent as edited gives the box
                                 // back what it had before the edit.
                                 let box_key = daemon.session_box_key(session);
-                                daemon.message_sent(session);
+                                let mut answer = daemon.message_sent(session);
                                 let restore = data.as_object_mut().and_then(|d| d.remove("restore"));
                                 // Under the box's key: the one sent, else the session's draft's (a box sends its key
                                 // only with images), else a new one.
@@ -1030,9 +1040,12 @@ fn handle(
                                         images: restore["images"].as_array().cloned().unwrap_or_default(),
                                     };
                                     match daemon.fill_session_box(session, key, &content) {
-                                        Ok(kept) => data["draft"] = json!(kept),
+                                        Ok(restored) => answer = Some(restored),
                                         Err(e) => crate::log!("session {session}: can't restore its prompt box: {e}"),
                                     }
+                                }
+                                if let Some(answer) = answer {
+                                    *data = answer.in_reply(data.take());
                                 }
                             }
                             Err(_) => crate::log!("view client {watcher}: message refused for session {session}"),
@@ -1130,7 +1143,7 @@ fn handle(
             chats::clear(daemon, chat)
         }
         ViewRequest::ChatSetGates { chat, gates } => chats::set_gates(daemon, chat, gates),
-        ViewRequest::ChatChoose { chat, models } => chats::choose(daemon, chat, models),
+        ViewRequest::ChatChoose { chat, models, over } => chats::choose(daemon, chat, models, over),
         ViewRequest::ChatMemory { chat } => chats::memory(daemon, chat),
         ViewRequest::ChatMemoryChange { chat, change } => chats::memory_change(daemon, chat, change),
         ViewRequest::ChatMemorySource { chat, entry } => chats::memory_source(daemon, chat, entry),
@@ -1190,8 +1203,8 @@ fn view_command(handle: Result<SessionHandle, String>, watcher: ClientId, comman
     })
 }
 
-/// A change to a queued message. Replies `{}`, `{draft?}` when it changed the prompt box (`draft` is the box's key:
-/// the box shows the queued message, or gets back what it had), or `{refused: {code, ...}, message}` when the queue
+/// A change to a queued message. Replies `{}`, what the box's draft is now when it changed the prompt box (`draft` is the
+/// box's key: the box shows the queued message, or gets back what it had), or `{refused: {code, ...}, message}` when the queue
 /// refused it (the message was sent, removed, or is being edited).
 fn queue_change(
     daemon: &Arc<Daemon>,
@@ -1215,10 +1228,10 @@ fn queue_change(
                 Ok(QueueOutcome::Done) => Ok(json!({})),
                 Ok(QueueOutcome::Content(content)) => {
                     let Some(key) = draft else { return Ok(json!({})) };
-                    let kept = daemon
+                    let answer = daemon
                         .fill_session_box(session, key, &content)
                         .map_err(|e| e.to_string())?;
-                    Ok(json!({"draft": kept}))
+                    Ok(json!(answer))
                 }
                 Err(refusal) => Ok(json!({"refused": refusal, "message": refusal.to_string()})),
             }
@@ -1293,26 +1306,39 @@ fn checked_project(
     daemon.project_place(project).map_err(|e| e.to_string())
 }
 
-fn sessions_value(daemon: &Daemon) -> Value {
-    let sessions = daemon.session_entries();
-    let chats = daemon.chat_entries();
-    let groups = daemon.session_groups(&sessions, &chats);
-    json!({"sessions": sessions, "drafts": daemon.new_session_drafts(), "groups": groups, "chats": chats})
+/// The session list. Built for every change of any session and every request, so it starts no program: what takes one is
+/// worked out in the background and kept (`daemon/chats/shown_defaults.rs`).
+fn sessions_value(daemon: &Arc<Daemon>) -> Value {
+    crate::processes::open_files::without_programs("the session list", || {
+        // Before any draft is read: the list has every change up to it, and may have later ones.
+        let draft_revision = daemon.draft_revision();
+        let sessions = daemon.session_entries();
+        let chats = daemon.chat_entries();
+        let groups = daemon.session_groups(&sessions, &chats);
+        json!({
+            "sessions": sessions,
+            "drafts": daemon.new_session_drafts(),
+            "draft_revision": draft_revision,
+            "groups": groups,
+            "chats": chats,
+        })
+    })
 }
 
 /// A build this slow is logged: the apps show what changed that much later.
 const SLOW_LIST: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The session list and the daemon's state, as an app on `device` is sent them.
-fn pushed_lines(daemon: &Daemon, device: crate::config::Device) -> pushed::Built {
+fn pushed_lines(daemon: &Arc<Daemon>, device: crate::config::Device) -> pushed::Built {
     let began = std::time::Instant::now();
     let mut list = sessions_value(daemon);
     if let Value::Object(map) = &mut list {
         map.insert("type".into(), json!("sessions"));
     }
+    let state = crate::processes::open_files::without_programs("the daemon's state", || daemon.state(device));
     let built = pushed::Built {
         list: list.to_string(),
-        state: json!({"type": "daemon", "state": daemon.state(device)}).to_string(),
+        state: json!({"type": "daemon", "state": state}).to_string(),
     };
     let took = began.elapsed();
     if took >= SLOW_LIST {

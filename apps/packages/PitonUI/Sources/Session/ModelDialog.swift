@@ -112,7 +112,7 @@ final class ModelDialog: OverlayKeys {
 
     /// Picks an option: back to the overview, or (`closing`, ⌘↩) closed.
     func pick(_ option: ModelMenu.Option, closing: Bool) {
-        choose(.models(option.choice))
+        choose(option.pick)
         if closing { close() } else { back() }
     }
 

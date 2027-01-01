@@ -337,14 +337,14 @@ impl Daemon {
 
     /// The agents session `key`'s agent can write to: its project's chat (saved when it has none), the listed parents'
     /// chats, and every thread and session that isn't archived, itself left out.
-    pub fn project_agents(&self, key: SessionKey) -> Result<Vec<AgentEntry>, MessageRefusal> {
+    pub fn project_agents(self: &Arc<Self>, key: SessionKey) -> Result<Vec<AgentEntry>, MessageRefusal> {
         let sender = self.records.get(key).ok_or(MessageRefusal::RecipientGone)?;
         Ok(self.agents_of(&sender.project, self.recipient_of(key)))
     }
 
     /// The agents a message in a prompt box can reference: those the box's own agent could write to. None in the
     /// Assistant's, which is no project's.
-    pub fn prompt_agents(&self, place: PromptPlace) -> Result<Vec<AgentEntry>, RouteError> {
+    pub fn prompt_agents(self: &Arc<Self>, place: PromptPlace) -> Result<Vec<AgentEntry>, RouteError> {
         match place {
             PromptPlace::Session { session } => self.session_prompt_agents(session),
             PromptPlace::Chat { chat } => {
@@ -361,13 +361,13 @@ impl Daemon {
         }
     }
 
-    fn session_prompt_agents(&self, key: SessionKey) -> Result<Vec<AgentEntry>, RouteError> {
+    fn session_prompt_agents(self: &Arc<Self>, key: SessionKey) -> Result<Vec<AgentEntry>, RouteError> {
         let record = self.records.get(key).ok_or(RouteError::Unknown { key })?;
         Ok(self.agents_of(&record.project, self.recipient_of(key)))
     }
 
     /// The agents of `project` (its source) but `except`.
-    fn agents_of(&self, project: &Path, except: Option<Recipient>) -> Vec<AgentEntry> {
+    fn agents_of(self: &Arc<Self>, project: &Path, except: Option<Recipient>) -> Vec<AgentEntry> {
         let state = |entry: Option<&session::SessionEntry>| match entry.map(|e| &e.state) {
             Some(session::ListedState::Live { live }) => match live.status {
                 SessionStatus::Idle => AgentState::Idle,

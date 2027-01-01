@@ -248,7 +248,7 @@
                         source: .live(7), project: nil, choice: .defaults, current: (opus, .high), choose: { _ in }),
                     place: SessionPlaceSetting(
                         checkout: .constant(.newWorker), runtime: .constant(runtime), workers: ["fix"]),
-                    gates: gates ? GatesSetting(gates: .defaults, change: { _ in }) : nil)
+                    gates: gates ? GatesSetting(gates: .defaults, change: { _, _ in }) : nil)
             }
 
             @Test func theLayoutFollowsTheDeviceAndTheBoxsWidth() {

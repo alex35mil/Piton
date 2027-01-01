@@ -992,7 +992,7 @@ public final class ActionHandler {
         case .session, .chat, .past: selected = shown
         case .newSession(let prompt):
             let saved = store.drafts.first { $0.key == prompt.id }.flatMap(NewPrompt.init(draft:))
-            selected = .newSession(saved ?? prompt)
+            selected = .newSession(saved ?? prompt.current(in: store.drafts))
         }
         floating = nil
     }
@@ -2455,6 +2455,16 @@ struct NewPrompt: Hashable, Identifiable {
         self.text = draft.text
         self.saved = true
         self.sending = .afterEditing
+    }
+
+    /// A saved prompt as `drafts`, the host's, have it now: without its text once the draft is gone. One that isn't saved
+    /// yet stays as it is.
+    func current(in drafts: [Draft]) -> NewPrompt {
+        guard saved else { return self }
+        if let now = drafts.first(where: { $0.key == id }).flatMap(NewPrompt.init(draft:)) { return now }
+        var gone = self
+        gone.text = ""
+        return gone
     }
 }
 

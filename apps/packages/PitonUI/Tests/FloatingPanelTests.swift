@@ -120,6 +120,20 @@ struct FloatingPanelTests {
             return
         }
         #expect(shown.text == "Fix the login" && shown.saved)
+
+        // Emptied in the panel, so the host has none: its old text doesn't come along. One never saved keeps its own.
+        actions.selected = .session(7)
+        actions.float(.newSession(shown))
+        actions.store.drafts = []
+        actions.openFloatingInWindow()
+        guard case .newSession(let emptied) = actions.selected else {
+            Issue.record("\(String(describing: actions.selected))")
+            return
+        }
+        #expect(emptied.id == shown.id && emptied.text.isEmpty)
+        let unsaved = NewPrompt(session: shown.session, text: "/task #12")
+        #expect(unsaved.current(in: []).text == "/task #12")
+        #expect(shown.current(in: [try draft("d", "Newer")]).text == "Newer", "a picker that was open meanwhile")
     }
 
     /// A draft sent from the panel becomes its session there, unless the panel closed or shows something else by then.

@@ -30,7 +30,7 @@ extension SettingModelControl {
             store: store, source: .defaults, choice: models?.choice ?? .defaults, profile: models?.profile,
             save: { pick in
                 switch pick {
-                case .models(let choice): save(SettingModels.own(choice).json)
+                case .models(let choice, _): save(SettingModels.own(choice).json)
                 case .profile(let name, let choice): save(SettingModels.profile(name: name, choice: choice).json)
                 }
             })

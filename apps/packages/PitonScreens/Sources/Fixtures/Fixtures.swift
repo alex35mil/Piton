@@ -174,7 +174,7 @@ enum Fixtures {
             ("No workflow, the agent stopped", Self.live(.idle)),
         ]
         data.sessions = [
-            "type": "sessions", "drafts": [], "groups": [],
+            "type": "sessions", "drafts": [], "draft_revision": 0, "groups": [],
             "sessions": .array(
                 (shown + own).enumerated().map { n, card in
                     session(SessionKey(40 + n), card.0, minutes: Int64(n), card.1)
@@ -272,7 +272,8 @@ enum Fixtures {
     /// A Piton nothing was started in.
     static var nothing: FixtureData {
         FixtureData(
-            daemon: daemon, sessions: ["type": "sessions", "sessions": [], "drafts": [], "groups": []],
+            daemon: daemon,
+            sessions: ["type": "sessions", "sessions": [], "drafts": [], "draft_revision": 0, "groups": []],
             replies: replies)
     }
 
@@ -375,7 +376,7 @@ enum Fixtures {
             ]
         }
         data.sessions = [
-            "type": "sessions", "drafts": [],
+            "type": "sessions", "drafts": [], "draft_revision": 0,
             "groups": .array(
                 epics.indices.map { n in
                     [
@@ -453,7 +454,7 @@ enum Fixtures {
             "children": [child(67), child(68)],
         ]
         data.sessions = [
-            "type": "sessions", "drafts": [],
+            "type": "sessions", "drafts": [], "draft_revision": 0,
             "groups": [
                 [
                     "parent": parent(epic, "epic"), "chat": 10, "created_at": ago(minutes: 100),
@@ -543,7 +544,7 @@ enum Fixtures {
                 minutes: Int64(60 + n * 700), at(name, "\(n + 3)-worker", states[n % 4]))
         }
         data.sessions = [
-            "type": "sessions", "sessions": .array(own + others),
+            "type": "sessions", "sessions": .array(own + others), "draft_revision": 0,
             "drafts": [
                 [
                     "key": "later", "text": [["text": "Try the sidebar with 200 sessions"]],
@@ -600,7 +601,7 @@ enum Fixtures {
             fields["error"] = ["kind": "timed_out", "step": "launch", "after_secs": 60]
         }
         data.sessions = [
-            "type": "sessions", "sessions": [], "drafts": [], "groups": [],
+            "type": "sessions", "sessions": [], "drafts": [], "draft_revision": 0, "groups": [],
             "chats": [
                 [
                     "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false,
@@ -737,7 +738,7 @@ enum Fixtures {
                     "draft": ["key": "first-27", "text": [["text": "Draw the diff in two columns."]], "updated_at": 4],
                 ]),
         ],
-        "drafts": [], "groups": [],
+        "drafts": [], "draft_revision": 0, "groups": [],
         "chats": [
             [
                 "chat": 1, "scope": ["kind": "app"], "name": "Assistant", "favorite": false,

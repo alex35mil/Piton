@@ -350,6 +350,27 @@ pub fn with_fnox_question(
     }
 }
 
+/// The fnox files `workspace`'s trust and settings depend on ([`fnox_files::watched`]): none when fnox isn't used.
+pub fn fnox_watch(
+    integrations: &crate::integrations::Integrations,
+    base: &Env,
+    workspace: &Workspace,
+    paths: &crate::config::Paths,
+) -> Vec<PathBuf> {
+    use crate::integrations::IntegrationState;
+    match &integrations.fnox {
+        IntegrationState::Used(program) => fnox_files::watched(
+            fnox_files::Fnox { program, env: base },
+            fnox_files::Place {
+                workspace: &workspace.path,
+                checkout: &workspace.checkout,
+                home: &paths.home,
+            },
+        ),
+        IntegrationState::Off(_) | IntegrationState::Unavailable(_) => Vec::new(),
+    }
+}
+
 /// The credential proxy for a launch in `workspace`, when fnox is used and a `[proxy]` applies there; pi's `FNOX_*`
 /// variables then come from the daemon's base environment only.
 async fn proxy_for(
